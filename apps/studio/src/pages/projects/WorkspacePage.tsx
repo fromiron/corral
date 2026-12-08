@@ -109,6 +109,7 @@ import { useSettledPresence } from '../../workbench/useSettledPresence.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
 import { CliImportDialog } from './CliImportDialog.tsx';
+import { ProjectPullRequests } from './ProjectPullRequests.tsx';
 
 // A project's workspace (docs/specs/workbench.md#전역-셸과-화면-틀): the kit page frame with the
 // project's name, folder state, pending count and actions, then Sessions · Runs · Environment ·
@@ -118,7 +119,7 @@ export function WorkspacePage() {
   const t = useTranslations('Workspace');
   const tp = useTranslations('Projects');
   const tm = useTranslations('Meetings');
-  const { project, corrals, runs, sessions } = workspaceRoute.useLoaderData();
+  const { project, corrals, runs, sessions, originRepository } = workspaceRoute.useLoaderData();
   const projectId = project.projectId;
   const archived = project.archivedAt !== null;
   useEffect(() => setCurrentProject(projectId), [projectId]);
@@ -262,6 +263,11 @@ export function WorkspacePage() {
                 <EnvironmentPanel projectId={projectId} folder={folder} sessions={sessions} />
               }
               materials={<ProjectMaterials key={projectId} projectId={projectId} />}
+              pullRequests={
+                originRepository ? (
+                  <ProjectPullRequests key={projectId} projectId={projectId} />
+                ) : null
+              }
             />
             {meeting ? (
               <NewMeetingDialog projectId={projectId} onClose={() => setMeeting(false)} />
@@ -438,8 +444,8 @@ function FolderBadge({ folder }: { folder: Folder }) {
   );
 }
 
-type ProjectTab = 'sessions' | 'runs' | 'environment' | 'materials';
-const TABS: ProjectTab[] = ['sessions', 'runs', 'environment', 'materials'];
+type ProjectTab = 'sessions' | 'runs' | 'environment' | 'materials' | 'pullRequests';
+const TABS: ProjectTab[] = ['sessions', 'runs', 'environment', 'materials', 'pullRequests'];
 
 /** The project's lists, one at a time; the choice is remembered per project. */
 function ProjectTabs({
@@ -456,8 +462,9 @@ function ProjectTabs({
   const [saved, setTab] = useRemembered<ProjectTab | null>(`corral:project-tab:${projectId}`, null);
   // A saved tab or an explicit runs link is an intentional choice. First visits start with
   // conversations; designing a Corral is never a prerequisite for sending a request.
+  const shown = TABS.filter((value) => panels[value] !== null);
   const tab: ProjectTab =
-    hash === 'runs' ? 'runs' : saved && TABS.includes(saved) ? saved : 'sessions';
+    hash === 'runs' ? 'runs' : saved && shown.includes(saved) ? saved : 'sessions';
   const chooseTab = (value: ProjectTab) => {
     setTab(value);
     if (hash === 'runs') void navigate({ hash: '', search: (search) => search, replace: true });
@@ -474,7 +481,7 @@ function ProjectTabs({
       className="@container flex min-w-0 flex-col gap-4"
     >
       <TabsList aria-label={t('tabsLabel')} className={cn(tabStripList, 'self-start')}>
-        {TABS.map((value) => (
+        {shown.map((value) => (
           <TabItem key={value} value={value} label={label(value)} className={tabStripItem} />
         ))}
       </TabsList>

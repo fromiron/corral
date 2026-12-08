@@ -85,3 +85,24 @@ it('preserves a stale-index refusal without replaying the read against another r
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT', message: 'index changed' });
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('materializes a Join’s branches with an empty body at the run and split it names', async () => {
+  const calls: { url: URL; init: RequestInit | undefined }[] = [];
+  const api = new WorkspacesApi({
+    baseUrl: 'http://fixture.invalid',
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/session')) return Response.json({ csrfToken: 'test' });
+      calls.push({ url, init });
+      return Response.json({ branches: [{ armIndex: 0, branch: 'corral/run_1/split 1/arm-0' }] });
+    },
+  });
+  expect(await api.materializeJoinBranches('run_1', 'split 1')).toEqual({
+    branches: [{ armIndex: 0, branch: 'corral/run_1/split 1/arm-0' }],
+  });
+  expect(calls[0]?.url.pathname).toBe(
+    '/api/v1/runs/run_1/join-worktrees/split%201/materialize-branches',
+  );
+  expect(calls[0]?.init?.method).toBe('POST');
+  expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({});
+});

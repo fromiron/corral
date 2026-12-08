@@ -201,6 +201,18 @@ it('sends the person to the Git view when the remote branch differs', async () =
   expect(f.onViewChange).toHaveBeenCalledWith('git');
 });
 
+it('offers the Git view for an open PR whose branch was rewritten, in its own session only', async () => {
+  const own = await render({ ...open, sync: true } as PullRequestView);
+  await act(async () => own.button('PullRequests.sync')?.click());
+  expect(own.onViewChange).toHaveBeenCalledWith('git');
+  const reviewing = await render(
+    { ...reviewed(ORIGIN.headSha, false), sync: true } as PullRequestView,
+    {},
+    reviewSession,
+  );
+  expect(texts(reviewing.row())).not.toContain('PullRequests.sync');
+});
+
 it('drafts, pushes with the Git command and opens the PR at the drafted head', async () => {
   const head = { branch: 'corral/fix-abc123', commit: 'a'.repeat(40) };
   const signals: AbortSignal[] = [];

@@ -1,66 +1,346 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
 import {
-  PROMPT_STASH_MAX_BYTES,
+  IMAGE_MAX_BYTES,
+  type ImageAttachment,
+  type TextAttachment,
+  textAttachmentKey,
+} from '@corral/contracts';
+import { createTextAttachment } from '@corral/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { memoryStashStore } from './promptStash.testing.ts';
+import {
+  createPromptStash,
   PROMPT_STASH_MAX_ENTRIES,
-  readStash,
-  stashPrompt,
-  takeStashed,
-  withRestored,
+  type RestoreHost,
+  type StashImage,
 } from './promptStash.ts';
-import { clearDeletedSessionLocal } from './sessionLocal.ts';
 
-const at = (index: number) => ({
-  id: `stash-${index}`,
-  createdAt: new Date(Date.UTC(2026, 11, 7, 9, 0, index)).toISOString(),
-});
+const DAY = 24 * 60 * 60 * 1000;
+const START = Date.UTC(2026, 11, 8, 9, 0, 0);
 
 afterEach(() => localStorage.clear());
 
+function setup(seed = memoryStashStore()) {
+  const clock = { now: START };
+  let next = 0;
+  const stash = createPromptStash({
+    open: async () => seed.store,
+    now: () => clock.now,
+    newId: () => `stash-${++next}`,
+    legacy: () => localStorage,
+  });
+  return { stash, clock, ...seed };
+}
+
+const thread = createTextAttachment('Other.md', 'text/markdown', 'the other turns', {
+  kind: 'thread',
+  projectId: 'project',
+  sessionId: 'other',
+  revision: 3,
+  throughEntryId: null,
+  throughRunId: 'run_other',
+  turns: 2,
+  snapshotAt: '2026-12-01T00:00:00.000Z',
+  truncated: false,
+});
+const file = (index: number) =>
+  createTextAttachment(`note-${index}.txt`, 'text/plain', `note ${index}`);
+const sha = (index: number) => index.toString(16).padStart(64, '0');
+const png = (index: number, size = 8) => ({
+  name: `shot-${index}.png`,
+  sha256: sha(index),
+  blob: new Blob([new Uint8Array(size)], { type: 'image/png' }),
+});
+const uploaded = (image: StashImage): ImageAttachment => ({
+  kind: 'image_attachment',
+  imageId: `image_${image.sha256}`,
+  name: image.name,
+  mime: 'image/png',
+  bytes: image.blob.size,
+  sha256: image.sha256,
+  width: 1,
+  height: 1,
+});
+
+interface Draft {
+  sessionId: string;
+  revision: number;
+  text: string;
+  attachments: TextAttachment[];
+  images: ImageAttachment[];
+  pinTokens: Record<string, string>;
+}
+const draft = (patch: Partial<Draft> = {}): Draft => ({
+  sessionId: 'session-a',
+  revision: 1,
+  text: '',
+  attachments: [],
+  images: [],
+  pinTokens: {},
+  ...patch,
+});
+function host(current: Draft) {
+  const box = { current };
+  const committed: Parameters<RestoreHost['commit']>[0][] = [];
+  const value: RestoreHost = {
+    current: () => box.current,
+    upload: vi.fn(async (image: StashImage) => uploaded(image)),
+    commit: (next) => {
+      committed.push(next);
+      return true;
+    },
+  };
+  return { host: value, box, committed };
+}
+
+const listed = async (stash: ReturnType<typeof setup>['stash'], sessionId: string) => {
+  const stop = stash.subscribe(() => {});
+  await vi.waitFor(() => expect(stash.loaded()).toBe(true));
+  stop();
+  return stash.entries(sessionId);
+};
+
 describe('prompt stash', () => {
-  it('keeps each conversation apart and survives a reload of the page', () => {
-    expect(stashPrompt('session-a', '첫 글', at(1)).ok).toBe(true);
-    expect(readStash('session-b')).toEqual([]);
-    const stored = localStorage.getItem('corral:prompt-stash:v1:session-a');
-    localStorage.clear();
-    expect(readStash('session-a')).toEqual([]);
-    localStorage.setItem('corral:prompt-stash:v1:session-a', stored ?? '');
-    expect(readStash('session-a').map((entry) => entry.text)).toEqual(['첫 글']);
+  it('keeps an attachment-only draft with its pin tokens and brings it back as pinned', async () => {
+    const { stash, records } = setup();
+    const pinTokens = { [textAttachmentKey(thread)]: '@"Other"' };
+    const result = await stash.stash('session-a', {
+      text: '',
+      textAttachments: [thread],
+      pinTokens,
+      images: [png(1)],
+    });
+    expect(result.ok).toBe(true);
+    expect((await listed(stash, 'session-b')).length).toBe(0);
+    const [entry] = await listed(stash, 'session-a');
+    expect(entry?.images[0]?.sha256).toBe(sha(1));
+    const { host: h, committed } = host(draft());
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({ ok: true, expired: 0 });
+    expect(committed).toHaveLength(1);
+    expect(committed[0]?.attachments).toEqual([thread]);
+    expect(committed[0]?.attachments[0]?.provenance).toEqual(thread.provenance);
+    expect(committed[0]?.pinTokens).toEqual(pinTokens);
+    expect(committed[0]?.images.map((image) => image.sha256)).toEqual([sha(1)]);
+    expect(records.size).toBe(0);
+    expect(stash.entries('session-a')).toEqual([]);
   });
 
-  it('restores without losing the text being written and takes the entry out', () => {
-    stashPrompt('session-a', '첫 글', at(1));
-    const entry = takeStashed('session-a', 'stash-1');
-    expect(entry?.text).toBe('첫 글');
-    expect(withRestored('급한 글', entry?.text ?? '')).toBe('급한 글\n\n첫 글');
-    expect(withRestored('  \n', '첫 글')).toBe('첫 글');
-    expect(readStash('session-a')).toEqual([]);
+  it('adds to the text being written, after one blank line', async () => {
+    const { stash } = setup();
+    await stash.stash('session-a', {
+      text: '첫 글',
+      textAttachments: [],
+      pinTokens: {},
+      images: [],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    const { host: h, committed } = host(draft({ text: '급한 글' }));
+    await stash.restore('session-a', entry?.id ?? '', h);
+    expect(committed[0]?.text).toBe('급한 글\n\n첫 글');
   });
 
-  it('refuses past the limits instead of dropping older entries', () => {
-    for (let index = 0; index < PROMPT_STASH_MAX_ENTRIES; index += 1)
-      expect(stashPrompt('session-a', `글 ${index}`, at(index)).ok).toBe(true);
-    expect(stashPrompt('session-a', 'one more', at(99))).toEqual({ ok: false, reason: 'full' });
-    expect(readStash('session-a')).toHaveLength(PROMPT_STASH_MAX_ENTRIES);
-    expect(readStash('session-a').at(-1)?.text).toBe('글 0');
-    const wide = '가'.repeat(Math.floor(PROMPT_STASH_MAX_BYTES / 3) + 1);
-    expect(stashPrompt('session-b', wide, at(1))).toEqual({ ok: false, reason: 'tooLarge' });
-    expect(stashPrompt('session-b', '   ', at(2))).toEqual({ ok: false, reason: 'empty' });
+  it('refuses a restore that would pass five text attachments and changes nothing', async () => {
+    const { stash, records } = setup();
+    await stash.stash('session-a', {
+      text: 'later',
+      textAttachments: [file(5), file(6)],
+      pinTokens: {},
+      images: [],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    const { host: h, committed } = host(draft({ attachments: [1, 2, 3, 4].map(file) }));
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: false,
+      reason: 'attachments',
+    });
+    expect(committed).toEqual([]);
+    expect(records.size).toBe(1);
+    expect(h.upload).not.toHaveBeenCalled();
   });
 
-  it('drops malformed stored entries and goes with the deleted conversation', () => {
-    localStorage.setItem(
-      'corral:prompt-stash:v1:session-a',
-      JSON.stringify([
-        { id: 'ok', text: 'kept', createdAt: '2026-12-07T09:00:00.000Z' },
-        { id: 'no-date', text: 'dropped' },
-        { id: '', text: 'dropped', createdAt: '2026-12-07T09:00:00.000Z' },
-        { id: 'image', text: { src: 'x' }, createdAt: '2026-12-07T09:00:00.000Z' },
-      ]),
+  it('counts an attachment the input already holds once', async () => {
+    const { stash } = setup();
+    await stash.stash('session-a', {
+      text: '',
+      textAttachments: [file(4), file(5)],
+      pinTokens: {},
+      images: [],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    const { host: h, committed } = host(draft({ attachments: [1, 2, 3, 4].map(file) }));
+    expect((await stash.restore('session-a', entry?.id ?? '', h)).ok).toBe(true);
+    expect(committed[0]?.attachments).toHaveLength(5);
+  });
+
+  it('refuses a restore that would pass three images', async () => {
+    const { stash, records } = setup();
+    await stash.stash('session-a', {
+      text: '',
+      textAttachments: [],
+      pinTokens: {},
+      images: [png(7), png(8)],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    const held = [png(1), png(2)].map((image) =>
+      uploaded({ ...image, mime: 'image/png', expiresAt: '' }),
     );
-    expect(readStash('session-a').map((entry) => entry.id)).toEqual(['ok']);
-    clearDeletedSessionLocal('session-a');
+    const { host: h, committed } = host(draft({ images: held }));
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: false,
+      reason: 'images',
+    });
+    expect(committed).toEqual([]);
+    expect(records.size).toBe(1);
+  });
+
+  it('keeps the draft and lists nothing when the store refuses the write', async () => {
+    const { stash, control } = setup();
+    control.refuse = true;
+    expect(
+      await stash.stash('session-a', {
+        text: 'keep me',
+        textAttachments: [],
+        pinTokens: {},
+        images: [],
+      }),
+    ).toEqual({ ok: false, reason: 'unavailable' });
+    expect(await listed(stash, 'session-a')).toEqual([]);
+  });
+
+  it('leaves the entry in the stash when the conversation changes while images upload', async () => {
+    const { stash, records } = setup();
+    await stash.stash('session-a', {
+      text: 'x',
+      textAttachments: [],
+      pinTokens: {},
+      images: [png(1)],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    const { host: h, box, committed } = host(draft());
+    h.upload = async (image) => {
+      box.current = draft({ sessionId: 'session-b' });
+      return uploaded(image);
+    };
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({
+      ok: false,
+      reason: 'failed',
+    });
+    expect(committed).toEqual([]);
+    expect(records.size).toBe(1);
+  });
+
+  it('leaves the entry in the stash when the input changes while images upload', async () => {
+    const { stash, records } = setup();
+    await stash.stash('session-a', {
+      text: 'x',
+      textAttachments: [],
+      pinTokens: {},
+      images: [png(1)],
+    });
+    const [entry] = await listed(stash, 'session-a');
+    const { host: h, box, committed } = host(draft());
+    h.upload = async (image) => {
+      box.current = draft({ revision: 2, text: 'typed meanwhile' });
+      return uploaded(image);
+    };
+    expect((await stash.restore('session-a', entry?.id ?? '', h)).ok).toBe(false);
+    expect(committed).toEqual([]);
+    expect(records.size).toBe(1);
+  });
+
+  it('keeps the entry when the input could not be written', async () => {
+    const { stash, records } = setup();
+    await stash.stash('session-a', { text: 'x', textAttachments: [], pinTokens: {}, images: [] });
+    const [entry] = await listed(stash, 'session-a');
+    const { host: h } = host(draft());
+    h.commit = () => false;
+    expect((await stash.restore('session-a', entry?.id ?? '', h)).ok).toBe(false);
+    expect(records.size).toBe(1);
+  });
+
+  it('refuses the 21st entry without deleting an older one', async () => {
+    const { stash, records } = setup();
+    for (let index = 0; index < PROMPT_STASH_MAX_ENTRIES; index += 1)
+      expect(
+        (
+          await stash.stash('session-a', {
+            text: `글 ${index}`,
+            textAttachments: [],
+            pinTokens: {},
+            images: [],
+          })
+        ).ok,
+      ).toBe(true);
+    expect(
+      await stash.stash('session-a', {
+        text: 'one more',
+        textAttachments: [],
+        pinTokens: {},
+        images: [],
+      }),
+    ).toEqual({ ok: false, reason: 'full' });
+    expect(records.size).toBe(PROMPT_STASH_MAX_ENTRIES);
+  });
+
+  it('refuses an entry that would pass 32 MiB for the conversation without deleting one', async () => {
+    const { stash, records } = setup();
+    const heavy = (index: number) => ({
+      text: `heavy ${index}`,
+      textAttachments: [],
+      pinTokens: {},
+      images: [0, 1, 2].map((n) => png(index * 3 + n, IMAGE_MAX_BYTES)),
+    });
+    for (let index = 0; index < 10; index += 1)
+      expect((await stash.stash('session-a', heavy(index))).ok).toBe(true);
+    expect(await stash.stash('session-a', heavy(10))).toEqual({ ok: false, reason: 'overTotal' });
+    expect(records.size).toBe(10);
+    expect((await stash.stash('session-b', heavy(11))).ok).toBe(true);
+  });
+
+  it('leaves out images older than seven days and restores the rest', async () => {
+    const { stash, clock } = setup();
+    await stash.stash('session-a', {
+      text: 'old note',
+      textAttachments: [file(1)],
+      pinTokens: {},
+      images: [png(1)],
+    });
+    clock.now = START + 8 * DAY;
+    const [entry] = await listed(stash, 'session-a');
+    expect(entry && stash.restorable(entry)).toEqual({ attachments: 1, expired: 1 });
+    const { host: h, committed } = host(draft());
+    expect(await stash.restore('session-a', entry?.id ?? '', h)).toEqual({ ok: true, expired: 1 });
+    expect(h.upload).not.toHaveBeenCalled();
+    expect(committed[0]?.text).toBe('old note');
+    expect(committed[0]?.attachments).toEqual([file(1)]);
+    expect(committed[0]?.images).toEqual([]);
+  });
+
+  it('removes the old browser-storage stash the first time it opens', async () => {
+    localStorage.setItem('corral:prompt-stash:v1:session-a', '[]');
+    localStorage.setItem('corral:session-draft:session-a', 'draft');
+    const { stash } = setup();
+    await listed(stash, 'session-a');
     expect(localStorage.getItem('corral:prompt-stash:v1:session-a')).toBeNull();
-    expect(readStash('session-a')).toEqual([]);
+    expect(localStorage.getItem('corral:session-draft:session-a')).toBe('draft');
+  });
+
+  it('goes with a deleted conversation, and the sweep takes stashes of conversations that are gone', async () => {
+    const { stash, records } = setup();
+    for (const sessionId of ['session-a', 'session-b', 'session-c'])
+      await stash.stash(sessionId, {
+        text: sessionId,
+        textAttachments: [],
+        pinTokens: {},
+        images: [],
+      });
+    await stash.removeSession('session-a');
+    expect([...records.values()].map((entry) => entry.sessionId).sort()).toEqual([
+      'session-b',
+      'session-c',
+    ]);
+    await stash.sweep(new Set(['session-b']));
+    expect([...records.values()].map((entry) => entry.sessionId)).toEqual(['session-b']);
+    expect(stash.entries('session-c')).toEqual([]);
   });
 });

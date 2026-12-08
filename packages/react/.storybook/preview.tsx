@@ -4,6 +4,7 @@ import { applyAppearance } from '../../../apps/studio/src/workbench/themes/appea
 import type { PaletteId } from '../../../apps/studio/src/workbench/themes/palette.ts';
 import { DesignKitProvider } from '../src/components/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
+import korean from '../src/messages/ko.json' with { type: 'json' };
 import '../src/fonts.css';
 import './preview.css';
 
@@ -19,6 +20,10 @@ const preview: Preview = {
     a11y: { test: 'error' },
     layout: 'padded',
   },
+  globalTypes: {
+    locale: { description: 'Locale', toolbar: { icon: 'globe', items: ['en', 'ko'] } },
+  },
+  initialGlobals: { locale: 'en' },
   // Load Inter before a story renders. A swap after the first paint restarts the kit's entrance
   // motion, and the accessibility check would then read colors mid-fade.
   loaders: [
@@ -29,8 +34,12 @@ const preview: Preview = {
     },
   ],
   decorators: [
-    (Story) => (
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+    (Story, context) => (
+      <IntlProvider
+        locale={context.globals.locale === 'ko' ? 'ko' : 'en'}
+        messages={context.globals.locale === 'ko' ? korean : messages}
+        timeZone="UTC"
+      >
         <DesignKitProvider>
           <Story />
         </DesignKitProvider>

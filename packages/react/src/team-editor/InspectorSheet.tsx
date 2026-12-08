@@ -28,6 +28,7 @@ import {
   MenuPopup,
   MenuTrigger,
   Select,
+  Switch,
   Textarea,
   useSize,
 } from '../components/index.ts';
@@ -915,6 +916,15 @@ function MoreFields({
               ]}
             />
           </Field>
+          <Switch
+            label={f('branchWorktrees')}
+            checked={node.branchWorktrees === 'isolated'}
+            onToggle={() =>
+              patch({
+                branchWorktrees: node.branchWorktrees === 'isolated' ? undefined : 'isolated',
+              })
+            }
+          />
           {note}
         </>
       );

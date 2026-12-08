@@ -239,6 +239,32 @@ it('has Conversations, Runs, Environment and Instructions & memory tabs, and no 
   ).toBe(false);
 });
 
+it('adds Pull requests after the four tabs only for a GitHub origin, and forgets it without one', async () => {
+  localStorage.setItem('corral:project-tab:alpha', JSON.stringify('pullRequests'));
+  const plain = await render();
+  expect(tabs(plain.container).map(tabName)).toHaveLength(4);
+  expect(
+    plain.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toContain('Conversations');
+  for (const dispose of disposals.splice(0)) await dispose();
+  fixture.data = { ...fixture.data, originRepository: 'acme/widgets' };
+  const listProjectPullRequests = vi.fn(async () => ({
+    kind: 'ready',
+    repository: 'acme/widgets',
+    filter: 'all',
+    observedAt: '2026-12-07T09:30:00.000Z',
+    truncated: false,
+    items: [],
+  }));
+  fixture.services = { ...fixture.services, automation: { listProjectPullRequests } };
+  const github = await render();
+  expect(tabs(github.container).map(tabName).at(-1)).toBe('Pull requests');
+  expect(
+    github.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toContain('Pull requests');
+  expect(listProjectPullRequests).toHaveBeenCalledWith('alpha', 'all');
+});
+
 it('keeps the tab strip scrolling inside itself under a short fade, tighter where its place is narrow', async () => {
   const { container } = await render();
   const list = container.querySelector('[role="tablist"]');

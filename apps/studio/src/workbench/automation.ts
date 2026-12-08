@@ -29,6 +29,7 @@ export type ProjectAutomationClient = Pick<
   | 'checkPrImages'
   | 'createPrReviewSession'
   | 'refreshPrReviewSession'
+  | 'listProjectPullRequests'
   | 'reviewSharedConfig'
   | 'trustReviewSharedConfig'
 >;

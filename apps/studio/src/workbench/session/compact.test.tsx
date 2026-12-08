@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { ApiError } from '@corral/client';
+import { textAttachmentKey } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
@@ -12,6 +13,7 @@ import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { setCommands } from '../../commandRegistry.ts';
 import { beginAttachmentCapture, COMPOSER_ATTACH } from '../context/bridge.ts';
+import { promptStash } from '../promptStash.ts';
 import { Composer } from './Composer.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -25,6 +27,7 @@ const fixture = vi.hoisted(() => ({
     request: { kind: 'thread'; sessionId: string } | { kind: 'github_number'; number: number };
   }[],
 }));
+const stashFixture = vi.hoisted(() => ({ control: { refuse: false } }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../router.tsx', () => ({ sessionRoute: {}, runRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -45,6 +48,20 @@ vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => null,
   useTeamRoles: () => [],
 }));
+vi.mock('../promptStash.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../promptStash.ts')>();
+  const { memoryStashStore } = await import('../promptStash.testing.ts');
+  const memory = memoryStashStore();
+  stashFixture.control = memory.control;
+  return {
+    ...actual,
+    promptStash: actual.createPromptStash({
+      open: async () => memory.store,
+      now: () => Date.now(),
+      newId: () => crypto.randomUUID(),
+    }),
+  };
+});
 vi.mock('../useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [], pins: fixture.mentionPins }),
 }));
@@ -54,6 +71,8 @@ afterEach(async () => {
   for (const dispose of disposals.splice(0).reverse()) await dispose();
   setCommands('composer', null);
   fixture.mentionPins = [];
+  stashFixture.control.refuse = false;
+  await promptStash.removeSession('session');
   window.localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -146,6 +165,7 @@ async function mount(
       sendCommand,
       getSnapshot: vi.fn(async () => ({ projection: snapshot, seq: 1 })),
       getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+      listRuns: vi.fn(async () => []),
       startRun: vi.fn(async () => ({ runId: 'started', receipt: { error: null } })),
     },
     // The live run the composer reads its instruction targets from.
@@ -235,13 +255,13 @@ async function enter(container: HTMLElement, text: string) {
   await act(async () => {
     input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
+  await settle();
   return input;
 }
 
-const stashed = () =>
-  JSON.parse(window.localStorage.getItem('corral:prompt-stash:v1:session') ?? '[]') as {
-    text: string;
-  }[];
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+const stashed = () => promptStash.entries('session');
 
 it('/stash keeps several lines as one prompt and never sends them', async () => {
   const { container } = await mount(null);
@@ -822,4 +842,123 @@ describe('a GitHub number that cannot be pinned says why in one line (transparen
           messages.Composer.pin.github.missing.replace('{number}', '42'),
         );
     });
+});
+
+describe('the stash keeps whole drafts (transparent-context.md "프롬프트 보관함")', () => {
+  const thread = createTextAttachment('Other.md', 'text/markdown', 'the other turns', {
+    kind: 'thread',
+    projectId: 'project',
+    sessionId: 'other',
+    revision: 3,
+    throughEntryId: null,
+    throughRunId: 'run_other',
+    turns: 2,
+    snapshotAt: '2026-12-01T00:00:00.000Z',
+    truncated: false,
+  });
+  const note = (index: number) =>
+    createTextAttachment(`note-${index}.txt`, 'text/plain', `note ${index}`);
+  const seedDraft = (draft: Record<string, unknown>) =>
+    window.localStorage.setItem(
+      'corral:session-draft:session',
+      JSON.stringify({
+        v: 2,
+        intent: null,
+        target: null,
+        targetLabel: null,
+        references: [],
+        ...draft,
+      }),
+    );
+  const seedEntry = (draft: Partial<Parameters<typeof promptStash.stash>[1]>) =>
+    promptStash.stash('session', {
+      text: '',
+      textAttachments: [],
+      pinTokens: {},
+      images: [],
+      ...draft,
+    });
+  async function openStash(container: HTMLElement) {
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-slot="prompt-stash"]')?.click();
+    });
+    await settle();
+  }
+  async function press(label: string) {
+    const button = [...document.body.querySelectorAll('button')].find(
+      (node) => node.textContent?.trim() === label,
+    );
+    expect(button, document.body.textContent ?? '').toBeDefined();
+    await act(async () => button?.click());
+    await settle();
+  }
+
+  it('keeps the draft when the store refuses, and clears it only after the stash is written', async () => {
+    seedDraft({
+      text: 'look at @Other ',
+      attachments: [thread],
+      pinTokens: { [textAttachmentKey(thread)]: '@Other' },
+    });
+    await seedEntry({ text: 'older' });
+    const { container } = await mount(null);
+    const input = container.querySelector('textarea');
+    stashFixture.control.refuse = true;
+    await openStash(container);
+    await press(messages.Composer.stash.save);
+    expect(input?.value).toBe('look at @Other ');
+    expect(container.textContent).toContain('Other.md');
+    expect(document.body.textContent).toContain(messages.Composer.stash.unavailable);
+    expect(stashed()).toHaveLength(1);
+    stashFixture.control.refuse = false;
+    await openStash(container);
+    await press(messages.Composer.stash.save);
+    expect(input?.value).toBe('');
+    expect(container.textContent).not.toContain('Other.md');
+    const [entry] = stashed();
+    expect(entry?.text).toBe('look at @Other');
+    expect(entry?.textAttachments).toEqual([thread]);
+    expect(entry?.pinTokens).toEqual({ [textAttachmentKey(thread)]: '@Other' });
+  });
+
+  it('a restored conversation reference is checked against its source', async () => {
+    await seedEntry({
+      text: 'later @Other',
+      textAttachments: [thread],
+      pinTokens: { [textAttachmentKey(thread)]: '@Other' },
+    });
+    const { container } = await mount(null);
+    await openStash(container);
+    await press(messages.Composer.stash.restore);
+    expect(container.querySelector('textarea')?.value).toBe('later @Other');
+    expect(stashed()).toEqual([]);
+    await vi.waitFor(() => expect(container.textContent).toContain(messages.Context.stale), {
+      timeout: 10_000,
+    });
+  });
+
+  it('refuses a restore that would pass five text attachments and changes nothing', async () => {
+    seedDraft({ text: 'now', attachments: [1, 2, 3, 4].map(note) });
+    await seedEntry({ text: 'later', textAttachments: [note(5), note(6)] });
+    const { container } = await mount(null);
+    await openStash(container);
+    await press(messages.Composer.stash.restore);
+    expect(document.body.textContent).toContain(
+      'Restoring would pass 5 text attachments. Remove some from the input, then restore.',
+    );
+    expect(container.querySelector('textarea')?.value).toBe('now');
+    expect(container.textContent).not.toContain('note-5.txt');
+    expect(stashed()).toHaveLength(1);
+  });
+
+  it('/stash keeps only the text and leaves the attachments in the input', async () => {
+    seedDraft({ text: '', attachments: [note(1)] });
+    const { container } = await mount(null);
+    const input = await enter(container, '/stash just the words');
+    expect(stashed().map((entry) => [entry.text, entry.textAttachments.length])).toEqual([
+      ['just the words', 0],
+    ]);
+    expect(input?.value).toBe('');
+    expect(container.textContent).toContain('note-1.txt');
+    expect(document.body.textContent).toContain(messages.Composer.stash.keptAttachments);
+  });
 });

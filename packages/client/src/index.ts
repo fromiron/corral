@@ -2651,6 +2651,16 @@ export class WorkspacesApi {
   exportRunArchive(runId: string): Promise<Extract<RunArchive, { visibility: 'public' }>> {
     return this.send(`/runs/${encodeURIComponent(runId)}/export`);
   }
+  materializeJoinBranches(
+    runId: string,
+    splitActivationId: string,
+  ): Promise<{ branches: { armIndex: number; branch: string }[] }> {
+    return this.send(
+      `/runs/${encodeURIComponent(runId)}/join-worktrees/${encodeURIComponent(splitActivationId)}/materialize-branches`,
+      'POST',
+      {},
+    );
+  }
   registerInteractiveCanvas(registration: {
     html: string;
   }): Promise<import('@corral/contracts').InteractiveCanvas> {
@@ -2777,6 +2787,13 @@ export class WorkspacesApi {
       `/sessions/${encodeURIComponent(sessionId)}/images?${new URLSearchParams({ name })}`,
       { method: 'POST', headers: { 'content-type': 'image/png' }, body, signal },
     );
+  }
+  async imageBlob(sessionId: string, imageId: string): Promise<Blob> {
+    const response = await this.http.request(
+      `/sessions/${encodeURIComponent(sessionId)}/images/${encodeURIComponent(imageId)}`,
+    );
+    if (!response.ok) throw await apiError(response);
+    return response.blob();
   }
   imageUrl(sessionId: string, imageId: string): string {
     return `${this.http.baseUrl}/api/v1/sessions/${encodeURIComponent(sessionId)}/images/${encodeURIComponent(imageId)}`;

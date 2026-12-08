@@ -1086,6 +1086,7 @@ function RunWorkspace({
               {responding ? (
                 <RunResponseArea
                   session={session}
+                  sessionId={sessionId}
                   focusRef={response}
                   onOpenArtifact={openArtifact}
                   {...(panel === 'approval' ? { action: closeDetails } : {})}

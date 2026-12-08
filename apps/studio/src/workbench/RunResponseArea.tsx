@@ -13,6 +13,7 @@ import {
 import { type ReactNode, type Ref, useContext } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { useMergeInGit } from './mergeInGit.ts';
 
 /**
  * A run's one response area: its approvals, questions, extension requests and continue-or-stop
@@ -33,6 +34,7 @@ export function RunResponseArea({
   action,
   policySettingsAction,
   onRespond,
+  sessionId,
 }: {
   session: RunSessionStore;
   onOpenArtifact: (artifactVersionId: string) => void;
@@ -43,6 +45,7 @@ export function RunResponseArea({
   /** A way out of a tool card to the rules of later runs; navigation only. */
   policySettingsAction?: ReactNode;
   onRespond?: () => void;
+  sessionId?: string | null;
 }) {
   const tp = useTranslations('Presence');
   const m = useTranslations('RunMonitor');
@@ -50,6 +53,7 @@ export function RunResponseArea({
   // Where several runs' areas stand together (the tray), each is named by its run.
   const run = useContext(RequestRunContext);
   const waiting = useStore(session, (s) => pendingInteractions(s.events, s.projection).length);
+  const onMergeInGit = useMergeInGit(runId, sessionId);
   return (
     <section
       data-testid="run-needs-you"
@@ -66,6 +70,7 @@ export function RunResponseArea({
             {...(onRespond ? {} : { skip: isContinueDecision })}
             {...(action ? { action } : {})}
             {...(policySettingsAction && !onRespond ? { policySettingsAction } : {})}
+            {...(onMergeInGit ? { onMergeInGit } : {})}
           />
           <SecretRequestCard session={session} readOnly={Boolean(onRespond)} />
           {onRespond ? (

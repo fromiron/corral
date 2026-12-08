@@ -280,7 +280,10 @@ function toneClass(tone: ButtonTone | undefined, variant: ButtonVariant) {
     return variant === 'primary'
       ? '[--foreground:var(--destructive)] [--background:var(--destructive-contrast)]'
       : 'text-destructive-foreground hover:text-destructive-foreground';
-  if (tone === 'warning') return 'text-warning-foreground hover:text-warning-foreground';
+  if (tone === 'warning')
+    return variant === 'primary'
+      ? '[--foreground:var(--warning)] [--background:var(--warning-contrast)]'
+      : 'text-warning-foreground hover:text-warning-foreground';
   return undefined;
 }
 

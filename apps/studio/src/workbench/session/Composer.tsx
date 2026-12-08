@@ -61,8 +61,19 @@ import {
 import type { FileReference } from '../FilePanel.tsx';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
 import { usePreferences } from '../preferences.ts';
-import { stashPrompt, takeStashed, withRestored } from '../promptStash.ts';
-import { clearSentComposerDraft, readComposerDraft } from '../sessionDraft.ts';
+import {
+  PROMPT_STASH_MAX_ENTRIES,
+  PROMPT_STASH_MAX_SESSION_BYTES,
+  promptStash,
+  type StashEntry,
+  type StashRefusal,
+} from '../promptStash.ts';
+import {
+  clearSentComposerDraft,
+  composerDraftRevision,
+  readComposerDraft,
+  storeComposerDraft,
+} from '../sessionDraft.ts';
 import { useMentionSearch } from '../useMentionSearch.ts';
 import { useModelProfiles, useTeamRoles } from '../useModels.ts';
 import { type FolderState, UNKNOWN_FOLDER } from '../WorkFolderNotice.tsx';
@@ -785,7 +796,21 @@ function SessionComposer({
       );
     return null;
   };
-  const stashNow = (source: string) => {
+  const [stashing, setStashing] = useState(false);
+  const canStash = Boolean(text.trim() || attachments.length || images.length);
+  const stashRefusal = (reason: StashRefusal) =>
+    reason === 'full'
+      ? tc('stash.full', { max: PROMPT_STASH_MAX_ENTRIES })
+      : reason === 'overTotal'
+        ? tc('stash.overTotal', { size: `${PROMPT_STASH_MAX_SESSION_BYTES / 1024 / 1024} MiB` })
+        : tc(`stash.${reason}`);
+  const stillHere = (sessionId: string) => mounted.current && currentSession.current === sessionId;
+  const draftShape = () => {
+    const current = draft.currentDraft.current.draft;
+    return JSON.stringify([current.text, current.attachments, current.images]);
+  };
+  const stashText = async (source: string) => {
+    const sessionId = session.sessionId;
     const pinned: string[] = [];
     let unpinned = source;
     for (const attachment of draft.attachmentsRef.current) {
@@ -795,26 +820,127 @@ function SessionComposer({
       unpinned = removePin(unpinned, token);
     }
     const named = withoutMentions(unpinned, picked);
-    const rest = named.rest;
     const tokens = [...pinned, ...named.tokens];
-    const result = stashPrompt(session.sessionId, rest, {
-      id: crypto.randomUUID(),
-      createdAt: new Date().toISOString(),
-    });
-    if (!result.ok) return setNotice(tc(`stash.${result.reason}`));
-    applyText(tokens.length ? `${tokens.join(' ')} ` : '', null);
-    setNotice(
-      draft.attachmentsRef.current.length || images.length || tokens.length
-        ? tc('stash.keptAttachments')
-        : null,
-    );
-    input.current?.focus();
+    if (!named.rest.trim()) return setNotice(tc('stash.empty'));
+    const before = draftShape();
+    setStashing(true);
+    try {
+      const result = await promptStash.stash(sessionId, {
+        text: named.rest,
+        textAttachments: [],
+        pinTokens: {},
+        images: [],
+      });
+      if (!stillHere(sessionId)) return;
+      if (!result.ok) return setNotice(stashRefusal(result.reason));
+      if (draftShape() !== before) return;
+      applyText(tokens.length ? `${tokens.join(' ')} ` : '', null);
+      setNotice(
+        draft.attachmentsRef.current.length || images.length || tokens.length
+          ? tc('stash.keptAttachments')
+          : null,
+      );
+      input.current?.focus();
+    } finally {
+      if (mounted.current) setStashing(false);
+    }
   };
-  const restoreStashed = (id: string) => {
-    const entry = takeStashed(session.sessionId, id);
-    if (!entry) return;
-    write(withRestored(text, entry.text));
-    input.current?.focus();
+  const stashDraft = async () => {
+    const sessionId = session.sessionId;
+    const named = withoutMentions(text, picked);
+    const textAttachments = draft.attachmentsRef.current;
+    const held = new Set(textAttachments.map(textAttachmentKey));
+    const pinTokens = Object.fromEntries(
+      Object.entries(draft.pinTokensRef.current).filter(([key]) => held.has(key)),
+    );
+    if (!named.rest.trim() && !textAttachments.length && !images.length)
+      return setNotice(tc('stash.nothing'));
+    const before = draftShape();
+    const workspaces = services.workspaces;
+    setStashing(true);
+    try {
+      let blobs: { name: string; sha256: string; blob: Blob }[];
+      try {
+        blobs = await Promise.all(
+          images.map(async (image) => {
+            if (!workspaces) throw new Error('Image attachments require the local server.');
+            return {
+              name: image.name,
+              sha256: image.sha256,
+              blob: await workspaces.imageBlob(sessionId, image.imageId),
+            };
+          }),
+        );
+      } catch {
+        if (stillHere(sessionId)) setNotice(tc('stash.unavailable'));
+        return;
+      }
+      const result = await promptStash.stash(sessionId, {
+        text: named.rest,
+        textAttachments,
+        pinTokens,
+        images: blobs,
+      });
+      if (!stillHere(sessionId)) return;
+      if (!result.ok) return setNotice(stashRefusal(result.reason));
+      if (draftShape() !== before) return;
+      draft.resetAttachments();
+      draft.setAttachments([]);
+      draft.setImages([]);
+      applyText(named.tokens.length ? `${named.tokens.join(' ')} ` : '', null);
+      setNotice(named.tokens.length ? tc('stash.keptReferences') : null);
+      input.current?.focus();
+    } finally {
+      if (mounted.current) setStashing(false);
+    }
+  };
+  const restoreStashed = async (entry: StashEntry) => {
+    const sessionId = session.sessionId;
+    setStashing(true);
+    try {
+      const result = await promptStash.restore(sessionId, entry.id, {
+        current: () => {
+          const current = draft.currentDraft.current.draft;
+          return {
+            sessionId: currentSession.current,
+            revision: composerDraftRevision(sessionId),
+            text: current.text,
+            attachments: current.attachments ?? [],
+            images: current.images ?? [],
+            pinTokens: current.pinTokens ?? {},
+          };
+        },
+        upload: async (image) => {
+          if (!services.workspaces) throw new Error('Image attachments require the local server.');
+          return services.workspaces.uploadImage(sessionId, image.name, image.blob);
+        },
+        commit: (merged) => {
+          if (!stillHere(sessionId)) return false;
+          if (
+            storeComposerDraft(sessionId, { ...draft.currentDraft.current.draft, ...merged }) ===
+            null
+          )
+            return false;
+          draft.applyRestored(merged);
+          return true;
+        },
+      });
+      if (!stillHere(sessionId)) return;
+      setNotice(
+        result.ok
+          ? result.expired
+            ? tc('stash.restoredExpired', { count: result.expired })
+            : null
+          : result.reason === 'attachments'
+            ? tc('stash.restoreAttachments', { max: TEXT_ATTACHMENT_MAX_COUNT })
+            : result.reason === 'images'
+              ? tc('stash.restoreImages', { max: IMAGE_MAX_COUNT })
+              : tc('stash.restoreFailed'),
+      );
+      input.current?.focus();
+    } finally {
+      if (mounted.current) setStashing(false);
+    }
   };
   const aside = useAside({
     sessionId: session.sessionId,
@@ -852,9 +978,9 @@ function SessionComposer({
       keywords: ['stash', '보관'],
       takesValue: true,
       multiline: true,
-      disabled: !text.trim() || busy,
+      disabled: !text.trim() || busy || stashing,
       hint: tc('stash.empty'),
-      run: (value) => stashNow(value ?? ''),
+      run: (value) => void stashText(value ?? ''),
     },
   ];
   useRegisterCommands('composer-context', contextCommands);
@@ -1020,8 +1146,8 @@ function SessionComposer({
         <>
           <AttachMenu
             onAddReference={() => insertMentionTrigger(input.current, text, write)}
-            onStash={() => stashNow(text)}
-            stashDisabled={busy || !text.trim()}
+            onStash={() => void stashDraft()}
+            stashDisabled={busy || stashing || !canStash}
             serverMode={mode === 'server'}
             imagesDisabled={attachBusy || images.length >= IMAGE_MAX_COUNT}
             textDisabled={attachBusy || !textAttachable}
@@ -1035,10 +1161,10 @@ function SessionComposer({
           />
           <PromptStash
             sessionId={session.sessionId}
-            canStash={Boolean(text.trim())}
-            disabled={busy}
-            onStash={() => stashNow(text)}
-            onRestore={(entry) => restoreStashed(entry.id)}
+            canStash={canStash}
+            disabled={busy || stashing}
+            onStash={() => void stashDraft()}
+            onRestore={(entry) => void restoreStashed(entry)}
           />
         </>
       }

@@ -195,6 +195,7 @@ export { ExternalAccess, type ExternalAccessLevel } from './ExternalAccess.tsx';
 export { FailureNotice } from './FailureNotice.tsx';
 export { HarnessDetails } from './HarnessDetails.tsx';
 export { answeredExtensionNotices, InteractionPanel } from './InteractionPanel.tsx';
+export type { JoinBranch, MergeInGit } from './JoinWorktreesCard.tsx';
 export { MessageBody } from './MessageBody.tsx';
 export {
   ModelSelect,

@@ -159,18 +159,36 @@ export function readComposerDraft(sessionId: string): ComposerDraft {
   }
 }
 
-export function writeComposerDraft(sessionId: string, draft: ComposerDraft) {
-  const value = serializeComposerDraft(draft);
+function recordRevision(sessionId: string, value: string | null) {
   const previous = revisions.get(sessionId);
   const revision = previous?.value === value ? previous.revision : (previous?.revision ?? 0) + 1;
   revisions.set(sessionId, { value, revision });
+  return revision;
+}
+
+function persistDraft(sessionId: string, value: string | null) {
+  if (value) window.localStorage.setItem(key(sessionId), value);
+  else window.localStorage.removeItem(key(sessionId));
+}
+
+export function writeComposerDraft(sessionId: string, draft: ComposerDraft) {
+  const value = serializeComposerDraft(draft);
   try {
-    if (value) window.localStorage.setItem(key(sessionId), value);
-    else window.localStorage.removeItem(key(sessionId));
+    persistDraft(sessionId, value);
   } catch {
     // The draft remains usable in the current page when storage is unavailable.
   }
-  return revision;
+  return recordRevision(sessionId, value);
+}
+
+export function storeComposerDraft(sessionId: string, draft: ComposerDraft): number | null {
+  const value = serializeComposerDraft(draft);
+  try {
+    persistDraft(sessionId, value);
+  } catch {
+    return null;
+  }
+  return recordRevision(sessionId, value);
 }
 
 export function composerDraftRevision(sessionId: string) {
@@ -235,6 +253,42 @@ export function writeDraft(sessionId: string, text: string) {
 
 export const joinCarriedAnswer = (draft: string, answer: string) =>
   draft.trim() ? `${draft.trimEnd()}\n\n${answer}` : answer;
+
+export function mergeTakenBack(
+  current: {
+    text: string;
+    attachments: readonly TextAttachment[];
+    images: readonly ImageAttachment[];
+  },
+  incoming: {
+    text: string;
+    attachments?: readonly TextAttachment[];
+    images?: readonly ImageAttachment[];
+  },
+) {
+  const fresh = !current.text.trim() && !current.attachments.length && !current.images.length;
+  if (fresh)
+    return {
+      fresh,
+      text: incoming.text,
+      attachments: [...(incoming.attachments ?? [])],
+      images: [...(incoming.images ?? [])],
+    };
+  const held = new Set(current.attachments.map(textAttachmentKey));
+  const heldImages = new Set(current.images.map((image) => image.imageId));
+  return {
+    fresh,
+    text: incoming.text ? joinCarriedAnswer(current.text, incoming.text) : current.text,
+    attachments: [
+      ...current.attachments,
+      ...(incoming.attachments ?? []).filter((item) => !held.has(textAttachmentKey(item))),
+    ],
+    images: [
+      ...current.images,
+      ...(incoming.images ?? []).filter((image) => !heldImages.has(image.imageId)),
+    ],
+  };
+}
 
 export function carryAnswerToDraft(sessionId: string, text: string) {
   const event = new CustomEvent(CARRY_ANSWER, { detail: { sessionId, text }, cancelable: true });

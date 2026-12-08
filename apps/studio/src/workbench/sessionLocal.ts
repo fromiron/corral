@@ -1,4 +1,4 @@
-import { clearStash } from './promptStash.ts';
+import { promptStash } from './promptStash.ts';
 import { clearSessionDraft } from './sessionDraft.ts';
 
 const handoffPrefix = (sessionId: string) => `corral:meeting-handoff:${sessionId}:`;
@@ -27,7 +27,7 @@ export function sessionHandoffDraftCount(sessionId: string) {
 /** Composer text, stashed prompts, handoff drafts and the meeting's view state for a deleted session. */
 export function clearDeletedSessionLocal(sessionId: string) {
   clearSessionDraft(sessionId);
-  clearStash(sessionId);
+  void promptStash.removeSession(sessionId);
   const meeting = meetingKeys(sessionId);
   for (const key of storageKeys(
     (item) => item.startsWith(handoffPrefix(sessionId)) || meeting.includes(item),

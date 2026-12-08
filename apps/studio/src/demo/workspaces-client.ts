@@ -39,6 +39,7 @@ export function createDemoWorkspaces(
     settleSession: noGit,
     sessionTriage: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
+    materializeJoinBranches: noGit,
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
     proofBrief: noGit,
@@ -91,6 +92,9 @@ export function createDemoWorkspaces(
     },
     stopPreview: async () => {},
     uploadImage: async () => {
+      throw new Error('Image attachments require the local server.');
+    },
+    imageBlob: async () => {
       throw new Error('Image attachments require the local server.');
     },
     imageUrl: () => '',

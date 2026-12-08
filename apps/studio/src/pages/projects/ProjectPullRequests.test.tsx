@@ -1,0 +1,258 @@
+// @vitest-environment jsdom
+import { ApiError } from '@corral/client';
+import type {
+  ProjectPullRequestFilter,
+  ProjectPullRequestItem,
+  ProjectPullRequestList,
+} from '@corral/contracts';
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from '@tanstack/react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { ProjectPullRequests } from './ProjectPullRequests.tsx';
+
+Element.prototype.getAnimations ??= () => [];
+const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
+
+const disposals: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const dispose of disposals.splice(0)) await dispose();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+const OBSERVED = '2026-12-07T09:30:00.000Z';
+const item = (
+  number: number,
+  extra: Partial<ProjectPullRequestItem> = {},
+): ProjectPullRequestItem => ({
+  number,
+  title: `Change ${number}`,
+  url: `https://github.com/acme/widgets/pull/${number}`,
+  isDraft: false,
+  headRefName: `feature-${number}`,
+  baseRefName: 'main',
+  checks: null,
+  author: 'octo',
+  headRefOid: 'a'.repeat(40),
+  isFork: false,
+  reviewDecision: null,
+  updatedAt: OBSERVED,
+  linkedSession: null,
+  ...extra,
+});
+const ready = (
+  filter: ProjectPullRequestFilter,
+  items: ProjectPullRequestItem[],
+  truncated = false,
+): Extract<ProjectPullRequestList, { kind: 'ready' }> => ({
+  kind: 'ready',
+  repository: 'acme/widgets',
+  filter,
+  observedAt: OBSERVED,
+  truncated,
+  items,
+});
+
+async function settle() {
+  for (let i = 0; i < 6; i++)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+}
+
+async function render(automation: Record<string, unknown>) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  fixture.services = { mode: 'server', automation };
+  const root = createRootRoute({ component: () => <Outlet /> });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      createRoute({
+        getParentRoute: () => root,
+        path: '/projects/$projectId',
+        component: () => <ProjectPullRequests projectId="alpha" />,
+      }),
+      createRoute({
+        getParentRoute: () => root,
+        path: '/sessions/$sessionId',
+        component: () => <p>session</p>,
+      }),
+    ]),
+    history: createMemoryHistory({ initialEntries: ['/projects/alpha'] }),
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const reactRoot = createRoot(container);
+  disposals.push(async () => {
+    await act(async () => reactRoot.unmount());
+    container.remove();
+  });
+  await act(async () => {
+    reactRoot.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <RouterProvider router={router} />
+      </IntlProvider>,
+    );
+    await router.load();
+  });
+  await settle();
+  const row = (number: number) =>
+    container.querySelector<HTMLElement>(`[data-pull-request-number="${number}"]`);
+  const buttons = (scope: Element | null) =>
+    [...(scope?.querySelectorAll<HTMLElement>('button, a') ?? [])].map((node) =>
+      node.textContent?.trim(),
+    );
+  return { container, router, row, buttons };
+}
+
+it('gives each row one action: its linked session, a review to open, or GitHub for a fork', async () => {
+  const list = ready('all', [
+    item(1, {
+      linkedSession: { sessionId: 'session_9', title: 'Review the parser', kind: 'review' },
+    }),
+    item(2),
+    item(3, { isFork: true }),
+  ]);
+  const f = await render({ listProjectPullRequests: vi.fn(async () => list) });
+  const linked = f.row(1)?.querySelector('a');
+  expect(linked?.getAttribute('href')).toBe('/sessions/session_9');
+  expect(linked?.getAttribute('aria-label')).toBe('Open session: Review the parser');
+  expect(f.buttons(f.row(1))).toEqual(['Review the parser']);
+  expect(f.buttons(f.row(2))).toEqual(['Open review']);
+  const fork = f.row(3);
+  expect(fork?.textContent).toContain('Fork');
+  const link = fork?.querySelector('a');
+  expect(f.buttons(fork)).toEqual(['View on GitHub']);
+  expect(link?.getAttribute('href')).toBe('https://github.com/acme/widgets/pull/3');
+  expect(link?.getAttribute('target')).toBe('_blank');
+  expect(link?.getAttribute('rel')).toContain('noopener');
+  const described = document.getElementById(link?.getAttribute('aria-describedby') ?? '');
+  expect(described?.textContent).toBe(
+    'A PR opened from a fork cannot be opened as a review session here.',
+  );
+});
+
+it('opens a review once and goes to its Changes brief, and says why on that row when it cannot', async () => {
+  const createPrReviewSession = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(404, 'TARGET_NOT_FOUND', 'pull request not found'))
+    .mockResolvedValueOnce({ session: { sessionId: 'session_new' }, created: true });
+  const f = await render({
+    listProjectPullRequests: vi.fn(async () => ready('all', [item(7), item(8)])),
+    createPrReviewSession,
+  });
+  const open = () =>
+    [...(f.row(7)?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'Open review',
+    );
+  await act(async () => open()?.click());
+  await settle();
+  const alerts = [...f.container.querySelectorAll('[role="alert"]')];
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).toContain('#7');
+  expect(f.row(7)?.parentElement?.contains(alerts[0] ?? null)).toBe(true);
+  await act(async () => open()?.click());
+  await settle();
+  expect(createPrReviewSession).toHaveBeenCalledTimes(2);
+  expect(createPrReviewSession).toHaveBeenLastCalledWith(
+    'alpha',
+    expect.objectContaining({ number: 7 }),
+  );
+  expect(f.router.state.location.pathname).toBe('/sessions/session_new');
+  expect(f.router.state.location.search).toEqual({ panel: 'changes', brief: true });
+});
+
+it('reads the new filter when it changes and never shows one filter’s rows under another', async () => {
+  let release: (value: ProjectPullRequestList) => void = () => {};
+  const listProjectPullRequests = vi.fn(
+    async (_project: string, filter: ProjectPullRequestFilter) =>
+      filter === 'all'
+        ? ready('all', [item(1), item(2)])
+        : new Promise<ProjectPullRequestList>((resolve) => {
+            release = resolve;
+          }),
+  );
+  const f = await render({ listProjectPullRequests });
+  expect(f.row(1)).not.toBeNull();
+  await act(async () => f.container.querySelector<HTMLButtonElement>('[role=combobox]')?.click());
+  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+    (node) => node.textContent === 'My PRs',
+  );
+  await act(async () => option?.focus());
+  await act(async () =>
+    option?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  );
+  await settle();
+  expect(listProjectPullRequests).toHaveBeenLastCalledWith('alpha', 'mine');
+  expect(f.row(1)).toBeNull();
+  expect(f.container.querySelector('[role="status"]')?.textContent).toBe('Loading…');
+  await act(async () => release(ready('mine', [item(5)])));
+  await settle();
+  expect(f.row(5)).not.toBeNull();
+  expect(f.row(1)).toBeNull();
+});
+
+it('marks a cut list once, and names an empty list in one title line', async () => {
+  const truncated = await render({
+    listProjectPullRequests: vi.fn(async () => ready('all', [item(1)], true)),
+  });
+  expect(truncated.container.textContent).toContain('Partly read');
+  for (const dispose of disposals.splice(0)) await dispose();
+  const empty = await render({ listProjectPullRequests: vi.fn(async () => ready('all', [])) });
+  const box = empty.container.querySelector('[data-slot="empty-state"]');
+  expect(box?.textContent).toBe('No open pull requests');
+  expect(empty.container.textContent).not.toContain('Partly read');
+});
+
+it('without gh says so alone, or above the last rows it observed', async () => {
+  const alone = await render({
+    listProjectPullRequests: vi.fn(async () => ({
+      kind: 'gh_missing',
+      repository: 'acme/widgets',
+      filter: 'all',
+      lastObserved: null,
+    })),
+  });
+  expect(alone.container.querySelector('[data-slot="empty-state"]')?.textContent).toBe(
+    'Install the GitHub CLI (gh) to see the pull request list here',
+  );
+  expect(alone.container.querySelector('time')).toBeNull();
+  for (const dispose of disposals.splice(0)) await dispose();
+  const kept = await render({
+    listProjectPullRequests: vi.fn(async () => ({
+      kind: 'gh_missing',
+      repository: 'acme/widgets',
+      filter: 'all',
+      lastObserved: ready('all', [item(4)]),
+    })),
+  });
+  expect(kept.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'Install the GitHub CLI (gh) to see the pull request list here',
+  );
+  expect(kept.row(4)).not.toBeNull();
+  expect(kept.container.querySelector('time')?.getAttribute('dateTime')).toBe(OBSERVED);
+  expect(kept.container.querySelector('[data-slot="empty-state"]')).toBeNull();
+});
