@@ -5937,6 +5937,7 @@
     "fullSearch": "Run an untruncated search before replacing."
   },
   "ContentSearch": {
+    "sourceUnreadable": "Couldn’t read the source folder",
     "worktreeUnreadable": "Couldn’t read the worktree",
     "replace": "Replace all",
     "mode": "Search mode",

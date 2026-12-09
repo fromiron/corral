@@ -126,6 +126,7 @@ async function mount(editing = false, dirty = false) {
             api={api}
             edits={editing ? (edits as unknown as WorkspacesApi) : undefined}
             owner={owner}
+            sessionId={value.sessionId}
             target={value}
             onOpenDocument={open}
           />

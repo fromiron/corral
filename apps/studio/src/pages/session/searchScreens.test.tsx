@@ -258,12 +258,10 @@ it('opens a direct-folder match at its line with the current read-only bytes', a
   vi.spyOn(api, 'worktree').mockResolvedValue(null);
   vi.spyOn(api, 'binding').mockResolvedValue({ ...bound, trusted: true, missing: false });
   localStorage.setItem('corral:work-place:' + world.sessionId, JSON.stringify('direct'));
-  const source = vi
-    .spyOn(api, 'readFile')
-    .mockResolvedValue({
-      path: 'notes.md',
-      content: { kind: 'text', text: 'first\ncurrent bytes', bytes: 19 },
-    });
+  const source = vi.spyOn(api, 'readFile').mockResolvedValue({
+    path: 'notes.md',
+    content: { kind: 'text', text: 'first\ncurrent bytes' },
+  });
   const copy = vi.spyOn(api, 'readDocument');
   const search = vi.spyOn(api, 'searchContents').mockImplementation(async (_id, req) => ({
     ...req,

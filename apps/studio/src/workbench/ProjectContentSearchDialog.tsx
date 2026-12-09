@@ -1,3 +1,4 @@
+import type { WorkspaceBindingView } from '@corral/client';
 import type { TextRange } from '@corral/contracts';
 import { Button, Dialog, DialogContent, DialogPanel, DialogTitle } from '@corral/react/components';
 import { useRef, useState } from 'react';
@@ -6,16 +7,19 @@ import { useRegisterCommands } from '../commandRegistry.ts';
 import { useServices } from '../services.tsx';
 import { shortcutLabel } from '../shortcuts.ts';
 import { ContentSearch } from './ContentSearch.tsx';
+import { contentSearchTarget, usesSourceFolder } from './contentSearchTarget.ts';
 import type { DocumentStore } from './documents/store.ts';
-import type { OpenDocumentRequest } from './FilePanel.tsx';
-import { useReading } from './reading.ts';
-import { serverResult } from './workspaceReading.ts';
+import type { SearchDocumentRequest } from './FilePanel.tsx';
+import { readWorkspaceAgain } from './workspaceEvents.ts';
+import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 interface Props {
   sessionId: string;
   projectId: string;
+  binding: WorkspaceBindingView | null | undefined;
+  bindingFailed: boolean;
   owner: DocumentStore | null;
-  openDocument(request: OpenDocumentRequest, range?: TextRange): boolean;
+  openDocument(request: SearchDocumentRequest, range?: TextRange): boolean;
   prepare(): void;
 }
 
@@ -62,7 +66,7 @@ export function ProjectContentSearchDialog(props: Props) {
       >
         <DialogTitle className="sr-only">{t('findProject')}</DialogTitle>
         <DialogPanel>
-          <SearchWorktree
+          <SearchWorkingFolder
             {...props}
             close={() => {
               navigated.current = true;
@@ -75,9 +79,11 @@ export function ProjectContentSearchDialog(props: Props) {
   );
 }
 
-function SearchWorktree({
+function SearchWorkingFolder({
   sessionId,
   projectId,
+  binding,
+  bindingFailed,
   owner,
   openDocument,
   prepare,
@@ -86,22 +92,42 @@ function SearchWorktree({
   const { workspaces, workspaceId } = useServices();
   const t = useTranslations('ContentSearch');
   const files = useTranslations('Files');
+  const place = useTranslations('Composer.workPlace');
   const [attempt, setAttempt] = useState(0);
-  const read = useReading(`content-target:${sessionId}`, String(attempt), () =>
+  const read = useWorkspaceReading(['content-target', sessionId], attempt, () =>
     serverResult(workspaces?.worktree(sessionId)),
   );
-  if (read.state === 'loading') return <p role="status">{t('searching')}</p>;
-  if (read.state === 'failed' || read.value?.missing || !owner || !workspaces || !workspaceId)
+  const copy = read.value;
+  if (
+    read.state === 'loading' ||
+    (read.state === 'ready' && !copy && binding === undefined && !bindingFailed)
+  )
+    return <p role="status">{t('searching')}</p>;
+  const sourceFailed =
+    read.state === 'ready' &&
+    !copy &&
+    (bindingFailed || (binding?.missing && usesSourceFolder(sessionId, binding)));
+  if (
+    read.state === 'failed' ||
+    copy?.missing ||
+    sourceFailed ||
+    !owner ||
+    !workspaces ||
+    !workspaceId
+  )
     return (
       <div className="flex items-center gap-2">
-        <p role="alert">{t('worktreeUnreadable')}</p>
-        <Button variant="tertiary" onClick={() => setAttempt((n) => n + 1)}>
+        <p role="alert">{t(sourceFailed ? 'sourceUnreadable' : 'worktreeUnreadable')}</p>
+        <Button
+          variant="tertiary"
+          onClick={() => (sourceFailed ? readWorkspaceAgain() : setAttempt((n) => n + 1))}
+        >
           {files('retry')}
         </Button>
       </div>
     );
-  const copy = read.value;
-  if (!copy || copy.removedAt)
+  const target = contentSearchTarget(workspaceId, projectId, sessionId, copy, binding);
+  if (!target)
     return (
       <div className="flex flex-col items-start gap-2">
         <p>{t('needsCopyPreparation')}</p>
@@ -121,14 +147,9 @@ function SearchWorktree({
       api={workspaces}
       edits={workspaces}
       owner={owner}
-      target={{
-        hostId: workspaceId,
-        projectId,
-        sessionId,
-        bindingId: copy.bindingId,
-        copyGeneration: copy.copyGeneration,
-      }}
-      targetLabel={files('copyHeading')}
+      sessionId={sessionId}
+      target={target}
+      targetLabel={place('kind' in target ? 'direct' : 'worktree')}
       onOpenDocument={(request, range) => {
         const opened = openDocument(request, range);
         if (opened) close();

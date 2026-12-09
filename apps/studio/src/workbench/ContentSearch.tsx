@@ -2,9 +2,9 @@ import type { WorkspacesApi } from '@corral/client';
 import type {
   ContentSearchMatch,
   ContentSearchResult,
+  ContentSearchTarget,
   FileEditProposal,
   TextRange,
-  WorkspaceTarget,
 } from '@corral/contracts';
 import { Button, Input, Switch } from '@corral/react/components';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -12,25 +12,27 @@ import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStor
 import { useTranslations } from 'use-intl';
 import type { DocumentStore } from './documents/store.ts';
 import { EditProposals } from './EditProposalReview.tsx';
-import type { OpenDocumentRequest } from './FilePanel.tsx';
+import type { SearchDocumentRequest } from './FilePanel.tsx';
 import { useWorkspaceSearch } from './searchData.ts';
 
 const focusSearchInput = (input: HTMLInputElement | null) => input?.focus();
 
-const targetKey = (target: WorkspaceTarget) =>
-  JSON.stringify([
-    target.hostId,
-    target.projectId,
-    target.bindingId,
-    target.sessionId,
-    target.copyGeneration,
-  ]);
+const targetKey = (target: ContentSearchTarget) =>
+  'kind' in target
+    ? JSON.stringify(['project', target.id, target.bindingId])
+    : JSON.stringify([
+        target.hostId,
+        target.projectId,
+        target.bindingId,
+        target.sessionId,
+        target.copyGeneration,
+      ]);
 
-/** Search only saved bytes. Opening a result never substitutes a disk result for a draft. */
 export function ContentSearch({
   api,
   edits,
   owner,
+  sessionId,
   target,
   onOpenDocument,
   modeControl,
@@ -39,12 +41,14 @@ export function ContentSearch({
   api: Pick<WorkspacesApi, 'readDocument'>;
   edits?: Pick<WorkspacesApi, keyof WorkspacesApi>;
   owner: DocumentStore;
-  target: WorkspaceTarget;
-  onOpenDocument: (document: OpenDocumentRequest, range?: TextRange) => boolean;
+  sessionId: string;
+  target: ContentSearchTarget;
+  onOpenDocument: (document: SearchDocumentRequest, range?: TextRange) => boolean;
   modeControl?: ReactNode;
   targetLabel?: string;
 }) {
-  const { contents } = useWorkspaceSearch(target.sessionId);
+  const { contents } = useWorkspaceSearch(sessionId);
+  const source = 'kind' in target;
   const t = useTranslations('ContentSearch');
   const te = useTranslations('FileEdits');
   const files = useTranslations('Files');
@@ -68,7 +72,6 @@ export function ContentSearch({
   const current = useRef(scope);
   current.current = scope;
   const scroll = useRef<HTMLDivElement>(null);
-  // Search reads saved files; that it leaves drafts out matters only while this copy has one.
   const hasDraft = useSyncExternalStore(
     owner.subscribe,
     () =>
@@ -151,7 +154,14 @@ export function ContentSearch({
         (entry.dirty || entry.saving || entry.pendingSave || entry.conflict),
     );
   const previewReplace = async () => {
-    if (!edits || !result || result.truncated || !result.matches.length || phase === 'preparing')
+    if (
+      source ||
+      !edits ||
+      !result ||
+      result.truncated ||
+      !result.matches.length ||
+      phase === 'preparing'
+    )
       return;
     if (affectedDraft(result.matches.map((match) => match.path))) {
       setError(te('dirty'));
@@ -213,7 +223,12 @@ export function ContentSearch({
     const currentResult = () => revision === epoch.current && current.current === scope;
     setError(null);
     try {
-      const file = await api.readDocument(target.sessionId, match.path);
+      if (source) {
+        if (!onOpenDocument({ source: 'original', path: match.path }, match.range))
+          setError(t('openFailed'));
+        return;
+      }
+      const file = await api.readDocument(sessionId, match.path);
       if (!currentResult()) return;
       if (
         targetKey(file.target) !== targetKey(target) ||
@@ -291,6 +306,10 @@ export function ContentSearch({
                 if (event.key === 'Enter') event.preventDefault();
                 return;
               }
+              if (event.key === 'Escape' && !targetLabel) {
+                cancel();
+                return;
+              }
               const count = result?.matches.length ?? 0;
               if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                 event.preventDefault();
@@ -329,7 +348,7 @@ export function ContentSearch({
       {hasDraft ? <p className="text-caption text-muted-foreground">{t('diskOnly')}</p> : null}
       {failed ? (
         <div role="alert" className="flex items-center gap-2 text-caption">
-          <span>{t('worktreeUnreadable')}</span>
+          <span>{t(source ? 'sourceUnreadable' : 'worktreeUnreadable')}</span>
           <Button variant="ghost" onClick={() => void search()}>
             {files('retry')}
           </Button>
@@ -358,7 +377,7 @@ export function ContentSearch({
           {t('truncated')}
         </p>
       ) : null}
-      {edits?.previewFileEdits && result?.matches.length ? (
+      {!source && edits?.previewFileEdits && result?.matches.length ? (
         <details className="fill-group p-2">
           <summary className="cursor-pointer text-caption">{t('replace')}</summary>
           <div className="mt-2 flex flex-col gap-2">
@@ -388,7 +407,7 @@ export function ContentSearch({
           </div>
         </details>
       ) : null}
-      {edits?.fileEditProposals ? (
+      {!source && edits?.fileEditProposals ? (
         <EditProposals
           api={edits}
           owner={owner}

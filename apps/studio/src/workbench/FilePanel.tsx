@@ -26,6 +26,7 @@ import { useRemembered } from '../pages/Workbench.tsx';
 import { useServices } from '../services.tsx';
 import { formatChord } from '../shortcuts.ts';
 import { ContentSearch } from './ContentSearch.tsx';
+import { contentSearchTarget, usesSourceFolder } from './contentSearchTarget.ts';
 import type { AttachmentCapture } from './context/bridge.ts';
 import { publishTreeSource } from './DocumentHeader.tsx';
 import { DocumentPanel } from './DocumentPanel.tsx';
@@ -87,6 +88,7 @@ export interface OpenDocumentRequest {
   target: WorkspaceTarget;
   path: string;
 }
+export type SearchDocumentRequest = OpenDocumentRequest | { source: 'original'; path: string };
 export const referenceText = ({ path, start, end }: FileReference) =>
   `@${path.includes(' ') ? JSON.stringify(path) : path}:L${start}${end === start ? '' : `-L${end}`}`;
 
@@ -110,7 +112,7 @@ export function FilePanel({
   runs?: readonly RunSummary[];
   onReference: (reference: FileReference) => void;
   onAttach?: (attachment: TextAttachment, capture: AttachmentCapture) => void | Promise<void>;
-  onOpenDocument?: (document: OpenDocumentRequest, range?: TextRange) => boolean;
+  onOpenDocument?: (document: SearchDocumentRequest, range?: TextRange) => boolean;
   /** A file of the project's source folder opens its read-only 문서 tab. */
   onOpenOriginal?: (path: string) => boolean;
   /** At the head's end: the tree column's close. */
@@ -118,6 +120,7 @@ export function FilePanel({
 }) {
   const t = useTranslations('Desktop');
   const tf = useTranslations('Files');
+  const place = useTranslations('Composer.workPlace');
   const tq = useTranslations('QuickOpen');
   const te = useTranslations('Documents');
   // A kept file's row grows with its path: the control height of the interface density is its least.
@@ -138,14 +141,14 @@ export function FilePanel({
     null,
   );
   const source = savedSource === 'project' || savedSource === 'session' ? savedSource : undefined;
-  const { scope, list, hasCopy, copy, loading, error, refresh } = useWorkspaceFiles(
+  const [tree, updateTree] = useTreeState(sessionId);
+  const { query, searchMode, resultsOn, filterClosed } = tree;
+  const { scope, list, hasCopy, copy, binding, loading, error, refresh } = useWorkspaceFiles(
     projectId,
     sessionId,
     source,
+    searchMode === 'names',
   );
-  // Opened folders, the filter and the results filter outlast this screen (fileTreeState.ts).
-  const [tree, updateTree] = useTreeState(sessionId);
-  const { query, searchMode, resultsOn, filterClosed } = tree;
   const setQuery = (next: string) => updateTree({ query: next });
   const setSearchMode = (next: TreeState['searchMode']) => updateTree({ searchMode: next });
   const setResultsOn = (next: boolean) => updateTree({ resultsOn: next });
@@ -542,7 +545,7 @@ export function FilePanel({
       </section>
     ) : null;
   const fileSetup =
-    scope?.kind === 'project' && !hasCopy && !loading ? (
+    searchMode === 'names' && scope?.kind === 'project' && !hasCopy && !loading ? (
       <SourceReadOnlyNote sessionId={sessionId} />
     ) : null;
   if (!scope && !loading)
@@ -589,15 +592,14 @@ export function FilePanel({
       ]}
     />
   );
-  const searchTarget: WorkspaceTarget | null =
-    scopeKind === 'session' && copy && workspaceId && !copy.missing && !copy.removedAt
-      ? {
-          hostId: workspaceId,
-          projectId,
-          sessionId,
-          bindingId: copy.bindingId,
-          copyGeneration: copy.copyGeneration,
-        }
+  const searchTarget =
+    scopeKind === 'project' && hasCopy
+      ? null
+      : contentSearchTarget(workspaceId, projectId, sessionId, copy, binding);
+  const unreadable = copy?.missing
+    ? 'worktreeUnreadable'
+    : binding?.missing && usesSourceFolder(sessionId, binding)
+      ? 'sourceUnreadable'
       : null;
   return (
     <div
@@ -622,7 +624,13 @@ export function FilePanel({
         <div className="min-w-0">
           {searchMode === 'contents' ? (
             <span className="text-caption text-muted-foreground">
-              {t(scopeKind === 'project' ? 'sourceFolder' : 'sessionCopy')}
+              {place(
+                (scopeKind === 'project' && hasCopy) ||
+                  (searchTarget && 'kind' in searchTarget) ||
+                  unreadable === 'sourceUnreadable'
+                  ? 'direct'
+                  : 'worktree',
+              )}
             </span>
           ) : (
             <Select
@@ -699,6 +707,7 @@ export function FilePanel({
             api={workspaces}
             edits={workspaces}
             owner={owner}
+            sessionId={sessionId}
             target={searchTarget}
             onOpenDocument={onOpenDocument}
             modeControl={searchModeControl}
@@ -714,10 +723,17 @@ export function FilePanel({
                 className="min-w-0 max-w-full flex-[1_0_10rem]"
               />
             </div>
-            <p className="text-caption text-muted-foreground">
-              {ts(hasCopy ? 'needsCopy' : 'needsCopyPreparation')}
+            <p
+              className="text-caption text-muted-foreground"
+              role={unreadable ? 'alert' : undefined}
+            >
+              {ts(unreadable ?? (hasCopy ? 'needsCopy' : 'needsCopyPreparation'))}
             </p>
-            {hasCopy && scopeKind === 'project' ? (
+            {unreadable ? (
+              <Button variant="tertiary" className="self-start" onClick={refresh}>
+                {tf('retry')}
+              </Button>
+            ) : hasCopy && scopeKind === 'project' ? (
               <Button
                 variant="tertiary"
                 className="self-start"
