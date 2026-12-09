@@ -209,7 +209,7 @@ export class PullRequestWatcher {
 
   leave(sessionId: string, branch: string | null): Promise<void> {
     return this.inTurn(sessionId, async () => {
-      if ((await this.deps.branch(sessionId)) !== branch) return;
+      if ((await this.deps.branch(sessionId)) !== branch || this.closed) return;
       const row = this.row(sessionId);
       if (row && !row.ended_at && row.branch !== branch) await this.end(row, 'branch_changed');
     });
@@ -236,8 +236,8 @@ export class PullRequestWatcher {
     chosen?: WatchedPr | null,
     comments?: CommentRead,
   ): Promise<{ source: string; at: string } | undefined> {
-    if ((await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
-    if ((await this.deps.branch(sessionId)) !== context.branch) return;
+    if (this.closed || (await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
+    if ((await this.deps.branch(sessionId)) !== context.branch || this.closed) return;
     const found = this.row(sessionId);
     const row = found && !found.ended_at ? found : null;
     const open = chosen === undefined ? (prs.find((pr) => pr.state === 'OPEN') ?? null) : chosen;
@@ -331,16 +331,18 @@ export class PullRequestWatcher {
   }
 
   async onRunEnded(sessionId: string): Promise<void> {
-    if ((await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
+    if (this.closed || (await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
     return this.refresh(sessionId);
   }
 
   private async refresh(sessionId: string) {
+    if (this.closed) return;
     const before = this.row(sessionId);
     const startedAt = this.comments.startedAt(before);
     const read = await this.deps.read(sessionId).catch(() => false);
     if (read !== false || !startedAt || !before) return;
     await this.inTurn(sessionId, async () => {
+      if (this.closed) return;
       const current = this.row(sessionId);
       if (current?.number === before.number && this.comments.startedAt(current) === startedAt)
         this.comments.failed(current);

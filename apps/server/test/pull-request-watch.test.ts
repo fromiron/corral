@@ -45,6 +45,7 @@ async function setup(
   options: {
     started?: boolean;
     failSave?: () => boolean;
+    read?: () => Promise<boolean>;
     startedFirst?: boolean;
     db?: Db;
     sessionId?: string;
@@ -109,6 +110,7 @@ async function setup(
       return dismissed.ok;
     },
     read: async (id) => {
+      if (options.read) return options.read();
       if (branch) await watcher.observe(id, contextOf(branch), listed, 'server', openOf(listed));
     },
     branch: async () => branch,
@@ -837,4 +839,25 @@ it('excludes review sessions from registration, restart polling, wake enqueue an
   expect(restarted.watcher.inboxItems(await f.repository.listSessions('default'))).toEqual([]);
   restarted.watcher.close();
   f.db.close();
+});
+
+it('finishes an in-flight PR read after server shutdown without writing a watch failure', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const started = Promise.withResolvers<void>();
+  const f = await setup({
+    read: () => {
+      started.resolve();
+      return pending.promise;
+    },
+  });
+  await f.screen(pr());
+  const session = await f.repository.getSession(f.sessionId);
+  if (!session) throw new Error('Missing session');
+  await f.watcher.setCommentWatch(session, 12, true);
+  const read = f.watcher.onRunEnded(f.sessionId);
+  await started.promise;
+  f.watcher.close();
+  f.db.close();
+  pending.resolve(false);
+  await expect(read).resolves.toBeUndefined();
 });
