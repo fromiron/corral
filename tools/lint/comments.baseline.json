@@ -625,7 +625,7 @@
     "apps/studio/src/workbench/FilePreview.tsx": 3,
     "apps/studio/src/workbench/FileTree.tsx": 12,
     "apps/studio/src/workbench/GitCloneFolder.tsx": 1,
-    "apps/studio/src/workbench/GitPanel.tsx": 17,
+    "apps/studio/src/workbench/GitPanel.tsx": 14,
     "apps/studio/src/workbench/HarnessRoleSettings.tsx": 2,
     "apps/studio/src/workbench/HunkActions.tsx": 8,
     "apps/studio/src/workbench/HunkNavigator.tsx": 7,

@@ -135,7 +135,6 @@
     "apps/studio/src/workbench/GitConflicts.tsx": 1,
     "apps/studio/src/workbench/GitHunks.tsx": 1,
     "apps/studio/src/workbench/GitPanel.tsx": 6,
-    "apps/studio/src/workbench/GitSequence.tsx": 1,
     "apps/studio/src/workbench/HarnessRoleSettings.tsx": 2,
     "apps/studio/src/workbench/HunkActions.tsx": 1,
     "apps/studio/src/workbench/HunkNavigator.tsx": 2,

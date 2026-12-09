@@ -4607,7 +4607,12 @@
     "unavailable": "이 요청은 이제 그때 그대로 다시 실행할 수 없습니다",
     "setup": "가지 대화의 사본을 준비하고 있습니다…",
     "failed": "요청을 다시 실행하지 못했습니다: {message}",
-    "activeRun": "요청을 다시 실행하려면 진행 중인 실행과 정리가 끝나야 합니다. 실행 종료를 확인한 뒤 다시 시도하세요."
+    "activeRun": "요청을 다시 실행하려면 진행 중인 실행과 정리가 끝나야 합니다. 실행 종료를 확인한 뒤 다시 시도하세요.",
+    "refused": {
+      "REVISION_CONFLICT": "기록된 파일 상태를 확인할 수 없어 실행을 시작하지 않았습니다.",
+      "GRAPH_INVALID": "이 단계에서는 워크플로를 다시 시작할 수 없습니다.",
+      "RUN_ALREADY_ACTIVE": "이 요청을 다시 실행해도 되는지 아직 확인되지 않았습니다. 잠시 뒤 다시 시도하세요."
+    }
   },
   "ProfileContext": {
     "contextWindow": "유효 컨텍스트",
@@ -5427,7 +5432,8 @@
     "head": "HEAD",
     "upstream": "업스트림",
     "noUpstream": "업스트림 없음",
-    "aheadBehind": "{ahead}개 앞섬 · {behind}개 뒤처짐",
+    "ahead": "{count}개 앞섬",
+    "behind": "{count}개 뒤처짐",
     "detached": "브랜치에서 분리된 HEAD",
     "unborn": "아직 커밋이 없음",
     "shallow": "일부 이력만 있는 저장소",
@@ -5450,16 +5456,13 @@
     "committing": "커밋 중…",
     "cancel": "취소",
     "runHooks": "훅 실행",
-    "authorName": "작성자 이름",
-    "authorEmail": "작성자 이메일",
     "unconfirmed": "마지막 Git 변경의 결과가 아직 확인되지 않았습니다.",
     "checkAgain": "다시 확인",
     "writeLocked": "다른 Git 프로세스가 인덱스를 잡고 있습니다. 끝나기를 기다리거나 인덱스 잠금 파일을 지운 뒤 다시 시도하세요.",
-    "hookFailed": "훅이 커밋을 멈췄습니다.",
-    "signingUnavailable": "이 저장소는 서명된 커밋을 요구하지만 서명에 실패했습니다.",
-    "authorMissing": "이 커밋의 작성자가 Git 설정에 없습니다. 이름과 이메일을 입력하세요.",
+    "hookFailed": "훅이 커밋을 멈췄습니다. 훅이 알린 문제를 고치거나 훅 실행을 끄고 다시 커밋하세요.",
+    "signingUnavailable": "이 저장소는 서명된 커밋을 요구하지만 서명에 실패했습니다. 서명 키를 확인한 뒤 다시 시도하세요.",
     "writeCancelled": "Git 변경을 취소했습니다.",
-    "writeFailed": "Git 변경에 실패했습니다.",
+    "writeFailed": "Git 변경에 실패했습니다. 새로고침한 뒤 다시 시도하세요.",
     "branchActions": "브랜치·원격",
     "newBranch": "새 브랜치 이름",
     "createBranch": "브랜치 만들기",
@@ -5470,11 +5473,10 @@
     "branchInUse": "그 브랜치는 다른 워크트리나 원본 폴더에서 사용 중입니다.",
     "dirtyTree": "브랜치를 바꾸기 전에 추적 중인 변경을 커밋하거나 스테이지 해제하세요.",
     "nonFastForward": "브랜치가 갈라졌습니다. 여기서는 빨리 감기만 하며 강제로 덮어쓰지 않았습니다.",
-    "remoteUnavailable": "원격 저장소에 연결하지 못했거나 인증이 거절됐습니다.",
+    "remoteUnavailable": "원격 저장소에 연결하지 못했거나 인증이 거절됐습니다. 연결과 Git 인증 정보를 확인한 뒤 다시 시도하세요.",
     "unsavedDocuments": "브랜치를 바꾸기 전에 이 워크트리의 저장하지 않은 문서를 저장하거나 닫으세요.",
     "reconcile": "결과 확인 후 잠금 해제",
     "advancedRunning": "검토한 Git 변경을 적용하는 중…",
-    "sequenceConflicted": "충돌로 통합이 멈췄습니다. 작업 파일을 편집하고 저장한 뒤 스테이징하고 계속하세요.",
     "mergeIntoParent": "부모에 합치기",
     "remoteAheadUnincorporated": "원격에 이 워크트리에 없는 커밋이 있습니다. 먼저 가져오세요.",
     "pushRewritten": "다시 쓴 이력 올리기",
@@ -5483,6 +5485,42 @@
       "count": "원격의 커밋 {count}개가 리베이스한 커밋으로 바뀝니다.",
       "keep": "그대로 두기",
       "confirm": "이력 바꿔 올리기"
+    },
+    "pushCount": "커밋 {count}개 올리기",
+    "publish": "{remote}에 올리기",
+    "pushing": "올리는 중…",
+    "pushDiverged": "원격에 이 워크트리에 없는 커밋이 {count}개 있습니다. 먼저 합친 뒤 올리세요.",
+    "pushRejected": "원격에 이 워크트리에 없는 커밋이 있어 올리지 않았습니다. 가져와 합친 뒤 다시 올리세요.",
+    "hookFailedPush": "훅이 올리기를 멈췄습니다. 훅이 알린 문제를 고치거나 훅 실행을 끄고 다시 올리세요.",
+    "gitOutput": "Git 출력",
+    "pushDefault": {
+      "title": "{to}에 바로 올리시겠습니까?",
+      "count": "커밋 {count}개가 풀 리퀘스트 없이 들어갑니다.",
+      "unknown": "커밋이 풀 리퀘스트 없이 들어갑니다.",
+      "keep": "그대로 두기"
+    },
+    "done": {
+      "commit": "커밋했습니다",
+      "push": "{to}에 올렸습니다",
+      "merge": "{branch} 브랜치를 병합했습니다",
+      "mergeNoop": "{branch} 브랜치는 이미 들어 있습니다",
+      "rebase": "{branch} 브랜치 위로 리베이스했습니다",
+      "continueMerge": "병합을 마쳤습니다",
+      "continueRebase": "리베이스를 마쳤습니다",
+      "abortMerge": "병합을 중단했습니다",
+      "abortRebase": "리베이스를 중단했습니다",
+      "fetch": "{remote}에서 가져왔습니다",
+      "pull": "{remote}에서 당겨왔습니다"
+    },
+    "author": {
+      "label": "작성자",
+      "committer": "커미터",
+      "change": "바꾸기",
+      "revert": "되돌리기",
+      "name": "이름",
+      "email": "이메일",
+      "required": "Git 작성자의 이름과 이메일을 입력하세요.",
+      "invalid": "이름과 이메일에는 <, >와 제어 문자를 쓸 수 없습니다."
     }
   },
   "Checks": {
@@ -5839,9 +5877,6 @@
     "external": "Corral 밖에서 시작한 작업입니다. 시작한 도구에서 이어가거나 중단하세요.",
     "unsupported": "이 Git 작업은 여기서 지원하지 않습니다.",
     "branch": "로컬 브랜치",
-    "currentBranch": "현재 브랜치",
-    "restoreHead": "시작 전 커밋",
-    "unknown": "확인할 수 없음",
     "reviewMerge": "병합 검토",
     "reviewRebase": "리베이스 검토",
     "reviewContinue": "이어가기 검토",
@@ -5849,35 +5884,32 @@
     "resolveFirst": "충돌 파일을 모두 해결하고 스테이징한 뒤 이어가세요.",
     "cleanFirst": "변경 사항이 없는 로컬 브랜치에서 시작하세요.",
     "noBranches": "사용할 다른 로컬 브랜치가 없습니다.",
-    "runHooks": "Hook 실행",
+    "runHooks": "훅 실행",
     "drafts": "이 워크트리의 초안을 모두 저장하거나 충돌을 해결하세요. 처리 중인 저장과 편집기 충돌은 그대로 보존합니다.",
     "incomplete": "Git 상태 목록이 잘렸습니다. 전체 변경을 확인한 뒤 진행하세요.",
-    "author": "작성자",
-    "configuredAuthor": "저장된 Git 작성자 정보",
-    "enabled": "사용",
-    "disabled": "사용 안 함",
-    "signing": "저장된 Git 서명 설정을 그대로 적용합니다.",
     "affected": "되돌아갈 수 있는 추적 파일",
     "abortLoss": "중단하면 작업 시작 전 상태로 되돌아갑니다. 아래 추적 파일의 스테이징된 변경과 충돌 해결 내용이 사라질 수 있습니다. 편집기의 실행 취소와는 다릅니다.",
     "abortConfirm": "중단하면 저장된 변경이 사라질 수 있음을 확인했습니다.",
     "cancel": "취소",
-    "confirm": "확인 후 실행",
     "sending": "실행 중…",
     "active": {
       "merge": "병합 진행 중",
       "rebase": "리베이스 진행 중"
     },
     "review": {
-      "merge": "로컬 병합 검토",
-      "rebase": "로컬 리베이스 검토",
-      "continue": "이어가기 검토",
-      "abort": "중단 검토"
+      "merge": "브랜치 병합",
+      "rebase": "브랜치 리베이스",
+      "continueMerge": "병합 이어가기",
+      "continueRebase": "리베이스 이어가기",
+      "abortMerge": "병합 중단",
+      "abortRebase": "리베이스 중단"
     },
-    "hint": {
-      "merge": "검토한 로컬 브랜치의 커밋을 이 워크트리에 병합합니다. 최종 병합 커밋은 이어가기에서 만듭니다.",
-      "rebase": "현재 브랜치의 커밋을 검토한 로컬 커밋 위에 다시 적용합니다. 로컬 커밋 이력이 바뀝니다.",
-      "continue": "검토한 스테이징 내용과 저장된 파일을 사용해 현재 작업을 이어갑니다.",
-      "abort": "병합·리베이스 시작 전 상태로 돌아갑니다. 사라질 수 있는 변경을 먼저 검토하세요."
+    "rebaseHistory": "이 브랜치의 커밋이 {branch} 위에 다시 놓여 커밋 이력이 바뀝니다.",
+    "run": {
+      "merge": "병합",
+      "rebase": "리베이스",
+      "continue": "이어가기",
+      "abort": "중단"
     }
   },
   "Deployment": {

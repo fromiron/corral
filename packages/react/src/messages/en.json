@@ -4607,7 +4607,12 @@
     "unavailable": "This request can no longer be run again as it was",
     "setup": "Setting up the branch conversation's copy…",
     "failed": "Could not run the request again: {message}",
-    "activeRun": "Running a request again needs the run to be idle and its cleanup confirmed. Wait for the run to finish, then try again."
+    "activeRun": "Running a request again needs the run to be idle and its cleanup confirmed. Wait for the run to finish, then try again.",
+    "refused": {
+      "REVISION_CONFLICT": "The recorded file state could not be verified, so nothing was started.",
+      "GRAPH_INVALID": "The workflow cannot restart from this step.",
+      "RUN_ALREADY_ACTIVE": "Corral cannot yet confirm that this request can run again. Try again in a moment."
+    }
   },
   "ProfileContext": {
     "contextWindow": "Effective context",
@@ -5427,7 +5432,8 @@
     "head": "HEAD",
     "upstream": "Upstream",
     "noUpstream": "No upstream",
-    "aheadBehind": "{ahead} ahead · {behind} behind",
+    "ahead": "{count} ahead",
+    "behind": "{count} behind",
     "detached": "Detached HEAD",
     "unborn": "No commits yet",
     "shallow": "Shallow repository",
@@ -5450,16 +5456,13 @@
     "committing": "Committing…",
     "cancel": "Cancel",
     "runHooks": "Run hooks",
-    "authorName": "Author name",
-    "authorEmail": "Author email",
     "unconfirmed": "The last Git change has no confirmed result yet.",
     "checkAgain": "Check again",
     "writeLocked": "Another Git process holds the index (index.lock). Let it finish or remove the lock, then try again.",
-    "hookFailed": "A hook stopped the commit.",
-    "signingUnavailable": "This repository requires a signed commit, and signing failed.",
-    "authorMissing": "Git has no author for this commit. Enter a name and email.",
+    "hookFailed": "A hook stopped the commit. Fix what it reports, or turn off Run hooks and commit again.",
+    "signingUnavailable": "This repository requires signed commits, and signing failed. Check the signing key, then try again.",
     "writeCancelled": "The Git change was cancelled.",
-    "writeFailed": "The Git change failed.",
+    "writeFailed": "The Git change failed. Refresh, then try again.",
     "branchActions": "Branch & remote",
     "newBranch": "New branch name",
     "createBranch": "Create branch",
@@ -5470,11 +5473,10 @@
     "branchInUse": "That branch is checked out in another worktree or the original folder.",
     "dirtyTree": "Commit or unstage the tracked changes before switching branch.",
     "nonFastForward": "The branches have diverged. Only fast-forward is done here; nothing was forced.",
-    "remoteUnavailable": "The remote could not be reached or refused the sign-in.",
+    "remoteUnavailable": "The remote could not be reached or refused the sign-in. Check the connection and your Git credentials, then try again.",
     "unsavedDocuments": "Save or close this worktree’s unsaved documents before switching branch.",
     "reconcile": "Check outcome and release lock",
     "advancedRunning": "Applying the reviewed Git change…",
-    "sequenceConflicted": "Integration paused at conflicts. Edit and save the working files, stage them, then continue.",
     "mergeIntoParent": "Merge into parent",
     "remoteAheadUnincorporated": "The remote has commits this worktree does not have. Fetch first.",
     "pushRewritten": "Push rewritten history",
@@ -5483,6 +5485,42 @@
       "count": "{count, plural, one {# remote commit is} other {# remote commits are}} replaced by the rebased commits.",
       "keep": "Keep as is",
       "confirm": "Replace and push"
+    },
+    "pushCount": "{count, plural, one {Push # commit} other {Push # commits}}",
+    "publish": "Push to {remote}",
+    "pushing": "Pushing…",
+    "pushDiverged": "{count, plural, one {The remote has # commit} other {The remote has # commits}} this worktree lacks. Integrate {count, plural, one {it} other {them}} before pushing.",
+    "pushRejected": "The remote has commits this worktree lacks, so nothing was pushed. Fetch and integrate them, then push again.",
+    "hookFailedPush": "A hook stopped the push. Fix what it reports, or turn off Run hooks and push again.",
+    "gitOutput": "Git output",
+    "pushDefault": {
+      "title": "Push straight to {to}?",
+      "count": "{count, plural, one {# commit goes} other {# commits go}} in without a pull request.",
+      "unknown": "The commits go in without a pull request.",
+      "keep": "Keep as is"
+    },
+    "done": {
+      "commit": "Committed",
+      "push": "Pushed to {to}",
+      "merge": "Merged {branch}",
+      "mergeNoop": "{branch} is already included",
+      "rebase": "Rebased onto {branch}",
+      "continueMerge": "Merge finished",
+      "continueRebase": "Rebase finished",
+      "abortMerge": "Merge aborted",
+      "abortRebase": "Rebase aborted",
+      "fetch": "Fetched from {remote}",
+      "pull": "Pulled from {remote}"
+    },
+    "author": {
+      "label": "Author",
+      "committer": "Committer",
+      "change": "Change",
+      "revert": "Revert",
+      "name": "Name",
+      "email": "Email",
+      "required": "Enter the Git author’s name and email.",
+      "invalid": "A name or email cannot contain <, > or control characters."
     }
   },
   "Checks": {
@@ -5839,9 +5877,6 @@
     "external": "This operation was started outside Corral. Continue or abort it with the tool that started it.",
     "unsupported": "This Git operation is not supported here.",
     "branch": "Local branch",
-    "currentBranch": "Current branch",
-    "restoreHead": "Starting commit",
-    "unknown": "Not available",
     "reviewMerge": "Review merge",
     "reviewRebase": "Review rebase",
     "reviewContinue": "Review continue",
@@ -5852,32 +5887,29 @@
     "runHooks": "Run hooks",
     "drafts": "Save or resolve all drafts in this worktree first. Pending saves and editor conflicts are preserved.",
     "incomplete": "The Git status list is incomplete. Review all changes before continuing.",
-    "author": "Author",
-    "configuredAuthor": "Saved Git identity",
-    "enabled": "Enabled",
-    "disabled": "Disabled",
-    "signing": "The saved Git signing settings still apply.",
     "affected": "Tracked files that may be restored",
     "abortLoss": "Aborting restores the operation’s starting state. Staged changes and conflict resolutions in these tracked files may be lost. This is not an editor undo.",
     "abortConfirm": "I understand that abort may discard these saved changes.",
     "cancel": "Cancel",
-    "confirm": "Confirm and run",
     "sending": "Running…",
     "active": {
       "merge": "Merge in progress",
       "rebase": "Rebase in progress"
     },
     "review": {
-      "merge": "Review local merge",
-      "rebase": "Review local rebase",
-      "continue": "Review continuation",
-      "abort": "Review abort"
+      "merge": "Merge branch",
+      "rebase": "Rebase branch",
+      "continueMerge": "Continue merge",
+      "continueRebase": "Continue rebase",
+      "abortMerge": "Abort merge",
+      "abortRebase": "Abort rebase"
     },
-    "hint": {
-      "merge": "Merge the reviewed local branch commit into this worktree. The final merge commit is created when you continue.",
-      "rebase": "Replay this branch’s commits on the reviewed local commit. This changes local commit history.",
-      "continue": "Continue the current operation using the reviewed index and saved files.",
-      "abort": "Return to the state before this merge or rebase. Review what may be discarded first."
+    "rebaseHistory": "This branch’s commits are replayed on {branch}, so their history changes.",
+    "run": {
+      "merge": "Merge",
+      "rebase": "Rebase",
+      "continue": "Continue",
+      "abort": "Abort"
     }
   },
   "Deployment": {

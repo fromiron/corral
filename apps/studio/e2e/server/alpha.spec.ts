@@ -136,7 +136,7 @@ async function commitAndPush(page: Page, path: string, message: string, branch: 
   await expect(gitPane.getByRole('textbox', { name: 'New branch name', exact: true })).toHaveValue(
     '',
   );
-  await gitPane.getByRole('button', { name: 'Push', exact: true }).click();
+  await gitPane.getByRole('button', { name: 'Push to origin', exact: true }).click();
 }
 
 test('without a model: edit, task, preview, check, review, stage, commit and push from a session copy', async ({

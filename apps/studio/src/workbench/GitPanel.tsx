@@ -3,6 +3,7 @@ import {
   canonicalJson,
   type GitAdvancedCommand,
   type GitAdvancedOperation,
+  type GitAuthor,
   type GitDiff,
   type GitDiffRequest,
   type GitOperation,
@@ -10,6 +11,7 @@ import {
   type GitStatus,
   type GitStatusEntry,
   type GitWriteCommand,
+  type GitWriteFailure,
   type GitWriteResult,
   type RewrittenPush,
   type WorkspaceTarget,
@@ -26,16 +28,18 @@ import {
   Switch,
   Textarea,
 } from '@corral/react/components';
-import { Minus, Plus } from '@corral/react/icons';
+import { Check, GitBranch, Minus, Plus } from '@corral/react/icons';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { FileDiff } from '../pages/changes/ReviewPage.tsx';
 import { useServices } from '../services.tsx';
 import { shortHash } from './automation.ts';
 import { documentStore } from './documents/store.ts';
+import { GitAuthorField, type GitAuthorRead, useGitAuthor } from './GitAuthorField.tsx';
 import { GitConflicts } from './GitConflicts.tsx';
 import { GitHunks } from './GitHunks.tsx';
 import { GitSequence } from './GitSequence.tsx';
+import { useProjectGitAuthor } from './useProjectGitAuthor.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 type Side = GitDiffRequest['side'];
@@ -51,12 +55,39 @@ const belongs = (entry: GitStatusEntry, side: Side) =>
 type WithoutId<T> = T extends unknown ? Omit<T, 'operationId'> : never;
 type GitInput = WithoutId<GitWriteCommand>;
 type AdvancedInput = WithoutId<GitAdvancedCommand>;
+type Area = 'action' | 'sequence' | 'remote' | 'branch' | 'changes';
 type Pending = {
   operationId: string;
   kind: GitWriteCommand['kind'] | GitAdvancedCommand['kind'];
   advanced?: true;
   target?: WorkspaceTarget;
+  area?: Area;
+  subject?: {
+    remote?: string;
+    branch?: string;
+    from?: string | null;
+    active?: 'merge' | 'rebase';
+  };
 };
+type Said = { area: Area } & (
+  | { failed: string; detail?: string }
+  | { done: string; values?: Record<string, string>; hash?: string | null }
+);
+type Outcome = 'author_required' | undefined;
+const AREAS: Partial<Record<Pending['kind'], Area>> = {
+  commit: 'action',
+  push: 'action',
+  continue: 'action',
+  abort: 'action',
+  merge: 'sequence',
+  rebase: 'sequence',
+  fetch: 'remote',
+  pull: 'remote',
+  branch: 'branch',
+  switch: 'branch',
+};
+const areaOf = (pending: Pending) => pending.area ?? AREAS[pending.kind] ?? 'changes';
+const FOLDED = new Set<Area>(['sequence', 'remote', 'branch']);
 const MOVES_HEAD = new Set<Pending['kind']>(['commit', 'branch', 'switch', 'pull', 'push']);
 const pendingKey = (sessionId: string) => `corral:git-operation:v1:${sessionId}`;
 function readPending(sessionId: string): Pending | null {
@@ -75,17 +106,52 @@ function writePending(sessionId: string, value: Pending | null) {
     /* The receipt is still on the host; only the reopen shortcut is lost. */
   }
 }
-const FAILURE_KEYS = {
+const FAILURE_KEYS: Record<Exclude<GitWriteFailure, 'author_missing'>, string> = {
   locked: 'writeLocked',
   hook_failed: 'hookFailed',
   signing_unavailable: 'signingUnavailable',
-  author_missing: 'authorMissing',
   branch_in_use: 'branchInUse',
   dirty_tree: 'dirtyTree',
   non_fast_forward: 'nonFastForward',
   remote_unavailable: 'remoteUnavailable',
   remote_ahead_unincorporated: 'remoteAheadUnincorporated',
-} as const;
+};
+const PUSH_FAILURE_KEYS: Partial<Record<GitWriteFailure, string>> = {
+  hook_failed: 'hookFailedPush',
+  non_fast_forward: 'pushRejected',
+};
+const pushedKey = (sessionId: string) => `git-pushed:${sessionId}`;
+
+function finished(pending: Pending, head: string | null | undefined, commit?: string): Said | null {
+  const { remote = '', branch = '', from, active } = pending.subject ?? {};
+  const area = areaOf(pending);
+  const sequence = active === 'rebase' ? 'Rebase' : 'Merge';
+  switch (pending.kind) {
+    case 'commit':
+      return { area, done: 'done.commit', hash: commit ?? head };
+    case 'push':
+      return { area, done: 'done.push', values: { to: `${remote}/${branch}` }, hash: from };
+    case 'fetch':
+      return { area, done: 'done.fetch', values: { remote } };
+    case 'pull':
+      return { area, done: 'done.pull', values: { remote }, hash: head };
+    case 'merge':
+      return {
+        area,
+        done: head && head === from ? 'done.mergeNoop' : 'done.merge',
+        values: { branch },
+        hash: head,
+      };
+    case 'rebase':
+      return { area, done: 'done.rebase', values: { branch }, hash: head };
+    case 'continue':
+      return { area, done: `done.continue${sequence}`, hash: head };
+    case 'abort':
+      return { area, done: `done.abort${sequence}`, hash: head };
+    default:
+      return null;
+  }
+}
 
 const typingElsewhere = () => {
   const active = document.activeElement;
@@ -107,6 +173,7 @@ export function GitPanel({
   revealBranch = 0,
   onRefresh,
   paddockFailureSaid = false,
+  defaultBranchRead,
 }: {
   sessionId: string;
   projectId: string;
@@ -114,6 +181,7 @@ export function GitPanel({
   revealBranch?: number;
   onRefresh?: () => void;
   paddockFailureSaid?: boolean;
+  defaultBranchRead?: { branch: string; isDefault: boolean };
 }) {
   const t = useTranslations('Git');
   const { workspaces, workspaceId, mode } = useServices();
@@ -121,14 +189,23 @@ export function GitPanel({
   // one without starts on the original (workbench.md), so nothing reads over an empty view.
   const [chosen, setSource] = useState<'session' | 'project' | null>(null);
   const [revision, setRevision] = useState(0);
-  const [copied, setCopied] = useState<{ sessionId: string; present: boolean } | null>(null);
+  const [copied, setCopied] = useState<{
+    sessionId: string;
+    present: boolean;
+    base?: string;
+  } | null>(null);
   const hasCopy = copied?.sessionId === sessionId ? copied.present : null;
   const source = chosen ?? (hasCopy === false ? 'project' : 'session');
   const [trusted, setTrusted] = useState(false);
   const [unlinked, setUnlinked] = useState(false);
   const [busy, setBusy] = useState<Pending | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<Pending | null>(null);
-  const [failure, setFailure] = useState<{ key: string; detail?: string } | null>(null);
+  const [told, setTold] = useState<{ sessionId: string; value: Said } | null>(null);
+  const said = told?.sessionId === sessionId ? told.value : null;
+  const say = useCallback(
+    (value: Said | null) => setTold(value ? { sessionId, value } : null),
+    [sessionId],
+  );
   // The commit message is kept for this conversation after the screen goes, until a reload or a
   // commit (features/session-panel.md 닫기와 패널 여닫기); a branch name is not.
   const messageKey = `git-commit:${sessionId}`;
@@ -145,9 +222,11 @@ export function GitPanel({
     [messageKey],
   );
   const [runHooks, setRunHooks] = useState(true);
-  const [author, setAuthor] = useState<{ name: string; email: string } | null>(null);
-  const context = useRef({ workspaces, sessionId, workspaceId });
-  context.current = { workspaces, sessionId, workspaceId };
+  const authorApi = useProjectGitAuthor(projectId);
+  const [authorRead, setAuthorRead] = useState<GitAuthorRead | null>(null);
+  const author = useGitAuthor(projectId, authorRead, setAuthorRead);
+  const context = useRef({ workspaces, sessionId, workspaceId, author });
+  context.current = { workspaces, sessionId, workspaceId, author };
   useEffect(() => {
     const changed = () => setRevision((value) => value + 1);
     window.addEventListener(WORKSPACE_CHANGED, changed);
@@ -162,6 +241,11 @@ export function GitPanel({
         if (!live) return;
         setTrusted(Boolean(binding?.trusted));
         setUnlinked(binding === null);
+        if (binding?.trusted)
+          void authorApi.read().then(
+            (value) => live && setAuthorRead({ projectId, value }),
+            () => {},
+          );
       },
       () => {
         if (!live) return;
@@ -172,7 +256,7 @@ export function GitPanel({
     return () => {
       live = false;
     };
-  }, [workspaces, projectId, revision]);
+  }, [workspaces, projectId, revision, authorApi]);
   useEffect(() => {
     void revision;
     let live = true;
@@ -181,7 +265,13 @@ export function GitPanel({
       return;
     }
     void workspaces.worktree(sessionId).then(
-      (view) => live && setCopied({ sessionId, present: Boolean(view && !view.missing) }),
+      (view) =>
+        live &&
+        setCopied({
+          sessionId,
+          present: Boolean(view && !view.missing),
+          ...(view ? { base: view.baseCommit } : {}),
+        }),
       () => live && setCopied({ sessionId, present: true }),
     );
     return () => {
@@ -189,9 +279,10 @@ export function GitPanel({
     };
   }, [workspaces, workspaceId, mode, sessionId, revision]);
   const settle = useCallback(
-    (receipt: GitOperation | GitAdvancedOperation, pending: Pending) => {
+    (receipt: GitOperation | GitAdvancedOperation, pending: Pending, sent?: GitAuthor): Outcome => {
       if (context.current.workspaces !== workspaces || context.current.sessionId !== sessionId)
         return;
+      const area = areaOf(pending);
       if (
         receipt.operationId !== pending.operationId ||
         receipt.target.sessionId !== sessionId ||
@@ -199,7 +290,7 @@ export function GitPanel({
         (pending.target && canonicalJson(receipt.target) !== canonicalJson(pending.target))
       ) {
         setUnconfirmed(pending);
-        setFailure({ key: 'stateChanged' });
+        say({ area, failed: 'stateChanged' });
         return;
       }
       if (receipt.state === 'running' || receipt.state === 'uncertain') {
@@ -210,19 +301,28 @@ export function GitPanel({
       setUnconfirmed(null);
       if (pending.advanced) {
         const result = (receipt as GitAdvancedOperation).result;
-        setFailure(
-          result.kind === 'conflicted'
-            ? { key: 'sequenceConflicted' }
-            : result.kind === 'error'
-              ? {
-                  key: result.error?.code === 'REVISION_CONFLICT' ? 'stateChanged' : 'writeFailed',
-                  detail: result.error?.message,
-                }
-              : receipt.state === 'cancelled'
-                ? { key: 'writeCancelled' }
+        if (result.kind === 'error' && result.error?.code === 'GIT_AUTHOR_REQUIRED') {
+          context.current.author.require();
+          say(null);
+          return 'author_required';
+        }
+        const landed = result.kind === 'applied' || result.kind === 'conflicted';
+        if (landed && ['merge', 'rebase', 'continue'].includes(pending.kind))
+          context.current.author.settled(sent);
+        say(
+          result.kind === 'error'
+            ? {
+                area,
+                failed: result.error?.code === 'REVISION_CONFLICT' ? 'stateChanged' : 'writeFailed',
+                detail: result.error?.message,
+              }
+            : receipt.state === 'cancelled'
+              ? { area, failed: 'writeCancelled' }
+              : result.kind === 'applied'
+                ? finished(pending, result.head)
                 : null,
         );
-        if (workspaces && (result.kind === 'applied' || result.kind === 'conflicted')) {
+        if (workspaces && landed) {
           const owner = documentStore(workspaces);
           void Promise.allSettled(
             Object.values(owner.getState().documents)
@@ -243,26 +343,47 @@ export function GitPanel({
       }
       const result = receipt.result as GitWriteResult | null;
       if (receipt.state === 'succeeded') {
-        setFailure(null);
-        if (pending.kind === 'commit') setMessage('');
+        const applied = result?.kind === 'applied' ? result : null;
+        if (pending.kind === 'commit') {
+          setMessage('');
+          context.current.author.settled(sent);
+        }
         if (pending.kind === 'branch') setBranchName('');
+        if (pending.kind === 'push' && area === 'action' && pending.subject?.branch)
+          keepInput(pushedKey(sessionId), {
+            branch: pending.subject.branch,
+            head: pending.subject.from ?? null,
+          });
         if (MOVES_HEAD.has(pending.kind)) window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+        say(finished(pending, applied?.head, applied?.commit));
       } else if (result?.kind === 'error') {
-        if (result.reason === 'author_missing')
-          setAuthor((value) => value ?? { name: '', email: '' });
-        setFailure(
+        if (
+          receipt.state !== 'cancelled' &&
+          (result.code === 'GIT_AUTHOR_REQUIRED' || result.reason === 'author_missing')
+        ) {
+          context.current.author.require();
+          say(null);
+          return 'author_required';
+        }
+        const reason = result.reason === 'author_missing' ? undefined : result.reason;
+        say(
           receipt.state === 'cancelled'
-            ? { key: 'writeCancelled' }
-            : result.reason
-              ? { key: FAILURE_KEYS[result.reason], detail: result.message }
+            ? { area, failed: 'writeCancelled' }
+            : reason
+              ? {
+                  area,
+                  failed:
+                    (pending.kind === 'push' && PUSH_FAILURE_KEYS[reason]) || FAILURE_KEYS[reason],
+                  detail: result.message,
+                }
               : result.code === 'REVISION_CONFLICT'
-                ? { key: 'stateChanged' }
-                : { key: 'writeFailed', detail: result.message },
+                ? { area, failed: 'stateChanged' }
+                : { area, failed: 'writeFailed', detail: result.message },
         );
       }
       setRevision((value) => value + 1);
     },
-    [sessionId, workspaces, setMessage],
+    [sessionId, workspaces, setMessage, say],
   );
   const check = useCallback(
     async (pending: Pending) => {
@@ -296,8 +417,9 @@ export function GitPanel({
     } catch (error) {
       if (context.current.workspaces === workspaces && context.current.sessionId === sessionId) {
         setUnconfirmed(pending);
-        setFailure({
-          key: 'writeFailed',
+        say({
+          area: areaOf(pending),
+          failed: 'writeFailed',
           detail: error instanceof Error ? error.message : undefined,
         });
       }
@@ -461,6 +583,7 @@ export function GitPanel({
   const staged = status?.entries.filter((entry) => belongs(entry, 'staged')) ?? [];
   const [branchName, setBranchName] = useState('');
   const [rewriting, setRewriting] = useState<Rewriting | null>(null);
+  const [asking, setAsking] = useState<PushAsk | null>(null);
   // The pane re-reads Git after each change; the section stays as the person left it.
   const [branchOpen, setBranchOpen] = useState(Boolean(mergeBranch));
   const [mergeSeen, setMergeSeen] = useState(mergeBranch);
@@ -506,7 +629,8 @@ export function GitPanel({
     },
     [summaryFocus],
   );
-  const upstreamBranch = status?.head.upstream?.name.split('/').slice(1).join('/');
+  const upstream = status?.head.upstream ?? null;
+  const upstreamBranch = upstream?.name.split('/').slice(1).join('/');
   const others = status?.branches?.filter((branch) => branch !== status.head.branch) ?? [];
   /** Unsaved documents of this copy stay unsaved; switching would read the other branch. */
   const unsaved = () =>
@@ -515,7 +639,7 @@ export function GitPanel({
           (entry) => entry.target.sessionId === sessionId && entry.dirty,
         )
       : false;
-  const execute = async (input: GitInput | AdvancedInput, advanced = false) => {
+  const execute = async (input: GitInput | AdvancedInput, advanced = false): Promise<Outcome> => {
     if (
       !status ||
       currentStatus.current !== status ||
@@ -527,12 +651,14 @@ export function GitPanel({
     )
       return;
     const { kind: _kind, ...target } = status.target;
+    const area: Area =
+      input.kind === 'push' && input.lease ? 'remote' : (AREAS[input.kind] ?? 'changes');
     if (
       canonicalJson(input.target) !== canonicalJson(target) ||
       input.expect.head !== status.head.oid ||
       input.expect.indexHash !== status.indexHash
     ) {
-      setFailure({ key: 'stateChanged' });
+      say({ area, failed: 'stateChanged' });
       return;
     }
     if (
@@ -544,18 +670,26 @@ export function GitPanel({
           (entry.dirty || entry.saving || entry.pendingSave || entry.conflict),
       )
     ) {
-      setFailure({ key: 'unsavedDocuments' });
+      say({ area, failed: 'unsavedDocuments' });
       return;
     }
+    const active = sequence?.sequence?.kind;
     const pending: Pending = {
       operationId: `git_${crypto.randomUUID().replaceAll('-', '')}`,
       kind: input.kind,
       ...(advanced ? { advanced: true, target } : {}),
+      area,
+      subject: {
+        ...('remote' in input ? { remote: input.remote } : {}),
+        ...('branch' in input ? { branch: input.branch } : {}),
+        from: status.head.oid,
+        ...(active === 'merge' || active === 'rebase' ? { active } : {}),
+      },
     };
     const command = { ...input, operationId: pending.operationId };
     writePending(sessionId, pending);
     setBusy(pending);
-    setFailure(null);
+    say(null);
     try {
       const receipt = advanced
         ? await (command.kind === 'stage_hunks' || command.kind === 'unstage_hunks'
@@ -568,16 +702,16 @@ export function GitPanel({
                 command as Exclude<GitAdvancedCommand, { kind: 'stage_hunks' | 'unstage_hunks' }>,
               ))
         : await workspaces.gitChange(sessionId, command as GitWriteCommand);
-      settle(receipt, pending);
+      return settle(receipt, pending, 'author' in command ? command.author : undefined);
     } catch (error) {
       if (context.current.workspaces !== workspaces || context.current.sessionId !== sessionId)
         return;
       if (error instanceof ApiError && error.status < 500 && error.status !== 0) {
         writePending(sessionId, null);
-        setFailure(
+        say(
           error.status === 409
-            ? { key: 'stateChanged' }
-            : { key: 'writeFailed', detail: error.message },
+            ? { area, failed: 'stateChanged' }
+            : { area, failed: 'writeFailed', detail: error.message },
         );
         setRevision((value) => value + 1);
       } else setUnconfirmed(pending);
@@ -603,7 +737,7 @@ export function GitPanel({
         },
   ) => {
     if (body.kind === 'switch' && unsaved()) {
-      setFailure({ key: 'unsavedDocuments' });
+      say({ area: 'branch', failed: 'unsavedDocuments' });
       return;
     }
     if (status?.target.kind !== 'session' || !workspaces?.gitChange || busy || unconfirmed) return;
@@ -612,9 +746,42 @@ export function GitPanel({
       ...body,
       target,
       expect: { head: status.head.oid, indexHash: status.indexHash },
-      ...(body.kind === 'commit' && author?.name && author.email ? { author } : {}),
+      ...(body.kind === 'commit' && author.provided ? { author: author.provided } : {}),
     } as GitInput;
     await execute(command);
+  };
+  const stopped = Boolean(busy || unconfirmed);
+  const notice = (area: Area) => {
+    if (!said) return null;
+    const place = FOLDED.has(said.area) && !branchOpen ? 'changes' : said.area;
+    if (place !== area) return null;
+    if ('done' in said)
+      return (
+        <p role="status" className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-caption">
+          <Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+          <span className="min-w-0 break-words">{t(said.done, said.values)}</span>
+          {said.hash ? (
+            <code className="text-muted-foreground" title={said.hash}>
+              {shortHash(said.hash)}
+            </code>
+          ) : null}
+        </p>
+      );
+    const cancelled = said.failed === 'writeCancelled';
+    return (
+      <div
+        role={cancelled ? 'status' : 'alert'}
+        className={`flex min-w-0 flex-col gap-1 text-caption ${cancelled ? 'text-muted-foreground' : 'text-danger'}`}
+      >
+        <span>{t(said.failed)}</span>
+        {said.detail && said.failed !== 'stateChanged' ? (
+          <details className="text-muted-foreground">
+            <summary className="cursor-pointer">{t('gitOutput')}</summary>
+            <code className="select-text whitespace-pre-wrap break-words">{said.detail}</code>
+          </details>
+        ) : null}
+      </div>
+    );
   };
   const sequenceControls =
     writable && workspaces && sequence && status ? (
@@ -623,14 +790,80 @@ export function GitPanel({
         status={status}
         state={sequence}
         owner={documentStore(workspaces)}
-        disabled={Boolean(busy || unconfirmed)}
+        disabled={stopped}
         runHooks={runHooks}
         onRunHooksChange={setRunHooks}
-        author={author?.name && author.email ? author : undefined}
+        author={author}
         onCommand={(command) => execute(command, true)}
+        said={notice('sequence')}
         {...(mergeBranch ? { preferredBranch: mergeBranch } : {})}
       />
     ) : null;
+  const head = status?.head;
+  const pushed = keptInput<{ branch: string; head: string | null }>(pushedKey(sessionId));
+  const push =
+    !writable ||
+    !remote ||
+    !head?.branch ||
+    head.detached ||
+    head.unborn ||
+    sequence?.sequence ||
+    eligible
+      ? null
+      : upstream && upstreamBranch === head.branch
+        ? upstream.ahead === 0
+          ? null
+          : { remote, branch: head.branch, count: upstream.ahead, behind: upstream.behind ?? 0 }
+        : (pushed?.branch === head.branch && pushed.head === head.oid) ||
+            (copied?.sessionId === sessionId && copied.base === head.oid)
+          ? null
+          : { remote, branch: head.branch, count: null, behind: 0, publish: true };
+  const pushing = busy?.kind === 'push' && areaOf(busy) === 'action';
+  const sendPush = (value: { remote: string; branch: string }) =>
+    void change({ kind: 'push', remote: value.remote, branch: value.branch, runHooks });
+  const pushControl = (variant: 'primary' | 'tertiary') =>
+    push ? (
+      <>
+        <Button
+          type="button"
+          variant={variant}
+          disabled={stopped || push.behind > 0}
+          onClick={() => {
+            const isDefault =
+              defaultBranchRead?.branch === push.branch
+                ? defaultBranchRead.isDefault
+                : push.branch === 'main' || push.branch === 'master';
+            if (isDefault) setAsking({ ...push, head: head?.oid ?? null });
+            else sendPush(push);
+          }}
+        >
+          {pushing
+            ? t('pushing')
+            : 'publish' in push
+              ? t('publish', { remote: push.remote })
+              : push.count === null
+                ? t('push')
+                : t('pushCount', { count: push.count })}
+        </Button>
+        {pushing && busy ? (
+          <Button
+            type="button"
+            variant="tertiary"
+            onClick={() => void workspaces?.cancelGitOperation?.(sessionId, busy.operationId)}
+          >
+            {t('cancel')}
+          </Button>
+        ) : null}
+      </>
+    ) : null;
+  const hooksSwitch = (
+    <Switch
+      className="px-0"
+      label={t('runHooks')}
+      checked={runHooks}
+      onToggle={() => setRunHooks(!runHooks)}
+    />
+  );
   return (
     <section aria-label={t('title')} className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-end gap-2">
@@ -654,9 +887,6 @@ export function GitPanel({
           {t('refresh')}
         </Button>
       </div>
-      {/* Without a copy (`noCopy`) nothing of the session's Git is read and nothing is said here:
-          the copy setup above the view says so (workbench.md), and the source picker leads to the
-          project's Git. */}
       {!result ? (
         <p role="status" className="text-caption text-muted-foreground">
           {t('loading')}
@@ -670,34 +900,102 @@ export function GitPanel({
       ) : null}
       {status ? (
         <>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-caption">
-            <span>
-              {t('branch')}:{' '}
-              <span className="break-all font-mono">{status.head.branch ?? '—'}</span>
-            </span>
-            <span title={status.head.oid ?? undefined}>
-              {t('head')}: <code>{status.head.oid?.slice(0, 12) ?? '—'}</code>
-            </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
+            {status.head.branch ? (
+              <span className="flex min-w-0 items-center gap-1.5">
+                <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="sr-only">{t('branch')}: </span>
+                <span className="break-all font-mono">{status.head.branch}</span>
+              </span>
+            ) : null}
+            {upstream ? (
+              <span className="break-all font-mono text-muted-foreground">
+                <span aria-hidden="true">→ </span>
+                <span className="sr-only">{t('upstream')}: </span>
+                {upstream.name}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">{t('noUpstream')}</span>
+            )}
+            {upstream?.ahead && push?.count == null ? (
+              <span>{t('ahead', { count: upstream.ahead })}</span>
+            ) : null}
+            {upstream?.behind && !push?.behind ? (
+              <span>{t('behind', { count: upstream.behind })}</span>
+            ) : null}
             {status.head.detached ? <span>{t('detached')}</span> : null}
             {status.head.unborn ? <span>{t('unborn')}</span> : null}
             {status.head.shallow ? <span>{t('shallow')}</span> : null}
-            <span>
-              {t('upstream')}:{' '}
-              <span className="break-all font-mono">
-                {status.head.upstream?.name ?? t('noUpstream')}
-              </span>
-            </span>
-            {status.head.upstream &&
-            status.head.upstream.ahead !== null &&
-            status.head.upstream.behind !== null ? (
-              <span>
-                {t('aheadBehind', {
-                  ahead: status.head.upstream.ahead,
-                  behind: status.head.upstream.behind,
-                })}
+            {status.head.oid ? (
+              <span className="text-muted-foreground" title={status.head.oid}>
+                <span className="sr-only">{t('head')}: </span>
+                <code>{shortHash(status.head.oid)}</code>
               </span>
             ) : null}
           </div>
+          {writable ? (
+            <div className="flex min-w-0 flex-col gap-2 empty:hidden">
+              {sequence?.sequence ? (
+                sequenceControls
+              ) : staged.length ? (
+                <form
+                  className="flex flex-col gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void change({
+                      kind: 'commit',
+                      message,
+                      staged: staged.map((entry) => entry.path),
+                      runHooks,
+                    });
+                  }}
+                >
+                  <Textarea
+                    id="git-commit-message"
+                    aria-label={t('commitMessage')}
+                    placeholder={t('commitMessage')}
+                    rows={2}
+                    value={message}
+                    onChange={(event) => setMessage(event.target.value)}
+                  />
+                  <GitAuthorField model={author} label={t('author.label')} disabled={stopped} />
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <Button type="submit" disabled={!message.trim() || author.blocked || stopped}>
+                      {busy?.kind === 'commit'
+                        ? t('committing')
+                        : t('commit', { count: staged.length })}
+                    </Button>
+                    {busy?.kind === 'commit' ? (
+                      <Button
+                        type="button"
+                        variant="tertiary"
+                        onClick={() =>
+                          void workspaces?.cancelGitOperation?.(sessionId, busy.operationId)
+                        }
+                      >
+                        {t('cancel')}
+                      </Button>
+                    ) : null}
+                    {pushControl('tertiary')}
+                    {hooksSwitch}
+                  </div>
+                </form>
+              ) : push ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  {pushControl('primary')}
+                  {!runHooks || (said && 'failed' in said && said.failed === 'hookFailedPush')
+                    ? hooksSwitch
+                    : null}
+                </div>
+              ) : null}
+              {push && push.behind > 0 ? (
+                <p className="text-caption text-muted-foreground">
+                  {t('pushDiverged', { count: push.behind })}
+                </p>
+              ) : null}
+              {notice('action')}
+            </div>
+          ) : null}
           {writable ? (
             <details
               className="text-caption"
@@ -726,11 +1024,7 @@ export function GitPanel({
                     onChange={(event) => setBranchName(event.target.value)}
                     className="w-48"
                   />
-                  <Button
-                    type="submit"
-                    variant="tertiary"
-                    disabled={!branchName.trim() || Boolean(busy || unconfirmed)}
-                  >
+                  <Button type="submit" variant="tertiary" disabled={!branchName.trim() || stopped}>
                     {t('createBranch')}
                   </Button>
                 </form>
@@ -742,7 +1036,7 @@ export function GitPanel({
                           variant="ghost"
                           aria-label={t('switchTo', { branch })}
                           title={t('switchTo', { branch })}
-                          disabled={Boolean(busy || unconfirmed)}
+                          disabled={stopped}
                           onClick={() => void change({ kind: 'switch', branch })}
                         >
                           <span className="font-mono">{branch}</span>
@@ -751,18 +1045,19 @@ export function GitPanel({
                     ))}
                   </ul>
                 ) : null}
+                {notice('branch')}
                 {remote ? (
                   <div className="flex flex-wrap gap-1">
                     <Button
                       variant="tertiary"
-                      disabled={Boolean(busy || unconfirmed)}
+                      disabled={stopped}
                       onClick={() => void change({ kind: 'fetch', remote })}
                     >
                       {t('fetch')}
                     </Button>
                     <Button
                       variant="tertiary"
-                      disabled={!status.head.branch || Boolean(busy || unconfirmed)}
+                      disabled={!status.head.branch || stopped}
                       onClick={() =>
                         void change({
                           kind: 'pull',
@@ -773,21 +1068,11 @@ export function GitPanel({
                     >
                       {t('pull')}
                     </Button>
-                    <Button
-                      variant="tertiary"
-                      disabled={!status.head.branch || Boolean(busy || unconfirmed)}
-                      onClick={() =>
-                        status.head.branch &&
-                        void change({ kind: 'push', remote, branch: status.head.branch, runHooks })
-                      }
-                    >
-                      {t('push')}
-                    </Button>
                     {status.rewrittenPush?.eligible && remote === 'origin' && status.head.branch ? (
                       <Button
                         variant="tertiary"
                         tone="warning"
-                        disabled={Boolean(busy || unconfirmed)}
+                        disabled={stopped}
                         onClick={() =>
                           status.rewrittenPush &&
                           status.head.branch &&
@@ -803,11 +1088,11 @@ export function GitPanel({
                     ) : null}
                   </div>
                 ) : null}
+                {notice('remote')}
                 {!sequence?.sequence ? sequenceControls : null}
               </div>
             </details>
           ) : null}
-          {sequence?.sequence ? sequenceControls : null}
           {status.filtersDisabled ? (
             <p className="text-caption text-muted-foreground">{t('rawContent')}</p>
           ) : null}
@@ -865,82 +1150,7 @@ export function GitPanel({
               </Button>
             </div>
           ) : null}
-          {failure ? (
-            <div role="alert" className="flex flex-col gap-1 text-caption text-danger">
-              <span>{t(failure.key)}</span>
-              {failure.detail && failure.key !== 'stateChanged' ? (
-                <pre className="whitespace-pre-wrap break-words font-mono text-2xs text-muted-foreground">
-                  {failure.detail}
-                </pre>
-              ) : null}
-            </div>
-          ) : null}
-          {writable && staged.length && !sequence?.sequence ? (
-            <form
-              className="flex flex-col gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void change({
-                  kind: 'commit',
-                  message,
-                  staged: staged.map((entry) => entry.path),
-                  runHooks,
-                });
-              }}
-            >
-              <Textarea
-                id="git-commit-message"
-                aria-label={t('commitMessage')}
-                placeholder={t('commitMessage')}
-                rows={2}
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-              />
-              {author ? (
-                <div className="flex flex-wrap gap-2">
-                  <Input
-                    aria-label={t('authorName')}
-                    placeholder={t('authorName')}
-                    value={author.name}
-                    onChange={(event) => setAuthor({ ...author, name: event.target.value })}
-                  />
-                  <Input
-                    type="email"
-                    aria-label={t('authorEmail')}
-                    placeholder={t('authorEmail')}
-                    value={author.email}
-                    onChange={(event) => setAuthor({ ...author, email: event.target.value })}
-                  />
-                </div>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  type="submit"
-                  disabled={!message.trim() || Boolean(busy) || Boolean(unconfirmed)}
-                >
-                  {busy?.kind === 'commit'
-                    ? t('committing')
-                    : t('commit', { count: staged.length })}
-                </Button>
-                {busy?.kind === 'commit' ? (
-                  <Button
-                    type="button"
-                    variant="tertiary"
-                    onClick={() =>
-                      void workspaces?.cancelGitOperation?.(sessionId, busy.operationId)
-                    }
-                  >
-                    {t('cancel')}
-                  </Button>
-                ) : null}
-                <Switch
-                  label={t('runHooks')}
-                  checked={runHooks}
-                  onToggle={() => setRunHooks(!runHooks)}
-                />
-              </div>
-            </form>
-          ) : null}
+          {notice('changes')}
           {!status.entries.length ? (
             <p className="text-caption text-muted-foreground">{t('noChanges')}</p>
           ) : null}
@@ -1036,7 +1246,9 @@ export function GitPanel({
                   state={sequence}
                   writable={Boolean(writable)}
                   disabled={Boolean(busy || unconfirmed)}
-                  onStage={(command) => execute(command)}
+                  onStage={async (command) => {
+                    await execute(command);
+                  }}
                 />
               ) : (
                 <>
@@ -1078,7 +1290,9 @@ export function GitPanel({
                     indexHash: status.indexHash,
                   }}
                   disabled={Boolean(busy || unconfirmed)}
-                  onCommand={(command) => execute(command, true)}
+                  onCommand={async (command) => {
+                    await execute(command, true);
+                  }}
                 />
               ) : null}
               <FileDiff key={loadKey} path={selected.path} loadKey={loadKey} load={loadDiff} />
@@ -1086,6 +1300,14 @@ export function GitPanel({
           ) : null}
         </>
       ) : null}
+      <PushDefaultDialog
+        value={asking}
+        onKeep={() => setAsking(null)}
+        onConfirm={(value) => {
+          setAsking(null);
+          sendPush(value);
+        }}
+      />
       <RewrittenPushDialog
         value={rewriting}
         onKeep={() => setRewriting(null)}
@@ -1104,6 +1326,60 @@ export function GitPanel({
         }}
       />
     </section>
+  );
+}
+
+type PushAsk = { remote: string; branch: string; count: number | null; head: string | null };
+
+function PushDefaultDialog({
+  value,
+  onKeep,
+  onConfirm,
+}: {
+  value: PushAsk | null;
+  onKeep(): void;
+  onConfirm(value: PushAsk): void;
+}) {
+  const t = useTranslations('Git');
+  const keep = useRef<HTMLButtonElement>(null);
+  const last = useRef(value);
+  if (value) last.current = value;
+  const shown = last.current;
+  const to = shown ? `${shown.remote}/${shown.branch}` : '';
+  return (
+    <Dialog open={value !== null} onOpenChange={(open) => !open && onKeep()}>
+      <DialogContent
+        initialFocus={keep}
+        showCloseButton={false}
+        className="flex flex-col gap-4 p-6"
+      >
+        <DialogTitle>{shown ? t('pushDefault.title', { to }) : null}</DialogTitle>
+        {shown ? (
+          <div className="flex flex-col gap-2">
+            <code
+              className="block rounded-lg bg-muted px-3 py-2 font-mono text-caption break-all"
+              title={shown.head ?? undefined}
+            >
+              {`${to} `}
+              <span className="inline-block whitespace-nowrap">{`← ${shortHash(shown.head)}`}</span>
+            </code>
+            <p className="text-body">
+              {shown.count === null
+                ? t('pushDefault.unknown')
+                : t('pushDefault.count', { count: shown.count })}
+            </p>
+          </div>
+        ) : null}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button ref={keep} variant="secondary" onClick={onKeep}>
+            {t('pushDefault.keep')}
+          </Button>
+          <Button tone="warning" onClick={() => value && onConfirm(value)}>
+            {t('push')}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 

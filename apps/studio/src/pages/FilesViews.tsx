@@ -328,9 +328,11 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
 export function WorkingCopyPanel({
   sessionId,
   projectId,
+  reviewVariant = 'primary',
 }: {
   sessionId: string;
   projectId: string;
+  reviewVariant?: 'primary' | 'tertiary';
 }) {
   const t = useTranslations('Files');
   const tc = useTranslations('Commands');
@@ -457,7 +459,7 @@ export function WorkingCopyPanel({
           {t('ready', { commit: worktree.baseCommit.slice(0, 8) })}
         </span>
         <Button
-          variant="primary"
+          variant={reviewVariant}
           render={<Link to="/sessions/$sessionId/review" params={{ sessionId }} />}
         >
           {t('review')}
