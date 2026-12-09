@@ -1,4 +1,4 @@
-import type { FileBrowseScope, WorkspacesApi } from '@corral/client';
+import { ApiError, type FileBrowseScope, type WorkspacesApi } from '@corral/client';
 import type { GitComparisonInput } from '@corral/contracts';
 import { useServices } from '../services.tsx';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
@@ -17,6 +17,9 @@ export function useGitRefs(
       enabled ? serverResult(workspaces?.gitRefs?.(scope, offset, 50)) : Promise.resolve(null),
   );
 }
+
+export const unavailableBase = (ref: string | undefined, error: unknown) =>
+  Boolean(ref && error instanceof ApiError && error.code === 'TARGET_NOT_FOUND');
 
 export function createFromBranch(
   api: Pick<WorkspacesApi, 'createWorktree'>,

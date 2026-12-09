@@ -5495,6 +5495,7 @@
       "recentLimit": "Showing the latest 100 commits."
     },
     "retry": "Retry",
+    "baseMissing": "That branch is no longer available. Choose another base branch.",
     "baseBranch": "Base branch",
     "originalHead": "Original HEAD",
     "moreBranches": "More branches",

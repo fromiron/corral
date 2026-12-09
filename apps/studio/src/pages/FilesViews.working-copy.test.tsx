@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -260,10 +261,19 @@ it('keeps Original HEAD usable when branches fail, pages on demand, and creates 
     await pick('Retry');
     await pick('More branches');
     await pick('release');
+    fixture.create.mockRejectedValueOnce(
+      new ApiError(404, 'TARGET_NOT_FOUND', 'private repository error'),
+    );
     await act(async () => row(messages.Commands.makeCopy)?.click());
     await vi.waitFor(() =>
       expect(fixture.create).toHaveBeenCalledWith('session', { baseRef: ref }),
     );
+    expect(picker()?.textContent).toContain('release');
+    expect(container.textContent).toContain('Choose another base branch.');
+    expect(container.textContent).not.toContain('private repository error');
+    await pick('Original HEAD');
+    await act(async () => row('Make a worktree from main')?.click());
+    expect(fixture.create).toHaveBeenLastCalledWith('session');
   } finally {
     await act(async () => root.unmount());
     container.remove();
