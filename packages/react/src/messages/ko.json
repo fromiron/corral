@@ -5406,6 +5406,21 @@
     "issueSource": "이슈"
   },
   "Git": {
+    "history": {
+      "source": "비교 대상",
+      "working": "작업 변경",
+      "commits": "커밋",
+      "compareBranch": "브랜치 비교",
+      "whitespace": "공백 무시",
+      "wrap": "줄바꿈",
+      "more": "더 보기",
+      "noCommits": "커밋 없음",
+      "changed": "비교 대상이 바뀌었습니다.",
+      "missing": "비교 대상을 찾을 수 없습니다.",
+      "failed": "비교를 읽지 못했습니다.",
+      "partial": "패치 일부만 표시합니다.",
+      "recentLimit": "최근 커밋 100개까지 표시합니다."
+    },
     "retry": "다시 시도",
     "baseBranch": "기준 브랜치",
     "originalHead": "원본 HEAD",

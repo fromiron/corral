@@ -5406,6 +5406,21 @@
     "issueSource": "Issue"
   },
   "Git": {
+    "history": {
+      "source": "Comparison source",
+      "working": "Working changes",
+      "commits": "Commits",
+      "compareBranch": "Compare branch",
+      "whitespace": "Ignore whitespace",
+      "wrap": "Wrap lines",
+      "more": "Show more",
+      "noCommits": "No commits",
+      "changed": "The comparison changed.",
+      "missing": "The comparison is unavailable.",
+      "failed": "Could not read the comparison.",
+      "partial": "Patch truncated",
+      "recentLimit": "Showing the latest 100 commits."
+    },
     "retry": "Retry",
     "baseBranch": "Base branch",
     "originalHead": "Original HEAD",

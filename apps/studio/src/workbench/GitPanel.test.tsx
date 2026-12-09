@@ -825,3 +825,99 @@ it('hides rewritten push and keeps the branch section closed when tracking a non
   expect(control(f.container, 'Git.pushRewritten')).toHaveLength(0);
   expect(branchSection(f.container)?.open).toBe(false);
 });
+
+it('pages commits against the original head, reads a pinned file, wraps locally and refreshes a stale branch comparison', async () => {
+  const head = 'a'.repeat(40),
+    older = 'b'.repeat(40),
+    from = 'c'.repeat(40),
+    to = 'd'.repeat(40);
+  const gitCommits = vi.fn(async (_scope, query) => ({
+    head,
+    commits: [
+      {
+        sha: query.offset ? older : head,
+        subject: query.offset ? 'Earlier change' : 'Latest change',
+        committedAt: '2026-10-02T00:00:00Z',
+      },
+    ],
+    nextOffset: query.offset ? null : 1,
+    truncated: false,
+  }));
+  let stale = false;
+  const gitComparison = vi.fn(async (_scope, input) => {
+    if (stale && input.baseRef)
+      throw new ApiError(409, 'REVISION_CONFLICT', 'private backend detail');
+    return input.path
+      ? { kind: 'patch', from, to, path: input.path, patch: '', binary: true, truncated: false }
+      : {
+          kind: 'files',
+          from,
+          to,
+          files: [
+            {
+              path: 'preview.bin',
+              status: 'added',
+              additions: null,
+              deletions: null,
+              binary: true,
+            },
+          ],
+          nextOffset: null,
+        };
+  });
+  const gitRefs = vi.fn(async () => ({
+    refs: [{ ref: 'refs/heads/release', commit: head }],
+    nextOffset: null,
+    truncated: false,
+  }));
+  const f = await mount({ gitStatus: async () => status(), gitCommits, gitRefs, gitComparison });
+  const select = async (label: string, value: string) => {
+    const control = f.container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+    expect(control).not.toBeNull();
+    await act(async () => control?.click());
+    const option = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (row) => row.textContent === value,
+      );
+    await vi.waitFor(() => expect(option()).toBeDefined());
+    await act(async () => option()?.click());
+  };
+  await select('Git.history.source', 'Git.history.commits');
+  await f.click('Git.history.more');
+  expect(gitCommits).toHaveBeenLastCalledWith(
+    { kind: 'session', id: 'session' },
+    expect.objectContaining({ offset: 1, head }),
+  );
+  const prior = [...f.container.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Earlier change'),
+  );
+  expect(prior).toBeDefined();
+  await act(async () => prior?.click());
+  const file = () =>
+    [...f.container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('preview.bin'),
+    );
+  await vi.waitFor(() => expect(file()).toBeDefined());
+  await act(async () => file()?.click());
+  expect(gitComparison).toHaveBeenLastCalledWith(
+    { kind: 'session', id: 'session' },
+    expect.objectContaining({ commit: older, from, to, path: 'preview.bin' }),
+  );
+  expect(f.container.textContent).toContain('Files.binary');
+  const n = gitComparison.mock.calls.length;
+  await f.click('Git.history.wrap');
+  expect(gitComparison).toHaveBeenCalledTimes(n);
+  await f.click('Git.history.whitespace');
+  expect(gitComparison).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ ignoreWhitespace: true }),
+  );
+  await select('Git.history.source', 'Git.history.compareBranch');
+  stale = true;
+  await select('Git.baseBranch', 'release');
+  await vi.waitFor(() => expect(f.container.textContent).toContain('Git.history.changed'));
+  expect(f.container.textContent).not.toContain('private backend detail');
+  stale = false;
+  await act(async () => f.container.querySelector<HTMLButtonElement>('[role="alert"] button')?.click());
+  await vi.waitFor(() => expect(file()).toBeDefined());
+});

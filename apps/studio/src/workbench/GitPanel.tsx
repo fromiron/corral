@@ -39,6 +39,7 @@ import { shortHash } from './automation.ts';
 import { documentStore } from './documents/store.ts';
 import { GitAuthorField, type GitAuthorRead, useGitAuthor } from './GitAuthorField.tsx';
 import { GitConflicts } from './GitConflicts.tsx';
+import { GitHistoryBrowser, type HistoryMode } from './GitHistoryBrowser.tsx';
 import { GitHunks } from './GitHunks.tsx';
 import { GitSequence } from './GitSequence.tsx';
 import { useProjectGitAuthor } from './useProjectGitAuthor.ts';
@@ -583,6 +584,9 @@ export function GitPanel({
     status?.target.kind === 'session' &&
     Boolean(workspaces?.gitChange);
   const staged = status?.entries.filter((entry) => belongs(entry, 'staged')) ?? [];
+  const [history, setHistory] = useState<HistoryMode>('working');
+  const historyAvailable = Boolean(workspaces?.gitCommits && workspaces?.gitComparison);
+  const working = !historyAvailable || history === 'working';
   const [branchName, setBranchName] = useState('');
   const [rewriting, setRewriting] = useState<Rewriting | null>(null);
   const [asking, setAsking] = useState<PushAsk | null>(null);
@@ -1182,86 +1186,99 @@ export function GitPanel({
             </div>
           ) : null}
           {notice('changes')}
-          {!status.entries.length ? (
+          {historyAvailable && query ? (
+            <GitHistoryBrowser
+              key={JSON.stringify(query.scope)}
+              scope={query.scope}
+              mode={history}
+              onMode={setHistory}
+            />
+          ) : null}
+          {working && !status.entries.length ? (
             <p className="text-caption text-muted-foreground">{t('noChanges')}</p>
           ) : null}
-          {sides.map((side) => {
-            const entries = status.entries.filter((entry) => belongs(entry, side));
-            return (
-              <section key={side} aria-labelledby={`${id}-${side}`} className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
-                  <h3
-                    id={`${id}-${side}`}
-                    className="text-caption"
-                    style={{ fontVariationSettings: fontWeights.semibold }}
-                  >
-                    {t(side)} · {entries.length}
-                  </h3>
-                  {writable && entries.length > 1 ? (
-                    <Button
-                      variant="ghost"
-                      disabled={Boolean(busy || unconfirmed)}
-                      onClick={() =>
-                        void change({
-                          kind: side === 'staged' ? 'unstage' : 'stage',
-                          paths: entries.map((entry) => entry.path),
-                        })
-                      }
+          {working &&
+            sides.map((side) => {
+              const entries = status.entries.filter((entry) => belongs(entry, side));
+              return (
+                <section
+                  key={side}
+                  aria-labelledby={`${id}-${side}`}
+                  className="flex flex-col gap-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3
+                      id={`${id}-${side}`}
+                      className="text-caption"
+                      style={{ fontVariationSettings: fontWeights.semibold }}
                     >
-                      {t(side === 'staged' ? 'unstageAll' : 'stageAll')}
-                    </Button>
-                  ) : null}
-                </div>
-                <ul className="flex flex-col gap-0.5">
-                  {entries.map((entry) => (
-                    <li key={entry.path} className="flex items-start gap-1">
+                      {t(side)} · {entries.length}
+                    </h3>
+                    {writable && entries.length > 1 ? (
                       <Button
-                        variant={
-                          selected?.side === side && selected.path === entry.path
-                            ? 'secondary'
-                            : 'ghost'
+                        variant="ghost"
+                        disabled={Boolean(busy || unconfirmed)}
+                        onClick={() =>
+                          void change({
+                            kind: side === 'staged' ? 'unstage' : 'stage',
+                            paths: entries.map((entry) => entry.path),
+                          })
                         }
-                        data-git-side={side}
-                        data-path={entry.path}
-                        aria-pressed={selected?.side === side && selected.path === entry.path}
-                        onClick={() => setSelection({ query, side, path: entry.path })}
-                        className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-x-2 whitespace-normal py-1.5 text-left"
                       >
-                        <span className="whitespace-pre-wrap break-all font-mono">
-                          {entry.originalPath ? `${entry.originalPath} → ` : ''}
-                          {entry.path}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {side === 'staged' ? entry.indexStatus : entry.worktreeStatus}
-                          {entry.submodule ? ` · ${t('submodule')}` : ''}
-                        </span>
+                        {t(side === 'staged' ? 'unstageAll' : 'stageAll')}
                       </Button>
-                      {writable ? (
+                    ) : null}
+                  </div>
+                  <ul className="flex flex-col gap-0.5">
+                    {entries.map((entry) => (
+                      <li key={entry.path} className="flex items-start gap-1">
                         <Button
-                          size="icon"
-                          variant="ghost"
-                          aria-label={t(side === 'staged' ? 'unstage' : 'stage', {
-                            path: entry.path,
-                          })}
-                          title={t(side === 'staged' ? 'unstage' : 'stage', { path: entry.path })}
-                          disabled={Boolean(busy || unconfirmed)}
-                          onClick={() =>
-                            void change({
-                              kind: side === 'staged' ? 'unstage' : 'stage',
-                              paths: [entry.path],
-                            })
+                          variant={
+                            selected?.side === side && selected.path === entry.path
+                              ? 'secondary'
+                              : 'ghost'
                           }
+                          data-git-side={side}
+                          data-path={entry.path}
+                          aria-pressed={selected?.side === side && selected.path === entry.path}
+                          onClick={() => setSelection({ query, side, path: entry.path })}
+                          className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-x-2 whitespace-normal py-1.5 text-left"
                         >
-                          {side === 'staged' ? <Minus /> : <Plus />}
+                          <span className="whitespace-pre-wrap break-all font-mono">
+                            {entry.originalPath ? `${entry.originalPath} → ` : ''}
+                            {entry.path}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {side === 'staged' ? entry.indexStatus : entry.worktreeStatus}
+                            {entry.submodule ? ` · ${t('submodule')}` : ''}
+                          </span>
                         </Button>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
-          {conflicts.length ? (
+                        {writable ? (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label={t(side === 'staged' ? 'unstage' : 'stage', {
+                              path: entry.path,
+                            })}
+                            title={t(side === 'staged' ? 'unstage' : 'stage', { path: entry.path })}
+                            disabled={Boolean(busy || unconfirmed)}
+                            onClick={() =>
+                              void change({
+                                kind: side === 'staged' ? 'unstage' : 'stage',
+                                paths: [entry.path],
+                              })
+                            }
+                          >
+                            {side === 'staged' ? <Minus /> : <Plus />}
+                          </Button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          {working && conflicts.length ? (
             <section aria-labelledby={`${id}-conflicts`} className="flex flex-col gap-1">
               <h3
                 id={`${id}-conflicts`}
@@ -1298,7 +1315,7 @@ export function GitPanel({
               )}
             </section>
           ) : null}
-          {selected ? (
+          {working && selected ? (
             <section
               aria-label={t(`comparison.${selected.side}`)}
               className="flex min-w-0 flex-col gap-2"
