@@ -1382,7 +1382,7 @@ const watchSetting = (extra: Partial<PullRequestCommentWatch> = {}): PullRequest
   ...extra,
 });
 const currentWatch = (node: Element | null | undefined) =>
-  node?.querySelector<HTMLButtonElement>('[role="switch"]');
+  node?.querySelector<HTMLElement>('[role="switch"]');
 
 it('shows the confirmed comment watch at the PR, locks pending changes and resumes after a stop', async () => {
   let value = watchSetting({ stopReason: 'comment_limit' });
@@ -1392,7 +1392,7 @@ it('shows the confirmed comment watch at the PR, locks pending changes and resum
   const setPullRequestWatch = vi.fn((_session: string, _body: SetPullRequestWatch) => save.promise);
   const f = await render(open, { pullRequestWatch, setPullRequestWatch });
   const control = () => currentWatch(f.row());
-  expect(control()?.disabled).toBe(true);
+  expect(control()?.getAttribute('aria-disabled')).toBe('true');
   expect(setPullRequestWatch).not.toHaveBeenCalled();
   await act(async () => load.resolve(value));
   expect(control()?.getAttribute('aria-checked')).toBe('false');
@@ -1400,7 +1400,7 @@ it('shows the confirmed comment watch at the PR, locks pending changes and resum
     2,
   );
   await act(async () => control()?.click());
-  expect(control()?.disabled).toBe(true);
+  expect(control()?.getAttribute('aria-disabled')).toBe('true');
   expect(control()?.getAttribute('aria-checked')).toBe('false');
   await act(async () => control()?.click());
   expect(setPullRequestWatch.mock.calls).toEqual([['s1', { enabled: true, number: 12 }]]);
@@ -1426,7 +1426,7 @@ it('never attaches a different PR’s recorded stop reason to the current or his
   });
   const api = { pullRequestWatch: async () => ended, setPullRequestWatch: vi.fn() };
   const f = await render(open, api);
-  expect(currentWatch(f.row())?.disabled).toBe(false);
+  expect(currentWatch(f.row())?.matches('[aria-disabled=true]')).toBe(false);
   expect(f.row()?.textContent).not.toContain('PullRequests.commentWatch.stop.');
   const previous = { ...open.pr, state: 'merged' as const };
   const closed = {

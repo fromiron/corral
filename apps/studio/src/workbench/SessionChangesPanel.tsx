@@ -403,6 +403,7 @@ export function SessionChangesPanel({
       ) : null}
       <PullRequestRow
         sessionId={session.sessionId}
+        archived={Boolean(session.archivedAt)}
         view={copy.pr}
         review={session.reviewPrOrigin}
         onSync={() => {
@@ -483,6 +484,7 @@ export function SessionChangesPanel({
             <GitPanel
               sessionId={session.sessionId}
               projectId={session.projectId}
+              shown={visible && shown === 'git'}
               onRefresh={() => copy.reread(true)}
               paddockFailureSaid={copy.gitFailure !== null}
               revealBranch={revealBranch}

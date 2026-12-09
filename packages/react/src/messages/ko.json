@@ -5621,6 +5621,11 @@
     "unstage": "{path} 스테이지 해제",
     "stageAll": "모두 스테이지",
     "unstageAll": "모두 스테이지 해제",
+    "proposal": {
+      "placeholder": "비워 두면 커밋 메시지를 써 줍니다",
+      "writing": "메시지 작성 중…",
+      "failed": "커밋 메시지를 작성하지 못했습니다. 직접 입력하거나 다시 시도하세요."
+    },
     "commitMessage": "커밋 메시지",
     "commit": "{count}개 파일 커밋",
     "committing": "커밋 중…",
@@ -7703,6 +7708,20 @@
     "head": {
       "observed": "GitHub에서 {time}에 읽었습니다",
       "stale": "PR 커밋은 {pr}, 사본 HEAD는 {local}입니다. GitHub에서 {time}에 읽었습니다"
+    },
+    "commentWatch": {
+      "label": "리뷰·댓글에 에이전트 깨우기",
+      "readFailed": "이 설정을 읽지 못했습니다",
+      "writeFailed": "이 설정을 바꾸지 못했습니다",
+      "stop": {
+        "comment_limit": "리뷰·댓글로만 10번 연속 깨워 멈췄습니다",
+        "read_failure_limit": "PR을 8번 연속 읽지 못해 멈췄습니다",
+        "pr_closed": "PR이 닫혀 멈췄습니다",
+        "merged": "PR이 병합되어 멈췄습니다",
+        "pr_replaced": "PR이 바뀌어 멈췄습니다",
+        "branch_changed": "브랜치가 바뀌어 멈췄습니다",
+        "session_archived": "대화가 보관되어 멈췄습니다"
+      }
     },
     "wakes": {
       "button": "깨우기 기록 {count}",
