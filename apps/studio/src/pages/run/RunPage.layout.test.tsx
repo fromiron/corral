@@ -4229,3 +4229,68 @@ it('reads a pending interruption, follows its decision and shows its cause from 
   expect(next.navigations).toEqual([]);
   expect(new Set(calls)).toEqual(new Set(['/api/v1/runs/run_lost/recovery']));
 });
+
+it('retries an unreadable pending recovery and keeps the committed decision when an older read arrives', async () => {
+  const runId = 'recovery_late';
+  const last = Promise.withResolvers<Response>();
+  const response = (value: object) =>
+    Response.json({ recovery: { sourceRunId: runId, trigger: 'server_restart', ...value } });
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response({ status: 'pending' }))
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: { code: 'STORAGE_UNAVAILABLE', message: 'private diagnostic' } },
+        { status: 503 },
+      ),
+    )
+    .mockReturnValueOnce(last.promise);
+  vi.stubGlobal('fetch', fetch);
+  const projection = emptyProjection(runId);
+  projection.status = 'interrupted';
+  projection.recoveryOf = { sourceRunId: 'earlier', mode: 'fresh' };
+  const scene = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+    projection,
+    locale: 'en',
+    server: true,
+  });
+  const header = () => scene.container.querySelector<HTMLElement>('[data-testid="run-header"]');
+  await vi.waitFor(() =>
+    expect(header()?.textContent).toContain('Checking whether this run can resume…'),
+  );
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await vi.waitFor(() =>
+    expect(header()?.textContent).toContain('Couldn’t read the recovery record'),
+  );
+  expect(header()?.textContent).not.toContain('Open previous run');
+  expect(header()?.textContent).not.toContain('private diagnostic');
+  const retry = [...(header()?.querySelectorAll('button') ?? [])].find(
+    (b) => b.textContent === 'Try again',
+  );
+  expect(retry).toBeDefined();
+  await act(async () => retry?.click());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  const checkpoints = vi.fn(async () => []);
+  Object.assign(fixture.services, { workspaces: { runtimeCheckpoints: checkpoints } });
+  await act(async () =>
+    scene.run.setState({
+      projection: {
+        ...projection,
+        mode: 'live',
+        recovery: {
+          sourceRunId: runId,
+          status: 'continued',
+          trigger: 'server_restart',
+          successorRunId: 'winner',
+          mode: 'checkpoint',
+        },
+      },
+    }),
+  );
+  await act(async () => last.resolve(response({ status: 'refused', reason: 'disabled' })));
+  expect(header()?.textContent).toContain('Open continued run');
+  expect(header()?.textContent).not.toContain('Not resumed');
+  expect(scene.container.querySelector('[data-testid="runtime-recovery"]')).toBeNull();
+  expect(checkpoints).not.toHaveBeenCalled();
+  expect(scene.navigations).toEqual([]);
+});

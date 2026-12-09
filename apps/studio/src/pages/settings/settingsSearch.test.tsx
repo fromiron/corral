@@ -340,3 +340,57 @@ it('finds the workspace auto-resume switch in Korean, preserves focus and reconc
     await shell.unmount();
   }
 });
+
+it('lets a read failure retry the setting without sending a write and keeps the saved value after a failed change', async () => {
+  const world = await createShellWorld({ server: true });
+  let broken = true;
+  const writes: unknown[] = [];
+  const failure = () =>
+    Response.json(
+      { error: { code: 'STORAGE_UNAVAILABLE', message: 'private failure' } },
+      { status: 503 },
+    );
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    if (url === '/api/v1/session') return Response.json({ csrfToken: 'fixture' });
+    if (url === '/api/v1/settings/recovery') {
+      if (init.method === 'PUT') {
+        writes.push(JSON.parse(String(init.body)));
+        return failure();
+      }
+      return broken ? failure() : Response.json({ autoResumeInterruptedRuns: true, revision: 7 });
+    }
+    if (url === '/api/v1/settings/worktree-cleanup')
+      return Response.json({ revision: '1', rules: DEFAULT_WORKTREE_CLEANUP });
+    return Response.json([]);
+  });
+  const shell = await mountShell(world, ['/projects/default?settings=general']);
+  try {
+    const row = () => document.querySelector<HTMLElement>('[data-settings-row="auto-resume"]');
+    await vi.waitFor(() =>
+      expect(row()?.textContent).toContain(enMessages.PullRequests.commentWatch.readFailed),
+    );
+    expect(row()?.querySelector('[role="switch"]')).toBeNull();
+    broken = false;
+    const retry = [...(row()?.querySelectorAll('button') ?? [])].find(
+      (b) => b.textContent === 'Try again',
+    );
+    assert(retry);
+    await act(async () => retry.click());
+    const toggle = row()?.querySelector<HTMLElement>('[role="switch"]');
+    assert(toggle);
+    expect(writes).toEqual([]);
+    await act(async () => {
+      toggle.focus();
+      toggle.click();
+    });
+    await vi.waitFor(() =>
+      expect(row()?.textContent).toContain(enMessages.PullRequests.commentWatch.writeFailed),
+    );
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(toggle);
+    expect(writes).toEqual([{ autoResumeInterruptedRuns: false, expectedRevision: 7 }]);
+    expect(row()?.textContent).not.toContain('private failure');
+  } finally {
+    await shell.unmount();
+  }
+});
