@@ -19,6 +19,7 @@ export function probeMcp(options: {
   cwd?: string;
   leaseDirectory: string;
   signal: AbortSignal;
+  dispatched?(): void;
   authorization(id: string, challenge?: McpChallenge): Promise<string | undefined>;
 }): Promise<McpProbeTool[]> {
   if (options.signal.aborted) return Promise.reject(new Error('MCP probe cancelled'));
@@ -63,6 +64,8 @@ export function probeMcp(options: {
           },
           () => stop('MCP probe authorization failed'),
         );
+      } else if (frame.type === 'dispatched') {
+        options.dispatched?.();
       } else if (frame.type === 'result') {
         const parsed = z.array(McpProbeTool).max(128).safeParse(frame.tools);
         if (parsed.success) result = parsed.data;

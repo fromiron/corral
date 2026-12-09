@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { canonicalJson, type McpChallenge } from '@corral/contracts';
 import { createMcpExtension } from '@earendil-works/pi-coding-agent';
-import { createCorralMcpTransport } from './mcp-transport.ts';
+import { createCorralMcpTransport, observeMcpDispatch } from './mcp-transport.ts';
 import type { SdkResources } from './protocol.ts';
 
 export function mcpExtension(
@@ -9,6 +9,7 @@ export function mcpExtension(
   directory: string,
   authorization: (id: string, challenge?: McpChallenge) => Promise<string | undefined>,
   leaseDirectory = join(directory, 'child-leases'),
+  dispatched?: (id: string, tool?: string) => Promise<void>,
 ) {
   const servers = (resources.mcp ?? []).map(({ server, fingerprint }) => ({
     name: server.id,
@@ -36,7 +37,15 @@ export function mcpExtension(
       if (!selected || canonicalJson(selected) !== canonicalJson(entry) || cwd !== resources.cwd)
         throw new Error('MCP server is not bound to this execution');
       const bound = resources.mcp!.find((item) => item.server.id === entry.name)!;
-      return createCorralMcpTransport(bound.server, cwd, directory, authorization, leaseDirectory);
+      const transport = createCorralMcpTransport(
+        bound.server,
+        cwd,
+        directory,
+        authorization,
+        leaseDirectory,
+      );
+      if (dispatched) observeMcpDispatch(transport, bound.server, dispatched);
+      return transport;
     },
   });
 }

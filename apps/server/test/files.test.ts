@@ -17,12 +17,18 @@ import { editText, memoryChannelPair } from '@corral/adapter-pi';
 import {
   type AgentHost,
   type EffectiveHarnessSnapshot,
+  type RegisteredCheck,
   TERMINAL_RUN_STATUSES,
   type ToolDescriptor,
   type ToolOutcome,
 } from '@corral/contracts';
 import { Coordinator, InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
-import { openDatabase, SqliteProjectToolStore, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  openDatabase,
+  SqliteHarnessStore,
+  SqliteProjectToolStore,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
 import {
   FakeClock,
   Gate,
@@ -34,7 +40,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReviewService } from '../src/files/review.ts';
 import { safeRelative, WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
+import { HarnessService } from '../src/harness/service.ts';
 import * as ownedProcesses from '../src/processes/owned-process.ts';
+import { SharedConfig } from '../src/repo-config/service.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
 // These integration cases create real Git worktrees and capture multiple trees
@@ -56,6 +64,7 @@ async function setup(
   edit?: ConstructorParameters<typeof WorkspaceService>[0]['edit'],
   io?: ConstructorParameters<typeof WorkspaceService>[0]['io'],
   lsp?: ConstructorParameters<typeof WorkspaceService>[0]['lsp'],
+  seed?: (original: string) => void,
 ) {
   const original = temp();
   const git = (...args: string[]) =>
@@ -65,6 +74,7 @@ async function setup(
   // rewrite their LF baseline when the broker creates the managed worktree.
   git('config', 'core.autocrlf', 'false');
   writeFileSync(join(original, 'a.txt'), 'one\n');
+  seed?.(original);
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
@@ -108,6 +118,621 @@ async function setup(
     );
   return { db, service, call, original, clock };
 }
+
+describe('repository execution trust', () => {
+  const check: RegisteredCheck = {
+    id: 'greeting',
+    name: 'Greeting',
+    argv: ['node', 'greeting.cjs', 'first'],
+    timeoutMs: 10000,
+  };
+  const cancel = { aborted: false, onCancel: () => () => {} };
+  const writeCheck = (root: string, definition: RegisteredCheck) =>
+    writeFileSync(join(root, '.corral/checks.json'), JSON.stringify([definition]));
+
+  async function fixture() {
+    const s = await setup(undefined, undefined, undefined, (root) => {
+      mkdirSync(join(root, '.corral'));
+      writeCheck(root, check);
+      writeFileSync(join(root, 'greeting.cjs'), 'console.log(process.argv[2]);\n');
+    });
+    const shared = new SharedConfig(s.db, s.service.projectTools);
+    const review = () => shared.status('default', s.original);
+    const accept = () => shared.trust('default', s.original, review().diskHash!);
+    accept();
+    const config = s.service.projectTools.latest('default')!;
+    const input = {
+      runId: 'run_1',
+      executionId: 'exec_1',
+      attemptNo: 1,
+      effectId: 'greeting_1',
+      selection: {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: [check.id],
+        lspServerIds: [],
+      },
+      commandId: check.id,
+    };
+    const manual = async () => {
+      const id = await s.service.verify('session_1', 'default', check.id);
+      return s.service.waitVerification(id);
+    };
+    const copy = s.service.copyOf('session_1')!.worktree;
+    return { ...s, shared, review, accept, input, manual, copy };
+  }
+
+  it.each([
+    {
+      title: 'runs the same reviewed check twice without a launch approval after an unrelated edit',
+      ask: false,
+      grant: false,
+    },
+    {
+      title: 'a named role ask still waits when the repository content is trusted',
+      ask: true,
+      grant: false,
+    },
+    {
+      title: 'an active conversation grant cannot satisfy a changed content review',
+      ask: false,
+      grant: true,
+    },
+  ])('$title', async ({ ask, grant }) => {
+    const s = await fixture();
+    let detach = () => {};
+    try {
+      if (ask) expect((await s.service.planCheck(s.input, cancel)).trusted).toBe(true);
+      s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
+      const profile = harnesses.saveProfile('reviewer', 0, {
+        name: 'Reviewer',
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['run_check'],
+        checkIds: [check.id],
+        ...(ask
+          ? {
+              permissionPolicy: {
+                default: 'deny' as const,
+                rules: [{ tool: 'run_check', action: 'ask' as const }],
+              },
+            }
+          : {}),
+        startupCommands: [],
+      });
+      const definition = linearCorral(['reviewer']);
+      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
+      const outcomes: ToolOutcome[] = [];
+      const agents = new ScriptedAgentAdapter({
+        turns: 0,
+        script: async (input, host) => {
+          const harness = input.harness!;
+          await host.reportHarness!({
+            ok: true,
+            snapshotHash: harness.snapshotHash,
+            tools: harness.tools,
+            diagnostics: [],
+          });
+          const runCheck = () =>
+            host.invokeTool({ name: 'run_check', args: { commandId: check.id } });
+          const first = await runCheck();
+          outcomes.push(first);
+          if (first.ok) {
+            writeFileSync(join(s.copy, 'a.txt'), 'ordinary edit\n');
+            outcomes.push(await runCheck());
+            if (grant) {
+              writeFileSync(join(s.copy, 'greeting.cjs'), 'console.log(42);\n');
+              outcomes.push(await runCheck());
+            }
+          }
+          return { outcome: 'cancelled' };
+        },
+      });
+      const coordinator = new Coordinator({
+        clock: s.clock,
+        timers: s.clock,
+        ids: new SequentialIdFactory(),
+        store: new SqliteRunStore(s.db),
+        files: s.service,
+        harnesses,
+        agents,
+      });
+      const transport = new InProcessTransport(coordinator);
+      const { runId, receipt } = await transport.startRun({
+        schemaVersion: '0.1',
+        commandId: 'reviewed_checks',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: grant ? 'ask' : 'accept_checks',
+        definition,
+      });
+      if (!runId) throw new Error(receipt.error?.message);
+      const prompts: string[] = [];
+      detach = transport.subscribe(runId, 0, {
+        onEvent(event) {
+          if (event.type !== 'approval.requested') return;
+          prompts.push(event.payload.tool?.purpose ?? 'other');
+          coordinator.submit({
+            schemaVersion: '0.1',
+            commandId: `reject_${event.runSeq}`,
+            runId,
+            type: 'resolve_approval',
+            expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+            payload: {
+              approvalId: event.payload.approvalId,
+              subjectVersionId: event.payload.subjectVersionIds[0]!,
+              decision: grant ? 'approve' : 'reject',
+              ...(grant ? { scope: 'conversation' as const } : {}),
+            },
+          });
+        },
+      });
+      await waitForProjection(transport, runId, (run) => TERMINAL_RUN_STATUSES.has(run.status));
+      if (ask) {
+        expect(prompts).toEqual(['check']);
+        expect(outcomes).toMatchObject([{ ok: false }]);
+        expect(s.service.verifications('session_1', null)).toEqual([]);
+        return;
+      }
+      if (grant) {
+        expect(prompts).toEqual(['tool']);
+        expect(outcomes).toMatchObject([
+          { ok: true },
+          { ok: true },
+          { ok: false, error: { code: 'REPOSITORY_TRUST_REQUIRED' } },
+        ]);
+        expect(
+          s.db
+            .prepare("SELECT count(*) FROM conversation_grants WHERE state='active'")
+            .pluck()
+            .get(),
+        ).toBe(1);
+        const events = new SqliteRunStore(s.db)
+          .readEvents(runId, 0)
+          .flatMap((e) =>
+            e.type === 'tool.authorized' && e.payload.target.tool === 'run_check'
+              ? [e.payload]
+              : [],
+          );
+        expect(events).toMatchObject([
+          {
+            basis: { kind: 'approval' },
+            contentEvidence: {
+              source: 'repository',
+              digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+              reviewRef: expect.stringMatching(/^review_/),
+            },
+          },
+          { basis: { kind: 'conversation_grant' }, contentEvidence: events[0]?.contentEvidence },
+        ]);
+        expect(s.service.verifications('session_1', null)).toHaveLength(2);
+        return;
+      }
+      expect(prompts).toEqual([]);
+      expect(outcomes).toMatchObject([
+        { ok: true, result: { verdict: 'pass' } },
+        { ok: true, result: { verdict: 'pass' } },
+      ]);
+    } finally {
+      detach();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('revoking content between planning and dispatch also invalidates an exact tool approval', async () => {
+    const s = await fixture();
+    try {
+      const plan = await s.service.planCheck(s.input, cancel);
+      s.shared.revoke('default');
+      await expect(
+        s.service.runCheck(s.input, plan, plan.fingerprint, cancel),
+      ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(s.service.verifications('session_1', null)).toEqual([]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('requires a new content review before a manual check can run a changed declaration', async () => {
+    const spawned = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const s = await fixture();
+    spawned.mockClear();
+    try {
+      const oldHash = s.review().diskHash!;
+      const next = { ...check, argv: ['node', 'greeting.cjs', 'second'] };
+      writeCheck(s.original, next);
+      writeCheck(s.copy, next);
+      expect(s.review()).toMatchObject({
+        state: 'changed',
+        items: [{ definition: next }],
+        trustedItems: [{ definition: check }],
+      });
+      expect(() => s.shared.trust('default', s.original, oldHash)).toThrow(/changed/i);
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(spawned).not.toHaveBeenCalled();
+      s.accept();
+      expect(await s.manual()).toMatchObject({
+        verdict: 'pass',
+        output: { text: expect.stringContaining('second') },
+      });
+    } finally {
+      spawned.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a one-call approval cannot run a repository entry the agent edited after review', async () => {
+    const spawned = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const s = await fixture();
+    spawned.mockClear();
+    try {
+      await s.call('read_file', { path: 'greeting.cjs' });
+      await s.call('write_file', { path: 'greeting.cjs', text: "console.log('edited');\n" });
+      const run = async () => {
+        const plan = await s.service.planCheck(s.input, cancel);
+        return s.service.runCheck(s.input, plan, plan.fingerprint, cancel);
+      };
+      await expect(run()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(spawned).not.toHaveBeenCalled();
+      const receipt = (await s.service.sessionReview('session_1')).executions![0]!.executionTrust;
+      expect(receipt).toMatchObject({
+        outcome: 'blocked',
+        changedInputs: [
+          {
+            path: 'greeting.cjs',
+            previousHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+            currentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+          },
+        ],
+        reviewRef: null,
+        launchedCommand: null,
+        reviewedCommand: check.argv,
+        previousDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      expect((await s.call('read_file', { path: 'greeting.cjs' })).text).toContain('edited');
+    } finally {
+      spawned.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('counts content reviews for agent edits and branch changes at registered use', async () => {
+    const s = await fixture();
+    try {
+      const run = async () => {
+        let prompts = 0;
+        try {
+          await s.manual();
+        } catch (error) {
+          expect(error).toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+          prompts++;
+          const view = await s.service.sessionReview('session_1');
+          await s.service.sessionReview('session_1', { expectedHash: view.diskHash! });
+          expect((await s.manual()).verdict).toBe('pass');
+        }
+        return prompts;
+      };
+      expect(await run()).toBe(0);
+      await s.call('read_file', { path: 'a.txt' });
+      await s.call('write_file', { path: 'a.txt', text: 'ordinary edit' });
+      expect(await run()).toBe(0);
+      await s.call('read_file', { path: 'greeting.cjs' });
+      await s.call('write_file', { path: 'greeting.cjs', text: "console.log('agent entry');\n" });
+      expect([await run(), await run()]).toEqual([1, 0]);
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], {
+          cwd: s.copy,
+        });
+      git('switch', '-qc', 'agent-change');
+      git('commit', '-qam', 'agent edit');
+      git('switch', '-qc', 'topic');
+      writeFileSync(join(s.copy, 'greeting.cjs'), "console.log('topic');\n");
+      git('commit', '-qam', 'topic');
+      git('switch', '-q', 'agent-change');
+      expect(await run()).toBe(0);
+      git('switch', '-q', 'topic');
+      expect([await run(), await run()]).toEqual([1, 0]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('an ended agent attempt cannot accept or dispatch a late pending content review', async () => {
+    const s = await fixture();
+    try {
+      const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
+      writeCheck(s.original, command);
+      writeCheck(s.copy, command);
+      s.accept();
+      const config = s.service.projectTools.latest('default')!;
+      const input = {
+        ...s.input,
+        selection: { ...s.input.selection, hash: config.hash, revision: config.revision },
+      };
+      const owner = (n: number) =>
+        s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
+          JSON.stringify({
+            executions: { exec_1: { status: 'active', attemptNo: n, taskId: 'task' } },
+            tasks: { task: { activeExecutionId: 'exec_1' } },
+          }),
+        );
+      owner(1);
+      const controller = new AbortController();
+      const planning = s.service.planCheck(input, {
+        get aborted() {
+          return controller.signal.aborted;
+        },
+        onCancel(f) {
+          controller.signal.addEventListener('abort', f);
+          return () => controller.signal.removeEventListener('abort', f);
+        },
+      });
+      const outcome = planning.then(
+        () => null,
+        (e) => e,
+      );
+      try {
+        const request = await vi.waitFor(async () => {
+          const view = await s.service.sessionReview('session_1');
+          expect(view.pendingLaunches?.length).toBe(1);
+          return view;
+        });
+        owner(2);
+        await expect(
+          s.service.sessionReview('session_1', {
+            expectedHash: request.diskHash!,
+            reviewRef: request.pendingLaunches![0]!.reviewRef,
+          }),
+        ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+        expect(await outcome).toMatchObject({ code: 'REVISION_CONFLICT' });
+        expect(s.service.verifications('session_1', null)).toHaveLength(0);
+      } finally {
+        controller.abort();
+        await outcome;
+      }
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a reviewed working copy declaration runs its edited argv without changing the original registration', async () => {
+    const s = await fixture();
+    try {
+      const changed = { ...check, argv: ['node', 'greeting.cjs', 'copy-only'] };
+      writeCheck(s.copy, changed);
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      const reviewed = await s.service.sessionReview('session_1');
+      await s.service.sessionReview('session_1', { expectedHash: reviewed.diskHash! });
+      expect((await s.manual()).output.text.trim()).toBe('copy-only');
+      expect(s.service.projectTools.latest('default')!.checks).toEqual([check]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('an unqualified persisted check cannot borrow a historic launch fingerprint after its declaration disappears', async () => {
+    const s = await fixture();
+    try {
+      const old = { ...check, argv: ['node', '--version'] };
+      for (const root of [s.original, s.copy]) writeCheck(root, old);
+      s.accept();
+      const config = s.service.projectTools.latest('default')!;
+      const plan = await s.service.planCheck(
+        {
+          ...s.input,
+          selection: { ...s.input.selection, revision: config.revision, hash: config.hash },
+        },
+        cancel,
+      );
+      s.service.projectTools.setTrust(
+        { projectId: 'default', kind: 'check', id: check.id, fingerprint: plan.fingerprint },
+        true,
+      );
+      s.db.prepare('DELETE FROM execution_registered_sources').run();
+      s.db.prepare('DELETE FROM execution_review_scopes').run();
+      for (const root of [s.copy, s.original])
+        writeFileSync(join(root, '.corral/checks.json'), '[]');
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(s.service.verifications('session_1', null)).toHaveLength(0);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a personally installed registry MCP launcher needs no repository review for its package name', async () => {
+    const s = await fixture();
+    try {
+      const server = {
+        id: 'installed',
+        name: 'Installed',
+        transport: 'stdio' as const,
+        argv: ['npx', '-y', '@example/test-server@1.0.0'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      const config = s.service.configureProjectTools(
+        'default',
+        s.service.projectTools.latest('default')!.revision,
+        { checks: [], lspServers: [], mcpServers: [server] },
+      );
+      s.service.registerPersonalMcp('default', server);
+      const selected = await s.service.runtimeMcp('run_1', {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: [],
+        lspServerIds: [],
+        mcpServerIds: [server.id],
+      });
+      expect(selected.servers[0]?.content).toMatchObject({ source: 'personal' });
+      expect((await s.service.sessionReview('session_1')).pendingLaunches).toEqual([]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('a second native MCP connection in the same attempt needs a fresh one-shot review', async () => {
+    const s = await fixture();
+    try {
+      const { McpService } = await import('../src/harness/mcp-service.ts');
+      const { McpCredentials } = await import('../src/harness/mcp-credentials.ts');
+      const server = {
+        id: 'dynamic',
+        name: 'Dynamic',
+        transport: 'stdio' as const,
+        argv: ['sh', '-c', 'sh "$1"', 'entry', 'script.sh'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      const config = s.service.configureProjectTools(
+        'default',
+        s.service.projectTools.latest('default')!.revision,
+        { checks: [], lspServers: [], mcpServers: [server] },
+      );
+      s.service.registerPersonalMcp('default', server);
+      const tool = 'mcp__dynamic__sample';
+      const input = {
+        runId: 'run_1',
+        sessionId: 'session_1',
+        executionId: 'exec_1',
+        attemptNo: 1,
+        harness: {
+          policy: 'trusted-native',
+          allowedTools: [tool],
+          projectTools: {
+            projectId: 'default',
+            revision: config.revision,
+            hash: config.hash,
+            checkIds: [],
+            lspServerIds: [],
+            mcpServerIds: [server.id],
+          },
+        },
+      } satisfies Parameters<InstanceType<typeof McpService>['authorization']>[0];
+      s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
+        JSON.stringify({
+          executions: { exec_1: { status: 'active', attemptNo: 1, taskId: 'task' } },
+          tasks: { task: { activeExecutionId: 'exec_1' } },
+        }),
+      );
+      const mcp = new McpService(s.service, new McpCredentials({ directory: temp() }), {
+        store: new SqliteHarnessStore(s.db, s.clock),
+        clock: s.clock,
+        leaseDirectory: temp(),
+      });
+      const open = async () => {
+        const ready = mcp.authorization(input, server.id).then(
+          () => null,
+          (error) => error,
+        );
+        try {
+          const view = await vi.waitFor(async () => {
+            const v = await s.service.sessionReview('session_1');
+            expect(v.pendingLaunches).toHaveLength(1);
+            return v;
+          });
+          const ref = view.pendingLaunches![0]!.reviewRef;
+          await s.service.sessionReview('session_1', {
+            expectedHash: view.diskHash!,
+            reviewRef: ref,
+          });
+          expect(await ready).toBeNull();
+          mcp.dispatched(input, server.id);
+          expect((await mcp.checkTool(input, tool, {}))?.reviewRef).toBe(ref);
+          return ref;
+        } finally {
+          s.service.cancelPendingContent({ runId: input.runId });
+          await ready;
+        }
+      };
+      const first = await open();
+      expect(await open()).not.toBe(first);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('keeps the digest, previous command and actual launch in each local check record after revocation', async () => {
+    const s = await fixture();
+    try {
+      const first = await s.manual();
+      const next = { ...check, argv: ['node', 'greeting.cjs', 'second'] };
+      writeCheck(s.original, next);
+      writeCheck(s.copy, next);
+      s.accept();
+      const second = await s.manual();
+      expect([first.output.text.trim(), second.output.text.trim()]).toEqual(['first', 'second']);
+      s.shared.revoke('default');
+      const records = s.service.verifications('session_1', null);
+      const firstRecord = records.find((r) => r.verificationId === first.verificationId);
+      expect(firstRecord).toMatchObject({
+        executionTrust: {
+          source: 'repository',
+          digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          previousDigest: null,
+          previousCommand: null,
+          reviewedCommand: check.argv,
+          launchedCommand: check.argv,
+        },
+      });
+      const firstDigest =
+        firstRecord &&
+        'executionTrust' in firstRecord &&
+        (firstRecord.executionTrust as { digest: string }).digest;
+      const secondRecord = records.find((r) => r.verificationId === second.verificationId);
+      expect(secondRecord).toMatchObject({
+        executionTrust: {
+          source: 'repository',
+          digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          previousDigest: firstDigest,
+          previousCommand: check.argv,
+          reviewedCommand: next.argv,
+          launchedCommand: next.argv,
+        },
+      });
+      expect(secondRecord).not.toMatchObject({ executionTrust: { digest: firstDigest } });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('keeps a failed process start distinct from the command the person reviewed', async () => {
+    const spawn = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const s = await fixture();
+    try {
+      spawn.mockImplementationOnce(() => {
+        throw new Error('fixture process unavailable');
+      });
+      const result = await s.manual();
+      expect(result).toMatchObject({ state: 'error', exitCode: null });
+      const record = s.service
+        .verifications('session_1', result.tree)
+        .find((row) => row.verificationId === result.verificationId);
+      expect(record).toMatchObject({
+        executionTrust: {
+          digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          reviewedCommand: check.argv,
+          launchedCommand: null,
+        },
+      });
+    } finally {
+      spawn.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+});
 
 describe('file broker', () => {
   it('records the managed edit worker deadline before the Coordinator deadline without changing the file', async () => {
@@ -841,11 +1466,13 @@ describe('file broker', () => {
         lspServerIds: [],
         mcpServerIds: ['local', 'docs'],
       };
-      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toThrow(/trust/);
-      for (const id of ['local', 'docs']) {
-        const inspected = await s.service.inspectMcpServer('default', id);
-        await s.service.trustMcpServer('default', id, inspected.fingerprint, true);
-      }
+      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
+      const review = s.service.sharedConfig.status('default', s.original);
+      s.service.sharedConfig.trust('default', s.original, review.diskHash!);
+      const inspected = await s.service.inspectMcpServer('default', 'docs');
+      await s.service.trustMcpServer('default', 'docs', inspected.fingerprint, true);
       const runtime = await s.service.runtimeMcp('run_1', selection);
       expect(runtime.servers.map((row) => row.server.id)).toEqual(['local', 'docs']);
       expect(runtime.cwd).toBe(s.service.copyOf('session_1')!.worktree);
@@ -863,7 +1490,9 @@ describe('file broker', () => {
       );
       expect((await s.service.runtimeMcp('run_1', selection)).servers[1]!.server).toEqual(remote);
       writeFileSync(join(runtime.cwd, 'a.txt'), 'changed server code');
-      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toThrow(/trust/);
+      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
     } finally {
       s.db.close();
     }
@@ -976,6 +1605,8 @@ describe('file broker', () => {
         },
       ],
     });
+    const scope = s.service.sharedConfig.sessionScope('session_1');
+    s.service.sharedConfig.trustScope(scope, s.service.sharedConfig.view(scope).diskHash!);
     const input = {
       runId: 'run_1',
       executionId: 'exec_1',
@@ -1324,13 +1955,17 @@ describe('file broker', () => {
   });
   it('LSP results are relative, pinned and do not create agent write evidence for returned locations', async () => {
     const s = await lspSetup('other_file');
+    const scope = s.service.sharedConfig.sessionScope('session_1');
     const plan = await s.service.planLsp(s.input, s.cancellation);
     const grant = vi.fn();
-    await expect(s.service.runLsp(s.input, plan, null, s.cancellation, grant)).rejects.toThrow(
-      /approval|trust/,
-    );
+    s.service.sharedConfig.revokeScope(scope);
+    await expect(
+      s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation, grant),
+    ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
     expect(grant).not.toHaveBeenCalled();
-    const result = await s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation, grant);
+    s.service.sharedConfig.trustScope(scope, s.service.sharedConfig.view(scope).diskHash!);
+    const current = await s.service.planLsp(s.input, s.cancellation);
+    const result = await s.service.runLsp(s.input, current, null, s.cancellation, grant);
     expect(grant).toHaveBeenCalledOnce();
     expect(result).toMatchObject({
       serverId: 'fixture',

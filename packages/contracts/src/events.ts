@@ -815,9 +815,42 @@ export const ToolAuthorized = event(
     }),
   ]),
 );
+const commonToolReasons = [
+  'tool_refused',
+  'tool_target_changed',
+  'tool_capacity',
+  'tool_cancelled',
+  'tool_timeout',
+  'tool_failed',
+] as const;
+export const ToolBlockedReason = z.enum([
+  ...commonToolReasons,
+  'policy_denied',
+  'approval_declined',
+  'mode_restricted',
+  'trust_required',
+  'invalid_arguments',
+]);
+export type ToolBlockedReason = z.infer<typeof ToolBlockedReason>;
+export const ToolFinishedReason = z.enum([
+  ...commonToolReasons,
+  'input_refused',
+  'input_response_failed',
+  'input_cancelled',
+  'input_timeout',
+  'check_not_started',
+  'check_capacity',
+  'termination_unconfirmed',
+]);
+export type ToolFinishedReason = z.infer<typeof ToolFinishedReason>;
 export const ToolBlocked = event(
   'tool.blocked',
-  z.strictObject({ executionId: Identifier, toolCallId: Identifier, reason: z.string().min(1) }),
+  z.strictObject({
+    executionId: Identifier,
+    toolCallId: Identifier,
+    reason: z.string().min(1),
+    errorCode: ErrorCode.optional(),
+  }),
 );
 export const ToolStarted = event(
   'tool.started',

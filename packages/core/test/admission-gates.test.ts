@@ -133,9 +133,7 @@ describe('admission gates', () => {
     const blocked = events.filter((e) => e.type === 'tool.blocked');
     expect(blocked.length).toBeGreaterThan(0);
     for (const e of blocked) {
-      expect(e.type === 'tool.blocked' && e.payload.reason).toBe(
-        'POLICY_ERROR: policy check broken@1 failed',
-      );
+      expect(e.payload).toMatchObject({ reason: 'tool_failed', errorCode: 'POLICY_ERROR' });
     }
     expect(events.some((e) => e.type === 'tool.allowed')).toBe(false);
     expect(events.some((e) => e.type === 'effect.admitted' && e.payload.kind === 'tool')).toBe(
@@ -170,9 +168,10 @@ describe('admission gates', () => {
     });
     expect(calls).toEqual([]);
     const blocked = events.find((e) => e.type === 'tool.blocked');
-    expect(blocked?.type === 'tool.blocked' && blocked.payload.reason).toBe(
-      'CAPABILITY_DENIED: no writes today',
-    );
+    expect(blocked?.payload).toMatchObject({
+      reason: 'tool_refused',
+      errorCode: 'CAPABILITY_DENIED',
+    });
   });
 
   it('a gate cannot change what it is shown; trying to is a policy error', async () => {
@@ -251,4 +250,66 @@ describe('admission observers', () => {
       { type: 'model.request_prepared', prepared: true },
     ]);
   });
+});
+
+it('blocks an unowned reply at the final owner check without inventing a started or finished effect', async () => {
+  const { events } = await runLinear(
+    { gates: { 'tool.authorize': [], 'tool.execute': [] } },
+    {
+      script: async (_input, host) => {
+        const result = await host.invokeTool({
+          name: 'reply',
+          args: { questionId: 'private_question', body: 'private answer' },
+        });
+        expect(result).toMatchObject({
+          ok: false,
+          error: { code: 'TARGET_TERMINAL', message: 'the question already closed' },
+        });
+        return { outcome: 'succeeded' };
+      },
+    },
+  );
+  const request = events.find((e) => e.type === 'tool.requested' && e.payload.name === 'reply');
+  if (request?.type !== 'tool.requested') throw new Error('missing reply request');
+  const lifecycle = events.filter(
+    (e) =>
+      (e.type === 'tool.blocked' || e.type === 'tool.started' || e.type === 'tool.finished') &&
+      e.payload.toolCallId === request.payload.toolCallId,
+  );
+  expect(lifecycle).toMatchObject([
+    {
+      type: 'tool.blocked',
+      payload: { reason: 'tool_target_changed', errorCode: 'TARGET_TERMINAL' },
+    },
+  ]);
+});
+
+it.each([
+  ['tool.pre_boundary', 'REPOSITORY_TRUST_REQUIRED', 'trust_required'],
+  ['tool.authorize', 'SCHEMA_INVALID', 'invalid_arguments'],
+] as const)('keeps a private %s diagnostic on the agent response', async (stage, code, reason) => {
+  const detail = 'private execution exec_private at /private/path';
+  let received = '';
+  const gate: Gate<never> = {
+    id: 'fixture',
+    version: 1,
+    check: () => ({ kind: 'refuse', code, message: detail }),
+  };
+  const { events } = await runLinear(
+    { gates: withExtra(stage, gate) },
+    {
+      script: async (_input, host) => {
+        const call = await host.authorizeTool({
+          name: 'write_artifact',
+          args: { text: 'file body' },
+        });
+        if (!call.ok) received = call.error.message;
+        return { outcome: 'failed' };
+      },
+    },
+  );
+  expect(received).toBe(detail);
+  expect(events.filter((e) => e.type === 'tool.blocked')).toMatchObject([
+    { payload: { reason, errorCode: code } },
+  ]);
 });

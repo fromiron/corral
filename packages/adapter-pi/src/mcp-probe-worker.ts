@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { BROWSER_TOOLS } from './browser-policy.ts';
 import type { McpProbeTool } from './mcp-probe.ts';
 import { safeProbeFailure } from './mcp-probe-failure.ts';
-import { createCorralMcpTransport } from './mcp-transport.ts';
+import { createCorralMcpTransport, observeMcpDispatch } from './mcp-transport.ts';
 import { processPort } from './worker-process.ts';
 
 const port = processPort();
@@ -71,6 +71,9 @@ port.onFrame((raw) => {
         authorize,
         leases,
       );
+      observeMcpDispatch(transport, input.server, () => {
+        port.send({ type: 'dispatched' });
+      });
       await client.connect(transport);
       const tools: z.infer<typeof pageSchema>['tools'] = [];
       let cursor: string | undefined;
