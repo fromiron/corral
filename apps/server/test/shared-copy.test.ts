@@ -631,13 +631,11 @@ it.each(['clean', 'conflict'] as const)(
     if (!split) throw new Error('Missing sealed branches');
     const recovered = await s.service.materializeBranches(runId, split, [0, 1]);
     expect(recovered.branches).toHaveLength(2);
-    expect(await git.gitText(s.path, ['show', recovered.branches[0]!.branch + ':arm-draft'])).toBe(
-      'a1',
-    );
+    const [left, right] = recovered.branches;
+    if (!left || !right) throw new Error('Missing comparison branch');
+    expect(await git.gitText(s.path, ['show', left.branch + ':arm-draft'])).toBe('a1');
     if (mergeStatus === 'conflict')
-      expect(
-        await git.gitText(s.path, ['show', recovered.branches[1]!.branch + ':arm-draft']),
-      ).toBe('b');
+      expect(await git.gitText(s.path, ['show', right.branch + ':arm-draft'])).toBe('b');
     expect(existsSync(join(s.path, 'arm-draft'))).toBe(false);
   },
 );

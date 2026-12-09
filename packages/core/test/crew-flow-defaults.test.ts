@@ -21,11 +21,20 @@ import {
   InMemoryRunStore,
   InProcessTransport,
   waitForProjection,
+  walkPlan,
 } from '../src/index.ts';
 
 const sites = ['router', 'isolated_join', 'check', 'review', 'criteria', 'required_task'] as const;
 type Site = (typeof sites)[number];
-type Variant = 'problem' | 'normal' | 'failed' | 'stale' | 'repeat' | 'conflict' | 'scheduled';
+type Variant =
+  | 'problem'
+  | 'normal'
+  | 'failed'
+  | 'stale'
+  | 'repeat'
+  | 'mixed'
+  | 'conflict'
+  | 'scheduled';
 const terminal = (status: string) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(status);
 const decisionName = 'workflow.default_selected';
@@ -36,6 +45,8 @@ function graph(site: Site, variant: Variant) {
     return variant === 'scheduled' ? linearCorral(['worker']) : collaborationCorral();
   if (site === 'review' || site === 'criteria') {
     const d = CorralDefinition.parse(researchTeam);
+    const loop = d.nodes.find((n) => n.type === 'loop');
+    if (loop && (variant === 'repeat' || variant === 'mixed')) loop.maxIterations = 6;
     d.nodes = d.nodes.filter((n) => n.id !== 'approval');
     d.controlEdges = d.controlEdges.filter((e) => e.source !== 'approval');
     for (const e of d.controlEdges) if (e.target === 'approval') e.target = 'output';
@@ -114,7 +125,12 @@ function defaults(events: readonly RunEvent[], site: Site) {
   );
 }
 
-function setup(site: Site, variant: Variant = 'problem', parallel?: 'any' | 'all') {
+function setup(
+  site: Site,
+  variant: Variant = 'problem',
+  options: { parallel?: 'any' | 'all'; redeliver?: boolean } = {},
+) {
+  const { parallel, redeliver } = options;
   const clock = new FakeClock(),
     store = new InMemoryRunStore();
   const entered = new Gate(),
@@ -141,14 +157,12 @@ function setup(site: Site, variant: Variant = 'problem', parallel?: 'any' | 'all
           ? 'left'
           : 'unrecognized private answer'
         : 'draft',
-    review: (input) =>
-      site !== 'review' || variant === 'normal'
-        ? 'pass'
-        : variant === 'failed'
-          ? 'invalid private review'
-          : input.round === 1 || variant === 'repeat'
-            ? 'inconclusive'
-            : 'pass',
+    review(input) {
+      if (site === 'criteria' && variant === 'mixed' && input.round === 2) return 'inconclusive';
+      if (site !== 'review' || variant === 'normal') return 'pass';
+      if (variant === 'failed') return 'invalid private review';
+      return input.round === 1 || variant === 'repeat' ? 'inconclusive' : 'pass';
+    },
     script: async (input, host) => {
       starts.push(input);
       if (input.nodeId === 'peer') await peer.wait();
@@ -259,6 +273,35 @@ function setup(site: Site, variant: Variant = 'problem', parallel?: 'any' | 'all
     timers: clock,
     ids: new SequentialIdFactory(),
     store,
+    ...(redeliver
+      ? {
+          runner: {
+            run(plan, callbacks, signal) {
+              return walkPlan(
+                plan,
+                {
+                  ...callbacks,
+                  async decide(...args) {
+                    if (!['decision', 'review_decision'].includes(args[0]))
+                      return callbacks.decide(...args);
+                    const [first] = await Promise.all([
+                      callbacks.decide(...args),
+                      callbacks.decide(...args),
+                    ]);
+                    return first;
+                  },
+                  async joined(...args) {
+                    if (site === 'isolated_join')
+                      await Promise.all([callbacks.joined(...args), callbacks.joined(...args)]);
+                    else await callbacks.joined(...args);
+                  },
+                },
+                signal,
+              );
+            },
+          } satisfies NonNullable<CoordinatorDeps['runner']>,
+        }
+      : {}),
     agents,
     files,
     harnesses: {
@@ -362,6 +405,7 @@ function setup(site: Site, variant: Variant = 'problem', parallel?: 'any' | 'all
       patch('criteria_1');
       if (variant === 'repeat') repeatPatch = () => patch('criteria_2');
     }
+    if (site === 'review' && variant === 'mixed') repeatPatch = () => patch('changed_after_review');
     if (site === 'required_task' && variant !== 'normal') cancel(false);
     release.open();
   }
@@ -596,7 +640,7 @@ describe('crew flow defaults', () => {
   it.each(['any', 'all'] as const)(
     '%s joins respect an unresolved route in one arm',
     async (policy) => {
-      const f = setup('router', 'problem', policy);
+      const f = setup('router', 'problem', { parallel: policy });
       await f.ready();
       f.trigger();
       const boundary = await waitForProjection(
@@ -704,13 +748,14 @@ describe('crew flow defaults', () => {
       }
       if (site === 'required_task') {
         const task = f.child();
+        if (!task) throw new Error('Missing stopped task');
         expect(records[0]).toMatchObject({
-          executionId: task?.executionId,
-          taskId: task?.taskId,
+          executionId: task.executionId,
+          taskId: task.taskId,
           payload: { attemptNo: 1 },
         });
-        expect(final.tasks[task!.taskId]?.status).toBe('cancelled');
-        expect(f.starts.filter((i) => i.taskId === task?.taskId)).toHaveLength(1);
+        expect(final.tasks[task.taskId]?.status).toBe('cancelled');
+        expect(f.starts.filter((i) => i.taskId === task.taskId)).toHaveLength(1);
         if (variant !== 'scheduled')
           expect(f.childResult()).toMatchObject({
             ok: true,
@@ -740,6 +785,26 @@ describe('crew flow defaults', () => {
   );
 
   it.each(sites)(
+    '%s redelivery of the same activation or scoped command commits one default',
+    async (site) => {
+      const f = setup(site, 'problem', { redeliver: true });
+      await f.ready();
+      f.trigger();
+      await f.settled();
+      expect(defaults(f.events(), site)).toHaveLength(1);
+      expect(f.events().filter((e) => e.type === 'approval.requested')).toHaveLength(0);
+      if (site === 'check' || site === 'router')
+        expect(f.snapshot().nodeExecutions.decision).toHaveLength(1);
+      if (site === 'isolated_join')
+        expect(f.events().filter((e) => e.type === 'workflow.joined')).toHaveLength(1);
+      if (site === 'required_task')
+        expect(
+          f.events().filter((e) => e.type === 'cancel.confirmed' && e.commandId === 'cancel_task'),
+        ).toHaveLength(1);
+    },
+  );
+
+  it.each(sites)(
     '%s discards evidence delivered after a whole-run cancellation fence',
     async (site) => {
       const f = setup(site);
@@ -763,6 +828,27 @@ describe('crew flow defaults', () => {
       const final = await f.settled();
       expect(final.status).toBe('succeeded');
       expect(defaults(f.events(), site)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['criteria', 'review'],
+    ['review', 'criteria'],
+  ] as const)(
+    '%s and %s share a single recheck even with six available rounds',
+    async (first, second) => {
+      const f = setup(first, 'mixed');
+      await f.ready();
+      f.trigger();
+      const final = await f.settled();
+      expect(final).toMatchObject({ status: 'failed', statusReason: second + '_unverified' });
+      expect(final.nodeExecutions.review).toHaveLength(2);
+      expect(defaults(f.events(), first).map((e) => e.payload)).toMatchObject([
+        { action: 'take_revise' },
+      ]);
+      expect(defaults(f.events(), second).map((e) => e.payload)).toMatchObject([
+        { action: 'stop_branch' },
+      ]);
     },
   );
 
