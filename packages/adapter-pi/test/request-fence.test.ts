@@ -67,6 +67,27 @@ it('accepts a compressed Request body and retains its original bytes and one-sen
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it('records one local transport start after wire validation while the HTTP response is still pending', async () => {
+  const order: string[] = [];
+  const response = Promise.withResolvers<Response>();
+  const fence = providerRequestFence(model, async () => {
+    order.push('fetch');
+    return response.promise;
+  }, undefined, async () => { order.push('started'); });
+  assert(fence);
+  fence.approve(payload);
+  await expect(fence.fetch(url, init({ ...payload, reasoning: { effort: 'off' } }))).rejects.toThrow('payload');
+  expect(order).toEqual([]);
+  const pending = fence.fetch(url, init());
+  await Promise.resolve();
+  const atHandoff = [...order];
+  response.resolve(new Response('{}'));
+  await pending;
+  await expect(fence.fetch(url, init())).rejects.toThrow('permit');
+  expect(atHandoff).toEqual(['fetch', 'started']);
+  expect(order).toEqual(atHandoff);
+});
+
 it('rejects changed decoded payloads, methods, and destinations before dispatch', async () => {
   const fetcher = vi.fn<typeof fetch>();
   const fence = providerRequestFence(model, fetcher);

@@ -1903,28 +1903,47 @@ describe('SDK worker through the product adapter (H2)', () => {
     expect(run.credentials).not.toHaveBeenCalled();
   });
 
-  it('cancellation between permit and dispatch never contacts the provider', async () => {
-    let dispatched = 0;
-    const run = runtime(
-      [
-        () => {
-          dispatched++;
-          return fauxAssistantMessage('Must not run');
+  it.each(['refused', 'cancelled', 'accepted'] as const)(
+    'waits for the SDK payload before reporting the transport outcome (%s)',
+    async (decision) => {
+      const entered = new Gate();
+      const release = new Gate();
+      const evidence: string[] = [];
+      const dispatches: string[] = [];
+      const run = runtime(
+        [async (context, options, _state, model) => {
+          await options?.onPayload?.(
+            { system: getCurrentSystemPrompt(context.messages), messages: context.messages },
+            model,
+          );
+          if (options?.signal?.aborted) throw new Error('fixture cancelled');
+          dispatches.push('local send');
+          await options?.onResponse?.({ status: 200, headers: {} }, model);
+          return fauxAssistantMessage('Done.');
+        }],
+        '',
+        {
+          recordProviderPayload: async () => {
+            entered.open();
+            await release.wait();
+            if (decision === 'refused') throw new Error('fixture rejected payload');
+          },
+          modelRequestDispatched: async (id) => { evidence.push(id); },
+          modelRequestNotDispatched: async (id, reason) => { evidence.push(`${id}/${reason}`); },
         },
-      ],
-      '',
-      {
-        modelRequestDispatched: async () => {
-          throw new Error('scope cancelled');
-        },
-      },
-    );
-    expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
-      outcome: 'failed',
-    });
-    expect(dispatched).toBe(0);
-    expect(run.calls.filter((c) => c.startsWith('observe'))).toEqual(['observe call_1']);
-  });
+      );
+      const handle = await run.adapter.start(run.input, run.host);
+      await entered.wait();
+      const whilePreparing = [...evidence];
+      if (decision === 'cancelled') void handle.cancel('cancel during payload validation');
+      release.open();
+      await handle.waitForSettlement();
+      expect(whilePreparing).toEqual([]);
+      expect(dispatches).toEqual(decision === 'accepted' ? ['local send'] : []);
+      expect(evidence).toEqual([decision === 'accepted' ? 'call_1' :
+        decision === 'cancelled' ? 'call_1/target_cancelled' : 'call_1/adapter_refused']);
+    },
+  );
 
   it('validates arguments again after extension hooks, before host authorization', async () => {
     const authorize = vi.fn(async () => ({ ok: true as const, toolCallId: 'tool_1' }));

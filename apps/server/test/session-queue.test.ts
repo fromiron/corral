@@ -21,7 +21,7 @@ import {
   type SessionEntryStart,
   waitForProjection,
 } from '@corral/core';
-import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
+import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -47,7 +47,7 @@ const PNG =
 async function boot(root: string, turns = 1) {
   const read: DeliveredDirective[] = [];
   let refuseInterrupt = false;
-  let beforeDispatch: { entered: Gate; resume: Gate } | undefined;
+  let beforeDispatch: { entered: Gate; resume: Gate; refuse: boolean } | undefined;
   let hold: Gate | null = null;
   // A run named here waits on its own gate after the shared one opens.
   const runGates = new Map<string, Gate>();
@@ -76,6 +76,10 @@ async function boot(root: string, turns = 1) {
             beforeDispatch = undefined;
             pause.entered.open();
             await pause.resume.wait();
+            if (pause.refuse) {
+              await host.modelRequestNotDispatched?.(id, 'adapter_refused');
+              throw new Error('fixture refused provider payload');
+            }
           }
           await host.modelRequestDispatched?.(id);
         },
@@ -149,8 +153,8 @@ async function boot(root: string, turns = 1) {
     refuseInterrupt() {
       refuseInterrupt = true;
     },
-    pauseDispatch() {
-      const pause = { entered: new Gate(), resume: new Gate() };
+    pauseDispatch(refuse = false) {
+      const pause = { entered: new Gate(), resume: new Gate(), refuse };
       beforeDispatch = pause;
       return pause;
     },
@@ -1100,6 +1104,15 @@ async function steerQueueFixture(turns = 2, autoStart = false) {
   return {
     ...s,
     queue,
+    dispatchCount(directiveId: string) {
+      const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+      try {
+        return new SqliteRunStore(db).readEvents(runId, 0).filter(e =>
+          e.type === 'directive.dispatched' && e.payload.directiveId === directiveId).length;
+      } finally {
+        db.close();
+      }
+    },
     sessionId: session.sessionId,
     firstReply,
     runId,
@@ -1178,6 +1191,7 @@ it('claims a selected queue entry once, returns the original receipt after deliv
     (await s.sendNow({ ...body, payload: { ...body.payload, attemptNo: 2 } })).body.error.code,
   ).toBe('IDEMPOTENCY_CONFLICT');
   expect(final.directiveOrder).toEqual([directiveId]);
+  expect(s.dispatchCount(directiveId)).toBe(1);
   expect(s.read.map((d) => d.directiveId)).toEqual([directiveId]);
   expect(s.read[0]?.text).toContain(selected.text);
   expect(s.read[0]?.text).toContain(attachment.text);
@@ -1329,6 +1343,31 @@ it.each(['adapter', 'finished', 'cancel'] as const)(
     expect(s.runsOf(s.sessionId)).toHaveLength(1);
   },
 );
+
+it('restores the original queue position when the provider confirms a pre-transport refusal', async () => {
+  const s = await steerQueueFixture();
+  const earlier = await s.queue(s.sessionId, 'Earlier', { start: START });
+  const selected = await s.queue(s.sessionId, 'Change direction', { start: START });
+  const later = await s.queue(s.sessionId, 'Later', { start: START });
+  const command = s.command(selected);
+  const receipt = (await s.sendNow(command)).body;
+  const pause = s.pauseDispatch(true);
+  s.firstReply.open();
+  await pause.entered.wait();
+  const waiting = await s.entryOf(s.sessionId, selected.entryId);
+  pause.resume.open();
+  const final = await s.ended(s.runId);
+  expect(waiting?.steering?.status).toBe('accepted');
+  const id = receipt.queuedSteering.directiveId;
+  expect(final.directives[id]?.status).toBe('not_delivered');
+  expect((await s.repository.getSession(s.sessionId))?.entries.filter(e => e.state === 'queued')
+    .map(e => e.entryId)).toEqual([earlier.entryId, selected.entryId, later.entryId]);
+  expect((await s.entryOf(s.sessionId, selected.entryId))?.steering).toMatchObject({
+    status: 'not_delivered', reason: 'adapter_refused',
+  });
+  expect(s.dispatchCount(id)).toBe(0);
+  expect((await s.sendNow(command)).body).toEqual(receipt);
+});
 
 it('restores a queue entry on cancellation during model delivery without an automatic duplicate', async () => {
   const s = await steerQueueFixture(2, true);
