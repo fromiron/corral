@@ -143,11 +143,31 @@ it('shortens a long first line in the title', async () => {
 
 it('sends the same command again after a lost answer, and a new one after a refusal', async () => {
   const view = await mount('checkpoint');
+  const then = () =>
+    view.row(
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')],
+      messages.MessageBranch.then.label,
+    );
   const click = async () => {
-    const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+    const before = view.branchMessage.mock.calls.length;
+    await vi.waitFor(
+      () => {
+        expect(then()).toBeDefined();
+        expect(then()?.getAttribute('aria-disabled')).not.toBe('true');
+      },
+      { timeout: 10_000 },
+    );
+    await act(async () => then()?.click());
+    await vi.waitFor(() => expect(view.branchMessage.mock.calls).toHaveLength(before + 1), {
+      timeout: 10_000,
+    });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   };
+  const alerted = (text: string) =>
+    vi.waitFor(
+      () => expect(document.querySelector('[role="alert"]')?.textContent).toContain(text),
+      { timeout: 10_000 },
+    );
   const sent = () =>
     (view.branchMessage.mock.calls as unknown as [{ commandId: string }][]).map(
       ([request]) => request.commandId,
@@ -155,16 +175,12 @@ it('sends the same command again after a lost answer, and a new one after a refu
   view.branchMessage.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   await view.open();
   await click();
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    messages.Compare.launchUnconfirmed,
-  );
+  await alerted(messages.Compare.launchUnconfirmed);
   view.branchMessage.mockRejectedValueOnce(
     new ApiError(409, 'REVISION_CONFLICT', 'the files changed'),
   );
   await click();
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    messages.MessageBranch.refused.REVISION_CONFLICT,
-  );
+  await alerted(messages.MessageBranch.refused.REVISION_CONFLICT);
   await click();
   const [lost, retried, fresh] = sent();
   expect(retried).toBe(lost);
@@ -173,11 +189,10 @@ it('sends the same command again after a lost answer, and a new one after a refu
     new ApiError(503, 'STORAGE_UNAVAILABLE', 'the branch started but its entry could not be saved'),
   );
   await click();
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    messages.Compare.launchUnconfirmed,
-  );
+  await alerted(messages.Compare.launchUnconfirmed);
   await click();
   const [started, resent] = sent().slice(3);
+  expect(started).toBeDefined();
   expect(resent).toBe(started);
 });
 
