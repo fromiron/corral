@@ -215,3 +215,26 @@ it('opens the returned answer anchor with the same branch intent after a lost re
   const read = await observe(() => useBranchDraft('child'));
   expect(read()).toMatchObject({ state: 'ready', value: { anchor } });
 });
+
+it('refreshes pending recovery without a user click and stops polling a finished decision', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const source = { sourceRunId: 'r', trigger: 'server_restart' };
+    fetch
+      .mockResolvedValueOnce(Response.json({ recovery: { ...source, status: 'pending' } }))
+      .mockResolvedValueOnce(
+        Response.json({
+          recovery: { ...source, status: 'continued', successorRunId: 'next', mode: 'fresh' },
+        }),
+      );
+    const read = await observe(() => useRunRecovery('r'));
+    expect(read()).toMatchObject({ value: { recovery: { status: 'pending' } } });
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(read()).toMatchObject({ value: { recovery: { successorRunId: 'next' } } });
+    await act(async () => vi.advanceTimersByTimeAsync(10000));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});

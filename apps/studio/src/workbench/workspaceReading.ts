@@ -10,7 +10,13 @@ export function useWorkspaceReading<T>(
   subject: readonly string[],
   revision: string | number,
   load: () => Promise<T>,
+  pollWhile?: (value: T) => boolean,
 ) {
   const workspace = useWorkspaceVersion();
-  return useReading(JSON.stringify(subject), JSON.stringify([workspace, revision]), load);
+  return useReading(
+    JSON.stringify(subject),
+    JSON.stringify([workspace, revision]),
+    load,
+    pollWhile,
+  );
 }

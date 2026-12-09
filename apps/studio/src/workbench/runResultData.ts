@@ -25,8 +25,11 @@ export function useRunIntegration(
   revision: string | number = 0,
 ) {
   const { workspaces } = useServices();
-  return useWorkspaceReading(['integration', sessionId, operationId], revision, () =>
-    serverResult(workspaces?.runIntegration?.(sessionId, operationId)),
+  return useWorkspaceReading(
+    ['integration', sessionId, operationId],
+    revision,
+    () => serverResult(workspaces?.runIntegration?.(sessionId, operationId)),
+    (receipt) => receipt.state === 'applying',
   );
 }
 
@@ -36,7 +39,10 @@ export function useRunIntegrationRevert(
   revision: string | number = 0,
 ) {
   const { workspaces } = useServices();
-  return useWorkspaceReading(['integration-revert', sessionId, operationId], revision, () =>
-    serverResult(workspaces?.runIntegrationRevert?.(sessionId, operationId)),
+  return useWorkspaceReading(
+    ['integration-revert', sessionId, operationId],
+    revision,
+    () => serverResult(workspaces?.runIntegrationRevert?.(sessionId, operationId)),
+    (receipt) => receipt.state === 'reverting',
   );
 }

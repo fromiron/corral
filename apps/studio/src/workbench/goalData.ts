@@ -5,8 +5,11 @@ import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 export function useGoalHistory(sessionId: string, goalId: string | null, goalRevision: number) {
   const { goalHistory } = useServices();
-  return useWorkspaceReading(['goal-history', sessionId, goalId ?? ''], goalRevision, () =>
-    goalId ? serverResult(goalHistory?.(sessionId, goalId)) : Promise.resolve(null),
+  return useWorkspaceReading(
+    ['goal-history', sessionId, goalId ?? ''],
+    goalRevision,
+    () => (goalId ? serverResult(goalHistory?.(sessionId, goalId)) : Promise.resolve(null)),
+    (record) => record !== null && record.head.phase !== 'stopped',
   );
 }
 
