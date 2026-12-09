@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
@@ -229,6 +230,14 @@ export function previewSessionDeletion(db: Db, sessionId: string): SessionDeleti
   };
 }
 
+export function directCheckpointDirectory(copiesRoot: string, sessionId: string) {
+  return resolve(
+    copiesRoot,
+    'direct-checkpoints',
+    createHash('sha256').update(sessionId).digest('hex'),
+  );
+}
+
 function ownedPaths(db: Db, sessionId: string) {
   const copies = db
     .prepare('SELECT worktree_path AS path FROM session_worktrees WHERE session_id=?')
@@ -434,7 +443,12 @@ export function deleteSessionRecords(
     const runs = runsOf(db, sessionId);
     const unfinished = runs.filter((run) => !terminal(run.status)).map((run) => run.id);
     if (unfinished.length) return { ok: false, error: 'unfinished', runIds: unfinished };
-    paths.splice(0, paths.length, ...ownedPaths(db, sessionId));
+    paths.splice(
+      0,
+      paths.length,
+      ...ownedPaths(db, sessionId),
+      directCheckpointDirectory(copiesRoot, sessionId),
+    );
     removeRows(
       db,
       sessionId,

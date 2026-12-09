@@ -164,7 +164,7 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | POST /sessions/:id/checkpoints | `CaptureCheckpoint`: checkpointId·label·target?(`working_copy`·`original`) | 고정된 수동 `FileCheckpoint`. [사본 관문](#3-오류)을 거친다 |
 | POST /sessions/:id/checkpoints/pin | `{checkpointId, pinned}` | ready 체크포인트의 고정을 바꾼다(204). 없으면 404 `TARGET_NOT_FOUND` |
 | POST /sessions/:id/checkpoints/prune | `{}` | ready 체크포인트 가운데 최근 50개 밖의 것을, 고정 · runtime · 복원 기록이 가리키는 것 · 30일 안의 것을 빼고 만료해 `{expired}`. [사본 관문](#3-오류)을 거친다 |
-| POST /sessions/:id/checkpoints/plan | `{checkpointId, manifestHash}` | `CheckpointRestorePlan`: target·지금 사본의 expectedTree·targetTree·바뀌는 파일. 체크포인트가 ready가 아니거나 바뀌었으면 409 `REVISION_CONFLICT`. 파일을 바꾸지 않는다 |
+| POST /sessions/:id/checkpoints/plan | `{checkpointId, manifestHash}` | `CheckpointRestorePlan`: target·그대로 되돌려 보낼 expectedTree·targetTree·바뀌는 파일. 원본 요청의 제외 경로와 개수는 [원본 폴더의 복원 범위](execution-and-safety.md#동시성과-파일)를 따른다. 체크포인트가 ready가 아니거나 바뀌었으면 409 `REVISION_CONFLICT`. 파일을 바꾸지 않는다 |
 | POST /sessions/:id/checkpoints/restore | `RestoreCheckpoint`: operationId·checkpointId·manifestHash·expectedTree | 복원 전 체크포인트를 남기고 되돌린 `CheckpointRestore` receipt(applying·applied·partial·uncertain·refused). 같은 operationId·본문은 기존 receipt, 다른 본문이나 지금 tree가 expectedTree와 다르면 409 `REVISION_CONFLICT`. [사본 관문](#3-오류)을 거친다 |
 | POST /sessions/:id/hunks/preview | `HunkRequest`: from·to tree·path | `HunkSet`: patchHash와 hunk의 id·patch. 파일을 바꾸지 않는다 |
 | POST /sessions/:id/hunks/plan | `HunkPlanRequest`: 미리보기의 것 + planId·patchHash·hunkIds(1–200)·action(`apply_original`·`revert_working_copy`) | 고른 hunk를 담은 체크포인트(kind `hunk_proposal`)를 만들고 `checkpoints/restore`로 적용할 `CheckpointRestorePlan`. 같은 planId에 다른 내용은 409 `REVISION_CONFLICT`. [사본 관문](#3-오류)을 거친다 |

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { staticToolDescriptors } from '@corral/adapter-pi';
@@ -46,7 +46,10 @@ afterEach(async () => {
 
 const line = 'echo conversation-fixture';
 const scopes = ['once', 'conversation'];
-async function fixture(harnessPolicy: 'strict' | 'trusted-native' = 'trusted-native') {
+async function fixture(
+  harnessPolicy: 'strict' | 'trusted-native' = 'trusted-native',
+  folder: 'worktree' | 'direct' = 'worktree',
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-conversation-grants-'));
   cleanups.push(async () => rmSync(root, { recursive: true, force: true }));
   const original = join(root, 'original');
@@ -168,7 +171,7 @@ async function fixture(harnessPolicy: 'strict' | 'trusted-native' = 'trusted-nat
   const created = await repository.createSession({ projectId: 'default', title: 'Origin' });
   if (!created.ok) throw new Error(created.message);
   const sessionId = created.session.sessionId;
-  await workspaces.createWorktree(sessionId);
+  if (folder === 'worktree') await workspaces.createWorktree(sessionId);
   let profileRevision = 0;
   const profile = async (permissionPolicy?: ToolPermissionPolicy) => {
     await json('/harness/profiles/grant_fixture', 'PUT', {
@@ -230,14 +233,15 @@ async function fixture(harnessPolicy: 'strict' | 'trusted-native' = 'trusted-nat
     });
     const from = store.getRun(runId)!.projection.lastSeq;
     const result = turn.host.invokeTool({ name, args });
-    let outcome: ToolOutcome | undefined;
-    void result.then((value) => {
-      outcome = value;
-    });
+    let finished = false;
+    const finish = () => {
+      finished = true;
+    };
+    void result.then(finish, finish);
     const decision = await vi.waitFor(() => {
       const pending = store.readEvents(runId, from).find((e) => e.type === 'approval.requested');
       if (pending?.type === 'approval.requested') return pending.payload;
-      if (outcome) return null;
+      if (finished) return null;
       throw new Error('waiting for an approval or dispatch');
     });
     return { card: decision, result };
@@ -1061,4 +1065,202 @@ it('reports grant lookup and revoke errors without exposing foreign approvals', 
   const address = s.path(s.sessionId) + '/other_run/other_approval';
   expect(await check(await s.http(address, 'DELETE', {}))).toEqual([400, 'SCHEMA_INVALID']);
   expect(await check(await s.http(address, 'DELETE'))).toEqual([404, 'TARGET_NOT_FOUND']);
+});
+
+it('M2 records a distinct restore point for several instructions delivered in one direct model request', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const first = await s.begin(runId, { command: 'echo first > result.txt' });
+  expect(first.card).toBeNull();
+  expect((await first.result).ok).toBe(true);
+  const turn = s.active.get(runId)!;
+  const command = {
+    schemaVersion: '0.1',
+    commandId: 'join_request',
+    runId,
+    type: 'steer',
+    payload: {
+      targetExecutionId: turn.input.executionId,
+      text: 'Update the result.',
+      delivery: 'next_request',
+    },
+  };
+  const directiveIds: string[] = [];
+  for (const commandId of ['join_request', 'join_again']) {
+    expect(
+      (await s.json('/runs/' + runId + '/commands', 'POST', { ...command, commandId })).status,
+    ).toBe('queued');
+    const accepted = s
+      .events(runId)
+      .find((e) => e.type === 'directive.accepted' && e.commandId === commandId);
+    if (accepted?.type !== 'directive.accepted') throw new Error('missing accepted request');
+    directiveIds.push(accepted.payload.directiveId);
+  }
+  const permit = await turn.host.prepareModelRequest({
+    purpose: 'turn',
+    directiveIds,
+    contextHash: 'a'.repeat(64),
+    contextBytes: 20,
+    sections: [],
+  });
+  await turn.host.modelRequestDispatched?.(permit.modelCallId);
+  await turn.host.observe({
+    kind: 'model_completed',
+    modelCallId: permit.modelCallId,
+    text: 'Proceed.',
+    usage: { inputTokens: 1, outputTokens: 1 },
+  });
+  const event = s
+    .events(runId)
+    .find((e) => e.type === 'directive.dispatched' && e.payload.directiveId === directiveIds[0]);
+  expect(event).toBeDefined();
+  const second = await s.begin(runId, { command: 'echo second > result.txt' });
+  expect(second.card).toBeNull();
+  expect((await second.result).ok).toBe(true);
+  await s.json('/runs/' + runId + '/commands', 'POST', command);
+  const list = await s.workspaces.checkpoints(s.sessionId);
+  const points = list.checkpoints.filter((c) => c.target === 'original' && c.runId === runId);
+  expect(points.map((c) => [c.kind, c.runSeq, c.state]).sort()).toEqual([
+    ['before_request', event!.runSeq, 'ready'],
+    ['before_run', 0, 'ready'],
+  ]);
+  expect(points.find((p) => p.runSeq === event!.runSeq)).toMatchObject({
+    direct: { request: { modelCallId: permit.modelCallId, directiveIds } },
+  });
+  expect(new Set(points.map((c) => c.checkpointId)).size).toBe(2);
+});
+
+it('M2 asks once without a restore point even for a previously approved command', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const previous = await s.start();
+  await s.allow(previous);
+  await s.finish(previous);
+  writeFileSync(join(s.root, 'original', 'large.bin'), Buffer.alloc(8 * 1024 * 1024 + 1));
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const { card, result } = await s.begin(runId);
+  expect(card?.tool).toMatchObject({
+    allowScopes: ['once'],
+    restorePointUnavailable: 'capture_limit',
+  });
+  expect(s.grants(runId)).toEqual([]);
+  expect((await s.resolve(runId, card!, 'conversation')).error?.code).toBe('SCHEMA_INVALID');
+  expect((await s.resolve(runId, card!, 'once')).status).toBe('applied');
+  expect(await result).toMatchObject({ ok: true });
+  expect(s.grants(runId).map((e) => e.payload.basis.kind)).toEqual(['approval']);
+  const again = await s.begin(runId);
+  expect(again.card?.tool).toMatchObject({
+    allowScopes: ['once'],
+    restorePointUnavailable: 'capture_limit',
+  });
+  writeFileSync(join(s.root, 'original', 'changed.txt'), 'new target');
+  await s.resolve(runId, again.card!, 'once');
+  expect(await again.result).toMatchObject({ ok: false, error: { code: 'REVISION_CONFLICT' } });
+  expect(s.grants(runId)).toHaveLength(1);
+});
+
+it('M2 keeps a cancelled direct call and its late model response out of the next request checkpoint', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const old = await s.start();
+  const turn = await vi.waitFor(() => {
+    const active = s.active.get(old);
+    expect(active).toBeDefined();
+    return active!;
+  });
+  const permit = await turn.host.prepareModelRequest({
+    purpose: 'turn',
+    directiveIds: [],
+    contextHash: 'a'.repeat(64),
+    contextBytes: 20,
+    sections: [],
+  });
+  await turn.host.modelRequestDispatched?.(permit.modelCallId);
+  const first = await s.begin(old, { command: 'echo late > late.txt' });
+  expect(first.card).toBeTruthy();
+  s.cancel(old);
+  turn.release.open();
+  expect((await first.result).ok).toBe(false);
+  const next = await s.start(s.sessionId, { permissionMode: 'auto' });
+  expect((await (await s.begin(next, { command: 'echo current > current.txt' })).result).ok).toBe(
+    true,
+  );
+  await turn.host.observe({
+    kind: 'model_completed',
+    modelCallId: permit.modelCallId,
+    text: 'old response',
+    usage: { inputTokens: 1, outputTokens: 1 },
+  });
+  expect(s.grants(old)).toEqual([]);
+  expect(existsSync(join(s.root, 'original', 'late.txt'))).toBe(false);
+  const list = await s.workspaces.checkpoints(s.sessionId);
+  const points = list.checkpoints.filter((p) => p.target === 'original');
+  expect(points.map((p) => p.runId)).toEqual([next]);
+  expect(readFileSync(join(s.root, 'original', 'current.txt'), 'utf8')).toMatch(/current/);
+});
+
+it('M2 restores the confirmed paths after reopening and deletes the private objects with their conversation', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const root = join(s.root, 'original');
+  writeFileSync(join(root, 'raw.txt'), Buffer.from('original\r\n'));
+  writeFileSync(join(root, '.gitattributes'), '*.txt text eol=lf\n');
+  writeFileSync(join(root, '.gitignore'), 'ignored.bin\n');
+  writeFileSync(join(root, 'ignored.bin'), 'excluded bytes');
+  writeFileSync(join(root, '.env'), 'excluded secret');
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const call = await s.begin(runId, {
+    command: 'echo edited > raw.txt && echo left > .env && echo left > ignored.bin',
+  });
+  expect(await call.result).toMatchObject({ ok: true });
+  await s.finish(runId);
+  await s.reopen();
+  const endpoint = '/sessions/' + s.sessionId;
+  const {
+    checkpoints: [point],
+  } = await s.json(endpoint + '/checkpoints');
+  const plan = await s.json(endpoint + '/checkpoints/plan', 'POST', {
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  });
+  expect(plan.files).toEqual([{ path: 'raw.txt', status: 'M' }]);
+  const receipt = await s.json(endpoint + '/checkpoints/restore', 'POST', {
+    operationId: 'restore_reopened',
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+    expectedTree: plan.expectedTree,
+  });
+  expect(receipt.state).toBe('applied');
+  expect(readFileSync(join(root, 'raw.txt'), 'utf8')).toBe('original\r\n');
+  expect(readFileSync(join(root, '.env'), 'utf8')).toBe('left\n');
+  expect(readFileSync(join(root, 'ignored.bin'), 'utf8')).toBe('left\n');
+  const dir = join(s.root, 'copies', 'direct-checkpoints');
+  expect(readdirSync(dir)).toHaveLength(1);
+  const preview = await s.json(endpoint + '/deletion');
+  expect(preview.sourceCheckpoints).toBe(2);
+  expect((await s.http(endpoint, 'DELETE', { expectedRevision: preview.revision })).status).toBe(
+    204,
+  );
+  expect(readdirSync(dir)).toEqual([]);
+  expect(readFileSync(join(root, 'raw.txt'), 'utf8')).toBe('original\r\n');
+});
+
+it('M2 offers one approval when Git is unavailable and a failed grant leaves the folder untouched', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  vi.stubEnv('PATH', s.root);
+  try {
+    const call = await s.begin(runId, { command: 'echo unexpected > dispatch.txt' });
+    expect(call.card?.tool).toMatchObject({
+      restorePointUnavailable: 'git_unavailable',
+      allowScopes: ['once'],
+    });
+    s.db.exec(
+      "CREATE TRIGGER refuse_unprotected BEFORE INSERT ON run_events WHEN NEW.type='tool.authorized' BEGIN SELECT RAISE(ABORT,'no journal'); END",
+    );
+    expect((await s.resolve(runId, call.card!, 'once')).status).toBe('applied');
+    await expect(call.result).rejects.toThrow('facts can no longer be recorded');
+    expect(s.grants(runId)).toEqual([]);
+    expect(existsSync(join(s.root, 'original', 'dispatch.txt'))).toBe(false);
+    expect((await s.workspaces.checkpoints(s.sessionId)).checkpoints).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

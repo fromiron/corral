@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
 import { AutoRoute } from './auto-team.ts';
+import { RestorePointUnavailable } from './checkpoints.ts';
 import { AdviceCriterionId, AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
 import { InputBindingKind, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
@@ -453,6 +454,7 @@ export const ApprovalRequested = event(
     criteriaVersionId: Identifier.nullable(),
     tool: z
       .strictObject({
+        restorePointUnavailable: RestorePointUnavailable.optional(),
         allowScopes: z
           .union([
             z.tuple([z.literal('once')]),
@@ -466,10 +468,6 @@ export const ApprovalRequested = event(
         toolCallId: Identifier,
         bodyRef: Identifier,
         fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-        /**
-         * The key "allow for this run" matches a later call by, when it is not `fingerprint`: a
-         * command's launch under the same tool and policy, without its call and working tree.
-         */
         grantFingerprint: ContentHash.optional(),
         targetTree: z
           .string()
@@ -477,6 +475,13 @@ export const ApprovalRequested = event(
           .optional(),
         deadline: z.iso.datetime(),
       })
+      .refine(
+        (tool) =>
+          !tool.restorePointUnavailable ||
+          ((tool.purpose === 'tool' || tool.purpose === 'secret') &&
+            tool.allowScopes?.length === 1 &&
+            tool.grantFingerprint === undefined),
+      )
       .refine(
         (tool) =>
           tool.purpose === 'secret'

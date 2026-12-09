@@ -8622,6 +8622,13 @@
             "tool": {
               "type": "object",
               "properties": {
+                "restorePointUnavailable": {
+                  "type": "string",
+                  "enum": [
+                    "git_unavailable",
+                    "capture_limit"
+                  ]
+                },
                 "allowScopes": {
                   "anyOf": [
                     {
