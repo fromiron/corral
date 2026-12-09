@@ -42,14 +42,14 @@ function fallbackFocus() {
  */
 function keepFocusAfterClose() {
   let checks = 0;
-  const timer = setInterval(() => {
+  const timer = window.setInterval(() => {
     checks += 1;
     if (document.activeElement !== document.body) {
       // Still on the opener, or the person moved it: nothing to do unless the opener leaves.
-      if (checks >= 15) clearInterval(timer);
+      if (checks >= 15) window.clearInterval(timer);
       return;
     }
-    clearInterval(timer);
+    window.clearInterval(timer);
     if (!document.querySelector('[data-settings-dialog]'))
       fallbackFocus()?.focus({ preventScroll: true });
   }, 100);

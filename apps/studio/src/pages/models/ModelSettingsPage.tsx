@@ -117,7 +117,12 @@ export function ModelSettingsPage() {
                 className="scroll-fade-x"
               >
                 {MODEL_TABS.map((id, index) => (
-                  <TabsSubtleItem key={id} index={index} label={t(`tabs.${id}`)} />
+                  <TabsSubtleItem
+                    key={id}
+                    data-settings-tab={`models:${id}`}
+                    index={index}
+                    label={t(`tabs.${id}`)}
+                  />
                 ))}
               </TabsSubtle>
               {MODEL_TABS.map((id, index) => (

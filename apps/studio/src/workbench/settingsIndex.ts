@@ -4,6 +4,12 @@ import { LOCAL_KEYS, SHORTCUTS } from '../shortcuts.ts';
 import type { SettingsSection } from './navigation.ts';
 import { settingsSectionTitle } from './SettingsNavigation.tsx';
 
+type ShortcutLabelKey = {
+  [K in keyof typeof enMessages.Shortcuts]: (typeof enMessages.Shortcuts)[K] extends string
+    ? K
+    : never;
+}[keyof typeof enMessages.Shortcuts];
+
 interface SettingRow {
   id: string;
   section: SettingsSection;
@@ -138,8 +144,7 @@ export function findSettings(query: string, available: Availability): SettingRow
       row(
         `shortcut:${s.id}`,
         'shortcuts',
-        (m) =>
-          m.Shortcuts[shortcutSettingsLabels[s.id] as keyof Omit<typeof m.Shortcuts, 'groups'>],
+        (m) => m.Shortcuts[shortcutSettingsLabels[s.id] as ShortcutLabelKey],
         'shortcut keyboard binding 단축키 키보드',
       ),
     ),

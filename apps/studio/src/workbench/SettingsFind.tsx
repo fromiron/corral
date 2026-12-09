@@ -51,6 +51,19 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
         focusSettingsRow(target);
         return;
       }
+      const tab = document.querySelector<HTMLButtonElement>(
+        `[data-settings-dialog] [data-settings-tab="${item.id}"]`,
+      );
+      if (tab) {
+        const panel = tab.getAttribute('aria-controls');
+        tab.click();
+        if (panel)
+          requestAnimationFrame(() => {
+            const row = document.getElementById(panel);
+            if (row?.dataset.settingsMatch === item.id && !row.hidden) focusSettingsRow(row);
+          });
+        return;
+      }
     }
     await navigate({
       ...navigation.link(item.section, navigation.projectId, key),

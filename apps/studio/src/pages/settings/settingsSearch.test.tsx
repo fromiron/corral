@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
+import { ModelsApi } from '@corral/client';
 import { enMessages, koMessages } from '@corral/react';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -170,6 +171,47 @@ it('opens the project permission row from a Korean search without changing its s
     expect(
       document.activeElement?.querySelector('[data-permission-defaults="project"]'),
     ).not.toBeNull();
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('reveals the same model setting again after switching model tabs by hand', async () => {
+  const world = await createShellWorld({ server: true });
+  const unavailable = vi.fn(async () => Response.json({}, { status: 503 }));
+  vi.stubGlobal('fetch', unavailable);
+  world.services.models = new ModelsApi({ baseUrl: '', fetch: unavailable });
+  world.services.live = true;
+  const shell = await mountShell(world, ['/projects/default?settings=general']);
+  try {
+    const field = () => document.querySelector<HTMLInputElement>('input[type="search"]');
+    await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLInputElement));
+    const chooseUsage = async (visit: string) => {
+      await enterText(field(), enMessages.Models.tabs.usage);
+      const button = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(
+        (b) =>
+          b.getAttribute('aria-label') ===
+          `${enMessages.Models.tabs.usage} (${enMessages.Desktop.models})`,
+      );
+      assert(button);
+      await act(async () => button.click());
+      await vi.waitFor(
+        () => {
+          expect(document.activeElement?.getAttribute('data-settings-match'), visit).toBe(
+            'models:usage',
+          );
+        },
+        { timeout: 10_000 },
+      );
+    };
+    await chooseUsage('first visit');
+    const tab = document.querySelectorAll<HTMLButtonElement>(
+      '[data-settings-section="models"] [role="tab"]',
+    )[1];
+    assert(tab);
+    await act(async () => tab.click());
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    await chooseUsage('second visit');
   } finally {
     await shell.unmount();
   }
