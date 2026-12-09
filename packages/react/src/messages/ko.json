@@ -2940,7 +2940,7 @@
     "cliRemoved": "{command}에서 {target}으로 연결한 명령을 제거했습니다.",
     "cliPathChange": "{path}을(를) 변경했습니다.",
     "cliConflict": "{path}에 다른 명령이 있습니다.",
-    "cliUnsupported": "이 셸에서는 PATH를 직접 설정해야 합니다. {target}을(를) 바로 실행할 수 있습니다.",
+    "cliUnsupported": "{command} → {target} 명령을 바로 실행하거나 셸의 PATH에 {directory} 폴더를 추가하세요.",
     "viewNotices": "오픈소스 고지 보기",
     "hideNotices": "오픈소스 고지 닫기",
     "noticeFile": "고지 파일",

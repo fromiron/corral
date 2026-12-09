@@ -23,6 +23,7 @@ export interface CliPathReceipt {
   target: string;
   pathChange: string | null;
   source?: string;
+  manualDirectory?: string;
 }
 
 interface Installation {
@@ -104,8 +105,9 @@ function startupFile(options: Options, directory: string) {
         line: `export PATH="$PATH:$HOME/${suffix}"`,
       };
     case 'bash':
+      if (platform === 'darwin') return null;
       return {
-        file: join(home, platform === 'darwin' ? '.bash_profile' : '.bashrc'),
+        file: join(home, '.bashrc'),
         line: `export PATH="$PATH:$HOME/${suffix}"`,
       };
     default:
@@ -199,7 +201,10 @@ export function createCliPath(options: Options) {
       return { ...receipt, status: 'conflict' };
     const onPath = entries.some((entry) => sameDirectory(entry, directory, windows));
     const setup = windows || onPath ? null : startupFile(options, directory);
-    if (!windows && !onPath && !setup) return { ...receipt, status: 'shell_unsupported' };
+    if (!windows && !onPath && !setup) {
+      receipt.status = 'shell_unsupported';
+      receipt.manualDirectory = directory;
+    }
     mkdirSync(userData, { recursive: true });
     try {
       if (portable) {

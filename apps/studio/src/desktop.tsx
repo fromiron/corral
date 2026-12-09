@@ -145,12 +145,13 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
     void desktop?.revealWorkspace().catch(() => setError(true));
   };
   const path = info?.cliPath;
+  const linked = path?.status === 'installed' || path?.status === 'shell_unsupported';
   const changePath = async () => {
     if (!desktop || !info) return;
     setPathBusy(true);
     setError(false);
     try {
-      const receipt = await desktop.setCliPath(path?.status === 'installed' ? 'remove' : 'install');
+      const receipt = await desktop.setCliPath(linked ? 'remove' : 'install');
       setInfo({ ...info, cliPath: receipt });
     } catch {
       setError(true);
@@ -215,7 +216,11 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
                 {path.status === 'conflict' ? (
                   t('cliConflict', { path: path.command })
                 ) : path.status === 'shell_unsupported' ? (
-                  t('cliUnsupported', { target: path.target })
+                  t('cliUnsupported', {
+                    command: path.command,
+                    target: path.target,
+                    directory: path.manualDirectory ?? '',
+                  })
                 ) : (
                   <>
                     <p>
@@ -234,7 +239,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
             ) : null}
           </div>
           <Button variant="tertiary" disabled={pathBusy} onClick={changePath}>
-            {t(path?.status === 'installed' ? 'removeFromPath' : 'addToPath')}
+            {t(linked ? 'removeFromPath' : 'addToPath')}
           </Button>
         </section>
       ) : null}

@@ -147,3 +147,26 @@ it('keeps the portable Windows command available after extraction is removed and
   expect(path).toBe('%USERPROFILE%\\bin;later');
   expect(existsSync(receipt.command)).toBe(false);
 });
+
+it.runIf(process.platform !== 'win32')(
+  'leaves a usable CLI link and the existing macOS login profile when the shell needs manual PATH setup',
+  async () => {
+    const { home, options } = fixture();
+    const profile = join(home, '.profile');
+    writeFileSync(profile, 'export KEEP=1\n');
+    const installer = createCliPath({
+      ...options,
+      platform: 'darwin',
+      env: { ...options.env, SHELL: '/bin/bash' },
+    });
+    const receipt = await installer.install();
+    expect(receipt.status).toBe('shell_unsupported');
+    expect(receipt.pathChange).toBeNull();
+    expect(readlinkSync(receipt.command)).toBe(receipt.target);
+    expect(spawnSync(receipt.command, ['two words']).status).toBe(3);
+    expect(existsSync(join(home, '.bash_profile'))).toBe(false);
+    await installer.remove();
+    expect(readFileSync(profile, 'utf8')).toBe('export KEEP=1\n');
+    expect(existsSync(receipt.command)).toBe(false);
+  },
+);

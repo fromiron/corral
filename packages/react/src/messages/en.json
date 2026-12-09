@@ -2940,7 +2940,7 @@
     "cliRemoved": "Removed the connection from {command} to {target}.",
     "cliPathChange": "Updated {path}.",
     "cliConflict": "Another command already exists at {path}.",
-    "cliUnsupported": "This shell needs manual PATH setup. Run {target} directly.",
+    "cliUnsupported": "Run {command} → {target} directly, or add {directory} to your shell’s PATH.",
     "viewNotices": "View open-source notices",
     "hideNotices": "Hide open-source notices",
     "noticeFile": "Notice file",
