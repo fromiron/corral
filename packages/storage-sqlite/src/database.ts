@@ -7,7 +7,8 @@ import { MEDIA_ARTIFACT_MIGRATION } from './media-migration.ts';
 import { PACKAGE_MIGRATION } from './package-migration.ts';
 import { cutOverPermissions } from './permission-cutover.ts';
 import { SqliteProjectToolStore } from './project-tool-store.ts';
-import { SCHEDULE_MIGRATION } from './schedule-migration.ts';
+import { RUN_RESULT_MIGRATION } from './run-result-migration.ts';
+import { RUN_SCHEDULES_MIGRATION, SCHEDULE_MIGRATION } from './schedule-migration.ts';
 import { WORKBENCH_MIGRATION } from './workbench-migration.ts';
 
 // One SQLite file per workspace. Durable settings follow the spike:
@@ -878,7 +879,7 @@ DELETE FROM workbench_operations WHERE kind='debug';`,
 CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id);`,
   },
   {
-    name: '0055_schedules_removed',
+    name: '0055_retire_original_schedule_tables',
     sql: 'DROP TABLE IF EXISTS scheduled_occurrences; DROP TABLE IF EXISTS schedules;',
   },
   {
@@ -1211,6 +1212,8 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
         WHERE session_id=OLD.id;
     END;`,
   },
+  RUN_RESULT_MIGRATION,
+  RUN_SCHEDULES_MIGRATION,
   {
     name: '0078_pull_request_comment_watches',
     sql: `CREATE TABLE IF NOT EXISTS pull_request_comment_events (

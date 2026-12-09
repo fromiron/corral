@@ -792,3 +792,92 @@ describe('direct folder file access', () => {
     }
   });
 });
+
+it.each([false, true])(
+  'uses the binding digest and keeps one-shot MCP reviews in their direct conversation (Git %s)',
+  async (git) => {
+    const { root, service, db } = await directFolder(false, git);
+    try {
+      const server = {
+        id: 'local_mcp',
+        name: 'Local',
+        transport: 'stdio' as const,
+        exposure: 'direct' as const,
+        timeoutMs: 5000,
+        argv: [process.execPath, 'entry.cjs'],
+      };
+      const dynamic = {
+        ...server,
+        id: 'inline_mcp',
+        argv: [process.execPath, '--print', '"ready"'],
+      };
+      writeFileSync(join(root, 'entry.cjs'), "process.stdout.write('one');\n");
+      const config = service.configureProjectTools('default', 0, {
+        checks: [],
+        lspServers: [],
+        mcpServers: [server, dynamic],
+      });
+      for (const s of [server, dynamic]) service.registerPersonalMcp('default', s);
+      const project = service.sharedConfig.projectScope('default')!;
+      const review = service.sharedConfig.view(project);
+      service.sharedConfig.trustScope(project, review.diskHash!);
+      const selection = {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: [],
+        lspServerIds: [],
+        mcpServerIds: [server.id],
+      };
+      const first = await service.runtimeMcp('run_1', selection);
+      expect(first.cwd).toBe(root);
+      expect(first.servers[0]!.content).toMatchObject({
+        source: 'repository',
+        digest: review.entries['mcp:' + server.id]!.digest,
+      });
+      writeFileSync(join(root, 'entry.cjs'), "process.stdout.write('two');\n");
+      await expect(service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
+
+      const changed = await service.sessionReview('session_1');
+      await service.sessionReview('session_1', { expectedHash: changed.diskHash! });
+      const shared = await service.runtimeMcp('run_copy', selection);
+      expect(shared.servers[0]!.content).toMatchObject({
+        source: 'repository',
+        digest: changed.entries['mcp:' + server.id]!.digest,
+      });
+
+      const one = (sessionId: string, consume = false) =>
+        service.mcpContent('default', dynamic, 'f'.repeat(64), sessionId, {
+          owner: { operationId: 'probe' },
+          consume,
+        });
+      for (const id of ['session_1', 'session_copy'])
+        await expect(one(id)).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      const [a, b] = await Promise.all(
+        ['session_1', 'session_copy'].map((id) => service.sessionReview(id)),
+      );
+      expect(a!.pendingLaunches).toHaveLength(1);
+      expect(b!.pendingLaunches).toHaveLength(1);
+      expect(a!.pendingLaunches![0]!.reviewRef).not.toBe(b!.pendingLaunches![0]!.reviewRef);
+      const ref = a!.pendingLaunches![0]!.reviewRef;
+      await service.sessionReview('session_1', {
+        expectedHash: a!.diskHash!,
+        reviewRef: ref,
+        decision: 'approve',
+      });
+      await expect(one('session_1', true)).resolves.toMatchObject({ reviewRef: ref });
+      await expect(one('session_copy', true)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
+      expect((await service.sessionReview('session_copy')).pendingLaunches![0]!.state).toBe(
+        'pending',
+      );
+      expect(existsSync(join(root, '.git'))).toBe(git);
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  },
+);

@@ -52,7 +52,6 @@ import {
   ImageInput,
   type ImportedCliHistory,
   type InputBinding,
-  isHarnessMcpTool,
   isWorkAgent,
   type JoinWorktreeChoice,
   type JoinWorktrees,
@@ -467,6 +466,9 @@ export interface FileTools {
   meetingReadsAllowed?(sessionId: string): boolean;
   acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
   prepareRun?(runId: string): Promise<void>;
+  recordRunTarget?(runId: string, sessionId: string): void;
+  captureRunEnd?(runId: string): Promise<string | null> | undefined;
+  recordRunEnd?(runId: string, tree: string | null): void;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
   stopRunServices?(runId: string): Promise<void>;
   worktreeScope?(sessionId: string): string | null;
@@ -1276,6 +1278,7 @@ export class Coordinator {
   private restoringFiles = false;
   private readonly restoringScopes = new Set<string>();
   private readonly drainingRuns = new Set<LiveRun>();
+  private readonly finishingRuns = new Map<string, Promise<void>>();
   private hostModels = 0;
   private hostResidents = 0;
   private readonly modelWaiters: { run?: LiveRun; grant: () => void }[] = [];
@@ -2174,6 +2177,7 @@ export class Coordinator {
     flow?: {
       sessionHarness?: HarnessBindingRef | null;
       meetingHandoff?: RunSnapshot['meetingHandoff'];
+      scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
     },
   ): StartRunResult {
     return this.startRunWithRecovery(
@@ -2184,6 +2188,7 @@ export class Coordinator {
       forkBranch,
       flow?.sessionHarness ?? undefined,
       flow?.meetingHandoff,
+      flow?.scheduledOccurrence,
     );
   }
 
@@ -2254,6 +2259,7 @@ export class Coordinator {
     forkBranch?: ForkBranch,
     sessionHarness?: HarnessBindingRef,
     handoff?: RunSnapshot['meetingHandoff'],
+    scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'],
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -3244,6 +3250,7 @@ export class Coordinator {
           ...(snapshot.providerHandoff ? { providerHandoff: snapshot.providerHandoff } : {}),
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
+          ...(scheduledOccurrence ? { scheduledOccurrence } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
           ...(snapshot.aside ? { aside: true as const } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
@@ -3285,6 +3292,7 @@ export class Coordinator {
           projection: emptyProjection(runId),
           sessionId: request.sessionId ?? null,
         });
+        if (request.sessionId) this.files?.recordRunTarget?.(runId, request.sessionId);
         this.write(runId, events, projection);
         for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
           this.store.putArtifactText(runId, source.sourceRef, source.text);
@@ -4019,6 +4027,12 @@ export class Coordinator {
       return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
     try {
+      if (this.finishingRuns.has(command.runId) && command.type !== 'submit_advice')
+        return this.refuseControl(command, payloadHash, {
+          code: 'TARGET_TERMINAL',
+          message: 'The Run has ended',
+          ...(command.type === 'steer_queued_entry' ? { reason: 'run_finished' } : {}),
+        });
       if (command.type === 'steer_queued_entry') {
         try {
           return this.steer(command, payloadHash);
@@ -4461,7 +4475,7 @@ export class Coordinator {
             new FlowBranchFailure(target.nodeId, 'required_task_stopped', draft.eventId!),
           );
         }
-        this.commit(run, confirmed, (events) => {
+        const recordConfirmation = (events: RunEvent[]) => {
           const record = this.store.getCommand(run.runId, command.commandId);
           if (!record) throw new Error('missing accepted cancellation');
           this.store.confirmCancelCommand({
@@ -4475,7 +4489,9 @@ export class Coordinator {
               ],
             },
           });
-        });
+        };
+        if (stopsRun) return this.finishRun(run, confirmed, recordConfirmation);
+        this.commit(run, confirmed, recordConfirmation);
       })
       .catch(() => this.failRun(run, 'cancellation_cleanup_failed'))
       .finally(() => {
@@ -6309,28 +6325,51 @@ export class Coordinator {
     if (TERMINAL_RUN_STATUSES.has(projection.status)) {
       this.live.delete(run.runId);
       this.wake(run);
+      this.files?.releaseRun?.(run.runId, this.terminationConfirmed(run));
       const ended = this.onRunEnded;
       if (ended && !TERMINAL_RUN_STATUSES.has(before.status))
         void Promise.resolve()
           .then(() => ended(run.runId))
-          .catch(() => {
-            // The listener owns its failure; the run is already committed.
-          });
-      this.files?.releaseRun?.(
-        run.runId,
-        !this.drainingRuns.has(run) &&
-          Object.values(projection.executions).every((execution) =>
-            TERMINAL_EXECUTION_STATUSES.has(execution.status),
-          ) &&
-          !this.store
-            .readEvents(run.runId, 0)
-            .some(
-              (event) =>
-                event.type === 'execution.settled' &&
-                event.payload.terminationMode === 'unconfirmed',
-            ),
-      );
+          .catch(() => undefined);
     }
+  }
+
+  private terminationConfirmed(run: LiveRun) {
+    return (
+      !this.drainingRuns.has(run) &&
+      Object.values(run.projection.executions).every((e) =>
+        TERMINAL_EXECUTION_STATUSES.has(e.status),
+      ) &&
+      !this.store
+        .readEvents(run.runId, 0)
+        .some((e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed')
+    );
+  }
+
+  private finishRun(
+    run: LiveRun,
+    drafts: EventDraft[],
+    settle?: (events: RunEvent[]) => void,
+  ): Promise<void> | undefined {
+    const pending = this.finishingRuns.get(run.runId);
+    if (pending) return pending;
+    const confirmed = this.terminationConfirmed(run);
+    const write = (tree: string | null) => {
+      this.commit(run, drafts, (events) => {
+        if (confirmed) this.files?.recordRunEnd?.(run.runId, tree);
+        settle?.(events);
+      });
+    };
+    const capture = confirmed ? this.files?.captureRunEnd?.(run.runId) : undefined;
+    if (!capture) {
+      write(null);
+      return undefined;
+    }
+    const completion = capture
+      .then(write, () => write(null))
+      .finally(() => this.finishingRuns.delete(run.runId));
+    this.finishingRuns.set(run.runId, completion);
+    return completion;
   }
 
   private pump(subscriber: Subscriber) {
@@ -6423,11 +6462,11 @@ export class Coordinator {
     this.wakeApprovalWaiters(run);
     this.wake(run);
     try {
-      this.commit(run, [
+      void this.finishRun(run, [
         ...drafts,
         ...this.closeRounds(run),
         runState(status, 'failed', reason, defaultEventId),
-      ]);
+      ])?.catch(() => undefined);
     } catch {
       // Storage is gone; the next start marks this run interrupted.
     }
@@ -8905,9 +8944,7 @@ export class Coordinator {
       return;
     }
     this.checkRequiredOutputReviews(run, output.requiredReviews, visible, requiredCandidates);
-    // The output and the run's success are one fact: readers never see one without the other.
-    // An approval still waiting (a stopped child's, say) closes in the same commit.
-    this.commit(run, [
+    await this.finishRun(run, [
       ...this.runEndClosings(run, 'execution_ended'),
       {
         type: 'output.finalized',
@@ -10331,11 +10368,11 @@ export class Coordinator {
       );
       return;
     }
-    this.commit(run, [
+    void this.finishRun(run, [
       ...this.runEndClosings(run, 'cancelled'),
       ...this.closeRounds(run),
       runState(status, to, reason),
-    ]);
+    ])?.catch(() => undefined);
   }
 
   /** Run-owned services outlive a tool call, but never a pause or confirmed Run ending. */
@@ -11178,20 +11215,8 @@ export class Coordinator {
       proposal = JSON.parse(canonicalJson(proposal)) as ToolProposal;
       const questionId = proposal.name === 'reply' ? proposal.args.questionId : null;
       // Checks a pause cannot change run before the safe boundary.
-      const unavailableMcp =
-        harness?.diagnostics.includes('needs_working_copy') &&
-        harness.allowedTools.includes(proposal.name) &&
-        isHarnessMcpTool(proposal.name);
       const early: Refusal | null =
         parentRefusal(proposal) ??
-        (unavailableMcp
-          ? {
-              kind: 'refuse',
-              code: 'CAPABILITY_DENIED',
-              reason: 'needs_working_copy',
-              message: 'Create or select a working copy to use this MCP server.',
-            }
-          : null) ??
         toolRefusal(runGates(this.gates['tool.pre_boundary'], toolView(proposal, automatic)));
       if (early) {
         const error: CommandError = { code: early.code, message: early.message };

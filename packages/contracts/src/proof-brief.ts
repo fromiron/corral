@@ -300,6 +300,7 @@ export const ReviewGuideFileView = ReviewGuideFileRequest.safeExtend({
 });
 export type ReviewGuideFileView = z.infer<typeof ReviewGuideFileView>;
 export const ReviewDecisionRequest = z.strictObject({
+  runId: Identifier.optional(),
   from: TreeHash,
   to: TreeHash,
   decision: z.enum(['approved', 'changes_requested']),

@@ -191,7 +191,7 @@ export type ProjectMcpAddRequest = z.infer<typeof ProjectMcpAddRequest>;
 export const ProjectMcpAddReason = z.enum([
   'needs_sign_in',
   'needs_content_review',
-  'needs_working_copy',
+  'workspace_unavailable',
   'discovery_failed',
   'no_tools',
   'no_eligible_role',
@@ -216,9 +216,7 @@ export interface ProjectMcpRoleChange {
   reason?: ProjectMcpRoleBlock;
 }
 interface ProjectMcpAvailability {
-  usableIn: 'working_copy';
   workspace: 'project' | 'working_copy' | 'direct_folder' | 'unavailable';
-  workspaceReason?: 'needs_working_copy';
 }
 export interface ProjectMcpAddPreview extends ProjectMcpAvailability {
   projectId: string;

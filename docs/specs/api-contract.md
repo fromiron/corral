@@ -177,6 +177,9 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | POST /sessions/:id/feedback/text, POST /sessions/:id/feedback | `{commentIds}` / 보낸 결과 | 의견 묶음의 본문과, 지시·새 Run으로 보낸 기록 |
 | GET·POST /sessions/:id/decisions | `{from, to, decision, note}` | 승인·수정 요청. Paddock이 바뀌면 `stale`. Studio는 정확한 from/to가 같은 판단만 현재 비교의 판단으로 표시 |
 | GET /sessions/:id/integration-plan?decisionId= | — | 파일별 apply·skip·conflict |
+| GET /sessions/:id/runs/:runId/result-bundle | — | [끝난 요청의 결과 묶음](features/proof-brief.md#끝난-요청의-결과-묶음) |
+| GET /sessions/:id/integration-plan?runId= | — | 승인 전 [사본 전체 계획](#실행-범위의-원본-반영) |
+| POST /sessions/:id/integrations · GET /sessions/:id/integrations/:operationId | 실행 범위 명령 / — | 한 번에 승인·반영하고 같은 작업 ID로 결과를 읽음 |
 | GET·POST /sessions/:id/integrations, POST …/:integrationId/revert | `{decisionId}` | 원본 폴더 반영·되돌리기, 파일별 결과 |
 | GET /projects/:id/inbox | — | 사람이 처리할 항목(결정 대기·대기열·결과 모르는 쓰기·반영 문제·검증 실패·검토 뒤 쓰기). `kind: uncertain_terminal`은 현재 세션·binding·사본 세대와 일치하며 종료 미확인 writer를 보유한 터미널이고 `terminalId`를 포함한다. 이 식별자는 제어 화면 탐색용이며 명령 권한이 아니다. 다른 kind는 `terminalId`를 갖지 않는다. |
 | GET /projects/:id/session-evidence | — | 보관하지 않은 세션마다 가장 최근 검사·검토 판단·반영 기록의 요약. 읽기 전용이며 필드와 규칙은 [세션 증거 요약](features/session-evidence.md)이 정한다. 요청 본문·경로·검사 출력·판단 메모를 담지 않는다. |
@@ -232,6 +235,27 @@ SSE는 영속 이벤트(`event: domain`, `id: runSeq`) 외에 모델 출력 조�
 `POST /runs`는 `CreateRunRequest`만 받는다(정의 본문을 직접 보내면 400). 같은 commandId의 재전송은 200과 처음 receipt, 새 Run은 201이다. 두 번째 활성 Run은 409 `RUN_ALREADY_ACTIVE`다. `PUT /corrals/:id`는 `If-Match`에 기준 definition revision이 없으면 400, 다르면 409 `REVISION_CONFLICT`다. 명령 응답의 HTTP 상태는 receipt를 따른다: 거절은 오류 코드의 상태, `accepted`·`queued`는 202, 그 밖은 200이다.
 
 SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 event는 재적용하지 않는다. Last-Event-ID와 after가 충돌하면 서버 계약으로 하나를 선택하고 오류/우선순위를 문서화한다. 첫 구현은 Last-Event-ID가 유효하면 우선한다. 범위 밖 cursor·다른 Run cursor는 400이다.
+
+### 실행 범위의 원본 반영
+
+1. 인증된 `GET /api/v1/sessions/:id/integration-plan?runId=R`은 `{scope:{kind:'whole_copy',runId},target,sourceIdentity,original,baseline,copyTree,originalsHash,planDigest,files}`를 돌려준다. target은 WorkspaceTarget, sourceIdentity는 등록된 사본 폴더의 불투명한 식별자, original은 같은 host·project·binding에 등록한 canonical 폴더의 불투명한 identity다. baseline은 확인된 공통 Git tree다. 부모에게 물려받은 비교 tree와 원본의 공통 기준은 구별한다. 이전에 이 계보에서 반영·되돌리기를 확인한 파일은 실제 마감 상태를 다음 기준으로 쓴다. 원본에만 생긴 변경은 후보가 아니다.
+2. 파일 행은 `{path,action:'write'|'delete',baseline,before,after,outcome:'apply'|'skip'|'conflict',reason,origins}`다. 상태는 종류·일반 파일 바이트 SHA-256·Git 실행 모드, 없거나 지원하지 않는 종류는 별도로 표시한다. 원본이 원하는 결과와 같으면 skip, 검증한 기준과 같으면 apply, 기준 미확인·서로 다른 변경·링크 등은 conflict다. origins에는 관찰된 실행 각각의 ID와 선택한 실행과의 관계(selected/earlier/later/inherited), 관찰된 outside_run 구간 또는 unknown을 담는다. 사람 편집·복원은 해당 경로와 전후가 일치하는 확정 기록이 있을 때만 표시한다.
+3. 원본 상태들의 originalsHash와 전체 계획의 planDigest는 경로 바이트순으로 정렬한 canonical JSON의 SHA-256이다. planDigest는 scope, 양쪽 대상 identity, 공통 기준과 파일별 기준·동작·전후·출처, copyTree를 포함한다. `POST /api/v1/sessions/:id/integrations`는 `{operationId,scope,target,copyTree,originalsHash,planDigest}`를 받는다. 두 쓰기 대상을 마감까지 예약하고 계획을 다시 계산한다. 비교·출처가 달라지거나 접수 전에 연결을 끊으면 동의와 쓰기 전에 거절한다. 충돌만 있는 계획도 충돌 영수증을 남길 수 있다. 빈 계획과 이미 일치하는 계획만 nothing_to_apply이다.
+4. 정규화한 요청 지문, 사람의 승인, 보인 계획을 한 트랜잭션에 남긴 뒤 원본 체크포인트를 확보한다. 고정한 tree에서 바이트를 읽고 각 파일의 종류·내용·실행 비트를 쓰기 직전에 확인한다. 새 파일은 이미 존재하는 파일을 교체하지 않는 방식으로 설치한다. 외부 편집이 이 재확인과 기존 파일 교체 사이에 일어나는 구간은 보호 범위 밖이다. 각 파일의 쓰기 시도와 확인을 따로 기록한다.
+5. 최초 접수는 201, 같은 ID와 본문의 재전송 및 `GET /sessions/:id/integrations/:operationId`는 200과 원래 영수증을 반환한다. 소속과 원래 요청 지문을 먼저 확인한다. 접수 후 연결을 끊어도 작업은 끝까지 마감한다. 영수증은 `{operationId,integrationId,approval:{decisionId,approvedAt,...plan},beforeCheckpointId,state,files}`다. state는 applying/applied/partial/conflict/failed/uncertain, 파일 outcome은 pending/unattempted/applied/skipped/conflict/failed/uncertain이다. 체크포인트 실패는 unattempted/checkpoint_failed, 확정 쓰기 실패는 failed/write_failed, 시도 후 마감 실패는 uncertain/interrupted다. 재시작 뒤에도 일치하는 바이트로 성공을 추정하거나 다시 쓰지 않는다.
+6. `POST /sessions/:id/integrations/:operationId/revert`는 독립된 `{integrationId,state,files}` 되돌리기 결과를 남긴다. 확인된 applied 행만 골라 사후 상태를 다시 검사한 뒤 실제 원본 preimage를 복원한다. 외부 편집과 불확실한 파일은 보존한다. 확정된 applied 파일이 하나도 없으면 nothing_to_revert다. `GET /sessions/:id/integrations/:operationId/revert`로 되돌리기 결과를 다시 읽어도 원래 동의·반영 영수증은 그대로다.
+7. `POST /sessions/:id/decisions`의 runId와 expectedCopyGeneration은 승인만 한 비교를 고정한다. 이 판단, 대화의 실행 권한, 저장소 내용 검토는 반영 명령을 승인하지 않는다. 기존 decisionId 방식의 세션 전체 승인·반영은 기존 계약을 따른다.
+
+| HTTP · error.code | 조건과 다음 행동 |
+| --- | --- |
+| 400 SCHEMA_INVALID | 잘못된 본문·두 범위를 섞은 query. 요청을 고친다. |
+| 404 TARGET_NOT_FOUND | 세션에 속하지 않는 Run·영수증. 세션의 기록을 다시 읽는다. 분실 응답의 ID가 아직 없으면 같은 본문·ID로 재전송한다. |
+| 403 CAPABILITY_DENIED | 신뢰·쓰기 권한이 없거나 직접 모드·읽기 전용 PR 사본이다. 원래 대상과 권한을 확인한다. |
+| 409 RUN_ALREADY_ACTIVE | 실행 결과가 아직 없거나 쓰기 대상이 사용 중이다. 기존 owner가 있으면 그 상태를 읽고 끝난 뒤 계획을 확인한다. |
+| 409 REVISION_CONFLICT | reason은 copy_changed, original_changed, snapshot_unavailable, nothing_to_apply, nothing_to_revert, scope_mismatch 중 하나다. 대상·계획을 다시 읽고 변경 범위를 확인한다. 기록이 없는 과거 tree를 현재 tree로 대체하지 않는다. 이미 같으면 끝이다. |
+| 409 TARGET_TERMINAL | 동의를 기록하기 전에 요청을 취소했다. 연결이 끊겼다면 같은 ID의 영수증으로 접수 여부를 확인한다. |
+| 409 IDEMPOTENCY_CONFLICT | 같은 ID를 다른 요청에 썼다. 기존 영수증을 읽고 다른 동의에는 새 ID를 쓴다. |
+| 503 STORAGE_UNAVAILABLE | 접수 확정 여부를 알 수 없다. 같은 ID로 영수증을 확인한다. 접수 뒤 확정한 파일 실패·충돌은 위 영수증의 결과다. |
 
 ### 커밋 메시지 제안
 
@@ -429,6 +453,8 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 - 같은 Agent가 다음 Loop 라운드에 쓴 버전은 같은 artifactId의 다음 version이다. 투영의 `parentVersionId`가 이전 버전을 가리킨다.
 
 보관된 실행은 원래 권한의 값과 출처를 시작 이벤트 및 스냅샷에 함께 갖는다. 명시한 값은 `request`, 생략한 값은 `legacy/builtin`이다. 당시 실행 자체에 기록한 근거로 모든 허용을 복원할 수 있는 Run만 보존한다. 나머지 Run과 이에 종속된 기록은 목록과 대화 기록에서 제외되며 대화와 다른 Run은 계속 열 수 있다. 다른 Run이 같은 입력 첨부를 사용한 경우는 보존한다. 부분 비교의 두 Run은 원래 비교 요청에서 확인한 방식과 출처를 함께 사용한다. 권한 근거 형식이 폐기된 개인 아카이브를 가져오면 HTTP 422 `ARCHIVE_FORMAT_RETIRED`를 반환한다.
+
+예약 목록·편집·지금 실행·회차 기록의 HTTP 계약은 [예약 실행](features/scheduled-runs.md#계약)을 따른다.
 
 ### 대기 항목을 실행 중인 시도에 보내기
 
