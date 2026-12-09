@@ -175,6 +175,7 @@
     "connectionFailed": "Corral could not connect to this server. Check the connection, then try again.",
     "fillField": "Fill in this field.",
     "retryConnection": "Try again",
+    "reopenWorkspace": "Reopen workspace",
     "retry": "Try again"
   },
   "Shell": {

@@ -32,6 +32,7 @@ interface DesktopBridge extends PreviewBridge {
   window(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   pickFolder(): Promise<string | null>;
   openWorkspace(): Promise<void>;
+  reopenWorkspace(): Promise<void>;
   shortcuts(
     bindings: Partial<
       Record<string, { key: string; mod?: boolean; shift?: boolean; alt?: boolean }>
@@ -59,6 +60,27 @@ declare global {
 }
 export const desktop = typeof window === 'undefined' ? undefined : window.corralDesktop;
 export const previewDesktop = typeof window === 'undefined' ? undefined : window.corralDesktop;
+
+export function ReopenWorkspaceButton() {
+  const t = useTranslations('Studio');
+  const [failed, setFailed] = useState(false);
+  const bridge = window.corralDesktop;
+  return (
+    <>
+      <Button
+        variant="secondary"
+        onClick={() => {
+          if (!bridge) return window.location.reload();
+          setFailed(false);
+          void bridge.reopenWorkspace().catch(() => setFailed(true));
+        }}
+      >
+        {t(bridge ? 'reopenWorkspace' : 'retryConnection')}
+      </Button>
+      {failed ? <p role="alert">{t('connectionFailed')}</p> : null}
+    </>
+  );
+}
 
 /**
  * Double-clicking the empty top bar maximizes or restores the window, as a system title bar

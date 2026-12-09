@@ -146,6 +146,7 @@ try {
 let window: BrowserWindow | null = null;
 let child: ChildProcess | null = null;
 let origin: string | null = null;
+let reopenWorkspace: (() => Promise<void>) | null = null;
 let status: 'starting' | 'ready' | 'failed' = 'starting';
 let cleanupFailed = false;
 let failure: unknown = null;
@@ -555,8 +556,25 @@ async function startServer() {
       void pollActivity();
       gitAvailable = message.git === true;
       persist();
-      if (window && !window.isDestroyed())
-        void window.loadURL(`${origin}${localRoute(saved.route)}${bootstrap.hash}`).catch(fail);
+      const owner = window;
+      if (owner && !owner.isDestroyed()) {
+        const openRoute = () =>
+          owner.loadURL(`${url.origin}${localRoute(saved.route)}${bootstrap.hash}`).catch(fail);
+        const current = () =>
+          window === owner &&
+          !owner.isDestroyed() &&
+          generation === own &&
+          origin === url.origin &&
+          status === 'ready' &&
+          !switching &&
+          !closing;
+        reopenWorkspace = async () => {
+          if (!current()) return;
+          await owner.loadURL(STARTUP);
+          if (current()) await openRoute();
+        };
+        void openRoute();
+      }
     });
     sidecar.once('error', () => {
       clearTimeout(timer);
@@ -1245,6 +1263,7 @@ else {
       return selected.canceled ? null : (selected.filePaths[0] ?? null);
     });
     handle('open-workspace', chooseWorkspace);
+    handle('reopen-workspace', () => reopenWorkspace?.());
     handle('shortcuts', (value) => {
       keybindings = desktopAccelerators(value);
       capturingShortcut = Object.keys(value as object).length === 0;

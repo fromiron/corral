@@ -175,6 +175,7 @@
     "connectionFailed": "서버에 연결하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
     "fillField": "이 칸을 채워 주세요.",
     "retryConnection": "다시 시도",
+    "reopenWorkspace": "작업 공간 다시 열기",
     "retry": "다시 시도"
   },
   "Shell": {
