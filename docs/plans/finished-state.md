@@ -125,7 +125,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | S0-E | B06·B07·B27·B28·B29·B30·B31의 서버 쪽: 영어 문장과 내부 ID 대신 계약 오류 코드 | 작업자 E | 병합됨, 리뷰: 고쳐서 수락. 재확인 10·12 닫힘(`17e1235a9`) |
 | S0-E 화면 | 위 코드의 문구(en·ko)와 다음 행동 | UI/UX | 대기. 재료: `reports/worker-e-1.md`, `worker-e-2.md`의 코드 표, `worker-g-3.md`의 16건, 도구 종료 까닭 값(S0-T) |
 | S0-R | 화면 첫 묶음이 드러낸 서버 쪽: `restart_task`의 지시를 선택 항목으로(한 번에 다시 시작), 실행 하나의 취소 영수증이 그 실행을 가리키게, 대화를 빠르게 넘길 때의 429 | 작업자 E | 병합됨, 리뷰 통과(리뷰어 1: 수락). 대화 14번 넘기기에서 429가 98건 → 0건 |
-| S0-T | 셸·LSP·미리보기·관리형 파일 도구의 거절이 `tool.finished.error`에 영어 문장으로 남는 것을 정해진 까닭 값으로 | 작업자 F | 병합됨(`b66802e18`). 까닭 값은 3절의 표. 리뷰: 고쳐서 수락(미리보기 자체 기한이 `tool_failed`로 남는 것, 작업자 F가 고치는 중). 남은 것(묶음 4): 받아들이기 전의 `tool.blocked.reason`과 advise·ask_user·update_plan·submit_result·하위 작업 기다리기·ask·reply·read_artifact·generate_image·늦은 검사 결과의 종료 이벤트가 아직 문장을 싣는다(`reports/worker-f-3.md`) |
+| S0-T | 셸·LSP·미리보기·관리형 파일 도구의 거절이 `tool.finished.error`에 영어 문장으로 남는 것을 정해진 까닭 값으로 | 작업자 F | 병합됨(`b66802e18`). 까닭 값은 3절의 표. 리뷰: 고쳐서 수락(미리보기 자체 기한이 `tool_failed`로 남는 것). 고침 병합됨: 미리보기의 20초 기한과 관리형 편집 작업자의 10초 기한이 `tool_timeout`·`TARGET_TERMINAL`로 남는다(셸·LSP는 이미 맞았다). 남은 것(묶음 4): 받아들이기 전의 `tool.blocked.reason`과 advise·ask_user·update_plan·submit_result·하위 작업 기다리기·ask·reply·read_artifact·generate_image·늦은 검사 결과의 종료 이벤트가 아직 문장을 싣는다(`reports/worker-f-3.md`) |
 | S0-B | 0단계의 남은 버그 가운데 서버 쪽(B05, B08–B10, B13, B15, B19–B26, B32–B35를 갈라 서버 쪽은 고치고 화면 쪽은 위치와 함께 넘긴다) | 작업자 G | 병합됨. 서버 쪽 결함은 B15 하나(0이 아닌 종료 코드의 작업이 성공으로 기록됨)였고 고쳤다. B13은 재현되지 않음(신뢰에서 끝까지 170ms·117ms). 나머지 16건은 화면 쪽: 위치와 수락 조건은 `output/finished-state/reports/worker-g-3.md`의 표. B32의 영어 화이트보드와 인계 제목은 모델 없는 서버의 자료라 버그가 아니다 |
 
 ### 스키마 단계 번호
