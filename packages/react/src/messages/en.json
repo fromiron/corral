@@ -8455,6 +8455,17 @@
       "cancel": "Not now",
       "moved": "The folder changed again while you were reading. Review the new version."
     },
+    "launch": {
+      "check": {
+        "title": "Review the check command",
+        "submit": "Run this once"
+      },
+      "mcp": {
+        "title": "Review the server command",
+        "submit": "Start this once"
+      },
+      "moved": "This launch is no longer waiting for review. Try again to review the current command."
+    },
     "loaded": "Loaded {hash}.",
     "revoked": "Shared config is no longer loaded.",
     "readFailed": "Shared config could not be read: {message}",

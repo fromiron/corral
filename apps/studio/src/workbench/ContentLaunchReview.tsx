@@ -7,12 +7,14 @@ import { commandLine } from './commandLine.ts';
 import { useConversationContentReview } from './conversationPermissions.ts';
 
 export function ContentLaunchReview({
+  kind,
   sessionId,
   entryKey,
   reviewRef,
   onClose,
   onApproved,
 }: {
+  kind: 'check' | 'mcp';
   sessionId: string;
   entryKey: string;
   reviewRef: string;
@@ -21,6 +23,7 @@ export function ContentLaunchReview({
 }) {
   const { automation } = useServices();
   const t = useTranslations('SharedConfig.dialog'),
+    said = useTranslations('SharedConfig.launch'),
     reins = useTranslations('Reins');
   const [version, setVersion] = useState(0),
     [error, setError] = useState(false),
@@ -54,13 +57,13 @@ export function ContentLaunchReview({
   };
   return (
     <SettingsFormDialog
-      title={t('title')}
+      title={said(`${kind}.title`)}
       busy={busy}
       error={
-        error || read.state === 'failed' || (read.state === 'ready' && !launch) ? t('moved') : ''
+        error || read.state === 'failed' || (read.state === 'ready' && !launch) ? said('moved') : ''
       }
       cancelLabel={t('cancel')}
-      submitLabel={t('trust')}
+      submitLabel={said(`${kind}.submit`)}
       submitDisabled={!launch || read.state !== 'ready'}
       onClose={() => {
         if (!sending.current) onClose();

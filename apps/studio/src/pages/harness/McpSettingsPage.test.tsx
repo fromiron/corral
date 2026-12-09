@@ -362,7 +362,9 @@ it('reviews only the returned launch reference and pinned tree, then resumes the
   expect(dialog?.textContent).toContain('pending-probe');
   expect(dialog?.textContent).not.toContain('other program');
   expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();
-  await pressNamed(messages.SharedConfig.dialog.trust, dialog ?? document);
+  expect(dialog?.textContent).toContain(messages.SharedConfig.launch.mcp.title);
+  expect(dialog?.textContent).not.toContain(messages.SharedConfig.dialog.trust);
+  await pressNamed(messages.SharedConfig.launch.mcp.submit, dialog ?? document);
   expect(automation.trustReviewSharedConfig).toHaveBeenCalledExactlyOnceWith('s1', 'c'.repeat(64), {
     reviewRef: 'exact-ref',
     decision: 'approve',
@@ -379,9 +381,9 @@ it('refuses to substitute another pending launch when the returned review refere
   });
   await savedReview();
   const dialog = document.querySelector('[role=dialog]');
-  expect(dialog?.textContent).toContain(messages.SharedConfig.dialog.moved);
+  expect(dialog?.textContent).toContain(messages.SharedConfig.launch.moved);
   const approve = [...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
-    (b) => b.textContent === messages.SharedConfig.dialog.trust,
+    (b) => b.textContent === messages.SharedConfig.launch.mcp.submit,
   );
   expect(approve?.disabled).toBe(true);
   expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();

@@ -307,6 +307,7 @@ export function Checks({
           </Button>
           {held.open ? (
             <ContentLaunchReview
+              kind="check"
               sessionId={sessionId}
               entryKey={`check:${held.commandId}`}
               reviewRef={held.reviewRef}
