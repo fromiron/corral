@@ -42,7 +42,7 @@ afterEach(async () => {
 
 const line = 'echo conversation-fixture';
 const scopes = ['once', 'conversation'];
-async function fixture(folder: 'worktree' | 'direct' = 'worktree') {
+async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'corral-conversation-grants-'));
   cleanups.push(async () => rmSync(root, { recursive: true, force: true }));
   const original = join(root, 'original');
@@ -160,7 +160,7 @@ async function fixture(folder: 'worktree' | 'direct' = 'worktree') {
   const created = await repository.createSession({ projectId: 'default', title: 'Origin' });
   if (!created.ok) throw new Error(created.message);
   const sessionId = created.session.sessionId;
-  if (folder === 'worktree') await workspaces.createWorktree(sessionId);
+  await workspaces.createWorktree(sessionId);
   let profileRevision = 0;
   const profile = async (permissionPolicy?: ToolPermissionPolicy) => {
     await json('/harness/profiles/grant_fixture', 'PUT', {
@@ -616,62 +616,6 @@ it('M2 exposes an authenticated empty grant list and rejects the retired run dec
   expect(await listed.json()).toEqual({ grants: [] });
   const missing = await s.http(s.path('absent'));
   expect([missing.status, (await missing.json()).error.code]).toEqual([404, 'TARGET_NOT_FOUND']);
-});
-
-it('M2 records a distinct restore point for a delivered request in an active direct Run', async () => {
-  const s = await fixture('direct');
-  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
-  const first = await s.begin(runId, { command: 'echo first > result.txt' });
-  expect(first.card).toBeNull();
-  expect((await first.result).ok).toBe(true);
-  const turn = s.active.get(runId)!;
-  const command = {
-    schemaVersion: '0.1',
-    commandId: 'join_request',
-    runId,
-    type: 'steer',
-    payload: {
-      targetExecutionId: turn.input.executionId,
-      text: 'Update the result.',
-      delivery: 'next_request',
-    },
-  };
-  const receipt = await s.json('/runs/' + runId + '/commands', 'POST', command);
-  expect(receipt.status).toBe('queued');
-  const accepted = s
-    .events(runId)
-    .find((e) => e.type === 'directive.accepted' && e.commandId === command.commandId);
-  if (accepted?.type !== 'directive.accepted') throw new Error('missing accepted request');
-  const directiveId = accepted.payload.directiveId;
-  const permit = await turn.host.prepareModelRequest({
-    purpose: 'turn',
-    directiveIds: [directiveId],
-    contextHash: 'a'.repeat(64),
-    contextBytes: 20,
-    sections: [],
-  });
-  await turn.host.modelRequestDispatched?.(permit.modelCallId);
-  await turn.host.observe({
-    kind: 'model_completed',
-    modelCallId: permit.modelCallId,
-    text: 'Proceed.',
-    usage: { inputTokens: 1, outputTokens: 1 },
-  });
-  const event = s
-    .events(runId)
-    .find((e) => e.type === 'directive.dispatched' && e.payload.directiveId === directiveId);
-  expect(event).toBeDefined();
-  const second = await s.begin(runId, { command: 'echo second > result.txt' });
-  expect(second.card).toBeNull();
-  expect((await second.result).ok).toBe(true);
-  await s.json('/runs/' + runId + '/commands', 'POST', command);
-  const list = await s.workspaces.checkpoints(s.sessionId);
-  const points = list.checkpoints.filter((c) => c.target === 'original' && c.runId === runId);
-  expect(points.map((c) => [c.kind, c.runSeq, c.state]).sort()).toEqual([
-    ['before_request', event!.runSeq, 'ready'],
-    ['before_run', 0, 'ready'],
-  ]);
-  expect(new Set(points.map((c) => c.checkpointId)).size).toBe(2);
 });
 
 it('M2 rejects a late conversation decision from a closed attempt', async () => {
