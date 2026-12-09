@@ -14,6 +14,8 @@
 
 원래 Run마다 후속 Run은 하나다. 같은 부팅 작업을 다시 전달하거나 접수 도중 서버를 다시 시작해도 같은 원래 Run의 결정을 읽는다. 이어진 계보에서 이번 중단 시각까지 최근 5분 안에 세 번 이어갔으면 다음 요청을 기다린다. 창의 시작 시각을 포함한다. [모델 호출의 두 번 재시도](../llm-runtime.md)는 기존 논리 호출 안에서 처리한다.
 
+파일 쓰기 응답이 유실된 뒤 작업자가 종료되면 원래 Run은 중단으로 기록된다. 자동 이어가기가 꺼져 있으면 확인되지 않은 writer 예약은 기존 확인 절차로 풀 수 있다.
+
 ## 기록과 설정
 
 원래 Run에는 `run.recovery_decided`, 후속 Run의 `run.started`에는 `recoveryOf: {sourceRunId, mode}`가 남는다. `mode`는 `checkpoint | fresh`다. 결정에는 `sourceRunId, trigger, status`가 있고, `continued`에는 `successorRunId, mode`, `refused`에는 `reason`이 있다. `trigger`는 `server_restart | provider_stream_cut | adapter_worker_lost | host_slot_lost`다. 인증된 `GET /api/v1/runs/:id/recovery`는 `{recovery}`를 반환한다. 값은 중단 기록이 없으면 null, 접수 전이면 원래 Run·원인과 `status: pending`, 결정 후에는 결정 이벤트와 같은 내용이다.
