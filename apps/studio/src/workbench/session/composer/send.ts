@@ -432,20 +432,26 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   let started: string | null = null;
   try {
     if (goal?.kind === 'show' || goal?.kind === 'clear') {
-      const session = await services.repository.getSession(deps.session.sessionId);
-      if (goal.kind === 'clear' && session?.goal && services.controlGoal) {
-        const expectedGoalRevision = session.goalRevision ?? 0;
-        const commandId = commandFor(
-          deps.commands,
-          [seed, session.goal.goalId, expectedGoalRevision].join('/'),
-        );
-        await services.controlGoal(session.sessionId, {
-          type: 'clear_goal',
-          commandId,
-          goalId: session.goal.goalId,
-          expectedGoalRevision,
-        });
+      let control =
+        deps.commands.pending.current?.key === seed
+          ? deps.commands.pending.current.goalControl
+          : undefined;
+      if (!control) {
+        const session = await services.repository.getSession(deps.session.sessionId);
+        if (goal.kind === 'clear' && session?.goal) {
+          control = {
+            type: 'clear_goal',
+            commandId: commandFor(deps.commands, seed),
+            goalId: session.goal.goalId,
+            expectedGoalRevision: session.goalRevision ?? 0,
+          };
+          const pending = deps.commands.pending.current!;
+          pending.goalControl = control;
+          deps.commands.store.set(session.sessionId, pending);
+        }
       }
+      if (control && services.controlGoal)
+        await services.controlGoal(deps.session.sessionId, control);
       return await sent();
     }
     if (intent === 'next') {
@@ -585,6 +591,10 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         return outcome;
       }
       return await sent();
+    }
+    if (goal && failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
+      await refused(deps, failure.message, failure.code, failure.owner);
+      return outcome;
     }
     if (
       failure instanceof ApiError &&

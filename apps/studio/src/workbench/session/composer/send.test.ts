@@ -190,7 +190,15 @@ describe('composer send paths', () => {
     await sendRequest(h.deps, input({ body: '/goal' }));
     expect(h.getSession).toHaveBeenCalledWith('session');
     expect(controlGoal).not.toHaveBeenCalled();
-    await sendRequest(h.deps, input({ body: '/goal clear' }));
+    controlGoal.mockRejectedValueOnce(new TypeError('response lost'));
+    expect((await sendRequest(h.deps, input({ body: '/goal clear' }))).sent).toBe(false);
+    h.getSession.mockResolvedValue({
+      ...session,
+      goal: { ...goal, goalId: 'replacement' },
+      goalRevision: 5,
+    });
+    expect((await sendRequest(h.deps, input({ body: '/goal clear' }))).sent).toBe(true);
+    expect(controlGoal.mock.calls[1]).toEqual(controlGoal.mock.calls[0]);
     expect(controlGoal).toHaveBeenCalledWith('session', {
       type: 'clear_goal',
       goalId: 'work',

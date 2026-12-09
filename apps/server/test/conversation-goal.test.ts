@@ -604,7 +604,7 @@ it('stops the working Run through the goal command without judging its late resu
     id = await s.session();
   const run = await admitted(s, id);
   await vi.waitFor(() => expect(hold.waiting).toBe(1), wait);
-  expect((await s.control(id, 'stop_goal', 'person_stop')).ok).toBe(true);
+  expect((await s.control(id, 'stop_goal', 'x'.repeat(120))).ok).toBe(true);
   hold.open();
   await vi.waitFor(
     () => expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('cancelled'),

@@ -7,7 +7,13 @@ import {
   type Scheduler,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { type Coordinator, type GoalRecord, type JudgeUsage, usageTotals } from '@corral/core';
+import {
+  type Coordinator,
+  type GoalRecord,
+  type JudgeUsage,
+  sha256Hex,
+  usageTotals,
+} from '@corral/core';
 import type { WorkspaceService } from './files/service.ts';
 import type { ModelRegistry } from './models/registry.ts';
 
@@ -103,14 +109,12 @@ export class GoalRunner {
         .changes(goal.sessionId, { kind: 'run', runId }, () => true)
         .then((view) => ({
           available: !view.unavailable,
-          files: view.files
-            .slice(0, 32)
-            .map((f) => ({
-              path: f.path.slice(0, 512),
-              status: f.status,
-              additions: f.additions,
-              deletions: f.deletions,
-            })),
+          files: view.files.slice(0, 32).map((f) => ({
+            path: f.path.slice(0, 512),
+            status: f.status,
+            additions: f.additions,
+            deletions: f.deletions,
+          })),
           truncated: view.files.length > 32,
         }))
         .catch(() => ({ available: false, files: [], truncated: false }));
@@ -161,7 +165,7 @@ export class GoalRunner {
         if (!TERMINAL_RUN_STATUSES.has(state.status))
           this.deps.coordinator.submit({
             schemaVersion: '0.1',
-            commandId: `goal_cancel_${input.commandId}`,
+            commandId: `goal_cancel_${sha256Hex(input.commandId)}`,
             runId: result.runId,
             type: 'cancel',
             expectedControlRevision: state.controlRevision,
