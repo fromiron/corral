@@ -54,7 +54,7 @@ export class SharedConfig {
     const b = this.db
       .prepare<[string], Binding>('SELECT * FROM workspace_bindings WHERE project_id=?')
       .get(projectId);
-    if (b && !b.trusted) throw new ContentReviewRequired();
+    if (b && !b.trusted) throw ContentReviewRequired.forFolder();
     const path = b?.root_path ?? root;
     if (!path) return null;
     const bindingId = b?.id ?? directoryIdentity(path);

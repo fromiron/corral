@@ -26,9 +26,15 @@ function contentOwner(owner: ContentLaunchOwner): ContentLaunchOwner {
 }
 export class ContentReviewRequired extends ToolRefusal {
   readonly launch?: PendingContentLaunch;
-  constructor(launch?: PendingContentLaunch) {
-    super('REPOSITORY_TRUST_REQUIRED', 'Review the repository execution content before starting.');
+  constructor(
+    launch?: PendingContentLaunch,
+    message = 'Review the repository execution content before starting.',
+  ) {
+    super('REPOSITORY_TRUST_REQUIRED', message);
     this.launch = launch;
+  }
+  static forFolder() {
+    return new ContentReviewRequired(undefined, 'Trust the linked folder to use repository tools.');
   }
 }
 export interface ContentScope {
