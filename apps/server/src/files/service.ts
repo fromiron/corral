@@ -65,6 +65,7 @@ import {
   type GitAdvancedCommand,
   type GitAdvancedOperation,
   GitAdvancedReconcile,
+  type GitCommitMessageProposalRequest,
   type GitConflict,
   GitConflictRequest,
   type GitDiff,
@@ -195,8 +196,9 @@ import {
 } from './paddock-setup.ts';
 import type { FffPathEngine, PathEngineStatus } from './path-engine.ts';
 import { RunAccessStore } from './run-access.ts';
-import { readUserGitDiff, readUserGitStatus } from './user-git.ts';
+import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
+import { stagedCommitPrompt } from './user-git-commit-message.ts';
 import { applyGitHunks, readGitHunks } from './user-git-hunks.ts';
 import {
   type LastCorralRebase,
@@ -4033,6 +4035,28 @@ export class WorkspaceService implements FileTools {
     if (!stdout.equals(Buffer.from('\n')))
       throw new WorkspaceError('REVISION_CONFLICT', 'the Git repository root changed');
     return root;
+  }
+
+  async assertCommitMessageTarget(sessionId: string, request: GitCommitMessageProposalRequest) {
+    this.documentTarget(sessionId, request.target, true);
+    const root = await this.userGitRoot({ kind: 'session', id: sessionId });
+    await assertGitRevision(root, request.expect);
+    this.documentTarget(sessionId, request.target, true);
+    return root;
+  }
+
+  async commitMessagePrompt(
+    sessionId: string,
+    request: GitCommitMessageProposalRequest,
+    signal: AbortSignal,
+  ) {
+    const root = await this.assertCommitMessageTarget(sessionId, request);
+    return this.lease(root, async () => {
+      signal.throwIfAborted();
+      const prompt = await stagedCommitPrompt(root, request.expect.head, signal);
+      await this.assertCommitMessageTarget(sessionId, request);
+      return prompt;
+    });
   }
 
   async gitStatus(scope: FileBrowseScope): Promise<GitStatus> {

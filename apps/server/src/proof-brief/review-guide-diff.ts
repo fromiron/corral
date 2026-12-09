@@ -21,9 +21,13 @@ function diffSide(text: string | null) {
   const safe = proofLabel(text, { preserveLines: true }).split('\n');
   return raw.length === safe.length ? { raw, safe } : null;
 }
-type DiffSide = ReturnType<typeof diffSide>;
-
-function redactedHunks(hunks: readonly string[], before: DiffSide, after: DiffSide) {
+export function redactedHunks(
+  hunks: readonly string[],
+  beforeText: string | null,
+  afterText: string | null,
+) {
+  const before = diffSide(beforeText);
+  const after = diffSide(afterText);
   const result: string[] = [];
   for (const hunk of hunks) {
     const [header = '', ...rows] = hunk.replace(/\n$/, '').split('\n');
@@ -106,7 +110,7 @@ export async function reviewGuidePatch(
         treeText(directory, headTree, path, readGit),
       ]);
       signal.throwIfAborted();
-      body = redactedHunks(hunks, diffSide(before), diffSide(after));
+      body = redactedHunks(hunks, before, after);
     }
     const section = body
       ? `diff --git ${JSON.stringify(`a/${path}`)} ${JSON.stringify(`b/${path}`)}\n${body}`
