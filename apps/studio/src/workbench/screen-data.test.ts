@@ -12,6 +12,7 @@ import { useBranchDraft, useBranchPoints } from './branchData.ts';
 import { useWorktreeCleanupReceipts } from './cleanupData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
+import { useQueueSteering } from './queueSteeringData.ts';
 import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
 import { useScheduleOccurrences } from './scheduleData.ts';
@@ -23,6 +24,7 @@ const http = { baseUrl: '', fetch };
 const transport = new HttpSseTransport(http);
 const services = {
   mode: 'server',
+  transport,
   workspaces: new WorkspacesApi(http),
   harnesses: new HarnessApi(http),
   goalHistory: transport.goalHistory.bind(transport),
@@ -237,4 +239,40 @@ it('refreshes pending recovery without a user click and stops polling a finished
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('steers a queued entry with the observed revision and attempt and reads its receipt without sending text', async () => {
+  const payload = {
+    entryId: 'entry',
+    expectedEntryRevision: 'a'.repeat(64),
+    targetExecutionId: 'exec',
+    attemptNo: 4,
+  };
+  const ack = {
+    status: 'rejected',
+    runId: 'r/1',
+    commandId: 'same',
+    error: { code: 'REVISION_CONFLICT', reason: 'entry_changed' },
+  };
+  fetch.mockImplementation(async (url) =>
+    String(url) === '/api/v1/session'
+      ? Response.json({ csrfToken: 'fixture' })
+      : Response.json(ack),
+  );
+  const data = await observe(() => useQueueSteering('r/1'));
+  for (let n = 0; n < 2; n++) expect(await data().send('same', payload)).toEqual(ack);
+  expect(await data().receipt('same')).toEqual(ack);
+  const writes = fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  const command = {
+    schemaVersion: '0.1',
+    commandId: 'same',
+    runId: 'r/1',
+    type: 'steer_queued_entry',
+    payload,
+  };
+  expect(writes.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+    ['/api/v1/runs/r%2F1/commands', command],
+    ['/api/v1/runs/r%2F1/commands', command],
+  ]);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/v1/runs/r%2F1/commands/same');
 });
