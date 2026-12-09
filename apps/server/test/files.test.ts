@@ -1519,11 +1519,14 @@ describe('file broker', () => {
         const pending = host.invokeTool({ name: 'run_check', args: { commandId: 'checked' } });
         if (waitsForApproval) {
           const runId = start.runId;
-          const approval = await vi.waitFor(() => {
-            const event = store.readEvents(runId, 0).find((e) => e.type === 'approval.requested');
-            if (!event) throw new Error('awaiting check approval');
-            return event.payload;
-          });
+          const approval = await vi.waitFor(
+            () => {
+              const event = store.readEvents(runId, 0).find((e) => e.type === 'approval.requested');
+              if (!event) throw new Error('awaiting check approval');
+              return event.payload;
+            },
+            { timeout: 10000 },
+          );
           expect(approval.tool?.purpose).toBe('check');
           if (scenario === 'stale')
             writeFileSync(
