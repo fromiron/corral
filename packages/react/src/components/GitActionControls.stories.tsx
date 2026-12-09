@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
-import { expect, fn, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { useTranslations } from 'use-intl';
 import { CopyTextButton, EmptyView, Select } from './index.ts';
 
@@ -67,5 +67,13 @@ export const CopyPrLink: Story = {
     await userEvent.tab();
     await expect(link).toHaveFocus();
     await expect(link.getBoundingClientRect().width).toBeGreaterThanOrEqual(24);
+    const tooltip = await within(document.body).findByRole('tooltip');
+    await waitFor(
+      () => {
+        for (const element of [tooltip, ...tooltip.querySelectorAll('[style*="opacity"]')])
+          expect(getComputedStyle(element).opacity).toBe('1');
+      },
+      { timeout: 10_000 },
+    );
   },
 };
