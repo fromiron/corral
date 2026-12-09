@@ -1,6 +1,8 @@
 import { ApiError, type WorkspacesApi } from '@corral/client';
+import type { Clock } from '@corral/contracts';
 import type { CorralRepository, RuntimeTransport } from '@corral/core';
 import type { DemoWorkspaceCall } from '../runtime.ts';
+import { demoConversationSignals } from './conversation-signals.ts';
 
 // The browser demo's side of the work folder: the same calls Studio makes to
 // the local server, answered by the demo worker's in-memory folder (demo/workspace.ts).
@@ -12,6 +14,7 @@ export function createDemoWorkspaces(
   call: DemoWorkspaceCall,
   repository: CorralRepository,
   transport: RuntimeTransport,
+  clock: Pick<Clock, 'nowIso'>,
 ): WorkspacesClient {
   const as = <T>(promise: Promise<unknown>) => promise as Promise<T>;
   const projectOf = async (sessionId: string) => {
@@ -35,6 +38,8 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   return {
+    ...demoConversationSignals(repository, transport, clock),
+    undoSessionSettle: noGit,
     worktreeCandidates: async () => [],
     settleSession: noGit,
     sessionTriage: async () => [],

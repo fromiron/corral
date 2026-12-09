@@ -76,7 +76,6 @@ import {
   settingsInteractionBlocked,
   useSettingsNavigation,
 } from './workbench/navigation.ts';
-import { deviceStorage, readSeenMemory } from './workbench/panel/memory.ts';
 import { usePreferences } from './workbench/preferences.ts';
 import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
 import { cycleRegion } from './workbench/regionFocus.ts';
@@ -85,10 +84,7 @@ import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
 
 const recentUse = (session: WorkSession) =>
-  Math.max(
-    Date.parse(session.updatedAt) || 0,
-    Date.parse(readSeenMemory(deviceStorage(), session.sessionId)?.openedAt ?? '') || 0,
-  );
+  Math.max(Date.parse(session.updatedAt) || 0, Date.parse(session.readState?.openedAt ?? '') || 0);
 
 /**
  * Global shortcuts and window commands are held back while settings hold the screen or a modal

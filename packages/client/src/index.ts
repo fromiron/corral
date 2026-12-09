@@ -3530,10 +3530,44 @@ export class WorkspacesApi {
   worktreeCandidates(projectId: string): Promise<import('@corral/contracts').WorktreeCandidate[]> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/worktree-candidates`);
   }
+  sessionSidebar(projectId?: string): Promise<import('@corral/contracts').SessionSidebarState[]> {
+    return this.send(
+      '/sessions?view=sidebar' + (projectId ? '&projectId=' + encodeURIComponent(projectId) : ''),
+    );
+  }
+  markSessionOpened(
+    sessionId: string,
+    throughRunId: string | null,
+  ): Promise<import('@corral/contracts').SessionReadState> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/opened`, 'POST', { throughRunId });
+  }
+  undoSessionSettle(
+    sessionId: string,
+    expectedRevision: number,
+  ): Promise<import('@corral/contracts').UndoneSettle> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/triage/undo`, 'POST', {
+      expectedRevision,
+    });
+  }
+  runNotificationSettings(): Promise<import('@corral/contracts').RunNotificationSettings> {
+    return this.send('/settings/run-notifications');
+  }
+  setRunNotificationMode(
+    mode: import('@corral/contracts').RunNotificationMode,
+    expectedRevision: number,
+  ): Promise<import('@corral/contracts').RunNotificationSettings> {
+    return this.send('/settings/run-notifications', 'PUT', { mode, expectedRevision });
+  }
+  runCompletions(after?: string): Promise<import('@corral/contracts').RunCompletionPage> {
+    return this.send(
+      '/notifications/run-completions' +
+        (after === undefined ? '' : `?after=${encodeURIComponent(after)}`),
+    );
+  }
   settleSession(
     sessionId: string,
     change: { settled: boolean; expectedRevision: number },
-  ): Promise<import('@corral/contracts').SessionTriageView> {
+  ): Promise<import('@corral/contracts').SettledSession> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/triage`, 'PATCH', change);
   }
   sessionTriage(projectId?: string): Promise<import('@corral/contracts').ProjectSessionTriage[]> {

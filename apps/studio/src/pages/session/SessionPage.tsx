@@ -29,6 +29,7 @@ import { sessionRoute } from '../../router.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
 import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
+import { useConversationVisit } from '../../workbench/useConversationSignals.ts';
 
 export type { SessionPanel } from '../../workbench/panels/registry.ts';
 export { Composer } from '../../workbench/session/Composer.tsx';
@@ -316,10 +317,11 @@ function WorkSessionPage() {
   );
   const newestEndedLive = useSyncExternalStore(subscribeNewest, () => {
     const status = newestStore?.getState().projection?.status;
-    return Boolean(status && TERMINAL_RUN_STATUSES.has(status));
+    return status === 'succeeded' || status === 'failed';
   });
   const endedRun =
-    newestRun && (TERMINAL_RUN_STATUSES.has(newestRun.status) || newestEndedLive)
+    newestRun &&
+    (newestRun.status === 'succeeded' || newestRun.status === 'failed' || newestEndedLive)
       ? newestRun.runId
       : null;
 
@@ -370,6 +372,7 @@ function WorkSessionPage() {
   // The bottom dock's part, made further down: what an address the dock opens is handed to.
   const dockAreaRef = useRef<ReturnType<typeof useSessionDockArea> | null>(null);
   const previews = useSessionPreviews(session.sessionId);
+  const markRead = useConversationVisit(services.workspaces, session.sessionId);
   const frame = usePanelFrame({
     sessionId: session.sessionId,
     search,
@@ -378,6 +381,8 @@ function WorkSessionPage() {
     folder: Boolean(binding) || Boolean(folderFailed),
     runIds,
     endedRun,
+    readState: session.readState,
+    markRead,
     paddock: Boolean(terminals && terminalList.value?.list?.target),
     plan: Boolean(session.criteria?.length),
     terminalIds: terminalList.answer.kind === 'answered' ? terminalList.answer.ids : null,

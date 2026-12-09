@@ -32,6 +32,7 @@ interface SessionRow {
 export class SessionTriage {
   private readonly db: Db;
   private readonly clock: Clock;
+  private readonly undoable = new Map<string, SessionRow>();
   private readonly hasInboxItems: (id: string) => boolean;
   private readonly verifyMerge?: VerifyMerge;
 
@@ -206,7 +207,7 @@ export class SessionTriage {
   }
 
   set(id: string, settled: boolean, expectedRevision: number) {
-    return this.db.transaction(() => {
+    const result = this.db.transaction(() => {
       const row = this.row(id);
       if (!row) return { ok: false, error: 'TARGET_NOT_FOUND' } as const;
       if (row.revision !== expectedRevision)
@@ -220,8 +221,43 @@ export class SessionTriage {
         ? { settled, reason: 'manual', settledAt: now }
         : { ...current, settled, resurfaced: { reason: 'manual', at: now } };
       this.save(id, triage, watermark, evidence?.at ?? row.triage_evidence_at);
-      return { ok: true, triage } as const;
+      return { ok: true, triage, before: row } as const;
     })();
+    if (result.ok && result.before) {
+      if (settled) {
+        this.undoable.set(id, result.before);
+        return { ok: true, triage: result.triage, undoRevision: expectedRevision + 1 } as const;
+      }
+      this.undoable.delete(id);
+    }
+    return result.ok ? ({ ok: true, triage: result.triage } as const) : result;
+  }
+
+  undo(id: string, expectedRevision: number) {
+    const result = this.db.transaction(() => {
+      const current = this.row(id);
+      if (!current) return { ok: false, error: 'TARGET_NOT_FOUND' } as const;
+      const previous = this.undoable.get(id);
+      if (
+        !previous ||
+        current.revision !== expectedRevision ||
+        previous.revision + 1 !== expectedRevision
+      )
+        return { ok: false, error: 'REVISION_CONFLICT' } as const;
+      this.db
+        .prepare(`UPDATE work_sessions SET triage_json=?,triage_watermark=?,triage_activity_watermark=?,
+        triage_evidence_at=?,revision=revision+1 WHERE id=?`)
+        .run(
+          previous.triage_json,
+          previous.triage_watermark,
+          previous.triage_activity_watermark,
+          previous.triage_evidence_at,
+          id,
+        );
+      return { ok: true, revision: expectedRevision + 1, triage: this.read(id) } as const;
+    })();
+    if (result.ok) this.undoable.delete(id);
+    return result;
   }
 
   async refresh(id: string) {
