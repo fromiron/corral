@@ -1,3 +1,4 @@
+import type { ConversationBranchDraft } from '@corral/contracts';
 import {
   type CorralSummary,
   queuedEntriesInStartOrder,
@@ -14,7 +15,6 @@ import { sessionRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { AdviceArrival } from '../adviceArrival.ts';
 import { BranchDraftOrigin, BranchHistoryTurn } from '../BranchDraftHistory.tsx';
-import { useBranchDraft } from '../branchData.ts';
 import { ChatView, placeChatRow } from '../ChatView.tsx';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
@@ -65,6 +65,7 @@ function useArrivingRuns(
 
 /** The conversation: what was asked, the runs it started, decisions waiting, and the input box. */
 export function WorkTab({
+  branch,
   session,
   team,
   corrals,
@@ -83,6 +84,7 @@ export function WorkTab({
   onRunStarted,
   seenAtEntry,
 }: {
+  branch?: ConversationBranchDraft | null | undefined;
   session: WorkSession;
   seenAtEntry?: SeenMemory | null;
   team: CorralSummary | null;
@@ -161,7 +163,6 @@ export function WorkTab({
   const td = useTranslations('Desktop');
   const size = useSize();
   // Nothing asked and nothing run: the conversation is the kit home composition.
-  const branch = useBranchDraft(session.sessionId).value;
   const home = !branch && !session.imported && session.entries.length === 0 && loose.length === 0;
   const [sent, setSent] = useState(0);
   const folder = useFolderAccess(

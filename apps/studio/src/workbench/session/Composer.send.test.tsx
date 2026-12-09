@@ -3026,6 +3026,7 @@ it('seeds the request branch composer once with the child inputs and preserves a
     path: 'src/main.ts',
   });
   await f.type('');
+  await disposals.pop()?.();
   const opened = await mount({ active: null, branchDraft });
   expect(opened.box().value).toBe('');
   expect(opened.startAuto).not.toHaveBeenCalled();
@@ -3196,7 +3197,9 @@ it('keeps a cleared text-only branch empty and keeps separately attached child r
   const f = await mount({ active: null, branchDraft });
   expect(f.box().value).toBe('Continue here');
   await f.type('');
+  await disposals.pop()?.();
   expect((await mount({ active: null, branchDraft })).box().value).toBe('');
+  await disposals.pop()?.();
   const child = { ...baseSession, sessionId: 'child_with_refs' };
   const ref = {
     kind: 'result' as const,

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, within } from 'storybook/test';
+import { expect, fn, userEvent, within } from 'storybook/test';
 import { QueuedStack } from './blocks/queued-stack.tsx';
 import { Button } from './ui/button.tsx';
 
@@ -12,11 +12,7 @@ const meta = {
     onEdit: fn(),
     onRemove: fn(),
     showActions: true,
-    renderActions: () => (
-      <Button size="compact" variant="ghost">
-        Send now
-      </Button>
-    ),
+    renderActions: () => <Button variant="ghost">Send now</Button>,
   },
   decorators: [
     (Story) => (
@@ -28,7 +24,7 @@ const meta = {
 } satisfies Meta<typeof QueuedStack>;
 export default meta;
 export const Conversation: StoryObj<typeof meta> = {
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
     for (const button of [
       canvas.getByRole('button', { name: 'Send now' }),
@@ -39,5 +35,12 @@ export const Conversation: StoryObj<typeof meta> = {
     }
     const controls = canvas.getByRole('button', { name: /Edit queued message/ }).parentElement;
     await expect(controls).toHaveStyle({ opacity: '1' });
+    canvas.getByRole('button', { name: 'Send now' }).focus();
+    await userEvent.tab();
+    await expect(canvas.getByRole('button', { name: /Edit queued message/ })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await expect(args.onEdit).toHaveBeenCalledWith(args.queue[0]);
+    await userEvent.tab();
+    await expect(canvas.getByRole('button', { name: /Remove queued message/ })).toHaveFocus();
   },
 };

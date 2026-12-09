@@ -1,10 +1,19 @@
 import { ApiError, ConversationBranchesApi } from '@corral/client';
-import type { BranchMessagePoints } from '@corral/contracts';
+import type { BranchMessagePoints, ConversationBranchDraft } from '@corral/contracts';
 import { createContext, useContext } from 'react';
 import { useProjectsVersion } from '../projects.ts';
-import { useServices } from '../services.tsx';
+import { type StudioServices, useServices } from '../services.tsx';
 import { useServerApi } from './useServerApi.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
+
+const opened = new WeakMap<StudioServices['transport'], ConversationBranchDraft>();
+
+export function rememberOpenedBranch(
+  transport: StudioServices['transport'],
+  draft: ConversationBranchDraft,
+) {
+  opened.set(transport, draft);
+}
 
 export const BranchConversation = createContext<{
   api: ConversationBranchesApi;
@@ -34,8 +43,14 @@ export function useBranchPoints(sessionId: string, runId: string, revision: stri
   });
 }
 export function useBranchDraft(sessionId: string, revision: string | number = 0) {
+  const { transport } = useServices();
   const api = useServerApi(ConversationBranchesApi);
   return useWorkspaceReading(['branch-draft', sessionId], revision, async () => {
+    const arrival = opened.get(transport);
+    if (arrival?.sessionId === sessionId) {
+      opened.delete(transport);
+      return arrival;
+    }
     try {
       return api ? await api.read(sessionId) : null;
     } catch (error) {

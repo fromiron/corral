@@ -10,7 +10,6 @@ import { projectsChanged } from '../../projects.ts';
 import { sessionRunViews } from '../panelRun.ts';
 import { SessionChat } from './SessionChat.tsx';
 import type { SessionConnection } from './SessionConnection.tsx';
-import { WorkTab } from './WorkTab.tsx';
 
 type ComposerProps = {
   home?: boolean;
@@ -172,7 +171,8 @@ async function show(
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <WorkTab
+        <SessionChat
+          connection={{ lost: false, retry: () => {} }}
           session={value}
           team={null}
           corrals={[]}

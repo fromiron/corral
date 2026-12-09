@@ -1,7 +1,7 @@
 import { ConversationBranchesApi } from '@corral/client';
 import { OpenMessageLinkContext } from '@corral/react/components';
 import { type ComponentProps, useMemo } from 'react';
-import { BranchConversation } from '../branchData.ts';
+import { BranchConversation, useBranchDraft } from '../branchData.ts';
 import { useServerApi } from '../useServerApi.ts';
 import { type SessionConnection, SessionConnectionContext } from './SessionConnection.tsx';
 import { WorkTab } from './WorkTab.tsx';
@@ -26,10 +26,15 @@ export function SessionChat({
       <div className="flex h-full min-h-0 flex-col">
         <OpenMessageLinkContext.Provider value={openBrowserLink}>
           <BranchConversation.Provider value={branches}>
-            <WorkTab {...work} />
+            {api ? <BranchAwareWorkTab {...work} /> : <WorkTab {...work} />}
           </BranchConversation.Provider>
         </OpenMessageLinkContext.Provider>
       </div>
     </SessionConnectionContext.Provider>
   );
+}
+
+function BranchAwareWorkTab(work: ComponentProps<typeof WorkTab>) {
+  const draft = useBranchDraft(work.session.sessionId);
+  return <WorkTab {...work} branch={draft.value} />;
 }

@@ -113,7 +113,6 @@ export function ComposerQueue({
         if (running && promotion?.available(entry))
           return (
             <Button
-              size="compact"
               variant="ghost"
               disabled={promotion.busy}
               onClick={() => void promotion.send(entry)}

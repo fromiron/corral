@@ -17,7 +17,7 @@ import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
-import { BranchConversation } from '../branchData.ts';
+import { BranchConversation, useBranchDraft } from '../branchData.ts';
 import { EntryCard, RunCard, RunChecks } from './SessionEntries.tsx';
 
 // One turn of the conversation: a plain bubble with a quiet icon row, then the run's one
@@ -30,17 +30,18 @@ const fixture = vi.hoisted(() => ({
   navigate: vi.fn(async () => {}),
   locale: 'en',
   sourceTitle: 'Order list',
+  transport: {
+    getSnapshot: async () => ({
+      projection: { executions: {}, executionOrder: [], directives: {} },
+    }),
+    getRunDefinition: async () => null,
+  },
 }));
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({
     workspaces: null,
     mode: 'server',
-    transport: {
-      getSnapshot: async () => ({
-        projection: { executions: {}, executionOrder: [], directives: {} },
-      }),
-      getRunDefinition: async () => null,
-    },
+    transport: fixture.transport,
   }),
 }));
 vi.mock('../useCorralChat.ts', () => ({
@@ -216,6 +217,11 @@ async function show(value: SessionEntry, props: Partial<Parameters<typeof EntryC
     root.unmount();
     container.remove();
   });
+  function Destination() {
+    const draft = useBranchDraft('child').value;
+    return <textarea aria-label="Request" value={draft?.composer?.text ?? ''} readOnly />;
+  }
+  const showChild = () => root.render(<Destination />);
   const api = new ConversationBranchesApi({ baseUrl: '' });
   const render = () =>
     act(async () =>
@@ -244,7 +250,7 @@ async function show(value: SessionEntry, props: Partial<Parameters<typeof EntryC
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (node) => node.getAttribute('aria-label') === name || node.textContent === name,
     );
-  return { container, onPanel, button, render };
+  return { container, onPanel, button, render, showChild };
 }
 
 it('a sent message is a plain bubble; copy, edit and branch are named icon buttons under it', async () => {
@@ -410,6 +416,16 @@ it('freezes the localized branch title on an exact retry and keeps its suffix wi
   await f.render();
   await act(async () => f.button('가지 대화에서 수정')?.click());
   expect(opening.mock.calls[1]).toEqual(opening.mock.calls[0]);
+});
+
+it('arrives with the request from the successful open even if a second read cannot complete', async () => {
+  vi.spyOn(ConversationBranchesApi.prototype, 'read').mockRejectedValue(
+    new TypeError('connection lost'),
+  );
+  const f = await show(entry());
+  fixture.navigate.mockImplementationOnce(async () => f.showChild());
+  await act(async () => f.button('Edit in a branch')?.click());
+  expect(f.container.querySelector('textarea')?.value).toBe(entry().text);
 });
 
 it('a refused request is edited with everything it was sent with, as the pencil edits it', async () => {

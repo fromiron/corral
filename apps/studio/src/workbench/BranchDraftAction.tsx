@@ -10,8 +10,9 @@ import { useNavigate, useRouter } from '@tanstack/react-router';
 import { type ComponentProps, useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
+import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
-import { BranchConversation, useBranchPoints } from './branchData.ts';
+import { BranchConversation, rememberOpenedBranch, useBranchPoints } from './branchData.ts';
 import { holderKind } from './refusal.ts';
 
 type Way = 'then' | 'now';
@@ -44,6 +45,7 @@ function AvailableBranchAction({
   api,
   title,
 }: BranchActionProps & { api: ConversationBranchesApi; title: string }) {
+  const { transport } = useServices();
   const t = useTranslations('ConversationBranch');
   const shared = useTranslations();
   const navigate = useNavigate();
@@ -55,6 +57,7 @@ function AvailableBranchAction({
   const [error, setError] = useState<string | null>(null);
   const commands = useRef(new Map<string, OpenBranchDraft>());
   const trigger = useRef<HTMLButtonElement>(null);
+  const refusal = useRef<HTMLSpanElement>(null);
   const label = t(anchor.kind === 'request' ? 'edit' : 'here');
   const Icon = anchor.kind === 'request' ? Pencil : GitBranch;
   const available =
@@ -82,6 +85,7 @@ function AvailableBranchAction({
     setError(null);
     try {
       const child = await api.open(sessionId, command);
+      rememberOpenedBranch(transport, child);
       projectsChanged();
       await router.invalidate();
       if (globalThis.location.pathname === sourcePath)
@@ -112,7 +116,10 @@ function AvailableBranchAction({
       else if (code && shared.has(`Failure.code.${code}`)) setError(shared(`Failure.code.${code}`));
       else setError(t('failed'));
       if (code === 'TARGET_NOT_FOUND' || code === 'REVISION_CONFLICT') setRevision((n) => n + 1);
-      requestAnimationFrame(() => trigger.current?.focus());
+      requestAnimationFrame(() => {
+        const focus = trigger.current?.disabled ? refusal.current : trigger.current;
+        focus?.focus({ preventScroll: true });
+      });
     } finally {
       setBusy(false);
     }
@@ -167,7 +174,7 @@ function AvailableBranchAction({
         </span>
       ) : null}
       {error ? (
-        <span role="alert" className="text-caption text-danger">
+        <span role="alert" ref={refusal} tabIndex={-1} className="text-caption text-danger">
           {error}
         </span>
       ) : null}

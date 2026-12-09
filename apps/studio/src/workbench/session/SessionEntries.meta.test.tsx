@@ -705,7 +705,7 @@ it('a carried request without its source here draws its own message, saying it s
   expect(f.container.textContent).toContain(carriedStarted.text);
   expect(f.container.querySelector('[data-testid="turn-run"]')).not.toBeNull();
   // Its own actions.
-  expect(f.button(messages.MessageBody.editAsNew)).toBeDefined();
+  expect(f.button('Edit in a branch')?.dataset.run).toBe('run_next');
 });
 
 it('a carried request drawing its own message under another item writes a started request’s line', async () => {
@@ -713,7 +713,7 @@ it('a carried request drawing its own message under another item writes a starte
   const f = await show(carriedStarted, { sourceShown: true });
   expect(f.container.textContent).toContain(carriedStarted.text);
   expect(f.said()).toBe('');
-  expect(f.button(messages.MessageBody.editAsNew)).toBeDefined();
+  expect(f.button('Edit in a branch')?.dataset.run).toBe('run_next');
 });
 
 it('a carried request taken out of the queue, or back to edit, leaves the message not delivered', async () => {
