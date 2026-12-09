@@ -2734,6 +2734,16 @@ export class PermissionSettingsApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
+  grants(sessionId: string): Promise<{ grants: import('@corral/contracts').ConversationGrant[] }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/permission-grants`);
+  }
+  async revokeGrant(sessionId: string, originRunId: string, approvalId: string): Promise<void> {
+    const response = await this.http.request(
+      `/sessions/${encodeURIComponent(sessionId)}/permission-grants/${encodeURIComponent(originRunId)}/${encodeURIComponent(approvalId)}`,
+      { method: 'DELETE' },
+    );
+    if (!response.ok) throw await apiError(response);
+  }
   forScope<S extends PermissionSettingScope>(scope: S) {
     const path =
       scope.kind === 'personal'

@@ -4,6 +4,7 @@ import {
   ConversationBranchesApi,
   HarnessApi,
   HttpSseTransport,
+  PermissionSettingsApi,
   ProjectAutomationApi,
   ProjectClonesApi,
   WorkspacesApi,
@@ -16,6 +17,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useBranchDraft, useBranchPoints } from './branchData.ts';
 import { useWorktreeCleanupReceipts } from './cleanupData.ts';
 import { useCommitMessageProposal } from './commitMessageData.ts';
+import { useConversationContentReview, useConversationGrants } from './conversationPermissions.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
 import { useProjectClones } from './projectCloneData.ts';
@@ -459,4 +461,30 @@ it('retains the same GitHub sign-in state on a passive session, a filtered list 
       new ApiError(503, 'PULL_REQUEST_READ_FAILED', 'opaque', { reason: 'gh_signed_out' }),
     ),
   ).toBe('gh_signed_out');
+});
+
+it('reads conversation grants and revokes only the identified originating approval, without a body', async () => {
+  vi.stubGlobal('fetch', fetch);
+  fetch.mockImplementation(async (url, init) => {
+    if (String(url) === '/api/v1/session') return Response.json({ csrfToken: 'fixture' });
+    if (init?.method === 'DELETE')
+      return Response.json({ error: { code: 'TARGET_NOT_FOUND' } }, { status: 404 });
+    if (String(url).includes('shared-config'))
+      return Response.json({ state: 'untrusted', pendingLaunches: [] });
+    return Response.json({ grants: [] });
+  });
+  const read = await observe(() => useConversationGrants('s/1'));
+  expect(read()).toEqual({ state: 'ready', value: { grants: [] } });
+  const review = await observe(() => useConversationContentReview('s/1', 'arm/1'));
+  expect(review()).toMatchObject({ state: 'ready', value: { state: 'untrusted' } });
+  const client = await observe(() => useServerApi(PermissionSettingsApi));
+  await expect(client()!.revokeGrant('s/1', 'r/1', 'a/1')).rejects.toMatchObject({
+    code: 'TARGET_NOT_FOUND',
+  });
+  const [url, init] = fetch.mock.calls.at(-1)!;
+  expect([url, init?.method, init?.body]).toEqual([
+    '/api/v1/sessions/s%2F1/permission-grants/r%2F1/a%2F1',
+    'DELETE',
+    undefined,
+  ]);
 });
