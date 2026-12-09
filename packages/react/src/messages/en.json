@@ -1763,6 +1763,8 @@
     "openFailed": "Could not open {path}."
   },
   "Shortcuts": {
+    "findProject": "Search project contents",
+    "findConversation": "Find in conversation",
     "unbind": "Unbind",
     "unbindNamed": "Unbind {command}",
     "unbound": "Unbound",
@@ -5887,6 +5889,8 @@
     "fullSearch": "Run an untruncated search before replacing."
   },
   "ContentSearch": {
+    "worktreeUnreadable": "Couldn’t read the worktree",
+    "replace": "Replace all",
     "mode": "Search mode",
     "names": "Name",
     "contents": "Contents",

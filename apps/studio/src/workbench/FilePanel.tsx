@@ -620,17 +620,23 @@ export function FilePanel({
       <div className="flex min-w-0 items-center gap-2">
         {/* The picker gives up its width (its value truncates) so the tools keep their place. */}
         <div className="min-w-0">
-          <Select
-            label={t('fileSource')}
-            variant="ghost"
-            className="min-w-0 justify-start"
-            value={scopeKind ?? 'project'}
-            onValueChange={setSource}
-            options={[
-              { value: 'project' as const, label: t('sourceFolder') },
-              ...(hasCopy ? [{ value: 'session' as const, label: t('sessionCopy') }] : []),
-            ]}
-          />
+          {searchMode === 'contents' ? (
+            <span className="text-caption text-muted-foreground">
+              {t(scopeKind === 'project' ? 'sourceFolder' : 'sessionCopy')}
+            </span>
+          ) : (
+            <Select
+              label={t('fileSource')}
+              variant="ghost"
+              className="min-w-0 justify-start"
+              value={scopeKind ?? 'project'}
+              onValueChange={setSource}
+              options={[
+                { value: 'project' as const, label: t('sourceFolder') },
+                ...(hasCopy ? [{ value: 'session' as const, label: t('sessionCopy') }] : []),
+              ]}
+            />
+          )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           <Tooltip content={tq('title')} shortcut={formatChord({ mod: true, key: 'p' })}>

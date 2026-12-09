@@ -23,8 +23,10 @@ import type { SeenMemory } from '../panel/memory.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { ReplySelection, runRow } from '../ReplySelection.tsx';
+import { loadedConversationReplies } from '../useCorralChat.ts';
 import { useFolderAccess } from '../WorkFolderNotice.tsx';
 import { Composer } from './Composer.tsx';
+import { ConversationFind } from './ConversationFind.tsx';
 import { unseenAnswerRun } from './entryLanding.ts';
 import { inConversation, placeEntries, type SteerRecord } from './entryMeta.ts';
 import { PendingTray } from './PendingTray.tsx';
@@ -227,6 +229,29 @@ export function WorkTab({
   return (
     <RunChecks.Provider value={runChecks}>
       <AdviceArrival.Provider value={arrival}>
+        <ConversationFind
+          key={session.sessionId}
+          sessionId={session.sessionId}
+          rows={() => {
+            const answers = new Map<string, string[]>();
+            for (const run of runs) {
+              const id = rowOf(run.runId);
+              if (id)
+                answers.set(id, [
+                  ...(answers.get(id) ?? []),
+                  ...loadedConversationReplies(run.runId, artifactMetadataVersion),
+                ]);
+            }
+            return [
+              ...session.entries.filter(inConversation).map((entry) => ({
+                id: entry.entryId,
+                request: placement.runOnly.has(entry.entryId) ? '' : entry.text,
+                replies: answers.get(entry.entryId) ?? [],
+              })),
+              ...loose.map((run) => ({ id: run.runId, replies: answers.get(run.runId) ?? [] })),
+            ];
+          }}
+        />
         {/* The conversation's one selection listener; its toolbar floats over the rows. */}
         {workspaceId ? (
           <ReplySelection
