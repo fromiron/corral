@@ -2,10 +2,17 @@ import { z } from 'zod';
 import type { AgentRole, RoleMcpToolRef, RoleSkillRef } from './definition.ts';
 import type {
   EffectiveHarnessSnapshot,
+  HarnessDefault,
   HarnessProfileRevision,
   HarnessResourceView,
 } from './harness.ts';
-import { ContentHash, HarnessBindingRef, HarnessProfile, ResourcePath } from './harness.ts';
+import {
+  ContentHash,
+  HarnessBindingRef,
+  HarnessProfile,
+  ProjectMcpRoleTarget,
+  ResourcePath,
+} from './harness.ts';
 import { Identifier } from './ids.ts';
 import { McpUrl, RegisteredMcpServer } from './project-tools.ts';
 
@@ -43,7 +50,9 @@ export interface HarnessEntryView extends HarnessEntryKey, HarnessManagementStat
 export interface HarnessProfileView extends HarnessProfileRevision, HarnessManagementState {
   usages: { id: string; scope: 'personal' | 'project' | 'role'; name: string; revision: number }[];
 }
-export type HarnessPreviewRole = Pick<AgentRole, 'id' | 'harness' | 'skills' | 'mcpTools'>;
+export type HarnessPreviewRole = Pick<AgentRole, 'id' | 'harness' | 'skills' | 'mcpTools'> & {
+  target?: z.infer<typeof ProjectMcpRoleTarget>;
+};
 export interface HarnessPreview {
   snapshot: EffectiveHarnessSnapshot;
   sections: { source: 'skill'; name: string; text: string }[];
@@ -159,3 +168,82 @@ export const McpServerDraft = z.discriminatedUnion('transport', [
   }),
 ]);
 export type McpServerDraft = z.infer<typeof McpServerDraft>;
+
+export const ProjectMcpAddPreviewRequest = z.strictObject({
+  commandId: Identifier,
+  draft: McpServerDraft.refine((d) => d.enabled, 'a project add enables the connection'),
+  roles: z
+    .array(z.strictObject({ target: ProjectMcpRoleTarget, allowTrustedNative: z.boolean() }))
+    .max(64)
+    .refine(
+      (rows) => new Set(rows.map((r) => JSON.stringify(r.target))).size === rows.length,
+      'duplicate role',
+    ),
+  sessionId: Identifier.optional(),
+  resumeOperationId: Identifier.optional(),
+});
+export type ProjectMcpAddPreviewRequest = z.infer<typeof ProjectMcpAddPreviewRequest>;
+export const ProjectMcpAddRequest = ProjectMcpAddPreviewRequest.extend({
+  expectedState: ContentHash,
+});
+export type ProjectMcpAddRequest = z.infer<typeof ProjectMcpAddRequest>;
+export const ProjectMcpAddReason = z.enum([
+  'needs_sign_in',
+  'needs_content_review',
+  'needs_working_copy',
+  'discovery_failed',
+  'no_tools',
+  'no_eligible_role',
+]);
+export type ProjectMcpAddReason = z.infer<typeof ProjectMcpAddReason>;
+export const ProjectMcpRoleBlock = z.enum([
+  'native_policy_required',
+  'personal_policy_limit',
+  'role_unavailable',
+  'codemode_required',
+  'tool_limit',
+]);
+export type ProjectMcpRoleBlock = z.infer<typeof ProjectMcpRoleBlock>;
+export interface ProjectMcpRoleChange {
+  target: z.infer<typeof ProjectMcpRoleTarget>;
+  policyBefore: 'strict' | 'trusted-native';
+  policyAfter: 'strict' | 'trusted-native';
+  previousBinding: z.infer<typeof HarnessBindingRef> | null;
+  binding: z.infer<typeof HarnessBindingRef> | null;
+  grantedTools: string[];
+  reason?: ProjectMcpRoleBlock;
+}
+interface ProjectMcpAvailability {
+  usableIn: 'working_copy';
+  workspace: 'project' | 'working_copy' | 'direct_folder' | 'unavailable';
+  workspaceReason?: 'needs_working_copy';
+}
+export interface ProjectMcpAddPreview extends ProjectMcpAvailability {
+  projectId: string;
+  serverId: string;
+  stateHash: string;
+  previousDefault: HarnessDefault;
+  roles: ProjectMcpRoleChange[];
+  needsContentReview: boolean;
+  needsSignIn: boolean;
+}
+export interface ProjectMcpAddReceipt extends ProjectMcpAvailability {
+  kind: 'project_mcp_add';
+  commandId: string;
+  projectId: string;
+  serverId: string;
+  state: 'usable' | 'saved';
+  reason?: ProjectMcpAddReason;
+  registration: {
+    source: 'personal';
+    enabled: true;
+    created: boolean;
+    digest: string;
+    reviewRef: string;
+    configRevision: number;
+  };
+  discovery: { state: 'listed' | 'failed' | 'not_run'; tools: string[] };
+  roles: ProjectMcpRoleChange[];
+  previousDefault: HarnessDefault;
+  projectDefault: HarnessDefault;
+}

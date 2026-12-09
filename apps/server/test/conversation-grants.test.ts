@@ -33,7 +33,7 @@ import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 import * as owned from '../src/processes/owned-process.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
-import {oauthFixture} from './fixtures/mcp-oauth.ts';
+import { oauthFixture } from './fixtures/mcp-oauth.ts';
 
 type Approval = Extract<RunEvent, { type: 'approval.requested' }>['payload'];
 const cleanups: (() => Promise<void>)[] = [];
@@ -290,7 +290,9 @@ async function fixture(
   return {
     sessionId,
     root,
-    get corralId(){return team.corralId;},
+    get corralId() {
+      return team.corralId;
+    },
     get server() {
       return server;
     },
@@ -1294,19 +1296,53 @@ it('keeps a human-declined named ask on the blocked call and the diagnostic on t
   ]);
 });
 
-it('an MCP add retains an unselected writer grant and expires it when the writer actually receives tools',async()=>{
- const s=await fixture(), endpoint=await oauthFixture({requireBearer:false});
- try{
-  const first=await s.start();const origin=await s.allow(first);await s.finish(first);
-  const path='/harness/projects/default/mcp-add';
-  const add=async(commandId:string,roles:unknown[])=>{
-    const request={commandId,roles,draft:{name:'Read docs',transport:'http',url:endpoint.url,auth:{kind:'none'},enabled:true,exposure:'direct',timeoutMs:5000}};
-    const p=await s.json(path+'/preview','POST',request);
-    return s.json(path,'POST',{...request,expectedState:p.stateHash});
-  };
-  expect((await add('add_for_lead',[{target:{kind:'conversation_lead'},allowTrustedNative:true}])).state).toBe('usable');
-  expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([{approvalId:origin.approvalId}]);
-  expect((await add('add_for_writer',[{target:{kind:'team_role',corralId:s.corralId,roleId:'writer'},allowTrustedNative:false}])).state).toBe('usable');
-  expect((await s.grantsIn(s.sessionId)).grants).toEqual([]);
- }finally{await endpoint.close();}
-},90000);
+it('an MCP add retains an unselected writer grant and expires it when the writer actually receives tools', async () => {
+  const s = await fixture(),
+    endpoint = await oauthFixture({ requireBearer: false });
+  try {
+    const first = await s.start();
+    const origin = await s.allow(first);
+    await s.finish(first);
+    const path = '/harness/projects/default/mcp-add';
+    const add = async (commandId: string, roles: unknown[]) => {
+      const request = {
+        commandId,
+        roles,
+        draft: {
+          name: 'Read docs',
+          transport: 'http',
+          url: endpoint.url,
+          auth: { kind: 'none' },
+          enabled: true,
+          exposure: 'direct',
+          timeoutMs: 5000,
+        },
+      };
+      const p = await s.json(path + '/preview', 'POST', request);
+      return s.json(path, 'POST', { ...request, expectedState: p.stateHash });
+    };
+    expect(
+      (
+        await add('add_for_lead', [
+          { target: { kind: 'conversation_lead' }, allowTrustedNative: true },
+        ])
+      ).state,
+    ).toBe('usable');
+    expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([
+      { approvalId: origin.approvalId },
+    ]);
+    expect(
+      (
+        await add('add_for_writer', [
+          {
+            target: { kind: 'team_role', corralId: s.corralId, roleId: 'writer_role' },
+            allowTrustedNative: false,
+          },
+        ])
+      ).state,
+    ).toBe('usable');
+    expect((await s.grantsIn(s.sessionId)).grants).toEqual([]);
+  } finally {
+    await endpoint.close();
+  }
+}, 90000);

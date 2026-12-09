@@ -1326,7 +1326,7 @@ export class WorkspaceService implements FileTools {
     }
   }
 
-  private async mcpFingerprint(root: string, revision: number, server: RegisteredMcpServer) {
+  async mcpFingerprint(root: string, revision: number, server: RegisteredMcpServer) {
     return server.transport === 'stdio'
       ? (
           await launchFingerprint(

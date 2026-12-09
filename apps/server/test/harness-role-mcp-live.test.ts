@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunEvent } from '@corral/contracts';
@@ -80,11 +80,14 @@ async function setup(
       method,
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    return {status:response.status,body:await response.json()};
+    return { status: response.status, body: await response.json() };
   };
-  const call = async (path:string,body?:unknown,method=body?'POST':'GET')=>{
-    const result=await raw(path,body,method);
-    expect(result.status,`${method} ${path}: ${JSON.stringify(result.body)}`).toBeLessThan(300);
+  const call = async (path: string, body?: unknown, method = body ? 'POST' : 'GET') => {
+    const result = await raw(path, body, method);
+    expect(
+      result.status >= 200 && result.status < 300,
+      `${method} ${path}: ${JSON.stringify(result.body)}`,
+    ).toBe(true);
     return result.body;
   };
   await call('/projects/default/workspace', { path: source }, 'PUT');
@@ -164,7 +167,11 @@ async function setup(
     return { runId: runId as string, events, settled };
   };
   return {
-    raw,root,source,server,corralId:saved.record.corralId,
+    raw,
+    root,
+    source,
+    server,
+    corralId: saved.record.corralId,
     start,
     call,
     fixture,
@@ -391,114 +398,534 @@ it('records cancellation of the in-flight echo and discards its late reply', asy
   }
 });
 
-const addPath='/harness/projects/default/mcp-add';
-type Setup=Awaited<ReturnType<typeof setup>>;
-const addInput=(s:Setup,commandId:string)=>({
-  commandId,draft:{transport:'http' as const,url:s.fixture.url,auth:{kind:'none' as const},enabled:true,name:'Project connection',exposure:'direct' as const,timeoutMs:10000},
-  roles:[{target:{kind:'team_role' as const,corralId:s.corralId,roleId:'researcher'},allowTrustedNative:false}],
+const addPath = '/harness/projects/default/mcp-add';
+type Setup = Awaited<ReturnType<typeof setup>>;
+const addInput = (s: Setup, commandId: string) => ({
+  commandId,
+  draft: {
+    transport: 'http' as const,
+    url: s.fixture.url,
+    auth: { kind: 'none' as const },
+    enabled: true,
+    name: 'Project connection',
+    exposure: 'direct' as const,
+    timeoutMs: 10000,
+  },
+  roles: [
+    {
+      target: { kind: 'team_role' as const, corralId: s.corralId, roleId: 'researcher_role' },
+      allowTrustedNative: false,
+    },
+  ],
 });
-const prepareAdd=async(s:Setup,request:Record<string,unknown>)=>{
-  const preview=await s.call(addPath+'/preview',request);
-  return {...request,expectedState:preview.stateHash};
+const prepareAdd = async (s: Setup, request: Record<string, unknown>) => {
+  const preview = await s.call(addPath + '/preview', request);
+  return { ...request, expectedState: preview.stateHash };
 };
 
-it.each(['stdio','http'] as const)('one-flow %s registration discovers exact tools and the next agent calls one',async transport=>{
-  const s=await setup(['researcher'],'personal');
-  const base=addInput(s,'one_flow');
-  const entry=join(s.root,'installed-server.cjs');
-  writeFileSync(entry,`require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const q=JSON.parse(line);if(q.id===undefined)return;const result=q.method==='initialize'?{protocolVersion:q.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}:q.method==='tools/list'?{tools:[{name:'echo',inputSchema:{type:'object',properties:{}}}]}:{content:[{type:'text',text:'fixture result'}]};process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:q.id,result})+'\\n');});`);
-  const draft=transport==='stdio'?{name:'Installed',transport,argv:[process.execPath,entry],enabled:true,exposure:'direct',timeoutMs:10000}:base.draft;
-  const command=await prepareAdd(s,{...base,draft});
-  const receipt=await s.call(addPath,command);
-  const echo=`mcp__${receipt.serverId}__echo`;
-  expect(receipt).toMatchObject({commandId:base.commandId,state:'usable',registration:{source:'personal',enabled:true},discovery:{state:'listed'},roles:[{target:base.roles[0]!.target,policyBefore:'trusted-native',policyAfter:'trusted-native',grantedTools:expect.arrayContaining([echo])}],previousDefault:{binding:null},projectDefault:{revision:1}});
-  expect((await s.call('/harness/defaults/project/default')).binding).toEqual(receipt.projectDefault.binding);
-  s.fixture.enableExtraTool(true);
-  s.fake.answerWith('Read docs.',{mcpCall:{name:echo,args:{}}});
-  const next=await s.start('use_one_flow');
-  expect((await next.settled()).status).toBe('succeeded');
-  expect(lifecycle(next.events,echo).some(e=>e.type==='tool.authorized')).toBe(true);
-  const effective=s.server.coordinator.getRunSnapshot(next.runId)!.harnesses!.researcher!;
-  expect(effective.allowedTools).not.toContain(`mcp__${receipt.serverId}__archive`);
-},120000);
+it.each(['stdio', 'http'] as const)(
+  'one-flow %s registration discovers exact tools and the next agent calls one',
+  async (transport) => {
+    const s = await setup(['researcher'], 'personal');
+    const base = addInput(s, 'one_flow');
+    const script = `const results = JSON.parse(process.argv[1]);
+require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+  const {method, id, params} = JSON.parse(line);
+  if (id === undefined) return;
+  const result = results[method];
+  if (method === 'initialize') result.protocolVersion = params.protocolVersion;
+  process.stdout.write(JSON.stringify({jsonrpc: '2.0', id, result}) + '\\n');
+});`;
+    const responses = {
+      initialize: { capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } },
+      'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object', properties: {} } }] },
+      'tools/call': { content: [{ type: 'text', text: 'fixture result' }] },
+    };
+    const entry = join(s.root, 'installed-mcp');
+    writeFileSync(
+      entry,
+      '#!/usr/bin/env node\n' +
+        script.replace('JSON.parse(process.argv[1])', JSON.stringify(responses)),
+      { mode: 0o755 },
+    );
+    const draft =
+      transport === 'stdio'
+        ? {
+            name: 'Installed',
+            transport,
+            argv:
+              process.platform === 'win32'
+                ? [process.execPath, '-e', script, JSON.stringify(responses)]
+                : [entry],
+            enabled: true,
+            exposure: 'direct',
+            timeoutMs: 10000,
+          }
+        : base.draft;
+    const command = await prepareAdd(s, { ...base, draft });
+    const receipt = await s.call(addPath, command);
+    const echo = `mcp__${receipt.serverId}__echo`;
+    expect(receipt).toMatchObject({
+      commandId: base.commandId,
+      state: 'usable',
+      registration: { source: 'personal', enabled: true },
+      discovery: { state: 'listed' },
+      roles: [
+        {
+          target: base.roles[0]!.target,
+          policyBefore: 'trusted-native',
+          policyAfter: 'trusted-native',
+          grantedTools: expect.arrayContaining([echo]),
+        },
+      ],
+      previousDefault: { binding: null },
+      projectDefault: { revision: 1 },
+    });
+    expect((await s.call('/harness/defaults/project/default')).binding).toEqual(
+      receipt.projectDefault.binding,
+    );
+    s.fixture.enableExtraTool(true);
+    s.fake.answerWith('Read docs.', { mcpCall: { name: echo, args: {} } });
+    const next = await s.start('use_one_flow');
+    const finished = await next.settled();
+    expect(finished.status).toBe('succeeded');
+    expect(lifecycle(next.events, echo)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'tool.authorized' }),
+        expect.objectContaining({
+          type: 'tool.finished',
+          payload: expect.objectContaining({ error: null }),
+        }),
+      ]),
+    );
+    const effective = s.server.coordinator.getRunSnapshot(next.runId)!.harnesses!.researcher_role!;
+    const laterTool = `mcp__${receipt.serverId}__archive`;
+    expect(effective.allowedTools).not.toContain(laterTool);
+    if (transport === 'http') {
+      const calls = s.fixture.mcpCalls;
+      s.fake.answerWith('The new tool is unavailable.', { mcpCall: { name: laterTool, args: {} } });
+      const later = await s.start('unlisted_after_add');
+      expect((await later.settled()).status).toBe('succeeded');
+      expect(lifecycle(later.events, laterTool).map((e) => e.type)).toEqual([
+        'tool.requested',
+        'tool.blocked',
+      ]);
+      expect(s.fixture.mcpCalls).toBe(calls);
+    }
+  },
+  120000,
+);
 
-it('one-flow refuses an untrusted folder before discovery and changes nothing',async()=>{
-  const s=await setup(['researcher'],'personal');
-  const input=await prepareAdd(s,addInput(s,'untrusted_add'));
-  await s.call('/projects/default/workspace',{trusted:false},'PATCH');
-  let calls=0;s.fixture.delayTools(async()=>{calls++;});
-  expect(await s.raw(addPath,input)).toMatchObject({status:403,body:{error:{code:'REPOSITORY_TRUST_REQUIRED',recovery:{kind:'review_repository_trust'}}}});
+it('one-flow refuses an untrusted folder before discovery and changes nothing', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const input = await prepareAdd(s, addInput(s, 'untrusted_add'));
+  await s.call('/projects/default/workspace', { trusted: false }, 'PATCH');
+  let calls = 0;
+  s.fixture.delayTools(async () => {
+    calls++;
+  });
+  expect(await s.raw(addPath, input)).toMatchObject({
+    status: 403,
+    body: {
+      error: { code: 'REPOSITORY_TRUST_REQUIRED', recovery: { kind: 'review_repository_trust' } },
+    },
+  });
   expect(calls).toBe(0);
   expect((await s.call('/harness/projects/default/tools')).revision).toBe(1);
   expect((await s.call('/harness/defaults/project/default')).revision).toBe(0);
 });
 
-it.each(['empty roles','sign in','no inventory'] as const)('one-flow saves an honest incomplete result for %s',async kind=>{
-  const s=await setup(['researcher'],'personal'),base=addInput(s,'incomplete');
-  const request={...base,roles:kind==='empty roles'?[]:base.roles,draft:{...base.draft,...(kind==='sign in'?{auth:{kind:'bearer'}}:{}),...(kind==='no inventory'?{url:'http://127.0.0.1:1/mcp'}:{})}};
-  const receipt=await s.call(addPath,await prepareAdd(s,request));
-  expect(receipt).toMatchObject({state:'saved',reason:kind==='empty roles'?'no_eligible_role':kind==='sign in'?'needs_sign_in':'discovery_failed',registration:{source:'personal',enabled:true}});
-  expect(receipt.roles.flatMap((r:{grantedTools:string[]})=>r.grantedTools)).toEqual([]);
-});
+it.each(['empty roles', 'sign in', 'no inventory'] as const)(
+  'one-flow saves an honest incomplete result for %s',
+  async (kind) => {
+    const s = await setup(['researcher'], 'personal'),
+      base = addInput(s, 'incomplete');
+    const request = {
+      ...base,
+      roles: kind === 'empty roles' ? [] : base.roles,
+      draft: {
+        ...base.draft,
+        ...(kind === 'sign in' ? { auth: { kind: 'bearer' } } : {}),
+        ...(kind === 'no inventory' ? { url: 'http://127.0.0.1:1/mcp' } : {}),
+      },
+    };
+    const receipt = await s.call(addPath, await prepareAdd(s, request));
+    expect(receipt).toMatchObject({
+      state: 'saved',
+      reason:
+        kind === 'empty roles'
+          ? 'no_eligible_role'
+          : kind === 'sign in'
+            ? 'needs_sign_in'
+            : 'discovery_failed',
+      registration: { source: 'personal', enabled: true },
+    });
+    expect(receipt.roles.flatMap((r: { grantedTools: string[] }) => r.grantedTools)).toEqual([]);
+  },
+);
 
-it('one-flow detects a concurrent profile edit during discovery and rolls back the add and binding',async()=>{
-  const s=await setup(['researcher'],'personal');
-  const request=await prepareAdd(s,addInput(s,'concurrent_add'));
-  const listed=new Gate(),release=new Gate();
-  s.fixture.delayTools(async()=>{listed.open();await release.wait();});
-  const sending=s.raw(addPath,request);
+it('one-flow detects a concurrent profile edit during discovery and rolls back the add and binding', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const request = await prepareAdd(s, addInput(s, 'concurrent_add'));
+  const listed = new Gate(),
+    release = new Gate();
+  s.fixture.delayTools(async () => {
+    listed.open();
+    await release.wait();
+  });
+  const sending = s.raw(addPath, request);
   try {
     await listed.wait();
-    await s.call('/harness/profiles/docs',{expectedRevision:1,profile:{name:'Changed',policy:'strict',allowedTools:['read'],resources:[],startupCommands:[]}},'PUT');
-  } finally {release.open();}
-  expect(await sending).toMatchObject({status:409,body:{error:{code:'REVISION_CONFLICT'}}});
+    await s.call(
+      '/harness/profiles/docs',
+      {
+        expectedRevision: 1,
+        profile: {
+          name: 'Changed',
+          policy: 'strict',
+          allowedTools: ['read'],
+          resources: [],
+          startupCommands: [],
+        },
+      },
+      'PUT',
+    );
+  } finally {
+    release.open();
+  }
+  expect(await sending).toMatchObject({
+    status: 409,
+    body: { error: { code: 'REVISION_CONFLICT' } },
+  });
   expect((await s.call('/harness/projects/default/tools')).revision).toBe(1);
   expect((await s.call('/harness/defaults/project/default')).revision).toBe(0);
-},60000);
+}, 60000);
 
-it('one-flow coalesces duplicate commands and replays a lost reply without rediscovering or rebinding',async()=>{
-  const s=await setup(['researcher'],'personal'),base=addInput(s,'replay_add');
-  const command=await prepareAdd(s,base);let listed=0;s.fixture.delayTools(async()=>{listed++;});
-  const [first,duplicate]=await Promise.all([s.call(addPath,command),s.call(addPath,command)]);
-  expect(duplicate).toEqual(first);expect(await s.call(addPath,command)).toEqual(first);
+it('one-flow coalesces duplicate commands and replays a lost reply without rediscovering or rebinding', async () => {
+  const s = await setup(['researcher'], 'personal'),
+    base = addInput(s, 'replay_add');
+  const command = await prepareAdd(s, base);
+  let listed = 0;
+  s.fixture.delayTools(async () => {
+    listed++;
+  });
+  const [first, duplicate] = await Promise.all([
+    s.call(addPath, command),
+    s.call(addPath, command),
+  ]);
+  expect(duplicate).toEqual(first);
+  expect(await s.call(addPath, command)).toEqual(first);
   expect(listed).toBe(1);
   expect((await s.call('/harness/projects/default/tools')).revision).toBe(2);
   expect((await s.call('/harness/defaults/project/default')).revision).toBe(1);
-  expect((await s.raw(addPath,{...command,roles:[]})).status).toBe(409);
+  expect((await s.raw(addPath, { ...command, roles: [] })).status).toBe(409);
 });
 
-it('one-flow upgrades only the explicitly selected strict role; another team with the same role ID stays strict',async()=>{
-  const s=await setup(['researcher'],'personal');
-  await s.call('/harness/profiles/shared_strict',{expectedRevision:0,profile:{name:'Strict',policy:'strict',resources:[],allowedTools:['read','write_artifact','submit_result'],startupCommands:[]}},'PUT');
-  const save=async(id:string)=>{const d=linearCorral(['researcher'],id);d.roles[0]!.harness={profileId:'shared_strict',revision:1};return (await s.call('/corrals',{definition:d})).record.corralId as string;};
-  const a=await save('selected_team'),b=await save('other_team');
-  const req=addInput(s,'strict_add');req.roles[0]!.target.corralId=a;
-  const no=await s.call(addPath,await prepareAdd(s,req));
-  expect(no).toMatchObject({state:'saved',reason:'no_eligible_role',roles:[{policyBefore:'strict',policyAfter:'strict',grantedTools:[]}]});
-  const next={...req,commandId:'selected_native',roles:[{...req.roles[0]!,allowTrustedNative:true}]};
-  const receipt=await s.call(addPath,await prepareAdd(s,next));
-  expect(receipt).toMatchObject({state:'usable',roles:[{policyBefore:'strict',policyAfter:'trusted-native'}]});
-  const run=async(corralId:string)=>{const {runId}=await s.call('/runs',{schemaVersion:'0.1',commandId:'policy_'+corralId,corralId,definitionRevision:1,sessionId:s.sessionId,mode:'mock'});return s.server.coordinator.getRunSnapshot(runId)!.harnesses!.researcher!;};
+it('one-flow upgrades only the explicitly selected strict role; another team with the same role ID stays strict', async () => {
+  const s = await setup(['researcher'], 'personal');
+  await s.call(
+    '/harness/profiles/shared_strict',
+    {
+      expectedRevision: 0,
+      profile: {
+        name: 'Strict',
+        policy: 'strict',
+        resources: [],
+        allowedTools: ['read', 'write_artifact', 'submit_result'],
+        startupCommands: [],
+      },
+    },
+    'PUT',
+  );
+  const save = async (id: string) => {
+    const d = linearCorral(['researcher'], id);
+    d.roles[0]!.harness = { profileId: 'shared_strict', revision: 1 };
+    return (await s.call('/corrals', { definition: d })).record.corralId as string;
+  };
+  const a = await save('selected_team'),
+    b = await save('other_team');
+  const req = addInput(s, 'strict_add');
+  req.roles[0]!.target.corralId = a;
+  const no = await s.call(addPath, await prepareAdd(s, req));
+  expect(no).toMatchObject({
+    state: 'saved',
+    reason: 'no_eligible_role',
+    roles: [{ policyBefore: 'strict', policyAfter: 'strict', grantedTools: [] }],
+  });
+  const next = {
+    ...req,
+    commandId: 'selected_native',
+    roles: [{ ...req.roles[0]!, allowTrustedNative: true }],
+  };
+  const receipt = await s.call(addPath, await prepareAdd(s, next));
+  expect(receipt).toMatchObject({
+    state: 'usable',
+    roles: [{ policyBefore: 'strict', policyAfter: 'trusted-native' }],
+  });
+  const run = async (corralId: string) => {
+    const { runId } = await s.call('/runs', {
+      schemaVersion: '0.1',
+      commandId: 'policy_' + corralId,
+      corralId,
+      definitionRevision: 1,
+      sessionId: s.sessionId,
+      mode: 'mock',
+    });
+    return s.server.coordinator.getRunSnapshot(runId)!.harnesses!.researcher_role!;
+  };
   expect((await run(b)).policy).toBe('strict');
   expect((await run(a)).policy).toBe('trusted-native');
   expect((await s.call('/harness/profiles/shared_strict/1')).policy).toBe('strict');
 });
 
-it('one-flow preserves the policy of an active Run and binds the new policy for its successor',async()=>{
-  const s=await setup(['researcher'],'personal');
-  const gate=s.fixture.holdNextCall();
-  s.fake.answerWith('Wait.',{mcpCall:{name:s.echo,args:{}}});
-  const old=await s.start('frozen_before_add');
+it('one-flow preserves the policy of an active Run and binds the new policy for its successor', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const gate = s.fixture.holdNextCall();
+  s.fake.answerWith('Wait.', { mcpCall: { name: s.echo, args: {} } });
+  const old = await s.start('frozen_before_add');
   try {
-    await vi.waitFor(()=>expect(s.fixture.mcpCalls).toBe(1),{timeout:30000});
-    const before=s.server.coordinator.getRunSnapshot(old.runId)!.harnesses!.researcher;
-    const receipt=await s.call(addPath,await prepareAdd(s,addInput(s,'while_active')));
-    expect(s.server.coordinator.getRunSnapshot(old.runId)!.harnesses!.researcher).toEqual(before);
+    await vi.waitFor(() => expect(s.fixture.mcpCalls).toBe(1), { timeout: 30000 });
+    const before = s.server.coordinator.getRunSnapshot(old.runId)!.harnesses!.researcher_role;
+    const receipt = await s.call(addPath, await prepareAdd(s, addInput(s, 'while_active')));
+    expect(s.server.coordinator.getRunSnapshot(old.runId)!.harnesses!.researcher_role).toEqual(
+      before,
+    );
     gate.release.open();
     await old.settled();
-    s.fake.answerWith('Next.',{mcpCall:{name:`mcp__${receipt.serverId}__echo`,args:{}}});
-    const next=await s.start('frozen_after_add');
+    s.fake.answerWith('Next.', { mcpCall: { name: `mcp__${receipt.serverId}__echo`, args: {} } });
+    const next = await s.start('frozen_after_add');
     expect((await next.settled()).status).toBe('succeeded');
-    expect(s.server.coordinator.getRunSnapshot(next.runId)!.harnesses!.researcher!.allowedTools).toContain(`mcp__${receipt.serverId}__echo`);
-  } finally {gate.release.open();}
-},120000);
+    expect(
+      s.server.coordinator.getRunSnapshot(next.runId)!.harnesses!.researcher_role!.allowedTools,
+    ).toContain(`mcp__${receipt.serverId}__echo`);
+  } finally {
+    gate.release.open();
+  }
+}, 120000);
+
+it('one-flow refuses an out-of-scope launch input before starting discovery', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const base = addInput(s, 'outside_input');
+  const entry = join(s.root, 'unavailable-entry.cjs');
+  const marker = join(s.root, 'attempted');
+  writeFileSync(entry, `require('node:fs').writeFileSync(${JSON.stringify(marker)},'ran');`);
+  const request = {
+    ...base,
+    draft: {
+      name: 'Installed',
+      transport: 'stdio',
+      enabled: true,
+      argv: [process.execPath, entry],
+      exposure: 'direct',
+      timeoutMs: 2000,
+    },
+  };
+  const receipt = await s.call(addPath, await prepareAdd(s, request));
+  expect(receipt).toMatchObject({
+    state: 'saved',
+    reason: 'discovery_failed',
+    roles: [{ grantedTools: [] }],
+  });
+  expect(existsSync(marker)).toBe(false);
+});
+
+it('one-flow respects a strict personal limit even when the selected role explicitly opts in', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const ceiling = { profileId: 'personal_ceiling', revision: 1 };
+  await s.call(
+    '/harness/profiles/personal_ceiling',
+    {
+      expectedRevision: 0,
+      profile: {
+        name: 'Personal limit',
+        policy: 'strict',
+        resources: [],
+        startupCommands: [],
+        allowedTools: ['read'],
+      },
+    },
+    'PUT',
+  );
+  await s.call(
+    '/harness/defaults/personal/default',
+    { expectedRevision: 0, binding: ceiling },
+    'PUT',
+  );
+  const req = addInput(s, 'personal_limit');
+  req.roles[0]!.allowTrustedNative = true;
+  const receipt = await s.call(addPath, await prepareAdd(s, req));
+  expect(receipt).toMatchObject({
+    state: 'saved',
+    reason: 'no_eligible_role',
+    discovery: { state: 'not_run' },
+    roles: [
+      {
+        policyBefore: 'strict',
+        policyAfter: 'strict',
+        reason: 'personal_policy_limit',
+        grantedTools: [],
+      },
+    ],
+  });
+  expect((await s.call('/harness/defaults/personal/default')).binding).toEqual(ceiling);
+});
+
+it('one-flow resumes the same saved connection after sign-in and does not duplicate a registration', async () => {
+  const s = await setup(['researcher'], 'reviewed'),
+    base = addInput(s, 'saved_login');
+  const request = { ...base, draft: { ...base.draft, auth: { kind: 'bearer' } } };
+  const first = await s.call(addPath, await prepareAdd(s, request));
+  expect(first.reason).toBe('needs_sign_in');
+  const path = '/harness/projects/default/mcp-servers/' + first.serverId;
+  const { fingerprint } = await s.call(path + '/launch');
+  await s.call(path + '/auth', { action: 'bearer', fingerprint, token: 'fixture-access-0' });
+  const resume = { ...request, commandId: 'after_login', resumeOperationId: first.commandId };
+  const result = await s.call(addPath, await prepareAdd(s, resume));
+  expect(result).toMatchObject({
+    state: 'usable',
+    serverId: first.serverId,
+    registration: {
+      created: false,
+      configRevision: first.registration.configRevision,
+      reviewRef: first.registration.reviewRef,
+    },
+  });
+  expect((await s.call(path + '/add-receipts')).receipts).toEqual([result, first]);
+  expect(
+    (
+      await s.call(
+        '/harness/projects/foreign_project/mcp-servers/' + first.serverId + '/add-receipts',
+      )
+    ).receipts,
+  ).toEqual([]);
+  expect((await s.call('/harness/projects/default/tools')).mcpServers).toHaveLength(2);
+});
+
+it('one-flow binds only the ordinary conversation lead and restores the previous default through the existing route', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const input = {
+    ...addInput(s, 'just_lead'),
+    roles: [{ target: { kind: 'conversation_lead' }, allowTrustedNative: false }],
+  };
+  const result = await s.call(addPath, await prepareAdd(s, input)),
+    echo = 'mcp__' + result.serverId + '__echo';
+  expect(result.state).toBe('usable');
+  const talk = async (commandId: string) => {
+    const { runId } = await s.call('/runs/auto', {
+      schemaVersion: '0.1',
+      commandId,
+      sessionId: s.sessionId,
+      brief: 'Read the docs.',
+      choice: { modelProfile: 'model-b' },
+      team: 'none',
+      mode: 'live',
+    });
+    await waitForProjection(s.transport, runId, (p) =>
+      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    const snapshot = s.server.coordinator.getRunSnapshot(runId)!;
+    return snapshot.definition.roles.map(
+      (role) => snapshot.harnesses?.[role.id]?.allowedTools ?? [],
+    );
+  };
+  s.fake.answerWith('Read the docs.');
+  const [lead, ...helpers] = await talk('lead_has_tools');
+  expect(lead).toContain(echo);
+  expect(helpers).toHaveLength(1);
+  expect(helpers.flat()).not.toContain(echo);
+  expect(
+    await s.call('/harness/projects/default/mcp-servers/' + result.serverId + '/usages'),
+  ).toEqual(
+    expect.arrayContaining([expect.objectContaining({ binding: result.roles[0].binding })]),
+  );
+  await s.call(
+    '/harness/defaults/project/default',
+    { expectedRevision: result.projectDefault.revision, binding: result.previousDefault.binding },
+    'PUT',
+  );
+  s.fake.answerWith('Read the docs.');
+  expect((await talk('undo_lead')).flat()).not.toContain(echo);
+  expect(
+    await s.call('/harness/projects/default/mcp-servers/' + result.serverId + '/usages'),
+  ).toEqual([]);
+}, 90000);
+
+it('one-flow lets an explicit probe cancellation fence the add, including a late reply', async () => {
+  const s = await setup(['researcher'], 'personal'),
+    base = addInput(s, 'cancel_add');
+  const command = await prepareAdd(s, base);
+  const entered = new Gate(),
+    release = new Gate();
+  s.fixture.delayTools(async () => {
+    entered.open();
+    await release.wait();
+  });
+  const running = s.raw(addPath, command);
+  try {
+    await entered.wait();
+    await s.call('/harness/mcp-probes/' + base.commandId, {}, 'DELETE');
+  } finally {
+    release.open();
+  }
+  expect((await running).status).toBe(409);
+  expect((await s.raw(addPath, command)).status).toBe(409);
+  expect((await s.call('/harness/projects/default/tools')).revision).toBe(1);
+  expect((await s.call('/harness/defaults/project/default')).revision).toBe(0);
+}, 60000);
+
+it('one-flow shows the same working-copy reason in direct-mode preview, receipt and attempted call, then works in a Paddock', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const {
+    session: { sessionId },
+  } = await s.call('/sessions', { projectId: 'default', title: 'Direct folder' });
+  const input = {
+    ...addInput(s, 'direct_eligibility'),
+    sessionId,
+    roles: [{ target: { kind: 'conversation_lead' }, allowTrustedNative: false }],
+  };
+  const preview = await s.call(addPath + '/preview', input);
+  expect(preview).toMatchObject({
+    usableIn: 'working_copy',
+    workspace: 'direct_folder',
+    workspaceReason: 'needs_working_copy',
+  });
+  const receipt = await s.call(addPath, { ...input, expectedState: preview.stateHash });
+  const echo = 'mcp__' + receipt.serverId + '__echo';
+  expect(receipt).toMatchObject({
+    state: 'saved',
+    reason: 'needs_working_copy',
+    usableIn: 'working_copy',
+    roles: [{ grantedTools: expect.arrayContaining([echo]) }],
+  });
+  const talk = async (commandId: string) => {
+    s.fake.answerWith('Read docs.', { mcpCall: { name: echo, args: {} } });
+    const { runId } = await s.call('/runs/auto', {
+      schemaVersion: '0.1',
+      commandId,
+      sessionId,
+      brief: 'Read the docs.',
+      choice: { modelProfile: 'model-b' },
+      team: 'none',
+      mode: 'live',
+    });
+    const events: RunEvent[] = [];
+    cleanup.push(s.transport.subscribe(runId, 0, { onEvent: (e) => events.push(e) }));
+    const done = await waitForProjection(s.transport, runId, (p) =>
+      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    expect(done.status).toBe('succeeded');
+    return lifecycle(events, echo);
+  };
+  expect(await talk('direct_attempt')).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'tool.blocked',
+        payload: expect.objectContaining({ reason: 'needs_working_copy' }),
+      }),
+    ]),
+  );
+  expect(s.fixture.mcpCalls).toBe(0);
+  await s.call('/sessions/' + sessionId + '/worktree', {});
+  expect((await talk('copied_attempt')).map((e) => e.type)).toContain('tool.finished');
+  expect(s.fixture.mcpCalls).toBe(1);
+}, 120000);

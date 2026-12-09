@@ -15,10 +15,12 @@ import {
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
   type RegisteredExecutionRecord,
+  type RegisteredMcpServer,
 } from '@corral/contracts';
 import type { SqliteHarnessStore } from '@corral/storage-sqlite';
 import type { WorkspaceService } from '../files/service.ts';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
+import { conflict, FeatureError } from '../repo-config/routes.ts';
 import type { McpCredentials } from './mcp-credentials.ts';
 
 type McpInvocationInput = Pick<
@@ -99,7 +101,7 @@ export class McpService {
       if (this.probeJob.key !== key) return Promise.reject(new Error('operation payload changed'));
       return this.probeJob.promise;
     }
-    if (this.probeJob || this.cleanupFailed || this.changingConfiguration)
+    if (this.probeJob || this.addDiscovery || this.cleanupFailed || this.changingConfiguration)
       return Promise.reject(new Error('MCP probe is busy or cleanup is unconfirmed'));
     const controller = new AbortController();
     let evidence: RegisteredExecutionRecord | null = null;
@@ -239,6 +241,15 @@ export class McpService {
 
   async cancelProbe(operationId?: string, projectId?: string) {
     if (operationId) this.files.cancelPendingContent({ operationId });
+    const draft = this.addDiscovery;
+    if (
+      draft &&
+      (!operationId || draft.id === operationId) &&
+      (!projectId || draft.projectId === projectId)
+    ) {
+      draft.controller.abort();
+      await draft.result.catch(() => {});
+    }
     const job = this.probeJob;
     const id =
       operationId ??
@@ -265,6 +276,66 @@ export class McpService {
     if (this.cleanupFailed) throw new Error('MCP probe cleanup unconfirmed');
   }
 
+  private addDiscovery: {
+    id: string;
+    projectId: string;
+    controller: AbortController;
+    result: Promise<McpProbeTool[]>;
+  } | null = null;
+
+  checkAddCancellation(id: string) {
+    if (this.probeOptions.store.receiptOutcome(cancellationKey(id)))
+      throw conflict('The connection test was cancelled');
+  }
+
+  async discoverRegistration(
+    projectId: string,
+    server: RegisteredMcpServer,
+    id: string,
+    verify: () => Promise<void>,
+  ): Promise<McpProbeTool[]> {
+    this.checkAddCancellation(id);
+    if (this.cleanupFailed)
+      throw new FeatureError(409, 'RESOURCE_CAPACITY', 'MCP probe cleanup unconfirmed');
+    if (this.probeJob || this.addDiscovery || this.changingConfiguration)
+      throw new FeatureError(409, 'RESOURCE_CAPACITY', 'Another MCP connection test is running');
+    const controller = new AbortController();
+    let challenged = false;
+    const run = async () => {
+      await verify();
+      const tools = await (this.probeOptions.runProbe ?? probeMcp)({
+        server,
+        leaseDirectory: this.probeOptions.leaseDirectory,
+        signal: controller.signal,
+        authorization: async (_id, challenge) => {
+          await verify();
+          if (controller.signal.aborted) throw conflict('The connection test was cancelled');
+          if (challenge) challenged = true;
+          return server.transport === 'http'
+            ? this.credentials.authorization(projectId, server, verify, challenge)
+            : undefined;
+        },
+      });
+      await verify();
+      if (controller.signal.aborted) throw conflict('The connection test was cancelled');
+      return tools;
+    };
+    const result = run();
+    this.addDiscovery = { id, projectId, controller, result };
+    try {
+      return await result;
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MCP probe cleanup unconfirmed') {
+        this.cleanupFailed = true;
+        throw new FeatureError(409, 'RESOURCE_CAPACITY', error.message);
+      }
+      if (controller.signal.aborted) throw conflict('The connection test was cancelled');
+      if (challenged) throw new Error('MCP probe authorization failed');
+      throw error;
+    } finally {
+      this.addDiscovery = null;
+    }
+  }
   async updateTools(
     projectId: string,
     expectedRevision: number,
@@ -310,6 +381,7 @@ export class McpService {
   ): Promise<Pick<SdkResources, 'cwd' | 'mcp'>> {
     const selection = harness.projectTools;
     if (selection?.mcpServerIds?.length) {
+      if (harness.diagnostics.includes('needs_working_copy')) return {};
       if (harness.policy !== 'trusted-native')
         throw new Error('MCP requires trusted-native policy');
       const runtime = await this.files.runtimeMcp(runId, selection, { prepare: true });

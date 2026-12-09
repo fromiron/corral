@@ -64,6 +64,7 @@ import {
 import builtinManifest from '../../resources/builtin/manifest.json' with { type: 'json' };
 import { SharedConfig } from '../repo-config/service.ts';
 import { managedHookSource } from './managed-hook.ts';
+import { ProjectMcpAdds } from './mcp-add.ts';
 import type { McpService } from './mcp-service.ts';
 import { inspectPackageManifest } from './package-manifest.ts';
 import { hash, inside, scan, treeHash } from './resource-tree.ts';
@@ -184,6 +185,7 @@ const requiredResource = (ref: HarnessProfile['resources'][number]) =>
   ref.required || ref.skillMode === 'mandatory';
 
 export class HarnessService {
+  readonly projectMcp: ProjectMcpAdds;
   private readonly evaluationDefinitions = new Map<string, HarnessBindingRef>();
   readonly store: SqliteHarnessStore;
   readonly projectTools: SqliteProjectToolStore;
@@ -225,6 +227,14 @@ export class HarnessService {
     this.download = options.download ?? downloadPiPackage;
     this.store = new SqliteHarnessStore(options.db, options.clock);
     this.projectTools = new SqliteProjectToolStore(options.db, options.clock);
+    this.projectMcp = new ProjectMcpAdds(
+      this.db,
+      this.store,
+      this.projectTools,
+      this.mcp,
+      SESSION_DEFAULT,
+      MINIMAL_PROFILE_V1,
+    );
     mkdirSync(join(this.root, 'reviews'), { recursive: true, mode: 0o700 });
     mkdirSync(join(this.root, 'resources'), { recursive: true, mode: 0o700 });
   }
@@ -1253,9 +1263,14 @@ export class HarnessService {
   ): RoleHarnessPreview {
     if ('profileId' in input) return this.resolveLayers(input, projectId, runOverride);
     try {
-      const binding = roleBinding(input, runOverride);
+      if (input.target?.kind === 'team_role' && input.target.roleId !== input.id)
+        throw new Error('role preview requires the selected role');
+      const role = input.target
+        ? { ...input, ...this.projectMcp.role(projectId, input.target, input) }
+        : input;
+      const binding = roleBinding(role, runOverride);
       return binding
-        ? this.resolveLayers(binding, projectId, runOverride, input)
+        ? this.resolveLayers(binding, projectId, runOverride, role)
         : { snapshot: null, problem: null };
     } catch (error) {
       if (error instanceof RoleHarnessResolutionError)
@@ -1268,6 +1283,13 @@ export class HarnessService {
     }
   }
 
+  projectRole(
+    definition: CorralDefinition,
+    role: CorralDefinition['roles'][number],
+    sessionId: string,
+  ) {
+    return this.projectMcp.configuredRole(definition, role, sessionId);
+  }
   currentGrantPolicy(
     definition: CorralDefinition,
     roleId: string,
@@ -1286,12 +1308,19 @@ export class HarnessService {
       >(`SELECT v.definition_json FROM corrals c JOIN definition_versions v
       ON v.corral_id=c.id AND v.revision=c.definition_revision WHERE c.id=?`)
       .get(definition.id);
-    const role = saved
+    const authored = saved
       ? CorralDefinition.parse(JSON.parse(saved.definition_json)).roles.find(
           (item) => item.id === roleId,
         )
       : original;
-    if (!role) return null;
+    if (!authored) return null;
+    const assignment =
+      definition.id === 'conversation_' + sessionId.replace(/^session_/, '') &&
+      definition.roles[0]?.id === roleId &&
+      authored.answer === 'final_reply'
+        ? this.projectMcp.leadRole(sessionId, authored)
+        : this.projectMcp.configuredRole(definition, authored, sessionId);
+    const role = { ...authored, ...assignment };
     if (!frozen) {
       if (role.harness || role.skills || role.mcpTools?.length) return null;
       const content = grantPolicyIdentity(undefined, role);
@@ -1329,7 +1358,7 @@ export class HarnessService {
           content,
           management,
           personalSelection: this.store.getDefault('personal', 'default').revision,
-          projectSelection: this.store.getDefault('project', session.project_id).revision,
+          projectSelection: this.projectMcp.policyRevision(session.project_id, role.harness),
         }),
       );
     } catch (error) {
@@ -1352,10 +1381,10 @@ export class HarnessService {
       scope: 'personal' | 'project' | 'role' | 'run';
       profile: HarnessProfileRevision;
     }[] = [];
-    for (const scope of ['personal', 'project'] as const) {
-      const selection = this.store.getDefault(scope, scope === 'personal' ? 'default' : projectId);
-      if (selection.binding) layers.push({ scope, profile: profileFor(selection.binding) });
-    }
+    const personal = this.store.getDefault('personal', 'default').binding;
+    if (personal) layers.push({ scope: 'personal', profile: profileFor(personal) });
+    const project = this.projectMcp.projectLayer(projectId, binding, profileFor);
+    if (project) layers.push({ scope: 'project', profile: project });
     layers.push({
       scope: 'role',
       profile:
@@ -1383,6 +1412,9 @@ export class HarnessService {
     binding: HarnessBindingRef | null,
   ) {
     if (binding) {
+      const selection = this.store.getProfile(binding)?.projectMcp;
+      if (selection && (scope !== 'project' || selection.projectId !== scopeId))
+        throw new Error('invalid default scope');
       const layers: { scope: 'personal' | 'project'; profile: HarnessProfileRevision }[] = [];
       const personal = this.store.getDefault('personal', 'default').binding;
       if (scope === 'project' && personal)
@@ -1419,8 +1451,11 @@ export class HarnessService {
    * The session project's latest check configuration with exactly `checkIds` selected, for a
    * run's check Decisions (docs/specs/features/team-graph.md, "check 실행").
    */
-  private checkConfig(projectId: string, sessionId?: string) {
-    const config = this.projectTools.latest(projectId);
+  private checkConfig(projectId: string, sessionId?: string, revision?: number) {
+    const config =
+      revision === undefined
+        ? this.projectTools.latest(projectId)
+        : this.projectTools.get(projectId, revision);
     if (!sessionId) return config;
     if (
       !hasReviewOrigin(this.db, sessionId) &&
@@ -1603,10 +1638,13 @@ export class HarnessService {
       });
       disabledMcp = enabled.length !== mcpServerIds.length;
       mcpServerIds = enabled;
+      const pinned = this.projectMcp.pinnedTools(projectId, config, mcpServerIds, (revision) =>
+        this.checkConfig(projectId, sessionId, revision),
+      );
       projectTools = {
         projectId,
-        revision: config.revision,
-        hash: config.hash,
+        revision: pinned.revision,
+        hash: pinned.hash,
         checkIds,
         lspServerIds,
         ...(mcpServerIds.length ? { mcpServerIds } : {}),
@@ -1655,6 +1693,12 @@ export class HarnessService {
     const problems = new Map<string, RoleSkillProblem['entries'][number]['reason']>();
     const verified = new Map<string, HarnessResourceView>();
     const diagnostics: string[] = [];
+    if (
+      mcpServerIds.length &&
+      sessionId &&
+      this.mcp?.files.sessionFiles(sessionId).mode === 'direct'
+    )
+      diagnostics.push('needs_working_copy');
     if (disabledMcp) diagnostics.push('mcp_server_disabled');
     let needsExecutionPolicy = false;
     let mandatoryBytes = 0;

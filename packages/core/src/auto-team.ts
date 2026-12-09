@@ -700,6 +700,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     | Pick<CorralRecord, 'definition' | 'definitionRevision'>
     | null
     | Promise<Pick<CorralRecord, 'definition' | 'definitionRevision'> | null>;
+  projectLead?(sessionId: string, role: AgentRole): Pick<AgentRole, 'harness' | 'mcpTools'> | null;
   /**
    * the work style a session turn uses in a trusted folder when none was chosen, so
    * the lead can run commands and previews; null leaves the turn without one.
@@ -894,6 +895,11 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
           };
       }
       const conversation = conversationDefinition({ ...common, ...(roster ? { roster } : {}) });
+      const lead = conversation.roles[0];
+      if (lead?.harness && request.mode === 'live' && request.sessionId && !request.harness) {
+        const selected = deps.projectLead?.(request.sessionId, lead);
+        if (selected) Object.assign(lead, selected);
+      }
       const definition = context.sessionAdvisor
         ? withSessionAdvisor(conversation, context.sessionAdvisor)
         : conversation;

@@ -2307,6 +2307,7 @@ async function createCorralServer(
       .listRuns()
       .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
   const autoStarter = createAutoStarter<AbortSignal>({
+    projectLead: (sessionId, role) => harnesses.projectMcp.leadRole(sessionId, role),
     prepareModels: (request, profiles) =>
       coordinator.prepareModels(profiles ?? [request.choice.modelProfile], request.mode),
     // file tools follow the session folder: a working copy, or a linked trusted folder.

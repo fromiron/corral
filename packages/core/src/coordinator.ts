@@ -52,6 +52,7 @@ import {
   ImageInput,
   type ImportedCliHistory,
   type InputBinding,
+  isHarnessMcpTool,
   isWorkAgent,
   JoinWorktreeChoice,
   type JoinWorktrees,
@@ -698,6 +699,12 @@ export interface CoordinatorDeps {
 
 /** Resolves immutable, trusted revisions without importing extension code. */
 export interface HarnessResolver {
+  projectRole?(
+    definition: CorralDefinition,
+    role: AgentRole,
+    sessionId: string,
+  ): Pick<AgentRole, 'harness' | 'mcpTools'> | null;
+
   currentGrantPolicy?(
     definition: CorralDefinition,
     roleId: string,
@@ -2727,6 +2734,22 @@ export class Coordinator {
           role.harness = { ...sessionHarness };
     }
     for (const role of planned.definition.roles) {
+      if (
+        request.sessionId &&
+        !recovery &&
+        !branch &&
+        !reviewOnly &&
+        !('evaluation' in request && request.evaluation) &&
+        !role.externalAgentId &&
+        !advisorRoleIds(planned.definition).has(role.id)
+      ) {
+        const projectRole = this.harnesses?.projectRole?.(
+          planned.definition,
+          role,
+          request.sessionId,
+        );
+        if (projectRole) Object.assign(role, projectRole);
+      }
       if (!needsHarness(role)) continue;
       // With no resolver (the browser demo), a mock run treats a skills-only role as having none.
       if (
@@ -10845,8 +10868,20 @@ export class Coordinator {
       proposal = JSON.parse(canonicalJson(proposal)) as ToolProposal;
       const questionId = proposal.name === 'reply' ? proposal.args.questionId : null;
       // Checks a pause cannot change run before the safe boundary.
-      const early =
+      const unavailableMcp =
+        harness?.diagnostics.includes('needs_working_copy') &&
+        harness.allowedTools.includes(proposal.name) &&
+        isHarnessMcpTool(proposal.name);
+      const early: Refusal | null =
         parentRefusal(proposal) ??
+        (unavailableMcp
+          ? {
+              kind: 'refuse',
+              code: 'CAPABILITY_DENIED',
+              reason: 'needs_working_copy',
+              message: 'Create or select a working copy to use this MCP server.',
+            }
+          : null) ??
         toolRefusal(runGates(this.gates['tool.pre_boundary'], toolView(proposal, automatic)));
       if (early) {
         const error: CommandError = { code: early.code, message: early.message };
