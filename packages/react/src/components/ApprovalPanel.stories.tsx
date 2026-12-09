@@ -84,6 +84,7 @@ const toolApproval: Approval = {
   status: 'pending',
   tool: {
     purpose: 'tool',
+    allowScopes: ['once', 'conversation'],
     executionId: 'exec_writer',
     attemptNo: 1,
     toolCallId: 'tool_2',
@@ -145,7 +146,7 @@ export const ButtonsOnly: Story = {
 const allowed = fn();
 
 /**
- * A tool call: Allow once is the main decision, Allow for this run sits beside it, and the rules
+ * A tool call: Allow once is the main decision, Allow for this conversation sits beside it, and the rules
  * of later runs are a way out of the card.
  */
 export const ToolPermission: Story = {
@@ -160,11 +161,13 @@ export const ToolPermission: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(await canvas.findByText('npm test')).toBeVisible();
-    const run = canvas.getByRole('button', { name: 'Allow for this run' });
+    const run = canvas.getByRole('button', { name: 'Allow for this conversation' });
     await expect(canvas.getByRole('button', { name: 'Allow once' })).toBeEnabled();
     await expect(run).toBeEnabled();
     fireEvent.click(run);
-    await expect(allowed).toHaveBeenCalledWith('approval_tool', 'approve', { scope: 'run' });
+    await expect(allowed).toHaveBeenCalledWith('approval_tool', 'approve', {
+      scope: 'conversation',
+    });
   },
 };
 
