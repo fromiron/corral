@@ -370,7 +370,7 @@ export async function runHarnessComparison() {
       return start(request);
     };
     const report = await runSuite(transport, suite, 'live', {
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(150_000),
       prepareWorkspace: (target) => server.prepareEvaluation(target),
     });
     for (const row of report.results) {

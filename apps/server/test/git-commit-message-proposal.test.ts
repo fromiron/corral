@@ -496,3 +496,62 @@ it('erases a deleted conversation’s proposals and discards a model reply that 
     db.close();
   }
 }, 10000);
+
+it('removes URL userinfo from added and modified text, Git filename rows and the saved proposal', async () => {
+  const s = await setup();
+  s.stage('added.md', "See https://added-user:p'added-marker@example.test/read\n");
+  s.stage('guide.txt', "Use http://changed-user:p'changed-marker@example.test/new\n");
+  const dir = 'https:/';
+  mkdirSync(join(s.copy, dir), { recursive: true });
+  s.stage(dir + "/listed-user:p'listed-marker@example.test.txt", 'plain text\n');
+  s.fake.replyText(
+    JSON.stringify({
+      subject: 'Document endpoints',
+      body: "See https://returned-user:p'returned-marker@example.test/guide",
+    }),
+  );
+  const req = await s.request();
+  const res = await s.propose(req);
+  expect(res.status).toBe(200);
+  const sent = s.fake.seen.hostRequests[0]?.text ?? '';
+  for (const value of [
+    'added-user',
+    'added-marker',
+    'changed-user',
+    'changed-marker',
+    'listed-user',
+    'listed-marker',
+  ])
+    expect.soft(sent).not.toContain(value);
+  const db = openReadOnlyDatabase(s.database);
+  try {
+    const stored = db
+      .prepare('SELECT result_json FROM model_operations WHERE operation_id=?')
+      .get(req.operationId) as { result_json: string };
+    for (const value of ['returned-user', 'returned-marker']) {
+      expect.soft(res.body.message).not.toContain(value);
+      expect.soft(stored.result_json).not.toContain(value);
+    }
+  } finally {
+    db.close();
+  }
+  expect(await s.propose(req)).toEqual(res);
+  expect(s.fake.seen.hostRequests).toHaveLength(1);
+});
+
+it('returns an unconfirmed provider outcome on every same-ID read without dispatching again', async () => {
+  const s = await setup();
+  const req = await s.request();
+  s.fake.setResponses([
+    fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'unconfirmed provider outcome' }),
+  ]);
+  const first = await s.propose(req);
+  expect(first).toMatchObject({
+    status: 409,
+    body: { error: { code: 'REQUEST_OUTCOME_UNKNOWN' } },
+  });
+  expect(first.body.message).toBeUndefined();
+  expect(first.body.error.reason).toBeUndefined();
+  expect(await s.propose(req)).toEqual(first);
+  expect(s.fake.seen.hostRequests).toHaveLength(1);
+});
