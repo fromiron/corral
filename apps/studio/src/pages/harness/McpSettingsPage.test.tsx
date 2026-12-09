@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ProjectToolConfigRevision } from '@corral/contracts';
+import type { ProjectMcpAddPreviewRequest, ProjectMcpAddRequest, ProjectMcpAddReceipt, ProjectToolConfigRevision } from '@corral/contracts';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -27,12 +27,19 @@ const SAVED = config([
     argv: ['docs-mcp'],
   },
 ]);
+const target={kind:'conversation_lead'} as const;
+const base={scope:'project' as const,scopeId:'p1',revision:1,binding:null};
+const role={target,policyBefore:'strict' as const,policyAfter:'trusted-native' as const,previousBinding:null,binding:{profileId:'lead',revision:2},grantedTools:['mcp_docs_read']};
+const receipt:ProjectMcpAddReceipt={kind:'project_mcp_add',commandId:'saved-add',projectId:'p1',serverId:'docs',state:'usable',workspace:'direct_folder',registration:{source:'personal',enabled:true,created:true,digest:'a'.repeat(64),reviewRef:'review-one',configRevision:2},discovery:{state:'listed',tools:role.grantedTools,dispatched:true},roles:[role],previousDefault:base,projectDefault:{...base,revision:2,binding:role.binding}};
 const api = {
+  previewMcpAdd:vi.fn(async(_project:string,request:ProjectMcpAddPreviewRequest)=>({projectId:'p1',serverId:'docs',stateHash:'b'.repeat(64),workspace:'direct_folder',previousDefault:base,roles:request.roles.map(r=>({...role,target:r.target})),needsSignIn:false,needsContentReview:false})),
+  addProjectMcp:vi.fn(async(_project:string,request:ProjectMcpAddRequest)=>({...receipt,commandId:request.commandId})),
+  mcpAddReceipts:vi.fn(async()=>[] as ProjectMcpAddReceipt[]),
   projectTools: vi.fn(async () => config([])),
   mcpHistory: vi.fn(async () => []),
   mcpUsages: vi.fn(async () => []),
 };
-vi.mock('../../services.tsx', () => ({ useServices: () => ({ harnesses: api }) }));
+vi.mock('../../services.tsx', () => ({ useServices: () => ({ harnesses: api,mode:'server',repository:{list:async()=>[], get:async()=>null} }) }));
 vi.mock('../settings/SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
@@ -40,7 +47,7 @@ vi.mock('@tanstack/react-router', () => ({ Link: () => null }));
 const navigation = vi.hoisted(() => ({ item: undefined as string | undefined }));
 vi.mock('../../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({
-    projectId: 'p1',
+    projectId: 'p1',returnTo:'/sessions/s1',
     item: navigation.item,
     link: () => ({ to: '/' }),
   }),
@@ -64,7 +71,10 @@ vi.mock('../../workbench/harness/McpConnection.tsx', () => ({ McpConnection: () 
 
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Element.prototype.getAnimations ??=()=>[];
+  vi.stubGlobal('ResizeObserver',class{observe(){} unobserve(){} disconnect(){}});
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -112,10 +122,18 @@ it('moves focus to the Add above the list once the first saved server replaces t
   const container = await open();
   await act(async () => adds(container)[0]?.click());
   api.projectTools.mockResolvedValue(SAVED);
-  const save = [...container.querySelectorAll('button')].find(
-    (b) => b.textContent === 'Save server',
-  );
-  await act(async () => save?.click());
+  const field=document.querySelector<HTMLInputElement>('[aria-label="Server URL or command"]');
+  expect(field).toBeInstanceOf(HTMLInputElement);
+  await enter(field,'https://docs.example/mcp');
+  const dialog=document.querySelector('[role=dialog]');
+  expect(dialog?.textContent).toContain(messages.Harness['trusted-native']);
+  const save=[...(dialog?.querySelectorAll('button')??[])].find(b=>b.textContent==='Add');
+  await act(async()=>save?.click());
+  expect(api.addProjectMcp).toHaveBeenCalledTimes(1);
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({draft:{transport:'http',name:'docs.example',enabled:true},roles:[{target,allowTrustedNative:true}],expectedState:'b'.repeat(64),sessionId:'s1'});
+  expect(container.textContent).toContain('Ready for the next run');
+  expect(container.querySelector('details')?.open).toBe(false);
+  expect(container.textContent).toContain('mcp_docs_read');
   expect(container.querySelector('[data-slot="empty-view"]')).toBeNull();
   expect(adds(container)).toHaveLength(1);
   expect(document.activeElement).toBe(adds(container)[0]);
@@ -152,4 +170,23 @@ it('opens only the section when the carried server is gone', async () => {
   const container = await open();
   expect(pressedServers(container)).toEqual([]);
   expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+async function enter(field:HTMLInputElement|null,value:string){
+  if(!field)throw new Error('Missing server input');
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set?.call(field,value);field.dispatchEvent(new Event('input',{bubbles:true}));});
+}
+it('refuses a configuration with credentials before preview and retries an uncertain add with the original request',async()=>{
+  const view=await open();await act(async()=>adds(view)[0]?.click());
+  const field=document.querySelector<HTMLInputElement>('[aria-label="Server URL or command"]');
+  await enter(field,JSON.stringify({mcpServers:{docs:{command:'docs-mcp',env:{TOKEN:'test-placeholder'}}}}));
+  expect(document.body.textContent).toContain('Paste one server without credentials');
+  expect(api.previewMcpAdd).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain('test-placeholder');
+  await enter(field,'docs-mcp "two words"');
+  api.addProjectMcp.mockRejectedValueOnce(new TypeError('response lost'));
+  const press=async(label:string)=>{const b=[...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(b=>b.textContent===label);expect(b).toBeTruthy();await act(async()=>b?.click());};
+  await press('Add');await press('Retry');
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).toEqual(api.addProjectMcp.mock.calls[1]?.[1]);
+  expect(api.addProjectMcp.mock.calls[0]?.[1].draft).toMatchObject({argv:['docs-mcp','two words']});
 });
