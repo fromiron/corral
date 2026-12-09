@@ -6,6 +6,15 @@ export function serverResult<T>(result: Promise<T> | undefined): Promise<T> {
   return result ?? Promise.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'STORAGE_UNAVAILABLE'));
 }
 
+const LAST_READ_KEPT = 500;
+const lastRead = new Map<string, unknown>();
+
+function keepLastRead(key: string, value: unknown) {
+  lastRead.delete(key);
+  lastRead.set(key, value);
+  if (lastRead.size > LAST_READ_KEPT) lastRead.delete(lastRead.keys().next().value as string);
+}
+
 export function useWorkspaceReading<T>(
   subject: readonly string[],
   revision: string | number,
@@ -13,10 +22,16 @@ export function useWorkspaceReading<T>(
   pollWhile?: (value: T) => boolean,
 ) {
   const workspace = useWorkspaceVersion();
+  const key = JSON.stringify(subject);
   return useReading(
-    JSON.stringify(subject),
+    key,
     JSON.stringify([workspace, revision]),
-    load,
+    () =>
+      load().then((value) => {
+        keepLastRead(key, value);
+        return value;
+      }),
     pollWhile,
+    lastRead.get(key) as T | undefined,
   );
 }
