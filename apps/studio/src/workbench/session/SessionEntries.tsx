@@ -11,12 +11,10 @@ import {
   PopoverTrigger,
   Skeleton,
   Tooltip,
-  useSize,
 } from '@corral/react/components';
 import { PanelRight, Pencil, Settings } from '@corral/react/icons';
-import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
-import { ProofBriefHero } from '../../pages/changes/ReviewPage.tsx';
 import { useServices } from '../../services.tsx';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
@@ -27,12 +25,10 @@ import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
 import { SentQuotes } from '../ReplySelection.tsx';
-import { RunChanges } from '../RunChanges.tsx';
 import { RunMessage } from '../RunMessage.tsx';
-import { RunRestoreOffer } from '../RunRestore.tsx';
+import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { TextAttachmentList } from '../TextAttachments.tsx';
-import { CHECKS_CHANGED } from '../workspaceEvents.ts';
 import { EntryStatus } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
 import { useRecordRead } from './runRecords.ts';
@@ -154,8 +150,7 @@ export function EntryCard({
         run={run}
         number={runs.findIndex((item) => item.runId === run.runId) + 1}
         nested
-        latest={runs.at(-1)?.runId === run.runId}
-        held={!canResend}
+        runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
         endActions={
@@ -288,58 +283,6 @@ export function EntryCard({
   );
 }
 
-/** A run with its status and, once it has one, its final result. */
-/** Each ended run's latest check of its own end state, when the session has checks. */
-type RunCheck = { name: string; state: 'running' | 'passed' | 'failed' | 'error' } | null;
-const GHOST_EDGE = {
-  default: { pull: '-ml-3', push: 'ml-3' },
-  compact: { pull: '-ml-2', push: 'ml-2' },
-};
-
-export const RunChecks = createContext<{ known: boolean; of: (runId: string) => RunCheck }>({
-  known: false,
-  of: () => null,
-});
-
-/** Matches checks to runs by tree: a check counts for a run only if it ran on the run's end. */
-export function useRunChecks(sessionId: string, runs: RunSummary[]) {
-  const { workspaces } = useServices();
-  const [value, setValue] = useState<{ known: boolean; map: Map<string, RunCheck> }>({
-    known: false,
-    map: new Map(),
-  });
-  const key = runs.map((r) => `${r.runId}:${r.status}`).join(',');
-  useEffect(() => {
-    void key;
-    if (!workspaces) return;
-    let live = true;
-    let reading = 0;
-    const read = async () => {
-      const mine = ++reading;
-      const copy = await workspaces.worktree(sessionId).catch(() => null);
-      if (!copy) return;
-      const [snapshots, checks] = await Promise.all([
-        workspaces.runSnapshots(sessionId),
-        workspaces.verifications(sessionId),
-      ]);
-      const map = new Map<string, RunCheck>();
-      for (const snapshot of snapshots.filter((x) => x.phase === 'end')) {
-        const check = checks.find((c) => c.tree === snapshot.tree);
-        map.set(snapshot.runId, check ? { name: check.name, state: check.state } : null);
-      }
-      if (live && mine === reading) setValue({ known: true, map });
-    };
-    const again = () => void read().catch(() => {});
-    again();
-    window.addEventListener(CHECKS_CHANGED, again);
-    return () => {
-      live = false;
-      window.removeEventListener(CHECKS_CHANGED, again);
-    };
-  }, [workspaces, sessionId, key]);
-  return { known: value.known, of: (runId: string) => value.map.get(runId) ?? null };
-}
-
 /**
  * The row of a run a request started, before the run list lists it: the three lines the run's
  * row draws before its record is read, so the row comes in the same place with the same size. The
@@ -371,8 +314,7 @@ export function RunCard({
   number,
   artifactMetadataVersion,
   nested = false,
-  latest = false,
-  held = false,
+  runs = [],
   onPanel,
   endActions,
 }: {
@@ -381,20 +323,16 @@ export function RunCard({
   number: number;
   artifactMetadataVersion: string;
   nested?: boolean;
-  latest?: boolean;
-  held?: boolean;
+  runs?: readonly RunSummary[];
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: ReactNode;
 }) {
   const { harnesses } = useServices();
   const t = useTranslations('Sessions');
-  const tf = useTranslations('Files');
-  const checks = useContext(RunChecks);
-  const check = checks.of(run.runId);
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
   const name = number > 0 ? t('runNumber', { number }) : run.runId;
-  const edge = useSize().variant === 'compact' ? GHOST_EDGE.compact : GHOST_EDGE.default;
+  const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
       aria-label={name}
@@ -409,6 +347,7 @@ export function RunCard({
         sessionId={run.sessionId ?? null}
         live={!ended}
         listedPresence={runPresence(run, [], [])}
+        changesBelow={countsChangedFiles(result)}
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
         {...(harnesses
@@ -419,46 +358,27 @@ export function RunCard({
           : {})}
         endActions={endActions}
         runLine={
-          <>
-            <Tooltip content={t('openRun')}>
-              <Button
-                variant="ghost"
-                data-testid="turn-run"
-                onClick={() => onPanel('run', { run: run.runId, view: 'run' })}
-              >
-                {/* The same mark on every link that opens beside the conversation. */}
-                <PanelRight />
-                <span className="tabular-nums">{name}</span>
-              </Button>
-            </Tooltip>
-            {ended && checks.known ? (
-              <span className="px-2" data-testid="run-check">
-                {check
-                  ? t('checked', { name: check.name, state: tf(`checkState.${check.state}`) })
-                  : t('notChecked')}
-              </span>
-            ) : null}
-          </>
+          <Tooltip content={t('openRun')}>
+            <Button
+              variant="ghost"
+              data-testid="turn-run"
+              onClick={() => onPanel('run', { run: run.runId, view: 'run' })}
+            >
+              {/* The same mark on every link that opens beside the conversation. */}
+              <PanelRight />
+              <span className="tabular-nums">{name}</span>
+            </Button>
+          </Tooltip>
         }
       />
-      {/* Only a session with a working copy has changes to review (its checks are known). */}
       {ended && run.sessionId ? (
-        <div className={`flex flex-wrap items-center gap-y-1 empty:hidden ${edge.pull}`}>
-          {checks.known ? (
-            <div className={edge.push}>
-              <RunChanges sessionId={run.sessionId} runId={run.runId} />
-            </div>
-          ) : null}
-          {held ? null : (
-            <RunRestoreOffer sessionId={run.sessionId} runId={run.runId} name={name} />
-          )}
-        </div>
-      ) : null}
-      {ended && checks.known && run.sessionId && latest ? (
-        <ProofBriefHero
+        <RunResult
+          result={result}
           sessionId={run.sessionId}
-          settled={`${run.runId}\n${run.status}`}
-          onOpen={() => onPanel('changes', { brief: true })}
+          runId={run.runId}
+          held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
+          runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
+          onOpenBrief={() => onPanel('changes', { brief: true })}
         />
       ) : null}
     </section>

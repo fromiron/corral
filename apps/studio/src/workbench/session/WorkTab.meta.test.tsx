@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { DirectiveView, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { emptyProjection } from '@corral/core';
-import { act, createContext } from 'react';
+import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -79,8 +79,6 @@ vi.mock('./SessionEntries.tsx', async () => {
       );
     },
     RunCard: () => null,
-    RunChecks: createContext(null),
-    useRunChecks: () => null,
   };
 });
 vi.mock('./Composer.tsx', () => ({ Composer: () => <textarea aria-label="Request" /> }));

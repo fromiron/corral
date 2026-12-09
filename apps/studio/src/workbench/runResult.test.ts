@@ -1,0 +1,133 @@
+import { ApiError } from '@corral/client';
+import { expect, it } from 'vitest';
+import {
+  bundleCheck,
+  EARLIER,
+  planFile,
+  resultBundle,
+  SELECTED,
+  wholeCopyPlan,
+} from './runResult.fixture.ts';
+import {
+  applyCommand,
+  applyRefusal,
+  hasResult,
+  planView,
+  receiptView,
+  resultSummary,
+  revertView,
+} from './runResult.ts';
+
+it('sets apart what will not be written and what this run did not change alone', () => {
+  const view = planView(
+    wholeCopyPlan([
+      planFile('own.ts'),
+      planFile('clash.ts', 'conflict'),
+      planFile('earlier.ts', 'apply', [EARLIER]),
+      planFile('both.ts', 'apply', [EARLIER, SELECTED]),
+      planFile('outside.ts', 'apply', [{ kind: 'outside_run' }]),
+      planFile('nobody.ts', 'apply', []),
+      planFile('same.ts', 'skip'),
+    ]),
+  );
+  expect(view.conflicts.map((file) => file.path)).toEqual(['clash.ts']);
+  expect(view.foreign.map((file) => file.path)).toEqual([
+    'earlier.ts',
+    'both.ts',
+    'outside.ts',
+    'nobody.ts',
+  ]);
+  expect(view.own.map((file) => file.path)).toEqual(['own.ts']);
+  expect(view.same).toBe(1);
+  expect(view.applying).toBe(5);
+});
+
+it('binds the consent to the plan that was read, under the person’s own operation', () => {
+  const plan = wholeCopyPlan([planFile('own.ts')]);
+  expect(applyCommand(plan, 'cmd_9')).toEqual({
+    operationId: 'cmd_9',
+    scope: plan.scope,
+    target: plan.target,
+    copyTree: plan.copyTree,
+    originalsHash: plan.originalsHash,
+    planDigest: plan.planDigest,
+  });
+});
+
+it.each([
+  ['copy_changed', 'changed'],
+  ['original_changed', 'changed'],
+  ['scope_mismatch', 'changed'],
+  ['nothing_to_apply', 'changed'],
+  ['snapshot_unavailable', 'refused'],
+] as const)('a revision conflict for %s is %s', (reason, expected) => {
+  expect(applyRefusal(new ApiError(409, 'REVISION_CONFLICT', 'conflict', { reason }))).toBe(
+    expected,
+  );
+});
+
+it('takes a lost or stored-but-unanswered apply as unconfirmed, and a denial as refused', () => {
+  expect(applyRefusal(new TypeError('fetch failed'))).toBe('unconfirmed');
+  expect(applyRefusal(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'))).toBe('unconfirmed');
+  expect(applyRefusal(new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'again'))).toBe('unconfirmed');
+  expect(applyRefusal(new ApiError(403, 'CAPABILITY_DENIED', 'held'))).toBe('refused');
+  expect(applyRefusal(new ApiError(409, 'RUN_ALREADY_ACTIVE', 'busy'))).toBe('refused');
+});
+
+it('counts a run’s checks on its end content only, a failure first', () => {
+  const summary = resultSummary(
+    resultBundle({
+      checks: [
+        bundleCheck('lint', 'pass'),
+        bundleCheck('unit', 'fail'),
+        bundleCheck('types', 'fail', { matchesFinalTree: false }),
+      ],
+    }),
+  );
+  expect(summary.checks).toEqual({ tone: 'fail', count: 1 });
+  expect(summary.files).toEqual({ count: 2, additions: 42, deletions: 7, counted: true });
+});
+
+it('says a run with a copy was not checked, and says nothing of checks without one', () => {
+  expect(resultSummary(resultBundle()).checks).toBe('none');
+  expect(
+    resultSummary(
+      resultBundle({
+        checks: [bundleCheck('lint', 'pass', { matchesFinalTree: false })],
+      }),
+    ).checks,
+  ).toBe('none');
+  const bare = resultBundle({
+    source: 'none',
+    changes: { kind: 'unavailable', reason: 'no_workspace' },
+  });
+  expect(resultSummary(bare).checks).toBeNull();
+  expect(hasResult(bare)).toBe(false);
+  expect(
+    hasResult(resultBundle({ changes: { kind: 'unavailable', reason: 'copy_replaced' } })),
+  ).toBe(true);
+});
+
+it('keeps what was written apart from what was not, and from what is not known', () => {
+  const view = receiptView({
+    files: [
+      { path: 'a', action: 'write', outcome: 'applied', reason: null },
+      { path: 'b', action: 'write', outcome: 'conflict', reason: 'original_changed' },
+      { path: 'c', action: 'write', outcome: 'unattempted', reason: 'interrupted' },
+      { path: 'd', action: 'write', outcome: 'uncertain', reason: 'interrupted' },
+      { path: 'e', action: 'write', outcome: 'skipped', reason: null },
+    ],
+  });
+  expect(view.applied).toBe(1);
+  expect(view.missed.map((file) => file.path)).toEqual(['b', 'c']);
+  expect(view.uncertain.map((file) => file.path)).toEqual(['d']);
+  const undone = revertView({
+    files: [
+      { path: 'a', outcome: 'reverted', reason: null },
+      { path: 'b', outcome: 'conflict', reason: 'original_changed' },
+      { path: 'e', outcome: 'skipped', reason: null },
+    ],
+  });
+  expect(undone.reverted).toBe(1);
+  expect(undone.kept.map((file) => file.path)).toEqual(['b']);
+});

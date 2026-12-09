@@ -154,3 +154,74 @@ it('notifies no item that was waiting at the first read, and a new one once', as
     vi.restoreAllMocks();
   }
 });
+
+it('presents new completion facts once from the mounted sidebar and opens their conversation outside the inbox', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  const fact = {
+    sessionId: otherSession.sessionId,
+    runId: 'run_finished',
+    outcome: 'failed',
+  } as const;
+  let cursor = 'before';
+  const runCompletions = vi.fn(async (after?: string) => ({
+    mode: 'notifications',
+    cursor,
+    facts: after === 'before' && cursor === 'done' ? [fact] : [],
+  }));
+  const settings = {
+    runNotificationSettings: async () => ({ mode: 'notifications', revision: 1 }),
+    runCompletions,
+  };
+  const listener =
+    vi.fn<(target: { kind: 'completion'; sessionId: string; runId: string }) => void>();
+  const bridge = {
+    onNotification: (callback: typeof listener) => {
+      listener.mockImplementation(callback);
+      return () => listener.mockReset();
+    },
+  };
+  Object.assign(services.workspaces, settings);
+  Object.assign(services.repository, { getSession: async () => otherSession });
+  Object.assign(fixture.desktop, bridge);
+  fixture.attention.mockResolvedValue([]);
+  fixture.inbox.mockResolvedValue([]);
+  fixture.desktop.notify.mockClear();
+  navigate.mockClear();
+  function View() {
+    useCorralSidebar();
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <View />
+        </IntlProvider>,
+      ),
+    );
+    expect(fixture.desktop.notify).not.toHaveBeenCalled();
+    cursor = 'done';
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    const target = { kind: 'completion' as const, sessionId: fact.sessionId, runId: fact.runId };
+    expect(fixture.desktop.notify.mock.calls).toEqual([['Run failed', otherSession.title, target]]);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(fixture.desktop.notify).toHaveBeenCalledTimes(1);
+    const inboxCount = fixture.inbox.mock.calls.length;
+    await act(async () => listener(target));
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/sessions/other_session' }),
+    );
+    expect(fixture.inbox.mock.calls.length).toBe(inboxCount);
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(services.repository, 'getSession');
+    for (const key of Object.keys(settings)) Reflect.deleteProperty(services.workspaces, key);
+    Reflect.deleteProperty(fixture.desktop, 'onNotification');
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});

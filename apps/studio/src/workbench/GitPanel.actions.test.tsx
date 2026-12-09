@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import type { GitSequenceState, GitStatus } from '@corral/contracts';
+import { ApiError } from '@corral/client';
+import type {
+  GitCommitMessageProposal,
+  GitCommitMessageProposalRequest,
+  GitSequenceState,
+  GitStatus,
+} from '@corral/contracts';
 import { forgetKeptInputs } from '@corral/react';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -931,3 +937,137 @@ it.each([false, true])(
     expect(writes).not.toHaveBeenCalled();
   },
 );
+
+function stagedProposal() {
+  const response = Promise.withResolvers<GitCommitMessageProposal>();
+  const proposeCommitMessage = vi.fn(
+    (_session: string, _request: GitCommitMessageProposalRequest, _signal: AbortSignal) =>
+      response.promise,
+  );
+  const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
+  const gitStatus = vi.fn(async () => ({
+    ...status({ staged: true }),
+    entries: [
+      stagedFile,
+      { ...stagedFile, path: 'outside.txt', indexStatus: '.', worktreeStatus: 'M' },
+    ],
+    commitMessageModelReady: true,
+  }));
+  const release = async () => {
+    const request = proposeCommitMessage.mock.calls[0]?.[1];
+    expect(request).toBeDefined();
+    await act(async () => response.resolve({ ...request!, message: 'Document the list' }));
+    await settled();
+  };
+  return { response, proposeCommitMessage, gitChange, gitStatus, release };
+}
+
+it('commits exactly the displayed staged set with a proposed message from one empty submit', async () => {
+  const model = stagedProposal();
+  const v = await mount(model);
+  expect(model.proposeCommitMessage).not.toHaveBeenCalled();
+  expect(v.field('Commit message')?.placeholder).toBe('Leave blank to generate a commit message');
+  await v.press('Commit 1 file');
+  expect(v.buttons('Writing message…')[0]?.disabled).toBe(true);
+  expect(v.buttons('Cancel')).toHaveLength(1);
+  await act(async () => v.field('Commit message')?.closest('form')?.requestSubmit());
+  expect(model.proposeCommitMessage).toHaveBeenCalledTimes(1);
+  const proposal = model.proposeCommitMessage.mock.calls[0]?.[1];
+  expect(proposal).toMatchObject({ target: copy, expect: { head: HEAD, indexHash: INDEX } });
+  expect(model.gitChange).not.toHaveBeenCalled();
+  await model.release();
+  expect(model.gitChange).toHaveBeenCalledTimes(1);
+  const command = model.gitChange.mock.calls[0]?.[1];
+  expect(command).toMatchObject({
+    kind: 'commit',
+    target: copy,
+    expect: proposal?.expect,
+    message: 'Document the list',
+    staged: ['src/list.ts'],
+    runHooks: true,
+  });
+  expect(command?.operationId).not.toBe(proposal?.operationId);
+  expect(v.container.textContent).toContain(t('done.commit'));
+});
+
+it.each(['type', 'cancel', 'leave'] as const)(
+  'discards a late commit proposal after %s',
+  async (action) => {
+    const model = stagedProposal();
+    const v = await mount(model);
+    await v.press('Commit 1 file');
+    const signal = model.proposeCommitMessage.mock.calls[0]?.[2];
+    expect(signal?.aborted).toBe(false);
+    if (action === 'type') {
+      await v.type('Commit message', 'My own title');
+      await v.press('Commit 1 file');
+      expect(model.gitChange.mock.calls[0]?.[1].message).toBe('My own title');
+    } else if (action === 'cancel') await v.press('Cancel');
+    else await cleanups.pop()?.();
+    expect(signal?.aborted).toBe(true);
+    await model.release();
+    expect(model.gitChange).toHaveBeenCalledTimes(action === 'type' ? 1 : 0);
+    expect(v.field('Commit message')?.value ?? '').toBe('');
+  },
+);
+
+it.each([
+  new ApiError(502, 'MODEL_UNAVAILABLE', 'MODEL_UNAVAILABLE', { reason: 'no_model' }),
+  new ApiError(403, 'CAPABILITY_DENIED', 'CAPABILITY_DENIED'),
+  new ApiError(409, 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_OUTCOME_UNKNOWN'),
+])('keeps manual entry and an explicit retry after a refused proposal ($code)', async (cause) => {
+  const model = stagedProposal();
+  model.proposeCommitMessage.mockRejectedValueOnce(cause);
+  const v = await mount(model);
+  await v.press('Commit 1 file');
+  const failure = "Couldn't write a commit message. Enter one or try again.";
+  expect(v.container.querySelector('[role=alert]')?.textContent).toBe(failure);
+  expect(model.gitChange).not.toHaveBeenCalled();
+  await v.press('Commit 1 file');
+  expect(model.proposeCommitMessage.mock.calls[1]?.[1].operationId).not.toBe(
+    model.proposeCommitMessage.mock.calls[0]?.[1].operationId,
+  );
+  expect(v.container.textContent).not.toContain(failure);
+  await v.type('Commit message', 'Written by hand');
+  await v.press('Commit 1 file');
+  expect(model.gitChange.mock.calls[0]?.[1].message).toBe('Written by hand');
+});
+
+it('refreshes the changed staged set without committing the earlier proposal', async () => {
+  const model = stagedProposal();
+  model.proposeCommitMessage.mockRejectedValueOnce(
+    new ApiError(409, 'REVISION_CONFLICT', 'REVISION_CONFLICT'),
+  );
+  const v = await mount(model);
+  const before = model.gitStatus.mock.calls.length;
+  await v.press('Commit 1 file');
+  expect(v.container.textContent).toContain(t('stateChanged'));
+  expect(model.gitStatus.mock.calls.length).toBeGreaterThan(before);
+  expect(model.gitChange).not.toHaveBeenCalled();
+});
+
+it('keeps the ordinary commit field when no model is ready', async () => {
+  const model = stagedProposal();
+  const v = await mount({
+    ...model,
+    gitStatus: async () => ({ ...status({ staged: true }), commitMessageModelReady: false }),
+  });
+  expect(v.field('Commit message')?.placeholder).toBe('Commit message');
+  expect(v.buttons('Commit 1 file')[0]?.disabled).toBe(true);
+  await v.type('Commit message', 'Manual title');
+  await v.press('Commit 1 file');
+  expect(model.proposeCommitMessage).not.toHaveBeenCalled();
+  expect(model.gitChange.mock.calls[0]?.[1].message).toBe('Manual title');
+});
+
+it('drops a successful late response when a refresh observes a different index', async () => {
+  const model = stagedProposal();
+  const v = await mount(model);
+  await v.press('Commit 1 file');
+  const changed = { ...(await model.gitStatus()), indexHash: 'e'.repeat(64) };
+  model.gitStatus.mockResolvedValue(changed);
+  await v.press(t('refresh'));
+  await model.release();
+  expect(v.container.textContent).toContain(t('stateChanged'));
+  expect(model.gitChange).not.toHaveBeenCalled();
+});

@@ -1,13 +1,19 @@
 import type { InboxItemView } from '@corral/client';
+import type { RunCompletionFact, RunNotificationMode } from '@corral/contracts';
+import { redactPortableText } from '@corral/core';
 
 export type NotificationTarget = Pick<
   InboxItemView,
   'kind' | 'sessionId' | 'runId' | 'terminalId' | 'executionId'
 >;
+export type CompletionTarget = Pick<RunCompletionFact, 'sessionId' | 'runId'> & {
+  kind: 'completion';
+};
+export type DesktopNotificationTarget = NotificationTarget | CompletionTarget;
+
 const key = (item: NotificationTarget) =>
   JSON.stringify([item.kind, item.sessionId, item.runId, item.terminalId, item.executionId]);
 
-/** Identity, never the session title or request body, crosses the native bridge. */
 export function inboxNotificationTargets(
   items: readonly InboxItemView[],
   previous: readonly NotificationTarget[] = [],
@@ -108,9 +114,8 @@ export function destinationHref(destination: InboxDestination): string {
   return query ? `${path}?${query}` : path;
 }
 
-/** Re-read the originating session's inbox: an old notification grants no action. */
 export async function notificationDestination(
-  target: NotificationTarget,
+  target: DesktopNotificationTarget,
   source: {
     getSession(id: string): Promise<{ projectId: string; archivedAt: string | null } | null>;
     inbox(projectId: string): Promise<InboxItemView[]>;
@@ -118,8 +123,76 @@ export async function notificationDestination(
 ): Promise<string | null> {
   const session = await source.getSession(target.sessionId);
   if (!session || session.archivedAt) return null;
+  if (target.kind === 'completion') return completionHref(target);
   const items = await source.inbox(session.projectId);
   if (!items.some((item) => key(item) === key(target))) return null;
   const destination = inboxDestination(target);
   return destination ? destinationHref(destination) : null;
+}
+
+export function completionHref(target: CompletionTarget) {
+  return `/sessions/${encodeURIComponent(target.sessionId)}`;
+}
+
+export function notificationSound(mode: RunNotificationMode | undefined) {
+  return mode === 'sound' || mode === 'notifications-and-sound';
+}
+
+export function notificationVisible(mode: RunNotificationMode) {
+  return mode === 'notifications' || mode === 'notifications-and-sound';
+}
+
+export async function presentRunCompletion(
+  fact: RunCompletionFact,
+  mode: RunNotificationMode,
+  surface: {
+    labels: Record<RunCompletionFact['outcome'], string>;
+    name: () => Promise<string | null>;
+    focused: () => boolean;
+    play: (outcome: RunCompletionFact['outcome']) => void;
+    open: (target: CompletionTarget) => void;
+    native?: (title: string, body: string, target: CompletionTarget) => Promise<boolean>;
+  },
+) {
+  if (notificationSound(mode)) surface.play(fact.outcome);
+  if (!notificationVisible(mode) || surface.focused()) return;
+  if (
+    !surface.native &&
+    (typeof Notification === 'undefined' || Notification.permission !== 'granted')
+  )
+    return;
+  const body = await surface.name();
+  if (body === null || surface.focused()) return;
+  const target: CompletionTarget = {
+    kind: 'completion',
+    sessionId: fact.sessionId,
+    runId: fact.runId,
+  };
+  const title = surface.labels[fact.outcome];
+  if (surface.native) {
+    await surface.native(title, body, target);
+    return;
+  }
+  const note = new Notification(title, { body, silent: true, tag: fact.runId });
+  note.onclick = () => {
+    note.close();
+    surface.open(target);
+  };
+}
+
+export function completionBody(
+  session: { sessionId: string; title: string; projectId: string },
+  projectName?: string,
+) {
+  const safeName = (value: string | undefined) => {
+    const name = value?.trim();
+    return name &&
+      name !== session.sessionId &&
+      name !== session.projectId &&
+      !/\b[A-Za-z]:\//u.test(name) &&
+      redactPortableText(name) === name
+      ? name
+      : null;
+  };
+  return safeName(session.title) ?? safeName(projectName);
 }

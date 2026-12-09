@@ -11,7 +11,6 @@ import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { ExcludedPaths } from './CheckpointPanel.tsx';
-import { useRunResultBundle } from './runResultData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 type Planned = CheckpointRestorePlan & { operationId: string };
@@ -25,19 +24,6 @@ const CHANGE = { A: 'restored', D: 'removed' } as const;
 export function restorePointOf(bundle: RunResultBundle | undefined): BundlePoint | null {
   if (!bundle?.restorePoint || bundle.changes.kind === 'unavailable') return null;
   return bundle.changes.files.length ? bundle.restorePoint : null;
-}
-
-export function RunRestoreOffer({
-  sessionId,
-  runId,
-  name,
-}: {
-  sessionId: string;
-  runId: string;
-  name: string;
-}) {
-  const point = restorePointOf(useRunResultBundle(sessionId, runId).value);
-  return point ? <RunRestore sessionId={sessionId} name={name} point={point} /> : null;
 }
 
 export function RunRestore({
@@ -102,8 +88,9 @@ export function RunRestore({
   return (
     <>
       <Button
-        variant="ghost"
+        variant="tertiary"
         leadingIcon={History}
+        className="self-start"
         data-testid="run-restore"
         loading={busy && !open}
         onClick={() => void read()}

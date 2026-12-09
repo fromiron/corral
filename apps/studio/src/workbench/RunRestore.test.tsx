@@ -1,27 +1,23 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
-import type { CheckpointRestorePlan, RunResultBundle } from '@corral/contracts';
+import type { BundlePoint, CheckpointRestorePlan } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { RunRestoreOffer } from './RunRestore.tsx';
+import { RunRestore } from './RunRestore.tsx';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 
 const M = messages.Checkpoints.run;
-const point = { checkpointId: 'before', manifestHash: 'b'.repeat(64), target: 'working_copy' };
-const snapshot = (paths: string[]) => ({
-  kind: 'snapshot',
-  from: 'a'.repeat(40),
-  to: 'c'.repeat(40),
-  files: paths.map((path) => ({ path })),
-});
-const bundleOf = (part: Partial<RunResultBundle>) =>
-  ({ sessionId: 'session', runId: 'run', restorePoint: point, ...part }) as RunResultBundle;
+const point: BundlePoint = {
+  checkpointId: 'before',
+  manifestHash: 'b'.repeat(64),
+  target: 'working_copy',
+};
 const planOf = (part: Partial<CheckpointRestorePlan> = {}): CheckpointRestorePlan => ({
   target: 'working_copy',
   checkpointId: 'before',
@@ -42,10 +38,9 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mount(bundle: RunResultBundle, workspaces: Record<string, unknown> = {}) {
+async function mount(workspaces: Record<string, unknown> = {}, at: BundlePoint = point) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const api = {
-    runResultBundle: vi.fn(async () => bundle),
     planCheckpointRestore: vi.fn(async () => planOf()),
     restoreCheckpoint: vi.fn(async () => ({ state: 'applied' })),
     ...workspaces,
@@ -57,7 +52,7 @@ async function mount(bundle: RunResultBundle, workspaces: Record<string, unknown
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunRestoreOffer sessionId="session" runId="run" name="Run #2" />
+        <RunRestore sessionId="session" name="Run #2" point={at} />
       </IntlProvider>,
     ),
   );
@@ -73,7 +68,7 @@ async function mount(bundle: RunResultBundle, workspaces: Record<string, unknown
 it('one press shows what goes back, and one more restores it and says so', async () => {
   const changed = vi.fn();
   window.addEventListener(WORKSPACE_CHANGED, changed);
-  const f = await mount(bundleOf({ changes: snapshot(['src/app.ts']) as never }));
+  const f = await mount();
   expect(f.dialog()).toBeNull();
   await f.press(M.action);
   expect(f.api.planCheckpointRestore).toHaveBeenCalledExactlyOnceWith(
@@ -104,24 +99,8 @@ it('one press shows what goes back, and one more restores it and says so', async
   window.removeEventListener(WORKSPACE_CHANGED, changed);
 });
 
-it.each([
-  ['a run that changed no file', bundleOf({ changes: snapshot([]) as never })],
-  [
-    'a run whose record cannot be proven',
-    bundleOf({ changes: { kind: 'unavailable', reason: 'snapshot_missing' } }),
-  ],
-  [
-    'a run without a restore point',
-    bundleOf({ changes: snapshot(['a.txt']) as never, restorePoint: null }),
-  ],
-])('%s offers no restore', async (_name, bundle) => {
-  const f = await mount(bundle);
-  expect(f.api.runResultBundle).toHaveBeenCalledExactlyOnceWith('session', 'run');
-  expect(f.button(M.action)).toBeUndefined();
-});
-
 it('a tree that already matches says so and offers nothing to press', async () => {
-  const f = await mount(bundleOf({ changes: snapshot(['src/app.ts']) as never }), {
+  const f = await mount({
     planCheckpointRestore: vi.fn(async () => planOf({ files: [] })),
   });
   await f.press(M.action);
@@ -134,7 +113,7 @@ it('files that changed after the list was read are not restored; reading again m
     .fn()
     .mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'private'))
     .mockResolvedValueOnce({ state: 'applied' });
-  const f = await mount(bundleOf({ changes: snapshot(['src/app.ts']) as never }), {
+  const f = await mount({
     restoreCheckpoint,
   });
   await f.press(M.action);
@@ -156,7 +135,7 @@ it('another failure keeps the plan, and the same press sends the same operation 
     .fn()
     .mockRejectedValueOnce(new Error('network'))
     .mockResolvedValueOnce({ state: 'applied' });
-  const f = await mount(bundleOf({ changes: snapshot(['src/app.ts']) as never }), {
+  const f = await mount({
     restoreCheckpoint,
   });
   await f.press(M.action);
@@ -172,7 +151,7 @@ it('a plan that cannot be read says so and reads again on request', async () => 
     .fn()
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValueOnce(planOf());
-  const f = await mount(bundleOf({ changes: snapshot(['src/app.ts']) as never }), {
+  const f = await mount({
     planCheckpointRestore,
   });
   await f.press(M.action);
@@ -182,16 +161,7 @@ it('a plan that cannot be read says so and reads again on request', async () => 
 });
 
 it('an original-folder run names its target, what it leaves alone, and a partial result', async () => {
-  const original = { ...point, target: 'original' } as const;
   const f = await mount(
-    bundleOf({
-      restorePoint: original,
-      changes: {
-        kind: 'direct_commands',
-        files: [{ path: 'a.txt', before: null, after: { mode: '100644', oid: 'f'.repeat(40) } }],
-        incomplete: false,
-      },
-    }),
     {
       planCheckpointRestore: vi.fn(async () =>
         planOf({
@@ -203,6 +173,7 @@ it('an original-folder run names its target, what it leaves alone, and a partial
       ),
       restoreCheckpoint: vi.fn(async () => ({ state: 'partial' })),
     },
+    { ...point, target: 'original' },
   );
   await f.press(M.action);
   expect(f.dialog()?.textContent).toContain(messages.Checkpoints.original);
