@@ -20,6 +20,7 @@ import {
   type QueuedSteeringReceipt,
   RecordedAutoReasoning,
   RecordedAutoRouteLevel,
+  RoleSkillRef,
   RunInput,
   type RunReference,
   RunReferences,
@@ -167,6 +168,7 @@ export interface SessionEntry {
  * come from the entry and the run it follows, and the session from the entry's session.
  */
 export const SessionEntryStart = z.strictObject({
+  invokedSkill: RoleSkillRef.optional(),
   harness: HarnessBindingRef.optional(),
   permissionMode: PermissionMode.optional(),
   taskScope: RunInput.shape.taskScope,

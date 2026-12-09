@@ -92,6 +92,7 @@ import {
   ROLE_SKILLS_MINIMAL_BINDING,
   RoleHarnessResolutionError,
   RoleMcpToolProblemReason,
+  type RoleSkillRef,
   RunCommand,
   RunEvent,
   type RunEventType,
@@ -2183,6 +2184,7 @@ export class Coordinator {
       meetingHandoff?: RunSnapshot['meetingHandoff'];
       scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
       goalWork?: GoalWork;
+      invokedSkill?: RoleSkillRef;
     },
   ): StartRunResult {
     return this.startRunWithRecovery(
@@ -2195,6 +2197,7 @@ export class Coordinator {
       flow?.meetingHandoff,
       flow?.scheduledOccurrence,
       flow?.goalWork,
+      flow?.invokedSkill,
     );
   }
 
@@ -2267,6 +2270,7 @@ export class Coordinator {
     handoff?: RunSnapshot['meetingHandoff'],
     scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'],
     goalWork?: GoalWork,
+    invokedSkill?: RoleSkillRef,
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -2836,6 +2840,13 @@ export class Coordinator {
         )
           role.harness = { ...sessionHarness };
     }
+    const skillNode = invokedSkill
+      ? planned.definition.nodes.find(
+          (node) => node.type === 'agent' && node.invocation === 'scheduled',
+        )
+      : undefined;
+    const skillRole = skillNode?.type === 'agent' ? skillNode.roleId : undefined;
+    let invocation: RunSnapshot['invokedSkill'];
     const outsideProjectMcp = advisorRoleIds(planned.definition);
     for (const node of planned.definition.nodes)
       if (node.type === 'agent' && sharedOutriderNodeIds?.includes(node.id))
@@ -2857,6 +2868,18 @@ export class Coordinator {
           request.sessionId,
         );
         if (projectRole) Object.assign(role, projectRole);
+      }
+      if (invokedSkill && role.id === skillRole) {
+        if (role.externalAgentId)
+          return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
+        const skills = role.skills ?? [];
+        if (
+          !skills.some(
+            (ref) =>
+              ref.resourceHash === invokedSkill.resourceHash && ref.entry === invokedSkill.entry,
+          )
+        )
+          role.skills = [...skills, invokedSkill];
       }
       if (!needsHarness(role)) continue;
       // With no resolver (the browser demo), a mock run treats a skills-only role as having none.
@@ -2918,6 +2941,16 @@ export class Coordinator {
             message:
               'Linux isolation requires a content-only strict harness; native tools are unavailable',
           });
+        if (invokedSkill && role.id === skillRole && skillNode) {
+          const selected = snapshot.resources.find(
+            (r) =>
+              r.kind === 'skill' &&
+              r.hash === invokedSkill.resourceHash &&
+              r.entry === invokedSkill.entry,
+          );
+          if (selected?.skillName)
+            invocation = { ...invokedSkill, name: selected.skillName, nodeId: skillNode.id };
+        }
         harnesses[role.id] = snapshot;
       } catch (error) {
         const problem = error instanceof RoleHarnessResolutionError ? error.mcpProblem : undefined;
@@ -3109,7 +3142,10 @@ export class Coordinator {
         ? branch.source.snapshot.meetingHandoff
         : undefined) ??
       handoff;
+    if (invokedSkill && !invocation)
+      return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
     const snapshot: RunSnapshot = {
+      ...(invocation ? { invokedSkill: invocation } : {}),
       ...(meetingHandoff ? { meetingHandoff } : {}),
       ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
@@ -7948,6 +7984,18 @@ export class Coordinator {
         ...perBinding.flat(),
       ],
     };
+    const invocation = run.snapshot.invokedSkill;
+    if (invocation?.nodeId === spec.nodeId) {
+      input.inputs = [
+        {
+          name: 'brief',
+          kind: 'run_input',
+          artifactVersionId: null,
+          text: '/skill:' + invocation.name,
+        },
+        ...input.inputs,
+      ];
+    }
     if (requiredSources.size) {
       const { iterationId } = spec;
       const targetVersions = new Set(

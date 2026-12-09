@@ -265,6 +265,7 @@ export type { SessionTitle };
 
 /** POST /api/v1/runs/auto. */
 export interface AutoRunStart {
+  invokedSkill?: import('@corral/contracts').RoleSkillRef;
   goal?: import('@corral/contracts').ConversationGoalInput;
   harness?: import('@corral/contracts').HarnessBindingRef;
   permissionMode?: import('@corral/contracts').PermissionMode;
@@ -3661,6 +3662,14 @@ export class WorkspacesApi {
   }
   sessionTitles(projectId: string): Promise<SessionTitle[]> {
     return this.send(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
+  }
+  githubCandidates(
+    sessionId: string,
+    query = '',
+  ): Promise<{ items: { kind: 'issue' | 'pull_request'; number: number; title: string }[] }> {
+    return this.http.json(
+      `/sessions/${encodeURIComponent(sessionId)}/github-candidates?q=${encodeURIComponent(query)}`,
+    );
   }
   pinContext(sessionId: string, input: ContextPinRequest): Promise<{ attachment: TextAttachment }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/context-pin`, 'POST', input);

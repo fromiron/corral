@@ -70,6 +70,7 @@ import {
   ResumeRuntimeRequest,
   ReviewDecisionRequest,
   ReviewGuideFileRequest,
+  RoleSkillRef,
   type RunEvent,
   RunInput,
   RunReferences,
@@ -163,7 +164,7 @@ import {
 import { CliStart, startCliRun } from './cli-runs.ts';
 import { CliSessionImport, type CliSessionImportOptions } from './cli-session-import.ts';
 import { clientErrorHandler } from './client-errors.ts';
-import { pinContext } from './context-pins.ts';
+import { type ContextPinDeps, listGitHubCandidates, pinContext } from './context-pins.ts';
 import { ConversationDrafts } from './conversation-drafts.ts';
 import { GoalRunner } from './conversation-goals.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
@@ -526,6 +527,7 @@ const ExplainRequest = z.strictObject({
 // A queued entry saves the same choices as its start snapshot (SessionEntryStart).
 const AutoRunRequest = SessionEntryStart.extend({
   goal: ConversationGoalInput.optional(),
+  invokedSkill: RoleSkillRef.optional(),
   schemaVersion: SchemaVersion,
   commandId: Identifier,
   sessionId: Identifier,
@@ -2454,6 +2456,7 @@ async function createCorralServer(
           {
             ...(options?.flow ? flowHarness(request.sessionId, request.mode) : {}),
             goalWork: options?.goalWork,
+            invokedSkill: options?.invokedSkill,
             meetingHandoff: handoffStarts.get(request.commandId)?.meetingHandoff,
             scheduledOccurrence: admission?.origin,
           },
@@ -2727,6 +2730,7 @@ async function createCorralServer(
         sessionId: body.sessionId,
         brief: body.brief,
         ...(body.goal ? { goal: body.goal } : {}),
+        ...(body.invokedSkill ? { invokedSkill: body.invokedSkill } : {}),
         choice: body.choice,
         mode: body.mode,
         ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
@@ -3544,32 +3548,50 @@ async function createCorralServer(
       }
     },
   );
+  const contextPinDeps: ContextPinDeps = {
+    session: (id) => corrals.getSession(id),
+    runs: () => coordinator.listRuns(),
+    turn: (runId) => coordinator.getConversationTurn(runId),
+    folders: async (id, projectId) => {
+      const copy = files.copyOf(id);
+      const bound = db
+        .prepare('SELECT root_path FROM workspace_bindings WHERE project_id=?')
+        .get(projectId) as { root_path: string } | undefined;
+      return {
+        repository: copy?.worktree ?? bound?.root_path ?? null,
+        roots: [copy?.worktree, copy?.root, bound?.root_path].filter((root): root is string =>
+          Boolean(root),
+        ),
+      };
+    },
+    gh,
+    now,
+  };
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/github-candidates',
+    async (request, reply) => {
+      const query = z.strictObject({ q: z.string().max(200).optional() }).safeParse(request.query);
+      if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'SCHEMA_INVALID');
+      const result = await listGitHubCandidates(
+        contextPinDeps,
+        request.params.sessionId,
+        query.data.q ?? '',
+      );
+      return result.ok
+        ? { items: result.items }
+        : fail(
+            reply,
+            result.code,
+            result.message,
+            undefined,
+            'reason' in result ? result.reason : undefined,
+          );
+    },
+  );
   app.post<SessionParams>('/api/v1/sessions/:sessionId/context-pin', async (request, reply) => {
     const input = parse(ContextPinRequest, request, reply);
     if (!input) return reply;
-    const pinned = await pinContext(
-      {
-        session: (id) => corrals.getSession(id),
-        runs: () => coordinator.listRuns(),
-        turn: (runId) => coordinator.getConversationTurn(runId),
-        folders: async (id, projectId) => {
-          const copy = files.copyOf(id);
-          const bound = db
-            .prepare('SELECT root_path FROM workspace_bindings WHERE project_id=?')
-            .get(projectId) as { root_path: string } | undefined;
-          return {
-            repository: copy?.worktree ?? bound?.root_path ?? null,
-            roots: [copy?.worktree, copy?.root, bound?.root_path].filter((root): root is string =>
-              Boolean(root),
-            ),
-          };
-        },
-        gh,
-        now,
-      },
-      request.params.sessionId,
-      input,
-    );
+    const pinned = await pinContext(contextPinDeps, request.params.sessionId, input);
     return pinned.ok
       ? { attachment: pinned.attachment }
       : fail(reply, pinned.code, pinned.message, undefined, pinned.reason);
