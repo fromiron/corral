@@ -172,3 +172,12 @@ it('recovers a lost delete response with the original ID and never infers deleti
   expect(f.remove.mock.calls[1]?.[1]).toEqual(f.remove.mock.calls[0]?.[1]);
   expect(f.container.textContent).toContain('Remote branch deleted');
 });
+
+it('labels a previously merged head as historical when only the ordinary PR read is available', async () => {
+  const f = await setup();
+  await f.render(merged);
+  expect(f.container.textContent).toContain('Head at merge');
+  expect(f.container.textContent).toContain(target.head.commit.slice(0, 7));
+  expect(f.container.textContent).not.toContain('Remote branch deleted');
+  expect(button('Delete remote branch')).toBeUndefined();
+});

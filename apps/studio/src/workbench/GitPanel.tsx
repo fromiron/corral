@@ -840,6 +840,10 @@ export function GitPanel({
           ? { remoteTip: remoteReview.tip }
           : {})}
         onRemoteClose={() => setRemoteReview(null)}
+        onRemoteRefresh={(tip) => {
+          setRemoteReview({ target: sequence.target, tip });
+          setRevision((value) => value + 1);
+        }}
         {...(mergeBranch ? { preferredBranch: mergeBranch } : {})}
         openReview={Boolean(arrival && arrival.branch === mergeBranch && arrival.under === status)}
       />

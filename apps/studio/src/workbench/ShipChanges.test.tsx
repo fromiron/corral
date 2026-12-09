@@ -299,3 +299,19 @@ it('keeps the commit and sends no push when the existing PR destination check re
   expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit']);
   expect(f.open).not.toHaveBeenCalled();
 });
+
+it('continues at push after a lost commit response is confirmed by its receipt', async () => {
+  const f = await setup();
+  f.recover();
+  const accepted = f.gitChange.getMockImplementation()!;
+  f.gitChange.mockImplementationOnce(async (id, cmd) => {
+    await accepted(id, cmd);
+    throw new TypeError('connection lost');
+  });
+  await click('Commit, push and open PR');
+  await click('Check status');
+  expect(button('Check status')).toBeUndefined();
+  await click('Push');
+  expect(f.gitChange.mock.calls.map(([, cmd]) => cmd.kind)).toEqual(['commit', 'push']);
+  expect(f.open).toHaveBeenCalledOnce();
+});

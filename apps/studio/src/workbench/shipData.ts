@@ -300,7 +300,14 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
       const open =
         live.kind === 'open' && live.branch === seen.head.branch ? linkOf(live.pr) : null;
       const g: Shipment = {
-        ids: { commitId: newId('git'), pushId: newId('git'), prId: newId('pr') },
+        ids:
+          group &&
+          !group.sent &&
+          canonicalJson(group.target) === canonicalJson(target) &&
+          group.from.head === seen.head.oid &&
+          group.from.indexHash === seen.indexHash
+            ? group.ids
+            : { commitId: newId('git'), pushId: newId('git'), prId: newId('pr') },
         target,
         branch: seen.head.branch,
         from: { head: seen.head.oid, indexHash: seen.indexHash },
@@ -310,13 +317,14 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
         defaultBranch: def,
         ...(open ? { link: open } : {}),
       };
+      save(g);
       let text = message.trim();
       if (!text) {
         const controller = new AbortController();
         generating.current = controller;
         try {
           const proposed = await proposal(
-            { operationId: newId('message'), target, expect: g.from },
+            { operationId: g.ids.commitId + '_message', target, expect: g.from },
             controller.signal,
           );
           controller.signal.throwIfAborted();
@@ -326,11 +334,18 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
           )
             throw changed();
           text = proposed.message;
+        } catch (e) {
+          if (
+            controller.signal.aborted ||
+            (e instanceof ApiError && e.code === 'REVISION_CONFLICT')
+          )
+            throw e;
+          setError('message');
+          return;
         } finally {
           if (generating.current === controller) generating.current = null;
         }
       }
-      save(g);
       await commitOrPush(g, {
         kind: 'commit',
         target,
@@ -351,7 +366,8 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
     go(async () => {
       if (!group) return;
       const p = await readProgress(group);
-      if (p.pr?.state === 'succeeded') return;
+      const sent = group.sent ? p[group.sent] : null;
+      if (sent && !uncertain(sent)) return;
       if (group.sent === 'pr' && group.request) {
         const observed = await serverResult(api?.pullRequest(sessionId, true));
         const pr =
@@ -362,7 +378,8 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
               : null;
         const wanted = group.request;
         if (
-          pr && pr.url.toLowerCase() ===
+          pr &&
+          pr.url.toLowerCase() ===
             ('https://github.com/' + wanted.repository + '/pull/' + pr.number).toLowerCase() &&
           pr.headSha === wanted.head.commit &&
           pr.headRefName === wanted.head.branch &&

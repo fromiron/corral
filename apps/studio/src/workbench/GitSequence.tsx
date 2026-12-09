@@ -37,6 +37,7 @@ interface Props {
   preferredBranch?: string;
   remoteTip?: GitRefTip;
   onRemoteClose?(): void;
+  onRemoteRefresh?(tip: GitRefTip): void;
   openReview?: boolean;
   said?: ReactNode;
 }
@@ -71,6 +72,7 @@ function SequenceControls({
   preferredBranch,
   remoteTip,
   onRemoteClose,
+  onRemoteRefresh,
   openReview = false,
   said,
 }: Props) {
@@ -390,7 +392,7 @@ function SequenceControls({
                     <Button
                       size="compact"
                       variant="tertiary"
-                      onClick={() => prepare('rebase', currentTip)}
+                      onClick={() => onRemoteRefresh?.(currentTip)}
                     >
                       {tg('refresh')}
                     </Button>

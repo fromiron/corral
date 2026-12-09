@@ -36,6 +36,11 @@ export function PullRequestSettlement({
       sessionId={sessionId}
       number={summary.number}
       url={summary.url}
+      historicalHead={
+        summary.state === 'merged' && summary.headSha && summary.headRefName
+          ? { branch: summary.headRefName, commit: summary.headSha }
+          : null
+      }
       target={view.kind === 'open' ? view.mergeTarget : undefined}
       onChanged={onChanged}
     />
@@ -46,12 +51,14 @@ function Actions({
   sessionId,
   number,
   url,
+  historicalHead,
   target,
   onChanged,
 }: {
   sessionId: string;
   number: number;
   url: string;
+  historicalHead: PullRequestMergeTarget['head'] | null;
   target: PullRequestMergeTarget | undefined;
   onChanged(): void;
 }) {
@@ -70,7 +77,7 @@ function Actions({
       {branch.branch} {shortHash(branch.commit)}
     </code>
   );
-  const recordHead = record?.merged && record.target.head;
+  const recordHead = record?.merged ? record.target.head : historicalHead;
   const confirm = async () => {
     if (!review || stale || busy) return;
     const v = review;
@@ -79,16 +86,18 @@ function Actions({
   };
   return (
     <>
-      {recordHead && record?.merged ? (
+      {recordHead ? (
         <span className="flex flex-wrap items-center gap-2 text-caption">
-          <span>
-            {t('merged')}{' '}
-            <code title={record.merged.mergeCommit}>{shortHash(record.merged.mergeCommit)}</code>
-          </span>
+          {record?.merged ? (
+            <span>
+              {t('merged')}{' '}
+              <code title={record.merged.mergeCommit}>{shortHash(record.merged.mergeCommit)}</code>
+            </span>
+          ) : null}
           <span>
             {t('headAtMerge')} {ref(recordHead)}
           </span>
-          {record.deleted ? <span role="status">{t('deleted')}</span> : null}
+          {record?.deleted ? <span role="status">{t('deleted')}</span> : null}
         </span>
       ) : null}
       {record?.pending ? (

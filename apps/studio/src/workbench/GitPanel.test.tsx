@@ -918,6 +918,8 @@ it('pages commits against the original head, reads a pinned file, wraps locally 
   await vi.waitFor(() => expect(f.container.textContent).toContain('Git.history.changed'));
   expect(f.container.textContent).not.toContain('private backend detail');
   stale = false;
-  await act(async () => f.container.querySelector<HTMLButtonElement>('[role="alert"] button')?.click());
+  await act(async () =>
+    f.container.querySelector<HTMLButtonElement>('[role="alert"] button')?.click(),
+  );
   await vi.waitFor(() => expect(file()).toBeDefined());
 });

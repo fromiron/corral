@@ -874,3 +874,54 @@ it('opens and reopens the fetched rebase review from the failed pull, writing on
     }),
   );
 });
+
+it.each([false, true])(
+  'does not apply a missing or moved pull target and rereads the sequence on refresh (offered: %s)',
+  async (offered) => {
+    const original = { ref: 'refs/remotes/origin/release', commit: '1'.repeat(40) },
+      current = { ...original, commit: '2'.repeat(40) };
+    const base = sequenceFixture();
+    const sequence = vi.fn(async () => ({ ...(await base.gitSequence()), upstream: current }));
+    const writes = vi.fn();
+    const view = await mount({
+      gitStatus: async () => status({ upstream: { name: 'origin/release', ahead: 0, behind: 1 } }),
+      gitSequence: sequence,
+      gitChange: async (_id: string, c: Command) => ({
+        operationId: c.operationId,
+        target: copy,
+        state: 'failed',
+        kind: 'git.pull',
+        result: {
+          kind: 'error',
+          code: 'REVISION_CONFLICT',
+          reason: 'non_fast_forward',
+          message: '',
+          ...(offered ? { rebaseTarget: original } : {}),
+          intent: { command: c },
+        },
+      }),
+      changeGitSequence: writes,
+      projectGitAuthor: async () => ({
+        source: 'git',
+        author: { name: 'Pat', email: 'pat@example.test' },
+      }),
+    });
+    await view.press(t('pull'));
+    if (!offered) {
+      expect(view.buttons('Rebase onto origin/release')).toHaveLength(0);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    } else {
+      const dialog = () => document.querySelector('[role="dialog"]');
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain(ts('changed')));
+      expect(view.buttons(ts('run.rebase'))[0]?.disabled).toBe(true);
+      const n = sequence.mock.calls.length;
+      const refresh = [...dialog()!.querySelectorAll('button')].find(
+        (b) => b.textContent === t('refresh'),
+      );
+      await act(async () => refresh?.click());
+      await vi.waitFor(() => expect(sequence.mock.calls.length).toBeGreaterThan(n));
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain(current.commit.slice(0, 7)));
+    }
+    expect(writes).not.toHaveBeenCalled();
+  },
+);
