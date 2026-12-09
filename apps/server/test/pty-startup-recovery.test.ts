@@ -8,7 +8,6 @@ import type { TerminalCreate, TerminalIdentity } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate } from '@corral/testkit';
 import { expect, it } from 'vitest';
-import { ReviewService } from '../src/files/review.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
@@ -19,6 +18,7 @@ import {
   type PtyLaunchEvidence,
   waitForPtySession,
 } from '../src/processes/pty-session.ts';
+import { readInbox } from '../src/session-inbox.ts';
 
 it.skipIf(process.platform !== 'linux')(
   'a real spawned PTY with interrupted identity capture recovers from persisted proof after an app restart',
@@ -167,8 +167,8 @@ it.skipIf(process.platform !== 'linux')(
         worktreeRoot: join(root, 'copies'),
         forbidden: [],
       });
-      const inbox = new ReviewService({ db, files, clock });
-      const pending = () => inbox.terminalAttention().map((t) => t.terminalId);
+      const reopened = db;
+      const pending = () => readInbox(reopened, { terminalsOnly: true }).map((t) => t.terminalId);
       expect(pending()).toEqual(['term_one', 'term_two']);
       const session = 'terminal_session';
       const initial = (await files.terminals.list(session)).terminals;
