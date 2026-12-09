@@ -174,6 +174,19 @@ it('keys the page owns are left alone, and IME composition always is', () => {
   expect(pageKey(key({ key: 'k', code: 'KeyK', control: true }), chords, true)).toBeNull();
 });
 
+it('keeps Mod+F in the embedded page and never forwards its rebound conversation find shortcut', () => {
+  const chords = pageShortcuts({
+    'search.conversation': { mod: true, key: 'g' },
+    'search.contents': { mod: true, shift: true, key: 'f' },
+  });
+  expect(pageKey(key('f', { control: true }), chords, false)).toEqual({ action: 'find' });
+  expect(pageKey(key('g', { control: true }), chords, false)).toBeNull();
+  expect(pageKey(key('F', { control: true, shift: true }), chords, false)).toEqual({
+    action: 'shortcut',
+    id: 'search.contents',
+  });
+});
+
 it('a rebinding from the host replaces the app chords; Mod+R and zoom stay fixed', () => {
   const chords = pageShortcuts({
     palette: { mod: true, key: 'p' },

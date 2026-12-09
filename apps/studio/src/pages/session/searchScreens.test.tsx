@@ -1,0 +1,244 @@
+// @vitest-environment jsdom
+import assert from 'node:assert/strict';
+import { enMessages as m } from '@corral/react';
+import { act } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { registeredCommands } from '../../commandRegistry.ts';
+import { createShellWorld, mountShell, stubBrowser } from './sessionShell.fixture.tsx';
+
+beforeEach(() => {
+  stubBrowser();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function shortcut(element: HTMLElement, shift = false) {
+  const event = new KeyboardEvent('keydown', {
+    key: 'f',
+    code: 'KeyF',
+    ctrlKey: true,
+    shiftKey: shift,
+    bubbles: true,
+    cancelable: true,
+  });
+  element.dispatchEvent(event);
+  return event;
+}
+async function type(field: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+it('retries only the conversation worktree when project content search cannot read its target', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const api = world.services.workspaces;
+  assert(api);
+  const readCopy = vi.spyOn(api, 'worktree').mockRejectedValue(new Error('unavailable'));
+  const content = vi.spyOn(api, 'searchContents');
+  const readSource = vi.spyOn(api, 'readFile');
+  const shell = await mountShell(world, [`/sessions/${world.sessionId}`]);
+  try {
+    await act(async () => {
+      shortcut(document.body, true);
+    });
+    const dialog = () =>
+      document.querySelector<HTMLElement>('[role="dialog"][aria-label="Search project contents"]');
+    await vi.waitFor(() => expect(dialog()).toBeInstanceOf(HTMLElement));
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('Couldn’t read the worktree'));
+    const count = readCopy.mock.calls.length;
+    const retry = [...(dialog()?.querySelectorAll('button') ?? [])].find(
+      (b) => b.textContent === 'Try again',
+    );
+    assert(retry);
+    await act(async () => retry.click());
+    await vi.waitFor(() => expect(readCopy.mock.calls.length).toBeGreaterThan(count));
+    expect(readCopy.mock.calls.at(-1)?.[0]).toBe(world.sessionId);
+    expect(content).not.toHaveBeenCalled();
+    expect(readSource.mock.calls.some(([scope]) => scope.kind === 'project')).toBe(false);
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('remembers only the explicit transcript switch, including off, before the first read in that workspace', async () => {
+  const world = await createShellWorld({ server: true });
+  const api = world.services.workspaces;
+  assert(api);
+  const read = vi.spyOn(api, 'searchSessions').mockImplementation(async (q) => ({
+    indexVersion: 1,
+    scope: q.includeTranscript ? 'private_transcript' : 'metadata',
+    total: 0,
+    hits: [],
+  }));
+  const open = async () => {
+    const shell = await mountShell(world, [`/sessions/${world.sessionId}`]);
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('corral:search-sessions', { detail: 'fixture-needle' }));
+    });
+    await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: 10_000 });
+    const control =
+      document.querySelector<HTMLButtonElement>(
+        `[role="switch"][aria-label="${m.SessionSearch.private}"]`,
+      ) ?? [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] [role="switch"]')][0];
+    assert(control);
+    return { shell, control };
+  };
+  const first = await open();
+  try {
+    expect(read.mock.calls[0]?.[0].includeTranscript).toBe(false);
+    await act(async () => first.control.click());
+    await vi.waitFor(() => expect(read.mock.calls.at(-1)?.[0].includeTranscript).toBe(true));
+  } finally {
+    await first.shell.unmount();
+  }
+  const preference = Object.keys(localStorage).filter((key) =>
+    key.startsWith('corral:private-transcript-search:'),
+  );
+  expect(preference).toHaveLength(1);
+  expect(localStorage.getItem(preference[0] ?? '')).toBe('true');
+  const firstWorkspace = world.services.workspaceId;
+  world.services.workspaceId = 'other-workspace';
+  read.mockClear();
+  const other = await open();
+  try {
+    expect(read.mock.calls[0]?.[0].includeTranscript).toBe(false);
+  } finally {
+    await other.shell.unmount();
+  }
+  if (firstWorkspace) world.services.workspaceId = firstWorkspace;
+  else delete world.services.workspaceId;
+  read.mockClear();
+  const next = await open();
+  try {
+    expect(read.mock.calls[0]?.[0].includeTranscript).toBe(true);
+    expect(next.control.getAttribute('aria-checked')).toBe('true');
+    await act(async () => next.control.click());
+    await vi.waitFor(() => expect(read.mock.calls.at(-1)?.[0].includeTranscript).toBe(false));
+  } finally {
+    await next.shell.unmount();
+  }
+  read.mockClear();
+  const last = await open();
+  try {
+    expect(read.mock.calls[0]?.[0].includeTranscript).toBe(false);
+  } finally {
+    await last.shell.unmount();
+  }
+});
+
+it('finds loaded conversation words locally, wraps and leaves the composer draft intact', async () => {
+  const world = await createShellWorld({ server: true });
+  await world.services.repository.addSessionEntry(world.sessionId, {
+    text: 'sample needle one, sample needle two',
+    intent: 'next',
+    state: 'refused',
+    commandId: 'cmd_find_fixture',
+  });
+  const shell = await mountShell(world, [`/sessions/${world.sessionId}`]);
+  try {
+    const composer = document.querySelector<HTMLTextAreaElement>('[data-composer-input]');
+    assert(composer);
+    await act(async () => {
+      composer.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+        composer,
+        'unsent fixture',
+      );
+      composer.dispatchEvent(new Event('input', { bubbles: true }));
+      shortcut(composer);
+    });
+    const field = () =>
+      document.querySelector<HTMLInputElement>('input[aria-label="Find in conversation"]');
+    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    const input = field();
+    assert(input);
+    await type(input, 'needle');
+    const bar = input.closest('[role="search"]') ?? input.closest('search');
+    assert(bar);
+    expect(bar.textContent).toContain('1/2');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(bar.textContent).toContain('2/2');
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(field()).toBeNull();
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe('unsent fixture');
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('offers neither session search command on a bare project overview', async () => {
+  const world = await createShellWorld({ server: true });
+  const shell = await mountShell(world, [`/projects/${world.projectId}`]);
+  try {
+    expect(registeredCommands().some((c) => c.id === 'search:project-contents')).toBe(false);
+    expect(shortcut(document.body, true).defaultPrevented).toBe(false);
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('uses Mod+Shift+F and Enter to open a saved worktree hit after IME composition', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const api = world.services.workspaces;
+  assert(api);
+  const saved = await api.readDocument(world.sessionId, 'notes.md');
+  assert(saved.version);
+  const hash = saved.version.sha256;
+  const range = { startLine: 1, startColumn: 1, endLine: 1, endColumn: 6 };
+  const search = vi.spyOn(api, 'searchContents').mockImplementation(async (_session, request) => ({
+    ...request,
+    caseSensitive: request.caseSensitive ?? false,
+    matches: [{ path: 'notes.md', preview: 'first line', sha256: hash, range }],
+    scannedFiles: 1,
+    skippedFiles: 0,
+    truncated: false,
+  }));
+  const shell = await mountShell(world, [`/sessions/${world.sessionId}`]);
+  try {
+    const opener = document.querySelector<HTMLTextAreaElement>('[data-composer-input]');
+    assert(opener);
+    await act(async () => {
+      opener.focus();
+      shortcut(opener, true);
+    });
+    const input = () =>
+      document.querySelector<HTMLInputElement>('[role="dialog"] input[role="combobox"]');
+    await vi.waitFor(() => expect(document.activeElement).toBe(input()));
+    const field = input();
+    assert(field);
+    await act(async () => {
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    });
+    await type(field, 'first');
+    await act(async () => {
+      field.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
+      );
+    });
+    expect(search).not.toHaveBeenCalled();
+    expect(input()).toBe(field);
+    await act(async () => {
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(field.getAttribute('aria-expanded')).toBe('true'), {
+      timeout: 10000,
+    });
+    expect(search).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await vi.waitFor(() => expect(shell.router.state.location.search.file).toBe('notes.md'), {
+      timeout: 10000,
+    });
+    expect(input()).toBeNull();
+  } finally {
+    await shell.unmount();
+  }
+});
