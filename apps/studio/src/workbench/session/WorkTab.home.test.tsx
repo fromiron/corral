@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ConversationBranchesApi } from '@corral/client';
+import type { ConversationBranchDraft } from '@corral/contracts';
 import type { RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -379,16 +380,21 @@ it('reopens a branch after parent deletion with its fixed history and a single o
   }));
   Element.prototype.getAnimations ??= () => [];
   const child = session();
+  const anchor = {
+    kind: 'answer',
+    runId: 'opaque_parent_run',
+    artifactVersionId: 'opaque_answer',
+  } as const;
   vi.spyOn(ConversationBranchesApi.prototype, 'points').mockResolvedValue({
     request: null,
-    answer: null,
+    answer: { anchor, checkpoint: null },
   });
-  vi.spyOn(ConversationBranchesApi.prototype, 'read').mockResolvedValue({
+  const draft: ConversationBranchDraft = {
     sessionId: child.sessionId,
     projectId: child.projectId,
     title: child.title,
     sourceSessionId: 'deleted_parent_id',
-    anchor: { kind: 'answer', runId: 'opaque_parent_run', artifactVersionId: 'opaque_answer' },
+    anchor,
     inclusive: true,
     turns: [
       {
@@ -402,7 +408,11 @@ it('reopens a branch after parent deletion with its fixed history and a single o
     ],
     composer: null,
     files: { kind: 'current', source: 'none', head: null, tree: null },
-  });
+  };
+  vi.spyOn(ConversationBranchesApi.prototype, 'read').mockResolvedValue(draft);
+  const open = vi
+    .spyOn(ConversationBranchesApi.prototype, 'open')
+    .mockResolvedValue({ ...draft, sessionId: 'grandchild', sourceSessionId: child.sessionId });
   const screen = await show(child);
   expect(screen.textContent).toContain('Fix the list');
   expect(screen.textContent).toContain('The list is fixed.');
@@ -411,6 +421,13 @@ it('reopens a branch after parent deletion with its fixed history and a single o
   expect(screen.textContent).not.toContain('deleted_parent_id');
   expect(screen.textContent).not.toContain('opaque_parent_run');
   expect(screen.querySelector('h2')).toBeNull();
+  const fork = screen.querySelector<HTMLButtonElement>('button[aria-label="Branch here"]');
+  expect(fork).not.toBeNull();
+  await act(async () => fork?.click());
+  expect(open).toHaveBeenCalledWith(
+    child.sessionId,
+    expect.objectContaining({ anchor, files: { kind: 'current' } }),
+  );
 });
 
 it('links the living source once and names its own numbered request and selected files', async () => {

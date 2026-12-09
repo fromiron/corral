@@ -303,7 +303,7 @@ it('a sent message is a plain bubble; copy, edit and branch are named icon butto
   await act(async () => f.button('Edit in a branch')?.click());
   expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledWith(
     'session_turn',
-    expect.objectContaining({ anchor: requestAnchor }),
+    expect.objectContaining({ anchor: requestAnchor, title: 'Order list · branch' }),
   );
   expect(fixture.navigate).toHaveBeenCalledWith(
     expect.objectContaining({ params: { sessionId: 'child' } }),
@@ -340,6 +340,39 @@ it('branches only at the submitted answer and offers the recorded checkpoint on 
   });
   const other = await show(entry());
   expect(other.button('Branch here')).toBeUndefined();
+});
+
+it('opens the checkpoint choices from the keyboard and returns to the answer on Escape without opening a child', async () => {
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: null,
+    answer: {
+      anchor: answerAnchor,
+      checkpoint: { checkpointId: 'cp', manifestHash: 'b'.repeat(64), tree: 'a'.repeat(40) },
+    },
+  });
+  const f = await show(entry());
+  const trigger = f.button('Branch here')!;
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    );
+  });
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu).not.toBeNull();
+  await act(async () =>
+    menu?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  await vi.waitFor(
+    () => {
+      expect(trigger.getAttribute('aria-expanded')).not.toBe('true');
+      expect(document.activeElement).toBe(trigger);
+    },
+    { timeout: 10_000 },
+  );
+  expect(ConversationBranchesApi.prototype.open).not.toHaveBeenCalled();
 });
 
 it('keeps the original command on lost branch response and leaves the source in place', async () => {
