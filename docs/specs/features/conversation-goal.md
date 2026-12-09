@@ -51,8 +51,8 @@ Studio와 CLI의 명시적인 새 요청 동작은 같은 `parseGoalCommand(text
 | 연산 | 결과 |
 |---|---|
 | `readRunEndEvidence({sessionId,runId})` | 마지막 작업 소유자의 `observationId,sessionId,runId,target,baseTree,endTree,availability`. `target`은 접수 때의 파일 모드·프로젝트·workspaceRef·사본 세대(직접 모드는 원본 식별, PR은 검토 head 포함)를 식별한다. 캡처할 수 없으면 그 까닭과 `unavailable`을 보존한다. |
-| `readPinnedChanges({observationId,maxFiles,maxBytes})` | 저장된 전후 tree에서 일반 텍스트의 변경마다 observation에 속한 evidenceId·경로·상태·전후 hash와 발췌, `complete|truncated|unavailable` 및 사유. 최대 32개 파일, UTF-8 본문 합계 32 KiB와 기존 컨텍스트 한계 중 작은 값이다. 직접 모드에서는 해당 Run의 이어진 명령 전후 관찰만 쓰고 그 밖은 불완전으로 표시한다. 비밀·제외 경로는 읽지 않는다. |
-| `withCurrentRunEndTarget(observationId,commit)` | 같은 대상 식별·세대·tree를 현재 쓰기 경계 안에서 재확인해 판정 수용 또는 다음 Run 접수를 커밋한다. 바뀌었거나 같음을 확인할 수 없으면 `target_changed`다. 파일 대상이 없는 글 작업은 처음부터 고정된 그 모드를 확인한다. |
+| `readPinnedChanges({observationId,maxFiles,maxBytes})` | 반환은 `{status,files,reason}`이다. 각 파일은 저장된 전후 tree에서 얻은 observation 소속 evidenceId·경로·상태·전후 hash와 일반 텍스트 발췌를 갖는다. status는 `complete|truncated|unavailable`이다. 최대 32개 파일, UTF-8 본문 합계 32 KiB와 기존 컨텍스트 한계 중 작은 값이다. 직접 모드에서는 해당 Run의 이어진 명령 전후 관찰만 쓰고 그 밖은 불완전으로 표시한다. 비밀·제외 경로는 읽지 않는다. |
+| `withCurrentRunEndTarget(observationId,commit)` | 현재 쓰기 경계 안에서 Paddock·PR은 접수한 식별·세대·tree, 직접 모드는 원본 바인딩·폴더 식별과 관찰된 경로의 끝 상태를 재확인한 뒤에만 커밋한다. 직접 모드의 미관찰 파일은 근거 없음으로 판정할 수 있고 충족의 근거로 인용할 수 없다. 파일 대상이 없는 글 작업은 접수한 모드를 확인한다. 실제 변화는 `target_changed`다. 검증 자체가 불가능하면 판정은 `judgement_unavailable`, 후속 접수는 `admission_refused`로 닫는다. |
 
 `evidence={throughSeq,observationId,target,worktree,changes,resultVersionIds,inputs,checks}`를 회차에 고정한다. `inputs[]`에는 실제로 보낸 본문마다 `kind,ref,contentHash,byteLength,truncated`를 남기며 읽지 못한 참조는 사유를 남긴다. `checks[]`에는 마지막 작업 Run과 유효한 실행 시도·workspaceRef·세대·endTree가 모두 일치한 완료 검사의 `verificationId,executionId,attemptNo,commandId,configRevision,fingerprint,tree,verdict`만 둔다. 근거 해시는 `{sessionId,goalId,criteriaVersionId,roundNo,runId,evidence}`의 정규 JSON SHA-256이다. 비공개 입력·diff 본문은 해당 판정의 제한된 컨텍스트에만 들어간다. 종료 후 변경된 현재 파일로 증거를 다시 만들지 않는다.
 
