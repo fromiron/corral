@@ -277,6 +277,9 @@ Worktree Git 상태의 `commitMessageModelReady`는 보관하지 않은 대화�
 
 ### 대화 정리·검색과 작업공간 조회
 
+- 일반 세션 목록과 단건 조회는 `readState: { openedAt, seenRunId, latestRunId, unread }`를 함께 준다. `POST /sessions/:id/opened`는 화면이 보고 있는 완료 Run을 `{ throughRunId }`로 받아 그 대화의 읽음 기준을 앞으로 옮긴다. `null`은 방문만 기록한다. 응답은 갱신한 읽음 상태다. 대화나 해당 대화의 완료 Run을 찾을 수 없으면 `TARGET_NOT_FOUND`다.
+- 직접 정리를 적용한 `PATCH /sessions/:id/triage` 응답에는 `undoRevision`이 추가된다. `POST /sessions/:id/triage/undo { expectedRevision }`는 그 판의 정리를 되돌리고 `{ revision, triage }`를 반환한다. 앞서 표시 상태가 없었다면 `triage`는 null이다. 더 이상 되돌릴 수 없으면 `REVISION_CONFLICT`다.
+- `GET /settings/run-notifications`는 `{ mode, revision }`, 같은 경로의 `PUT { mode, expectedRevision }`은 갱신한 값을 반환한다. 오래된 판은 `REVISION_CONFLICT`다. `GET /notifications/run-completions[?after=<cursor>]`는 `{ mode, cursor, facts: [{ sessionId, runId, outcome }] }`를 반환한다. 커서 없는 첫 읽기는 기준점만 주며, 끈 상태에서도 커서는 나아간다. [알림 자료](desktop-contract.md#시스템-알림)
 - `PATCH /sessions/:id/triage`는 `{settled, expectedRevision}`으로 목록 표시 상태를 바꾼다. 세션 조회는 있으면 정리 근거·시간과 최근 활성 복귀 근거·시간을 반환한다. [세션 목록과 검색](workbench.md#세션-목록과-검색)이 정리와 복귀를 정한다.
 - `GET /projects/:id/session-triage`는 보관하지 않은 대화의 정리 및 활성 복귀 이력을 대화 ID·revision·활동 시각과 함께 조회한다. 프로젝트 대화 탭은 기존 확인 필요 갱신 주기에 이 조회를 읽는다.
 - `GET /sessions/triage`는 활성 프로젝트 전체에서 같은 정보를 조회한다. 사이드바는 기존 실행 목록 갱신 주기에 이 조회를 읽는다.
