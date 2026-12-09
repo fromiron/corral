@@ -2,13 +2,15 @@ import { useServices } from '../services.tsx';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 export function useRunResultBundle(
-  sessionId: string,
+  sessionId: string | null,
   runId: string,
   revision: string | number = 0,
 ) {
   const { workspaces } = useServices();
-  return useWorkspaceReading(['result-bundle', sessionId, runId], revision, () =>
-    serverResult(workspaces?.runResultBundle?.(sessionId, runId)),
+  return useWorkspaceReading(['result-bundle', sessionId ?? '', runId], revision, () =>
+    sessionId
+      ? serverResult(workspaces?.runResultBundle?.(sessionId, runId))
+      : Promise.resolve(null),
   );
 }
 

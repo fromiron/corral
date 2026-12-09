@@ -31,7 +31,7 @@ import { changeMark, FileDiff, FileList, foldedFile, ProvenanceMark } from './Fi
 import { LspProposals } from './LspProposals.tsx';
 
 export { Checks } from '../../workbench/ChecksView.tsx';
-export { ProofBrief, ProofBriefHero, ProofBriefPanel } from './brief/ProofBrief.tsx';
+export { ProofBrief, ProofBriefPanel } from './brief/ProofBrief.tsx';
 export { CommentsPanel, DecisionPanel, FileDiff };
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -523,6 +523,8 @@ export function ReviewContent({
                   review={Boolean(session.reviewPrOrigin)}
                   folderFailed={folderFailed}
                   active={active}
+                  runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
+                  runNumber={(runId) => runNumber(runId) || undefined}
                   primary={drafts === 0 && !composing}
                   judged={listed.length > 0}
                   barSlot={wide ? undefined : decisionSlot}

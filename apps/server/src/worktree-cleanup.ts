@@ -105,7 +105,20 @@ export class WorktreeCleanup {
     return { revision: saved.revision, rules: input.rules };
   }
 
-  receipts(projectId: string) {
+  receipts(projectId: string, sessionId?: string): WorktreeCleanupReceipt[] {
+    if (sessionId !== undefined) {
+      const row = this.options.db
+        .prepare<[string, string], { receipt_json: string }>(`
+        SELECT r.receipt_json FROM session_worktrees w
+        JOIN work_sessions s ON s.id=w.session_id
+        JOIN worktree_cleanup_receipts r ON r.project_id=s.project_id AND r.session_id=w.session_id AND r.copy_generation=w.copy_generation
+        WHERE s.project_id=? AND w.session_id=? AND w.removed_at IS NOT NULL
+          AND json_extract(r.receipt_json,'$.outcome')='removed'
+          AND json_extract(r.receipt_json,'$.recordedAt')>=w.removed_at
+        ORDER BY r.rowid DESC LIMIT 1`)
+        .get(projectId, sessionId);
+      return row ? [JSON.parse(row.receipt_json) as WorktreeCleanupReceipt] : [];
+    }
     return this.options.db
       .prepare<[string], { receipt_json: string }>(
         'SELECT receipt_json FROM worktree_cleanup_receipts WHERE project_id=? ORDER BY rowid DESC LIMIT 100',
