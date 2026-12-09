@@ -61,12 +61,9 @@ export class SqliteGoalStore implements GoalStore {
     this.sessions.saveSession(result);
   }
   dismiss(sessionId: string, commandId: string) {
-    const session = this.sessions.session(sessionId);
-    const entry = session?.entries.find((e) => e.commandId === commandId && e.state === 'queued');
-    if (!session || !entry) return;
-    entry.state = 'dismissed';
-    session.revision++;
-    session.updatedAt = this.clock.nowIso();
-    this.sessions.saveSession({ ok: true, session });
+    this.sessions.updateSessionEntryNow(sessionId, commandId, {
+      state: 'dismissed',
+      dismissal: { by: 'person', reason: 'removed' },
+    });
   }
 }

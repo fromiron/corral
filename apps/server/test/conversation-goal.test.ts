@@ -644,9 +644,9 @@ it('can clear a queued continuation and still start ordinary requests afterwards
   expect((await s.control(id, 'clear_goal', 'clear_waiting')).ok).toBe(true);
   const state = await s.read(id);
   expect(state.goal).toBeNull();
-  expect(state.entries.find((e: { entryId: string }) => e.entryId === pending.entryId).state).toBe(
-    'dismissed',
-  );
+  expect(
+    state.entries.find((e: { entryId: string }) => e.entryId === pending.entryId),
+  ).toMatchObject({ state: 'dismissed', dismissal: { by: 'person', reason: 'removed' } });
   expect((await s.work(id, 'ordinary_after', 'New ordinary request')).body.runId).toBeTruthy();
   expect(s.runs(id)).toHaveLength(2);
   expect(s.calls).toHaveLength(1);
