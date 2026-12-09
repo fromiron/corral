@@ -1773,6 +1773,49 @@ describe('empty and whitespace-only text', () => {
   );
 });
 
+it.each(['sdk', 'pi-core'] as const)(
+  'persists no delivered event while the %s worker prepares a directive payload that validation refuses',
+  async (worker) => {
+    const workerGate = new Gate();
+    const preparing = new Gate();
+    const release = new Gate();
+    let launches = 0;
+    const { transport, start, steerNow } = runtime([], {
+      worker,
+      workerGate,
+      wrapStream: () => async (model, _context, options) => {
+        const stream = createAssistantMessageEventStream();
+        preparing.open();
+        await release.wait();
+        try {
+          await options?.onPayload?.({ messages: [] }, model);
+          launches++;
+          const message = fauxAssistantMessage('sent');
+          stream.push({ type: 'done', reason: 'stop', message });
+        } catch {
+          const error = { ...fauxAssistantMessage(''), stopReason: 'error' as const };
+          stream.push({ type: 'error', reason: 'error', error });
+        }
+        return stream;
+      },
+    });
+    const { runId, events, directiveOf } = await start();
+    steerNow('Keep the references.', 'payload_steer');
+    workerGate.open();
+    await preparing.wait();
+    const held = await directiveOf('payload_steer');
+    release.open();
+    await waitForProjection(transport, runId, settled);
+    expect(held?.status).toBe('attached_to_request');
+    expect(launches).toBe(0);
+    expect((await directiveOf('payload_steer'))?.status).toBe('not_delivered');
+    expect(events.filter((e) => e.type === 'directive.dispatched')).toEqual([]);
+    expect(events.filter((e) => e.type === 'directive.undelivered').map((e) => e.payload)).toEqual([
+      { directiveId: held?.directiveId, status: 'not_delivered', reason: 'adapter_refused' },
+    ]);
+  },
+);
+
 describe('an interrupt before the adapter hands the SDK worker over', () => {
   it('is lowered to the next request and rides the first request without cutting anything', async () => {
     const resources = new Gate();
