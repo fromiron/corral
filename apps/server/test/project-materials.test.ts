@@ -198,7 +198,7 @@ it('reports a vanished clone working directory when spawning the installed Git r
   const root = temp();
   const parent = mkdtempSync(join(root, 'destination-'));
   const store = new ProjectClones(root, {
-    spawn(executable, args, options) {
+    spawn(executable, args = [], options = {}) {
       renameSync(parent, parent + '-moved');
       return spawn(executable, args, options);
     },
