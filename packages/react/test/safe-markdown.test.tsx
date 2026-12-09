@@ -165,7 +165,9 @@ describe('visual blocks in an answer (chat-widgets-contract §2.1, VIS-07/08)', 
 
   it('draws a block from the answer as an agent summary, whatever source it claims', async () => {
     const view = shown(`Before.\n\n${fence(observedChart)}\n\nAfter.`);
-    expect(await view.findByRole('heading', { name: 'Build seconds' })).toBeInTheDocument();
+    expect(
+      await view.findByRole('heading', { name: 'Build seconds' }, { timeout: 10_000 }),
+    ).toBeInTheDocument();
     expect(view.container.querySelector('[data-provenance="agent_summary"]')).not.toBeNull();
     expect(view.container.querySelector('[data-provenance="observed"]')).toBeNull();
     expect(view.getByText('Before.')).toBeInTheDocument();

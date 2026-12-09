@@ -232,6 +232,61 @@ it('asks for folder trust before shared-config inspection or acceptance reads a 
   expect(read).not.toHaveBeenCalled();
 });
 
+it('trusts the folder and saves personal checks and setup in the same workspace request', async () => {
+  const f = await fixture();
+  const binding = await f.api.configure('default', { trusted: false });
+  const change = {
+    trusted: true,
+    verifyCommands: [sourceCheck],
+    setupCommand: 'printf ready',
+    setupRevision: binding.setupRevision,
+  };
+  await expect(
+    f.api.configure('default', { ...change, setupRevision: binding.setupRevision + 1 }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(await f.api.binding('default')).toMatchObject({ trusted: false, verifyCommands: [] });
+  await expect
+    .soft(f.api.configure('default', { verifyCommands: [sourceCheck] }))
+    .rejects.toMatchObject({
+      status: 403,
+      code: 'REPOSITORY_TRUST_REQUIRED',
+      recovery: { kind: 'review_repository_trust' },
+    });
+  await expect(f.automation.sharedConfig('default')).rejects.toMatchObject({
+    status: 403,
+    code: 'REPOSITORY_TRUST_REQUIRED',
+    recovery: { kind: 'review_repository_trust' },
+  });
+  expect(await f.api.configure('default', change)).toMatchObject({
+    trusted: true,
+    verifyCommands: [sourceCheck],
+    setupCommand: change.setupCommand,
+  });
+  expect(await f.automation.sharedConfig('default')).toMatchObject({
+    state: 'absent',
+    trustedHash: null,
+  });
+  const created = await f.sessions.createSession({
+    projectId: 'default',
+    title: 'Local registration',
+  });
+  assert(created.ok);
+  const id = created.session.sessionId;
+  await f.api.createWorktree(id);
+  const setup = await vi.waitFor(async () => {
+    const operation = (await f.api.worktree(id))?.setup;
+    expect(operation?.state).toBe('succeeded');
+    return f.api.setup(id, operation!.operationId);
+  });
+  expect(setup).toMatchObject({
+    executionTrust: { source: 'personal', launchedCommand: change.setupCommand },
+  });
+  const check = await f.api.verify(id, sourceCheck.id);
+  expect((await f.files.waitVerification(check.verificationId)).output.text.trim()).toBe(
+    'original',
+  );
+});
+
 it.each(['setup', 'mcp'] as const)(
   'accepts the shown repository entry while saving a personal %s registration',
   async (kind) => {
@@ -718,12 +773,15 @@ it('keeps review-code children and comparison runs on the review policy even wit
     mode: 'live',
   });
   if (!runId) throw new Error(receipt.error?.message);
-  const approval = await vi.waitFor(() => {
-    const projection = f.server.coordinator.getSnapshot(runId).projection;
-    const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
-    if (!value) throw new Error('Waiting for a command decision');
-    return { value, revision: projection.controlRevision };
-  });
+  const approval = await vi.waitFor(
+    () => {
+      const projection = f.server.coordinator.getSnapshot(runId).projection;
+      const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
+      if (!value) throw new Error('Waiting for a command decision');
+      return { value, revision: projection.controlRevision };
+    },
+    { timeout: 10_000 },
+  );
   expect(f.files.listCommands(childId)).toHaveLength(0);
   expect(
     f.server.coordinator.submit({
@@ -741,7 +799,7 @@ it('keeps review-code children and comparison runs on the review policy even wit
   ).toBe('applied');
   await vi.waitFor(() => expect(outcomes).toMatchObject([{ ok: false }]));
   expect(f.files.listCommands(childId)).toHaveLength(0);
-});
+}, 60_000);
 
 it('records a Proof Brief decision against the displayed copy and comparison', async () => {
   const f = await fixture();

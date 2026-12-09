@@ -991,8 +991,7 @@ export class WorkspaceService implements FileTools {
         'A content decision needs the reviewed setup command',
       );
     const trusted = change.trusted ?? row.trusted === 1;
-    if (change.verifyCommands && !trusted)
-      throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before adding checks');
+    if (change.verifyCommands && !trusted) throw ContentReviewRequired.forFolder();
     if (change.setupCommand !== undefined) {
       if (change.setupRevision === undefined)
         throw new WorkspaceError('SCHEMA_INVALID', 'a setup command is saved with its revision');
@@ -1006,6 +1005,16 @@ export class WorkspaceService implements FileTools {
         const scope = this.sharedConfig.projectScope(projectId);
         if (scope) this.sharedConfig.revokeBinding(scope);
       }
+      this.db
+        .prepare(
+          'UPDATE workspace_bindings SET trusted = ?, verify_json = ?, updated_at = ? WHERE id = ?',
+        )
+        .run(
+          trusted ? 1 : 0,
+          JSON.stringify(change.verifyCommands ?? JSON.parse(row.verify_json)),
+          this.clock.nowIso(),
+          row.id,
+        );
       if (change.setupCommand !== undefined) {
         const saved = this.db
           .prepare(
@@ -1017,7 +1026,7 @@ export class WorkspaceService implements FileTools {
             'REVISION_CONFLICT',
             'the setup command changed since it was read',
           );
-        if (change.setupCommand && row.trusted) {
+        if (change.setupCommand) {
           const scope = this.sharedConfig.projectScope(projectId);
           if (scope)
             this.sharedConfig.decisions.registerPersonal(
@@ -1049,16 +1058,6 @@ export class WorkspaceService implements FileTools {
           ...(previous?.deployments ? { deployments: previous.deployments } : {}),
         });
       }
-      this.db
-        .prepare(
-          'UPDATE workspace_bindings SET trusted = ?, verify_json = ?, updated_at = ? WHERE id = ?',
-        )
-        .run(
-          trusted ? 1 : 0,
-          JSON.stringify(change.verifyCommands ?? JSON.parse(row.verify_json)),
-          this.clock.nowIso(),
-          row.id,
-        );
       if (change.expectedHash) this.sharedConfig.trust(projectId, null, change.expectedHash);
     })();
     if (!trusted) {
