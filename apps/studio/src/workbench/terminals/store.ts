@@ -15,6 +15,7 @@ import {
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { isRegionKey, shortcutFor } from '../../shortcuts.ts';
 import { WORKSPACE_CHANGED } from '../workspaceEvents.ts';
+import { isLive } from './creation.ts';
 import { createXterm, type XtermRuntime } from './xterm.ts';
 
 export type TerminalClient = Pick<
@@ -61,6 +62,7 @@ export interface TerminalStore
   stop(id: string): Promise<void>;
   /** The terminal's foreground read now from the host; `unknown` when it cannot be read. */
   readForeground(id: string): Promise<TerminalForeground>;
+  mostRecentLive(sessionId: string): string | undefined;
   reconnect(id: string): Promise<void>;
   checkInput(id: string): Promise<void>;
   sendInput(id: string, data: string): void;
@@ -515,8 +517,20 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
       session(sessionId, { loading: false });
     }
   }
+  const focusOrder = new Map<string, number>();
+  let focusSequence = 0;
   const store: TerminalStore = {
     ...state,
+    mostRecentLive(sessionId) {
+      const terminals = state.getState().sessions[sessionId]?.list?.terminals ?? [];
+      let recent: string | undefined;
+      for (const terminal of terminals) {
+        if (!isLive(terminal)) continue;
+        const id = terminal.terminalId;
+        if (!recent || (focusOrder.get(id) ?? 0) > (focusOrder.get(recent) ?? 0)) recent = id;
+      }
+      return recent;
+    },
     async refresh(sessionId) {
       session(sessionId, { loading: true, error: null });
       try {
@@ -661,6 +675,10 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
         }
         patch(id, { hasSelection: runtime.terminal.hasSelection() });
         container.append(runtime.host);
+        const rememberFocus = () => {
+          focusOrder.set(id, ++focusSequence);
+        };
+        container.addEventListener('focusin', rememberFocus);
         runtime.terminal.textarea?.setAttribute('aria-label', label);
         if (descriptionId)
           runtime.terminal.textarea?.setAttribute('aria-describedby', descriptionId);
@@ -694,6 +712,7 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
         measure();
         // Detaching a pane keeps parser state, bounded scrollback and the output stream alive.
         return () => {
+          container.removeEventListener('focusin', rememberFocus);
           observer?.disconnect();
           if (mounts.get(id) === owner) {
             mounts.delete(id);

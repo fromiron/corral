@@ -128,7 +128,10 @@ function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
     newOperationId: () => 'new_terminal',
     createRuntime: async () => runtime,
   });
-  const container = { append: vi.fn(), focus: vi.fn() } as unknown as HTMLElement;
+  const container = Object.assign(new EventTarget(), {
+    append: vi.fn(),
+    focus: vi.fn(),
+  }) as unknown as HTMLElement;
   return {
     store,
     client,
@@ -567,4 +570,33 @@ it("reads a terminal's foreground afresh when asked, and says unknown when the r
   expect(await f.store.readForeground('other')).toBe('unknown');
   expect(f.client.read).toHaveBeenCalledTimes(2);
   f.store.dispose();
+});
+
+it('uses the most recently focused live shell in the requested session', async () => {
+  const f = setup();
+  const first = terminal(),
+    second = { ...first, terminalId: 'second' };
+  const list = await f.client.list();
+  f.client.list.mockResolvedValue({ ...list, terminals: [first, second] });
+  await f.store.refresh('session');
+  const other = Object.assign(new EventTarget(), { append: vi.fn() }) as unknown as HTMLElement;
+  const stopFirst = await f.store.mount(first.terminalId, f.container, 'First');
+  const stopSecond = await f.store.mount(second.terminalId, other, 'Second');
+  try {
+    other.dispatchEvent(new Event('focusin'));
+    expect(f.store.mostRecentLive('session')).toBe('second');
+    f.container.dispatchEvent(new Event('focusin'));
+    expect(f.store.mostRecentLive('session')).toBe('terminal');
+    expect(f.store.mostRecentLive('another')).toBeUndefined();
+    f.client.list.mockResolvedValue({
+      ...list,
+      terminals: [{ ...first, state: 'exited' }, second],
+    });
+    await f.store.refresh('session');
+    expect(f.store.mostRecentLive('session')).toBe('second');
+  } finally {
+    stopFirst();
+    stopSecond();
+    f.store.dispose();
+  }
 });
