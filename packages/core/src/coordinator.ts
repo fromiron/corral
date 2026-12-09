@@ -52,7 +52,6 @@ import {
   ImageInput,
   type ImportedCliHistory,
   type InputBinding,
-  isHarnessMcpTool,
   isWorkAgent,
   JoinWorktreeChoice,
   type JoinWorktrees,
@@ -11094,20 +11093,8 @@ export class Coordinator {
       proposal = JSON.parse(canonicalJson(proposal)) as ToolProposal;
       const questionId = proposal.name === 'reply' ? proposal.args.questionId : null;
       // Checks a pause cannot change run before the safe boundary.
-      const unavailableMcp =
-        harness?.diagnostics.includes('needs_working_copy') &&
-        harness.allowedTools.includes(proposal.name) &&
-        isHarnessMcpTool(proposal.name);
       const early: Refusal | null =
         parentRefusal(proposal) ??
-        (unavailableMcp
-          ? {
-              kind: 'refuse',
-              code: 'CAPABILITY_DENIED',
-              reason: 'needs_working_copy',
-              message: 'Create or select a working copy to use this MCP server.',
-            }
-          : null) ??
         toolRefusal(runGates(this.gates['tool.pre_boundary'], toolView(proposal, automatic)));
       if (early) {
         const error: CommandError = { code: early.code, message: early.message };

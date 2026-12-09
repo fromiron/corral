@@ -922,20 +922,20 @@ it('one-flow makes the selected HTTP MCP callable from the direct folder and a P
     return lifecycle(events, echo);
   };
   const direct = await talk('direct_attempt');
-  expect
-    .soft(direct)
-    .toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'tool.authorized',
-          payload: expect.objectContaining({ basis: expect.objectContaining({ kind: 'mode' }) }),
+  expect.soft(direct).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'tool.authorized',
+        payload: expect.objectContaining({
+          basis: expect.objectContaining({ kind: 'trust', mode: 'auto' }),
         }),
-        expect.objectContaining({
-          type: 'tool.finished',
-          payload: expect.objectContaining({ error: null }),
-        }),
-      ]),
-    );
+      }),
+      expect.objectContaining({
+        type: 'tool.finished',
+        payload: expect.objectContaining({ error: null }),
+      }),
+    ]),
+  );
   expect.soft(s.fixture.mcpCalls).toBe(1);
   s.fake.answerWith('That server is unavailable.', { mcpCall: { name: echo, args: {} } });
   const other = await s.call('/runs', {

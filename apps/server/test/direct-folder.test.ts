@@ -840,6 +840,14 @@ it.each([false, true])(
         code: 'REPOSITORY_TRUST_REQUIRED',
       });
 
+      const changed = await service.sessionReview('session_1');
+      await service.sessionReview('session_1', { expectedHash: changed.diskHash! });
+      const shared = await service.runtimeMcp('run_copy', selection);
+      expect(shared.servers[0]!.content).toMatchObject({
+        source: 'repository',
+        digest: changed.entries['mcp:' + server.id]!.digest,
+      });
+
       const one = (sessionId: string, consume = false) =>
         service.mcpContent('default', dynamic, 'f'.repeat(64), sessionId, {
           owner: { operationId: 'probe' },
