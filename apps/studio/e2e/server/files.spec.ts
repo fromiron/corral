@@ -193,7 +193,26 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // Checks are a Changes view of their own beside the review (workbench.md: "보조 보기로
     // Git·체크포인트·**검사**를 둔다").
     await views.getByRole('tab', { name: 'Checks', exact: true }).click();
+    const held = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname.endsWith('/verifications'),
+    );
     await page.getByRole('button', { name: 'Run Notes exist' }).click();
+    // An inline interpreter command is dynamic and is held for a one-shot content review
+    // (workbench.md, 검사 실행 내용 검토); approving it sends the same check again.
+    const refusal = await held;
+    expect([refusal.status(), (await refusal.json()).error?.code]).toEqual([
+      403,
+      'REPOSITORY_TRUST_REQUIRED',
+    ]);
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Execution content needs review' }),
+    ).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: 'Review content', exact: true }).click();
+    const review = page.getByRole('dialog', { name: 'Review the check command' });
+    await expect(review).toContainText('node -e');
+    await review.getByRole('button', { name: 'Run this once', exact: true }).click();
     // A completed run shows its verdict alone.
     await expect(
       page.getByTestId('check-result').first().getByText('Pass', { exact: true }),
@@ -287,7 +306,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await checkpoints.getByRole('button', { name: 'Refresh checkpoints', exact: true }).click();
     const originalBackup = checkpoints
       .getByTestId('checkpoint-row')
-      .filter({ hasText: 'Before restore' })
+      .filter({ hasText: 'Before checkpoint restore' })
       .filter({ hasText: 'Source folder' })
       .first();
     await originalBackup.getByRole('button', { name: 'Preview restore' }).click();
@@ -315,10 +334,13 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await expect(
       checkpoints
         .getByTestId('checkpoint-row')
-        .filter({ hasText: 'Before restore' })
+        .filter({ hasText: 'Before checkpoint restore' })
         .filter({ hasText: 'Worktree' }),
     ).toBeVisible();
-    expect(corral.errors).toEqual([]);
+    // The held launch's refusal is the one failed load the browser reports.
+    expect(corral.errors).toEqual([
+      'Failed to load resource: the server responded with a status of 403 (Forbidden)',
+    ]);
   } finally {
     rmSync(original, { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });
