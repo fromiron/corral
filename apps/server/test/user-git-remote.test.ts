@@ -209,6 +209,44 @@ it('establishes the upstream on the first successful push and preserves an exist
   });
 });
 
+it('counts a first push to a cached default branch even when another branch contains the commits', async () => {
+  const s = await setup();
+  s.git(s.original, 'switch', '-q', '-c', 'other-worktree');
+  s.git(s.copy, 'switch', '-q', 'main');
+  s.git(s.copy, 'branch', '--unset-upstream');
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'shared commit');
+  s.git(s.copy, 'push', '-q', 'origin', 'HEAD:refs/heads/other/topic');
+  const shared = await s.status();
+  expect(shared.head.upstream).toBeNull();
+  expect
+    .soft(shared.pushRemotes)
+    .toEqual([{ remote: 'origin', defaultBranch: 'main', firstPushCommitCount: 1 }]);
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'local commit');
+  expect((await s.status()).pushRemotes).toEqual([
+    { remote: 'origin', defaultBranch: 'main', firstPushCommitCount: 2 },
+  ]);
+});
+
+it('counts only local-side commits when a first-push destination is ahead or diverged', async () => {
+  const s = await setup();
+  const branch = s.git(s.copy, 'branch', '--show-current');
+  s.pushElsewhere('remote.txt');
+  s.git(s.remote, 'branch', branch, 'main');
+  s.git(s.copy, 'fetch', '-q', 'origin');
+  const behind = await s.status();
+  expect(behind.head.upstream).toBeNull();
+  expect(behind.pushRemotes?.[0]?.firstPushCommitCount).toBe(0);
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'diverged local commit');
+  s.git(s.copy, 'push', '-q', 'origin', 'HEAD:refs/heads/other/topic');
+  const diverged = await s.status();
+  expect(diverged.head.upstream).toBeNull();
+  expect(diverged.pushRemotes?.[0]?.firstPushCommitCount).toBe(1);
+  expect(await s.run({ kind: 'push', remote: 'origin', branch, runHooks: false })).toMatchObject({
+    state: 'failed',
+    result: { reason: 'non_fast_forward' },
+  });
+});
+
 it('counts first-push commits against all cached branches of each remote without contacting it', async () => {
   const s = await setup();
   s.git(s.copy, 'remote', 'add', 'fork', s.remote);
