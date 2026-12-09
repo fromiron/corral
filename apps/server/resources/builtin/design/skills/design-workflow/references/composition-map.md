@@ -44,7 +44,14 @@ Produce:
     "success_condition": ""
   },
   "facts": [],
-  "content_groups": {},
+  "content_groups": {
+    "identity": [],
+    "offer": [],
+    "task_support": [],
+    "proof": [],
+    "constraints": [],
+    "actions": []
+  },
   "contradictions": [],
   "missing": [],
   "prohibited_generation": [],
@@ -54,12 +61,21 @@ Produce:
 }
 ```
 
+Each fact has an id, the claim, a status (`verified`, `inferred`, `placeholder`,
+or `prohibited`), its sources, and, when known, its owner and date. Only
+`verified` and `inferred` facts go in a content group; a prohibited fact may sit
+in `constraints` as material that must not be said. A claim a draft makes
+without a source is `prohibited` until someone approves it, or it goes in
+`missing`; it is never a placeholder. Omit a group, or leave it empty, when the
+sources do not support it.
+
 ### Plan structure (`plan-structure`)
 
 Produce:
 
 ```json
 {
+  "status": "final",
   "primary_user": "",
   "primary_task": "",
   "dominant_grammar": "",
@@ -78,7 +94,11 @@ Produce:
 ```
 
 `hybrid_justification` is required text when the grammar is
-`justified-hybrid` and stays `null` otherwise.
+`justified-hybrid` and stays `null` otherwise. Each rejected pattern names a
+grammar other than the chosen one. While the primary user, task, or
+publishable content is not grounded, set `status` to `provisional`, write
+`unknown` for a user or task nobody supplied instead of guessing one, and list
+each gap in `unknowns`.
 
 ### Map flows (`map-flows`)
 
@@ -129,7 +149,8 @@ Produce:
 
 For each applicable state, separate visual treatment, runtime behavior,
 accessible representation, and evidence. Required failures, unknowns, or parity
-drift remain release blockers. Do not copy another system's variants or
+drift remain release blockers, and so does a required `aligned` parity record
+without an `evidence_state`. Do not copy another system's variants or
 dimensions into the project. Preserve a justified identity or task exception
 with evidence, owner, and a review trigger.
 
@@ -178,6 +199,16 @@ space evidence, and alternative path. A design-system lifecycle does not pass
 without reviewable ownership, current-to-target mapping, bounded coexistence,
 and a deprecation gate.
 
+When a container resizes during interaction, such as a dialog whose tabs,
+filters, or validation messages change its height, name the control people
+operate repeatedly and the edge it sits next to, and check whether that edge
+stays still. The fix pins that edge instead of centering on the axis that
+changes, sets `transform-origin` on that edge for an animated change, keeps the
+far edge inside the viewport, and scrolls the growing region inside the
+container. Label a shift measured only from coordinates read at runtime,
+including each animation frame, observed from a rendering or recording, and
+inferred from CSS alone.
+
 ### Review visuals (`review-visuals`)
 
 Produce:
@@ -222,17 +253,28 @@ When normalizing, trace numeric proposals to inspected project or rendered
 evidence; if that evidence is unavailable, leave values `unknown` instead of
 inventing a complete scale. When the user asks for a new system and no project
 tokens exist, label each new value as a design hypothesis with its rationale,
-keep supplied project values as observed, and leave undecided contexts such as
-a dark theme as open decisions. Report contrast or reflow as measured only
+keep supplied project values as observed, propose a dark theme beside light as
+hypotheses checked for contrast unless the user or brief excludes it, and leave
+its adoption as an open decision. Report contrast or reflow as measured only
 after checking the rendered proposal.
+
+Where optical spacing at text edges is in scope, prefer targeted `text-box`
+trimming to negative margins and offsets, and never put it in a global reset.
+Keep clearance on text that clips or truncates, keep the interactive size of
+trimmed controls, and keep the layout correct where `text-box` is unsupported.
+Korean, Japanese, and fallback fonts have their own metrics, so judge them only
+in a rendering; without one, the result stays unknown.
 
 Before proposing token values, ask once whether to make an AI proposal or a
 guided one, unless the request already says. A guided proposal asks the
 user's direction questions together in one message and records each answer;
 at the limited level the question bank is unavailable, so ask in plain words
 about color family, screen theme, type style, and corner style, and record the
-answers in the report. Colors may be written as hex, `rgb()`, `rgba()`, or
-`oklch()`.
+answers in the report. When no answer is possible, such as in a non-interactive
+run, make the AI proposal. Colors may be written as hex, `rgb()`, `rgba()`, or
+`oklch()`. Name each proposed typeface with its fallback, the scripts it must
+cover, and its license, or `unknown`; do not claim that a font service serves a
+family you have not confirmed.
 
 The proposal schema, validator, renderer, and HTML template belong to the
 `review-visuals` package. At the limited level they are unavailable: present
@@ -270,9 +312,19 @@ For each motion pattern, record:
 - keep, reduce, replace, or remove;
 - the information it conveys, if any;
 - reduced-motion behavior;
-- equivalent static state.
+- equivalent static state, or, for essential motion without one, the reason
+  the motion itself is the content;
+- for a size transition, the edge it is anchored to and the control it
+  protects;
+- whether it starts automatically, lasts more than five seconds, runs beside
+  other content, and has a way to pause, stop, or hide it;
+- the evidence state of the reduced-motion behavior.
 
-Record behavior that could not be checked in the report's `unknowns`.
+Scroll hijacking without an equivalent user-controlled mode, and moving content
+that starts automatically, lasts more than five seconds beside other content,
+and cannot be paused, stopped, or hidden, are hard failures. Flashing needs an
+analysis of the rendered content. Record behavior that could not be checked in
+the report's `unknowns`.
 
 ### Check accessibility (`check-accessibility`)
 
@@ -281,35 +333,58 @@ For each check, record:
 - an id, the criterion or requirement, and its level;
 - whether the project requires it;
 - status: pass, fail, unknown, or not applicable;
-- evidence;
+- evidence and its evidence state (`observed`, `measured`, `inferred`, or
+  `unknown`); a pass never rests on `unknown`, and a keyboard, focus, reflow,
+  reduced-motion, or status-message pass needs `observed` or `measured`;
 - impact;
 - fix;
 - verification method.
 
+A report with no failed check and no required unknown check has no reported
+blockers. That is neither release readiness nor WCAG conformance; list the
+criteria that were not checked.
+
 ### Verify changes (`verify-changes`)
 
-Keep deletion and consolidation decisions and a reversible change plan in
-scope. Apply authorized changes before final checks; leave proposals unapplied
-for review-only requests. Repeat affected checks if verification prompts an
-additional edit.
+When the user asked for deletion or consolidation, keep those decisions and a
+reversible change plan in scope; a request to verify a change makes no new
+deletions. Apply authorized changes before final checks; leave proposals
+unapplied for review-only requests. Repeat affected checks if verification
+prompts an additional edit.
 
 Declare the operation (`review` or `edit`) and the verification scope. Use
 targeted verification for a narrow change: check the changed content,
 contract, and behavior, and record unaffected checks as `out-of-scope`. A
-targeted result is never release readiness. Use release verification when a
-release decision is requested or the change is broad; it allows no
-`out-of-scope` checks. Observed hard failures are reported in either scope.
+targeted result is never release readiness. Use release verification only
+when a release decision is requested; it allows no `out-of-scope` checks.
+Verify a broad change without that request across every changed surface, with
+no release claim. Observed hard failures are reported in either scope.
 
 In release verification, run the ten baseline tests: deletion, substitution,
 semantic structure, glance hierarchy, primary task, growth, reflow, keyboard
-and focus, reduced motion, and provenance.
+and focus, reduced motion, and provenance. A release verification needs at
+least one baseline check executed to a pass or a fail on observed or measured
+evidence; a report whose baselines are all not applicable, unknown, or
+inferred is not a pass.
 In either scope, when nested rounded surfaces
 exist or changed, also run nested-radius coherence verification. When reusable
 components changed, verify required anatomy, states, content, responsive
 behavior, accessibility, and design-code parity. When affordances, action
 hierarchy, disclosure, grouping, or a design-system migration changed, run the
 matching conditional checks. When a mapped journey changed, repeat the affected
-runs and record the result as `journey-paths`. Unknown results remain unknown.
+runs and record the result as `journey-paths`; it stays unknown when no
+required run pairs with an earlier run under the same journey, scenario, input
+method, viewport, and locale. When a container that resizes during interaction
+changed, read the operated control's position at runtime before the change,
+on each animation frame during it when the change is animated, and after it
+settles, with normal and reduced-motion preferences, and record
+`control-anchor-stability`; it passes only on measured coordinates that never
+move more than `1px`. When spacing, containers, typography, `text-box`
+trimming, or a token proposal changed, run the matching checks and record them
+as `custom`. A pass on a runtime behavior (task execution, keyboard and focus,
+reflow, reduced motion, assistive technology) needs observed or measured
+evidence; a screenshot or an inference cannot pass it. Unknown results remain
+unknown.
 
 ## Dependency rules
 
@@ -334,6 +409,7 @@ runs and record the result as `journey-paths`. Unknown results remain unknown.
 - External spacing, layout, typography, color, iconography, and component values
   cannot override project tokens, behavior, or rendered evidence.
 - A low radius-token count cannot override a measured nested-contour mismatch.
-- Motion cannot carry information without a static equivalent.
+- Motion cannot carry information without a static equivalent unless it is
+  essential and the reason is recorded.
 - Pruning cannot delete evidence required for trust or task completion.
 - A score cannot override a hard failure.

@@ -103,6 +103,27 @@ current state → available action → feedback → next state → completion
 
 Visual simplicity must not hide status, validation, or recovery paths.
 
+## data-overview
+
+Use when the main task is to monitor or compare quantities and act on what
+changed, such as an operations dashboard, a usage report, or a results page.
+
+Typical sequence:
+
+```text
+question → key figures with period and source → breakdown → detail table
+```
+
+Name the question each key figure answers, and state its period, baseline,
+and source. Group related figures under the question they answer rather than
+giving each chart a region of its own. The detail table lets readers check the
+breakdown. Do not open with a row of metric tiles that answers no stated
+question. When people mainly act on records one at a time, prefer
+`task-workflow` or `collection-catalog`.
+
+Chart form, series color, and number setting belong to `review-visuals`; when
+it is not installed, record those checks as a follow-up.
+
 ## justified-hybrid
 
 Use only when the artifact has materially different primary tasks. Define a

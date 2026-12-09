@@ -2,9 +2,10 @@
 
 ## Result
 
-- Quality score:
-- Slop-risk score:
-- Verdict:
+- Mode: diagnosis (default, unscored) / scored audit (on request) / quick pass
+- Quality score (scored audit only):
+- Slop-risk score (scored audit only):
+- Verdict (scored audit only):
 - Project hard failures:
 - Confidence:
 
@@ -17,13 +18,16 @@
 
 ## Category scores
 
-| Category | Score | Maximum | Evidence state | Evidence |
-|---|---:|---:|---|---|
+Scored audit only. Under "Unknown items", list required items that were not
+checked; any entry caps the category at half its maximum.
+
+| Category | Score | Maximum | Evidence state | Evidence | Unknown items |
+|---|---:|---:|---|---|---|
 
 ## Findings
 
-| Priority | Evidence state | Location | Signal | Impact | Smallest change | Verification |
-|---|---|---|---|---|---|---|
+| Priority | Evidence state | Location | Signal | Impact | Smallest change | Verification | Confidence |
+|---|---|---|---|---|---|---|---|
 
 ## Unknowns
 

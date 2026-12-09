@@ -75,17 +75,29 @@ def score(data: dict[str, Any]) -> dict[str, Any]:
             fail(f"category '{name}'.max must be {expected_max}")
         if raw_score < 0 or raw_score > expected_max:
             fail(f"category '{name}'.score must be between 0 and {expected_max}")
-        if state not in EVIDENCE_STATES:
+        if not isinstance(state, str) or state not in EVIDENCE_STATES:
             fail(f"category '{name}'.evidence_state must be one of {sorted(EVIDENCE_STATES)}")
         if not isinstance(evidence, str) or not evidence.strip():
             fail(f"category '{name}'.evidence must be a non-empty string")
-        if state == "unknown":
-            unknown_cap = expected_max * UNKNOWN_SCORE_CAP_RATIO
-            if raw_score > unknown_cap:
-                fail(
-                    f"category '{name}'.score cannot exceed {unknown_cap:g} "
-                    "when evidence_state is unknown"
-                )
+        # A category is only as strong as its weakest required item. Required
+        # items that were not checked keep the category under the unknown cap
+        # even when the rest of its evidence is observed or measured.
+        unknown_items = item.get("unknown_items", [])
+        if not isinstance(unknown_items, list) or any(
+            not isinstance(entry, str) or not entry.strip() for entry in unknown_items
+        ):
+            fail(f"category '{name}'.unknown_items must be an array of non-empty strings")
+        unknown_cap = expected_max * UNKNOWN_SCORE_CAP_RATIO
+        if state == "unknown" and raw_score > unknown_cap:
+            fail(
+                f"category '{name}'.score cannot exceed {unknown_cap:g} "
+                "when evidence_state is unknown"
+            )
+        if unknown_items and raw_score > unknown_cap:
+            fail(
+                f"category '{name}'.score cannot exceed {unknown_cap:g} "
+                "when unknown_items lists required items that were not checked"
+            )
 
         quality += float(raw_score)
         normalized[name] = {
@@ -94,6 +106,8 @@ def score(data: dict[str, Any]) -> dict[str, Any]:
             "evidence_state": state,
             "evidence": evidence.strip(),
         }
+        if unknown_items:
+            normalized[name]["unknown_items"] = [entry.strip() for entry in unknown_items]
 
     hard_failures = data.get("hard_failures")
     if not isinstance(hard_failures, list):
@@ -105,7 +119,7 @@ def score(data: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(item.get("id"), str) or not item["id"].strip():
             fail(f"hard_failures[{index}].id must be a non-empty string")
         state = item.get("evidence_state")
-        if state not in DIRECT_EVIDENCE_STATES:
+        if not isinstance(state, str) or state not in DIRECT_EVIDENCE_STATES:
             fail(
                 f"hard_failures[{index}].evidence_state must be one of "
                 f"{sorted(DIRECT_EVIDENCE_STATES)}; inferred or unknown items belong in findings"

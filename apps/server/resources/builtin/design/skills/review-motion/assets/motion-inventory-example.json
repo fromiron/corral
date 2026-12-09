@@ -1,5 +1,5 @@
 {
-  "artifact": "Example product page",
+  "artifact": "Example product page for an animation tool",
   "patterns": [
     {
       "id": "hero-parallax",
@@ -10,7 +10,25 @@
       "information_conveyed": false,
       "static_equivalent": true,
       "reduced_motion_behavior": "No movement; use the final static composition.",
-      "verification": "Scroll with normal and reduced-motion preferences."
+      "verification": "Scroll with normal and reduced-motion preferences.",
+      "hijacks_scroll": false,
+      "evidence_state": "observed"
+    },
+    {
+      "id": "hero-demo-video",
+      "trigger": "page load",
+      "purpose": "Show the editor animating a sample scene",
+      "essential": false,
+      "decision": "reduce",
+      "information_conveyed": true,
+      "static_equivalent": true,
+      "reduced_motion_behavior": "Does not autoplay; shows the poster frame with a Play button, and the captioned screenshots below it carry the same steps.",
+      "starts_automatically": true,
+      "lasts_more_than_five_seconds": true,
+      "parallel_with_other_content": true,
+      "pause_stop_or_hide": true,
+      "verification": "Stop the loop with the visible Pause button by pointer and by keyboard, and load the page with reduced motion to confirm the video does not autoplay.",
+      "evidence_state": "observed"
     },
     {
       "id": "save-confirmation",
@@ -21,10 +39,40 @@
       "information_conveyed": true,
       "static_equivalent": true,
       "reduced_motion_behavior": "Show the status text immediately without translation.",
-      "verification": "Submit by keyboard and confirm status text is announced."
+      "verification": "Submit by keyboard and confirm status text is announced.",
+      "evidence_state": "inferred"
+    },
+    {
+      "id": "filter-panel-height",
+      "trigger": "switching tabs in the filter dialog",
+      "purpose": "Show that the panel content changed when another tab is chosen",
+      "essential": false,
+      "decision": "reduce",
+      "information_conveyed": false,
+      "static_equivalent": true,
+      "reduced_motion_behavior": "Change the height instantly; the top edge stays pinned.",
+      "anchored_edge": "top",
+      "protected_control": "Filter tabs",
+      "verification": "Read the active tab's getBoundingClientRect() before the switch, on each animation frame during the transition (for example with requestAnimationFrame; it includes transforms), and after it settles, with normal and reduced-motion preferences; the tab passes only if no reading moves more than 1px.",
+      "evidence_state": "inferred"
+    },
+    {
+      "id": "editor-preview",
+      "trigger": "Play button in the embedded editor demo",
+      "purpose": "Preview the timing and easing of the animation the visitor is editing",
+      "essential": true,
+      "decision": "keep",
+      "information_conveyed": true,
+      "static_equivalent": false,
+      "essential_reason": "The preview is the motion being authored; a still frame cannot show its timing or easing.",
+      "reduced_motion_behavior": "Plays only when the visitor presses Play and stops at the end; never autoplays or loops.",
+      "starts_automatically": false,
+      "verification": "With reduced motion enabled, load the demo and confirm the preview stays still until Play is pressed.",
+      "evidence_state": "observed"
     }
   ],
   "unknowns": [
-    "Autoplay behavior was not supplied."
+    "Reduced-motion behavior of the save confirmation and the filter panel was read from CSS, not run.",
+    "The hero demo video was not checked with a flash analysis (WCAG 2.3.1)."
   ]
 }

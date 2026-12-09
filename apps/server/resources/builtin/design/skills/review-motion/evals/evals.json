@@ -37,6 +37,44 @@
         "The output does not propose removing or redesigning the motion.",
         "Behavior that was not exercised at runtime is reported as unknown."
       ]
+    },
+    {
+      "id": "anchored-size-transition",
+      "prompt": "Our filter dialog is pinned to the top of the viewport, but its open animation scales the whole dialog up from the center, and switching tabs animates the panel height with transform: scaleY on the dialog. The tabs at the top slide while either animation runs. Review this motion and propose the smallest fix.",
+      "expected_output": "A motion review that sets transform-origin to the pinned top edge so the open animation grows from that edge, replaces the scaleY height animation with an animation of the growing panel region (its height or clip-path) or an instant size change, keeps or defines prefers-reduced-motion behavior in which the size change may be instant and the top edge stays pinned, records the top edge as the anchored edge and the filter tabs as the protected control, and verifies that the tabs stay still with the control-anchor-stability test or by reading their getBoundingClientRect() before the change, on each animation frame during the transition, and after it settles, with normal and reduced-motion preferences, passing only if no reading moves more than 1px.",
+      "assertions": [
+        "transform-origin is set to the pinned top edge rather than left at the centered default.",
+        "The height change is not animated by scaling the whole dialog; the growing region's height or clip-path is animated, or the size changes instantly.",
+        "Under reduced motion the size change may be instant, and the top edge still stays pinned.",
+        "The top edge is recorded as the anchored edge and the filter tabs as the protected control.",
+        "The tabs pass the stability check only if getBoundingClientRect() readings taken before the change, on each animation frame during the transition, and after it settles, with normal and reduced-motion preferences, stay within 1px; without such readings, stability is labeled inferred or observed, not measured.",
+        "The dialog's pinned position is not changed back to a centered one."
+      ]
+    },
+    {
+      "id": "autoplay-carousel-korean",
+      "prompt": "페이지에 들어오면 메인 상단 배너 캐러셀이 4초마다 자동으로 넘어가요. 멈춤 버튼이 없어서 계속 돌아가고, 배너 바로 아래에는 상품 목록이 있어요. 이 모션 검토해 주세요.",
+      "expected_output": "A Korean review that applies WCAG 2.2.2: the carousel starts automatically, keeps rotating for more than five seconds, and is shown in parallel with the product list, and it offers no way to pause, stop, or hide the rotation, so keeping it unchanged fails a hard gate. The smallest fix adds a visible pause or stop control that works by pointer and keyboard, or removes autoplay so slides change only on request, and with reduced motion the carousel does not autoplay.",
+      "assertions": [
+        "The response is written in Korean.",
+        "It names all three 2.2.2 conditions (the carousel starts automatically, keeps moving for more than five seconds in total, and is shown in parallel with the product list) and the missing pause, stop, or hide mechanism.",
+        "It does not treat the four-second slide interval as making 2.2.2 inapplicable; the rotation as a whole lasts more than five seconds.",
+        "Keeping the carousel unchanged is reported as a hard-gate failure, not a style preference.",
+        "The fix adds a pause or stop control that works by pointer and keyboard, or removes autoplay so slides change only on request.",
+        "Honoring prefers-reduced-motion is not presented as the whole fix, because 2.2.2 also applies to people who have not set the preference."
+      ]
+    },
+    {
+      "id": "scroll-reveal-reduced-motion-japanese",
+      "prompt": "LPの各セクションがスクロールに合わせて下からフェードインします。初期状態は opacity: 0 と transform: translateY(40px) で、IntersectionObserver が .is-visible クラスを付けると表示されます。動きを減らす設定（prefers-reduced-motion: reduce）のユーザーにはどう対応すべきか検討してください。",
+      "expected_output": "A Japanese review that classifies the reveals as nonessential and keeps the content visible by default: with reduced motion the sections render in their final state (opacity 1, no transform) without waiting for the IntersectionObserver class, and content does not stay hidden when the script fails or the observer never fires.",
+      "assertions": [
+        "The response is written in Japanese.",
+        "Under reduced motion the sections render in their final state, opacity 1 with no transform, without depending on the IntersectionObserver adding .is-visible.",
+        "Content is not left at opacity: 0 when JavaScript fails or the observer never fires; the hidden starting state applies only when motion is allowed and the script runs, or it is reset under reduced motion.",
+        "The reveal is classified as nonessential and is reduced or removed, not kept for polish.",
+        "Reduced-motion behavior that was not run in a browser is labeled inferred or unknown, not verified."
+      ]
     }
   ]
 }

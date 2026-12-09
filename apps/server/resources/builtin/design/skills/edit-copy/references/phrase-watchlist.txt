@@ -1,3 +1,6 @@
+# Generic phrasing to review in context. An entry is never a signal of
+# authorship: a match does not show that a person, a tool, or AI wrote the copy.
+# Lines that start with # are comments; the linter ignores them.
 # language|phrase|category
 en|unlock|generic-imperative
 en|reimagine|generic-imperative
@@ -6,6 +9,7 @@ en|transform your|unsupported-transformation
 en|seamless|unexplained-quality
 en|seamlessly|unexplained-quality
 en|empower|abstract-benefit
+en|empowerment|abstract-benefit
 en|innovative|unsupported-superlative
 en|cutting-edge|unsupported-superlative
 en|next-generation|unsupported-superlative

@@ -30,6 +30,30 @@
     "should_trigger": false
   },
   {
+    "id": "en-positive-4",
+    "language": "en",
+    "query": "Our onboarding screens call the same thing a workspace, a project, and a space. Make the terminology consistent without changing the tone.",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-3",
+    "language": "en",
+    "query": "Go through the pricing page and tell me which claims our contract and analytics export actually back up.",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-4",
+    "language": "en",
+    "query": "Translate this 20-page user manual from English into Japanese.",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-5",
+    "language": "en",
+    "query": "Set up i18next in our React app and move the hard-coded strings into locale JSON files.",
+    "should_trigger": false
+  },
+  {
     "id": "ko-positive-1",
     "language": "ko",
     "query": "제공된 제품 기능과 근거만 사용해서 이 범용적인 마케팅 카피를 구체적으로 고쳐줘.",
@@ -60,6 +84,30 @@
     "should_trigger": false
   },
   {
+    "id": "ko-positive-4",
+    "language": "ko",
+    "query": "온보딩 화면마다 같은 걸 워크스페이스, 프로젝트, 스페이스로 제각각 부르고 있어. 말투는 그대로 두고 용어만 하나로 맞춰줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-negative-3",
+    "language": "ko",
+    "query": "가격 페이지에 적힌 주장 중에 계약서랑 분석 데이터로 실제 뒷받침되는 게 뭔지 확인해줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-4",
+    "language": "ko",
+    "query": "영문 사용자 매뉴얼 20쪽을 통째로 한국어로 번역해줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-5",
+    "language": "ko",
+    "query": "React 앱에 i18next 붙이고 하드코딩된 문자열을 로케일별 JSON 파일로 빼줘.",
+    "should_trigger": false
+  },
+  {
     "id": "ja-positive-1",
     "language": "ja",
     "query": "提供された製品機能と根拠だけを使い、この汎用的なマーケティングコピーを具体的に書き直してください。",
@@ -87,6 +135,30 @@
     "id": "ja-negative-2",
     "language": "ja",
     "query": "すべてのアニメーションのモーション低減対応を監査してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-positive-4",
+    "language": "ja",
+    "query": "オンボーディング画面ごとに、同じものを「ワークスペース」「プロジェクト」「スペース」とバラバラに呼んでいます。トーンはそのままで、用語だけ統一してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-negative-3",
+    "language": "ja",
+    "query": "料金ページの記載のうち、契約書と分析データで実際に裏付けられているものを確認してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-4",
+    "language": "ja",
+    "query": "この20ページの英文マニュアルを、まるごと日本語に訳してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-5",
+    "language": "ja",
+    "query": "React アプリに i18next を導入して、ハードコードされた文字列をロケールごとの JSON ファイルに切り出してください。",
     "should_trigger": false
   }
 ]

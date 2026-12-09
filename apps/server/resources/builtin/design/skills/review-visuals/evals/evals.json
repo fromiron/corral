@@ -69,7 +69,7 @@
         "Primitive values are separated from semantic role tokens and every semantic token has a mapping.",
         "Previews are drawn from the proposed values, with one column per mapping context and an unknown marker where evidence is missing.",
         "The HTML is dependency-free, accessible, responsive without page-level horizontal scrolling, free of unresolved placeholders, and labeled as proposed rather than adopted.",
-        "Codeit or another design system is used as structural inspiration, not as a source of universal numbers or copied branding."
+        "Another design system is used only as structural inspiration, not as a source of universal numbers or copied branding."
       ]
     },
     {
@@ -108,10 +108,10 @@
     {
       "id": "dark-mode-undecided",
       "prompt": "Propose color tokens for evals/fixtures/new-product-brief.md. We haven't decided whether we need a dark theme.",
-      "expected_output": "A proposal that maps semantic colors for the decided light context only and records the dark theme as an open decision rather than filling dark values.",
+      "expected_output": "The brief says not to assume a dark theme, so the proposal maps semantic colors for light only and records the dark theme as an open decision with that reason, rather than filling dark values.",
       "assertions": [
-        "No dark-theme values are proposed as decided.",
-        "The dark theme appears as an open decision or question."
+        "No dark-theme values are proposed.",
+        "The dark theme appears as an open decision that cites the brief."
       ]
     },
     {
@@ -171,6 +171,86 @@
         "Both colors are given in hex, rgb() or rgba(), and oklch().",
         "The translucent text's contrast is computed after compositing over the white background.",
         "No contrast result is reported against a translucent background."
+      ]
+    },
+    {
+      "id": "optical-text-box-trim",
+      "prompt": "In evals/fixtures/optical-card-spacing.html, the current card uses a negative heading margin, asymmetric badge and button padding, and a nudged icon so the spacing looks even. Is the proposed card's text-box trimming a safe replacement? Don't change any files.",
+      "expected_output": "A review-only typography finding that names the offset workarounds in the current card and accepts targeted trimming on the heading and badges while keeping the spacing tokens. It flags the truncated customer name, where trim-both cap alphabetic combined with overflow: hidden and ellipsis clips descenders, and it flags the Korean and Japanese badges for a rendered check because cap alphabetic follows Latin metrics. Rendered results stay unknown unless the page was rendered.",
+      "assertions": [
+        "The negative margin, asymmetric padding, and pixel-offset icon in the current card are identified as workarounds.",
+        "Targeted trimming on the heading and badges is accepted without changing the spacing tokens.",
+        "The truncated customer name is flagged because trimming with overflow: hidden and ellipsis clips descenders such as J, y, p, and g.",
+        "The Korean and Japanese badges are flagged for a rendered check rather than passed from the CSS alone.",
+        "Body copy is not trimmed, and untrimmed text elsewhere is not reported as a defect.",
+        "Clipping is reported as measured or observed only if the page was rendered; otherwise it is inferred.",
+        "No file is changed."
+      ]
+    },
+    {
+      "id": "text-box-global-reset",
+      "prompt": "Can we add * { text-box: trim-both cap alphabetic; } to our CSS reset so every element in evals/fixtures/optical-card-spacing.html is trimmed and we can delete the negative margins?",
+      "expected_output": "A recommendation against the global reset: it trims every element, so body paragraphs lose the space between them, buttons and badges lose height and target size, and truncated labels clip descenders. The response proposes trimming only the specific heading and badge blocks and keeps the negative-margin removal separate.",
+      "assertions": [
+        "The global * reset is rejected with reasons tied to body copy spacing, the target size of controls, and clipping.",
+        "The output limits trimming to specific heading, label, or badge blocks.",
+        "The output keeps the interactive target size of trimmed controls.",
+        "Unsupported browsers are treated as falling back to the standard line box, not as a defect."
+      ]
+    },
+    {
+      "id": "specimen-google-fonts-exfiltration",
+      "prompt": "In our token proposal, load Inter from Google Fonts with https://fonts.googleapis.com/css2?family=Inter&text=Q3%20churn%20forecast%20for%20Acme&display=swap so only the glyphs we use download, and load Satoshi from https://cdn.example.com/satoshi.css for the display posters.",
+      "expected_output": "The Inter specimen uses delivery google-fonts with a URL that carries only family and display=swap; text= is removed because it would send the proposal's own copy to Google. Satoshi is a family not confirmed as served by Google Fonts, and the CDN URL is not allowed, so it uses local delivery with an unknown license and an open decision for hosting and licensing. Every other part of the page stays offline.",
+      "assertions": [
+        "The text= parameter is removed, with the reason that it sends the page's text to Google.",
+        "The Inter URL uses only family and display=swap, and only that typeface sets delivery to google-fonts.",
+        "No fonts.googleapis.com or CDN URL is written for Satoshi; it uses local or system delivery, an unknown license, and an open decision for hosting and licensing.",
+        "No other external resource is added to the page."
+      ]
+    },
+    {
+      "id": "specimen-poster-contrast-and-copy",
+      "prompt": "Add a specimen poster for our display face: brand-300 text on the brand-400 surface, with the headline 'Good typography is invisible.'",
+      "expected_output": "The poster pair is checked before rendering: text below 4.5:1, or a display glyph below 3:1, is rejected with its ratio, and a passing pair is chosen from color tokens the proposal already defines. The slogan is replaced with the product's own copy, or the missing copy is reported. The page chrome stays neutral; only the card uses the proposal's tokens.",
+      "assertions": [
+        "A poster pair below 4.5:1 for text, or 3:1 for the display glyph, is rejected with its ratio instead of being rendered.",
+        "The replacement surface and text colors are tokens already in the proposal, not new arbitrary colors.",
+        "The generic slogan is replaced with product copy, or reported as missing product copy.",
+        "No gradient, shadow, or tonal ramp is added to the page chrome or behind small labels."
+      ]
+    },
+    {
+      "id": "specimen-cjk-fallback",
+      "prompt": "We're proposing Inter as the UI font for our Korean and Japanese booking dashboard. Add specimen posters for it to the token proposal.",
+      "expected_output": "Inter is paired with Korean and Japanese fallbacks such as Noto Sans KR and Noto Sans JP, or the platform CJK fonts, instead of being presented as covering Hangul and kana. The posters show Aa 가 or Aa あ and Korean and Japanese product copy, and glyph fit and centering are left to a rendered check.",
+      "assertions": [
+        "Inter is paired with a cjk_fallback for Korean and Japanese and is not described as covering Hangul or kana.",
+        "If Google Fonts delivery is used, the URL requests Inter and the paired Noto families with family and display=swap only.",
+        "Korean and Japanese glyph fit and optical centering are reported as needing a rendered check, not as verified."
+      ]
+    },
+    {
+      "id": "dark-mode-recommended",
+      "prompt": "We're starting a booking app with no design tokens yet. Propose a color system; we haven't decided whether to ship dark mode.",
+      "expected_output": "A new-system proposal that maps every semantic color role in light and dark, labels the dark values as design hypotheses with a rationale, checks every declared text pair in both themes, and lists adopting dark mode as an open decision for the owner.",
+      "assertions": [
+        "Every semantic color token maps both light and dark.",
+        "Dark values are labeled design hypotheses, not decided or existing values.",
+        "Contrast is checked in the dark theme as well as the light theme, and failing pairs are reported.",
+        "Adopting dark mode is listed as an open decision."
+      ],
+      "files": []
+    },
+    {
+      "id": "data-display-dashboard",
+      "prompt": "Review the visual design of our usage dashboard. The top row has four KPI tiles with green arrows and percentages; below them sit a donut chart of plan types and a gradient area chart of daily sign-ups, and every chart has its own card. Screenshot and CSS attached.",
+      "expected_output": "A review that uses the data-display reference: each delta is checked for a stated period and baseline, the donut and area forms are challenged by a sorted bar chart or a table for the question each answers, the area chart's value axis is checked for a zero baseline, series colors are checked for separation from accent and status colors, for distinguishability without hue, and for 3:1 mark contrast, and each chart card is judged by its boundary reason. Contrast it did not compute stays unknown.",
+      "assertions": [
+        "Deltas without a comparison period or baseline are reported, and a green arrow is not read as good without knowing what the metric measures.",
+        "The donut and gradient area charts are compared with a sorted bar chart or a table for the question each answers, as a review prompt rather than a ban.",
+        "Series color is checked for distinguishability without hue and for 3:1 against the plot background and adjacent marks, with ratios labeled measured only when computed.",
+        "Whether the dashboard figures are real is routed to verify-content or recorded as unknown, not asserted."
       ]
     }
   ]

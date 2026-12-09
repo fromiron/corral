@@ -17,7 +17,8 @@
       "level": "AA",
       "required": true,
       "status": "fail",
-      "evidence": "The submit button outline is removed in keyboard focus.",
+      "evidence_state": "observed",
+      "evidence": "Tabbing to the submit button shows no outline or other focus indicator.",
       "impact": "Sighted keyboard users cannot identify the active control.",
       "fix": "Restore a visible focus indicator with sufficient contrast.",
       "verification": "Tab through the form and inspect every focusable control."
@@ -28,6 +29,7 @@
       "level": "AA",
       "required": true,
       "status": "pass",
+      "evidence_state": "observed",
       "evidence": "At 320 CSS px equivalent, fields stack without horizontal scrolling.",
       "impact": "No loss observed.",
       "fix": "None.",
@@ -39,6 +41,7 @@
       "level": "AA",
       "required": true,
       "status": "unknown",
+      "evidence_state": "unknown",
       "evidence": "No screen-reader test was performed.",
       "impact": "Submission feedback may be unavailable.",
       "fix": "Expose status through an appropriate live region and test it.",
@@ -47,6 +50,7 @@
   ],
   "accepted_risks": [],
   "notes": [
-    "The report is not a declaration of complete WCAG conformance."
+    "The report is not a declaration of complete WCAG conformance.",
+    "The validator's coverage warning lists the baseline criteria this example does not check."
   ]
 }

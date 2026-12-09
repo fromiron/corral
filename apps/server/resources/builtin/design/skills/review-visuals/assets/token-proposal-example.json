@@ -10,6 +10,85 @@
     "1440·768·375px 렌더링 캡처 (예시)"
   ],
   "specimen_text": "오늘의 학습 목표를 확인하고 다음 강의로 이동하세요.",
+  "typeface_specimens": [
+    {
+      "id": "pretendard",
+      "family": "Pretendard",
+      "category_label": "UI 산세리프",
+      "token_ref": "type-body-m",
+      "delivery": "local",
+      "scripts": [
+        "latin",
+        "hangul"
+      ],
+      "cjk_fallback": [
+        "Noto Sans JP"
+      ],
+      "weights": [
+        400,
+        700
+      ],
+      "license": {
+        "name": "SIL Open Font License 1.1",
+        "evidence_state": "observed",
+        "evidence": [
+          "public/fonts/pretendard/LICENSE.txt (예시)"
+        ]
+      },
+      "poster_surface": {
+        "background": "blue-10",
+        "foreground": "text-primary",
+        "muted": "text-secondary",
+        "radius": "corner-card",
+        "light_surface": "gray-10",
+        "light_text": "text-primary",
+        "dark_surface": "surface-default",
+        "dark_text": "text-primary"
+      },
+      "headline_specimen": "오늘의 학습 목표",
+      "body_specimen": "오늘의 학습 목표를 확인하고 다음 강의로 이동하세요.",
+      "evidence": [
+        "src/styles/fonts.css:1 @font-face (예시)"
+      ]
+    },
+    {
+      "id": "noto-sans-jp",
+      "family": "Noto Sans JP",
+      "category_label": "일본어 본문",
+      "token_ref": "type-body-m-ja",
+      "delivery": "local",
+      "scripts": [
+        "latin",
+        "kana",
+        "han"
+      ],
+      "cjk_fallback": [
+        "Pretendard"
+      ],
+      "weights": [
+        400
+      ],
+      "license": {
+        "name": "unknown",
+        "evidence_state": "unknown",
+        "evidence": []
+      },
+      "poster_surface": {
+        "background": "gray-10",
+        "foreground": "text-primary",
+        "muted": "text-secondary",
+        "border": "gray-30",
+        "radius": "corner-card"
+      },
+      "headline_specimen": "今日の学習目標",
+      "body_specimen": {
+        "from": "type-body-m-ja"
+      },
+      "evidence": [
+        "src/locales/ja/fonts.css:1 @font-face (예시)"
+      ]
+    }
+  ],
   "naming": {
     "primitive": {
       "separator": "-",
@@ -544,7 +623,8 @@
       "모든 간격을 4/8 배수로 강제하는 안은 현재 근거가 없어 채택하지 않았습니다."
     ],
     "open": [
-      "일본어 본문 행간과 다크 테마의 보조 텍스트 색상은 렌더링 확인이 필요합니다."
+      "일본어 본문 행간과 다크 테마의 보조 텍스트 색상은 렌더링 확인이 필요합니다.",
+      "Noto Sans JP: 저장소에 자체 호스팅 글꼴 파일의 출처와 라이선스 파일이 없습니다. 배포본과 라이선스를 확인한 뒤 채택합니다."
     ]
   }
 }

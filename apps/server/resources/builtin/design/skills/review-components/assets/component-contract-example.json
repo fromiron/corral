@@ -6,7 +6,23 @@
     "surface": "split",
     "location": "Figma library for visual anatomy; packages/ui/Button.tsx for behavior",
     "owner": "Design Systems team",
-    "change_process": "Design and code changes require one shared review and a migration note."
+    "change_process": "Design and code changes require one shared review and a migration note.",
+    "deprecation_path": "Mark a retired variant deprecated in Storybook for one minor release, then remove it after live usage reaches zero.",
+    "review_trigger": "A new platform, theme, or major Button version, or a second exception request for the same variant.",
+    "authoritative_surfaces": [
+      {
+        "dimension": "Visual anatomy and variants",
+        "surface": "design",
+        "location": "Figma / Components / Button",
+        "owner": "Design Systems team"
+      },
+      {
+        "dimension": "Behavior, states, and accessibility",
+        "surface": "code",
+        "location": "packages/ui/Button.tsx",
+        "owner": "Design Systems team"
+      }
+    ]
   },
   "evidence": [
     {
@@ -163,25 +179,29 @@
       "surface": "design",
       "required": true,
       "status": "drift",
-      "evidence": "Design includes loading; code does not."
+      "evidence": "Design includes loading; code does not.",
+      "evidence_state": "observed"
     },
     {
       "surface": "documentation",
       "required": true,
       "status": "unknown",
-      "evidence": "No behavior contract for pending submission."
+      "evidence": "No behavior contract for pending submission.",
+      "evidence_state": "unknown"
     },
     {
       "surface": "code",
       "required": true,
       "status": "drift",
-      "evidence": "Loading API and focus-visible treatment are missing."
+      "evidence": "Loading API and focus-visible treatment are missing.",
+      "evidence_state": "observed"
     },
     {
       "surface": "live",
       "required": false,
       "status": "not-inspected",
-      "evidence": "Live product usage was outside this audit."
+      "evidence": "Live product usage was outside this audit.",
+      "evidence_state": "unknown"
     }
   ],
   "exceptions": [],

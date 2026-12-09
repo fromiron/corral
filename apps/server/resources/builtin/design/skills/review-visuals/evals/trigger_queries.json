@@ -178,5 +178,59 @@
     "language": "ja",
     "query": "色、ダークモード、フォント、角について少し質問してから、新しいアプリのデザイントークンを提案してください。",
     "should_trigger": true
+  },
+  {
+    "id": "en-positive-7",
+    "language": "en",
+    "query": "The space above our card headings and inside our badges looks uneven because of the line box. Replace the negative-margin hacks with text-box trimming and check the Korean and Japanese labels.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-7",
+    "language": "ko",
+    "query": "카드 제목 위와 배지 안쪽 여백이 line box 때문에 고르지 않아 보여. 음수 margin 꼼수 대신 text-box 트리밍으로 바꾸고 한국어·일본어 라벨도 확인해 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-7",
+    "language": "ja",
+    "query": "カード見出しの上とバッジ内側の余白がラインボックスのせいで不揃いに見えます。負のマージンの小細工をやめて text-box のトリミングに置き換え、韓国語と日本語のラベルも確認してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-5",
+    "language": "en",
+    "query": "Check that our buttons still meet the minimum target size and show a visible focus ring.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-5",
+    "language": "ko",
+    "query": "버튼이 최소 터치 영역 크기를 지키는지, 포커스 링이 보이는지 확인해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-5",
+    "language": "ja",
+    "query": "ボタンが最小のタップ領域を満たしているか、フォーカスリングが見えるかを確認してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-6",
+    "language": "en",
+    "query": "Our project cards lift slightly on hover. Should that animation stay or go, and what should it do when reduced motion is on?",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-6",
+    "language": "ko",
+    "query": "프로젝트 카드에 마우스 올리면 살짝 떠오르는 애니메이션이 있는데, 계속 둘지 뺄지 봐 줘. 동작 줄이기 켰을 때는 어떻게 할지도.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-6",
+    "language": "ja",
+    "query": "プロジェクトカードにホバーすると少し浮き上がるアニメーション、残すか外すか判断してもらえますか。モーションを減らす設定のときにどうするかも知りたいです。",
+    "should_trigger": false
   }
 ]

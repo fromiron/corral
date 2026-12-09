@@ -4268,7 +4268,7 @@
     "builtinPacks": {
       "core": "Corral Core · 6 skills",
       "coding": "Corral Coding · 16 skills",
-      "design": "leeskills · 11 design skills (pinned 0.8.0)",
+      "design": "leeskills · 11 design skills (pinned 0.10.0)",
       "browser": "Local browser verification"
     },
     "browserFixture": "Owned local browser fixture",

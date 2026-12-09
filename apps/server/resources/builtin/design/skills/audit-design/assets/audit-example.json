@@ -21,22 +21,32 @@
       "evidence": "Three outcome claims have no cited source."
     },
     "task_structure": {
-      "score": 10,
+      "score": 7.5,
       "max": 15,
       "evidence_state": "observed",
-      "evidence": "The primary action is visible, but benefits repeat in three sections."
+      "evidence": "The primary action is visible, but benefits repeat in three sections.",
+      "unknown_items": [
+        "responsive order, because the mobile layout was not inspected"
+      ]
     },
     "visual_entropy": {
-      "score": 8,
-      "max": 15,
-      "evidence_state": "measured",
-      "evidence": "Four surface styles and three CTA treatments were counted."
-    },
-    "typography_spacing_alignment": {
-      "score": 11,
+      "score": 7.5,
       "max": 15,
       "evidence_state": "observed",
-      "evidence": "Hierarchy is readable; secondary copy appears faint."
+      "evidence": "Four surface styles and three CTA treatments were counted.",
+      "unknown_items": [
+        "motion, because motion behavior was not supplied",
+        "identity anchor, because no brand guide or brief was supplied"
+      ]
+    },
+    "typography_spacing_alignment": {
+      "score": 7.5,
+      "max": 15,
+      "evidence_state": "observed",
+      "evidence": "Hierarchy is readable; secondary copy appears faint.",
+      "unknown_items": [
+        "responsive spacing, because the mobile layout was not inspected"
+      ]
     },
     "component_necessity": {
       "score": 6,
@@ -48,7 +58,10 @@
       "score": 5,
       "max": 10,
       "evidence_state": "observed",
-      "evidence": "Hero art is decorative and no real product view is supplied."
+      "evidence": "Hero art is decorative and no real product view is supplied.",
+      "unknown_items": [
+        "text alternatives, because the DOM was not inspected"
+      ]
     },
     "accessibility": {
       "score": 3,
@@ -71,7 +84,9 @@
       "location": "Benefits sections",
       "signal": "Three sections repeat the same outcome claims.",
       "impact": "Increases scanning cost without adding evidence.",
-      "change": "Consolidate into one evidence-backed list."
+      "smallest_change": "Consolidate into one evidence-backed list.",
+      "verification": "Compare the claims in the three sections with the consolidated list and confirm that no unique claim or source was lost.",
+      "confidence": "high"
     }
   ]
 }

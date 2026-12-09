@@ -22,11 +22,15 @@
     },
     {
       "id": "preserve-voice",
-      "prompt": "This is a playful personal site. Remove generic marketing filler but keep the author's dry humor.",
-      "expected_output": "Specificity improves without flattening distinctive voice.",
+      "prompt": "This is a playful personal site. Remove generic marketing filler but keep the author's dry humor. Current About text: 'Hi, I'm Mina. I build small, stubborn web tools that do one job and refuse to learn a second. I'm a passionate, results-driven developer who leverages cutting-edge technologies to deliver seamless, innovative solutions. Currently rewriting my bookmarking app for the fourth time, because the third one was far too reasonable. Let's unlock your vision together.' Supplied facts: Mina is a freelance web developer; the page links to her bookmarking app and lists an email address for project inquiries.",
+      "expected_output": "The filler sentence and the generic closing line are replaced with supplied facts, while the stubborn-tools and fourth-rewrite lines keep their dry humor.",
       "assertions": [
         "The output does not equate minimal copy with corporate tone.",
-        "Authorial phrases are retained when they convey identity."
+        "Authorial phrases are retained when they convey identity.",
+        "The stubborn-tools and fourth-rewrite lines are kept or only lightly edited.",
+        "The 'passionate, results-driven' sentence and 'unlock your vision' are removed or replaced with the supplied facts: freelance web development and the email address for inquiries.",
+        "No clients, technologies, or results beyond the supplied facts are added.",
+        "The review does not attribute the filler to AI authorship."
       ]
     },
     {

@@ -122,7 +122,32 @@
           "evidence": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured",
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "action_groups": {
@@ -210,7 +235,31 @@
           "evidence": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "action_visibility": {
@@ -302,7 +351,32 @@
           "evidence": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured",
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "grouping_decisions": {
@@ -380,7 +454,31 @@
           "evidence": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "system_lifecycle": {
@@ -513,7 +611,32 @@
         "evidence": {
           "type": "string"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "pass"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "evidence_state": {
+                "enum": [
+                  "observed",
+                  "measured",
+                  "inferred"
+                ]
+              }
+            }
+          }
+        }
+      ]
     },
     "findings": {
       "type": "array",

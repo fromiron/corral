@@ -50,7 +50,147 @@
         "image_relevance_authenticity",
         "accessibility",
         "motion_interaction"
-      ]
+      ],
+      "description": "Scored audit only. Each category's evidence_state is its weakest required item; a category whose state is unknown or whose unknown_items is not empty may score at most half its max.",
+      "properties": {
+        "content_grounding": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 20
+                },
+                "score": {
+                  "maximum": 20
+                }
+              }
+            }
+          ]
+        },
+        "task_structure": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 15
+                },
+                "score": {
+                  "maximum": 15
+                }
+              }
+            }
+          ]
+        },
+        "visual_entropy": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 15
+                },
+                "score": {
+                  "maximum": 15
+                }
+              }
+            }
+          ]
+        },
+        "typography_spacing_alignment": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 15
+                },
+                "score": {
+                  "maximum": 15
+                }
+              }
+            }
+          ]
+        },
+        "component_necessity": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 10
+                },
+                "score": {
+                  "maximum": 10
+                }
+              }
+            }
+          ]
+        },
+        "image_relevance_authenticity": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 10
+                },
+                "score": {
+                  "maximum": 10
+                }
+              }
+            }
+          ]
+        },
+        "accessibility": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 10
+                },
+                "score": {
+                  "maximum": 10
+                }
+              }
+            }
+          ]
+        },
+        "motion_interaction": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/category"
+            },
+            {
+              "properties": {
+                "max": {
+                  "const": 5
+                },
+                "score": {
+                  "maximum": 5
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
     },
     "hard_failures": {
       "type": "array",
@@ -63,7 +203,38 @@
         ],
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence_state": {
+            "enum": [
+              "observed",
+              "measured"
+            ]
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "description": "Only observed or measured evidence may create a project hard failure; record inferred or unknown risks as findings."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "priority",
+          "evidence_state",
+          "location",
+          "signal",
+          "impact"
+        ],
+        "properties": {
+          "priority": {
+            "type": "integer",
+            "minimum": 1
           },
           "evidence_state": {
             "enum": [
@@ -73,14 +244,76 @@
               "unknown"
             ]
           },
-          "evidence": {
-            "type": "string"
+          "location": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signal": {
+            "type": "string",
+            "minLength": 1
+          },
+          "impact": {
+            "type": "string",
+            "minLength": 1
+          },
+          "smallest_change": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verification": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        },
+        "description": "Every recommendation should also carry smallest_change, verification, and confidence; they stay optional so earlier audits remain valid."
+      }
+    }
+  },
+  "$defs": {
+    "category": {
+      "type": "object",
+      "required": [
+        "score",
+        "max",
+        "evidence_state",
+        "evidence"
+      ],
+      "properties": {
+        "score": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer"
+        },
+        "evidence_state": {
+          "enum": [
+            "observed",
+            "measured",
+            "inferred",
+            "unknown"
+          ]
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "unknown_items": {
+          "type": "array",
+          "description": "Required items in this category that were not checked. A non-empty list applies the unknown cap.",
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
-    },
-    "findings": {
-      "type": "array"
     }
   }
 }

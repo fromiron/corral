@@ -73,11 +73,17 @@ Choose only the version supported by the actual product.
 Use:
 
 - `shows`, `supports`, or `reported` when evidence is available;
-- `designed to` for an intended effect not yet measured;
-- `may` or `can` for a contextual possibility;
-- `planned` or `proposed` for roadmap items.
+- `designed to` for an intended effect that an approved source states but
+  nobody has measured;
+- `may` or `can` for a possibility or limit that a source states;
+- `planned` or `proposed` only for items on an approved roadmap.
 
-Do not use qualification as camouflage for a claim with no useful basis.
+Do not use qualification as camouflage for a claim with no useful basis. A
+claim that `verify-content` marks `prohibited`, or that has no support in the
+supplied evidence, is never softened into publishable wording: "the fastest
+review tool" does not become "designed to speed up reviews" or "may save
+hours". Remove the claim, or keep it out of the published copy and flag it as
+unresolved with the evidence it needs.
 
 ## Numbers
 

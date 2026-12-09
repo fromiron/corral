@@ -81,8 +81,8 @@ describe('built-in skills', () => {
   });
 
   it('pin the design pack to one upstream commit and version wherever it is named', () => {
-    const commit = '4af91ab0be506de2323d5a6548c284a745bf1af3';
-    const version = '0.8.0';
+    const commit = 'a40159dfa59c96f75847865506f2c75a37f1e098';
+    const version = '0.10.0';
     const design = join(BUILTIN_ROOT, 'design');
     const notice = readFileSync(join(design, 'NOTICE.md'), 'utf8');
     expect(notice).toContain(`Pinned commit: ${commit}\n`);

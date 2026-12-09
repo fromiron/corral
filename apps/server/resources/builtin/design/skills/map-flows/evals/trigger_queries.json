@@ -36,6 +36,18 @@
     "should_trigger": false
   },
   {
+    "id": "en-negative-4",
+    "language": "en",
+    "query": "Estimate how much our checkout conversion rate will go up if we cut it from four steps to two. We don't have analytics or user testing yet.",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-5",
+    "language": "en",
+    "query": "Our settings page is one long scroll and it doesn't flow. Decide how to group its sections and what order they go in.",
+    "should_trigger": false
+  },
+  {
     "id": "ko-positive-1",
     "language": "ko",
     "query": "장바구니에서 주문 완료까지 결제 플로우를 그려 주고, 비회원이 어디서 막히는지 보여 줘.",
@@ -72,6 +84,18 @@
     "should_trigger": false
   },
   {
+    "id": "ko-negative-4",
+    "language": "ko",
+    "query": "결제 단계를 네 단계에서 두 단계로 줄이면 전환율이 몇 퍼센트나 오를지 예상해 줘. 아직 분석 데이터나 사용자 테스트는 없어.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-5",
+    "language": "ko",
+    "query": "설정 페이지가 스크롤만 길고 흐름이 안 잡혀. 섹션을 어떻게 묶고 어떤 순서로 둘지 정해 줘.",
+    "should_trigger": false
+  },
+  {
     "id": "ja-positive-1",
     "language": "ja",
     "query": "カートから注文完了までの購入フローを図にして、ゲストがどこで行き詰まるか示してください。",
@@ -105,6 +129,18 @@
     "id": "ja-negative-3",
     "language": "ja",
     "query": "決済フォームのエラーメッセージを、次に何をすればよいか分かる文言に直してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-4",
+    "language": "ja",
+    "query": "購入手続きを4ステップから2ステップに減らしたら、コンバージョン率がどれくらい上がるか見積もってください。アクセス解析やユーザーテストはまだありません。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-5",
+    "language": "ja",
+    "query": "設定ページが縦に長いだけで流れが悪いです。セクションをどうまとめて、どの順番で並べるか決めてください。",
     "should_trigger": false
   }
 ]
