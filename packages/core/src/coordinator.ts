@@ -76,6 +76,7 @@ import {
   ProtectedContext,
   type ProviderHandoffPacket,
   ProviderPayloadRecord,
+  type QueuedDirectiveSource,
   type ReasoningLevel,
   type ReasoningPolicy,
   type Receipt,
@@ -112,6 +113,7 @@ import {
   type SetBreakpointsCommand,
   StartRunRequest,
   type SteerCommand,
+  type SteerQueuedEntryCommand,
   type StreamFrame,
   type SubmitAdviceCommand,
   TERMINAL_EXECUTION_STATUSES,
@@ -218,7 +220,14 @@ import {
   PROVIDER_HANDOFF,
   providerHandoffHash,
 } from './provider-handoff.ts';
+import {
+  claimableQueueEntry,
+  QueueSteeringRefusal,
+  type QueueSteeringStore,
+  recordQueuedSteering,
+} from './queued-steering.ts';
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
+import { queueSteeringOffer, type SessionEntry, type WorkSession } from './repository/index.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
@@ -611,6 +620,7 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  queueSteering?: QueueSteeringStore;
   permissionDefaults?(sessionId?: string, plannedWorktree?: boolean): PermissionDefaults;
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
   externalContinuationTarget?: ExternalContinuationTarget;
@@ -1162,6 +1172,7 @@ class ConversationGrantExpired extends ToolRefusal {
 }
 
 export class Coordinator {
+  private readonly queueSteering: CoordinatorDeps['queueSteering'];
   private readonly conversationGrants: ConversationGrants;
   private readonly joinDecisions = new Map<
     string,
@@ -1228,6 +1239,7 @@ export class Coordinator {
   private readonly stoppingServices = new Map<LiveRun, Promise<void>>();
 
   constructor(deps: CoordinatorDeps) {
+    this.queueSteering = deps.queueSteering;
     this.admitExternalRoles = deps.admitExternalRoles;
     this.externalContinuationTarget = deps.externalContinuationTarget;
     this.importedHistory = deps.importedHistory;
@@ -3976,6 +3988,7 @@ export class Coordinator {
       return withCancelTarget(
         rejected(command.commandId, command.runId, {
           code: 'TARGET_NOT_FOUND',
+          ...(command.type === 'steer_queued_entry' ? { reason: 'run_missing' } : {}),
           message: `run ${command.runId} does not exist`,
         }),
       );
@@ -3991,6 +4004,15 @@ export class Coordinator {
       return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
     try {
+      if (command.type === 'steer_queued_entry') {
+        try {
+          return this.steer(command, payloadHash);
+        } catch (error) {
+          if (error instanceof QueueSteeringRefusal)
+            return this.refuseControl(command, payloadHash, error.commandError);
+          throw error;
+        }
+      }
       if (command.type === 'steer') return this.steer(command, payloadHash);
       // Only an advisor's `advise` tool gives advice (features/advisor.md); the refusal is not
       // stored, so it cannot take the command id of a later advice.
@@ -4146,6 +4168,7 @@ export class Coordinator {
     command: Exclude<
       RunCommand,
       | SteerCommand
+      | SteerQueuedEntryCommand
       | SubmitAdviceCommand
       | ResolveApprovalCommand
       | AnswerExtensionUiCommand
@@ -4302,7 +4325,7 @@ export class Coordinator {
             payload: {
               directiveId: d.directiveId,
               status: 'not_delivered',
-              reason: 'the scope was cancelled before dispatch',
+              reason: d.queueEntry ? 'target_cancelled' : 'the scope was cancelled before dispatch',
             },
           });
     }
@@ -5442,7 +5465,31 @@ export class Coordinator {
     this.commit(run, drafts);
   }
 
-  private steer(command: SteerCommand, payloadHash: string): Receipt {
+  private readonly queueEntryOffer = (sessionId: string, entry: SessionEntry) =>
+    queueSteeringOffer(
+      sessionId,
+      entry,
+      (commandId) => {
+        const started = this.store.getCommand(START_SCOPE, commandId);
+        if (started) return started.runId ? 'entry_started' : 'entry_not_waiting';
+        return this.queueSteering?.startPending(commandId) ? 'entry_starting' : null;
+      },
+      this.policy.maxArtifactBytes,
+    );
+
+  queueSteeringOffers(session: WorkSession): WorkSession['queueSteeringOffers'] {
+    if (session.meeting || !this.queueSteering) return undefined;
+    const waiting = session.entries.filter(
+      (entry) => entry.intent === 'queue' && entry.state === 'queued',
+    );
+    return waiting.length
+      ? Object.fromEntries(
+          waiting.map((entry) => [entry.entryId, this.queueEntryOffer(session.sessionId, entry)]),
+        )
+      : undefined;
+  }
+
+  private steer(command: SteerCommand | SteerQueuedEntryCommand, payloadHash: string): Receipt {
     const { runId } = command;
     const executionId = command.payload.targetExecutionId;
     const run = this.live.get(runId);
@@ -5460,39 +5507,86 @@ export class Coordinator {
       this.persist(() => this.store.putCommand(record(receipt)));
       return receipt;
     };
-    // An empty list is a directive without attachments; the payload hash keeps what was sent.
-    const attachments = command.payload.attachments?.length
-      ? command.payload.attachments
-      : undefined;
-    if (attachments && !validTextAttachments(attachments))
-      return refuse({ code: 'SCHEMA_INVALID', message: 'text attachment bytes or hash changed' });
+    let queueEntry: QueuedDirectiveSource | undefined;
+    let input: SteerCommand['payload'];
+    if (command.type === 'steer_queued_entry') {
+      if (!run || TERMINAL_RUN_STATUSES.has(run.projection.status))
+        throw new QueueSteeringRefusal('run_finished');
+      const sessionId = this.store.getRun(runId)?.sessionId;
+      const session = sessionId && this.queueSteering?.readSession(sessionId);
+      if (!session) throw new QueueSteeringRefusal('entry_missing');
+      if (session.meeting) throw new QueueSteeringRefusal('target_ineligible');
+      const { entryId, expectedEntryRevision, attemptNo } = command.payload;
+      const entry = claimableQueueEntry(
+        session,
+        entryId,
+        expectedEntryRevision,
+        this.queueEntryOffer,
+      );
+      if (!execution) throw new QueueSteeringRefusal('target_missing');
+      if (
+        execution.attemptNo !== attemptNo ||
+        run.projection.tasks[execution.taskId]?.activeExecutionId !== executionId
+      )
+        throw new QueueSteeringRefusal('stale_attempt');
+      queueEntry = {
+        sessionId: session.sessionId,
+        entryId,
+        entryRevision: expectedEntryRevision,
+        attemptNo,
+      };
+      input = {
+        targetExecutionId: executionId,
+        text: entry.text,
+        delivery: 'interrupt',
+        attachments: entry.attachments,
+      };
+    } else {
+      input = command.payload;
+    }
+    const attachments = input.attachments?.length ? input.attachments : undefined;
+    if (!queueEntry && attachments && !validTextAttachments(attachments))
+      return refuse({
+        code: 'SCHEMA_INVALID',
+        message: 'text attachment bytes or hash changed',
+      });
     if (
+      !queueEntry &&
       attachments &&
       attachments.reduce((sum, item) => sum + item.bytes, 0) > this.policy.maxArtifactBytes
     )
-      return refuse({ code: 'LIMIT_REACHED', message: 'attachments exceed the input cap' });
-    if (!execution) {
+      return refuse({
+        code: 'LIMIT_REACHED',
+        message: 'attachments exceed the input cap',
+      });
+    if (!execution)
       return refuse({
         code: 'TARGET_NOT_FOUND',
         message: `execution ${executionId} does not exist`,
       });
-    }
-    // An advisor (Outrider) takes no person's instruction (features/advisor.md, 보안).
     const definition = (run?.snapshot ?? this.getRunSnapshot(runId))?.definition;
     const node = definition?.nodes.find((n) => n.id === execution.nodeId);
-    if (node?.type === 'agent' && node.invocation === 'observer')
+    if (
+      (queueEntry && execution.advisor) ||
+      (node?.type === 'agent' && node.invocation === 'observer')
+    )
       return refuse({
         code: 'CAPABILITY_DENIED',
         message: 'an advisor takes no instruction from a person',
+        ...(queueEntry ? { reason: 'target_ineligible' } : {}),
       });
     if (
       !run ||
       TERMINAL_EXECUTION_STATUSES.has(execution.status) ||
       TERMINAL_RUN_STATUSES.has(run.projection.status)
-    ) {
-      return refuse({ code: 'TARGET_TERMINAL', message: `execution ${executionId} has finished` });
-    }
+    )
+      return refuse({
+        code: 'TARGET_TERMINAL',
+        message: `execution ${executionId} has finished`,
+        ...(queueEntry ? { reason: 'target_closed' } : {}),
+      });
     if (
+      command.type === 'steer' &&
       command.expectedControlRevision !== undefined &&
       command.expectedControlRevision !== run.projection.controlRevision
     )
@@ -5500,16 +5594,22 @@ export class Coordinator {
         code: 'STALE_CONTROL_REVISION',
         message: `control revision is ${run.projection.controlRevision}`,
       });
-    if (run.cancelRequested.has(executionId) || run.projection.status === 'cancelling')
-      return refuse({ code: 'TARGET_TERMINAL', message: 'the scope is cancelling' });
+    if (
+      run.cancelRequested.has(executionId) ||
+      run.projection.status === 'cancelling' ||
+      (queueEntry && (execution.status === 'cancelling' || run.closingExecutions.has(executionId)))
+    )
+      return refuse({
+        code: 'TARGET_TERMINAL',
+        message: 'the scope is cancelling',
+        ...(queueEntry ? { reason: 'target_closed' } : {}),
+      });
     const directiveId = this.ids.next('directive');
     const handle = run.handles.get(executionId);
     // An interrupt is lowered to the next request when the target's adapter cannot take one, or
     // when its worker has not been handed over yet, so whether it can is unknown.
     const delivery =
-      command.payload.delivery === 'interrupt' && !handle?.interrupt
-        ? 'next_request'
-        : command.payload.delivery;
+      input.delivery === 'interrupt' && !handle?.interrupt ? 'next_request' : input.delivery;
     this.commit(
       run,
       [
@@ -5521,9 +5621,10 @@ export class Coordinator {
           payload: {
             directiveId,
             targetExecutionId: executionId,
-            text: command.payload.text,
+            text: input.text,
             delivery,
             origin: 'user',
+            ...(queueEntry ? { queueEntry } : {}),
             ...(attachments ? { attachments } : {}),
           },
         },
@@ -5536,7 +5637,10 @@ export class Coordinator {
             {
               commandId: command.commandId,
               runId,
-              status: 'queued',
+              status: queueEntry ? 'accepted' : 'queued',
+              ...(queueEntry
+                ? { queuedSteering: { ...queueEntry, executionId, directiveId } }
+                : {}),
               acceptedSeq: accepted?.runSeq ?? null,
               target: `execution:${executionId}`,
               requestedBoundary: delivery === 'interrupt' ? 'immediate' : 'next_request',
@@ -5549,14 +5653,31 @@ export class Coordinator {
     );
     const directive: DeliveredDirective = {
       directiveId,
-      text: directiveWithAttachments(command.payload.text, attachments),
+      text: directiveWithAttachments(input.text, attachments),
       origin: 'user',
     };
     // Only a working target has a response to cut; one waiting on the person, or not started
     // yet, takes the directive with its first request after, as any directive.
-    if (delivery === 'interrupt' && handle?.interrupt && execution.status === 'active')
-      handle.interrupt(directive);
-    else handle?.pushDirective?.(directive);
+    try {
+      if (delivery === 'interrupt' && handle?.interrupt && execution.status === 'active')
+        handle.interrupt(directive);
+      else handle?.pushDirective?.(directive);
+    } catch (error) {
+      if (!queueEntry) throw error;
+      const status = run.projection.directives[directiveId]?.status;
+      if (status === 'queued' || status === 'attached_to_request')
+        this.commit(run, [
+          {
+            type: 'directive.undelivered',
+            executionId,
+            payload: {
+              directiveId,
+              status: status === 'queued' ? 'not_delivered' : 'delivery_unknown',
+              reason: 'adapter_refused',
+            },
+          },
+        ]);
+    }
     const stored = this.store.getCommand(runId, command.commandId);
     if (!stored) throw new Error(`command ${command.commandId} was not recorded`);
     return this.currentReceipt(stored);
@@ -5591,7 +5712,7 @@ export class Coordinator {
 
   /** A steer receipt follows its directive: queued until a request carries it. */
   private currentReceipt(record: StoredCommand): Receipt {
-    if (record.receipt.secretResponse) return record.receipt;
+    if (record.receipt.queuedSteering || record.receipt.secretResponse) return record.receipt;
     if (
       record.receipt.status === 'accepted' &&
       record.runId &&
@@ -6127,6 +6248,8 @@ export class Coordinator {
   private write(runId: string, events: RunEvent[], projection: RunProjection) {
     this.store.appendEvents(runId, events);
     this.store.saveProjection(runId, projection);
+    if (this.queueSteering)
+      recordQueuedSteering(this.queueSteering, events, projection, this.queueEntryOffer);
   }
 
   /** Runs one transaction; a failure closes admission and stops every live run. */
@@ -6135,7 +6258,8 @@ export class Coordinator {
     try {
       this.store.transaction(write);
     } catch (error) {
-      if (error instanceof ConversationGrantExpired) throw error;
+      if (error instanceof ConversationGrantExpired || error instanceof QueueSteeringRefusal)
+        throw error;
       this.closeAdmission(error);
       throw new StorageUnavailableError(this.storageError ?? 'storage failed');
     }
@@ -6370,6 +6494,17 @@ export class Coordinator {
         waitingOn: null,
       },
     }));
+    for (const d of Object.values(run.projection.directives))
+      if (d.queueEntry && (d.status === 'queued' || d.status === 'attached_to_request'))
+        drafts.push({
+          type: 'directive.undelivered',
+          executionId: d.targetExecutionId,
+          payload: {
+            directiveId: d.directiveId,
+            status: d.status === 'queued' ? 'not_delivered' : 'delivery_unknown',
+            reason: 'target_failed',
+          },
+        });
     for (const e of active) this.requestCancel(run, e.executionId, 'run failed');
     for (const [questionId, q] of run.questions) {
       q.cancelTimer();
@@ -6458,7 +6593,9 @@ export class Coordinator {
         payload: {
           directiveId,
           status: directive.status === 'queued' ? 'not_delivered' : 'delivery_unknown',
-          reason: 'the backend restarted before the directive was delivered',
+          reason: directive.queueEntry
+            ? 'host_restarted'
+            : 'the backend restarted before the directive was delivered',
         },
       });
     }
@@ -8172,7 +8309,13 @@ export class Coordinator {
               : cancelled
                 ? 'not_delivered'
                 : 'expired',
-          reason: 'the target execution finished before another model request',
+          reason: directive.queueEntry
+            ? outcome === 'cancelled'
+              ? 'target_cancelled'
+              : outcome === 'succeeded'
+                ? 'target_finished'
+                : 'target_failed'
+            : 'the target execution finished before another model request',
         },
       });
     }

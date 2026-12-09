@@ -406,11 +406,21 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 ### 대기 항목을 실행 중인 시도에 보내기
 
-`POST /api/v1/runs/:runId/commands`의 `steer_queued_entry`는 `schemaVersion`, `commandId`, `runId`, `payload: {entryId, expectedEntryRevision, targetExecutionId, attemptNo}`를 받는다. `expectedEntryRevision`은 `queueSteeringOffer(entry).entryRevision`이 돌려준 항목의 내용 식별자다. `reason: null`인 기다리는 항목과 같은 대화의 살아 있는 현재 시도를 함께 선택한다. 조향할 수 없는 관찰 역할, 끝난 시도와 취소 중인 대상에는 보내지 않는다. 모델·팀의 시작 선택은 보존하고, 이미지·참조·새 실행 전용 범위·예약된 작업은 분리해서 보내지 않는다.
+`POST /api/v1/runs/:runId/commands`의 `steer_queued_entry`는 `schemaVersion`, `commandId`, `runId`, `payload: {entryId, expectedEntryRevision, targetExecutionId, attemptNo}`를 받는다. `GET /api/v1/sessions/:id`는 기다리는 항목이 있는 일반 대화에서 `queueSteeringOffers[entryId]: {entryRevision, reason}`을 함께 돌려준다. `expectedEntryRevision`에는 그 항목의 불투명한 `entryRevision`을 그대로 보낸다. `reason: null`인 기다리는 항목과 같은 대화의 살아 있는 현재 시도를 함께 선택한다. 조향할 수 없는 관찰 역할, 끝난 시도와 취소 중인 대상에는 보내지 않는다. 모델·팀의 시작 선택은 보존하고, 이미지·참조·작업 또는 검증 범위·명시적인 권한이나 하니스 선택·예약된 작업은 분리해서 보내지 않는다.
 
 서버는 항목 확보·`directive.accepted`·`status: accepted` 영수증을 함께 확정한 뒤 어댑터에 알린다. 영수증의 `queuedSteering`은 `{sessionId,entryId,entryRevision,executionId,attemptNo,directiveId}`다. 같은 Run에서 같은 명령 ID·본문은 전달 뒤에도 원래 영수증을 반환하고 다른 본문은 `IDEMPOTENCY_CONFLICT`다. 접수 이벤트의 `queueEntry`가 항목과 시도를 지시 ID에 연결한다. `directive.dispatched`의 모델 호출 ID와 `executionEpoch`는 전달을 확정한다. `directive.undelivered`는 미전달 또는 전달 여부 미확인과 그 까닭을 기록한다. 대화 항목의 `steering`에도 같은 명령·지시·실행·시도와 `accepted`, `delivered`, `not_delivered`, `delivery_unknown` 가운데 현재 상태가 남는다. 되돌린 항목은 새 ID로 뒤나 앞으로 복사하지 않는다.
 
-거절은 계약의 `error.code`와 `error.reason`으로 구별한다. 없는 항목·대상은 `TARGET_NOT_FOUND`, 끝난 Run·닫힌 시도는 `TARGET_TERMINAL`, 낡은 판·시도·이미 확보된 항목은 `REVISION_CONFLICT`, 조향할 수 없는 내용이나 대상은 `CAPABILITY_DENIED`, 길이 또는 첨부 한도는 `LIMIT_REACHED`다. 거절로 항목이나 대상이 바뀌지 않는다. 접수 뒤 미전달은 `target_cancelled`, `target_finished`, `target_failed`, `host_restarted`, `adapter_refused`로 구분한다.
+거절은 항목과 대상을 그대로 둔다. 정상 접수는 HTTP 202다. 응답을 잃으면 같은 명령 ID와 본문을 재전송하거나 `GET /api/v1/runs/:runId/commands/:commandId`로 원래 영수증을 읽는다.
+
+| `error.code` | `error.reason` | 다음 동작 |
+| --- | --- | --- |
+| `TARGET_NOT_FOUND` | `run_missing`, `entry_missing`, `target_missing` | 같은 대화의 대기 항목과 Run을 다시 읽는다. |
+| `TARGET_TERMINAL` | `run_finished`, `target_closed` | 살아 있는 시도를 고르거나 대기열에서 시작한다. |
+| `REVISION_CONFLICT` | `entry_changed`, `entry_edited`, `entry_removed`, `entry_claimed`, `entry_starting`, `entry_started`, `entry_not_waiting`, `stale_attempt` | 현재 항목·접수 기록·시도를 다시 읽는다. 새 선택은 새 명령 ID로 보낸다. |
+| `CAPABILITY_DENIED` | `target_ineligible`, `images_not_supported`, `references_not_supported`, `run_only_request` | 대상 역할을 바꾸거나 원래 요청을 대기열에서 시작한다. |
+| `LIMIT_REACHED`, `SCHEMA_INVALID` | 한도는 `text_limit`·`attachment_limit`, 손상된 첨부는 `invalid_attachments` | 기다리는 요청을 편집하거나 손상된 첨부를 다시 붙인다. |
+
+접수 뒤 미전달은 `target_cancelled`, `target_finished`, `target_failed`, `host_restarted`, `adapter_refused`로 구분한다. `not_delivered`는 보통 자동 시작 규칙을 따른다. `delivery_unknown`은 사람이 다시 보내거나 시작할 때까지 자동 시작 대상에서 빠진다.
 
 ### 도구 승인의 범위
 
