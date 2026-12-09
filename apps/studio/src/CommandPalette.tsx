@@ -83,6 +83,7 @@ import { cycleRegion } from './workbench/regionFocus.ts';
 import { loadRunIdentities, runIdentity, runIdentityText } from './workbench/runIdentity.ts';
 import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
+import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
 
 const recentUse = (session: WorkSession) =>
   Math.max(
@@ -362,6 +363,12 @@ function useGlobalCommands(showHelp: () => void) {
       shortcutId: 'settings',
       shortcut: shortcutLabel('settings'),
       run: () => navigate(navigation.link('general')),
+    },
+    {
+      id: 'settings:change-theme',
+      title: t('changeTheme'),
+      group: t('groups.settings'),
+      run: () => navigate(navigation.link('general', navigation.projectId, 'row:theme')),
     },
     // Every settings section is found by its name and opens in the settings dialog (#92).
     ...SETTINGS_GROUPS.flatMap((group) =>
@@ -921,9 +928,10 @@ const LABEL: Record<ShortcutId, string> = {
   'browser.annotate': 'browserAnnotate',
 };
 
-/** Every shortcut that works here, from the one table the key handler uses. */
+export { LABEL as shortcutSettingsLabels };
 export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   useShortcutBindings();
+  const target = useSettingsRowTarget();
   const [capture, setCapture] = useState<ShortcutId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const t = useTranslations('Shortcuts');
@@ -985,18 +993,24 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   const commands = (session: boolean): [string, string, ShortcutId?][] =>
     SHORTCUTS.flatMap((s) => {
       const keys = shortcutLabel(s.id);
-      return keys && sessionIds.has(s.id) === session
-        ? [[t(LABEL[s.id] as 'palette'), keys, s.id]]
+      const configurable = Boolean(desktop) || s.web !== null;
+      return (keys || (editable && configurable)) && sessionIds.has(s.id) === session
+        ? [[t(LABEL[s.id] as 'palette'), keys ?? '', s.id]]
         : [];
     });
-  const local = (ids: string[]): [string, string][] =>
-    LOCAL_KEYS.filter((k) => ids.includes(k.id)).map((k) => [t(k.id), k.keys(sendKey === 'enter')]);
+  const local = (ids: string[]): [string, string, undefined, string][] =>
+    LOCAL_KEYS.filter((k) => ids.includes(k.id)).map((k) => [
+      t(k.id),
+      k.keys(sendKey === 'enter'),
+      undefined,
+      k.id,
+    ]);
   const groups = [
     {
       id: 'app',
       rows: [
         ...commands(false),
-        [t('helpKey'), '?'],
+        [t('helpKey'), '?', undefined, 'helpKey'],
         ...local(['regionNext', 'regionPrevious', 'close']),
       ],
     },
@@ -1051,18 +1065,42 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
           >
             {t(`groups.${group.id}`)}
           </h3>
-          <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5">
-            {group.rows.map(([what, keys, id]) => (
-              <div key={what} className="contents">
+          <dl className="grid gap-y-1.5">
+            {group.rows.map(([what, keys, id, localId]) => (
+              <div
+                key={what}
+                {...(editable ? target(`shortcut:${id ?? localId}`) : {})}
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6"
+              >
                 <dt className="text-ui">{what}</dt>
-                <dd className="text-right">
+                <dd className="flex items-center justify-end gap-1">
+                  {editable && id && keys ? (
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      aria-label={t('unbindNamed', { command: what })}
+                      onClick={(event) => {
+                        try {
+                          const editor = event.currentTarget.nextElementSibling;
+                          writeShortcutBindings({ ...readShortcutBindings(), [id]: null });
+                          if (editor instanceof HTMLButtonElement) editor.focus();
+                          setCapture(null);
+                          setError(null);
+                        } catch {
+                          setError(t('saveFailed'));
+                        }
+                      }}
+                    >
+                      {t('unbind')}
+                    </Button>
+                  ) : null}
                   {editable && id ? (
                     <Button
                       variant="ghost"
                       size="compact"
                       aria-label={t('edit', {
                         command: what,
-                        keys: capture === id ? t('capture') : keys,
+                        keys: capture === id ? t('capture') : keys || t('unbound'),
                       })}
                       aria-pressed={capture === id}
                       data-shortcut-capture={capture === id ? 'true' : undefined}
@@ -1075,7 +1113,13 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
                         capture === id ? (event) => record(event, id as ShortcutId) : undefined
                       }
                     >
-                      {capture === id ? <Kbd>{t('capture')}</Kbd> : <ShortcutKeys label={keys} />}
+                      {capture === id ? (
+                        <Kbd>{t('capture')}</Kbd>
+                      ) : keys ? (
+                        <ShortcutKeys label={keys} />
+                      ) : (
+                        t('unbound')
+                      )}
                     </Button>
                   ) : (
                     <span className="inline-flex h-7 items-center px-3">

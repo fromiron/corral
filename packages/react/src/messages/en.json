@@ -92,6 +92,8 @@
     "close": "Close"
   },
   "SettingsDialog": {
+    "findSetting": "Find in settings",
+    "noSettings": "No matching settings",
     "unsaved": "Unsaved settings",
     "unsavedHint": "Save these changes before leaving, discard them, or keep editing.",
     "explicitHint": "Finish the explicit review or confirmation in this form before saving. You can discard the draft or keep editing.",
@@ -1709,6 +1711,9 @@
     "openFailed": "Could not open {path}."
   },
   "Shortcuts": {
+    "unbind": "Unbind",
+    "unbindNamed": "Unbind {command}",
+    "unbound": "Unbound",
     "edit": "{keys}, change shortcut for {command}",
     "editHint": "Select a shortcut and press a new key combination. Esc cancels.",
     "capture": "Press shortcut…",
@@ -3379,6 +3384,7 @@
     }
   },
   "Commands": {
+    "changeTheme": "Change theme",
     "newSession": "New conversation",
     "jump": "Go to conversation 1–9",
     "hideSidebar": "Hide the sidebar",

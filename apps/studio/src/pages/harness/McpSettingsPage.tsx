@@ -14,6 +14,7 @@ import { McpEditor, mcpDraft } from '../../workbench/harness/McpEditor.tsx';
 import { operationId } from '../../workbench/harness/Target.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
+import { settingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 
 export function McpSettingsPage() {
@@ -141,7 +142,11 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
   }, [none]);
   return (
     <main className="settings-content">
-      <section aria-label={t('mcp')} className="flex flex-wrap items-center gap-3">
+      <section
+        {...settingsRowTarget(navigation.item, 'mcp-list')}
+        aria-label={t('mcp')}
+        className="flex flex-wrap items-center gap-3"
+      >
         {none ? null : (
           <Input
             className="min-w-0 flex-1 sm:max-w-72"

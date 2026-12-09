@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { SETTINGS_GROUPS, type SettingsSection, useSettingsNavigation } from './navigation.ts';
 import { SettingsContent } from './SettingsContent.tsx';
+import { SettingsFind } from './SettingsFind.tsx';
 import { SettingsLeavePrompt } from './SettingsLifecycle.tsx';
 import {
   SettingsNavigation,
@@ -59,6 +60,7 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
   const navigate = useNavigate();
   const t = useTranslations('SettingsDialog');
   const n = useTranslations('Navigation');
+  const [generalVisit, setGeneralVisit] = useState(0);
   const [trigger] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => keepFocusAfterClose, []);
   const projectScope = ['workspace', 'mcp', 'project-defaults'].includes(section);
@@ -94,6 +96,10 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
         className="settings-dialog flex h-[min(820px,90dvh)] w-[min(1120px,94vw)] max-w-none flex-col overflow-hidden p-0 max-sm:h-[100dvh] max-sm:w-full max-sm:rounded-none"
         showCloseButton={false}
         initialFocus={() => {
+          const found = document.querySelector<HTMLElement>(
+            '[data-settings-dialog] [data-settings-match]',
+          );
+          if (found) return found;
           const active = document.querySelector<HTMLElement>(
             '[data-settings-dialog] [data-sidebar="menu-button"][data-active="true"]',
           );
@@ -137,9 +143,10 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
               />
               {projectTarget ? <SettingsProjectPicker /> : null}
             </div>
+            <SettingsFind reopenGeneral={() => setGeneralVisit((visit) => visit + 1)} />
             <div className="min-h-0 min-w-0 flex-1">
               <SettingsContent
-                key={`${section}:${projectScope ? (navigation.projectId ?? '') : ''}`}
+                key={`${section}:${projectScope ? (navigation.projectId ?? '') : ''}:${section === 'general' ? generalVisit : ''}`}
                 section={section}
               />
             </div>

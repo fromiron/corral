@@ -42,6 +42,7 @@ import {
   useSettingsForm,
   useSettingsTask,
 } from '../../workbench/SettingsLifecycle.tsx';
+import { settingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 import { HarnessMcpTools } from './HarnessMcpTools.tsx';
 
@@ -563,7 +564,10 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
             <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
               <legend className="sr-only">{t('heading')}</legend>
               <div className="settings-list flex flex-col gap-3 p-4">
-                <div className="flex flex-wrap items-center gap-3">
+                <div
+                  {...settingsRowTarget(navigation.item, 'harness-list')}
+                  className="flex flex-wrap items-center gap-3"
+                >
                   <Input
                     aria-label={r('profileSearch')}
                     placeholder={r('profileSearch')}

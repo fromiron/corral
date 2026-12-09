@@ -3,6 +3,8 @@ import { type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { ModelSettingsRefresh, useModelSettings } from '../../workbench/modelSettings.tsx';
+import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 import { ImageProfileSettings } from './ImageProfileSettings.tsx';
 import { LocalAiPanel } from './LocalAiPanel.tsx';
@@ -28,6 +30,14 @@ export function ModelSettingsPage() {
   const { profiles, providers, catalog, config, refresh, error, loading, loaded } =
     useModelSettings(models);
   const [tab, setTab] = useState(0);
+  const target = useSettingsRowTarget();
+  const { item } = useSettingsNavigation();
+  const [lastItem, setLastItem] = useState<string>();
+  if (lastItem !== item) {
+    setLastItem(item);
+    const requested = MODEL_TABS.findIndex((id) => item === `row:models:${id}`);
+    if (requested >= 0) setTab(requested);
+  }
   const idPrefix = `models-tabs-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   // A model made into a profile, or a profile opened, from the Connections tab.
   const [request, setRequest] = useState<ProfileRequest | null>(null);
@@ -114,6 +124,7 @@ export function ModelSettingsPage() {
                 <div
                   key={id}
                   id={`${idPrefix}-panel-${index}`}
+                  {...(tab === index ? target(`models:${id}`) : {})}
                   role="tabpanel"
                   aria-labelledby={`${idPrefix}-tab-${index}`}
                   hidden={tab !== index}
