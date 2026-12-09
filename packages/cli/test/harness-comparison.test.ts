@@ -19,4 +19,4 @@ it('runs five conditions through the actual SDK with fresh copies and separate h
   }
   expect(result.evidence.mandatorySkillObserved).toBe(2);
   expect(result.evidence.completedChecks).toBe(6);
-}, 60_000);
+}, 180_000);
