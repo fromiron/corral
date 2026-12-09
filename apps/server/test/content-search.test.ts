@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '@corral/storage-sqlite';
@@ -26,7 +34,7 @@ async function setup() {
   git('commit', '-qm', 'base');
   const db = openDatabase(':memory:');
   db.prepare(
-    "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]')",
+    "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]'),('s_direct','default',NULL,'direct','',0,1,'x','x','[]')",
   ).run();
   const service = new WorkspaceService({
     db,
@@ -142,4 +150,51 @@ it('cancels pending work and reports bounded results and disk-read truncation', 
   expect(bounded.matches).toEqual([]);
   expect(bounded.truncated).toBe(true);
   expect(bounded.scannedFiles).toBeLessThanOrEqual(8);
+});
+
+it('searches only the chosen direct folder with the same exclusions, refusing changed bindings and trust', async () => {
+  const s = await setup();
+  const target = { kind: 'project' as const, id: 'default', bindingId: s.target.bindingId };
+  const request = { ...s.input, target };
+  writeFileSync(join(s.original, 'only-source.txt'), 'first\nA.b');
+  writeFileSync(join(s.path, 'only-copy.txt'), 'A.b');
+  writeFileSync(join(s.original, '.gitignore'), 'ignored.txt\n');
+  writeFileSync(join(s.original, 'ignored.txt'), 'A.b');
+  mkdirSync(join(s.original, '.corral'));
+  writeFileSync(join(s.original, '.corral', 'hidden.txt'), 'A.b');
+  symlinkSync(join(s.path, 'only-copy.txt'), join(s.original, 'outside.txt'));
+  expect(s.service.sessionFiles('s_direct')).toEqual({ mode: 'direct' });
+  const result = await s.service.searchContents('s_direct', request);
+  expect(result.target).toEqual(target);
+  expect(result.matches.map((hit) => [hit.path, hit.range.startLine])).toEqual([
+    ['only-source.txt', 2],
+  ]);
+  await expect(
+    s.service.searchContents('s_direct', {
+      ...request,
+      target: { ...target, bindingId: 'replaced' },
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  await expect(
+    s.service.searchContents('s_direct', { ...request, target: { ...target, id: 'foreign' } }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  await s.service.configure('default', { trusted: false });
+  await expect(s.service.searchContents('s_direct', request)).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
+});
+
+it('refuses an unreadable worktree and cannot be redirected to its matching source folder', async () => {
+  const s = await setup();
+  writeFileSync(join(s.original, 'only-source.txt'), 'A.b');
+  renameSync(s.path, s.path + '-moved');
+  await expect(s.service.searchContents('s1', s.input)).rejects.toMatchObject({
+    code: 'TARGET_NOT_FOUND',
+  });
+  await expect(
+    s.service.searchContents('s1', {
+      ...s.input,
+      target: { kind: 'project', id: 'default', bindingId: s.target.bindingId },
+    }),
+  ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
 });

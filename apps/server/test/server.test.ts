@@ -2581,3 +2581,34 @@ it('pins and removes the project without erasing its folder or recorded Run', as
     (await execute('default', { ...remove, commandId: 'default', expectedRevision: 1 })).body,
   ).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
 });
+
+it('searches a directly linked non-Git folder and opens the current file over the existing browse route', async () => {
+  const server = await start();
+  const { call } = await browser(server);
+  const opts = { baseUrl: server.url, fetch: call };
+  const api = new WorkspacesApi(opts);
+  const folder = tempWorkspace();
+  const binding = await api.bind('default', folder);
+  await api.configure('default', { trusted: true });
+  const made = await new RestCorralRepository(opts).createSession({
+    projectId: 'default',
+    title: 'Direct search',
+  });
+  if (!made.ok) throw new Error(made.message);
+  writeFileSync(join(folder, 'notes.txt'), 'first\nsearch fixture');
+  const target = { kind: 'project' as const, id: 'default', bindingId: binding.bindingId };
+  const result = await api.searchContents(made.session.sessionId, {
+    target,
+    query: 'fixture',
+    queryId: 'query_direct',
+    caseSensitive: false,
+  });
+  expect(result.target).toEqual(target);
+  expect(result.matches.map((match) => [match.path, match.range.startLine])).toEqual([
+    ['notes.txt', 2],
+  ]);
+  writeFileSync(join(folder, 'notes.txt'), 'first\ncurrent');
+  expect(
+    (await api.readFile({ kind: 'project', id: 'default' }, 'notes.txt')).content,
+  ).toMatchObject({ kind: 'text', text: 'first\ncurrent' });
+});

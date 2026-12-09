@@ -6,6 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { registeredCommands } from '../../commandRegistry.ts';
 import { createShellWorld, mountShell, stubBrowser } from './sessionShell.fixture.tsx';
 
+vi.mock('../../workbench/PierreCode.tsx', () => ({
+  SourceCode: ({ text, revealRange }: { text: string; revealRange?: { start: number } }) => (
+    <pre data-search-line={revealRange?.start}>{text}</pre>
+  ),
+}));
+
 beforeEach(() => {
   stubBrowser();
   localStorage.clear();
@@ -238,6 +244,75 @@ it('uses Mod+Shift+F and Enter to open a saved worktree hit after IME compositio
       timeout: 10000,
     });
     expect(input()).toBeNull();
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('opens a direct-folder match at its line with the current read-only bytes', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const api = world.services.workspaces;
+  assert(api);
+  const bound = await api.binding(world.projectId);
+  assert(bound);
+  vi.spyOn(api, 'worktree').mockResolvedValue(null);
+  vi.spyOn(api, 'binding').mockResolvedValue({ ...bound, trusted: true, missing: false });
+  localStorage.setItem('corral:work-place:' + world.sessionId, JSON.stringify('direct'));
+  const source = vi
+    .spyOn(api, 'readFile')
+    .mockResolvedValue({
+      path: 'notes.md',
+      content: { kind: 'text', text: 'first\ncurrent bytes', bytes: 19 },
+    });
+  const copy = vi.spyOn(api, 'readDocument');
+  const search = vi.spyOn(api, 'searchContents').mockImplementation(async (_id, req) => ({
+    ...req,
+    matches: [
+      {
+        path: 'notes.md',
+        sha256: '0'.repeat(64),
+        preview: 'old match',
+        range: { startLine: 2, endLine: 2, startColumn: 1, endColumn: 4 },
+      },
+    ],
+    scannedFiles: 1,
+    skippedFiles: 0,
+    truncated: false,
+  }));
+  const shell = await mountShell(world, [`/sessions/${world.sessionId}`]);
+  try {
+    await act(async () => {
+      shortcut(document.body, true);
+    });
+    const dialog = () =>
+      document.querySelector<HTMLElement>('[role="dialog"][aria-label="Search project contents"]');
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('Source folder'));
+    const field = dialog()?.querySelector<HTMLInputElement>('input[role="combobox"]');
+    assert(field);
+    await type(field, 'old');
+    await vi.waitFor(() => expect(field.getAttribute('aria-expanded')).toBe('true'));
+    expect(search.mock.calls[0]?.[1].target).toEqual({
+      kind: 'project',
+      id: world.projectId,
+      bindingId: bound.bindingId,
+    });
+    expect(dialog()?.querySelector('details')).toBeNull();
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await vi.waitFor(
+      () =>
+        expect(document.querySelector('[data-search-line="2"]')?.textContent).toBe(
+          'first\ncurrent bytes',
+        ),
+      { timeout: 10_000 },
+    );
+    expect(shell.router.state.location.search).toMatchObject({
+      target: 'original',
+      file: 'notes.md',
+    });
+    expect(source).toHaveBeenCalledWith({ kind: 'project', id: world.projectId }, 'notes.md');
+    expect(copy).not.toHaveBeenCalled();
   } finally {
     await shell.unmount();
   }
