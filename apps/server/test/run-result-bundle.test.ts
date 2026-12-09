@@ -1762,7 +1762,9 @@ it('reads prior pinned trees and unchanged named end files within one private re
     after: { kind: 'after_run' },
   });
   assert(end.observationId && first.baseTree);
-  writeFileSync(join(s.copy, 'one.txt'), 'future');
+  const later = await s.finishRun({ 'one.txt': 'future' });
+  const future = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: later });
+  assert(future.endTree);
   const args = { observationId: end.observationId, maxFiles: 32, maxBytes: 32768 };
   const named = await s.evidence.readPinnedChanges({ ...args, paths: ['one.txt', 'two.txt'] });
   expect(named.status).toBe('complete');
@@ -1781,6 +1783,11 @@ it('reads prior pinned trees and unchanged named end files within one private re
   ]);
   expect(await s.evidence.readPinnedChanges({ ...args, fromTree: '9'.repeat(40) })).toMatchObject({
     status: 'unavailable',
+    files: [],
+  });
+  expect(await s.evidence.readPinnedChanges({ ...args, fromTree: future.endTree })).toMatchObject({
+    status: 'unavailable',
+    reason: 'baseline_unavailable',
     files: [],
   });
   const clipped = await s.evidence.readPinnedChanges({

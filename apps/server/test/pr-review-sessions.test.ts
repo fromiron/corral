@@ -4,7 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { RegisteredCheck, ReviewPrOrigin, ToolOutcome } from '@corral/contracts';
+import {
+  type RegisteredCheck,
+  type ReviewPrOrigin,
+  TERMINAL_RUN_STATUSES,
+  type ToolOutcome,
+} from '@corral/contracts';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -517,10 +522,38 @@ it.each(['pr-only', 'collision'])(
         },
       },
     ]);
+    await vi.waitFor(
+      () =>
+        expect(
+          TERMINAL_RUN_STATUSES.has(f.server.coordinator.getSnapshot(runId).projection.status),
+        ).toBe(true),
+      { timeout: 30000 },
+    );
+    const owned = outcomes[0];
+    assert(owned?.ok);
+    const observed = await f.files.runEndEvidence.readRunEndEvidence({ sessionId: id, runId });
+    expect(observed.checks).toMatchObject([
+      {
+        verificationId: owned.result.verificationId,
+        tree: observed.endTree,
+        verdict: 'pass',
+        copyGeneration: 1,
+      },
+    ]);
     const manual = await f.api.verify(id, kind);
     expect((await f.files.waitVerification(manual.verificationId)).output.text.trim()).toBe(
       'head entry',
     );
+    assert(f.api.runResultBundle);
+    const visible = await f.api.runResultBundle(id, runId);
+    expect(visible.checks).toMatchObject([
+      {
+        verificationId: owned.result.verificationId,
+        matchesFinalTree: true,
+        qualifiesForRunEnd: true,
+      },
+      { verificationId: manual.verificationId, matchesFinalTree: true, qualifiesForRunEnd: false },
+    ]);
   },
 );
 

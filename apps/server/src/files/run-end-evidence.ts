@@ -401,11 +401,13 @@ export class RunEndEvidence {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)) return false;
     const sealed = this.db
       .prepare<
-        [string, string, string, string],
+        [string, string, string, string, string],
         { run_id: string; phase: string }
       >(`SELECT r.run_id,s.phase FROM result_run_targets r JOIN run_snapshots s ON s.run_id=r.run_id AND s.session_id=r.session_id
-      WHERE r.session_id=? AND r.copy_identity=? AND r.target_json=? AND s.tree=? AND ((s.phase='start' AND r.start_tree=s.tree) OR (s.phase='end' AND r.end_tree=s.tree AND r.end_confirmed=1))`)
-      .all(row.session_id, row.copy_identity!, row.target_json!, tree);
+      WHERE r.session_id=? AND r.copy_identity=? AND r.target_json=? AND s.tree=?
+      AND s.rowid<=(SELECT boundary.rowid FROM run_snapshots boundary WHERE boundary.run_id=? AND boundary.phase='end')
+      AND ((s.phase='start' AND r.start_tree=s.tree) OR (s.phase='end' AND r.end_tree=s.tree AND r.end_confirmed=1))`)
+      .all(row.session_id, row.copy_identity!, row.target_json!, tree, row.run_id);
     for (const s of sealed)
       if (
         (await this.retained(root, `refs/corral/${row.session_id}/runs/${s.run_id}/${s.phase}`)) ===
@@ -413,10 +415,17 @@ export class RunEndEvidence {
       )
         return true;
     const points = this.db
-      .prepare<[string, string, number, string], { id: string }>(
-        `SELECT p.id FROM result_checkpoint_targets t JOIN file_checkpoints p ON p.id=t.checkpoint_id WHERE p.session_id=? AND t.copy_identity=? AND t.generation=? AND p.state='ready' AND json_extract(p.manifest_json,'$.tree')=?`,
+      .prepare<[string, string, number, string, string], { id: string }>(
+        `SELECT p.id FROM result_checkpoint_targets t JOIN file_checkpoints p ON p.id=t.checkpoint_id WHERE p.session_id=? AND t.copy_identity=? AND t.generation=? AND p.state='ready' AND json_extract(p.manifest_json,'$.tree')=?
+        AND p.rowid<=(SELECT MIN(boundary.rowid) FROM file_checkpoints boundary WHERE boundary.run_id=? AND boundary.kind='after_run')`,
       )
-      .all(row.session_id, row.copy_identity!, JSON.parse(row.target_json!).copyGeneration, tree);
+      .all(
+        row.session_id,
+        row.copy_identity!,
+        JSON.parse(row.target_json!).copyGeneration,
+        tree,
+        row.run_id,
+      );
     for (const p of points)
       if ((await this.retained(root, this.files.checkpointRef(row.session_id, p.id))) === tree)
         return true;

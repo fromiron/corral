@@ -44,7 +44,7 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | 연산 | 보존된 근거와 범위 |
 | --- | --- |
 | `readRunEndEvidence({sessionId,runId})` | observationId, sessionId, runId, 접수 대상과 세대·폴더 identity·workspaceRef·PR 비교, baseTree(그 Run의 시작), endTree, availability와 reason, before_run·after_run의 ID·manifestHash·ref를 제공한다. 과거 대상이나 종료 근거가 없으면 unavailable이다. 직접 모드는 전체 tree 대신 원본 identity와 명령에서 이어진 경로별 전후 상태만 보존한다. |
-| `readPinnedChanges({observationId,maxFiles,maxBytes,fromTree?,paths?})` | 기본은 그 Run의 구간이다. 같은 대상·세대에서 보존과 출처를 확인한 이전 tree로 비교를 넓힐 수 있다. paths를 지정하면 변경되지 않은 파일도 종료 tree에서 읽는다. 직접 모드에서는 명령이 관찰한 경로만 읽고 다른 경로는 근거 없음으로 돌려준다. 파일은 observation에 묶인 evidenceId, path, 상태, 전후 Git blob ID·모드와 텍스트 발췌를 담는다. 최대 32개, UTF-8 본문 합계 32 KiB이며 요청 한도가 더 작으면 그것을 따른다. 비밀·제외 경로는 열지 않고 자격 증명은 가린다. 잘림·바이너리·제외·누락·불연속을 complete와 구분한다. |
+| `readPinnedChanges({observationId,maxFiles,maxBytes,fromTree?,paths?})` | 기본은 그 Run의 구간이다. 같은 대상·세대에서 그 Run의 종료 시점까지 고정한 tree만 이전 비교 기준으로 쓸 수 있다. paths를 지정하면 변경되지 않은 파일도 종료 tree에서 읽는다. 직접 모드에서는 명령이 관찰한 경로만 읽고 다른 경로는 근거 없음으로 돌려준다. 파일은 observation에 묶인 evidenceId, path, 상태, 전후 Git blob ID·모드와 텍스트 발췌를 담는다. 최대 32개, UTF-8 본문 합계 32 KiB이며 요청 한도가 더 작으면 그것을 따른다. 비밀·제외 경로는 열지 않고 자격 증명은 가린다. 잘림·바이너리·제외·누락·불연속을 complete와 구분한다. |
 | `withCurrentRunEndTarget(observationId,commit)` | 대상의 쓰기 경계에서 사본의 원래 세대·폴더 identity·현재 tree, 직접 모드의 바인딩·폴더 identity·관찰 경로의 끝 상태, 파일 없는 모드의 접수 대상을 재검증한다. 일치할 때만 같은 SQLite 트랜잭션에서 호출자의 동기 커밋을 실행한다. 실제 변화는 target_changed, 확인할 수 없는 대상은 unavailable이다. |
 
 결과 묶음의 matchesFinalTree는 tree가 같다는 뜻이다. qualifiesForRunEnd는 그 Run의 실행과 시도, 마감된 run_check 효과, 검사가 접수한 작업공간·세대, 종료 tree, 완료 판정을 모두 확인한 경우에만 true다. 수동 검사와 동일한 tree를 검사한 격리 작업은 목표 판정의 checks에 포함되지 않는다.
