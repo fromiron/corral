@@ -3182,8 +3182,8 @@
     "commands": "명령",
     "references": "참조",
     "noCommand": "맞는 명령이 없습니다.",
-    "noSkill": "일치하는 스킬 없음",
-    "noGitHub": "일치하는 이슈 또는 PR 없음",
+    "noSkill": "맞는 스킬이 없습니다.",
+    "noGitHub": "맞는 이슈나 PR이 없습니다.",
     "removeSkill": "{name} 제거",
     "gitHubKind": {
       "issue": "이슈",
