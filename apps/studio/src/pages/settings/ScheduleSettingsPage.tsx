@@ -136,7 +136,8 @@ export function Schedules({ projectId }: { projectId: string }) {
   const [version, reread] = useState(0);
   const read = useSchedules(version);
   const [held, setHeld] = useState<Record<string, Schedule>>({});
-  const [openId, setOpenId] = useState<string | null>(null);
+  const { item } = useSettingsNavigation();
+  const [openId, setOpenId] = useState<string | null>(item ?? null);
   const [editor, setEditor] = useState<{
     schedule?: Schedule;
     opener: RefObject<HTMLElement | null>;

@@ -502,6 +502,13 @@ it('removes URL userinfo from added and modified text, Git filename rows and the
   const s = await setup();
   s.stage('added.md', "See https://added-user:p'added-marker@example.test/read\n");
   s.stage('guide.txt', "Use http://changed-user:p'changed-marker@example.test/new\n");
+  s.stage(
+    'remote.json',
+    JSON.stringify({ url: "https://json-user:p'json-marker@example.test/x" }).replaceAll(
+      '/',
+      '\\/',
+    ),
+  );
   const dir = 'https:/';
   mkdirSync(join(s.copy, dir), { recursive: true });
   s.stage(dir + "/listed-user:p'listed-marker@example.test.txt", 'plain text\n');
@@ -522,6 +529,8 @@ it('removes URL userinfo from added and modified text, Git filename rows and the
     'changed-marker',
     'listed-user',
     'listed-marker',
+    'json-user',
+    'json-marker',
   ])
     expect.soft(sent).not.toContain(value);
   const db = openReadOnlyDatabase(s.database);

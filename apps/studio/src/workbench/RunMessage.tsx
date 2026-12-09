@@ -816,9 +816,9 @@ export function RunMessage({
                       sourceRunId={projection.recoveryOf.sourceRunId}
                       sessionId={sessionId}
                     />
-                  ) : (
-                    <ScheduledOrigin />
-                  )}
+                  ) : projection.scheduledOccurrence ? (
+                    <ScheduledOrigin scheduleId={projection.scheduledOccurrence.scheduleId} />
+                  ) : null}
                   {runLine}
                 </span>
               ) : (

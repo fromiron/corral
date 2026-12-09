@@ -315,7 +315,7 @@ export class ScheduleRuntime {
         })
         .immediate();
     this.admissions.set(signal, {
-      origin: { occurrenceId: o.id, dueAt: o.dueAt },
+      origin: { occurrenceId: o.id, scheduleId: o.scheduleId, dueAt: o.dueAt },
       workspace: { mode: target === 'worktree' ? 'copy' : 'direct' },
       startTree: prepared?.startTree ?? null,
       start,

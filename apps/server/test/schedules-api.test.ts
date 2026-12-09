@@ -361,7 +361,7 @@ it('fires on the injected clock, runs the reviewed setup in its copy and keeps a
     firedAt: s.clock.nowIso(),
   });
   await s.finish(first.runId);
-  const origin = { occurrenceId: first.id, dueAt };
+  const origin = { occurrenceId: first.id, scheduleId: sc.id, dueAt };
   const db = openDatabase(join(s.root, 'state', '.corral', 'corral.db'));
   try {
     const [started] = new SqliteRunStore(db).readEvents(first.runId, 0, 1);

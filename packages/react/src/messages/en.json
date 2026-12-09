@@ -8082,7 +8082,7 @@
         "notPushed": "This Worktree has no confirmed push for that PR head.",
         "notMergeable": "GitHub cannot merge this PR.",
         "checks": "The PR checks have not all passed.",
-        "child": "An open PR uses this branch as its base.",
+        "child": "Another open PR still uses this branch.",
         "keep": "This branch cannot be deleted.",
         "failed": "The request failed.",
         "unknown": "The result is unconfirmed."

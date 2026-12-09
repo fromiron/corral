@@ -5,6 +5,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -40,7 +41,7 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 const stamp = '2026-12-01T00:00:00.000Z';
 const token = 'result-bundle-test-0123456789abcdef';
 
-async function setup(worktree = true) {
+async function setup(worktree = true, files: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'corral-result-bundle-'));
   const original = join(root, 'original');
   const workspace = join(root, 'workspace');
@@ -54,6 +55,8 @@ async function setup(worktree = true) {
   mkdirSync(original);
   git('init', '-q', '-b', 'main');
   writeFileSync(join(original, 'base.txt'), 'initial\n');
+  for (const [path, contents] of Object.entries(files))
+    writeFileSync(join(original, path), contents);
   git('add', '.');
   git('commit', '-qm', 'base');
   let during: () => Promise<void> | void = () => {};
@@ -141,8 +144,9 @@ async function setup(worktree = true) {
       permissionMode: 'auto',
     });
   };
-  const finishRun = async (edits: Record<string, string> = {}) => {
+  const finishRun = async (edits: Record<string, string> | (() => void) = {}) => {
     const response = await start(() => {
+      if (typeof edits === 'function') return edits();
       for (const [path, contents] of Object.entries(edits))
         writeFileSync(join(copy, path), contents);
     });
@@ -1725,6 +1729,35 @@ it('adds person and restore origins only for confirmed transitions matching this
   ).not.toContainEqual({ kind: 'person', operationId: 'personal_save' });
 });
 
+it('holds a case-only rename whose two spellings reach one original file as a conflict, with and without a Run', async () => {
+  const s = await setup();
+  const run = await s.finishRun(() =>
+    renameSync(join(s.copy, 'base.txt'), join(s.copy, 'Base.txt')),
+  );
+  linkSync(join(s.original, 'base.txt'), join(s.original, 'Base.txt'));
+  const held = [
+    { path: 'Base.txt', action: 'write', outcome: 'conflict', reason: 'unsupported' },
+    { path: 'base.txt', action: 'delete', outcome: 'conflict', reason: 'unsupported' },
+  ];
+  expect((await (await s.preview(run)).json()).files).toMatchObject(held);
+  const withRun = await (await s.apply(await s.command(run, 'case_run'))).json();
+  const plan = await (await s.get('/integration-plan')).json();
+  expect(plan.files).toMatchObject(held);
+  const withoutRun = await (
+    await s.apply({
+      operationId: 'case_copy',
+      scope: plan.scope,
+      target: plan.target,
+      copyTree: plan.copyTree,
+      originalsHash: plan.originalsHash,
+      planDigest: plan.planDigest,
+    })
+  ).json();
+  for (const receipt of [withRun, withoutRun])
+    expect(receipt).toMatchObject({ state: 'conflict', beforeCheckpointId: null });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
+});
+
 it('reports a conflict-only plan without treating it as nothing to apply', async () => {
   const s = await setup();
   const id = await s.finishRun({ 'base.txt': 'copy' });
@@ -2232,6 +2265,34 @@ it('multiple terminals keep a strict Run, a current-files draft and apply to ori
   expect(readFileSync(join(s.original, 'result.txt'), 'utf8')).toBe('held result');
   await s.finishRun();
 }, 90000);
+
+it('compares a clean CRLF checkout in its checkout form, writes that form and reverts its exact bytes without running a filter', async () => {
+  const s = await setup(true, {
+    '.gitattributes': '*.txt text eol=crlf filter=probe\n',
+    'base.txt': 'initial\r\n',
+    'other.txt': 'other\r\n',
+  });
+  expect(execFileSync('git', ['status', '--porcelain'], { cwd: s.original }).toString()).toBe('');
+  const marker = join(s.root, 'filter-ran');
+  for (const side of ['clean', 'smudge'])
+    execFileSync('git', ['config', 'filter.probe.' + side, 'touch ' + marker + '; cat'], {
+      cwd: s.original,
+    });
+  const run = await s.finishRun({ 'base.txt': 'changed\r\n', 'other.txt': 'copy\r\n' });
+  writeFileSync(join(s.original, 'other.txt'), 'mine\r\n');
+  expect((await (await s.preview(run)).json()).files).toMatchObject([
+    { path: 'base.txt', outcome: 'apply' },
+    { path: 'other.txt', outcome: 'conflict', reason: 'original_changed' },
+  ]);
+  const applied = await s.apply(await s.command(run));
+  expect(await applied.json()).toMatchObject({ state: 'partial' });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('changed\r\n');
+  expect(readFileSync(join(s.original, 'other.txt'), 'utf8')).toBe('mine\r\n');
+  const reversal = await s.post(s.base + '/integrations/apply_result/revert', {});
+  expect(await reversal.json()).toMatchObject({ state: 'reverted' });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\r\n');
+  expect(existsSync(marker)).toBe(false);
+});
 
 it('plans and applies the current copy with no Run, under the same consent and replay rules', async () => {
   const s = await setup();

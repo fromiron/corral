@@ -1995,7 +1995,7 @@ it('lists a redacted command after its approval body is released and the server 
   const id = await s.start();
   const sample = 'ghp_' + 'z'.repeat(25);
   const call = await s.begin(id, {
-    command: `echo ${sample} ${s.original}/fixture.md --password "private fixture value"`,
+    command: `echo ${sample} ${s.original}/fixture.md '{"u":"https:\\/\\/grant-user:grant-marker@example.test\\/x"}' --password "private fixture value"`,
   });
   if (!call.card?.tool) throw new Error('Missing approval');
   const body = call.card.tool.bodyRef;
@@ -2005,8 +2005,12 @@ it('lists a redacted command after its approval body is released and the server 
   await s.reopen();
   expect(s.server.coordinator.getArtifactText(id, body)).toBeNull();
   const grants = (await s.grantsIn(s.sessionId)).grants;
-  expect(grants).toMatchObject([{ summary: 'echo [redacted] [path] --password [redacted]' }]);
+  expect(grants).toMatchObject([
+    { summary: `echo [redacted] [path] '{"u":"http[path]"}' --password [redacted]` },
+  ]);
   expect(JSON.stringify(grants)).not.toContain('private fixture value');
+  expect(JSON.stringify(grants)).not.toContain('grant-user');
+  expect(JSON.stringify(grants)).not.toContain('grant-marker');
   expect(JSON.stringify(grants)).not.toContain(sample);
   expect(JSON.stringify(grants)).not.toContain(s.original);
   expect(JSON.stringify(s.grants(id))).not.toContain('echo ');
