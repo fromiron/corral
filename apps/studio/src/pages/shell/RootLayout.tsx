@@ -28,7 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useTranslations } from 'use-intl';
 import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
-import { desktop, onTopbarDoubleClick } from '../../desktop.tsx';
+import { desktop, onTopbarDoubleClick, ReopenWorkspaceButton } from '../../desktop.tsx';
 import { useServices } from '../../services.tsx';
 import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
@@ -515,13 +515,10 @@ export function ErrorView({ error }: ErrorComponentProps) {
 }
 
 export function PageErrorView(props: ErrorComponentProps) {
-  const t = useTranslations('Studio');
   if (props.error instanceof ApiError && props.error.code === 'SESSION_INVALID')
     return (
       <main className="flex flex-col items-start gap-3 p-6">
-        <Button variant="secondary" onClick={() => window.location.reload()}>
-          {t('retryConnection')}
-        </Button>
+        <ReopenWorkspaceButton />
       </main>
     );
   return <ErrorView {...props} />;
@@ -538,9 +535,7 @@ export function SessionMissingView() {
       <p role="alert" className="text-body text-danger">
         {t('sessionMissing')}
       </p>
-      <Button variant="secondary" onClick={() => window.location.reload()}>
-        {t('retryConnection')}
-      </Button>
+      <ReopenWorkspaceButton />
     </main>
   );
 }

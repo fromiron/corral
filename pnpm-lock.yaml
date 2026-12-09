@@ -257,6 +257,9 @@ importers:
       '@corral/adapter-pi':
         specifier: workspace:*
         version: link:../../packages/adapter-pi
+      '@corral/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@corral/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -309,9 +312,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@corral/client':
-        specifier: workspace:*
-        version: link:../../packages/client
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
