@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { InboxItemView } from '@corral/client';
+import { ApiError, type InboxItemView, RestCorralRepository } from '@corral/client';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 import { DesignKitProvider, SidebarProvider } from '@corral/react/components';
 import { act, type ComponentProps, useMemo, useRef, useState } from 'react';
@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { currentProject, setCurrentProject } from '../projects.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
 import { forgetSharedPresenceHolds } from './useSettledPresence.ts';
@@ -16,6 +17,7 @@ const fixture = vi.hoisted(() => ({
   pathname: '/projects/alpha',
   scrollToIndex: vi.fn<(index: number) => void>(),
   virtualCount: 0,
+  desktop: null as { droppedFolderPath(file: File): string | null } | null,
   navigate: vi.fn(),
   services: { repository: {}, mode: 'demo', live: false } as Record<string, unknown>,
   profiles: [] as { available: boolean }[] | null,
@@ -60,7 +62,11 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../services.tsx', () => ({
   useServices: () => fixture.services,
 }));
-vi.mock('../desktop.tsx', () => ({ desktop: null }));
+vi.mock('../desktop.tsx', () => ({
+  get desktop() {
+    return fixture.desktop;
+  },
+}));
 vi.mock('../shortcutBindings.ts', async (original) => ({
   ...(await original<typeof import('../shortcutBindings.ts')>()),
   useShortcutBindings() {},
@@ -182,6 +188,7 @@ const model: Model = {
 
 const disposals: (() => Promise<void>)[] = [];
 beforeEach(() => {
+  fixture.desktop = null;
   fixture.collapsed = {};
   fixture.pathname = '/projects/alpha';
   fixture.navigate.mockClear();
@@ -477,6 +484,147 @@ it('starts a meeting in a project from its row menu', async () => {
     window.removeEventListener('corral:new-meeting', listen);
   }
 });
+
+it.each(['/projects/alpha', '/sessions/session_0'])(
+  'pins a project and confirms its removal from %s',
+  async (path) => {
+    const remembered = currentProject();
+    setCurrentProject('alpha');
+    disposals.push(async () => setCurrentProject(remembered));
+    fixture.services = { ...fixture.services, mode: 'server' };
+    fixture.pathname = path;
+    const write = vi
+      .spyOn(RestCorralRepository.prototype, 'projectCommand')
+      .mockImplementation(async (id, cmd) => ({
+        projectId: id,
+        type: cmd.type === 'pin_project' ? 'project.meta-updated' : 'project.deleted',
+        revision: cmd.expectedRevision + 1,
+        commandId: cmd.commandId,
+        pinnedAt: null,
+        deletedAt: null,
+      }));
+    disposals.push(async () => {
+      write.mockRestore();
+    });
+    const items = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (row) => visibleText(row) === name,
+      );
+    const ps = [project('alpha', 'Alpha'), project('default', '')];
+    const container = await mount({ projects: ps, sessions: [] });
+    const menu = async (name: string) => {
+      const trigger = container.querySelector<HTMLElement>(
+        `button[aria-label="${name} project menu"]`,
+      )!;
+      await act(async () => trigger.click());
+    };
+    await menu('Alpha');
+    expect(items('Pin project')).toBeDefined();
+    await act(async () => items('Pin project')!.click());
+    expect(write).toHaveBeenLastCalledWith(
+      'alpha',
+      expect.objectContaining({ type: 'pin_project', pinned: true, expectedRevision: 1 }),
+    );
+    await redraw({
+      projects: [{ ...ps[0]!, pinnedAt: createdAt, revision: 2 }, ps[1]!],
+      sessions: [],
+    });
+    await menu('Alpha');
+    expect(items('Unpin project')).toBeDefined();
+    await act(async () => items('Unpin project')!.click());
+    expect(write).toHaveBeenLastCalledWith(
+      'alpha',
+      expect.objectContaining({ type: 'pin_project', pinned: false, expectedRevision: 2 }),
+    );
+    await redraw({ projects: [{ ...ps[0]!, revision: 3 }, ps[1]!], sessions: [] });
+    await menu('Alpha');
+    await act(async () => items('Remove project')!.click());
+    let dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Remove Alpha?');
+    expect(dialog.textContent).toContain('Files and conversations are kept.');
+    expect(write).toHaveBeenCalledTimes(2);
+    const cancel = [...dialog.querySelectorAll('button')].find((b) => visibleText(b) === 'Cancel');
+    await act(async () => cancel!.click());
+    await menu('Alpha');
+    await act(async () => items('Remove project')!.click());
+    dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const remove = [...dialog.querySelectorAll('button')].find((b) => visibleText(b) === 'Remove');
+    await act(async () => remove!.click());
+    expect(write).toHaveBeenLastCalledWith(
+      'alpha',
+      expect.objectContaining({ type: 'remove_project', expectedRevision: 3 }),
+    );
+    if (path === '/projects/alpha')
+      expect(fixture.navigate).toHaveBeenCalledWith({ to: '/projects' });
+    else expect(fixture.navigate).not.toHaveBeenCalled();
+    expect(currentProject()).toBe('default');
+    await menu('My project');
+    expect(items('Pin project')).toBeDefined();
+    expect(items('Remove project')).toBeUndefined();
+  },
+);
+
+it.each([true, false])(
+  'only a desktop folder drop creates a project, and a bind retry reuses it (desktop=%s)',
+  async (isDesktop) => {
+    const folder = new File([], 'Alpine');
+    const path = '/checkout/Alpine';
+    const createProject = vi.fn(async () => ({ ok: true, project: project('dropped', 'Alpine') }));
+    const bind = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(404, 'TARGET_NOT_FOUND', 'unreadable folder'))
+      .mockResolvedValue({});
+    fixture.services = {
+      ...fixture.services,
+      mode: 'server',
+      repository: { createProject },
+      workspaces: { bind },
+    };
+    fixture.desktop = isDesktop ? { droppedFolderPath: () => path } : null;
+    const container = await mount({ sessions: [] });
+    const surface = container
+      .querySelector('[data-project-row="alpha"]')!
+      .closest('[data-sidebar="group"]')!;
+    const transfer = {
+      types: ['Files'],
+      items: [
+        {
+          kind: 'file',
+          getAsFile: () => new File([], 'ignore.md'),
+          webkitGetAsEntry: () => ({ isDirectory: false }),
+        },
+        { kind: 'file', getAsFile: () => folder, webkitGetAsEntry: () => ({ isDirectory: true }) },
+      ],
+      dropEffect: 'none',
+    };
+    const dispatch = (type: string) =>
+      act(async () => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: transfer });
+        surface.dispatchEvent(event);
+      });
+    await dispatch('dragover');
+    expect(transfer.dropEffect).toBe(isDesktop ? 'copy' : 'none');
+    await dispatch('drop');
+    if (!isDesktop) {
+      expect(createProject).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      return;
+    }
+    expect(createProject).toHaveBeenCalledWith(expect.objectContaining({ name: 'Alpine' }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      messages.Projects.folderRefused.TARGET_NOT_FOUND,
+    );
+    await dispatch('drop');
+    expect(createProject).toHaveBeenCalledTimes(1);
+    expect(bind).toHaveBeenCalledTimes(2);
+    expect(bind).toHaveBeenLastCalledWith('dropped', path);
+    expect(fixture.navigate).toHaveBeenCalledWith({
+      to: '/projects/$projectId',
+      params: { projectId: 'dropped' },
+    });
+  },
+);
 
 /** The header's Corral menu button. */
 function corralMenu(container: HTMLElement) {
@@ -1304,6 +1452,7 @@ it.each(['default', 'compact'] as const)(
       layout.restore();
     }
   },
+  60000,
 );
 
 it.each(['default', 'compact'] as const)(

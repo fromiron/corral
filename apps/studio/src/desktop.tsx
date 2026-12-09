@@ -33,6 +33,7 @@ interface DesktopBridge extends PreviewBridge {
   info(): Promise<DesktopInfo>;
   window(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   pickFolder(): Promise<string | null>;
+  droppedFolderPath(file: File): string | null;
   openWorkspace(): Promise<void>;
   reopenWorkspace(): Promise<void>;
   notices(): Promise<{ name: string; text: string }[]>;

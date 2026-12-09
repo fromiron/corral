@@ -2356,6 +2356,12 @@
     "authorExecution": "에이전트 실행 단위 {number}"
   },
   "Projects": {
+    "pinProject": "프로젝트 고정",
+    "unpinProject": "프로젝트 고정 해제",
+    "removeProject": "프로젝트 제거",
+    "removeNamed": "{name} 프로젝트를 제거할까요?",
+    "removeKeeps": "파일과 대화는 보존됩니다.",
+    "remove": "제거",
     "defaultName": "기본 프로젝트",
     "label": "프로젝트",
     "switcher": "현재 프로젝트",

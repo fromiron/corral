@@ -2356,6 +2356,12 @@
     "authorExecution": "execution {number}"
   },
   "Projects": {
+    "pinProject": "Pin project",
+    "unpinProject": "Unpin project",
+    "removeProject": "Remove project",
+    "removeNamed": "Remove {name}?",
+    "removeKeeps": "Files and conversations are kept.",
+    "remove": "Remove",
     "defaultName": "My project",
     "label": "Project",
     "switcher": "Current project",

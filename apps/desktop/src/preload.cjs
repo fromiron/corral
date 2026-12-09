@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // No generic IPC, shell, filesystem, or event objects cross into the page. Menu commands
 // arrive as plain names only.
@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld(
     info: () => ipcRenderer.invoke('desktop:info'),
     window: (action) => ipcRenderer.invoke('desktop:window', action),
     pickFolder: () => ipcRenderer.invoke('desktop:pick-folder'),
+    droppedFolderPath: (file) => webUtils.getPathForFile(file) || null,
     openWorkspace: () => ipcRenderer.invoke('desktop:open-workspace'),
     reopenWorkspace: () => ipcRenderer.invoke('desktop:reopen-workspace'),
     notices: () => ipcRenderer.invoke('desktop:notices'),
