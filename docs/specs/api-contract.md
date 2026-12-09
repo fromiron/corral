@@ -250,6 +250,13 @@ SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 even
 
 배포 명령의 로그나 URL처럼 보이는 텍스트만으로 성공을 판정하지 않는다. 명시 종료로 예약을 해제한 뒤에는 같은 operation에서 확인 명령을 재시작하지 않는다. 외부 배포 결과 미확인은 남으며 실제 provider 검증과 로컬 fixture 결과는 별도 증거다.
 
+### 메시지에서 가지 초안 열기
+
+- `GET /api/v1/sessions/:sessionId/branch-points/:runId`는 `{request,answer}`를 돌려준다. 각 값은 null 또는 `{anchor,checkpoint}`다. `anchor`는 `{kind:'request',runId}` 또는 `{kind:'answer',runId,artifactVersionId}`다. 확인된 해당 지점의 `checkpoint`는 `{checkpointId,manifestHash,tree}`, 없으면 null이다. 행은 자신의 종류에 맞는 값으로 동작을 고른다.
+- `POST /api/v1/sessions/:sessionId/branch-drafts`에 `{commandId,anchor,files?,title?}`를 보낸다. `files`는 기본 `{kind:'current'}` 또는 `{kind:'checkpoint',checkpointId,manifestHash}`다. 처음은 201이고 재전송은 200이다. `GET /api/v1/sessions/:childId/branch-draft`로 같은 자료를 읽는다.
+- 결과는 `{sessionId,sourceSessionId,anchor,inclusive,turns,composer,files}`다. `turns[]`는 해당 지점까지의 `runId,request,answer,status,artifactVersionId,references`를 보유한다. `composer`는 요청이면 `{text,references}`, 답변이면 null이다. `references` 안의 텍스트와 이미지는 기존 입력 형식과 해시를 유지하고 이미지 본문은 새 세션의 인증된 이미지 읽기로 연다. 파일 출처는 `kind,source,head,tree`와 그때 파일이면 `checkpointId,manifestHash`를 갖는다. `source`는 `copy|direct|none`이고 파일이 없으면 커밋과 tree도 null이다. 이 읽기는 비공개이며 캐시하지 않는다.
+- 서버는 원본 세션과 실제 요청·최종 답변을 대조한다. `TARGET_NOT_FOUND`는 메시지·부모·체크포인트를 다시 읽을 때, `RUN_ALREADY_ACTIVE`는 소유 실행의 종료를 기다릴 때, `REVISION_CONFLICT`는 바뀐 파일·참조를 다시 선택할 때, `IDEMPOTENCY_CONFLICT`는 다른 의도에 새 ID가 필요할 때 쓴다. `CAPABILITY_DENIED`는 독립 사본이나 입력을 마련할 수 없는 출처, `REPOSITORY_TRUST_REQUIRED`는 저장소 신뢰 검토, `LIMIT_REACHED`는 입력·문맥 크기, `SCHEMA_INVALID`는 명령 형식 오류다. 늦은 응답이나 연결 종료 뒤 같은 ID·같은 본문을 보내면 같은 초안을 읽거나 이미 고정한 파일에서 준비를 잇는다. 시작한 Run의 중지와 달리 초안을 여는 데 취소할 실행은 없다.
+
 ## 2. Receipt
 
 receipt는 commandId, runId, status, acceptedSeq, target, requestedBoundary, relatedEventIds, error를 갖는다. status는 `accepted / queued / applied / rejected / superseded / expired / cancelled`다. 일부 target에만 적용하는 다중 대상 steer는 MVP에 제공하지 않아 부분 적용 모델을 미룬다.
