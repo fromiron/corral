@@ -1,5 +1,4 @@
 import { ApiError } from '@corral/client';
-import type { GitCloneFailure } from '@corral/contracts';
 
 export async function projectRequest<T>(path: string, body?: unknown): Promise<T> {
   const headers = new Headers({ accept: 'application/json' });
@@ -36,14 +35,4 @@ export interface ProjectMaterial {
   name: string;
   revision: number;
   text: string;
-}
-export interface CloneOperation {
-  id: string;
-  commandId: string;
-  destination: string;
-  state: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
-  progress: string;
-  error?: GitCloneFailure;
-  cleanupConfirmed: boolean;
-  partialDirectory: boolean;
 }
