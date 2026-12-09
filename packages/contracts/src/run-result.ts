@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CheckpointRestore } from './checkpoints.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import type { CriteriaMatrixBlock, VisualCapturePair } from './proof-brief.ts';
@@ -7,7 +8,7 @@ import { WorkspaceTarget } from './workbench.ts';
 
 export const WholeCopyApply = z.strictObject({
   operationId: Identifier,
-  scope: z.strictObject({ kind: z.literal('whole_copy'), runId: Identifier }),
+  scope: z.strictObject({ kind: z.literal('whole_copy'), runId: Identifier.optional() }),
   target: WorkspaceTarget,
   copyTree: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
   originalsHash: ContentHash,
@@ -72,11 +73,20 @@ export interface RunIntegrationReceipt {
 export interface RunIntegrationRevert {
   integrationId: string;
   state: 'reverting' | 'reverted' | 'partial' | 'failed' | 'uncertain';
+  approval?: {
+    withdrawnDecisionId: string;
+    priorDecision: IntegrationReviewDecision | null;
+    effectiveDecision: IntegrationReviewDecision | null;
+  };
   files: {
     path: string;
     outcome: 'unattempted' | 'reverted' | 'skipped' | 'conflict' | 'failed' | 'uncertain';
     reason: ApplyReason | null;
   }[];
+}
+export interface IntegrationReviewDecision {
+  decisionId: string;
+  decision: 'approved' | 'changes_requested';
 }
 export interface BundleChange {
   path: string;
@@ -153,11 +163,16 @@ export interface RunResultBundle {
     candidateVersionId: string | null;
   };
   captures: VisualCapturePair[];
-  restorePoint: BundlePoint | null;
+  restorePoint: (BundlePoint & { latestRestore: CheckpointRestore | null }) | null;
   requestRestorePoints: (BundlePoint & {
     request: { modelCallId: string; directiveIds: string[] };
   })[];
-  integrations: { operationId: string; runId: string; state: RunIntegrationReceipt['state'] }[];
+  integrations: {
+    operationId: string;
+    runId: string;
+    state: RunIntegrationReceipt['state'];
+    revert: { state: RunIntegrationRevert['state'] } | null;
+  }[];
   advice: {
     adviceId: string;
     targetExecutionId: string;

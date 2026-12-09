@@ -4113,9 +4113,10 @@ export class WorkspacesApi {
   }
   wholeCopyPlan?(
     sessionId: string,
-    runId: string,
+    runId?: string,
   ): Promise<import('@corral/contracts').WholeCopyPlan> {
-    return this.send(`${this.s(sessionId)}/integration-plan?runId=${encodeURIComponent(runId)}`);
+    const query = runId === undefined ? '' : `?runId=${encodeURIComponent(runId)}`;
+    return this.send(`${this.s(sessionId)}/integration-plan${query}`);
   }
   applyWholeCopy?(
     sessionId: string,
