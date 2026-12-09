@@ -5,6 +5,8 @@ import {
   HttpSseTransport,
   WorkspacesApi,
 } from '@corral/client';
+import { emptyProjection } from '@corral/core';
+import { createRunSession } from '@corral/react';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -17,6 +19,7 @@ import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
 import { useScheduleOccurrences } from './scheduleData.ts';
 import { useServerApi } from './useServerApi.ts';
+import { useWorkflowDefaults } from './workflowDefaults.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const fetch = vi.fn<typeof globalThis.fetch>();
@@ -275,4 +278,42 @@ it('steers a queued entry with the observed revision and attempt and reads its r
     ['/api/v1/runs/r%2F1/commands', command],
   ]);
   expect(fetch.mock.calls.at(-1)?.[0]).toBe('/api/v1/runs/r%2F1/commands/same');
+});
+
+it('follows recorded workflow choices on the existing Run stream and clears the previous Run on a switch', async () => {
+  const store = createRunSession(transport);
+  const read = await observe(() => useWorkflowDefaults(store));
+  const choice = {
+    activationId: 'activation',
+    nodeId: 'join',
+    iterationId: null,
+    splitActivationId: 'split',
+    armIndex: null,
+    attemptNo: null,
+    controlRevision: 2,
+    evidenceRefs: [],
+    site: 'isolated_join',
+    reasonCode: 'join_applied',
+    action: 'apply_and_continue',
+    operationId: 'merge',
+    mergeStatus: 'clean',
+    applyState: 'applied',
+    beforeCheckpointId: 'before',
+    mergedTreeHash: 'a'.repeat(40),
+    recoverableArms: [],
+    winningArmIndex: 1,
+  } as const;
+  act(() =>
+    store.setState({
+      runId: 'r',
+      projection: {
+        ...emptyProjection('r'),
+        workflowDefaults: { decision: { ...choice, evidenceRefs: [], recoverableArms: [] } },
+      },
+    }),
+  );
+  expect(read()).toEqual({ decision: choice });
+  act(() => store.setState({ runId: 'next', projection: emptyProjection('next') }));
+  expect(read()).toEqual({});
+  expect(fetch).not.toHaveBeenCalled();
 });
