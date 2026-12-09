@@ -13,6 +13,8 @@
 6. 모든 증거를 동일한 source SHA256에 묶는다. 유료 smoke는 일반 gate에 포함하지 않는다. 별도 opt-in smoke의 동일 source·성공·최대 10 calls/256 output tokens per call을 확인해야 최종 `release:check`가 통과한다. 없는 결과·실패 결과·다른 source 결과를 통과로 취급하지 않는다.
 7. 패키지 inventory는 실제 설치된 모든 전이 의존성의 버전과 선언 라이선스를 담고, 알 수 없는 라이선스는 release를 막는다. SPDX JSON과 배포된 notice를 생성하되 로컬 설치 경로를 출력하지 않는다.
 
+Proof Brief를 열 때의 공개 증거 발행과 별도로, 요청 결과 묶음은 보존된 로컬 기록만 읽는다. 이 조회나 원본 반영은 상대 경로·기준·조언·파일 오류를 실행의 공개 내보내기에 넣지 않는다.
+
 ## 검증 연결
 
 - 성능: `apps/studio/e2e/performance/performance.spec.ts`와 canvas render-budget 단위 테스트.

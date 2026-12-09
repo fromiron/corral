@@ -3709,6 +3709,36 @@ export class WorkspacesApi {
   ): Promise<{ decisionId: string }> {
     return this.send(`${this.s(sessionId)}/decisions`, 'POST', decision);
   }
+  runResultBundle?(
+    sessionId: string,
+    runId: string,
+  ): Promise<import('@corral/contracts').RunResultBundle> {
+    return this.send(`${this.s(sessionId)}/runs/${encodeURIComponent(runId)}/result-bundle`);
+  }
+  wholeCopyPlan?(
+    sessionId: string,
+    runId: string,
+  ): Promise<import('@corral/contracts').WholeCopyPlan> {
+    return this.send(`${this.s(sessionId)}/integration-plan?runId=${encodeURIComponent(runId)}`);
+  }
+  applyWholeCopy?(
+    sessionId: string,
+    command: import('@corral/contracts').WholeCopyApply,
+  ): Promise<import('@corral/contracts').RunIntegrationReceipt> {
+    return this.send(`${this.s(sessionId)}/integrations`, 'POST', command);
+  }
+  runIntegration?(
+    sessionId: string,
+    id: string,
+  ): Promise<import('@corral/contracts').RunIntegrationReceipt> {
+    return this.send(`${this.s(sessionId)}/integrations/${encodeURIComponent(id)}`);
+  }
+  revertRunIntegration?(
+    sessionId: string,
+    id: string,
+  ): Promise<import('@corral/contracts').RunIntegrationRevert> {
+    return this.send(`${this.s(sessionId)}/integrations/${encodeURIComponent(id)}/revert`, 'POST');
+  }
   integrationPlan(sessionId: string, decisionId: string): Promise<IntegrationPlanFile[]> {
     return this.send(
       `${this.s(sessionId)}/integration-plan?decisionId=${encodeURIComponent(decisionId)}`,
@@ -3794,7 +3824,7 @@ export interface IntegrationPlanFile {
 export interface IntegrationResultView {
   integrationId: string;
   decisionId: string;
-  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed';
+  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
 }

@@ -29,7 +29,7 @@ const scopeLimit = 64 * 1024 * 1024;
 const skipped = new Set(['.git', '.corral', 'node_modules', '.ssh', '.aws', '.gnupg']);
 const same = (a: Entry | null, b: Entry | null) => a?.oid === b?.oid && a?.mode === b?.mode;
 
-function inScope(path: string) {
+export function observedFilePath(path: string) {
   return (
     !isAbsolute(path) &&
     !path.includes('\\') &&
@@ -97,7 +97,7 @@ export class DirectCheckpointStore {
         { env: scopeEnv },
       )
     ).stdout;
-    const files = [...new Set(paths.toString('utf8').split('\0').filter(inScope))];
+    const files = [...new Set(paths.toString('utf8').split('\0').filter(observedFilePath))];
     if (files.length > 10000) return { unavailable: 'capture_limit' };
     let total = 0;
     const regular: { path: string; size: number; mode: number }[] = [];
