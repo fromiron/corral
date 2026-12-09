@@ -18,8 +18,8 @@ import { countVisibleLabels, createProbe, type ShiftResult, waitForStill } from 
 
 // An advisor's advice in the conversation (features/advisor.md 보이는 곳; composer-flow.md "튐 없는
 // 본문"): a line in its target's work that changes only its words as its delivery goes on, and
-// advice its target never read written into the run row's tail line, which keeps its height. From
-// Needs you, the advice's button leads to that row with the advice open (features/inbox.md).
+// advice its target never read written into the run row's tail line, which keeps its height and
+// opens its words where it stands.
 
 const OUT = join(import.meta.dirname, '..', '..', 'test-results', 'flow');
 const SHOTS = process.env.CORRAL_ADVICE_SHOTS ?? join(OUT, 'advice');
@@ -244,7 +244,6 @@ test('advice lines change only their words, and late advice is written into the 
   corral.fake?.setResponses(Array.from({ length: 24 }, () => step as never));
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  const needsYou = () => page.getByRole('link', { name: 'Needs you', exact: true }).first().click();
   await corral.open('/projects/default');
   await newConversation(page);
   const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
@@ -394,27 +393,19 @@ test('advice lines change only their words, and late advice is written into the 
   await shot(page, 'tail-one-390');
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Needs you lists it; its button leads to the row with the advice open, and seeing it clears it.
-  await needsYou();
-  const item = page.locator('[data-inbox-row]').filter({ hasText: 'Blocker' });
-  await expect(item).toHaveCount(1, { timeout: 30_000 });
-  await item.click();
-  await page.getByRole('link', { name: 'Open advice' }).click();
-  await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}`));
-  const arrived = page.locator('[data-chat-part="tail"] [data-advice-line]').last();
-  await expect(arrived).toHaveAttribute('aria-expanded', 'true');
-  await expect(arrived).not.toContainText('The answer blames');
-  await shot(page, 'arrived-1280');
+  // It is read in the tail: its line opens its words there, and the line no longer repeats them.
+  const written = tail.locator('[data-advice-line]');
+  await written.click();
+  await expect(written).toHaveAttribute('aria-expanded', 'true');
+  await expect(written).not.toContainText('The answer blames');
+  await expect(tail.locator('[data-advice-text]')).toContainText('The answer blames the cache');
+  await shot(page, 'tail-open-1280');
   await page.emulateMedia({ colorScheme: 'dark' });
-  await shot(page, 'arrived-1280-dark');
+  await shot(page, 'tail-open-1280-dark');
   await page.emulateMedia({ colorScheme: 'light' });
   await page.setViewportSize({ width: 390, height: 800 });
-  await shot(page, 'arrived-390');
+  await shot(page, 'tail-open-390');
   await page.setViewportSize({ width: 1280, height: 800 });
-  await needsYou();
-  await expect(page.locator('[data-inbox-row]').filter({ hasText: 'Blocker' })).toHaveCount(0, {
-    timeout: 30_000,
-  });
   expect(corral.errors).toEqual([]);
 });
 
@@ -445,7 +436,7 @@ const LONG_ANSWER = Array.from(
 test.describe('advice a role never read', () => {
   test.use({ streamTokensPerSecond: 0 });
 
-  test('stays where it was drawn, and its button brings its words above the composer', async ({
+  test('stays where it was drawn, and opens its words in the tail', async ({
     page,
     corral,
   }) => {
@@ -551,7 +542,7 @@ test.describe('advice a role never read', () => {
     await expect.poll(() => projection()?.status, { timeout: 60_000 }).toBe('succeeded');
     await expect(lines).toHaveCount(2);
     await expect(adviceLine.locator('[data-advice-state]')).toHaveText('Not delivered');
-    // The note's line stays as well, saying the same; it is the tail's and Needs you's no more.
+    // The note's line stays as well, saying the same; it is the tail's no more.
     await expect(noteLine.locator('[data-advice-state]')).toHaveText('Not delivered');
     await waitForStill(page);
     const [noteAfter, rowAfter] = [await noteLine.boundingBox(), await head.boundingBox()];
@@ -574,51 +565,13 @@ test.describe('advice a role never read', () => {
     await expect(tail).toHaveText(/^Outrider·Concern·The answer never times the login/);
     await expect(row.locator('[data-chat-part="tail"]')).not.toContainText('Name the cache');
 
-    // From Needs you, its button: the advice opens on the row and its words come into view
-    // above the composer, though the answer is longer than the screen.
-    await page.getByRole('link', { name: 'Needs you', exact: true }).first().click();
-    const item = page.locator('[data-inbox-row]').filter({ hasText: 'Concern' });
-    await expect(item).toHaveCount(1, { timeout: 30_000 });
-    await expect(
-      page.locator('[data-inbox-row]').filter({ hasText: 'Name the cache' }),
-    ).toHaveCount(0);
-    await item.click();
-    await page.getByRole('link', { name: 'Open advice' }).click();
-    await expect(page).toHaveURL(new RegExp(`/sessions/${sessionId}`));
-    const arrived = page.locator('[data-chat-item]').last();
-    const arrivedLine = arrived.locator('[data-chat-part="tail"] [data-advice-line]');
-    const words = arrived.locator('[data-advice-text]').last();
-    await expect(arrivedLine).toHaveAttribute('aria-expanded', 'true');
-    await waitForStill(page);
-    const inView = async () => {
-      const [shown, timeline, composer] = await Promise.all([
-        words.boundingBox(),
-        page.getByTestId('chat-timeline').boundingBox(),
-        page.getByTestId('chat-composer').boundingBox(),
-      ]);
-      return {
-        top: (shown?.y ?? 0) - (timeline?.y ?? 0),
-        bottom: (composer?.y ?? 0) - ((shown?.y ?? 0) + (shown?.height ?? 0)),
-      };
-    };
-    const shown = await inView();
-    expect(shown.top, 'arrival: words below the view top').toBeGreaterThanOrEqual(0);
-    expect(shown.bottom, 'arrival: words above the composer').toBeGreaterThanOrEqual(0);
-    // No mark of the arrival is left: not on the row, not in the address.
-    expect(new URL(page.url()).searchParams.get('advice')).toBeNull();
-    await expect(page.locator('[data-chat-item][aria-current="location"]')).toHaveCount(0);
+    // Opened in the tail, its words show there and the advice is marked seen once.
+    await tail.click();
+    await expect(tail).toHaveAttribute('aria-expanded', 'true');
+    await expect(row.locator('[data-chat-part="tail"] [data-advice-text]')).toBeVisible();
     await expect.poll(() => opened.length, { timeout: 10_000 }).toBe(1);
-    await shot(page, 'arrived-long-1280');
-    await page.getByRole('link', { name: 'Needs you', exact: true }).first().click();
-    await expect(page.locator('[data-inbox-row]').filter({ hasText: 'Concern' })).toHaveCount(0, {
-      timeout: 30_000,
-    });
-
-    // Back to the conversation: the address no longer asks, so the advice is not opened again.
-    await page.goBack();
-    await waitForStill(page);
-    expect(new URL(page.url()).searchParams.get('advice')).toBeNull();
-    await expect(arrivedLine).toHaveAttribute('aria-expanded', 'false');
+    await tail.scrollIntoViewIfNeeded();
+    await shot(page, 'tail-open-long-1280');
     expect(corral.errors).toEqual([]);
   });
 
