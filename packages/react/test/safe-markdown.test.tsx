@@ -56,6 +56,12 @@ describe('SafeMarkdown', () => {
     if (!builtIn) throw new Error('Missing link action');
     fireEvent.click(builtIn);
     expect(open).toHaveBeenCalledWith(external);
+    const keyboard = userEvent.setup();
+    guide().focus();
+    await keyboard.keyboard('{Shift>}{F10}{/Shift}');
+    await view.findByRole('menu');
+    await keyboard.keyboard('{Enter}');
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it.each(['<!DOCTYPE html>\n<html lang="en">', '  <html>'])(
