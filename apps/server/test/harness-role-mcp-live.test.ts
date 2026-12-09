@@ -658,6 +658,16 @@ it('one-flow upgrades only the explicitly selected strict role; another team wit
     b = await save('other_team');
   const req = addInput(s, 'strict_add');
   req.roles[0]!.target.corralId = a;
+  const pendingSignIn = await s.call(addPath + '/preview', {
+    ...req,
+    commandId: 'scope_login',
+    draft: { ...req.draft, auth: { kind: 'bearer' } },
+    roles: [{ ...req.roles[0]!, allowTrustedNative: true }],
+  });
+  expect(pendingSignIn).toMatchObject({
+    needsSignIn: true,
+    roles: [{ policyBefore: 'strict', policyAfter: 'strict', grantedTools: [] }],
+  });
   const no = await s.call(addPath, await prepareAdd(s, req));
   expect(no).toMatchObject({
     state: 'saved',

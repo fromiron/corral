@@ -514,6 +514,7 @@ export class ProjectMcpAdds {
         stateOf(p.cloneId),
       ]),
     });
+    const canDiscover = !needsSignIn && reviewed && (!useCopy || !!copy);
     const preview: ProjectMcpAddPreview = {
       ...availability,
       projectId,
@@ -521,7 +522,7 @@ export class ProjectMcpAdds {
       previousDefault: setting,
       roles: plans.map((p) => ({
         ...p.change,
-        ...(!p.change.reason ? { policyAfter: 'trusted-native' as const } : {}),
+        ...(canDiscover && !p.change.reason ? { policyAfter: 'trusted-native' as const } : {}),
       })),
       stateHash,
       needsContentReview: !reviewed,
