@@ -1626,7 +1626,7 @@ it.each(['accept_checks', 'ask'] as const)(
         }),
       ]),
     );
-    expect(s.cancel(run).status).toBe('applied');
+    expect(s.cancel(run).status).toBe('accepted');
     s.active.get(run)!.release.open();
     await s.stop(run);
     expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('cancelled');
