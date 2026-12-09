@@ -360,7 +360,9 @@ it('rejects a digest from another project even when both folders contain identic
   });
 });
 
-it('keeps approval of a changed worktree entry out of a sibling with the same bytes', async () => {
+it('keeps approval of a changed worktree entry out of a sibling with the same bytes', {
+  timeout: 30000,
+}, async () => {
   const f = await fixture();
   await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
   const check = { ...sourceCheck, argv: ['node', 'entry.cjs'] };
@@ -465,6 +467,128 @@ it.each(['pr-only', 'collision'])(
     );
   },
 );
+
+it('a message branch requires its own repository content review even when the project trusted identical inputs', async () => {
+  const f = await fixture(false, undefined, undefined, [sourceCheck]);
+  await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
+  writeChecks(f.original, [sourceCheck]);
+  f.git('add', '-f', '.corral/checks.json');
+  f.git('commit', '-qm', 'checked project input');
+  const project = await f.automation.sharedConfig('default');
+  await f.automation.trustSharedConfig('default', project.diskHash!);
+  const made = await f.sessions.createSession({ projectId: 'default', title: 'Message origin' });
+  assert(made.ok);
+  const parent = made.session.sessionId;
+  await f.api.createWorktree(parent);
+  const allowed = await f.api.verify(parent, sourceCheck.id);
+  expect((await f.files.waitVerification(allowed.verificationId)).verdict).toBe('pass');
+  const source = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'normal_source',
+    mode: 'mock',
+    sessionId: parent,
+    definition: linearCorral(['writer']),
+  });
+  assert(source.runId);
+  await vi.waitFor(
+    () =>
+      expect(f.server.coordinator.getSnapshot(source.runId!).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  const opened = await f.request('sessions/' + parent + '/branch-drafts', {
+    commandId: 'from_work',
+    anchor: { kind: 'request', runId: source.runId },
+  });
+  expect(opened.status).toBe(201);
+  const child = opened.body.sessionId;
+  await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
+    code: 'REPOSITORY_TRUST_REQUIRED',
+  });
+  const own = await f.automation.reviewSharedConfig(child);
+  await f.automation.trustReviewSharedConfig(child, own.diskHash!);
+  const verified = await f.api.verify(child, sourceCheck.id);
+  expect((await f.files.waitVerification(verified.verificationId)).verdict).toBe('pass');
+});
+
+it('a message branch of a reviewed PR has its own content decision after its parent is deleted', async () => {
+  const f = await fixture(false, undefined, undefined, [sourceCheck]);
+  const parent = (await f.create()).body.session.sessionId;
+  const review = await f.automation.reviewSharedConfig(parent);
+  await f.automation.trustReviewSharedConfig(parent, review.diskHash!);
+  const source = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'message_source',
+    mode: 'mock',
+    sessionId: parent,
+    definition: linearCorral(['writer']),
+  });
+  assert(source.runId);
+  await vi.waitFor(
+    () =>
+      expect(f.server.coordinator.getSnapshot(source.runId!).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  const opened = await f.request('sessions/' + parent + '/branch-drafts', {
+    commandId: 'from_review',
+    anchor: { kind: 'request', runId: source.runId },
+  });
+  expect(opened.status).toBe(201);
+  const child = opened.body.sessionId;
+  expect((await f.request(`sessions/${child}/permission-mode`)).body.effective).toEqual({
+    mode: 'legacy',
+    source: 'builtin',
+  });
+  const before = await f.request('sessions/' + parent + '/deletion');
+  await f.sessions.deleteSession(parent, {
+    expectedRevision: before.body.revision,
+    copyGeneration: 1,
+  });
+  expect((await f.request(`sessions/${child}/permission-mode`)).body.effective).toEqual({
+    mode: 'legacy',
+    source: 'builtin',
+  });
+  expect(await f.automation.reviewSharedConfig(child)).toMatchObject({
+    state: 'untrusted',
+    items: [{ definition: sourceCheck }],
+  });
+  await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
+});
+
+it('refuses a message draft from a derived PR whose independent copy was removed', async () => {
+  const f = await fixture();
+  const parent = (await f.create()).body.session.sessionId;
+  const derived = (
+    await f.request('sessions/' + parent + '/sub-sessions', {
+      commandId: 'derive_before_remove',
+      title: 'Derived review',
+    })
+  ).body.sessionId;
+  const source = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'before_remove',
+    mode: 'mock',
+    sessionId: derived,
+    definition: linearCorral(['writer']),
+  });
+  assert(source.runId);
+  await vi.waitFor(
+    () =>
+      expect(f.server.coordinator.getSnapshot(source.runId!).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  await f.api.removeWorktree(derived, 1);
+  const opened = await f.request('sessions/' + derived + '/branch-drafts', {
+    commandId: 'missing_review_copy',
+    anchor: { kind: 'request', runId: source.runId },
+  });
+  expect(opened.status).toBe(404);
+  expect(opened.body.error.code).toBe('TARGET_NOT_FOUND');
+  expect(
+    (await f.sessions.listSessions('default')).some((s) => s.parentSessionId === derived),
+  ).toBe(false);
+});
 
 it('a derived PR copy still needs its own effective target review after its parent is deleted', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);

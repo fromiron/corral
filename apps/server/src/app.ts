@@ -52,6 +52,7 @@ import {
   MessageBranchPoint,
   MessageBranchRequest,
   type ModelProfileSnapshot,
+  OpenBranchDraft,
   OpenPullRequest,
   PermissionMode,
   ProjectPullRequestFilter,
@@ -155,6 +156,7 @@ import {
 import { CliSessionImport, type CliSessionImportOptions } from './cli-session-import.ts';
 import { clientErrorHandler } from './client-errors.ts';
 import { pinContext } from './context-pins.ts';
+import { ConversationDrafts } from './conversation-drafts.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
 import { gitText } from './files/git.ts';
@@ -789,7 +791,16 @@ async function createCorralServer(
   let sessionQueue: ReturnType<typeof createSessionQueue> | null = null;
   const acpPaths = [...(options.acpReviewer?.snapshotPaths ?? [])];
   const permissionSettings = new PermissionSettings(db, files);
+  const drafts = new ConversationDrafts(
+    db,
+    clock,
+    store,
+    files,
+    images,
+    workspace.policy.maxArtifactBytes,
+  );
   const coordinator = new Coordinator({
+    draftConversation: drafts.context,
     queueSteering: {
       readSession: (id) => corrals.session(id),
       writeSession: (session) => {
@@ -4273,6 +4284,36 @@ async function createCorralServer(
     return result.ok
       ? result.triage
       : fail(reply, result.error, 'Reload the conversation and retry.');
+  });
+  app.get<{ Params: { sessionId: string; runId: string } }>(
+    '/api/v1/sessions/:sessionId/branch-points/:runId',
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      try {
+        return await drafts.points(request.params.sessionId, request.params.runId, coordinator);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.get<SessionParams>('/api/v1/sessions/:sessionId/branch-draft', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    try {
+      return drafts.read(request.params.sessionId);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
+  });
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/branch-drafts', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const body = parse(OpenBranchDraft, request, reply);
+    if (!body) return reply;
+    try {
+      const result = await drafts.open(request.params.sessionId, body, coordinator);
+      return reply.code(result.created ? 201 : 200).send(result.draft);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
   });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/sub-sessions', async (request, reply) => {
     const body = parse(SubSessionRequest, request, reply);

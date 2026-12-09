@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { CreateRunRequest, RunCommand } from './commands.ts';
+import {
+  BranchMessagePoints,
+  ConversationBranchDraft,
+  OpenBranchDraft,
+} from './conversation-draft.ts';
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
@@ -30,6 +35,21 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
+  'open-branch-draft.schema.json': [
+    OpenBranchDraft,
+    'urn:corral:open-branch-draft:1',
+    'OpenBranchDraft',
+  ],
+  'conversation-branch-draft.schema.json': [
+    ConversationBranchDraft,
+    'urn:corral:conversation-branch-draft:1',
+    'ConversationBranchDraft',
+  ],
+  'branch-message-points.schema.json': [
+    BranchMessagePoints,
+    'urn:corral:branch-message-points:1',
+    'BranchMessagePoints',
+  ],
   'project-pull-request-filter.schema.json': [
     ProjectPullRequestFilter,
     'urn:corral:project-pull-request-filter:1',
