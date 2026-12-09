@@ -232,6 +232,53 @@ it('asks for folder trust before shared-config inspection or acceptance reads a 
   expect(read).not.toHaveBeenCalled();
 });
 
+it.each(['setup', 'mcp'] as const)(
+  'accepts the shown repository entry while saving a personal %s registration',
+  async (kind) => {
+    const f = await fixture();
+    writeFileSync(join(f.original, 'entry.cjs'), 'console.log(1);\n');
+    const draft = {
+      name: 'Entry',
+      enabled: true,
+      transport: 'stdio' as const,
+      argv: ['node', 'entry.cjs'],
+      timeoutMs: 5000,
+      exposure: 'direct' as const,
+    };
+    const candidate =
+      kind === 'setup'
+        ? { kind, command: 'node entry.cjs' }
+        : { kind, operationId: 'entry_mcp', draft };
+    const view = await f.automation.previewSharedRegistration('default', candidate);
+    expect(Object.values(view.entries ?? {})[0]?.inputs['entry.cjs']?.hash).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    const save = (expectedHash: string) =>
+      kind === 'setup'
+        ? f.api.configure('default', {
+            setupRevision: 1,
+            setupCommand: 'node entry.cjs',
+            expectedHash,
+          })
+        : f
+            .request('harness/projects/default/mcp', {
+              expectedRevision: 0,
+              operationId: 'entry_mcp',
+              draft,
+              expectedHash,
+            })
+            .then((r) => {
+              if (r.status !== 200) throw new Error(r.body.error.code);
+              return r.body;
+            });
+    writeFileSync(join(f.original, 'entry.cjs'), 'console.log(2);\n');
+    await expect(save(view.diskHash!)).rejects.toThrow();
+    const fresh = await f.automation.previewSharedRegistration('default', candidate);
+    await save(fresh.diskHash!);
+    expect((await f.automation.sharedConfig('default')).state).toBe('trusted');
+  },
+);
+
 it('rejects a digest from another project even when both folders contain identical commands', async () => {
   const f = await fixture();
   const other = await f.sessions.createProject({ name: 'Second project' });
@@ -433,9 +480,16 @@ it.each(['consume', 'cancel', 'changed tree', 'revoked'])(
       if (outcome === 'changed tree')
         writeFileSync(join(f.files.copyOf(id)!.worktree, 'show.sh'), 'echo changed\n');
       if (outcome === 'revoked') await f.automation.revokeSharedConfig('default');
-      const attempt = await run('first_dynamic');
+      const [attempt, duplicate] =
+        outcome === 'consume'
+          ? await Promise.all([run('first_dynamic'), run('first_dynamic')])
+          : [await run('first_dynamic'), null];
       if (outcome === 'consume') {
         expect(attempt.status).toBe(202);
+        expect(duplicate).toMatchObject({
+          status: 202,
+          body: { verificationId: attempt.body.verificationId },
+        });
         expect(
           (await f.files.waitVerification(attempt.body.verificationId)).output.text.trim(),
         ).toBe('one-shot');
@@ -450,6 +504,38 @@ it.each(['consume', 'cancel', 'changed tree', 'revoked'])(
     expect(await f.api.verifications(id)).toHaveLength(0);
   },
 );
+
+it('a PR refresh closes the old pending operation and rejects its late review answer', async () => {
+  const entry = { ...sourceCheck, argv: ['sh', '-c', 'sh "$1"', 'entry', 'show.sh'] };
+  const f = await fixture(false, undefined, undefined, [entry]);
+  const id = (await f.create()).body.session.sessionId;
+  const path = 'sessions/' + id;
+  const candidate = await f.automation.reviewSharedConfig(id);
+  await f.automation.trustReviewSharedConfig(id, candidate.diskHash!);
+  const requested = await f.request(path + '/verifications', {
+    commandId: entry.id,
+    operationId: 'before_refresh',
+  });
+  expect(requested.status).toBe(403);
+  const view = (await f.request(path + '/shared-config')).body;
+  const ref = requested.body.error.reviewRef;
+  expect(view.pendingLaunches[0]?.reviewRef).toBe(ref);
+  expect(
+    (await f.request(path + '/pr-review/refresh', { operationId: 'refresh_dynamic' })).status,
+  ).toBe(200);
+  expect(
+    (
+      await f.request(path + '/shared-config/trust', {
+        expectedHash: view.diskHash,
+        reviewRef: ref,
+      })
+    ).status,
+  ).toBe(409);
+  expect(
+    f.db.prepare('SELECT state FROM execution_review_launches WHERE review_ref=?').pluck().get(ref),
+  ).toBe('rejected');
+  expect(await f.api.verifications(id)).toHaveLength(0);
+});
 
 it('publishes one named detached review, pins the real diff, and gates execution on its own config approval', async () => {
   const f = await fixture();

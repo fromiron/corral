@@ -360,6 +360,7 @@ export class ProofBriefService {
             files.sharedConfig.decisions.record(scope, recordId, null, {
               ...evidence,
               tree: input.tree,
+              owner: { operationId, side: input.side },
               commandId: scenarioId,
             });
           const check = () => {
@@ -371,10 +372,7 @@ export class ProofBriefService {
               throw new CaptureFailure('source_drift');
           };
           return browserCapture(service, executable, timers, check, signal, () => {
-            if (evidence)
-              db.prepare(
-                "UPDATE registered_launch_records SET evidence_json=json_set(evidence_json,'$.launchedCommand',json_extract(evidence_json,'$.reviewedCommand')) WHERE record_id=?",
-              ).run(recordId);
+            if (evidence) files.sharedConfig.decisions.started(recordId);
           })(input);
         },
       });

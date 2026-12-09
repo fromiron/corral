@@ -1012,30 +1012,38 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             ? { source: 'extension:pi-codemode@1.3.0', hash: '' }
             : start.resources.extensions.find((e) => resolve(e.path) === resolve(extension.path));
         if (!resource) throw new Error('unbound extension loaded');
-        if (
+        const required =
           codemode ||
           mcp ||
           start.harness.resources.some(
             (ref) => ref.kind === 'extension' && ref.hash === resource.hash && ref.required,
-          )
-        ) {
-          for (const [event, handlers] of extension.handlers)
-            extension.handlers.set(
-              event,
-              handlers.map((handler) => {
-                if (wrappedHandlers.has(handler)) return handler;
-                const wrapped = async (...args: Parameters<typeof handler>) => {
-                  try {
-                    return await handler(...args);
-                  } catch {
-                    requiredExtensionFailed = true;
-                    throw new Error('required extension failed');
-                  }
-                };
-                wrappedHandlers.add(wrapped);
-                return wrapped;
-              }),
-            );
+          );
+        const entry =
+          'entry' in resource && typeof resource.entry === 'string' ? resource.entry : undefined;
+        for (const [event, handlers] of extension.handlers) {
+          const record =
+            start.resources.recordHookInvocations && entry && event === 'session_start';
+          if (!required && !record) continue;
+          extension.handlers.set(
+            event,
+            handlers.map((handler) => {
+              if (wrappedHandlers.has(handler)) return handler;
+              const wrapped = async (...args: Parameters<typeof handler>) => {
+                try {
+                  return await handler(...args);
+                } catch (error) {
+                  if (!required) throw error;
+                  requiredExtensionFailed = true;
+                  throw new Error('required extension failed');
+                } finally {
+                  if (record)
+                    await ack({ type: 'hook_invoked', hash: resource.hash, entry, event });
+                }
+              };
+              wrappedHandlers.add(wrapped);
+              return wrapped;
+            }),
+          );
         }
         for (const { definition } of extension.tools.values()) {
           if (descriptors.has(definition.name)) throw new Error('tool name collision');

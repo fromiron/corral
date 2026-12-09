@@ -653,6 +653,9 @@ async function createCorralServer(
   const inputs = new InputRegistry(db, { ...options.inputs, clock });
   // linked folders, session worktrees and the file broker.
   const worktreeRoot = options.worktreeRoot ?? defaultWorktreeRoot();
+  db.prepare(
+    "UPDATE execution_review_launches SET state='rejected' WHERE state IN ('pending','approved')",
+  ).run();
   const files: WorkspaceService = new WorkspaceService({
     db,
     clock,
@@ -3205,6 +3208,7 @@ async function createCorralServer(
           .nullable()
           .optional(),
         setupRevision: z.int().min(0).optional(),
+        expectedHash: ContentHash.optional(),
       }),
       request,
       reply,
@@ -4037,16 +4041,28 @@ async function createCorralServer(
       }
     },
   );
+  const reviewArm = (query: unknown) =>
+    z.strictObject({ armId: Identifier.optional() }).parse(query).armId;
   app.get<SessionParams>(
     '/api/v1/sessions/:sessionId/shared-config',
-    guarded(async (request) => files.sessionReview(request.params.sessionId)),
+    guarded(async (request) =>
+      files.sessionReview(request.params.sessionId, undefined, reviewArm(request.query)),
+    ),
   );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/shared-config/trust',
     guarded(async (request, reply) => {
       const input = parse(TrustSharedConfig, request, reply);
       if (!input) return reply;
-      return files.sessionReview(request.params.sessionId, input);
+      return files.sessionReview(request.params.sessionId, input, reviewArm(request.query));
+    }),
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/shared-config/revoke',
+    guarded(async (request) => {
+      const scope = await files.reviewTarget(request.params.sessionId, reviewArm(request.query));
+      sharedConfig.revokeScope(scope);
+      return sharedConfig.review(scope);
     }),
   );
   app.post('/api/v1/sessions', async (request, reply) => {
@@ -4677,6 +4693,12 @@ async function createCorralServer(
   });
 
   type RunParams = { Params: { runId: string } };
+  app.get<RunParams>('/api/v1/runs/:runId/registered-executions', (request, reply) => {
+    const { runId } = request.params;
+    if (!db.prepare('SELECT 1 FROM runs WHERE id=?').get(runId))
+      return fail(reply, 'TARGET_NOT_FOUND', 'No such run');
+    return { executions: sharedConfig.decisions.records({ runId }) };
+  });
   app.get<RunParams>('/api/v1/runs/:runId/runtime-checkpoints', async (request, reply) => {
     try {
       return await coordinator.runtimeCheckpoints(request.params.runId);

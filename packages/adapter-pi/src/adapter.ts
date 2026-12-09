@@ -32,6 +32,7 @@ import {
 // execution; it never completes one.
 
 export interface PiAdapterOptions {
+  hookInvoked?(input: AgentStartInput, hash: string, entry: string, event: 'session_start'): void;
   mcpDispatched?(input: AgentStartInput, serverId: string, tool?: string): void;
   /** A fresh worker for one execution (spawned when needed). */
   spawn(input: AgentStartInput): Channel;
@@ -95,6 +96,8 @@ export class PiAgentAdapter implements AgentAdapter {
         throw new Error('the harness runtime is unavailable or unresolved');
       try {
         resources = SdkResources.parse(await this.options.harness(input));
+        if (this.options.hookInvoked && resources.extensions.some((r) => r.entry))
+          resources.recordHookInvocations = true;
         if (this.options.mcpDispatched && resources.mcp?.length) resources.recordMcpDispatch = true;
       } catch {
         throw new Error('harness resources could not be prepared');
@@ -567,6 +570,14 @@ class WorkerExecution {
             reason: 'extension UI unavailable',
           });
         }
+        return;
+      case 'hook_invoked':
+        if (
+          !this.resources?.extensions.some((r) => r.hash === frame.hash && r.entry === frame.entry)
+        )
+          return this.violation();
+        this.options.hookInvoked?.(this.input, frame.hash, frame.entry, frame.event);
+        this.send({ type: 'ack', requestId: frame.requestId });
         return;
       case 'mcp_dispatched':
         if (!this.resources?.mcp?.some((m) => m.server.id === frame.serverId))

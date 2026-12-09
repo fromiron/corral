@@ -146,7 +146,11 @@ import {
 } from '../processes/pty-session.ts';
 import { CommandCapacityError, CommandRuntime, type UserTaskOwner } from '../processes/runtime.ts';
 import { commandEnvironment, listShells, resolveShellCommand } from '../processes/shells.ts';
-import { ContentReviewRequired, type ContentScope } from '../repo-config/decisions.ts';
+import {
+  ContentReviewRequired,
+  type ContentScope,
+  type ExecutionDecisions,
+} from '../repo-config/decisions.ts';
 import { type ReviewRequest, SharedConfig } from '../repo-config/service.ts';
 import { systemTimers } from '../runtime.ts';
 import { branchCommit, mergeBranchTrees } from './branch-merge.ts';
@@ -598,7 +602,7 @@ export class WorkspaceService implements FileTools {
   private readonly io: MutationIo;
   readonly projectTools: SqliteProjectToolStore;
   readonly sharedConfig: SharedConfig;
-  private readonly waitingReviews = new Map<string, () => void>();
+  private readonly waitingReviews = new Map<string, Set<() => void>>();
   private readonly verificationRunner: VerificationRunner;
   private readonly newVerificationId: () => string;
   private readonly newLspProposalId: () => string;
@@ -701,6 +705,7 @@ export class WorkspaceService implements FileTools {
       .run(this.clock.nowIso());
     this.projectTools = new SqliteProjectToolStore(options.db, options.clock);
     this.sharedConfig = new SharedConfig(options.db, this.projectTools, {
+      changed: () => this.wakeClosedReviews(),
       now: () => this.clock.nowIso(),
     });
     this.fileEdits = new FileEditProposals(options.db);
@@ -976,10 +981,16 @@ export class WorkspaceService implements FileTools {
       verifyCommands?: VerifyCommand[];
       setupCommand?: string | null;
       setupRevision?: number;
+      expectedHash?: string;
     },
   ): Promise<BindingView> {
     const row = this.binding(projectId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this project has no folder');
+    if (change.expectedHash && !change.setupCommand)
+      throw new WorkspaceError(
+        'SCHEMA_INVALID',
+        'A content decision needs the reviewed setup command',
+      );
     const trusted = change.trusted ?? row.trusted === 1;
     if (change.verifyCommands && !trusted)
       throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before adding checks');
@@ -1021,6 +1032,12 @@ export class WorkspaceService implements FileTools {
       }
       if (change.verifyCommands) {
         const previous = this.projectTools.latest(projectId);
+        this.sharedConfig.registerLocalChecks(
+          projectId,
+          change.verifyCommands,
+          previous?.checks ?? [],
+          true,
+        );
         this.projectTools.save(projectId, previous?.revision ?? 0, {
           checks: change.verifyCommands,
           lspServers: previous?.lspServers ?? [],
@@ -1043,6 +1060,7 @@ export class WorkspaceService implements FileTools {
           this.clock.nowIso(),
           row.id,
         );
+      if (change.expectedHash) this.sharedConfig.trust(projectId, null, change.expectedHash);
     })();
     if (!trusted) {
       this.wakeClosedReviews();
@@ -1134,6 +1152,7 @@ export class WorkspaceService implements FileTools {
       if (!binding) throw new WorkspaceError('TARGET_NOT_FOUND', 'workspace binding missing');
       const before = this.projectTools.latest(projectId);
       const saved = this.projectTools.save(projectId, expectedRevision, config);
+      this.sharedConfig.registerLocalChecks(projectId, config.checks, before?.checks ?? [], false);
       const scope = this.sharedConfig.projectScope(projectId);
       if (scope)
         for (const previous of before?.mcpServers ?? []) {
@@ -5339,13 +5358,16 @@ export class WorkspaceService implements FileTools {
       if (!(error instanceof ContentReviewRequired) || !error.launch) throw error;
       const ref = error.launch.reviewRef;
       await new Promise<void>((done) => {
+        const waiters = this.waitingReviews.get(ref) ?? new Set<() => void>();
         let off = () => {};
         const finish = () => {
-          this.waitingReviews.delete(ref);
+          waiters.delete(finish);
+          if (!waiters.size) this.waitingReviews.delete(ref);
           off();
           done();
         };
-        this.waitingReviews.set(ref, finish);
+        waiters.add(finish);
+        this.waitingReviews.set(ref, waiters);
         const cancel = () => {
           this.sharedConfig.decisions.cancel(ref);
           finish();
@@ -5359,13 +5381,8 @@ export class WorkspaceService implements FileTools {
       return prepare();
     }
   }
-  cancelPendingContent(owner: { operationId: string } | { runId: string }) {
-    const field = 'operationId' in owner ? 'operationId' : 'runId';
-    this.db
-      .prepare(
-        "UPDATE execution_review_launches SET state='rejected' WHERE json_extract(launch_json,?)=? AND state IN ('pending','approved')",
-      )
-      .run('$.owner.' + field, 'operationId' in owner ? owner.operationId : owner.runId);
+  cancelPendingContent(owner: Parameters<ExecutionDecisions['closePending']>[0]) {
+    this.sharedConfig.decisions.closePending(owner);
     this.wakeClosedReviews();
   }
   wakeClosedReviews() {
@@ -5374,31 +5391,47 @@ export class WorkspaceService implements FileTools {
         .prepare('SELECT state FROM execution_review_launches WHERE review_ref=?')
         .pluck()
         .get(ref);
-      if (state !== 'pending') done();
+      if (state !== 'pending') for (const wake of done) wake();
     }
   }
-  async sessionReview(sessionId: string, input?: ReviewRequest) {
-    const scope = await this.contentScope(sessionId);
-    if (!input) return this.sharedConfig.review(scope);
+  async reviewTarget(sessionId: string, armId?: string) {
+    const scope = await this.contentScope(armId ?? sessionId);
+    if (scope.sessionId !== sessionId || (armId && !scope.arm))
+      throw new ToolRefusal('REVISION_CONFLICT', 'The review target changed.');
+    return scope;
+  }
+  async sessionReview(sessionId: string, input?: ReviewRequest, armId?: string) {
+    const scope = await this.reviewTarget(sessionId, armId);
+    if (!input) {
+      const view = this.sharedConfig.review(scope);
+      if (!armId)
+        view.arms = this.db
+          .prepare<[string], { id: string; label: string }>(
+            "SELECT b.setup_id AS id,b.label FROM run_branch_worktrees b JOIN runs r ON r.id=b.run_id WHERE r.session_id=? AND b.state IN ('creating','active') ORDER BY b.arm_index",
+          )
+          .all(sessionId);
+      return view;
+    }
     if (!input.reviewRef) return this.sharedConfig.trustScope(scope, input.expectedHash);
     const current = this.sharedConfig.view(scope),
       pending = current.pendingLaunches?.find((l) => l.reviewRef === input.reviewRef);
-    if (!pending || current.diskHash !== input.expectedHash)
+    if (!pending)
       throw new ToolRefusal('REVISION_CONFLICT', 'The content review is no longer current');
-    const head = await this.snapshotTree(scope.root);
+    const head = await this.snapshotTree(scope.root, scope.arm ? 'linux-bwrap' : undefined);
     const tree =
       'operationId' in pending.owner && pending.owner.side === 'base'
         ? (scope.baseTree ?? head)
         : head;
-    const effective = await this.contentScope(sessionId, scope.root, head);
+    const effective = await this.contentScope(armId ?? sessionId, scope.root, head);
     const now = this.sharedConfig.view(effective);
     if (
+      !this.sharedConfig.decisions.ownerCurrent(effective, pending.owner) ||
       now.diskHash !== input.expectedHash ||
       tree !== pending.tree ||
       now.entries[pending.entryKey]?.digest !== pending.digest
     ) {
       this.sharedConfig.decisions.cancel(pending.reviewRef);
-      this.waitingReviews.get(pending.reviewRef)?.();
+      this.wakeClosedReviews();
       throw new ToolRefusal('REVISION_CONFLICT', 'The reviewed launch changed');
     }
     this.sharedConfig.decisions.decide(
@@ -5408,7 +5441,7 @@ export class WorkspaceService implements FileTools {
       tree,
       pending.digest,
     );
-    this.waitingReviews.get(pending.reviewRef)?.();
+    this.wakeClosedReviews();
     return this.sharedConfig.view(scope);
   }
 
@@ -5438,16 +5471,6 @@ export class WorkspaceService implements FileTools {
     if (scope.projectId !== projectId)
       throw new ToolRefusal('CAPABILITY_DENIED', 'The project changed');
     this.sharedConfig.requireReview(scope);
-    const existing = this.db
-      .prepare<[string, string], { record_id: string; command_id: string; scope_key: string }>(
-        `SELECT record_id,command_id,scope_key FROM registered_launch_records JOIN verifications ON id=record_id WHERE registered_launch_records.session_id=? AND operation_id=?`,
-      )
-      .get(sessionId, operationId);
-    if (existing) {
-      if (existing.command_id !== commandId || existing.scope_key !== scope.key)
-        throw new ToolRefusal('REVISION_CONFLICT', 'The operation changed');
-      return existing.record_id;
-    }
     const binding = this.binding(projectId);
     const row = this.availableWorktree(sessionId);
     if (!binding || !row || row.binding_id !== binding.id)
@@ -5458,7 +5481,18 @@ export class WorkspaceService implements FileTools {
     const config = this.sharedConfig.effectiveConfig(scope, base);
     const command = this.sharedConfig.resolveCheck(scope, config, commandId);
     if (!config) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such check');
-    const { tree, launch, evidence } = await this.lease(row.worktree_path, async () => {
+    return this.lease(row.worktree_path, async () => {
+      const existing = this.db
+        .prepare<[string, string], { record_id: string; command_id: string; scope_key: string }>(
+          `SELECT record_id,command_id,scope_key FROM registered_launch_records JOIN verifications ON id=record_id WHERE registered_launch_records.session_id=? AND operation_id=?`,
+        )
+        .get(sessionId, operationId);
+      if (existing) {
+        if (existing.command_id !== commandId || existing.scope_key !== scope.key)
+          throw new ToolRefusal('REVISION_CONFLICT', 'The operation changed');
+        return existing.record_id;
+      }
+
       if (this.writerBlocksCheck(sessionId))
         throw new WorkspaceError(
           'REVISION_CONFLICT',
@@ -5472,24 +5506,18 @@ export class WorkspaceService implements FileTools {
           'working copy writer ownership changed while preparing the check',
         );
       const evidence = this.checkContent(scope, command, tree, { operationId });
-      return { tree, launch, evidence };
+      return this.startCheck(
+        sessionId,
+        projectId,
+        row.worktree_path,
+        command,
+        config.revision,
+        tree,
+        launch.fingerprint,
+        { kind: 'manual', sessionId },
+        { content: { scope, owner: { operationId }, evidence } },
+      );
     });
-    return this.startCheck(
-      sessionId,
-      projectId,
-      row.worktree_path,
-      command,
-      config.revision,
-      tree,
-      launch.fingerprint,
-      { kind: 'manual', sessionId },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { scope, owner: { operationId }, evidence },
-    );
   }
 
   private projectToolContext(
@@ -5515,7 +5543,7 @@ export class WorkspaceService implements FileTools {
         ? canonicalJson(input.workspaceRef)
         : undefined,
     );
-    const config = scope.reviewOrigin ? this.sharedConfig.effectiveConfig(scope, base) : base;
+    const config = this.sharedConfig.effectiveConfig(scope, base);
     if (!config || config.hash !== input.selection.hash)
       throw new ToolRefusal(
         'CAPABILITY_DENIED',
@@ -5679,7 +5707,18 @@ export class WorkspaceService implements FileTools {
       });
     const evidence = content(false),
       recordId = 'lsp_' + this.sharedConfig.decisions.id();
-    if (evidence) this.sharedConfig.decisions.record(scope, recordId, null, evidence);
+    if (evidence)
+      this.sharedConfig.decisions.record(scope, recordId, null, {
+        ...evidence,
+        owner: {
+          runId: input.runId,
+          executionId: input.executionId,
+          attemptNo: input.attemptNo,
+          effectId: input.effectId,
+        },
+        tree: plan.tree,
+        commandId: server.id,
+      });
     const raw = await this.lsp.query(
       {
         ...(evidence
@@ -6178,26 +6217,28 @@ export class WorkspaceService implements FileTools {
       plan.tree,
       plan.fingerprint,
       owner,
-      cancellation,
-      approvedFingerprint,
-      input.isolation,
-      () => {
-        const checked = this.checkContext(input);
-        if (
-          checked.row.copy_generation !== row.copy_generation ||
-          checked.config.revision !== plan.configRevision ||
-          canonicalJson(checked.command) !== canonicalJson(command) ||
-          (input.targetLease &&
-            (this.ownedWorktree(input.runId, input.workspaceRef) !== input.targetLease ||
-              this.sharedConfig.effectiveConfig(
-                contextScope,
-                this.projectTools.latest(config.projectId),
-              )?.revision !== plan.configRevision))
-        )
-          throw new Error('check target or registration changed');
+      {
+        parentCancellation: cancellation,
+        approvedFingerprint,
+        isolation: input.isolation,
+        revalidate: () => {
+          const checked = this.checkContext(input);
+          if (
+            checked.row.copy_generation !== row.copy_generation ||
+            checked.config.revision !== plan.configRevision ||
+            canonicalJson(checked.command) !== canonicalJson(command) ||
+            (input.targetLease &&
+              (this.ownedWorktree(input.runId, input.workspaceRef) !== input.targetLease ||
+                this.sharedConfig.effectiveConfig(
+                  contextScope,
+                  this.projectTools.latest(config.projectId),
+                )?.revision !== plan.configRevision))
+          )
+            throw new Error('check target or registration changed');
+        },
+        authorizeDispatch,
+        content: { scope, owner, evidence },
       },
-      authorizeDispatch,
-      { scope, owner, evidence },
     );
     const report = await this.waitVerification(id);
     return {
@@ -6218,30 +6259,44 @@ export class WorkspaceService implements FileTools {
     tree: string,
     fingerprint: string,
     owner: VerificationOwner,
-    parentCancellation?: ToolCancellation,
-    approvedFingerprint?: string | null,
-    isolation?: 'linux-bwrap',
-    revalidate?: () => void,
-    authorizeDispatch?: () => void,
-    content?: {
-      scope: ContentScope;
-      owner: ContentLaunchOwner;
-      evidence: RegisteredExecutionRecord | null;
+    options: {
+      parentCancellation?: ToolCancellation;
+      approvedFingerprint?: string | null;
+      isolation?: 'linux-bwrap';
+      revalidate?: () => void;
+      authorizeDispatch?: () => void;
+      content: {
+        scope: ContentScope;
+        owner: ContentLaunchOwner;
+        evidence: RegisteredExecutionRecord | null;
+      };
     },
   ): string {
+    const {
+      parentCancellation,
+      approvedFingerprint,
+      isolation,
+      revalidate,
+      authorizeDispatch,
+      content,
+    } = options;
     const id = this.newVerificationId();
     this.db
-      .prepare(
-        `INSERT INTO verifications (id, session_id, command_id, command_json, tree, exit_code, signal, timed_out, duration_ms, output_tail, state, started_at, ended_at) VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, NULL, '', 'running', ?, NULL)`,
-      )
-      .run(id, sessionId, command.id, JSON.stringify(command), tree, this.clock.nowIso());
-    if (content?.evidence)
-      this.sharedConfig.decisions.record(
-        content.scope,
-        id,
-        'operationId' in content.owner ? content.owner.operationId : null,
-        content.evidence,
-      );
+      .transaction(() => {
+        this.db
+          .prepare(
+            `INSERT INTO verifications (id, session_id, command_id, command_json, tree, exit_code, signal, timed_out, duration_ms, output_tail, state, started_at, ended_at) VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, NULL, '', 'running', ?, NULL)`,
+          )
+          .run(id, sessionId, command.id, JSON.stringify(command), tree, this.clock.nowIso());
+        if (content?.evidence)
+          this.sharedConfig.decisions.record(
+            content.scope,
+            id,
+            'operationId' in content.owner ? content.owner.operationId : null,
+            { ...content.evidence, tree, commandId: command.id, owner: content.owner },
+          );
+      })
+      .immediate();
     const controller = new AbortController();
     const cancellation = {
       get aborted() {
@@ -6268,6 +6323,15 @@ export class WorkspaceService implements FileTools {
           fingerprint,
           command,
           authorizeDispatch,
+          beforeDispatch: content.evidence?.reviewRef.startsWith('launch_')
+            ? async () => {
+                if ((await this.snapshotTree(sourceDirectory, isolation)) !== tree)
+                  throw new ToolRefusal(
+                    'REVISION_CONFLICT',
+                    'The reviewed operation tree changed.',
+                  );
+              }
+            : undefined,
           verifyContent: content?.evidence
             ? () => {
                 const evidence = this.checkContent(
@@ -6281,7 +6345,9 @@ export class WorkspaceService implements FileTools {
                   throw new ContentReviewRequired();
               }
             : undefined,
-          onSpawn: content?.evidence ? () => this.sharedConfig.decisions.started(id) : undefined,
+          onSpawn: content?.evidence
+            ? (executable) => this.sharedConfig.decisions.started(id, executable)
+            : undefined,
           beforeLaunch: async (directory) => {
             if (!this.binding(projectId)?.trusted) throw new Error('repository trust was revoked');
             const current = await checkLaunchFingerprint(

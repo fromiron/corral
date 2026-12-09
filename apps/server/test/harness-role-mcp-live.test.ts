@@ -160,7 +160,19 @@ async function setup(
       );
     return { runId: runId as string, events, settled };
   };
-  return { start, call, fixture, transport, fake, echo, edit, archive, probeTools };
+  return {
+    start,
+    call,
+    fixture,
+    transport,
+    fake,
+    echo,
+    edit,
+    archive,
+    probeTools,
+    sessionId,
+    serverId,
+  };
 }
 
 function lifecycle(events: RunEvent[], name: string) {
@@ -186,6 +198,21 @@ it('runs a personally added MCP server without a separate launch approval', asyn
   expect(lifecycle(run.events, s.echo).at(-1)?.type).toBe('tool.finished');
   expect(run.events.some((event) => event.type === 'approval.requested')).toBe(false);
   expect(await s.probeTools('inspect-personal')).toContain(s.echo);
+  const actual = await s.call(`/runs/${run.runId}/registered-executions`);
+  expect(actual.executions.map((r: { executionTrust: unknown }) => r.executionTrust)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        source: 'personal',
+        reviewRef: expect.stringMatching(/^personal_/),
+        launchedCommand: [s.serverId, 'echo'],
+      }),
+    ]),
+  );
+  expect(
+    lifecycle(run.events, s.echo).find((e) => e.type === 'tool.authorized')?.payload,
+  ).toMatchObject({
+    contentEvidence: { source: 'personal', digest: expect.stringMatching(/^[a-f0-9]{64}$/) },
+  });
 });
 
 it('adding another MCP server preserves other roles’ effective policy and working connection', async () => {

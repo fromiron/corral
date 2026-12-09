@@ -1,4 +1,4 @@
-import { ContentHash, TrustSharedConfig } from '@corral/contracts';
+import { ContentHash, SharedRegistrationPreview } from '@corral/contracts';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ZodError, z } from 'zod';
 import { ContentReviewRequired } from './decisions.ts';
@@ -67,6 +67,11 @@ export function registerSharedConfig(
       );
     }),
   );
+  app.post<Params>(path, (req, reply) =>
+    respond(reply, () =>
+      config.preview(req.params.projectId, SharedRegistrationPreview.parse(req.body)),
+    ),
+  );
   app.get<Params>(path, (req, reply) =>
     respond(reply, () => config.status(req.params.projectId, source(req.params.projectId))),
   );
@@ -75,7 +80,7 @@ export function registerSharedConfig(
       config.trust(
         req.params.projectId,
         source(req.params.projectId),
-        TrustSharedConfig.parse(req.body).expectedHash,
+        z.strictObject({ expectedHash: ContentHash }).parse(req.body).expectedHash,
       ),
     ),
   );

@@ -64,12 +64,24 @@ export function executionContent(
   let dynamic = false,
     valid = true;
   const bytesAt = (path: string) => {
+    if (
+      !path ||
+      path === '..' ||
+      path.startsWith('../') ||
+      /^(?:\.git|\.corral)(?:\/|$)/i.test(path)
+    )
+      throw new Error('Invalid repository input');
     if (read) return read(path);
     const full = scopedPath(root, path);
     const info = lstatSync(full, { throwIfNoEntry: false });
     return !info ? null : readBytes(full);
   };
   const entry = (name: string) => {
+    if (
+      isAbsolute(name) &&
+      (relative(root, name) === '..' || relative(root, name).startsWith('../'))
+    )
+      return;
     if (!name || name === '-' || name.includes('\0') || /[$%`*?{}<>]/.test(name)) {
       dynamic = true;
       return;
@@ -77,6 +89,7 @@ export function executionContent(
     const path = relative(root, resolve(root, cwd, name)).replaceAll('\\', '/');
     if (
       !path ||
+      path === '..' ||
       path.startsWith('../') ||
       isAbsolute(path) ||
       /^(?:\.git|\.corral)(?:\/|$)/i.test(path)
@@ -122,7 +135,7 @@ export function executionContent(
     }
     const bin = basename(file).replace(/\.(cmd|exe)$/i, '');
     if (file.includes('/') || file.includes('\\')) {
-      if (!isAbsolute(file) || !relative(root, file).startsWith('..')) entry(file);
+      entry(file);
     }
     const args = argv.slice(1);
     if (bin === 'env' || bin === 'exec' || bin === 'command') {
@@ -202,6 +215,16 @@ export function executionContent(
   try {
     if (typeof command === 'string') inspectShell(command, 0);
     else inspectArgv(command, 0);
+    if (kind === 'mcp' && definition && typeof definition === 'object' && 'browser' in definition) {
+      const browser = definition.browser;
+      if (
+        browser &&
+        typeof browser === 'object' &&
+        'executablePath' in browser &&
+        typeof browser.executablePath === 'string'
+      )
+        entry(browser.executablePath);
+    }
   } catch {
     valid = false;
   }

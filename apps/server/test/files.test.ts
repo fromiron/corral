@@ -162,9 +162,19 @@ describe('repository execution trust', () => {
     {
       title: 'runs the same reviewed check twice without a launch approval after an unrelated edit',
       ask: false,
+      grant: false,
     },
-    { title: 'a named role ask still waits when the repository content is trusted', ask: true },
-  ])('$title', async ({ ask }) => {
+    {
+      title: 'a named role ask still waits when the repository content is trusted',
+      ask: true,
+      grant: false,
+    },
+    {
+      title: 'an active conversation grant cannot satisfy a changed content review',
+      ask: false,
+      grant: true,
+    },
+  ])('$title', async ({ ask, grant }) => {
     const s = await fixture();
     let detach = () => {};
     try {
@@ -207,6 +217,10 @@ describe('repository execution trust', () => {
           if (first.ok) {
             writeFileSync(join(s.copy, 'a.txt'), 'ordinary edit\n');
             outcomes.push(await runCheck());
+            if (grant) {
+              writeFileSync(join(s.copy, 'greeting.cjs'), 'console.log(42);\n');
+              outcomes.push(await runCheck());
+            }
           }
           return { outcome: 'cancelled' };
         },
@@ -226,7 +240,7 @@ describe('repository execution trust', () => {
         commandId: 'reviewed_checks',
         sessionId: 'session_1',
         mode: 'mock',
-        permissionMode: 'accept_checks',
+        permissionMode: grant ? 'ask' : 'accept_checks',
         definition,
       });
       if (!runId) throw new Error(receipt.error?.message);
@@ -244,7 +258,8 @@ describe('repository execution trust', () => {
             payload: {
               approvalId: event.payload.approvalId,
               subjectVersionId: event.payload.subjectVersionIds[0]!,
-              decision: 'reject',
+              decision: grant ? 'approve' : 'reject',
+              ...(grant ? { scope: 'conversation' as const } : {}),
             },
           });
         },
@@ -254,6 +269,40 @@ describe('repository execution trust', () => {
         expect(prompts).toEqual(['check']);
         expect(outcomes).toMatchObject([{ ok: false }]);
         expect(s.service.verifications('session_1', null)).toEqual([]);
+        return;
+      }
+      if (grant) {
+        expect(prompts).toEqual(['tool']);
+        expect(outcomes).toMatchObject([
+          { ok: true },
+          { ok: true },
+          { ok: false, error: { code: 'REPOSITORY_TRUST_REQUIRED' } },
+        ]);
+        expect(
+          s.db
+            .prepare("SELECT count(*) FROM conversation_grants WHERE state='active'")
+            .pluck()
+            .get(),
+        ).toBe(1);
+        const events = new SqliteRunStore(s.db)
+          .readEvents(runId, 0)
+          .flatMap((e) =>
+            e.type === 'tool.authorized' && e.payload.target.tool === 'run_check'
+              ? [e.payload]
+              : [],
+          );
+        expect(events).toMatchObject([
+          {
+            basis: { kind: 'approval' },
+            contentEvidence: {
+              source: 'repository',
+              digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+              reviewRef: expect.stringMatching(/^review_/),
+            },
+          },
+          { basis: { kind: 'conversation_grant' }, contentEvidence: events[0]?.contentEvidence },
+        ]);
+        expect(s.service.verifications('session_1', null)).toHaveLength(2);
         return;
       }
       expect(prompts).toEqual([]);
@@ -325,9 +374,163 @@ describe('repository execution trust', () => {
       };
       await expect(run()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
       expect(spawned).not.toHaveBeenCalled();
+      const receipt = (await s.service.sessionReview('session_1')).executions![0]!.executionTrust;
+      expect(receipt).toMatchObject({
+        outcome: 'blocked',
+        reviewRef: null,
+        launchedCommand: null,
+        reviewedCommand: check.argv,
+        previousDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
       expect((await s.call('read_file', { path: 'greeting.cjs' })).text).toContain('edited');
     } finally {
       spawned.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('counts content reviews for agent edits and branch changes at registered use', async () => {
+    const s = await fixture();
+    try {
+      const run = async () => {
+        let prompts = 0;
+        try {
+          await s.manual();
+        } catch (error) {
+          expect(error).toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+          prompts++;
+          const view = await s.service.sessionReview('session_1');
+          await s.service.sessionReview('session_1', { expectedHash: view.diskHash! });
+          expect((await s.manual()).verdict).toBe('pass');
+        }
+        return prompts;
+      };
+      expect(await run()).toBe(0);
+      await s.call('read_file', { path: 'a.txt' });
+      await s.call('write_file', { path: 'a.txt', text: 'ordinary edit' });
+      expect(await run()).toBe(0);
+      await s.call('read_file', { path: 'greeting.cjs' });
+      await s.call('write_file', { path: 'greeting.cjs', text: "console.log('agent entry');\n" });
+      expect([await run(), await run()]).toEqual([1, 0]);
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], {
+          cwd: s.copy,
+        });
+      git('switch', '-qc', 'agent-change');
+      git('commit', '-qam', 'agent edit');
+      git('switch', '-qc', 'topic');
+      writeFileSync(join(s.copy, 'greeting.cjs'), "console.log('topic');\n");
+      git('commit', '-qam', 'topic');
+      git('switch', '-q', 'agent-change');
+      expect(await run()).toBe(0);
+      git('switch', '-q', 'topic');
+      expect([await run(), await run()]).toEqual([1, 0]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('an ended agent attempt cannot accept or dispatch a late pending content review', async () => {
+    const s = await fixture();
+    try {
+      const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
+      writeCheck(s.original, command);
+      writeCheck(s.copy, command);
+      s.accept();
+      const config = s.service.projectTools.latest('default')!;
+      const input = {
+        ...s.input,
+        selection: { ...s.input.selection, hash: config.hash, revision: config.revision },
+      };
+      const owner = (n: number) =>
+        s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
+          JSON.stringify({
+            executions: { exec_1: { status: 'active', attemptNo: n, taskId: 'task' } },
+            tasks: { task: { activeExecutionId: 'exec_1' } },
+          }),
+        );
+      owner(1);
+      const controller = new AbortController();
+      const planning = s.service.planCheck(input, {
+        get aborted() {
+          return controller.signal.aborted;
+        },
+        onCancel(f) {
+          controller.signal.addEventListener('abort', f);
+          return () => controller.signal.removeEventListener('abort', f);
+        },
+      });
+      const outcome = planning.then(
+        () => null,
+        (e) => e,
+      );
+      try {
+        const request = await vi.waitFor(async () => {
+          const view = await s.service.sessionReview('session_1');
+          expect(view.pendingLaunches?.length).toBe(1);
+          return view;
+        });
+        owner(2);
+        await expect(
+          s.service.sessionReview('session_1', {
+            expectedHash: request.diskHash!,
+            reviewRef: request.pendingLaunches![0]!.reviewRef,
+          }),
+        ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+        expect(await outcome).toMatchObject({ code: 'REVISION_CONFLICT' });
+        expect(s.service.verifications('session_1', null)).toHaveLength(0);
+      } finally {
+        controller.abort();
+        await outcome;
+      }
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a reviewed working copy declaration runs its edited argv without changing the original registration', async () => {
+    const s = await fixture();
+    try {
+      const changed = { ...check, argv: ['node', 'greeting.cjs', 'copy-only'] };
+      writeCheck(s.copy, changed);
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      const reviewed = await s.service.sessionReview('session_1');
+      await s.service.sessionReview('session_1', { expectedHash: reviewed.diskHash! });
+      expect((await s.manual()).output.text.trim()).toBe('copy-only');
+      expect(s.service.projectTools.latest('default')!.checks).toEqual([check]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('an unqualified persisted check cannot borrow a historic launch fingerprint after its declaration disappears', async () => {
+    const s = await fixture();
+    try {
+      const old = { ...check, argv: ['node', '--version'] };
+      for (const root of [s.original, s.copy]) writeCheck(root, old);
+      s.accept();
+      const config = s.service.projectTools.latest('default')!;
+      const plan = await s.service.planCheck(
+        {
+          ...s.input,
+          selection: { ...s.input.selection, revision: config.revision, hash: config.hash },
+        },
+        cancel,
+      );
+      s.service.projectTools.setTrust(
+        { projectId: 'default', kind: 'check', id: check.id, fingerprint: plan.fingerprint },
+        true,
+      );
+      s.db.prepare('DELETE FROM execution_registered_sources').run();
+      s.db.prepare('DELETE FROM execution_review_scopes').run();
+      for (const root of [s.copy, s.original]) writeCheck(root, []);
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(s.service.verifications('session_1', null)).toHaveLength(0);
+    } finally {
       await s.service.dispose();
       s.db.close();
     }
@@ -1137,11 +1340,13 @@ describe('file broker', () => {
         lspServerIds: [],
         mcpServerIds: ['local', 'docs'],
       };
-      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toThrow(/trust/);
-      for (const id of ['local', 'docs']) {
-        const inspected = await s.service.inspectMcpServer('default', id);
-        await s.service.trustMcpServer('default', id, inspected.fingerprint, true);
-      }
+      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
+      const review = s.service.sharedConfig.status('default', s.original);
+      s.service.sharedConfig.trust('default', s.original, review.diskHash!);
+      const inspected = await s.service.inspectMcpServer('default', 'docs');
+      await s.service.trustMcpServer('default', 'docs', inspected.fingerprint, true);
       const runtime = await s.service.runtimeMcp('run_1', selection);
       expect(runtime.servers.map((row) => row.server.id)).toEqual(['local', 'docs']);
       expect(runtime.cwd).toBe(s.service.copyOf('session_1')!.worktree);
@@ -1159,7 +1364,9 @@ describe('file broker', () => {
       );
       expect((await s.service.runtimeMcp('run_1', selection)).servers[1]!.server).toEqual(remote);
       writeFileSync(join(runtime.cwd, 'a.txt'), 'changed server code');
-      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toThrow(/trust/);
+      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
     } finally {
       s.db.close();
     }

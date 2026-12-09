@@ -404,7 +404,6 @@ export class PaddockSetups {
       copy.sourceDir,
       operationId,
     );
-    const check = await dispatch();
     const launched = this.runtime.startService(
       {
         operationId,
@@ -419,7 +418,8 @@ export class PaddockSetups {
       noCancel,
       undefined,
       undefined,
-      check,
+      undefined,
+      dispatch,
     );
     void launched.completion.then(
       (report) => this.completed(sessionId, operationId, report),

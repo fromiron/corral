@@ -210,12 +210,20 @@ test('0072 reapplies with active, superseded and revoked content decisions intac
     shared.revoke('default');
     write('c');
     const active = trust();
+    const revoked = shared.trust('other', root, shared.status('other', root).diskHash!);
+    shared.revoke('other');
+    expect(revoked.trustedHash).toBeTruthy();
+    const scopes = () =>
+      db.prepare('SELECT * FROM execution_review_scopes ORDER BY scope_key').all();
+    const savedScopes = scopes();
     const records = () =>
       db.prepare('SELECT * FROM execution_review_versions ORDER BY rowid').all();
     const before = records();
     expect(before.length).toBeGreaterThanOrEqual(3);
-    db.pragma('user_version=71');
+    db.pragma('user_version=70');
     migrate(db);
+    expect(scopes()).toEqual(savedScopes);
+    expect(shared.status('other', root).trustedHash).toBeNull();
     expect(records()).toEqual(before);
     expect(shared.status('default', root)).toEqual(active);
   } finally {

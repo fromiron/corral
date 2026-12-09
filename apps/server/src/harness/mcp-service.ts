@@ -21,6 +21,7 @@ import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import type { McpCredentials } from './mcp-credentials.ts';
 
 export interface ProbeResult {
+  executionTrust?: RegisteredExecutionRecord;
   operationId: string;
   configRevision: number;
   fingerprint: string;
@@ -306,7 +307,9 @@ export class McpService {
     const selection = input.harness?.projectTools;
     if (input.harness?.policy !== 'trusted-native' || !selection?.mcpServerIds?.length)
       throw new Error('MCP server is not selected');
-    const id = /^mcp__(.+?)__/.exec(name)?.[1];
+    const id =
+      /^mcp__(.+?)__/.exec(name)?.[1] ??
+      (typeof args.server === 'string' ? args.server : undefined);
     const runtime = await this.files.runtimeMcp(input.runId, selection, {
       serverId: id,
       owner: this.owner(input, id ?? 'resources'),
@@ -325,6 +328,9 @@ export class McpService {
             !runtime.servers.some(({ server }) => server.id === args.server))
     )
       throw new Error('MCP server is not selected');
+    const evidence = runtime.servers.find((row) => row.server.id === id)?.content;
+    if (evidence)
+      return { source: evidence.source, digest: evidence.digest, reviewRef: evidence.reviewRef };
   }
   private recordId(input: AgentStartInput, id: string) {
     return (
@@ -341,6 +347,7 @@ export class McpService {
     if (!records.db.prepare('SELECT 1 FROM registered_launch_records WHERE record_id=?').get(key))
       records.record(this.files.sharedConfig.sessionScope(input.sessionId), key, null, {
         ...evidence,
+        owner: this.owner(input, id),
         commandId: id,
       });
   }
@@ -364,7 +371,7 @@ export class McpService {
       this.files.sharedConfig.sessionScope(input.sessionId),
       'mcp_call_' + records.id(),
       null,
-      { ...evidence, commandId: name, launchedCommand: name },
+      { ...evidence, commandId: name, launchedCommand: [id, tool] },
     );
   }
   private owner(input: AgentStartInput, serverId: string) {

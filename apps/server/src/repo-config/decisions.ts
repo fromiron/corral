@@ -1,15 +1,29 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import {
   type ContentLaunchOwner,
   canonicalJson,
   type PendingContentLaunch,
   type RegisteredExecutionRecord,
+  type RegisteredLaunchReceipt,
+  TERMINAL_EXECUTION_STATUSES,
+  TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { redactPortableText, ToolRefusal } from '@corral/core';
+import { type RunProjection, redactPortableText, ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { type EntryContent, hashValue } from './content.ts';
 import type { ConfigInspection } from './inspect.ts';
 
+function contentOwner(owner: ContentLaunchOwner): ContentLaunchOwner {
+  return 'operationId' in owner
+    ? { operationId: owner.operationId, ...(owner.side ? { side: owner.side } : {}) }
+    : {
+        runId: owner.runId,
+        executionId: owner.executionId,
+        attemptNo: owner.attemptNo,
+        effectId: owner.effectId,
+      };
+}
 export class ContentReviewRequired extends ToolRefusal {
   readonly launch?: PendingContentLaunch;
   constructor(launch?: PendingContentLaunch) {
@@ -191,22 +205,82 @@ export class ExecutionDecisions {
     return record;
   }
   record(
-    scope: ContentScope,
+    scope: Pick<ContentScope, 'sessionId' | 'key'>,
     id: string,
     operationId: string | null,
     evidence: RegisteredExecutionRecord,
   ) {
-    if (!scope.sessionId) return;
-    this.db
-      .prepare('INSERT INTO registered_launch_records VALUES(?,?,?,?,?)')
-      .run(id, scope.sessionId, operationId, scope.key, JSON.stringify(evidence));
+    this.db.prepare('INSERT INTO registered_launch_records VALUES(?,?,?,?,?)').run(
+      id,
+      scope.sessionId ?? null,
+      operationId,
+      scope.key,
+      JSON.stringify({
+        ...evidence,
+        ...(evidence.owner ? { owner: contentOwner(evidence.owner) } : {}),
+      }),
+    );
   }
-  started(recordId: string) {
+  blocked(
+    scope: ContentScope,
+    owner: ContentLaunchOwner | undefined,
+    entry: EntryContent,
+    previous: EntryContent | undefined,
+    tree: string | undefined,
+  ) {
+    if (!scope.sessionId || !owner) return;
+    owner = contentOwner(owner);
+    const id = 'blocked_' + hashValue([scope.key, owner, entry.digest, tree ?? null]);
+    const record: RegisteredLaunchReceipt = {
+      source: 'repository',
+      reviewRef: null,
+      digest: entry.digest,
+      previousDigest: previous?.digest ?? null,
+      previousCommand: previous?.command ?? null,
+      reviewedCommand: entry.command,
+      launchedCommand: null,
+      commandId: entry.id,
+      owner,
+      tree,
+      outcome: 'blocked',
+    };
     this.db
-      .prepare(
-        "UPDATE registered_launch_records SET evidence_json=json_set(evidence_json,'$.launchedCommand',json_extract(evidence_json,'$.reviewedCommand')) WHERE record_id=?",
+      .prepare('INSERT OR IGNORE INTO registered_launch_records VALUES(?,?,NULL,?,?)')
+      .run(id, scope.sessionId, scope.key, JSON.stringify(record));
+  }
+  records(target: { sessionId: string } | { runId: string }) {
+    const filter =
+      'runId' in target ? "json_extract(evidence_json,'$.owner.runId')=?" : 'session_id=?';
+    return this.db
+      .prepare<[string], { record_id: string; operation_id: string | null; evidence_json: string }>(
+        'SELECT record_id,operation_id,evidence_json FROM registered_launch_records WHERE ' +
+          filter +
+          ' ORDER BY rowid DESC LIMIT 250',
       )
-      .run(recordId);
+      .all('runId' in target ? target.runId : target.sessionId)
+      .map((row) => ({
+        recordId: row.record_id,
+        operationId: row.operation_id,
+        executionTrust: JSON.parse(row.evidence_json) as RegisteredLaunchReceipt,
+      }));
+  }
+  started(recordId: string, executable?: string) {
+    const before = this.db
+      .prepare('SELECT evidence_json FROM registered_launch_records WHERE record_id=?')
+      .pluck()
+      .get(recordId) as string | undefined;
+    if (!before) return;
+    const evidence: RegisteredExecutionRecord = JSON.parse(before);
+    this.db.prepare('UPDATE registered_launch_records SET evidence_json=? WHERE record_id=?').run(
+      JSON.stringify({
+        ...evidence,
+        launchedCommand: evidence.reviewedCommand,
+        ...(executable
+          ? { executable: { name: basename(executable), identityHash: hashValue(executable) } }
+          : {}),
+      }),
+      recordId,
+    );
   }
   pending(key: string): PendingContentLaunch[] {
     return this.db
@@ -215,6 +289,57 @@ export class ExecutionDecisions {
       )
       .all(key)
       .map((r) => JSON.parse(r.launch_json));
+  }
+  ownerCurrent(scope: ContentScope, owner: ContentLaunchOwner) {
+    if ('operationId' in owner) return true;
+    const row = this.db
+      .prepare<[string, string], { status: RunProjection['status']; projection_json: string }>(
+        'SELECT status,projection_json FROM runs WHERE id=? AND session_id=?',
+      )
+      .get(owner.runId, scope.sessionId!);
+    if (!row || TERMINAL_RUN_STATUSES.has(row.status)) return false;
+    const run: RunProjection = JSON.parse(row.projection_json);
+    const execution = run.executions?.[owner.executionId];
+    return (
+      !!execution &&
+      execution.attemptNo === owner.attemptNo &&
+      !TERMINAL_EXECUTION_STATUSES.has(execution.status) &&
+      run.tasks?.[execution.taskId]?.activeExecutionId === owner.executionId
+    );
+  }
+  closePending(
+    scope:
+      | { sessionId: string; generation?: number }
+      | { runId: string }
+      | { operationId: string }
+      | { bindingId: string },
+  ) {
+    const field =
+      'sessionId' in scope
+        ? 'sessionId'
+        : 'bindingId' in scope
+          ? 'bindingId'
+          : 'runId' in scope
+            ? 'owner.runId'
+            : 'owner.operationId';
+    const id =
+      'sessionId' in scope
+        ? scope.sessionId
+        : 'bindingId' in scope
+          ? scope.bindingId
+          : 'runId' in scope
+            ? scope.runId
+            : scope.operationId;
+    this.db
+      .prepare(
+        "UPDATE execution_review_launches SET state='rejected' WHERE json_extract(launch_json,?)=? AND (? IS NULL OR json_extract(launch_json,'$.copyGeneration')=?) AND state IN ('pending','approved')",
+      )
+      .run(
+        '$.' + field,
+        id,
+        'generation' in scope ? scope.generation : null,
+        'generation' in scope ? scope.generation : null,
+      );
   }
   once(
     scope: ContentScope,
@@ -226,15 +351,9 @@ export class ExecutionDecisions {
     useStarted: boolean,
     entryKey: string,
   ) {
-    owner =
-      'operationId' in owner
-        ? { operationId: owner.operationId, ...(owner.side ? { side: owner.side } : {}) }
-        : {
-            runId: owner.runId,
-            executionId: owner.executionId,
-            attemptNo: owner.attemptNo,
-            effectId: owner.effectId,
-          };
+    owner = contentOwner(owner);
+    if (!this.ownerCurrent(scope, owner))
+      throw new ToolRefusal('REVISION_CONFLICT', 'The reviewed attempt ended.');
     const ownerKey = hashValue([scope.key, owner]);
     const existing = this.db
       .prepare<

@@ -35,6 +35,7 @@ import {
   EffectiveHarnessSnapshot,
   ErrorCode,
   type EventPayload,
+  type ExecutionContentEvidence,
   ExtensionUiNotice,
   ExtensionUiRequest,
   type ExtensionUiResult,
@@ -247,9 +248,9 @@ import {
   acceptsOwnedTool,
   brokerFileTool,
   commandGrantFingerprint,
-  type DispatchTarget,
   grantPolicyIdentity,
   type PermissionDefaults,
+  type DispatchTarget as PolicyDispatchTarget,
   resolvePermissionMode,
   type ToolApprovalGrant,
   toolGrantPayload,
@@ -305,6 +306,8 @@ function boundHarnessHash(snapshot: EffectiveHarnessSnapshot | null | undefined)
 function pinnedOverride(snapshot: EffectiveHarnessSnapshot | undefined) {
   return snapshot?.layers?.find((layer) => layer.scope === 'run')?.binding;
 }
+
+type DispatchTarget = PolicyDispatchTarget & { contentEvidence?: ExecutionContentEvidence };
 
 type Actor = { kind: 'user' | 'runtime' | 'agent'; id: string };
 type EventDraft = {
@@ -704,7 +707,11 @@ export interface HarnessResolver {
     sessionId: string,
     checkIds: string[],
   ): NonNullable<EffectiveHarnessSnapshot['projectTools']>;
-  checkMcpTool?(input: AgentStartInput, name: string, args: Record<string, unknown>): Promise<void>;
+  checkMcpTool?(
+    input: AgentStartInput,
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<void | ExecutionContentEvidence>;
   mcpAuthorization?(
     input: AgentStartInput,
     serverId: string,
@@ -10784,21 +10791,24 @@ export class Coordinator {
           : {}),
         type: 'tool.authorized',
         executionId,
-        payload: toolGrantPayload({
-          runId: input.runId,
-          executionId,
-          attemptNo: input.attemptNo,
-          toolCallId,
-          proposal,
-          mode: run.snapshot.permissionMode,
-          source: run.snapshot.permissionModeSource,
-          recordedArgs: authorized.get(toolCallId)!.recordedArgs,
-          descriptor: permissionDescriptor(proposal.name),
-          harness: advisorStyle ?? harness,
-          matches,
-          approved: authority,
-          subject,
-        }),
+        payload: {
+          ...toolGrantPayload({
+            runId: input.runId,
+            executionId,
+            attemptNo: input.attemptNo,
+            toolCallId,
+            proposal,
+            mode: run.snapshot.permissionMode,
+            source: run.snapshot.permissionModeSource,
+            recordedArgs: authorized.get(toolCallId)!.recordedArgs,
+            descriptor: permissionDescriptor(proposal.name),
+            harness: advisorStyle ?? harness,
+            matches,
+            approved: authority,
+            subject,
+          }),
+          ...(subject?.contentEvidence ? { contentEvidence: subject.contentEvidence } : {}),
+        },
       };
     };
     const authorizeTool = async (
@@ -11530,9 +11540,15 @@ export class Coordinator {
                 }
                 const source = descriptors.get(call.proposal.name)?.source;
                 const mcp = source === 'extension:pi-mcp@1.3.0';
+                let contentEvidence: ExecutionContentEvidence | undefined;
                 if (mcp) {
                   if (!this.harnesses?.checkMcpTool) throw new Error('MCP trust unavailable');
-                  await this.harnesses.checkMcpTool(input, call.proposal.name, call.proposal.args);
+                  contentEvidence =
+                    (await this.harnesses.checkMcpTool(
+                      input,
+                      call.proposal.name,
+                      call.proposal.args,
+                    )) ?? undefined;
                   requireActive();
                   if (
                     call.ran ||
@@ -11569,6 +11585,7 @@ export class Coordinator {
                           name: call.proposal.name,
                           configRevision: harness.projectTools.revision,
                           trusted: true,
+                          ...(contentEvidence ? { contentEvidence } : {}),
                         }
                       : undefined,
                   ),
@@ -13889,6 +13906,7 @@ export class Coordinator {
             fingerprint: plan.fingerprint,
             configRevision: plan.configRevision,
             trusted: pinnedTrust,
+            ...(plan.contentReview ? { contentEvidence: plan.contentReview } : {}),
             ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
             ...(approvalGrant ? { approval: approvalGrant } : {}),
           }),

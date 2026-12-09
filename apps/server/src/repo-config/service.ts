@@ -4,7 +4,9 @@ import {
   type ProjectToolConfigRevision,
   type RegisteredCheck,
   type RegisteredExecutionRecord,
+  RegisteredMcpServer,
   type SharedConfigStatus,
+  type SharedRegistrationPreview,
   type TrustSharedConfig,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
@@ -27,14 +29,16 @@ export type ReviewRequest = z.infer<typeof TrustSharedConfig>;
 type Binding = { id: string; trusted: number; root_path: string; setup_command: string | null };
 export class SharedConfig {
   readonly decisions: ExecutionDecisions;
+  private readonly changed: () => void;
   private readonly knownScopes = new Map<string, ContentScope>();
   private readonly db: Db;
   private readonly tools: SqliteProjectToolStore;
   constructor(
     db: Db,
     tools: SqliteProjectToolStore,
-    options: { now?: () => string; id?: () => string } = {},
+    options: { now?: () => string; id?: () => string; changed?: () => void } = {},
   ) {
+    this.changed = options.changed ?? (() => {});
     this.db = db;
     this.tools = tools;
     this.decisions = new ExecutionDecisions(db, options);
@@ -82,7 +86,7 @@ export class SharedConfig {
     const reviewOrigin = hasReviewOrigin(this.db, sessionId);
     if (row.review_pr_origin_json && (!row.pinned_head_tree || !row.review_config_json))
       throw new ToolRefusal('CAPABILITY_DENIED', 'The pinned PR configuration is unavailable');
-    const reviewTree = row.pinned_head_tree ?? (reviewOrigin ? tree : undefined);
+    const reviewTree = (arm ? null : row.pinned_head_tree) ?? (reviewOrigin ? tree : undefined);
     return {
       ...project,
       sessionId,
@@ -102,18 +106,27 @@ export class SharedConfig {
       ]),
     };
   }
-  private inspect(scope: ContentScope): ConfigInspection {
+  mcpId(projectId: string, operationId: string) {
+    return 'mcp_' + hashValue([projectId, operationId]).slice(0, 20);
+  }
+  preview(projectId: string, candidate: SharedRegistrationPreview) {
+    const scope = this.projectScope(projectId);
+    if (!scope) throw missing('Folder is not linked');
+    return this.inspect(scope, candidate);
+  }
+  private inspect(scope: ContentScope, candidate?: SharedRegistrationPreview): ConfigInspection {
     const { root, projectId } = scope;
-    const pinned = scope.sessionId
-      ? this.db
-          .prepare<
-            [string],
-            { review_config_json: string | null; pinned_head_tree: string | null }
-          >(
-            'SELECT review_config_json,pinned_head_tree FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
-          )
-          .get(scope.sessionId)
-      : null;
+    const pinned =
+      scope.sessionId && !scope.arm
+        ? this.db
+            .prepare<
+              [string],
+              { review_config_json: string | null; pinned_head_tree: string | null }
+            >(
+              'SELECT review_config_json,pinned_head_tree FROM session_worktrees WHERE session_id=? AND removed_at IS NULL',
+            )
+            .get(scope.sessionId)
+        : null;
     let view: ConfigInspection;
     if (pinned?.pinned_head_tree && pinned.review_config_json) {
       const baseline: SharedConfigStatus = JSON.parse(pinned.review_config_json);
@@ -165,22 +178,49 @@ export class SharedConfig {
         }
       }
     }
-    const setup = this.db
-      .prepare('SELECT setup_command FROM workspace_bindings WHERE id=?')
-      .pluck()
-      .get(scope.bindingId) as string | null;
+    const setup =
+      candidate?.kind === 'setup'
+        ? candidate.command
+        : (this.db
+            .prepare('SELECT setup_command FROM workspace_bindings WHERE id=?')
+            .pluck()
+            .get(scope.bindingId) as string | null);
     if (setup) add('setup', 'setup', setup, setup, false);
-    for (const server of config?.mcpServers ?? [])
+    let servers = config?.mcpServers ?? [];
+    if (candidate?.kind === 'mcp') {
+      const existing = servers.find((s) => s.id === candidate.serverId);
+      if (candidate.serverId && !existing) throw missing('No such registered tool');
+      const id = candidate.serverId ?? this.mcpId(projectId, candidate.operationId);
+      const proposed = RegisteredMcpServer.parse({
+        ...candidate.draft,
+        id,
+        ...(existing?.sourcePackageHash ? { sourcePackageHash: existing.sourcePackageHash } : {}),
+      });
+      servers = [...servers.filter((s) => s.id !== id), proposed];
+    }
+    for (const server of servers)
       if (server.transport === 'stdio') add('mcp', server.id, server, server.argv, false);
     for (const lsp of config?.lspServers ?? []) add('lsp', lsp.id, lsp, lsp.argv, false);
     for (const check of config?.checks ?? [])
       if (
         !view.entries['check:' + check.id] &&
-        !this.decisions.source(scope, 'check', check.id, check)
+        this.decisions.source(scope, 'check', check.id, check)?.source !== 'repository'
       )
         add('check', check.id, check, check.argv, false);
+    const pin = this.decisions.active(scope.key);
+    if (pin) {
+      view.trustedHash = pin.hash;
+      view.trustedItems = pin.snapshot.items;
+      view.previousEntries = pin.snapshot.entries;
+      const prior = pin.snapshot.files;
+      view.diffAgainstTrusted = {
+        added: Object.keys(view.files).filter((k) => !(k in prior)),
+        modified: Object.keys(view.files).filter((k) => k in prior && prior[k] !== view.files[k]),
+        removed: Object.keys(prior).filter((k) => !(k in view.files)),
+      };
+    }
     if (view.state === 'unreadable') return view;
-    if (!view.diskHash && !Object.keys(view.entries).length) return view;
+    if (!view.diskHash && !Object.keys(view.entries).length && !pin) return view;
     const content = hashValue([
       pinnedTree ? view.diskHash : view.files,
       scope.reviewOrigin ? scope.reviewTree : null,
@@ -189,7 +229,6 @@ export class SharedConfig {
         .sort(),
     ]);
     view.contentHash = content;
-    const pin = this.decisions.active(scope.key);
     view.diskHash =
       pin?.snapshot.contentHash === content
         ? pin.hash
@@ -205,17 +244,6 @@ export class SharedConfig {
         !!pin &&
         pin.snapshot.entries['check:' + c.id]?.digest === view.entries['check:' + c.id]?.digest,
     }));
-    if (pin) {
-      view.trustedHash = pin.hash;
-      view.trustedItems = pin.snapshot.items;
-      view.previousEntries = pin.snapshot.entries;
-      const prior = pin.snapshot.files;
-      view.diffAgainstTrusted = {
-        added: Object.keys(view.files).filter((k) => !(k in prior)),
-        modified: Object.keys(view.files).filter((k) => k in prior && prior[k] !== view.files[k]),
-        removed: Object.keys(prior).filter((k) => !(k in view.files)),
-      };
-    }
     return view;
   }
   view(scope: ContentScope) {
@@ -225,18 +253,7 @@ export class SharedConfig {
   }
   review(scope: ContentScope) {
     const view = this.view(scope);
-    if (scope.sessionId)
-      view.executions = this.db
-        .prepare<
-          [string],
-          { record_id: string; operation_id: string | null; evidence_json: string }
-        >('SELECT * FROM registered_launch_records WHERE session_id=? ORDER BY rowid DESC LIMIT 50')
-        .all(scope.sessionId)
-        .map((row) => ({
-          recordId: row.record_id,
-          operationId: row.operation_id,
-          executionTrust: JSON.parse(row.evidence_json),
-        }));
+    if (scope.sessionId) view.executions = this.decisions.records({ sessionId: scope.sessionId });
     if (scope.sessionId && !scope.reviewOrigin && !view.previousEntries) {
       const source = this.projectScope(scope.projectId);
       if (source) view.previousEntries = this.decisions.active(source.key)?.snapshot.entries;
@@ -259,6 +276,30 @@ export class SharedConfig {
     return scope
       ? (this.decisions.active(scope.key)?.snapshot.items.find((i) => i.path === path) ?? null)
       : null;
+  }
+  registerLocalChecks(
+    projectId: string,
+    checks: RegisteredCheck[],
+    previous: RegisteredCheck[],
+    explicit: boolean,
+  ) {
+    const scope = this.projectScope(projectId);
+    if (!scope) return;
+    for (const check of checks) {
+      if (this.decisions.source(scope, 'check', check.id, check)) continue;
+      const old = previous.find((c) => c.id === check.id);
+      if (!explicit && old && canonicalJson(old) === canonicalJson(check)) continue;
+      const provenance = old
+        ? this.decisions.source(scope, 'check', old.id, old)?.source
+        : undefined;
+      this.decisions.source(
+        scope,
+        'check',
+        check.id,
+        check,
+        provenance === 'repository' ? 'repository' : 'local',
+      );
+    }
   }
   private replace(id: string, previous: ConfigInspection | null, next: ConfigInspection | null) {
     const current = this.tools.latest(id);
@@ -338,7 +379,10 @@ export class SharedConfig {
           throw conflict('The folder changed again while you were reading');
         const previous = this.decisions.active(scope.key);
         if (previous?.hash === expectedHash) return;
-        if (!scope.sessionId) this.replace(scope.projectId, previous?.snapshot ?? null, disk);
+        if (!scope.sessionId) {
+          this.replace(scope.projectId, previous?.snapshot ?? null, disk);
+          this.decisions.closePending({ bindingId: scope.bindingId });
+        }
         const binding =
           scope.sessionId && !scope.reviewOrigin ? this.projectScope(scope.projectId) : null;
         this.decisions.write(
@@ -348,10 +392,27 @@ export class SharedConfig {
           binding ? this.decisions.active(binding.key) : null,
         );
         if (!scope.sessionId)
-          for (const c of checksOf(disk))
-            this.decisions.source(scope, 'check', c.id, c, 'repository');
+          for (const item of disk.items) {
+            if (item.kind === 'check')
+              this.decisions.source(
+                scope,
+                'check',
+                item.definition.id,
+                item.definition,
+                'repository',
+              );
+            if (item.kind === 'scenario')
+              this.decisions.source(
+                scope,
+                'scenario',
+                item.definition.scenarioId,
+                item.definition,
+                'repository',
+              );
+          }
       })
       .immediate();
+    this.changed();
     return this.view(scope);
   }
   trust(id: string, root: string | null, hash: string) {
@@ -365,16 +426,13 @@ export class SharedConfig {
         const pin = this.decisions.active(scope.key);
         if (!scope.sessionId && pin) this.replace(scope.projectId, pin.snapshot, null);
         this.decisions.advance(scope, null);
+        if (!scope.sessionId) this.decisions.closePending({ bindingId: scope.bindingId });
       })
       .immediate();
+    this.changed();
   }
   revokeBinding(scope: ContentScope) {
     this.revokeScope(scope);
-    this.db
-      .prepare(
-        "UPDATE execution_review_launches SET state='rejected' WHERE json_extract(launch_json,'$.bindingId')=? AND state IN ('pending','approved')",
-      )
-      .run(scope.bindingId);
     this.db
       .prepare(
         'UPDATE execution_review_scopes SET active_ref=NULL,revision=revision+1 WHERE binding_id=? AND scope_key<>?',
@@ -416,21 +474,33 @@ export class SharedConfig {
     };
   }
   effectiveConfig(scope: ContentScope, base: ProjectToolConfigRevision | null) {
-    if (!scope.reviewOrigin) return base;
     const pin = this.decisions.active(scope.key);
+    if (!scope.reviewOrigin && !pin) return base;
     const checks = checksOf(pin?.snapshot ?? null);
     const scenarios =
       pin?.snapshot.items.flatMap((i) => (i.kind === 'scenario' ? [i.definition] : [])) ?? [];
     const visualScenarios = [
       ...(base?.visualScenarios ?? []).filter(
-        (s) => !scenarios.some((r) => r.scenarioId === s.scenarioId),
+        (s) =>
+          !scenarios.some((r) => r.scenarioId === s.scenarioId) &&
+          this.decisions.source(scope, 'scenario', s.scenarioId, s)?.source !== 'repository',
       ),
       ...scenarios,
     ];
     if (!pin && !base) return null;
     const local = (base?.checks ?? []).filter(
-      (c) => !checks.some((r) => r.id === c.id) && !this.decisions.source(scope, 'check', c.id, c),
+      (c) =>
+        !checks.some((r) => r.id === c.id) &&
+        this.decisions.source(scope, 'check', c.id, c)?.source !== 'repository',
     );
+    const selected = [...local, ...checks];
+    if (
+      !scope.reviewOrigin &&
+      base &&
+      canonicalJson(selected) === canonicalJson(base.checks) &&
+      canonicalJson(visualScenarios) === canonicalJson(base.visualScenarios ?? [])
+    )
+      return base;
     return {
       ...(base ?? {
         projectId: scope.projectId,
@@ -438,7 +508,7 @@ export class SharedConfig {
         createdAt: '1970-01-01T00:00:00.000Z',
         lspServers: [],
       }),
-      checks: [...local, ...checks],
+      checks: selected,
       visualScenarios,
       hash: hashValue([base?.hash ?? null, pin?.ref ?? null]),
     };
@@ -482,6 +552,19 @@ export class SharedConfig {
       sideTree,
       readTree = false,
     } = options;
+    if (scope.sessionId) {
+      const latest = this.sessionScope(scope.sessionId, scope.reviewTree, scope.root, scope.arm);
+      if (
+        latest.key !== scope.key ||
+        (scope.arm &&
+          !this.db
+            .prepare(
+              "SELECT 1 FROM run_branch_worktrees b JOIN runs r ON r.id=b.run_id WHERE r.session_id=? AND b.path=? AND b.state IN ('creating','active')",
+            )
+            .get(scope.sessionId, scope.root))
+      )
+        throw new ToolRefusal('REVISION_CONFLICT', 'The registered execution target was replaced.');
+    }
     this.requireReview(scope);
     const current = this.view(scope);
     const key =
@@ -499,21 +582,34 @@ export class SharedConfig {
     );
     const binding = this.projectScope(scope.projectId) ?? scope;
     const source = this.decisions.source(binding, kind, id, definition);
+    const originalInputs =
+      scope.sessionId && !scope.reviewOrigin ? this.view(binding).entries[key] : undefined;
     const repository =
+      !!originalInputs ||
       !!current.entries[key] ||
       source?.source === 'repository' ||
       Object.keys(entry.inputs).length > 0 ||
       entry.dynamic ||
       !entry.valid;
+    const deny = (): never => {
+      const previous =
+        this.decisions.active(scope.key)?.snapshot.entries[key] ??
+        (!scope.reviewOrigin
+          ? this.decisions.active(binding.key)?.snapshot.entries[key]
+          : undefined);
+      this.decisions.blocked(scope, owner, entry, previous, tree);
+      throw new ContentReviewRequired();
+    };
     if (!repository) {
+      if (kind === 'check' && (source?.source !== 'local' || source.scope_key !== binding.key))
+        return deny();
       if (source?.evidence_json && source.scope_key === binding.key) {
-        if (!source.trusted_at) throw new ContentReviewRequired();
+        if (!source.trusted_at) return deny();
         return JSON.parse(source.evidence_json) as RegisteredExecutionRecord;
       }
       return null;
     }
-    if (!entry.valid || current.entries[key]?.digest !== entry.digest)
-      throw new ContentReviewRequired();
+    if (!entry.valid || current.entries[key]?.digest !== entry.digest) return deny();
     let pin = this.decisions.active(scope.key);
     if (
       !scope.reviewOrigin &&
@@ -521,8 +617,7 @@ export class SharedConfig {
       scope.sessionId &&
       this.decisions.revision(scope.key) === 0
     ) {
-      const original = this.view(binding);
-      if (original.entries[key]?.digest === entry.digest) pin = this.decisions.active(binding.key);
+      if (originalInputs?.digest === entry.digest) pin = this.decisions.active(binding.key);
     }
     const matches = !!pin && pin.snapshot.entries[key]?.digest === entry.digest;
     let ref = pin?.ref;
@@ -538,7 +633,7 @@ export class SharedConfig {
         ]);
       if (options.prepare) ref = basis;
       else {
-        if (!scope.sessionId || !owner || !tree) throw new ContentReviewRequired();
+        if (!scope.sessionId || !owner || !tree) return deny();
         ref = this.decisions.once(
           scope,
           entry,
@@ -550,8 +645,8 @@ export class SharedConfig {
           key,
         );
       }
-    } else if (!matches) throw new ContentReviewRequired();
-    if (!ref) throw new ContentReviewRequired();
+    } else if (!matches) return deny();
+    if (!ref) return deny();
     const previous = pin
       ? matches
         ? this.priorEntry(pin, key, entry.digest)

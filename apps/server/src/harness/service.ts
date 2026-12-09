@@ -534,6 +534,7 @@ export class HarnessService {
     raw: McpServerDraft,
     serverId?: string,
     sourcePackageHash?: string,
+    expectedHash?: string,
   ) {
     const draft = McpServerDraft.parse(raw);
     if (!this.mcp) throw new Error('MCP runtime unavailable');
@@ -554,7 +555,7 @@ export class HarnessService {
           ...(sourcePackageHash || previous?.sourcePackageHash
             ? { sourcePackageHash: sourcePackageHash ?? previous?.sourcePackageHash }
             : {}),
-          id: serverId ?? `mcp_${randomUUID().replaceAll('-', '').slice(0, 20)}`,
+          id: serverId ?? this.mcp!.files.sharedConfig.mcpId(projectId, operationId),
           ...(draft.transport === 'http' && draft.auth.kind !== 'none'
             ? {
                 auth: {
@@ -587,11 +588,13 @@ export class HarnessService {
         saved: (saved) => {
           const server = saved.mcpServers?.at(-1);
           if (server) this.mcp!.files.registerPersonalMcp(projectId, server);
+          if (expectedHash) this.mcp!.files.sharedConfig.trust(projectId, null, expectedHash);
         },
         input: {
           projectId,
           expectedRevision,
           draft,
+          ...(expectedHash ? { expectedHash } : {}),
           ...(serverId ? { serverId } : {}),
           ...(sourcePackageHash ? { sourcePackageHash } : {}),
         },
@@ -977,6 +980,7 @@ export class HarnessService {
         if (!resource.extensions.includes(ref.entry)) throw new Error('unknown extension entry');
         resources.extensions.push({
           path: join(this.directory(ref.hash), ref.entry),
+          entry: ref.entry,
           hash: ref.hash,
           source: `extension:${resource.name}@${resource.version}`,
         });
@@ -1028,6 +1032,31 @@ export class HarnessService {
     return resources;
   }
 
+  hookInvoked(input: AgentStartInput, resourceHash: string, entry: string, event: 'session_start') {
+    const ref = input.harness?.resources.find(
+      (r) => r.kind === 'extension' && r.hash === resourceHash && r.entry === entry,
+    );
+    if (!ref) return;
+    const reviewRef = 'install_' + resourceHash;
+    const owner = {
+      runId: input.runId,
+      executionId: input.executionId,
+      attemptNo: input.attemptNo,
+      effectId: 'hook_' + hash(canonicalJson([resourceHash, entry, event])),
+    };
+    const records = this.mcp?.files.sharedConfig.decisions;
+    if (!records) return;
+    records.record({ sessionId: input.sessionId, key: reviewRef }, 'hook_' + records.id(), null, {
+      source: 'personal',
+      digest: resourceHash,
+      reviewRef,
+      previousDigest: null,
+      previousCommand: null,
+      reviewedCommand: entry,
+      launchedCommand: [entry, event],
+      owner,
+    });
+  }
   checkMcpTool(input: AgentStartInput, name: string, args: Record<string, unknown>) {
     if (!this.mcp) throw new Error('MCP runtime unavailable');
     return this.mcp.checkTool(input, name, args);
@@ -1392,7 +1421,16 @@ export class HarnessService {
    */
   private checkConfig(projectId: string, sessionId?: string) {
     const config = this.projectTools.latest(projectId);
-    if (!sessionId || !hasReviewOrigin(this.db, sessionId)) return config;
+    if (!sessionId) return config;
+    if (
+      !hasReviewOrigin(this.db, sessionId) &&
+      !this.db
+        .prepare(
+          'SELECT 1 FROM execution_review_scopes r JOIN session_worktrees w ON w.binding_id=r.binding_id WHERE w.session_id=? AND w.removed_at IS NULL AND r.active_ref IS NOT NULL',
+        )
+        .get(sessionId)
+    )
+      return config;
     const shared = new SharedConfig(this.db, this.projectTools);
     return shared.effectiveConfig(shared.sessionScope(sessionId), config);
   }

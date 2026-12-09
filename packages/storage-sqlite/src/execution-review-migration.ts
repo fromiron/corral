@@ -21,7 +21,7 @@ export const EXECUTION_REVIEW_MIGRATION = {
     state TEXT NOT NULL CHECK(state IN ('pending','approved','rejected','consumed'))
   ) STRICT;
   CREATE TABLE IF NOT EXISTS registered_launch_records (
-    record_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, operation_id TEXT, scope_key TEXT NOT NULL,
+    record_id TEXT PRIMARY KEY, session_id TEXT, operation_id TEXT, scope_key TEXT NOT NULL,
     evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)), UNIQUE(session_id,operation_id)
   ) STRICT;`,
 };
