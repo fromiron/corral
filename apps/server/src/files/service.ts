@@ -7346,6 +7346,36 @@ export class WorkspaceService implements FileTools {
     return trusted.map((item) => item.fingerprint);
   }
 
+  grantTargetIdentity(sessionId: string): string | null {
+    const binding = this.bindingOfSession(sessionId);
+    if (!binding?.trusted) return null;
+    const files = this.sessionFiles(sessionId);
+    if (files.mode === 'none') return null;
+    const copy = files.mode === 'copy' ? this.availableWorktree(sessionId) : null;
+    if (files.mode === 'copy' && !copy) return null;
+    try {
+      const root = realpathSync.native(copy?.worktree_path ?? binding.root_path);
+      const info = statSync(root);
+      return info.isDirectory()
+        ? sha256(
+            Buffer.from(
+              canonicalJson([
+                binding.id,
+                files.mode,
+                root,
+                info.dev,
+                info.ino,
+                info.birthtimeMs,
+                copy?.copy_generation ?? 0,
+              ]),
+            ),
+          )
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   ownedWorktree(runId: string, workspaceRef?: WorkspaceRef): string | null {
     if (workspaceRef?.kind === 'run_arm_paddock') {
       const found = this.worktreeOfRun(runId, workspaceRef);

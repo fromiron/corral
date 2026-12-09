@@ -116,6 +116,7 @@ export * from './team-draft.ts';
 export * from './team-templates.ts';
 export {
   commandGrantFingerprint,
+  grantPolicyIdentity,
   toolDescriptorHash,
   toolPermissionPlan,
   validToolPermissionPlan,
