@@ -206,6 +206,14 @@ export function createDemoWorkspaces(
     integrate: (sessionId, decisionId) => as(call('integrate', sessionId, decisionId)),
     integrations: (sessionId) => as(call('integrations', sessionId)),
     revert: (sessionId, integrationId) => as(call('revert', sessionId, integrationId)),
+    runResultBundle: (sessionId, runId) => as(call('runResultBundle', sessionId, runId)),
+    wholeCopyPlan: (sessionId, runId) => as(call('wholeCopyPlan', sessionId, runId)),
+    applyWholeCopy: (sessionId, command) => as(call('applyWholeCopy', sessionId, command)),
+    runIntegration: (sessionId, operationId) => as(call('runIntegration', sessionId, operationId)),
+    runIntegrationRevert: (sessionId, operationId) =>
+      as(call('runIntegrationRevert', sessionId, operationId)),
+    revertRunIntegration: (sessionId, operationId) =>
+      as(call('revertRunIntegration', sessionId, operationId)),
     /** Decisions and queued tasks come from this browser's sessions; file facts from the worker. */
     inbox: async (projectId) => {
       const sessions = (await repository.listSessions(projectId)).filter((s) => !s.archivedAt);
