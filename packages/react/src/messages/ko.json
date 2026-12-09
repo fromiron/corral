@@ -7564,6 +7564,7 @@
     }
   },
   "PullRequests": {
+    "terminalLogin": "터미널에서 로그인",
     "number": "PR #{number}",
     "state": {
       "open": "열림",
