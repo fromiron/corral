@@ -77,6 +77,18 @@ async function project(page: Page, corral: Harness, options: { check?: string } 
     .getByRole('textbox', { name: /Checks/ })
     .fill(options.check ?? 'Typecheck = node check.js');
   await folder.getByRole('button', { name: 'Save checks' }).click();
+  // The check runs a repository file: its content is reviewed once (repo-config.md). The shared
+  // config section reads the saved check when the settings open again.
+  await closeSettings(page);
+  await openFolderSettings(page);
+  await folder.getByRole('button', { name: 'Review and trust', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Review shared config' })
+    .getByRole('button', { name: 'Trust this version', exact: true })
+    .click();
+  await expect(folder.getByRole('button', { name: 'Review and trust', exact: true })).toHaveCount(
+    0,
+  );
   await closeSettings(page);
   return { original, remote, before };
 }
@@ -136,7 +148,8 @@ async function commitAndPush(page: Page, path: string, message: string, branch: 
   await expect(gitPane.getByRole('textbox', { name: 'New branch name', exact: true })).toHaveValue(
     '',
   );
-  await gitPane.getByRole('button', { name: 'Push to origin', exact: true }).click();
+  // A new branch with no upstream counts what the push adds to the remote (workbench.md).
+  await gitPane.getByRole('button', { name: 'Push 1 commit', exact: true }).click();
 }
 
 test('without a model: edit, task, preview, check, review, stage, commit and push from a session copy', async ({
