@@ -7,14 +7,14 @@ import type { StartRunResult } from '@corral/core';
 import { acquireDatabaseLock, type Db, openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { z } from 'zod';
 
-const Record = z.strictObject({
+const StudioRuntimeRecord = z.strictObject({
   workspaceId: z.uuid(),
   backendSessionId: z.string(),
   pid: z.int().positive(),
   origin: z.string(),
   bootstrap: z.string().min(1),
 });
-type Record = z.infer<typeof Record>;
+type StudioRuntimeRecord = z.infer<typeof StudioRuntimeRecord>;
 function realLocation(path: string): string {
   const absolute = resolve(path);
   if (existsSync(absolute)) return realpathSync.native(absolute);
@@ -67,7 +67,7 @@ export function publishStudio(
     backendSessionId,
     bootstrap,
     pid: process.pid,
-  } satisfies Record);
+  } satisfies StudioRuntimeRecord);
   let path: string | null = null;
   function publish() {
     for (const target of statePaths(workspaceId, roots)) {
@@ -164,7 +164,7 @@ export async function openExecStudio(
   if (!explicit && !raw) return null;
   let origin: string, token: string;
   try {
-    const stored = raw ? Record.parse(JSON.parse(raw)) : null;
+    const stored = raw ? StudioRuntimeRecord.parse(JSON.parse(raw)) : null;
     const url = address(explicit ?? stored!.origin);
     origin = url.origin;
     token = explicit
@@ -208,6 +208,7 @@ export async function connectExecStudio(
   token: string,
   choice?: AutoModelChoice,
 ): Promise<StudioConnection> {
+  origin = address(origin).origin;
   const login = await fetch(origin + '/api/v1/session', {
     method: 'POST',
     redirect: 'error',

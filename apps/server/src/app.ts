@@ -73,7 +73,6 @@ import {
   ResumeRuntimeRequest,
   ReviewDecisionRequest,
   ReviewGuideFileRequest,
-  RoleSkillRef,
   type RunEvent,
   RunInput,
   RunReferences,
@@ -537,7 +536,6 @@ const ExplainRequest = z.strictObject({
 // A queued entry saves the same choices as its start snapshot (SessionEntryStart).
 const AutoRunRequest = SessionEntryStart.extend({
   goal: ConversationGoalInput.optional(),
-  invokedSkill: RoleSkillRef.optional(),
   schemaVersion: SchemaVersion,
   commandId: Identifier,
   sessionId: Identifier,

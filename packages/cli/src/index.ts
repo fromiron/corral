@@ -144,6 +144,7 @@ export async function watchRun(
 }
 
 export interface CliIO {
+  newCommandId?: () => string;
   cwd: string;
   defaultPort?: number;
   write(line: string): void;
@@ -326,7 +327,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           values.session,
           autoChoice,
           mode,
-          commandId,
+          io.newCommandId ?? commandId,
           io,
         );
       }
@@ -358,7 +359,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           signal: io.signal,
           answers,
           keepWaiting: !!studio,
-          newCommandId: commandId,
+          newCommandId: io.newCommandId ?? commandId,
           ...(autoChoice ? { auto: { choice: autoChoice } } : {}),
         },
       );
