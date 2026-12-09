@@ -185,11 +185,29 @@ it('records image permission after validating the pinned profile and before the 
   expect(s.grants()).toHaveLength(2);
 });
 
+function expectInputFailure(
+  events: ReturnType<SqliteRunStore['readEvents']>,
+  outcome: { ok: boolean; toolCallId: string },
+  reason: 'input_refused' | 'input_response_failed' | 'input_cancelled' | 'input_timeout',
+  privateValues: string[],
+) {
+  expect(outcome.ok).toBe(false);
+  const errors = events.flatMap((event) =>
+    event.type === 'tool.finished' && event.payload.toolCallId === outcome.toolCallId
+      ? [event.payload.error]
+      : [],
+  );
+  expect(errors).toEqual([reason]);
+  for (const value of privateValues) expect(errors[0]).not.toContain(value);
+}
+
 it('delivers registered contents and dispatches validated HTTPS requests only with one durable grant per call', async () => {
   const atHttp: number[] = [];
   let address = '8.8.8.8',
     liveKey: string | undefined,
     status = 200;
+  const secretDetail = 'credential reader failed at /fixture/private-key';
+  let credentialFailure = false;
   const network: Network = {
     resolve: async () => (address ? [{ address, family: 4 }] : []),
     request: async (url) => {
@@ -210,7 +228,14 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
   };
   const s = await start('live', {
     network,
-    liveSearch: { enabled: true, apiKey: () => liveKey, maxRequests: 2 },
+    liveSearch: {
+      enabled: true,
+      apiKey: () => {
+        if (credentialFailure) throw new Error(secretDetail);
+        return liveKey;
+      },
+      maxRequests: 2,
+    },
   });
   const registry = new InputRegistry(s.db, { network });
   const { documentId } = registry.importDocument({
@@ -223,10 +248,30 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
     s.host.invokeTool({ name: 'read_document', args });
   const search = (query: string, provider: 'corpus' | 'brave') =>
     s.host.invokeTool({ name: 'search', args: { provider, query } });
-  expect((await read({ documentId: 'doc_' + '0'.repeat(64) })).ok).toBe(false);
-  expect((await search('no credentials', 'brave')).ok).toBe(false);
+  const missing = 'doc_' + '0'.repeat(64);
+  const missingResult = await read({ documentId: missing });
+  expectInputFailure(s.events(), missingResult, 'input_refused', [
+    missing,
+    'input is not registered',
+  ]);
+  const noCredentials = await search('no credentials', 'brave');
+  expectInputFailure(s.events(), noCredentials, 'input_refused', [
+    'no credentials',
+    'Brave search is not configured',
+  ]);
+  credentialFailure = true;
+  const unavailable = await search('private catalog search', 'brave');
+  expectInputFailure(s.events(), unavailable, 'input_refused', [
+    'private catalog search',
+    secretDetail,
+  ]);
+  credentialFailure = false;
   address = '';
-  expect((await read({ sourceId })).ok).toBe(false);
+  const unresolved = await read({ sourceId });
+  expectInputFailure(s.events(), unresolved, 'input_refused', [
+    sourceId,
+    'https://docs.example/start',
+  ]);
   expect(s.grants()).toHaveLength(0);
   expect(atHttp).toEqual([]);
   expect(await read({ documentId })).toMatchObject({ ok: true, result: { text: 'local text' } });
@@ -241,12 +286,15 @@ it('delivers registered contents and dispatches validated HTTPS requests only wi
   expect((await search('available', 'brave')).ok).toBe(true);
   status = 503;
   const failed = await search('service failure', 'brave');
-  expect(failed.ok).toBe(false);
-  expect(
-    s.events().find((e) => e.type === 'tool.finished' && e.payload.toolCallId === failed.toolCallId)
-      ?.payload,
-  ).toMatchObject({ error: 'input_response_failed' });
-  expect((await search('exhausted', 'brave')).ok).toBe(false);
+  expectInputFailure(s.events(), failed, 'input_response_failed', [
+    'service failure',
+    'source returned an unsuccessful status',
+  ]);
+  const exhausted = await search('exhausted', 'brave');
+  expectInputFailure(s.events(), exhausted, 'input_refused', [
+    'exhausted',
+    'live search request limit reached',
+  ]);
   expect(atHttp).toEqual([3, 3, 4, 5]);
   expect(s.grants()).toHaveLength(5);
   s.failGrant();
@@ -303,17 +351,63 @@ it.each([
     expect(outcome.ok).toBe(false);
     expect(atEffect).toEqual([1]);
     expect(s.grants()).toHaveLength(1);
-    const terminal = s
-      .events()
-      .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId);
-    expect(terminal.map((e) => e.payload)).toMatchObject([
-      {
-        error: expect.stringMatching(
-          stop === 'cancellation' ? /cancelled/ : /timed out|input_timeout/,
-        ),
-      },
-    ]);
+    if (tool === 'search') {
+      expectInputFailure(
+        s.events(),
+        outcome,
+        stop === 'cancellation' ? 'input_cancelled' : 'input_timeout',
+        ['pending search', 'network request aborted'],
+      );
+    } else {
+      const terminal = s
+        .events()
+        .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId);
+      expect(terminal.map((e) => e.payload)).toMatchObject([
+        {
+          error: expect.stringMatching(
+            stop === 'cancellation' ? /cancelled/ : /timed out|input_timeout/,
+          ),
+        },
+      ]);
+    }
   } finally {
     finish.open();
   }
 });
+
+it.each(['cancellation', 'timeout'] as const)(
+  'records the exact input reason when %s precedes delivery of a completed local search',
+  async (stop) => {
+    const completed = new Gate(),
+      release = new Gate();
+    const s = await start('live');
+    const execute = InputRegistry.prototype.execute;
+    vi.spyOn(InputRegistry.prototype, 'execute').mockImplementation(async function (
+      this: InputRegistry,
+      ...args
+    ) {
+      const result = await execute.apply(this, args);
+      completed.open();
+      await release.wait();
+      return result;
+    });
+    const query = 'private late corpus request';
+    try {
+      const pending = s.host.invokeTool({ name: 'search', args: { query, provider: 'corpus' } });
+      await completed.wait();
+      expect(s.grants()).toHaveLength(1);
+      if (stop === 'timeout') s.clock.advance(30000);
+      else expect(s.cancel().status).toBe('accepted');
+      release.open();
+      const outcome = await pending;
+      expectInputFailure(
+        s.events(),
+        outcome,
+        stop === 'timeout' ? 'input_timeout' : 'input_cancelled',
+        [query, 'scope cancelled', 'tool timed out'],
+      );
+    } finally {
+      release.open();
+    }
+  },
+);
