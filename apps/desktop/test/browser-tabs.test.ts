@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { BrowserTabs, type BrowserTabsPorts } from '../src/browser-tabs.ts';
-import { type FakeContents, type FakeSession, memoryFiles, setup } from './browser-fakes.ts';
+import { type FakeContents, type FakeSession, fakeImage, memoryFiles, setup } from './browser-fakes.ts';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -816,4 +816,46 @@ it('removing a project closes its tabs, clears its storage and deletes it at the
   expect(next).toBeDefined();
   expect(f.ports.removePartition).toHaveBeenCalledWith(storage.name);
   expect(files.has('removed-partitions.json')).toBe(false);
+});
+
+it('captures only the ready visible viewport and discards a capture delivered after navigation', async () => {
+  const f = setup();
+  f.tabs.navigate('a', 'project', 'https://example.com/');
+  const page = view(f, 0).webContents;
+  page.commit('https://example.com/', 'First');
+  f.tabs.place('a', {x:0,y:0,width:400,height:300});
+  expect(Buffer.from(await f.tabs.screenshot('a')).toString()).toBe('png-bytes');
+  let finish = () => {};
+  page.capturePage.mockImplementationOnce(async () => {
+    await new Promise<void>(done => { finish = done; });
+    return fakeImage();
+  });
+  const late = f.tabs.screenshot('a');
+  page.commit('https://example.com/next', 'Next');
+  finish();
+  await expect(late).rejects.toThrow();
+  f.tabs.place('a', null);
+  await expect(f.tabs.screenshot('a')).rejects.toThrow();
+});
+
+it('finds in the focused native page and clears its request on navigation', () => {
+  const f = setup();
+  f.tabs.navigate('a', 'project', 'https://example.com/');
+  const page = view(f,0).webContents;
+  page.commit('https://example.com/', 'First');
+  f.tabs.place('a',{x:0,y:0,width:400,height:300});
+  const key = page.key({key:'f',control:true});
+  expect(key.preventDefault).toHaveBeenCalled();
+  expect(f.events).toContainEqual({type:'find-open',tabId:'a'});
+  f.tabs.find('a','text','new');
+  expect(page.findInPage).toHaveBeenCalledWith('text',{forward:true,findNext:true});
+  page.emit('found-in-page', {}, {requestId:1, activeMatchOrdinal:1,matches:3,finalUpdate:true});
+  expect(f.events).toContainEqual({type:'find-result',tabId:'a',active:1,matches:3});
+  f.tabs.find('a','text','previous');
+  expect(page.findInPage).toHaveBeenCalledWith('text',{forward:false,findNext:false});
+  page.commit('https://example.com/next','Second');
+  const length=f.events.length;
+  page.emit('found-in-page',{}, {requestId:2,activeMatchOrdinal:2,matches:3,finalUpdate:true});
+  expect(f.events).toHaveLength(length);
+  expect(page.stopFindInPage).toHaveBeenCalledWith('clearSelection');
 });

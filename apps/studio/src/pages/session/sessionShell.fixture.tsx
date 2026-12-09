@@ -123,6 +123,7 @@ export interface ServerParts {
 }
 
 export interface ShellWorldOptions {
+  replyText?: string;
   /** The conversation's team; one writer by default. */
   definition?: CorralDefinition;
   /** The project has a folder connected (the demo's example folder). */
@@ -174,6 +175,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     },
     agents: new ScriptedAgentAdapter({
       turns: 1,
+      ...(options.replyText ? {reply: () => options.replyText ?? ''} : {}),
       beforeReply: (_turn, input) => (holds(input.nodeId) ? replies.wait() : Promise.resolve()),
     }),
   });

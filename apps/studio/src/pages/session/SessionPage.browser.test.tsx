@@ -1774,3 +1774,67 @@ it('lease 목록을 읽지 못한다 → 되살린 미리보기 탭은 남는다
   await wait(100);
   expect(tabNames()).toEqual([messages.Docking.files, messages.Browser.preview]);
 });
+
+it('attaches the live viewport to this draft in one press through the ordinary image uploader', async () => {
+  const bridge = createFakeBrowserBridge();
+  const at = await world(bridge);
+  const uploadImage = vi.fn(async (_session: string, name: string) => ({kind:'image_attachment',imageId:'image_screenshot',name,mime:'image/png',bytes:3,width:1,height:1,sha256:'a'.repeat(64)}));
+  Object.assign(at.services.workspaces ?? {}, { uploadImage, imageUrl: () => '' });
+  vi.stubGlobal('createImageBitmap', async () => ({width:1,height:1,close(){}}));
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage(){}} as never);
+  vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(done => done(new Blob(['png'],{type:'image/png'})));
+  const shell = await open(at,`/sessions/${at.sessionId}?panel=browser`);
+  await until(() => Boolean(addressField()));
+  const camera = () => side()?.querySelector<HTMLButtonElement>('button[aria-label="Attach screenshot"]');
+  expect(camera()?.disabled).toBe(true);
+  await type(addressField()!, 'https://example.com');
+  await until(() => camera()?.disabled === false);
+  await act(async () => camera()?.click());
+  await until(() => Boolean(document.querySelector('[data-attachment="screenshot.png"]')));
+  expect(bridge.callsTo('screenshot')).toEqual([[browserId(shell)]]);
+  expect(uploadImage.mock.calls[0]?.slice(0,2)).toEqual([at.sessionId,'screenshot.png']);
+  expect(document.querySelector('[data-attachment="screenshot.png"]')).not.toBeNull();
+  expect(at.commands).toHaveLength(0);
+});
+
+it('opens find from a focused browser address, shows native matches and dismisses with Escape', async () => {
+  const bridge = createFakeBrowserBridge();
+  const at = await world(bridge);
+  const shell = await open(at,`/sessions/${at.sessionId}?panel=browser`);
+  await until(() => Boolean(addressField()));
+  await type(addressField()!, 'https://example.com');
+  const id = browserId(shell);
+  await act(async () => { addressField()?.dispatchEvent(new KeyboardEvent('keydown',{key:'f',ctrlKey:true,bubbles:true,cancelable:true})); });
+  const field = side()?.querySelector<HTMLInputElement>('input[aria-label="Find in page"]');
+  expect(field).toBeInstanceOf(HTMLInputElement);
+  expect(document.activeElement).toBe(field);
+  await type(field!, 'needle');
+  expect(bridge.callsTo('find')).toContainEqual([id,'needle','new']);
+  await act(async () => bridge.emit({type:'find-result',tabId:id,active:2,matches:3}));
+  expect(side()?.textContent).toContain('2/3');
+  await act(async () => { field?.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true})); });
+  expect(bridge.callsTo('find')).toContainEqual([id,'needle','previous']);
+  await act(async () => { field?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); });
+  expect(side()?.querySelector('input[aria-label="Find in page"]')).toBeNull();
+  expect(bridge.callsTo('stopFind')).toContainEqual([id]);
+});
+
+it('opens a conversation message link through its keyboard menu in a new regular project browser tab', async () => {
+  const bridge = createFakeBrowserBridge();
+  const url = 'https://example.test/document?q=term';
+  const at = await createShellWorld({server:true,folder:true,holds:()=>false,replyText:`[Read the document](${url})`});
+  at.services.browser=bridge;
+  const run = await at.startRun();
+  await at.runReaches(run,['succeeded']);
+  const shell = await open(at,`/sessions/${at.sessionId}`);
+  const link = () => document.querySelector<HTMLAnchorElement>(`a[href="${url}"]`);
+  await until(() => Boolean(link()));
+  expect(link()?.target).toBe('_blank');
+  await act(async () => {link()?.focus();link()?.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));});
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(e=>e.textContent?.includes('Open in built-in browser'));
+  expect(item).toBeDefined();
+  await act(async () => item?.click());
+  await until(() => Boolean(addressField()));
+  expect(bridge.callsTo('navigate')).toContainEqual([browserId(shell),at.projectId,url]);
+  expect(addressField()?.value).toBe(url);
+});
