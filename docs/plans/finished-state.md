@@ -63,12 +63,12 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | ID | 항목 | 주체 | 고칠 명세 | 의존 | 상태 |
 |---|---|---|---|---|---|
 | M1-1 | 사람을 부른 횟수 재기(신뢰한 워크트리 / 원본 폴더 직접 / 새 프로젝트) | 작업자 P | (테스트 지표) | 없음 | 병합됨 |
-| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 병합됨, 리뷰 중 |
+| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 병합됨, 리뷰 지적 고치는 중 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 진행 중 |
-| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 병합됨, 리뷰 중 |
+| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 병합됨, 리뷰 지적 고치는 중 |
 | M1-4b | B03·B04 합치기·리베이스 검토 화면의 작성자 입력 | UI/UX | `workbench.md`, `features/sub-sessions.md` | M1-4a | 대기 |
-| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 병합됨, 리뷰 중 |
+| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 병합됨, 리뷰 지적 고치는 중 |
 | M1-6 | 영역 순환(F6)과 이전·다음 대화 단축키 | UI/UX | `features/session-panel.md`, `workbench.md` | 없음 | 진행 중 |
 | M1-7 | 파일 끌어놓기와 이미지 붙여넣기 | UI/UX | `features/composer-flow.md`, `features/request-inputs.md` | 없음 | 진행 중 |
 | M1-8 | "올리기" 꺼내기 | UI/UX | `workbench.md` | 없음 | 대기 |
@@ -179,6 +179,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 |---|---|---|---|---|---|
 | 2026-12-09 | 구현 전 설계(A-1 불변식, 파일 소유, B01·B02) | 리뷰어 1 | 다시 짜기 | 암묵적 `auto`의 신뢰 경계 없음. B01의 잠금을 좁히면 호스트 전체 작업자 정리가 다른 작업자를 죽임 | 불변식 1–8과 통합 순서에 반영하고 작업자 P·F에게 수락 조건으로 전달. "새 기본값도 미리보기·이미지 물음을 지킨다"는 조건만 받지 않음(불변식 6: 모드의 뜻은 출처에 따라 달라지지 않는다) |
 | 2026-12-09 | 구현 전 화면 방향(M1-2b·3·4b·6·7·8·9) | 리뷰어 2 | 고쳐서 수락 | 도구 행마다 같은 "모드로 허용" 배지와 JSON. 권한 칩의 값과 실행에 기록된 값이 어긋나고 기본값으로 돌아갈 길이 없음. "올리기"가 커밋 직후 사라짐 | 수락 조건을 UI/UX 스레드에 출발선으로 전달(지금 묶음: 지적 5·6·11·12·13). 계약에 닿는 것은 불변식 1·2와 위 "화면이 근거를 보이는 방식"에 반영. 전문은 `output/finished-state/reviews/` |
+| 2026-12-09 | 묶음 1의 서버 쪽(`f5fc6b740..572f7491b`) | 리뷰어 1 | 다시 짜기 | 정적 미리보기(`preview_file`)가 허용 근거 없이 리스너를 연다(테스트 대역이 가림) | 지적 1·2·3·4·9·10 → 작업자 P, 5·6 → 작업자 F, 7·8 → 작업자 G. 구현 전 수락 조건 9개 가운데 4개 충족, 4개 부분 충족(1·2·9는 충족, 4·5·6·7은 아래 지적으로 이어짐). 옛 기록(지적 3·4)은 읽는 쪽을 느슨하게 하지 않고 0069 단계에서 한 번에 정리한다. 전문은 `output/finished-state/reviews/sol-m1-server.md` |
 
 ## 6. 지표
 
