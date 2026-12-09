@@ -4229,6 +4229,7 @@ export interface IntegrationResultView {
   decisionId: string;
   state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
+  runId?: string | null;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
 }
 

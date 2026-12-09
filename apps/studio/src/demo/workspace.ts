@@ -772,10 +772,29 @@ export class DemoWorkspace implements FileTools {
   }
 
   integrations(sessionId: string): IntegrationResultView[] {
-    return this.integrationsList
+    const decided = this.integrationsList
       .filter((i) => i.sessionId === sessionId)
-      .map(({ sessionId: _s, from: _f, to: _t, ...i }) => i)
-      .reverse();
+      .map(({ sessionId: _s, from: _f, to: _t, ...i }) => i);
+    const applied = this.runIntegrationsList
+      .filter((i) => i.sessionId === sessionId)
+      .map(
+        (i): IntegrationResultView => ({
+          integrationId: i.integrationId,
+          decisionId: i.approval.decisionId,
+          state: i.state,
+          createdAt: i.approval.approvedAt,
+          runId: i.runId,
+          files: i.files.map((f) => ({
+            path: f.path,
+            action: f.action,
+            outcome: f.outcome,
+            detail: f.reason,
+          })),
+        }),
+      );
+    return [...decided, ...applied]
+      .reverse()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   revert(sessionId: string, integrationId: string): IntegrationResultView {

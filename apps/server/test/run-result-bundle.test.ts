@@ -2297,6 +2297,9 @@ it('plans and applies the current copy with no Run, under the same consent and r
     }),
   );
   expect((await (await s.bundle(run)).json()).integrations).toEqual([]);
+  expect(await (await s.get('/integrations')).json()).toEqual([
+    expect.objectContaining({ integrationId: 'without_run', runId: null, state: 'applied' }),
+  ]);
 });
 
 it('keeps the file left by a partial revert in the next plan and preserves original-only edits', async () => {

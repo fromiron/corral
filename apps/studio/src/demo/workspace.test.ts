@@ -112,6 +112,9 @@ describe('the demo result of a run', () => {
     });
     expect(demo.applyWholeCopy('session_1', command)).toEqual(receipt);
     expect(demo.runIntegration('session_1', 'op_1')).toEqual(receipt);
+    expect(demo.integrations('session_1')).toEqual([
+      expect.objectContaining({ integrationId: 'op_1', runId: 'run_1', state: 'applied' }),
+    ]);
     expect(demo.runResultBundle('session_1', 'run_1').integrations).toEqual([
       { operationId: 'op_1', runId: 'run_1', state: 'applied', revert: null },
     ]);

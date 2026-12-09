@@ -245,6 +245,11 @@ export function LatestRunApply({
   const t = useTranslations('RunResult');
   const read = useRunResultBundle(sessionId, runId, changed);
   const bundle = 'value' in read ? read.value : undefined;
+  const listed = useSessionIntegrations(sessionId, changed);
+  const outside = (('value' in listed ? listed.value : undefined) ?? [])
+    .filter((apply) => apply.runId === null)
+    .map((apply) => ({ operationId: apply.integrationId, state: apply.state }))
+    .reverse();
   if (!bundle)
     return read.state === 'failed' ? (
       <p role="alert" className="m-0 text-caption text-destructive">
@@ -256,7 +261,7 @@ export function LatestRunApply({
       <RunApply
         sessionId={sessionId}
         runId={runId}
-        integrations={bundle.integrations}
+        integrations={[...outside, ...bundle.integrations]}
         held={held}
         runNumber={runNumber}
       />
