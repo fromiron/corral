@@ -223,6 +223,7 @@ interface Tab {
   stillId: string | null;
   stillEpoch: number;
   documentRevision: number;
+  findRequest: number | null;
   challenge: Challenge | null;
   gate: NewWindowActivation;
   asks: Ask[];
@@ -666,6 +667,22 @@ export class BrowserTabs {
   }
 
   /** Step 1 of the still-image swap: a picture of the live view, which stays live. */
+  find(tabId: string, query: string, step: 'new' | 'next' | 'previous') {
+    const tab = this.tabs.get(tabId);
+    if (!tab?.contents || !this.visible(tab) || !this.canInteract(tab) || !query) return;
+    tab.findRequest = tab.contents.findInPage(query, {
+      forward: step !== 'previous',
+      findNext: step === 'new',
+    });
+  }
+
+  stopFind(tabId: string) {
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.findRequest === null) return;
+    tab.findRequest = null;
+    tab.contents?.stopFindInPage('clearSelection');
+  }
+
   async screenshot(tabId: string): Promise<Uint8Array> {
     const tab = this.tabs.get(tabId);
     const contents = tab?.contents;
@@ -1048,6 +1065,7 @@ export class BrowserTabs {
       stillId: null,
       stillEpoch: 0,
       documentRevision: 0,
+      findRequest: null,
       challenge: null,
       gate: new NewWindowActivation(this.ports.now),
       asks: [],
@@ -1310,8 +1328,25 @@ export class BrowserTabs {
     if (this.tabs.get(tab.id) === tab) this.ports.send({ type: 'state', state: this.state(tab) });
   }
 
+  private resetPageTools(tab: Tab) {
+    tab.documentRevision++;
+    if (tab.findRequest !== null) {
+      this.stopFind(tab.id);
+      this.ports.send({ type: 'find-reset', tabId: tab.id });
+    }
+  }
+
   private wire(tab: Tab, contents: WebContents) {
     const live = () => tab.contents === contents;
+    contents.on('found-in-page', (_event, result) => {
+      if (live() && result.requestId === tab.findRequest)
+        this.ports.send({
+          type: 'find-result',
+          tabId: tab.id,
+          active: result.activeMatchOrdinal,
+          matches: result.matches,
+        });
+    });
     contents.on('did-start-loading', () => {
       if (!live()) return;
       tab.loading = true;
@@ -1333,7 +1368,7 @@ export class BrowserTabs {
         this.cancelCapture(tab);
       }
       if (!details.isMainFrame || details.isSameDocument) return;
-      tab.documentRevision++;
+      this.resetPageTools(tab);
       // A move ends what the old page was asking for, unanswered and unremembered.
       this.endAsks(tab);
       this.endLogins(tab);
@@ -1359,6 +1394,7 @@ export class BrowserTabs {
     });
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!live() || !isMainFrame) return;
+      this.resetPageTools(tab);
       tab.url = url;
       tab.annotation.navigated('in-page', url);
       this.emit(tab);
@@ -1492,6 +1528,13 @@ export class BrowserTabs {
       return;
     }
     if (input.isAutoRepeat) return;
+    if (hit.action === 'find') {
+      if (this.visible(tab) && this.canInteract(tab)) {
+        this.ports.focusHost();
+        this.ports.send({ type: 'find-open', tabId: tab.id });
+      }
+      return;
+    }
     if (hit.action === 'reload') {
       this.reloadTab(tab);
       return;

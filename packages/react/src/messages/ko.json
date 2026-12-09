@@ -5187,6 +5187,10 @@
     "team": "크루"
   },
   "Browser": {
+    "findInPage": "페이지에서 찾기",
+    "previousMatch": "이전 일치 항목",
+    "nextMatch": "다음 일치 항목",
+    "closeFind": "찾기 닫기",
     "attachScreenshot": "스크린샷 첨부",
     "screenshotFailed": "페이지를 캡처하지 못했습니다",
     "annotate": "주석",

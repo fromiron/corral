@@ -137,6 +137,7 @@ export interface PageKeyInput {
 }
 
 export type PageKey =
+  | { action: 'find' }
   | { action: 'leave' }
   | { action: 'reload' }
   | { action: 'zoom'; zoom: 'in' | 'out' | 'reset' }
@@ -160,6 +161,7 @@ export function pageKey(
   if (!mod || other) return null;
   const key = input.key.toLowerCase();
   if (!input.alt) {
+    if (key === 'f' && !input.shift) return { action: 'find' };
     if (key === 'r' && !input.shift) return { action: 'reload' };
     if (key === '=' || key === '+' || input.code === 'NumpadAdd')
       return { action: 'zoom', zoom: 'in' };

@@ -94,6 +94,8 @@ contextBridge.exposeInMainWorld(
       forward: (tabId) => ipcRenderer.invoke('desktop:browser-forward', tabId),
       reopen: (tabId) => ipcRenderer.invoke('desktop:browser-reopen', tabId),
       reset: (tabId) => ipcRenderer.invoke('desktop:browser-reset', tabId),
+      find: (tabId, query, step) => ipcRenderer.invoke('desktop:browser-find', tabId, query, step),
+      stopFind: (tabId) => ipcRenderer.invoke('desktop:browser-stop-find', tabId),
       screenshot: (tabId) => ipcRenderer.invoke('desktop:browser-screenshot', tabId),
       zoom: (tabId, zoom) => ipcRenderer.invoke('desktop:browser-zoom', tabId, zoom),
       focus: (tabId) => ipcRenderer.invoke('desktop:browser-focus', tabId),

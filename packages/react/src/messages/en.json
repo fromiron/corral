@@ -5187,6 +5187,10 @@
     "team": "Crew"
   },
   "Browser": {
+    "findInPage": "Find in page",
+    "previousMatch": "Previous match",
+    "nextMatch": "Next match",
+    "closeFind": "Close find",
     "attachScreenshot": "Attach screenshot",
     "screenshotFailed": "Couldn’t capture the page",
     "annotate": "Annotate",

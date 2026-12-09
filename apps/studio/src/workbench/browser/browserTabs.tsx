@@ -40,7 +40,35 @@ const NO_LOGINS: readonly LoginAsk[] = [];
 const NO_DOWNLOADS: readonly BrowserDownload[] = [];
 
 /** What the page of each browser tab says now, by tab ID; the bodies and the strip read it. */
+interface PageFind {
+  focus: number;
+  query: string;
+  active: number;
+  matches: number;
+}
 export class BrowserPages {
+  readonly finds = new Map<string, PageFind>();
+  openFind(id: string) {
+    const previous = this.finds.get(id);
+    this.finds.set(id, {
+      query: '',
+      active: 0,
+      matches: 0,
+      ...previous,
+      focus: (previous?.focus ?? 0) + 1,
+    });
+    this.changed();
+  }
+  changeFind(id: string, patch: Partial<PageFind>) {
+    const find = this.finds.get(id);
+    if (find) {
+      this.finds.set(id, { ...find, ...patch });
+      this.changed();
+    }
+  }
+  closeFind(id: string) {
+    if (this.finds.delete(id)) this.changed();
+  }
   private readonly pages = new Map<string, BrowserTabState>();
   private readonly listeners = new Set<() => void>();
   private readonly focusAsks = new Map<string, number>();
@@ -60,11 +88,14 @@ export class BrowserPages {
   /** Changes with every change, for a reader of several tabs. */
   snapshot = () => this.version;
   set(state: BrowserTabState) {
+    if (state.page !== 'live' || state.loading || this.get(state.tabId)?.url !== state.url)
+      this.finds.delete(state.tabId);
     this.pages.set(state.tabId, state);
     this.changed();
   }
   /** The tab's page is gone (closed, unloaded): its lines go; a later load asks again. */
   drop(tabId: string) {
+    this.finds.delete(tabId);
     this.pageFocusAsks.delete(tabId);
     const asked = this.asks.delete(tabId) || this.logins.delete(tabId);
     let lines = false;
@@ -77,6 +108,7 @@ export class BrowserPages {
     if (this.pages.delete(tabId) || this.focusAsks.delete(tabId) || asked || lines) this.changed();
   }
   clear() {
+    this.finds.clear();
     this.pages.clear();
     this.focusAsks.clear();
     this.pageFocusAsks.clear();
@@ -220,6 +252,15 @@ export function useBrowserTabsContext(): BrowserTabs | null {
 }
 
 /** What one tab's page says now; undefined until the desktop says anything of it. */
+export function usePageFind(tabId: string) {
+  const tabs = useContext(BrowserTabsContext);
+  return useSyncExternalStore(
+    tabs?.pages.subscribe ?? noSubscribe,
+    () => tabs?.pages.finds.get(tabId),
+    () => undefined,
+  );
+}
+
 export function useBrowserPage(tabId: string): BrowserTabState | undefined {
   const tabs = useContext(BrowserTabsContext);
   return useSyncExternalStore(
@@ -402,6 +443,21 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
           void bridge.navigate(tabId, event.projectId, event.url).catch(() => {});
           return;
         }
+        case 'find-open':
+          if (own(event.tabId)) pages.openFind(event.tabId);
+          return;
+        case 'find-result': {
+          const find = pages.finds.get(event.tabId);
+          if (own(event.tabId) && find?.query)
+            pages.changeFind(event.tabId, {
+              active: event.active < 0 ? find.active : event.active,
+              matches: event.matches < 0 ? find.matches : event.matches,
+            });
+          return;
+        }
+        case 'find-reset':
+          if (own(event.tabId)) pages.closeFind(event.tabId);
+          return;
         case 'leave':
           if (own(event.tabId)) pages.focusAddress(event.tabId);
           return;

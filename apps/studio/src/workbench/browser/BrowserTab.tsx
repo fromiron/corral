@@ -18,8 +18,10 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Camera,
   Check,
   Ellipsis,
@@ -44,7 +46,12 @@ import { shortcutFor, shortcutLabel } from '../../shortcuts.ts';
 import { ComposerAnnotateContext, useAnnotating, useBrowserAnnotateContext } from './annotate.tsx';
 import { BlockedLine, DownloadLines, PermissionLines } from './BrowserLines.tsx';
 import { ClearDataDialog, SitePermissionsDialog } from './BrowserMenuDialogs.tsx';
-import { type BrowserTab as Tab, useBrowserPage, useBrowserTabsContext } from './browserTabs.tsx';
+import {
+  type BrowserTab as Tab,
+  useBrowserPage,
+  useBrowserTabsContext,
+  usePageFind,
+} from './browserTabs.tsx';
 import { LoginDialog } from './LoginDialog.tsx';
 import { focusPageWhenLive, PAGE_ON_SCREEN, PAGE_STILL } from './pageFocus.ts';
 import { usePageStill } from './usePageStill.ts';
@@ -121,10 +128,19 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const [clearing, setClearing] = useState(false);
 
   // The address field takes the focus when asked (a new tab, Shift+Escape from the page).
+  const find = usePageFind(tab.browserId);
+  const findInput = useRef<HTMLInputElement>(null);
+  const focusFind = find?.focus ?? 0;
+  const lastAddressAsk = useRef(0);
   const asked = tabs?.pages.focusAsked(tab.browserId) ?? 0;
   useEffect(() => {
-    if (asked > 0) address.current?.focus();
-  }, [asked]);
+    if (asked > 0 && asked !== lastAddressAsk.current) address.current?.focus();
+    else if (focusFind) {
+      findInput.current?.focus();
+      findInput.current?.select();
+    }
+    lastAddressAsk.current = asked;
+  }, [asked, focusFind]);
   useLayoutEffect(() => {
     if (!chooseAll.current || draft === null) return;
     chooseAll.current = false;
@@ -185,7 +201,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         // The DOM handles Tab between the head and its action rows. Only the last button
         // before the native page needs to pass focus across the view boundary.
         const actions = element.querySelectorAll<HTMLButtonElement>(
-          '[data-browser-line="permission"] button:enabled, [data-browser-line="download"] button:enabled',
+          '[data-browser-find] button:enabled, [data-browser-line="permission"] button:enabled, [data-browser-line="download"] button:enabled',
         );
         if (event.target === (actions.item(actions.length - 1) ?? more.current)) {
           event.preventDefault();
@@ -194,6 +210,18 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         return;
       }
       if (!canInteract) return;
+      if (
+        (isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        event.key.toLowerCase() === 'f'
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (live) tabs?.pages.openFind(tabId);
+        return;
+      }
       // The annotation mode's shortcut is heard only here, in its tab (browser-annotate.md 켜고
       // 끄기); a page's press comes back from the desktop with its tab.
       if (shortcutFor(event)?.id === 'browser.annotate') {
@@ -212,7 +240,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     };
     element.addEventListener('keydown', onKeyDown);
     return () => element.removeEventListener('keydown', onKeyDown);
-  }, [bridge, tab.browserId, live, canInteract]);
+  }, [bridge, tab.browserId, live, canInteract, tabs]);
 
   if (!tabs) return null;
   const tabId = tab.browserId;
@@ -268,6 +296,19 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     } finally {
       takingScreenshot.current = false;
     }
+  };
+  const closeFind = () => {
+    tabs.pages.closeFind(tabId);
+    void b
+      .stopFind(tabId)
+      .then(() => focusPageWhenLive(b, tabId))
+      .catch(() => {});
+  };
+  const searchPage = (query: string, step: 'new' | 'next' | 'previous') => {
+    if (step === 'new') tabs.pages.changeFind(tabId, { query, active: 0, matches: 0 });
+    void (query ? b.find(tabId, query, step) : b.stopFind(tabId)).catch(() =>
+      tabs.pages.closeFind(tabId),
+    );
   };
   const openSystem = () => {
     if (page?.url) void desktop?.openExternal(page.url).catch(() => {});
@@ -421,6 +462,9 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             <MenuItem disabled={!shown} onClick={copy}>
               {t('copyAddress')}
             </MenuItem>
+            {live && canInteract ? (
+              <MenuItem onClick={() => tabs.pages.openFind(tabId)}>{t('findInPage')}</MenuItem>
+            ) : null}
             {preview ? (
               <MenuSub>
                 <MenuSubTrigger>{t('viewWidth')}</MenuSubTrigger>
@@ -465,6 +509,71 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
           />
         ) : null}
       </div>
+      {find && live && canInteract ? (
+        <div
+          role="search"
+          data-browser-find=""
+          className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (
+              event.key === 'Escape' ||
+              (event.key === 'Enter' && event.target === findInput.current)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.key === 'Escape') closeFind();
+              else if (find.query) searchPage(find.query, event.shiftKey ? 'previous' : 'next');
+            }
+          }}
+        >
+          <Input
+            ref={findInput}
+            className="min-w-0 flex-1"
+            aria-label={t('findInPage')}
+            placeholder={t('findInPage')}
+            value={find.query}
+            onChange={(e) => searchPage(e.currentTarget.value, 'new')}
+          />
+          {find.query ? (
+            <span role="status" className="text-caption tabular-nums">
+              {find.active}/{find.matches}
+            </span>
+          ) : null}
+          <Tooltip content={t('previousMatch')}>
+            <Button
+              size="icon-compact"
+              variant="ghost"
+              aria-label={t('previousMatch')}
+              disabled={!find.matches}
+              onClick={() => searchPage(find.query, 'previous')}
+            >
+              <ArrowUp />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('nextMatch')}>
+            <Button
+              size="icon-compact"
+              variant="ghost"
+              aria-label={t('nextMatch')}
+              disabled={!find.matches}
+              onClick={() => searchPage(find.query, 'next')}
+            >
+              <ArrowDown />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('closeFind')}>
+            <Button
+              size="icon-compact"
+              variant="ghost"
+              aria-label={t('closeFind')}
+              onClick={closeFind}
+            >
+              <X />
+            </Button>
+          </Tooltip>
+        </div>
+      ) : null}
       {control && control.phase !== 'closed' ? (
         <div
           data-slot="preview-control"
