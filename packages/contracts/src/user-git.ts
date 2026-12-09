@@ -60,7 +60,6 @@ export interface GitStatus {
   entries: GitStatusEntry[];
   truncated: boolean;
   filtersDisabled: boolean;
-  /** Local branch names (at most 200) and configured remotes. */
   branches?: string[];
   remotes?: string[];
 }
@@ -79,7 +78,6 @@ export type GitDiff = GitDiffRequest & {
     | { kind: 'unsupported'; reason: 'symlink' | 'gitlink' | 'unmerged' }
   );
 
-/** P13 writes act on a session's managed copy only; the linked original stays read-only. */
 const GitPaths = z.array(z.string().min(1).max(4096)).min(1).max(2000);
 const GitWriteBase = z.strictObject({
   operationId: Identifier,
@@ -87,11 +85,24 @@ const GitWriteBase = z.strictObject({
   expect: z.strictObject({ head: GitOid.nullable(), indexHash: ContentHash }),
 });
 export const GitAuthor = z.strictObject({
-  name: z.string().trim().min(1).max(200),
-  email: z.string().trim().min(3).max(320),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^[^<>\p{Cc}]+$/u),
+  email: z
+    .string()
+    .trim()
+    .min(3)
+    .max(320)
+    .regex(/^[^<>\p{Cc}]+$/u),
 });
 export type GitAuthor = z.infer<typeof GitAuthor>;
-/** Names are checked again by Git itself; this only keeps argv free of options. */
+export type ProjectGitAuthor =
+  | { source: 'remembered' | 'git'; author: GitAuthor }
+  | { source: 'none'; author: null };
+export type GitOperationAuthor = GitAuthor & { source: 'provided' | 'remembered' | 'git' };
 const RefName = z
   .string()
   .min(1)
@@ -112,7 +123,6 @@ export const GitWriteCommand = z.discriminatedUnion('kind', [
       .trim()
       .min(1)
       .max(64 * 1024),
-    /** The staged list the person confirmed; the commit records exactly the index. */
     staged: GitPaths,
     runHooks: z.boolean(),
     author: GitAuthor.optional(),
@@ -143,16 +153,14 @@ export type GitWriteFailure =
   | 'remote_unavailable';
 export interface GitWriteIntent {
   kind: GitWriteCommand['kind'];
+  author?: GitOperationAuthor;
   expect: GitWriteCommand['expect'];
   paths: string[];
-  /** For a commit: the tree the index held when it was confirmed. */
   tree?: GitOid;
   hooks?: boolean;
-  /** branch/switch/pull/push: the branch acted on; switch also records where it came from. */
   branch?: string;
   fromBranch?: string | null;
   remote?: string;
-  /** push: the remote branch before the push, read with ls-remote (null when absent). */
   remoteBefore?: GitOid | null;
   lease?: GitPushLease;
   pushDestinationHash?: string;
@@ -174,7 +182,6 @@ export interface GitOperation extends WorkbenchOperation {
   result: GitWriteResult | null;
 }
 
-/** Git config keys a commit may read from the person's own configuration. */
 export const GIT_IDENTITY_KEYS = [
   'user.name',
   'user.email',

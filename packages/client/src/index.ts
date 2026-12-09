@@ -31,6 +31,7 @@ import type {
   FileEditReconcile,
   GitAdvancedOperation,
   GitAdvancedReconcile,
+  GitAuthor,
   GitConflict,
   GitConflictRequest,
   GitDiff,
@@ -58,6 +59,7 @@ import type {
   ProfileContextOverrides,
   ProfileContextPolicy,
   ProfileContextResolution,
+  ProjectGitAuthor,
   ProjectPullRequestFilter,
   ProjectPullRequestList,
   PullRequestDraft,
@@ -3062,6 +3064,15 @@ export class WorkspacesApi {
   }
   gitSequence(sessionId: string): Promise<GitSequenceState> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree/git/sequence`);
+  }
+  projectGitAuthor(projectId: string): Promise<ProjectGitAuthor> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/git-author`);
+  }
+  rememberProjectGitAuthor(
+    projectId: string,
+    author: GitAuthor,
+  ): Promise<{ source: 'remembered'; author: GitAuthor }> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/git-author`, 'PUT', author);
   }
   gitConflict(sessionId: string, input: GitConflictRequest): Promise<GitConflict> {
     const query = new URLSearchParams({

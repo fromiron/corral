@@ -1,11 +1,26 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { GitDiff, GitDiffRequest, GitStatus, UserGitTarget } from '@corral/contracts';
+import {
+  canonicalJson,
+  type GitDiff,
+  type GitDiffRequest,
+  type GitSequenceState,
+  type GitStatus,
+  type UserGitTarget,
+} from '@corral/contracts';
 import { type Db, openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -16,6 +31,7 @@ vi.setConfig({ testTimeout: 30_000 });
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
+  vi.unstubAllEnvs();
 });
 const git = (cwd: string, ...args: string[]) =>
   execFileSync(
@@ -36,11 +52,19 @@ const diffQuery = (input: GitDiffRequest) =>
     indexHash: input.indexHash,
   });
 
-async function fixture(serverOptions?: {
-  clock?: FakeClock;
-  gh?: (args: string[]) => Promise<GhResult>;
-}) {
+async function fixture(
+  serverOptions?: {
+    clock?: FakeClock;
+    gh?: (args: string[]) => Promise<GhResult>;
+  },
+  isolateGit = false,
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-user-git-http-'));
+  if (isolateGit) {
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('XDG_CONFIG_HOME', join(root, '.config'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  }
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
   git(original, 'config', 'core.autocrlf', 'false');
@@ -119,6 +143,262 @@ async function fixture(serverOptions?: {
     server,
   };
 }
+
+const supplied = { name: 'Project Person', email: 'person@example.test' };
+const replacement = { name: 'Next Person', email: 'next@example.test' };
+const gitUser = { name: 'Git Person', email: 'git@example.test' };
+const gitAuthorView = (source: 'git' | 'remembered', author = supplied) => ({ source, author });
+const noGitAuthor = { source: 'none', author: null };
+
+async function authorFixture() {
+  const f = await fixture({ clock: new FakeClock() }, true);
+  const [copy, other] = f.copies;
+  assert(copy && other);
+  const read = (projectId = 'default') => f.workspaces.projectGitAuthor(projectId);
+  const remember = (author = supplied, projectId = 'default') =>
+    f.workspaces.rememberProjectGitAuthor(projectId, author);
+  const commit = async (operationId: string) => {
+    writeFileSync(join(copy.path, 'a.txt'), operationId);
+    git(copy.path, 'add', 'a.txt');
+    const { target, head, indexHash } = await f.status(copy.prefix);
+    assert(target.kind === 'session');
+    const { kind: _, ...scope } = target;
+    return {
+      kind: 'commit' as const,
+      operationId,
+      target: scope,
+      expect: { head: head.oid, indexHash },
+      staged: ['a.txt'],
+      message: operationId,
+      runHooks: false,
+    };
+  };
+  const branch = git(other.path, 'branch', '--show-current').toString().trim();
+  const start = async (kind: 'merge' | 'rebase', operationId: string) => ({
+    ...sequenceBasis(await f.workspaces.gitSequence(copy.sessionId), operationId),
+    kind,
+    branch,
+    branchCommit: git(other.path, 'rev-parse', 'HEAD').toString().trim(),
+    runHooks: false,
+  });
+  const head = () => git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  const sequence = () => f.workspaces.gitSequence(copy.sessionId);
+  return { ...f, copy, other, read, remember, commit, start, head, sequence };
+}
+
+function sequenceBasis(state: GitSequenceState, operationId: string) {
+  return {
+    operationId,
+    target: state.target,
+    expect: { head: state.head, indexHash: state.indexHash },
+    sequenceIdentity: state.sequence?.identity ?? null,
+    workingTreeHash: state.workingTreeHash,
+  };
+}
+
+it('reads a complete configured identity, remembers an override per project, and leaves Git config alone', async () => {
+  const f = await authorFixture();
+  expect(await f.read()).toEqual(noGitAuthor);
+  git(f.original, 'config', 'user.name', gitUser.name);
+  expect(await f.read()).toEqual(noGitAuthor);
+  git(f.original, 'config', 'user.email', gitUser.email);
+  expect(await f.read()).toEqual(gitAuthorView('git', gitUser));
+  const project = await f.repository.createProject({ name: 'Another project' });
+  assert(project.ok);
+  const otherId = project.project.projectId;
+  writeFileSync(join(f.root, '.gitconfig'), '[user]\nname = Global\nemail = global@example.test\n');
+  expect(await f.read(otherId)).toEqual(
+    gitAuthorView('git', { name: 'Global', email: 'global@example.test' }),
+  );
+  expect(await f.remember()).toEqual(gitAuthorView('remembered'));
+  expect(await f.remember(replacement, otherId)).toEqual(gitAuthorView('remembered', replacement));
+  expect(await f.read()).toEqual(gitAuthorView('remembered'));
+  expect(await f.read(otherId)).toEqual(gitAuthorView('remembered', replacement));
+  expect(git(f.original, 'config', '--local', 'user.email').toString().trim()).toBe(gitUser.email);
+  expect(readFileSync(join(f.root, '.gitconfig'), 'utf8')).toContain('global@example.test');
+  await expect(f.read('missing')).rejects.toMatchObject({ status: 404, code: 'TARGET_NOT_FOUND' });
+  await expect(f.remember(supplied, 'missing')).rejects.toMatchObject({
+    status: 404,
+    code: 'TARGET_NOT_FOUND',
+  });
+  await expect(f.remember({ name: ' ', email: 'x' })).rejects.toMatchObject({
+    status: 400,
+    code: 'SCHEMA_INVALID',
+  });
+  await expect(f.remember({ ...supplied, name: 'Test <Other>' })).rejects.toMatchObject({
+    status: 400,
+    code: 'SCHEMA_INVALID',
+  });
+  expect(await f.read()).toEqual(gitAuthorView('remembered'));
+});
+
+it('refuses a commit before writing its tree, then records and reuses the identity of each admitted commit', async () => {
+  const f = await authorFixture();
+  const sessionId = f.copy.sessionId;
+  const missing = await f.commit('missing_author');
+  const objects = () =>
+    readdirSync(join(f.original, '.git', 'objects'), { recursive: true }).sort();
+  const initialObjects = objects();
+  const denied = await f.workspaces.gitChange(sessionId, missing);
+  expect(denied).toMatchObject({
+    state: 'failed',
+    result: { kind: 'error', code: 'GIT_AUTHOR_REQUIRED', reason: 'author_missing' },
+  });
+  expect(objects()).toEqual(initialObjects);
+  expect(f.head()).toBe(missing.expect.head);
+  git(f.original, 'config', 'user.name', gitUser.name);
+  git(f.original, 'config', 'user.email', gitUser.email);
+  const configured = await f.workspaces.gitChange(sessionId, {
+    ...missing,
+    operationId: 'from_git',
+  });
+  expect(configured).toMatchObject({
+    state: 'succeeded',
+    result: { intent: { author: { ...gitUser, source: 'git' } } },
+  });
+  expect(await f.read()).toEqual(gitAuthorView('git', gitUser));
+  expect(await f.workspaces.gitChange(sessionId, missing)).toEqual(denied);
+  git(f.original, 'config', 'author.name', 'Other Author');
+  git(f.original, 'config', 'committer.name', 'Other Committer');
+  const first = { ...(await f.commit('typed_author')), author: supplied };
+  const recorded = await f.workspaces.gitChange(sessionId, first);
+  expect(recorded).toMatchObject({
+    state: 'succeeded',
+    result: { intent: { author: { ...supplied, source: 'provided' } } },
+  });
+  expect(await f.read()).toEqual(gitAuthorView('remembered'));
+  const next = await f.commit('from_project');
+  const reused = await f.workspaces.gitChange(sessionId, next);
+  expect(reused).toMatchObject({
+    state: 'succeeded',
+    requestHash: createHash('sha256').update(canonicalJson(next)).digest('hex'),
+    result: { commit: f.head(), intent: { author: { ...supplied, source: 'remembered' } } },
+  });
+  expect(git(f.copy.path, 'log', '-1', '--format=%an <%ae>|%cn').toString().trim()).toBe(
+    'Project Person <person@example.test>|Project Person',
+  );
+  const changed = { ...(await f.commit('changed_author')), author: replacement };
+  expect(await f.workspaces.gitChange(sessionId, changed)).toMatchObject({ state: 'succeeded' });
+  const latest = f.head();
+  expect(await f.workspaces.gitChange(sessionId, next)).toEqual(reused);
+  expect(await f.workspaces.gitChange(sessionId, first)).toEqual(recorded);
+  await expect(
+    f.workspaces.gitChange(sessionId, { ...first, author: replacement }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(f.head()).toBe(latest);
+  expect(await f.read()).toEqual(gitAuthorView('remembered', replacement));
+});
+
+it.each(['merge', 'rebase'] as const)(
+  'requires an author before starting %s and returns the completed commit on a retry',
+  async (kind) => {
+    const f = await authorFixture();
+    writeFileSync(join(f.other.path, 'topic.txt'), 'topic');
+    git(f.other.path, 'add', 'topic.txt');
+    git(f.other.path, 'commit', '-qm', 'topic');
+    git(f.copy.path, 'commit', '--allow-empty', '-qm', 'local');
+    const session = f.copy.sessionId;
+    const initial = await f.sequence();
+    const missing = await f.start(kind, 'missing_author');
+    expect(await f.workspaces.changeGitSequence(session, missing)).toMatchObject({
+      state: 'failed',
+      result: { kind: 'error', error: { code: 'GIT_AUTHOR_REQUIRED' } },
+    });
+    expect(await f.sequence()).toEqual(initial);
+    const command = { ...missing, operationId: 'with_author', author: supplied };
+    const finished = await f.workspaces.changeGitSequence(session, command);
+    const commit = f.head();
+    expect(finished).toMatchObject({
+      state: 'succeeded',
+      result: {
+        kind: 'applied',
+        sequence: null,
+        head: commit,
+        intent: { author: { ...supplied, source: 'provided' } },
+      },
+    });
+    expect(commit).not.toBe(initial.head);
+    expect((await f.sequence()).sequence).toBeNull();
+    expect(git(f.copy.path, 'log', '-1', '--format=%cn <%ce>').toString().trim()).toBe(
+      'Project Person <person@example.test>',
+    );
+    if (kind === 'merge')
+      expect(git(f.copy.path, 'show', '-s', '--format=%P', 'HEAD').toString().trim()).toBe(
+        `${initial.head} ${command.branchCommit}`,
+      );
+    else
+      expect(git(f.copy.path, 'log', '-1', '--format=%ae').toString().trim()).toBe(
+        'fixture@example.test',
+      );
+    expect(await f.read()).toEqual(gitAuthorView('remembered'));
+    await f.remember(replacement);
+    expect(await f.workspaces.changeGitSequence(session, command)).toEqual(finished);
+    expect(await f.workspaces.gitAdvancedOperation(session, command.operationId)).toEqual(finished);
+    expect(f.head()).toBe(commit);
+    expect(await f.read()).toEqual(gitAuthorView('remembered', replacement));
+  },
+);
+
+it('keeps the admitted identity when the project author is edited during a merge', async () => {
+  const f = await authorFixture();
+  await f.remember();
+  git(f.other.path, 'commit', '--allow-empty', '-qm', 'topic');
+  git(f.copy.path, 'commit', '--allow-empty', '-qm', 'local');
+  const command = { ...(await f.start('merge', 'merge_while_editing')), runHooks: true };
+  const ready = join(f.root, 'merge-started');
+  const release = join(f.root, 'merge-release');
+  writeFileSync(
+    join(f.original, '.git', 'hooks', 'pre-merge-commit'),
+    `#!/bin/sh\ntouch "${ready}"\nwhile ! test -f "${release}"; do sleep 0.05; done\n`,
+    { mode: 0o755 },
+  );
+  const pending = f.workspaces.changeGitSequence(f.copy.sessionId, command);
+  try {
+    await vi.waitFor(() => expect(readFileSync(ready, 'utf8')).toBe(''), { timeout: 10_000 });
+    await f.remember(replacement);
+  } finally {
+    writeFileSync(release, '');
+  }
+  const receipt = await pending;
+  expect(receipt).toMatchObject({
+    state: 'succeeded',
+    result: { intent: { author: { ...supplied, source: 'remembered' } } },
+  });
+  expect(git(f.copy.path, 'log', '-1', '--format=%ae').toString().trim()).toBe(supplied.email);
+  expect(await f.workspaces.changeGitSequence(f.copy.sessionId, command)).toEqual(receipt);
+  expect(await f.read()).toEqual(gitAuthorView('remembered', replacement));
+});
+
+it('keeps the previous project author when a running rebase is cancelled', async () => {
+  const f = await authorFixture();
+  await f.remember();
+  git(f.other.path, 'commit', '--allow-empty', '-qm', 'topic');
+  git(f.copy.path, 'commit', '--allow-empty', '-qm', 'local');
+  const command = {
+    ...(await f.start('rebase', 'cancel_rebase')),
+    author: replacement,
+    runHooks: true,
+  };
+  const marker = join(f.root, 'running');
+  writeFileSync(
+    join(f.original, '.git', 'hooks', 'pre-rebase'),
+    `#!/bin/sh\ntouch "${marker}"\nexec sleep 30\n`,
+    { mode: 0o755 },
+  );
+  const running = f.workspaces.changeGitSequence(f.copy.sessionId, command);
+  try {
+    await vi.waitFor(() => expect(readFileSync(marker, 'utf8')).toBe(''), { timeout: 10_000 });
+    expect(await f.read()).toEqual(gitAuthorView('remembered'));
+  } finally {
+    await f.workspaces.cancelGitAdvanced(f.copy.sessionId, command.operationId);
+  }
+  expect(await running).toMatchObject({
+    state: 'cancelled',
+    result: { kind: 'error', error: { code: 'TARGET_TERMINAL' } },
+  });
+  expect(f.head()).toBe(command.expect.head);
+  expect(await f.read()).toEqual(gitAuthorView('remembered'));
+});
 
 function deferWithFailedVerification(db: Db, sessionId: string, clock: FakeClock) {
   db.prepare(`INSERT INTO verifications

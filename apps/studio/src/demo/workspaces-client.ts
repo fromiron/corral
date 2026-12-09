@@ -1,4 +1,4 @@
-import type { WorkspacesApi } from '@corral/client';
+import { ApiError, type WorkspacesApi } from '@corral/client';
 import type { CorralRepository, RuntimeTransport } from '@corral/core';
 import type { DemoWorkspaceCall } from '../runtime.ts';
 
@@ -74,6 +74,10 @@ export function createDemoWorkspaces(
     openSubSession: noGit,
     compareLaunch: noGit,
     parentMerge: noGit,
+    projectGitAuthor: async () => ({ source: 'none', author: null }),
+    rememberProjectGitAuthor: async () => {
+      throw new ApiError(501, 'COMMAND_NOT_SUPPORTED', 'COMMAND_NOT_SUPPORTED');
+    },
     commandReport: noCheckpoints,
     commandOutput: noCheckpoints,
     stopCommand: noCheckpoints,

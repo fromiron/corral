@@ -2,7 +2,13 @@ import { z } from 'zod';
 import type { ErrorCode } from './errors.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
-import { GitAuthor, GitDiffRequest, type GitFileSide, GitOid } from './user-git.ts';
+import {
+  GitAuthor,
+  GitDiffRequest,
+  type GitFileSide,
+  GitOid,
+  type GitOperationAuthor,
+} from './user-git.ts';
 import { type WorkbenchOperation, WorkspaceTarget } from './workbench.ts';
 
 export const GitHunksRequest = GitDiffRequest.extend({
@@ -49,7 +55,6 @@ export interface GitSequenceState {
   workingTreeHash: string;
   sequence: GitSequence | null;
   conflicts: string[];
-  /** Null means this state was not started or continued by a Corral operation. */
   ownerOperationId: string | null;
   localBranches: { name: string; oid: string }[];
 }
@@ -105,10 +110,9 @@ export type GitSequenceCommand = z.infer<typeof GitSequenceCommand>;
 export type GitAdvancedCommand = GitHunkWrite | GitSequenceCommand;
 export interface GitAdvancedIntent {
   command: GitAdvancedCommand;
-  /** The exact index content prepared before publication or process start. */
+  author?: GitOperationAuthor;
   expectedIndexHash?: string;
   sequenceBefore?: GitSequence | null;
-  /** Frozen local branch commit; never a remote operation. */
   branchCommit?: string;
 }
 export interface GitAdvancedOperation extends WorkbenchOperation {

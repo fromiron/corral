@@ -14,11 +14,6 @@ import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { GitError, git, gitText } from './git.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
 
-// User Git writes. Separate from the snapshot helper in git.ts, which keeps
-// hooks off for every internal call: here the repository's own hooks run when the person asks,
-// identity and signing come only from the allowed config keys, and each Git process is an owned
-// process group so cancellation and timeouts confirm cleanup.
-
 const BASE_CONFIG = [
   'core.fsmonitor=false',
   'core.pager=cat',
@@ -51,28 +46,12 @@ export class GitWriteError extends ToolRefusal {
   }
 }
 
-/** The person's identity and signing settings, read from local and global config only. */
-export async function gitIdentity(root: string): Promise<Record<string, string>> {
-  const values: Record<string, string> = {};
-  for (const key of GIT_IDENTITY_KEYS) {
-    try {
-      const value = await gitText(root, ['config', '--get', key], { GIT_NO_LAZY_FETCH: '1' });
-      if (value) values[key] = value;
-    } catch (error) {
-      if (!(error instanceof GitError) || error.code !== 1) throw error;
-    }
-  }
-  return values;
-}
-
 export function signingRequired(identity: Record<string, string>) {
   return /^(true|yes|on|1)$/i.test(identity['commit.gpgsign'] ?? '');
 }
 
 function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
   if (remote) {
-    // Remote work in a trusted project uses the person's own Git setup: credential helpers,
-    // SSH agent and global config. Prompts stay off; nothing waits for input.
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: process.env.HOME ?? '',
@@ -97,7 +76,6 @@ function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
     LANG: 'C.UTF-8',
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
-    // Allowed identity keys arrive as -c flags; nothing else from the global file applies.
     GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
     GIT_NO_LAZY_FETCH: '1',
     GIT_LITERAL_PATHSPECS: '1',
@@ -109,7 +87,6 @@ function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
 }
 
 export interface GitWriteRun {
-  /** Kills the owned Git process group, hooks included. */
   cancel(): void;
   done: Promise<{ code: number | null; stderr: string; cancelled: boolean; cleaned: boolean }>;
 }
@@ -149,7 +126,6 @@ function run(
     child.once('close', (code) => resolve(code));
   }).then(async (code) => {
     clearTimeout(timeout);
-    // Hooks may leave children behind; the receipt waits for the whole group.
     killProcessGroup(child);
     const cleaned = child.pid ? await processGroupGone(child.pid, timers) : true;
     return { code, stderr: stderr.trim(), cancelled, cleaned };
@@ -183,7 +159,6 @@ function failure(stderr: string, signing: boolean, hooks: boolean): GitWriteErro
   return new GitWriteError('POLICY_ERROR', message);
 }
 
-/** A Git step before the effect (e.g. write-tree) can also meet another writer's lock. */
 export function lockFailure(error: unknown): GitWriteError | null {
   return error instanceof GitError && /index\.lock/i.test(error.message)
     ? new GitWriteError('RESOURCE_CAPACITY', error.message, 'locked')
@@ -247,7 +222,6 @@ export interface GitWritePlan {
   hooks: boolean;
 }
 
-/** Builds the Git invocation for one command; refuses before any effect when it cannot run. */
 export function planGitWrite(
   command: GitWriteCommand,
   identity: Record<string, string>,
@@ -314,7 +288,6 @@ export function planGitWrite(
     };
   if (command.kind === 'unstage')
     return {
-      // An unborn HEAD has nothing to restore from; removing the entries is the same result.
       args: head ? ['reset', '-q', head, ...pathspec] : ['rm', '--cached', '-q', '-r', ...pathspec],
       config: [],
       input: paths,
@@ -328,17 +301,18 @@ export function planGitCommit(
   command: { message: string; runHooks: boolean; author?: GitAuthor },
   identity: Record<string, string>,
 ): GitWritePlan {
-  const author: GitAuthor | undefined = command.author ?? configuredAuthor(identity);
-  if (!author)
-    throw new GitWriteError(
-      'CAPABILITY_DENIED',
-      'Git has no author name and email for this commit',
-      'author_missing',
-    );
+  const name = command.author?.name ?? identity['user.name'];
+  const email = command.author?.email ?? identity['user.email'];
+  if (!name || !email)
+    throw new GitWriteError('GIT_AUTHOR_REQUIRED', 'GIT_AUTHOR_REQUIRED', 'author_missing');
   const signing = signingRequired(identity);
   const config = [
-    `user.name=${author.name}`,
-    `user.email=${author.email}`,
+    `user.name=${name}`,
+    `user.email=${email}`,
+    `author.name=${name}`,
+    `author.email=${email}`,
+    `committer.name=${name}`,
+    `committer.email=${email}`,
     ...GIT_IDENTITY_KEYS.filter(
       (key) => key !== 'user.name' && key !== 'user.email' && identity[key] !== undefined,
     ).map((key) => `${key}=${identity[key]}`),
@@ -358,12 +332,6 @@ export function planGitCommit(
     signing,
     hooks: command.runHooks,
   };
-}
-
-function configuredAuthor(identity: Record<string, string>): GitAuthor | undefined {
-  const name = identity['user.name'];
-  const email = identity['user.email'];
-  return name && email ? { name, email } : undefined;
 }
 
 export function startGitWrite(
@@ -391,7 +359,6 @@ export function startGitWrite(
   );
 }
 
-/** Sequencer steps reuse the same owned process and signing policy; no editor may wait for input. */
 export interface GitPlanProcessOptions {
   owner: string;
   onSpawn(pid: number): void;
@@ -432,7 +399,6 @@ export function gitWriteFailure(
   return failure(result.stderr, plan.signing, plan.hooks);
 }
 
-/** The Git directory of a linked worktree, where its own index and index.lock live. */
 export async function gitDir(root: string) {
   const dir = await gitText(root, ['rev-parse', '--git-dir']);
   return isAbsolute(dir) ? dir : join(root, dir);
@@ -442,8 +408,6 @@ export async function indexLocked(root: string) {
   return existsSync(join(await gitDir(root), 'index.lock'));
 }
 
-/** A commit's first parent and whether it carries a signature, read back after the effect. */
-/** The remote branch as the remote reports it now (null when it does not exist). */
 export async function remoteBranch(root: string, remote: string, branch: string, pinned = false) {
   const ref = `refs/heads/${branch}`;
   const { stdout } = pinned
@@ -456,7 +420,6 @@ export async function remoteBranch(root: string, remote: string, branch: string,
   return null;
 }
 
-/** A remote read with the same environment as fetch/pull/push. */
 export function gitRemoteRead(root: string, args: string[], env?: Record<string, string>) {
   return git(root, args, {
     env: { GIT_CONFIG_NOSYSTEM: '0', ...environment(false, true), ...env } as Record<

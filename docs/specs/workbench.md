@@ -315,6 +315,10 @@ Git 패널은 기존 Corral snapshot 변경 검토와 별도로 실제 사용자
 
 같은 Git 창이 신뢰한 프로젝트의 Worktree에서 파일 단위 stage/unstage와 commit을 한다. 원본 폴더에는 쓰기 조작이 없다. commit은 확인한 staged 목록 그대로 index를 기록하고 unstaged·untracked 변경은 남긴다. 모든 쓰기는 인간 operation receipt로 접수해 공통 예약을 거치며 같은 ID 재요청은 원래 결과를 돌려준다. 응답을 받지 못한 변경은 다시 열 때 같은 ID로 조회하고 새로 보내지 않는다. hook은 "hook 실행"을 켠 commit에서만 저장소 설정대로 실행한다. 작성자·서명은 Git 설정의 허용 키(`user.name`, `user.email`, `commit.gpgsign`, `gpg.format`, `user.signingkey`, `gpg.program`, `gpg.ssh.program`)만 읽고, 서명이 요구됐는데 실패하면 서명 없는 commit을 만들지 않고 거절한다.
 
+`GET /api/v1/projects/:projectId/git-author`는 프로젝트의 Git 작성자를 `{ source, author }`로 돌려준다. Corral에 기억한 이름과 이메일이 있으면 `remembered`, 없으면 연결한 저장소의 Git 설정에서 두 값이 모두 있을 때 `git`이다. 저장소가 없는 프로젝트에서는 사용자의 Git 설정을 읽는다. 어느 쪽에도 완전한 작성자가 없으면 `{ source: 'none', author: null }`이다. `PUT`으로 `{ name, email }`을 보내면 그 프로젝트에 기억하고 `remembered` 값을 돌려준다. 다른 프로젝트의 작성자와 Git 설정 파일은 바뀌지 않는다.
+
+commit, merge, rebase, continue는 영수증 접수 뒤 요청의 작성자, 기억한 작성자, Git 설정 순으로 한 번 결정한다. 이름과 이메일을 구하지 못하면 Git에 쓰기 전에 `GIT_AUTHOR_REQUIRED`로 끝난다. 사람은 작성자를 넣은 새 요청으로 다시 시도할 수 있다. 사용한 이름·이메일·출처(`provided`, `remembered`, `git`)는 영수증의 `result.intent.author`에 남는다. rebase에서 이 정보는 새 커밋의 커미터이며 원래 커밋의 작성자는 유지한다. 성공한 명령에 사람이 실어 보낸 값만 Corral이 기억한다. 실패·취소·결과 미확정은 작성자를 바꾸지 않는다. 같은 요청을 다시 보내면 최초 영수증을 돌려주며, 그사이 바꾼 프로젝트 작성자도 유지한다.
+
 "브랜치·원격" 접힘 영역은 detached 사본에 새 branch를 만들어 연결하고, 다른 local branch로 전환하며, fetch·fast-forward 전용 pull·force 없는 push를 같은 receipt 규칙으로 한다. 추적 변경이나 미저장 문서가 있으면 전환하지 않는다. 공유를 허용하지 않는 서버에서는 활성 writer가 있어도 전환하지 않는다(로컬 host는 [공유 개발 모드](#공유-개발-모드)). 원본이나 다른 사본에서 checkout 중인 branch는 Git의 거절을 그대로 보인다. 원격 작업은 신뢰 프로젝트에서 사용자의 credential helper·SSH agent를 쓰며 prompt를 띄우지 않는다. push 응답을 잃으면 원격 ref를 다시 읽어 판정하고 다시 보내지 않는다. 블라인드 `--force`와 범용 reset·clean은 금지한다.
 
 ## Git hunk와 충돌 해결
@@ -324,6 +328,8 @@ hunk는 실제 사용자 index의 선택 stage/unstage다. Corral snapshot의 hu
 충돌 보기의 base/ours/theirs는 Git index의 stage 1/2/3이며 현재 디스크 파일을 별도로 비교한다. 지원되는 텍스트 충돌은 기존 문서 편집기로 열고 hash CAS 저장으로 해결한다. 미저장·저장 결과 미확인·충돌 초안을 자동 저장하거나 덮지 않는다. **충돌 파일의 stage는 파일 전체 stage와 같이 실행 시점의 디스크 내용을 index에 넣는 행동**이다. 화면에서 변경 여부를 다시 읽더라도 그 검사와 Git stage 사이의 외부 파일 쓰기를 원자적으로 잠그지는 않는다. 편집기의 CAS 저장이나 선택 hunk의 정확한 patch 적용과 같은 보장으로 표시하지 않는다.
 
 merge/rebase는 깨끗한 Worktree의 local branch에서 사람이 선택한 다른 local branch commit을 대상으로 명시 시작한다. target·HEAD/index·작업 파일 hash·선택 branch OID와 sequencer identity를 확인하며 외부 원격 작업은 하지 않는다. continue/abort는 Corral이 시작하거나 이어서 실행한 소유 기록이 있는 지원 상태에만 제공한다. 지원 rebase는 `pick`만 있는 todo/done으로 제한하며 exec·편집 명령·squash/fixup·autostash·update-refs·사용자 지정 전략과 외부 sequencer는 이유를 표시하고 거절한다. Git의 `interactive` 표식 하나만으로 일반 merge-backend rebase를 interactive 작업으로 판정하지 않는다.
+
+충돌 없는 merge는 검토한 시작 명령 하나로 병합 커밋을 만든다. 선택한 커밋이 이미 포함됐으면 현재 HEAD를 돌려준다. 완료한 merge·rebase·continue의 영수증은 `state: 'succeeded'`, `result.kind: 'applied'`, `result.sequence: null`이고 `result.head`는 확인한 마지막 커밋이다. 충돌로 멈추면 `result.kind: 'conflicted'`와 진행 중인 `sequence`를 돌려준다. 시작 명령은 성공했으므로 이때 직접 입력한 작성자도 기억한다. 해결 후 continue하면 그 명령에서 사용한 작성자가 continue 영수증에 남는다. abort는 작성자가 없어도 되며 완료 영수증의 kind는 `git.abort`다.
 
 시작·continue는 기존 작성자·서명·명시 hook 실행 정책과 소유 process group을 사용한다. 서명 정책이 맞지 않으면 서명 없이 계속하지 않는다. abort는 되돌릴 HEAD와 영향을 받는 파일을 확인하고 변경 손실에 명시 동의해야 하며 열린 dirty/pending 문서가 있으면 막는다. receipt는 command ID와 요청 내용에 고정하고 중복·응답 유실 때 같은 ID로 상태를 확인한다. 충돌로 멈춘 상태, 완료, 실패, 종료·결과 불확실을 구분하며 process 정리와 Git 재확인이 끝나기 전에 불확실 owner를 해제하지 않는다. 원본 폴더 쓰기와 자동 merge는 제공하지 않는다.
 
