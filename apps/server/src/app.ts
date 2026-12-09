@@ -160,6 +160,7 @@ import {
   type ExternalAgentCatalogProvider,
   type ExternalWriteCheck,
 } from './acp-registry/service.ts';
+import { CliStart, startCliRun } from './cli-runs.ts';
 import { CliSessionImport, type CliSessionImportOptions } from './cli-session-import.ts';
 import { clientErrorHandler } from './client-errors.ts';
 import { pinContext } from './context-pins.ts';
@@ -253,6 +254,7 @@ import { SessionSearch } from './session-search.ts';
 import { SessionTriage } from './session-triage.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
+import { publishStudio } from './studio-runtime.ts';
 import { openComparison, openSubSession, recordBranchRequest } from './sub-sessions.ts';
 import {
   configRevision,
@@ -1128,6 +1130,7 @@ async function createCorralServer(
   // ── session ────────────────────────────────────────────────────────────────
   app.get('/api/v1/health', async () => ({
     ok: true,
+    studio: studioPage !== null,
     schemaVersion: SCHEMA_VERSION,
     version: options.version ?? packageJson.version,
     backendSessionId,
@@ -2126,6 +2129,19 @@ async function createCorralServer(
       files.sessionTrusted(sessionId)
         ? harnesses.sessionDefault()
         : null,
+  });
+  app.post('/api/v1/cli/runs', async (request, reply) => {
+    const body = parse(CliStart, request, reply);
+    if (!body) return reply;
+    if ('definition' in body) {
+      const refusal = externalRoleRefusal(body.definition.roles);
+      if (refusal) return fail(reply, 'CAPABILITY_DENIED', refusal);
+    }
+    const resend = coordinator.hasStartCommand(body.commandId);
+    const result = await startCliRun(body, coordinator, corrals, clock, db);
+    return reply
+      .code(result.receipt.error ? STATUS[result.receipt.error.code] : resend ? 200 : 201)
+      .send(result);
   });
   app.post('/api/v1/runs', async (request, reply) => {
     const parsed = CreateRunRequest.safeParse(request.body);
@@ -5546,6 +5562,8 @@ async function createCorralServer(
   const address = app.server.address();
   port = typeof address === 'object' && address ? address.port : port;
   const url = `http://127.0.0.1:${port}`;
+  if (studioPage !== null)
+    resources.defer(publishStudio(url, workspace.id, backendSessionId, token));
 
   return {
     url,

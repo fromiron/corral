@@ -1,5 +1,13 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +53,155 @@ function runtime(beforeReply?: () => Promise<void>) {
 }
 
 describe('CLI command/query parity', () => {
+  it('ignores a stale Studio record and refuses explicit nonloopback and foreign workspace links', async () => {
+    const cwd = workspace(),
+      second = workspace(),
+      state = workspace(),
+      lines: string[] = [];
+    vi.stubEnv('XDG_RUNTIME_DIR', state);
+    const server = await startCorralServer({
+      workspace: cwd,
+      staticDir: studioFixture(cwd),
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      port: 0,
+    });
+    const id = readFileSync(join(cwd, '.corral', 'workspace-id'), 'utf8').trim();
+    const record = join(state, 'corral', id, 'server-runtime.json');
+    const saved = readFileSync(record, 'utf8');
+    const file = join(cwd, 'team.json');
+    writeFileSync(file, JSON.stringify(linearCorral(['writer'])));
+    const run = (root: string, link?: string) =>
+      runCli(['exec', file, '--demo', '--json', ...(link ? ['--studio', link] : [])], {
+        cwd: root,
+        signal: new AbortController().signal,
+        write: (line) => lines.push(line),
+      });
+    try {
+      expect(await run(cwd, 'http://example.invalid/#bootstrap=private-value')).toBe(1);
+      const other = await startCorralServer({
+        workspace: second,
+        agents: new ScriptedAgentAdapter({ turns: 1 }),
+        port: 0,
+      });
+      await other.close();
+      expect(await run(second, server.bootstrapUrl)).toBe(1);
+      expect(server.coordinator.listRuns()).toHaveLength(0);
+      expect(lines.join(' ')).not.toContain('private-value');
+      expect(lines.join(' ')).not.toContain(JSON.parse(saved).bootstrap);
+    } finally {
+      await server.close();
+    }
+    try {
+      writeFileSync(record, saved, { mode: 0o600, flag: 'wx' });
+      expect(await run(cwd)).toBe(0);
+      expect(existsSync(record)).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
+  it.each(['approval', 'question'] as const)(
+    'attached exec leaves a live %s on the same Studio Run',
+    async (kind) => {
+      const cwd = workspace(),
+        state = workspace(),
+        lines: string[] = [];
+      vi.stubEnv('XDG_RUNTIME_DIR', state);
+      const definition = linearCorral(['writer']);
+      const node = definition.nodes.find((n) => n.type === 'output');
+      if (node?.type === 'output') node.requireApproval = kind === 'approval';
+      if (kind === 'question') definition.roles[0]!.allowedCollaborationTools.push('ask_user');
+      const question = {
+        key: 'format',
+        questions: [{ id: 'format', kind: 'text', prompt: 'Choose a format' }],
+      };
+      const agents = new ScriptedAgentAdapter({
+        turns: 1,
+        script: async (_input, host) => {
+          if (kind === 'question') await host.invokeTool({ name: 'ask_user', args: question });
+          return null;
+        },
+      });
+      const server = await startCorralServer({
+        workspace: cwd,
+        staticDir: studioFixture(cwd),
+        agents,
+        port: 0,
+      });
+      const id = readFileSync(join(cwd, '.corral', 'workspace-id'), 'utf8').trim();
+      const record = join(state, 'corral', id, 'server-runtime.json');
+      try {
+        const path = join(cwd, 'team.json');
+        writeFileSync(path, JSON.stringify(definition));
+        const result = await runCli(
+          [
+            'exec',
+            path,
+            '--demo',
+            '--json',
+            ...(kind === 'question' ? ['--studio', server.bootstrapUrl] : []),
+          ],
+          { cwd, signal: new AbortController().signal, write: (line) => lines.push(line) },
+        );
+        expect(result).toBe(3);
+        const report = JSON.parse(lines[0]!);
+        expect(report).toMatchObject({
+          status: kind === 'question' ? 'needs_input' : 'awaiting_user',
+          runUrl: server.url + '/runs/' + report.runId,
+        });
+        expect(lines.join(' ')).not.toContain(server.bootstrapUrl.split('#bootstrap=')[1]!);
+        expect(statSync(record).mode & 0o777).toBe(0o600);
+        const transport = new InProcessTransport(server.coordinator);
+        const p = (await transport.getSnapshot(report.runId)).projection;
+        expect(p.status).toBe('awaiting_user');
+        expect(
+          server.coordinator.listRuns().find((r) => r.runId === report.runId)?.sessionId,
+        ).toBeTruthy();
+        const approval = Object.values(p.approvals).find((a) => a.status === 'pending');
+        const q = report.pendingInput?.[0];
+        const cmd =
+          kind === 'approval'
+            ? {
+                type: 'resolve_approval' as const,
+                payload: {
+                  approvalId: approval!.approvalId,
+                  decision: 'approve' as const,
+                  subjectVersionId: approval!.subjectVersionIds[0]!,
+                },
+              }
+            : {
+                type: 'answer_user' as const,
+                payload: {
+                  requestId: q.requestId,
+                  attemptNo: q.attemptNo,
+                  executionId: q.executionId,
+                  schemaHash: q.schemaHash,
+                  answers: [{ questionId: 'format', text: 'Table' }],
+                },
+              };
+        expect(
+          (
+            await transport.sendCommand({
+              ...cmd,
+              schemaVersion: '0.1',
+              runId: report.runId,
+              commandId: 'answer',
+              expectedControlRevision: p.controlRevision,
+            })
+          ).error,
+        ).toBeUndefined();
+        expect(
+          (await waitForProjection(transport, report.runId, (p) => p.status === 'succeeded'))
+            .status,
+        ).toBe('succeeded');
+      } finally {
+        await server.close();
+        vi.unstubAllEnvs();
+      }
+      expect(existsSync(record)).toBe(false);
+    },
+    30000,
+  );
+
   it('sets, reads and clears one conversation goal through explicit exec text', async () => {
     const cwd = workspace(),
       output: string[] = [];
