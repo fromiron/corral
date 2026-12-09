@@ -1678,7 +1678,7 @@
     "resumed": "You resumed the run",
     "cancel_requested": "You asked to cancel",
     "cancel_confirmed": "Cancellation confirmed",
-    "backend_restarted": "The local server restarted; nothing was resumed automatically",
+    "backend_restarted": "The local server restarted",
     "required_task_cancelling": "A required task is being cancelled",
     "cancellation_cleanup_failed": "Cancellation could not clean up",
     "termination_unconfirmed": "Stopping could not be confirmed",
@@ -4639,6 +4639,36 @@
       "refused": "No change was applied. Prepare a fresh preview."
     },
     "attachSelected": "Attach selected changes"
+  },
+  "InterruptedWork": {
+    "setting": "Automatically resume interrupted runs",
+    "pending": "Checking whether this run can resume…",
+    "resumed": "Resumed",
+    "notResumed": "Not resumed",
+    "decision": "{status} · {reason}",
+    "openPrevious": "Open previous run",
+    "openContinued": "Open continued run",
+    "readFailed": "Couldn’t read the recovery record",
+    "conflict": "The setting changed elsewhere",
+    "triggers": {
+      "server_restart": "Server restarted",
+      "provider_stream_cut": "Model response was interrupted",
+      "adapter_worker_lost": "Agent worker stopped",
+      "host_slot_lost": "Execution host became unavailable"
+    },
+    "reasons": {
+      "disabled": "Auto-resume is off",
+      "waiting_for_person": "Was waiting for you",
+      "stop_requested": "A stop was requested",
+      "conversation_settled": "Conversation settled",
+      "conversation_archived": "Conversation archived",
+      "superseded": "A newer request is in this conversation",
+      "retry_owned": "A separate retry handles this run",
+      "recovery_limit": "Resumed three times in five minutes",
+      "unsupported_interruption": "This interruption needs a new request",
+      "target_gone": "Conversation or working folder unavailable",
+      "admission_refused": "A new run couldn’t start"
+    }
   },
   "RuntimeRecovery": {
     "title": "Runtime recovery",

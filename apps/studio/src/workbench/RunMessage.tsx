@@ -76,6 +76,7 @@ import { DelegationLines } from './DelegationLines.tsx';
 import { type ChatDensity, preferences } from './preferences.ts';
 import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
 import { ReplyBody } from './ReplySelection.tsx';
+import { RecoveryOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { TurnProcess, useStepName } from './TurnProcess.tsx';
 import { useCorralRun } from './useCorralChat.ts';
@@ -838,7 +839,19 @@ export function RunMessage({
             label={label}
             open={processOpen}
             onOpenChange={choose}
-            trailing={runLine}
+            trailing={
+              projection.recoveryOf ? (
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                  <RecoveryOrigin
+                    sourceRunId={projection.recoveryOf.sourceRunId}
+                    sessionId={sessionId}
+                  />
+                  {runLine}
+                </span>
+              ) : (
+                runLine
+              )
+            }
             role={leadExecution ? label(leadExecution.nodeId) : null}
             status={status}
             failed={failed}
