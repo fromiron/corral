@@ -48,22 +48,29 @@ const picker = (
 ) => shown(<PermissionModePicker variant={variant} value={value} onChange={onChange} />);
 
 async function open(chip: HTMLElement) {
+  await vi.waitFor(
+    () => {
+      expect(chip.getAttribute('aria-expanded')).not.toBe('true');
+      expect(document.querySelector('[role="listbox"]:not([data-closed])')).toBeNull();
+    },
+    { timeout: 10000 },
+  );
   await act(async () => {
     chip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     chip.click();
   });
   return vi.waitFor(
     () => {
+      expect(chip.getAttribute('aria-expanded')).toBe('true');
       const rows = [
         ...document.querySelectorAll<HTMLElement>(
           '[role="listbox"]:not([data-closed]) [data-value]',
         ),
       ];
-      expect(chip.getAttribute('aria-expanded')).toBe('true');
       expect(rows.length).toBeGreaterThan(0);
       return rows;
     },
-    { timeout: 10_000 },
+    { timeout: 10000 },
   );
 }
 
@@ -71,13 +78,6 @@ async function pick(chip: HTMLElement, value: string) {
   const row = (await open(chip)).find((item) => item.getAttribute('data-value') === value);
   if (!row) throw new Error(`no row ${value}`);
   await act(async () => row.click());
-  await vi.waitFor(
-    async () => {
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 16)));
-      expect(chip.getAttribute('aria-expanded')).toBe('false');
-    },
-    { timeout: 10_000 },
-  );
 }
 
 // features/composer-flow.md "화면 틀": only a default may give its name up for a mark on a narrow

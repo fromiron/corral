@@ -2356,6 +2356,12 @@
     "authorExecution": "execution {number}"
   },
   "Projects": {
+    "pinProject": "Pin project",
+    "unpinProject": "Unpin project",
+    "removeProject": "Remove project",
+    "removeNamed": "Remove {name}?",
+    "removeKeeps": "Files and conversations are kept.",
+    "remove": "Remove",
     "defaultName": "My project",
     "label": "Project",
     "switcher": "Current project",
@@ -2429,6 +2435,16 @@
     }
   },
   "Sessions": {
+    "titleActions": {
+      "regenerate": "Regenerate title",
+      "pending": "Regenerating…",
+      "copyLink": "Copy link",
+      "copyId": "Copy ID",
+      "noMessages": "Send a message first.",
+      "changed": "The title changed. Try again.",
+      "failed": "Could not generate a title.",
+      "copyFailed": "Could not copy."
+    },
     "scheduledRequest": "Scheduled request",
     "notFound": "This conversation is no longer available.",
     "heading": "Conversations",
@@ -3166,6 +3182,13 @@
     "commands": "Commands",
     "references": "References",
     "noCommand": "No matching command.",
+    "noSkill": "No matching skills",
+    "noGitHub": "No matching issues or PRs",
+    "removeSkill": "Remove {name}",
+    "gitHubKind": {
+      "issue": "Issue",
+      "pull_request": "PR"
+    },
     "noReference": "No matching files, folders, results, runs or roles.",
     "unreadLine": "Could not read {what}.",
     "unread": {
@@ -3181,6 +3204,7 @@
       "run": "Runs",
       "role": "Roles",
       "thread": "Conversations",
+      "skill": "Skills",
       "github_number": "Issues and pull requests"
     },
     "fromRun": "from run-{number}",
@@ -4429,7 +4453,10 @@
     "compactRequest": "Compact at next safe boundary",
     "compactHint": "Queues history compaction after current tools and questions settle. Current work and permissions stay in place.",
     "compactUnavailable": "Compaction could not be sent.",
-    "compactNoExecution": "No execution is still running, so compaction was not sent.",
+    "compactNoExecution": "Send a request, then compact while it’s running.",
+    "compactChanged": "The run changed. Try again.",
+    "compactUnsupported": "This run does not support compaction.",
+    "compactPending": "Compaction is already pending.",
     "compactNotLive": "Manual compaction is only available during a live run.",
     "compactCancelling": "This run is stopping, so compaction was not sent.",
     "compactAmbiguous": "More than one execution is still running, so compaction was not sent.",
@@ -5646,6 +5673,8 @@
     "attachFailed": "Could not attach the entry."
   },
   "DevTasks": {
+    "add": "Add task",
+    "project": "Project",
     "title": "Tasks",
     "scripts": "Package scripts",
     "run": "Run {script}",

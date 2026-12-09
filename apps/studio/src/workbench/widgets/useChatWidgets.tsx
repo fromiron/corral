@@ -34,7 +34,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useRemembered } from '../../pages/Workbench.tsx';
 import { useModelPrices } from '../../prices.ts';
 import { useServices } from '../../services.tsx';
-import { type CompactReason, compactTarget } from '../compactTarget.ts';
+import { type CompactReason, compactRefusal, compactTarget } from '../compactTarget.ts';
 import { useQuestionNotice } from '../questionNotice.ts';
 import { readRunView } from '../readRunView.ts';
 import { type AttachedReference, attachedReferences } from './attachedReferences.ts';
@@ -486,6 +486,7 @@ function useChatWidgetState(
   const tools = runToolRows(projection);
   const currentTool = tools.find((row) => row.tone === 'running') ?? null;
   const resultText = useTranslations('Results');
+  const compactText = useTranslations('RunStatus');
   const turnText = useTranslations('Turn');
   const listed = projection ? runResults(projection) : null;
   const resultItems = (
@@ -637,6 +638,7 @@ function useChatWidgetState(
       projection,
       context.executionId,
       compactions,
+      compactText,
     ),
     activity,
     plan: {
@@ -670,6 +672,7 @@ function compactionControl(
     phase: NonNullable<ChatWidgetModel['compaction']>['phase'];
     automatic?: boolean;
   }[],
+  translate: (key: ReturnType<typeof compactRefusal>) => string,
 ): NonNullable<ChatWidgetModel['compaction']> {
   const decision = compactTarget(projection, executionId);
   const targetId = decision.ok ? decision.executionId : executionId;
@@ -692,9 +695,9 @@ function compactionControl(
           expectedControlRevision: next.expectedControlRevision,
           payload: { executionId: next.executionId, attemptNo: next.attemptNo },
         });
-        return receipt.error?.message ?? null;
-      } catch (failure) {
-        return failure instanceof Error ? failure.message : String(failure);
+        return receipt.error ? translate(compactRefusal(receipt.error.reason)) : null;
+      } catch {
+        return translate(compactRefusal());
       }
     },
   };

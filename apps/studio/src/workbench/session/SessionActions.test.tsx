@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError, RestCorralRepository } from '@corral/client';
 import type { CorralSummary, WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,11 +17,14 @@ const services = vi.hoisted(() => ({
     getSession: (() => {}) as (...args: unknown[]) => unknown,
   },
   mode: 'server',
+  live: true,
+  models: { profiles: vi.fn() },
+  navigate: vi.fn(),
   terminals: {},
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => services }));
 vi.mock('@tanstack/react-router', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => services.navigate,
   useRouter: () => ({ invalidate: vi.fn(async () => {}) }),
 }));
 vi.mock('../ChatView.tsx', () => ({ useChatDensityRow: () => () => null }));
@@ -28,12 +32,17 @@ vi.mock('../ChatView.tsx', () => ({ useChatDensityRow: () => () => null }));
 Element.prototype.getAnimations ??= () => [];
 const cleanup: (() => Promise<void>)[] = [];
 beforeEach(() => {
+  services.models.profiles.mockResolvedValue([
+    { profileId: 'writer', available: true, method: 'key' },
+  ]);
+  services.navigate.mockClear();
   services.repository.updateSession = vi.fn();
   // Unless a test says otherwise, the session cannot be read again.
   services.repository.getSession = vi.fn(async () => null);
 });
 afterEach(async () => {
   for (const dispose of cleanup.splice(0)) await dispose();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -363,6 +372,88 @@ function visibleText(element: Element) {
 }
 const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 const menuItem = (name: string) => menuItems().find((row) => visibleText(row) === name);
+
+it('regenerates from the header menu and copies the canonical link and ID without route state', async () => {
+  const regenerate = vi
+    .spyOn(RestCorralRepository.prototype, 'regenerateTitle')
+    .mockResolvedValue({ title: 'New title', revision: 5 });
+  const write = vi.fn(async (_text: string) => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
+  const { actionsMenu } = await mountCriteria();
+  const open = () => act(async () => actionsMenu!.click());
+  await open();
+  const names = menuItems().map(visibleText);
+  const rename = names.indexOf(messages.Desktop.rename);
+  expect(names.slice(rename + 1, rename + 4)).toEqual(['Regenerate title', 'Copy link', 'Copy ID']);
+  expect(menuItem('Model settings')).toBeUndefined();
+  await act(async () => menuItem('Regenerate title')!.click());
+  expect(regenerate).toHaveBeenCalledWith('session', {
+    operationId: expect.any(String),
+    expectedRevision: 4,
+  });
+  await open();
+  await act(async () => menuItem('Copy link')!.click());
+  expect(write).toHaveBeenLastCalledWith(new URL('/sessions/session', window.location.origin).href);
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(messages.MessageBody.copied);
+  await open();
+  await act(async () => menuItem('Copy ID')!.click());
+  expect(write).toHaveBeenLastCalledWith('session');
+});
+
+it('only offers model settings below disabled regeneration when no usable model is available', async () => {
+  services.models.profiles.mockResolvedValue([]);
+  const { actionsMenu } = await mountCriteria();
+  await act(async () => actionsMenu!.click());
+  const regenerate = menuItem('Regenerate title');
+  expect(regenerate?.getAttribute('aria-disabled')).toBe('true');
+  expect(visibleText(regenerate!.nextElementSibling!)).toBe('Model settings');
+  await act(async () => menuItem('Model settings')!.click());
+  expect(services.navigate).toHaveBeenCalled();
+});
+
+it('reports a stale regenerated title in the rename alert while the saved name remains visible', async () => {
+  vi.spyOn(RestCorralRepository.prototype, 'regenerateTitle').mockRejectedValue(
+    new ApiError(409, 'REVISION_CONFLICT', 'provider details'),
+  );
+  const { actionsMenu } = await mountCriteria();
+  await act(async () => actionsMenu!.click());
+  expect(menuItem('Regenerate title')).toBeDefined();
+  await act(async () => menuItem('Regenerate title')!.click());
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'The title changed. Try again.',
+  );
+  expect(actionsMenu!.getAttribute('aria-label')).toContain('Brief');
+});
+
+it('keeps the title command while waiting and reuses it after a lost response', async () => {
+  const pending = Promise.withResolvers<{ title: string; revision: number }>();
+  const regenerate = vi
+    .spyOn(RestCorralRepository.prototype, 'regenerateTitle')
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue({ title: 'Recovered title', revision: 5 });
+  const { actionsMenu } = await mountCriteria();
+  await act(async () => actionsMenu!.click());
+  await act(async () => menuItem('Regenerate title')!.click());
+  await act(async () => actionsMenu!.click());
+  expect(menuItem('Regenerating…')?.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => pending.reject(new TypeError('connection lost')));
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Could not generate a title.');
+  await act(async () => menuItem('Regenerate title')!.click());
+  expect(regenerate.mock.calls).toHaveLength(2);
+  expect(regenerate.mock.calls[1]).toEqual(regenerate.mock.calls[0]);
+});
+
+it('keeps copy available on an archived conversation and reports a clipboard refusal', async () => {
+  vi.stubGlobal('navigator', {
+    ...navigator,
+    clipboard: { writeText: vi.fn().mockRejectedValue(new Error()) },
+  });
+  const { actionsMenu } = await mountCriteria({ archivedAt: '2026-11-01T00:00:00Z' });
+  await act(async () => actionsMenu!.click());
+  expect(menuItem('Regenerate title')?.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => menuItem('Copy ID')!.click());
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Could not copy.');
+});
 const criteriaBox = () =>
   document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${criteria.label}"]`);
 const button = (name: string) =>
@@ -393,14 +484,19 @@ const describedError = (field: HTMLElement | null) => {
   return id ? document.getElementById(id)?.textContent : undefined;
 };
 
-it('puts Completion criteria after Rename in the session menu, and none of the actions in the path’s session menu', async () => {
+it('puts Completion criteria after the title and copy actions, and none of the actions in the path’s session menu', async () => {
   const f = await mountCriteria();
   await act(async () => f.actionsMenu?.click());
   const names = menuItems().map(visibleText);
-  expect(names.indexOf(criteria.label)).toBe(names.indexOf(messages.Desktop.rename) + 1);
+  expect(names.indexOf(criteria.label)).toBe(
+    names.indexOf(messages.Sessions.titleActions.copyId) + 1,
+  );
   // The more menu keeps its actions in this order.
   const actions = [
     messages.Desktop.rename,
+    messages.Sessions.titleActions.regenerate,
+    messages.Sessions.titleActions.copyLink,
+    messages.Sessions.titleActions.copyId,
     criteria.label,
     messages.Sessions.pin,
     messages.Sessions.archive,

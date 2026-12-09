@@ -25,7 +25,10 @@ export function useComposerIntent({
   ownActive,
   active,
 }: {
-  draft: Pick<ComposerDraftState, 'text' | 'setText' | 'lock' | 'setLock' | 'chosen' | 'setChosen'>;
+  draft: Pick<
+    ComposerDraftState,
+    'text' | 'setText' | 'lock' | 'setLock' | 'chosen' | 'setChosen' | 'skill'
+  >;
   targets: SteerTarget[];
   /** The execution writing the conversation's answer. */
   lead: string | null;
@@ -44,10 +47,10 @@ export function useComposerIntent({
   const waiting = Boolean(active && !TERMINAL_RUN_STATUSES.has(active.status));
   const resolved = resolveIntent({
     running: Boolean(ownActive),
-    targets,
+    targets: draft.skill ? [] : targets,
     lead,
     chosenTarget,
-    lock,
+    lock: draft.skill ? null : lock,
     chosen: draft.chosen,
   });
   const steerTarget = resolved.target ?? '';
@@ -84,7 +87,7 @@ export function useComposerIntent({
     keys: resolved.keys,
     blocked: resolved.blocked,
     // Until the run's record is read, the target is unknown: nothing is sent to a guess.
-    loading: Boolean(ownActive) && !ready && !lock,
+    loading: Boolean(ownActive) && !ready && !lock && !draft.skill,
     intent,
     forKey,
     forChoice,
