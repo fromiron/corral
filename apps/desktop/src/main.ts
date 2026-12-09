@@ -47,6 +47,7 @@ import {
   trayRunState,
 } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
+import { readBundledNotices } from './notices.ts';
 import { DesktopPreviews } from './preview.ts';
 import { forwardPreviewBrowser } from './preview-browser-ipc.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
@@ -1264,6 +1265,7 @@ else {
     });
     handle('open-workspace', chooseWorkspace);
     handle('reopen-workspace', () => reopenWorkspace?.());
+    handle('notices', () => readBundledNotices(join(runtime, 'THIRD-PARTY-NOTICES')));
     handle('shortcuts', (value) => {
       keybindings = desktopAccelerators(value);
       capturingShortcut = Object.keys(value as object).length === 0;

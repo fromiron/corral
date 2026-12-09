@@ -2932,6 +2932,9 @@
     "sidebarCollapseHint": "클릭하여 접기"
   },
   "Desktop": {
+    "viewNotices": "오픈소스 고지 보기",
+    "hideNotices": "오픈소스 고지 닫기",
+    "noticeFile": "고지 파일",
     "conversation": "대화",
     "toLatest": "최신 내용으로",
     "toLatestNew": "최신 내용으로 · 아래에 새 내용",

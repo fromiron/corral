@@ -2932,6 +2932,9 @@
     "sidebarCollapseHint": "Click to collapse"
   },
   "Desktop": {
+    "viewNotices": "View open-source notices",
+    "hideNotices": "Hide open-source notices",
+    "noticeFile": "Notice file",
     "conversation": "Conversation",
     "toLatest": "Jump to latest",
     "toLatestNew": "Jump to latest · New below",

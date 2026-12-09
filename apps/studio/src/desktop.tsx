@@ -1,4 +1,4 @@
-import { Button } from '@corral/react/components';
+import { Button, Select } from '@corral/react/components';
 import { FolderOpen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -33,6 +33,7 @@ interface DesktopBridge extends PreviewBridge {
   pickFolder(): Promise<string | null>;
   openWorkspace(): Promise<void>;
   reopenWorkspace(): Promise<void>;
+  notices(): Promise<{ name: string; text: string }[]>;
   shortcuts(
     bindings: Partial<
       Record<string, { key: string; mod?: boolean; shift?: boolean; alt?: boolean }>
@@ -123,6 +124,8 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   const t = useTranslations('Desktop');
   const [info, setInfo] = useState<DesktopInfo | null>(null);
   const [error, setError] = useState(false);
+  const [notices, setNotices] = useState<Awaited<ReturnType<DesktopBridge['notices']>>>([]);
+  const [noticeName, setNoticeName] = useState('');
   useEffect(() => {
     if (desktop) void desktop.info().then(setInfo, () => setError(true));
   }, []);
@@ -151,6 +154,38 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
               </p>
             ) : null}
           </div>
+          {info && desktop ? (
+            <Button
+              variant="tertiary"
+              aria-expanded={Boolean(noticeName)}
+              onClick={async () => {
+                if (noticeName) return setNoticeName('');
+                setError(false);
+                try {
+                  const list = notices.length ? notices : await desktop.notices();
+                  setNotices(list);
+                  setNoticeName(list[0]?.name ?? '');
+                } catch {
+                  setError(true);
+                }
+              }}
+            >
+              {t(noticeName ? 'hideNotices' : 'viewNotices')}
+            </Button>
+          ) : null}
+        </section>
+      ) : null}
+      {noticeName ? (
+        <section className="min-w-0">
+          <Select
+            label={t('noticeFile')}
+            value={noticeName}
+            options={notices.map(({ name }) => ({ value: name, label: name }))}
+            onValueChange={setNoticeName}
+          />
+          <pre className="mt-3 whitespace-pre-wrap break-words text-body">
+            {notices.find(({ name }) => name === noticeName)?.text}
+          </pre>
         </section>
       ) : null}
       {info ? (
