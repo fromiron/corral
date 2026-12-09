@@ -16,6 +16,7 @@ import { useStore } from 'zustand';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../packages/react/src/stories/fixtures.tsx';
 import { DelegationNavigation } from './DelegationLines.tsx';
+import { SettingsNavigationContext } from './navigation.ts';
 import { changePreferences, parsePreferences, preferences } from './preferences.ts';
 import { RunMessage } from './RunMessage.tsx';
 
@@ -1661,20 +1662,44 @@ it('places only the continued run’s origin beside its run-number button from t
   expect(view.container.textContent).not.toContain('nothing was resumed automatically');
 });
 
-it('marks a run a schedule started with one word that opens the schedules, beside its run number', async () => {
-  const view = await show({
-    ...running(),
-    scheduledOccurrence: { occurrenceId: 'occurrence_one', dueAt: '2026-12-09T09:00:00.000Z' },
-  });
+it('marks a run a schedule started with one word that opens its schedule, beside its run number', async () => {
+  const view = await show(
+    {
+      ...running(),
+      scheduledOccurrence: {
+        occurrenceId: 'occurrence_one',
+        scheduleId: 'schedule_two',
+        dueAt: '2026-12-09T09:00:00.000Z',
+      },
+    },
+    undefined,
+    'session_row',
+    (row) => (
+      <SettingsNavigationContext.Provider
+        value={{
+          projects: [],
+          returnTo: '/projects',
+          search: {},
+          link: (section, _project, item) => ({
+            to: `/settings/${section}`,
+            search: { item },
+            resetScroll: false,
+          }),
+        }}
+      >
+        {row}
+      </SettingsNavigationContext.Provider>
+    ),
+  );
   const head = part(view.container, 'head');
   const origin = [...(head?.querySelectorAll('a') ?? [])].filter(
     (el) => el.textContent === 'Scheduled',
   );
   expect(origin).toHaveLength(1);
   expect(origin[0]?.closest('button')).toBeNull();
-  expect(
-    `${origin[0]?.getAttribute('data-to')} ${origin[0]?.getAttribute('data-search')}`,
-  ).toContain('schedules');
+  expect(`${origin[0]?.getAttribute('data-to')} ${origin[0]?.getAttribute('data-search')}`).toBe(
+    '/settings/schedules {"item":"schedule_two"}',
+  );
   expect(view.container.textContent?.match(/Scheduled/g)).toHaveLength(1);
   expect(head?.textContent).not.toContain('occurrence_one');
 });

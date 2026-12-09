@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { SettingsNavigationContext } from '../../workbench/navigation.ts';
 import { Schedules } from './ScheduleSettingsPage.tsx';
 
 // features/scheduled-runs.md "화면".
@@ -85,7 +86,7 @@ function must<T>(value: T | null | undefined): T {
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null };
 
-async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = []) {
+async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = [], item?: string) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -193,7 +194,17 @@ async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = 
   await act(async () =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <Schedules projectId={PROJECT} />
+        <SettingsNavigationContext.Provider
+          value={{
+            projects: [],
+            returnTo: '/projects',
+            search: {},
+            item,
+            link: (section) => ({ to: `/settings/${section}`, search: {}, resetScroll: false }),
+          }}
+        >
+          <Schedules projectId={PROJECT} />
+        </SettingsNavigationContext.Provider>
       </IntlProvider>,
     ),
   );
@@ -319,6 +330,18 @@ it('pauses with the switch and still runs now, newest record first with its run 
   expect(view.server.calls.find((call) => call.path.endsWith('/run'))?.body).toMatchObject({
     expectedRevision: 2,
   });
+});
+
+it('opens the schedule a Run came from, and only the list when that schedule is gone', async () => {
+  const two = schedule({ id: 'schedule_two', title: 'Evening check' });
+  const rows = (view: Awaited<ReturnType<typeof shown>>) =>
+    [...view.container.querySelectorAll<HTMLButtonElement>('li button[aria-expanded]')].map((el) =>
+      el.getAttribute('aria-expanded'),
+    );
+  const opened = await shown([schedule(), two], [], 'schedule_two');
+  await vi.waitFor(() => expect(rows(opened)).toEqual(['false', 'true']));
+  const gone = await shown([schedule(), two], [], 'schedule_removed');
+  await vi.waitFor(() => expect(rows(gone)).toEqual(['false', 'false']));
 });
 
 it('sends the same command again after a lost answer and a new one after an answer', async () => {
