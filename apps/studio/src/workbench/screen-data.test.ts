@@ -14,6 +14,7 @@ import { useBranchDraft, useBranchPoints } from './branchData.ts';
 import { useWorktreeCleanupReceipts } from './cleanupData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
+import { usePullRequestWatch, useSetPullRequestWatch } from './pullRequestWatchData.ts';
 import { useQueueSteering } from './queueSteeringData.ts';
 import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
@@ -316,4 +317,31 @@ it('follows recorded workflow choices on the existing Run stream and clears the 
   act(() => store.setState({ runId: 'next', projection: emptyProjection('next') }));
   expect(read()).toEqual({});
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it('reads the PR watch without enabling it and preserves the PR number and bounded failure on change', async () => {
+  const watch = { enabled: false, number: 12, stopReason: null, events: [] };
+  fetch.mockImplementation(async (url, init) => {
+    if (String(url) === '/api/v1/session') return Response.json({ csrfToken: 'fixture' });
+    if (init?.method === 'PUT')
+      return Response.json(
+        { error: { code: 'PULL_REQUEST_READ_FAILED', reason: 'gh_signed_out' } },
+        { status: 409 },
+      );
+    return Response.json(watch);
+  });
+  const read = await observe(() => usePullRequestWatch('s/pr'));
+  expect(read()).toEqual({ state: 'ready', value: watch });
+  const set = await observe(() => useSetPullRequestWatch('s/pr'));
+  const choice = { enabled: true, number: 12 };
+  await expect(set()(choice)).rejects.toMatchObject({
+    code: 'PULL_REQUEST_READ_FAILED',
+    reason: 'gh_signed_out',
+  });
+  const [url, init] = fetch.mock.calls.at(-1)!;
+  expect([url, init?.method, JSON.parse(String(init?.body))]).toEqual([
+    '/api/v1/sessions/s%2Fpr/pull-request/watch',
+    'PUT',
+    choice,
+  ]);
 });

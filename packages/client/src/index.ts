@@ -3585,6 +3585,17 @@ export class WorkspacesApi {
   parentMerge(sessionId: string): Promise<ParentMerge> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/parent-merge`);
   }
+  pullRequestWatch?(
+    sessionId: string,
+  ): Promise<import('@corral/contracts').PullRequestCommentWatch> {
+    return this.send(`${this.s(sessionId)}/pull-request/watch`);
+  }
+  setPullRequestWatch?(
+    sessionId: string,
+    input: import('@corral/contracts').SetPullRequestWatch,
+  ): Promise<import('@corral/contracts').PullRequestCommentWatch> {
+    return this.send(`${this.s(sessionId)}/pull-request/watch`, 'PUT', input);
+  }
   pullRequest(sessionId: string, remote: boolean): Promise<PullRequestView> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/pull-request${remote ? '?remote=1' : ''}`,
