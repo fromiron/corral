@@ -26,6 +26,7 @@ const reasons = {
   not_mergeable: 'notMergeable',
   checks_not_passed: 'checks',
   branch_is_base: 'child',
+  branch_in_use: 'child',
   branch_not_deletable: 'keep',
   gh_missing: 'ghMissing',
   gh_signed_out: 'signedOut',

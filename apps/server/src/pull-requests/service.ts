@@ -550,6 +550,10 @@ export class PullRequestService {
     const listed: unknown = JSON.parse(children.stdout);
     if (!Array.isArray(listed)) return prFailure('PULL_REQUEST_READ_FAILED', 'read_failed');
     if (listed.length) return prFailure('CAPABILITY_DENIED', 'branch_is_base');
+    const heads = await this.list(local, 'open');
+    if (!('prs' in heads)) return prFailure('PULL_REQUEST_READ_FAILED', heads.kind);
+    if (!heads.complete || heads.prs.some((row) => row.number !== pr.number))
+      return prFailure('CAPABILITY_DENIED', 'branch_in_use');
     const query = 'mutation($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}';
     const ref = {
       name: `refs/heads/${local.branch}`,

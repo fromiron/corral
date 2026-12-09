@@ -1234,6 +1234,7 @@ it('merges only the observed checked session push and leaves branch deletion to 
     head = '',
     base = '',
     state = 'OPEN',
+    siblingState = 'OPEN',
     outcome = 'SUCCESS',
     mergeable = 'MERGEABLE';
   let children = true;
@@ -1268,11 +1269,17 @@ it('merges only the observed checked session push and leaves branch deletion to 
             ...pr,
             number: number + 1,
             url: 'https://github.com/acme/widgets/pull/15',
+            state: siblingState,
             baseRefName: 'release',
             updatedAt: '2025-12-01T00:00:00Z',
           };
+          const wanted = args[args.indexOf('--state') + 1];
           const response =
-            args[1] === 'list' ? [pr, other] : args[2] === String(other.number) ? other : pr;
+            args[1] === 'list'
+              ? [pr, other].filter((row) => wanted !== 'open' || row.state === 'OPEN')
+              : args[2] === String(other.number)
+                ? other
+                : pr;
           return { code: 0, stdout: JSON.stringify(response) };
         }
         if (args.includes('PUT')) {
@@ -1412,6 +1419,12 @@ it('merges only the observed checked session push and leaves branch deletion to 
   });
   expect(writes).toHaveLength(1);
   children = false;
+  expect(await request('delete-branch', 'sibling_open')).toMatchObject({
+    status: 403,
+    body: { error: { code: 'CAPABILITY_DENIED', reason: 'branch_in_use' } },
+  });
+  expect(writes).toHaveLength(1);
+  siblingState = 'CLOSED';
   expect((await request('delete-branch', 'delete_once')).body).toEqual({ number, branch });
   expect((await request('delete-branch', 'delete_once')).body).toEqual({ number, branch });
   expect(writes).toHaveLength(2);
