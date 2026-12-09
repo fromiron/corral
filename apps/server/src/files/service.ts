@@ -1705,8 +1705,153 @@ export class WorkspaceService implements FileTools {
            COALESCE((SELECT copy_generation+1 FROM session_worktrees WHERE session_id=?),1), ?, ?)`,
       )
       .run(sessionId, binding.id, path, head, tree, this.clock.nowIso(), sessionId, branch, branch);
+    await this.recordCopyLineage(sessionId, binding.root_path, head);
     this.previewCandidates.refresh(sessionId);
     return this.worktreeView(sessionId) as WorktreeView;
+  }
+
+  private originalIdentity(root: string) {
+    const canonical = realpathSync.native(root);
+    const { dev, ino, birthtimeMs } = statSync(canonical);
+    return sha256(Buffer.from(canonicalJson({ root: canonical, dev, ino, birthtimeMs })));
+  }
+
+  private async recordCopyLineage(
+    sessionId: string,
+    original: string,
+    head: string,
+    parentId?: string,
+  ) {
+    const row = this.worktree(sessionId);
+    if (!row) return;
+    const originalId = this.originalIdentity(original);
+    const parent = parentId ? this.availableWorktree(parentId) : null;
+    const ancestor =
+      parent &&
+      this.db
+        .prepare<
+          [string, number, string, string],
+          { common_tree: string | null; lineage_json: string }
+        >(
+          'SELECT common_tree,lineage_json FROM result_copy_lineage WHERE session_id=? AND generation=? AND binding_id=? AND original_id=?',
+        )
+        .get(parent.session_id, parent.copy_generation, row.binding_id, originalId);
+    const lineage: import('@corral/contracts').BundleLineage[] = ancestor
+      ? JSON.parse(ancestor.lineage_json)
+      : [];
+    if (parent && ancestor) {
+      const { n } = this.db
+        .prepare<[], { n: number }>('SELECT COALESCE(MAX(rowid),0) n FROM run_snapshots')
+        .get()!;
+      lineage.push({
+        sessionId: parent.session_id,
+        copyGeneration: parent.copy_generation,
+        throughObservation: n,
+        throughBaseline: this.db
+          .prepare<[], { n: number }>(
+            'SELECT COALESCE(MAX(seq),0) n FROM run_integration_baselines',
+          )
+          .get()!.n,
+      });
+    }
+    const base = parent
+      ? (ancestor?.common_tree ?? null)
+      : await gitText(original, ['merge-base', 'HEAD', head]).then(
+          (commit) => gitText(original, ['rev-parse', commit + '^{tree}']),
+          () => null,
+        );
+    if (base)
+      await this.pin(
+        original,
+        `refs/corral/${sessionId}/generations/${row.copy_generation}/common`,
+        base,
+      );
+    this.db
+      .prepare('INSERT OR REPLACE INTO result_copy_lineage VALUES(?,?,?,?,?,?,?)')
+      .run(
+        sessionId,
+        row.copy_generation,
+        row.binding_id,
+        originalId,
+        base,
+        row.base_tree,
+        canonicalJson(lineage),
+      );
+  }
+
+  recordRunTarget(runId: string, sessionId: string) {
+    if (!this.db.prepare('SELECT 1 FROM runs WHERE id=?').get(runId)) return;
+    const access = this.runAccess.get(runId);
+    const direct = this.directRuns.get(runId);
+    const row = access ? this.availableWorktree(sessionId) : null;
+    const binding = this.bindingOfSession(sessionId);
+    const target = row
+      ? this.documentTarget(sessionId).target
+      : direct && binding
+        ? {
+            kind: 'original',
+            sessionId,
+            projectId: binding.project_id,
+            hostId: this.hostId,
+            bindingId: binding.id,
+            identity: this.originalIdentity(binding.root_path),
+          }
+        : null;
+    const review = hasReviewOrigin(this.db, sessionId);
+    const source = review && row ? 'pr_review' : row ? 'worktree' : direct ? 'direct' : 'none';
+    const lineage = row
+      ? this.db
+          .prepare<[string, number], { lineage_json: string }>(
+            'SELECT lineage_json FROM result_copy_lineage WHERE session_id=? AND generation=?',
+          )
+          .get(sessionId, row.copy_generation)
+      : undefined;
+    const copy = row ? this.copyOf(sessionId) : null;
+    const origin = copy?.reviewPrOrigin;
+    const comparison = origin
+      ? {
+          baseTree: copy.baseTree,
+          headTree: copy.pinnedHeadTree,
+          headSha: origin.headSha,
+          baseSha: origin.baseSha,
+          mergeBase: origin.mergeBase,
+        }
+      : null;
+    this.db
+      .prepare(
+        'INSERT INTO result_run_targets(run_id,session_id,source,target_json,lineage_json,comparison_json,original_id) VALUES(?,?,?,?,?,?,?)',
+      )
+      .run(
+        runId,
+        sessionId,
+        source,
+        target ? canonicalJson(target) : null,
+        lineage?.lineage_json ?? '[]',
+        comparison ? canonicalJson(comparison) : null,
+        binding && (row || direct) ? this.originalIdentity(binding.root_path) : null,
+      );
+  }
+  captureRunEnd(runId: string) {
+    const access = this.runAccess.get(runId);
+    if (
+      !access ||
+      access.state !== 'active' ||
+      this.availableWorktree(access.session_id)?.copy_generation !== access.copy_generation
+    )
+      return undefined;
+    return this.snapshotRun(runId, access.session_id, 'end');
+  }
+  waitRunEnd(runId: string) {
+    return this.pendingSnapshots.get(runId + ':end');
+  }
+  retainedDirectory(sessionId: string, identity: string | null) {
+    const binding = this.bindingOfSession(sessionId);
+    if (!binding || !identity) return null;
+    try {
+      return this.originalIdentity(binding.root_path) === identity ? binding.root_path : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Removes the working copy (its files only); the original folder is not touched. */
@@ -2708,6 +2853,72 @@ export class WorkspaceService implements FileTools {
     return { ...row, worktree_path: root };
   }
 
+  async integrationWorkspace(sessionId: string) {
+    const row = await this.checkpointTarget(sessionId, 'original');
+    if (hasReviewOrigin(this.db, sessionId))
+      throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+    const { target, row: copy } = this.documentTarget(sessionId, undefined, true);
+    const root = row.worktree_path;
+    return {
+      target,
+      root,
+      worktree: copy.worktree_path,
+      baseTree: copy.base_tree,
+      original: {
+        hostId: target.hostId,
+        projectId: target.projectId,
+        bindingId: target.bindingId,
+        identity: this.originalIdentity(root),
+      },
+    };
+  }
+  async withIntegrationTargets<T>(sessionId: string, id: string, work: () => Promise<T>) {
+    const ws = await this.integrationWorkspace(sessionId);
+    const owners = [
+      { id: '@integration/copy/' + id, root: ws.worktree, generation: ws.target.copyGeneration },
+      { id: '@integration/original/' + id, root: ws.root, generation: 1 },
+    ];
+    this.db
+      .transaction(() => {
+        for (const owner of owners)
+          this.workspaceAccess.acquire(
+            { kind: 'user', id: owner.id },
+            sessionId,
+            owner.root,
+            true,
+            owner.generation,
+          );
+      })
+      .immediate();
+    try {
+      return await this.lease(ws.root, work);
+    } finally {
+      this.db.transaction(() => {
+        for (const owner of owners)
+          this.db
+            .prepare("DELETE FROM workspace_access WHERE owner_kind='user' AND owner_id=?")
+            .run(owner.id);
+      })();
+    }
+  }
+  retainIntegrationTree(root: string, sessionId: string, id: string, tree: string) {
+    return this.pin(
+      root,
+      'refs/corral/' + sessionId + '/integrations/' + sha256(Buffer.from(id)),
+      tree,
+    );
+  }
+  async integrationCheckpoint(sessionId: string, id: string, label: string) {
+    const row = await this.checkpointTarget(sessionId, 'original');
+    return this.checkpointAt(row, {
+      checkpointId: 'checkpoint_' + sha256(Buffer.from(id)).slice(0, 40),
+      label,
+      kind: 'before_restore',
+      target: 'original',
+      pinned: true,
+    });
+  }
+
   /** Serializes legacy whole-file integration with hunk/restore writes and preserves its target first. */
   async withOriginalCheckpoint<T>(
     sessionId: string,
@@ -3309,6 +3520,13 @@ export class WorkspaceService implements FileTools {
           'INSERT INTO checkpoint_restores (id,session_id,request_hash,result_json) VALUES (?,?,?,?)',
         )
         .run(request.operationId, sessionId, requestHash, canonicalJson(result));
+      if (!manifest.direct) {
+        const generation = this.availableWorktree(sessionId)?.copy_generation;
+        if (generation)
+          this.db
+            .prepare('INSERT INTO result_restore_targets VALUES(?,?)')
+            .run(request.operationId, generation);
+      }
       const index = join(tmpdir(), `corral-restore-${randomUUID()}`);
       const env = { GIT_INDEX_FILE: index };
       const writer = { kind: 'user' as const, id: 'restore_' + requestHash };
@@ -3453,14 +3671,9 @@ export class WorkspaceService implements FileTools {
   private async snapshotTree(worktree: string, isolation?: 'linux-bwrap'): Promise<string> {
     const index = join(tmpdir(), `corral-index-${randomUUID()}`);
     const env = {
-      ...(isolation ||
-      this.db
-        .prepare(
-          'SELECT 1 FROM session_worktrees WHERE worktree_path=? AND pinned_head_tree IS NOT NULL AND removed_at IS NULL',
-        )
-        .get(worktree)
-        ? await checkGitEnvironment(worktree)
-        : {}),
+      ...(await checkGitEnvironment(worktree)),
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_NO_REPLACE_OBJECTS: '1',
       GIT_INDEX_FILE: index,
     };
     try {
@@ -3504,12 +3717,6 @@ export class WorkspaceService implements FileTools {
           ? access.tree
           : await this.snapshotTree(row.worktree_path);
       await this.pin(row.worktree_path, `refs/corral/${sessionId}/runs/${runId}/${phase}`, tree);
-      this.db
-        .prepare(
-          `INSERT OR IGNORE INTO run_snapshots (run_id, phase, session_id, tree, captured_at)
-         VALUES (?, ?, ?, ?, ?)`,
-        )
-        .run(runId, phase, sessionId, tree, this.clock.nowIso());
       await this.checkpointAt(row, {
         checkpointId: `checkpoint_${sha256(Buffer.from(`${runId}:${phase}`)).slice(0, 32)}`,
         label: phase === 'start' ? 'Before Run' : 'After Run',
@@ -3518,6 +3725,22 @@ export class WorkspaceService implements FileTools {
         tree,
         pinned: false,
       });
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO run_snapshots (run_id, phase, session_id, tree, captured_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(runId, phase, sessionId, tree, this.clock.nowIso());
+      if (
+        phase === 'end' &&
+        access?.state === 'active' &&
+        access.copy_generation === row.copy_generation
+      )
+        this.db
+          .prepare(
+            "UPDATE result_run_targets SET end_tree=? WHERE run_id=? AND start_tree IS NOT NULL AND json_extract(target_json,'$.copyGeneration')=?",
+          )
+          .run(tree, runId, row.copy_generation);
       return tree;
     });
     this.pendingSnapshots.set(key, work);
@@ -3721,13 +3944,70 @@ export class WorkspaceService implements FileTools {
       runEnded,
     );
     if (!from || !to) return { scope, from, to, unavailable, files: [] };
+    const files = await this.recordedTreeChanges(
+      sessionId,
+      scope.kind === 'run' ? scope.runId : null,
+      row.worktree_path,
+      from,
+      to,
+    );
+    if (!timeline)
+      return {
+        scope,
+        from,
+        to,
+        unavailable: null,
+        files,
+        ...(reviewComparison ? { reviewComparison } : {}),
+      };
+    const runs = await this.groupByRun(row.worktree_path, from, to, files, timeline);
+    return {
+      scope,
+      from,
+      to,
+      unavailable: null,
+      files,
+      runs,
+      ...(reviewComparison ? { reviewComparison } : {}),
+    };
+  }
+
+  async recordedTreeChanges(
+    sessionId: string,
+    runId: string | null,
+    directory: string,
+    from: string,
+    to: string,
+  ) {
     const raw = (
-      await git(row.worktree_path, ['diff-tree', '-r', '-z', '--no-renames', '--raw', from, to])
+      await git(directory, [
+        'diff-tree',
+        '-r',
+        '-z',
+        '--no-renames',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-abbrev',
+        '--raw',
+        from,
+        to,
+      ])
     ).stdout
       .toString('utf8')
       .split('\0');
     const numstat = (
-      await git(row.worktree_path, ['diff-tree', '-r', '-z', '--no-renames', '--numstat', from, to])
+      await git(directory, [
+        'diff-tree',
+        '-r',
+        '-z',
+        '--no-renames',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-abbrev',
+        '--numstat',
+        from,
+        to,
+      ])
     ).stdout
       .toString('utf8')
       .split('\0');
@@ -3740,7 +4020,7 @@ export class WorkspaceService implements FileTools {
           del: match[2] === '-' ? null : Number(match[2]),
         });
     }
-    const managed = this.managedPaths(sessionId, scope.kind === 'run' ? scope.runId : null);
+    const managed = this.managedPaths(sessionId, runId);
     const files: FileChange[] = [];
     for (let i = 0; i < raw.length - 1; i += 2) {
       const meta = raw[i] as string;
@@ -3774,7 +4054,7 @@ export class WorkspaceService implements FileTools {
       let actual: string | null = null;
       if (file.afterBlob) {
         // Corral writes at most 1 MiB, so a larger result cannot be its write.
-        const bytes = await git(row.worktree_path, ['cat-file', 'blob', file.afterBlob], {
+        const bytes = await git(directory, ['cat-file', 'blob', file.afterBlob], {
           maxBuffer: MAX_TEXT + 1,
         }).then(
           (result) => result.stdout,
@@ -3784,25 +4064,7 @@ export class WorkspaceService implements FileTools {
       }
       file.provenance = actual === expected ? 'managed_agent' : 'mixed';
     }
-    if (!timeline)
-      return {
-        scope,
-        from,
-        to,
-        unavailable: null,
-        files,
-        ...(reviewComparison ? { reviewComparison } : {}),
-      };
-    const runs = await this.groupByRun(row.worktree_path, from, to, files, timeline);
-    return {
-      scope,
-      from,
-      to,
-      unavailable: null,
-      files,
-      runs,
-      ...(reviewComparison ? { reviewComparison } : {}),
-    };
+    return files;
   }
 
   /** Each path Corral changed, with the content hash its last applied operation left (null: none). */
@@ -8323,6 +8585,11 @@ export class WorkspaceService implements FileTools {
           "INSERT OR IGNORE INTO run_snapshots(run_id,phase,session_id,tree,captured_at) VALUES(?,'start',?,?,?)",
         )
         .run(runId, access.session_id, tree, this.clock.nowIso());
+      this.db
+        .prepare(
+          "UPDATE result_run_targets SET start_tree=? WHERE run_id=? AND json_extract(target_json,'$.copyGeneration')=?",
+        )
+        .run(tree, runId, row.copy_generation);
       await this.checkpointAt(row, {
         checkpointId: `checkpoint_${sha256(Buffer.from(`${runId}:start`)).slice(0, 32)}`,
         label: 'Before Run',
@@ -8779,6 +9046,7 @@ export class WorkspaceService implements FileTools {
     const seed = {
       projectId: session.project_id,
       checkpointId,
+      parentId,
       label: 'Sub-session start',
       branchTitle,
     };
@@ -8898,6 +9166,7 @@ export class WorkspaceService implements FileTools {
       checkpointId,
       label,
       branchTitle,
+      parentId,
     }: {
       projectId: string;
       head: string;
@@ -8905,6 +9174,7 @@ export class WorkspaceService implements FileTools {
       checkpointId: string;
       label: string;
       branchTitle?: string;
+      parentId?: string;
     },
   ): Promise<string> {
     const finishBaseline = async () => {
@@ -8920,6 +9190,13 @@ export class WorkspaceService implements FileTools {
           .prepare('UPDATE session_worktrees SET base_tree=? WHERE session_id=?')
           .run(tree, sessionId);
       });
+      if (parentId)
+        await this.recordCopyLineage(
+          sessionId,
+          this.binding(projectId)!.root_path,
+          target.base_commit,
+          parentId,
+        );
       return tree;
     };
     if (this.worktree(sessionId)) {

@@ -8,6 +8,7 @@ import {
   type ReviewDecisionRequest,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
+import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
 // Review comments, decisions, applying to the linked folder and reverting. Comments and
@@ -53,7 +54,7 @@ export interface PlanFile {
 export interface IntegrationView {
   integrationId: string;
   decisionId: string;
-  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed';
+  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
 }
@@ -128,7 +129,7 @@ d AS (
   FROM review_decisions WHERE session_id IN (SELECT id FROM s)
 ),
 i AS (
-  SELECT session_id, state,
+  SELECT session_id, COALESCE((SELECT r.state FROM run_integrations r WHERE r.id=integrations.id),state) AS state,
     ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS n
   FROM integrations WHERE session_id IN (SELECT id FROM s)
 ),
@@ -193,11 +194,13 @@ export class ReviewService {
     this.db
       .prepare(
         `UPDATE integration_files SET outcome = 'uncertain',
-           detail = 'the server stopped while applying this file' WHERE outcome = 'planned'`,
+           detail = 'the server stopped while applying this file' WHERE outcome = 'planned' AND integration_id NOT IN (SELECT id FROM run_integrations)`,
       )
       .run();
     this.db
-      .prepare(`UPDATE integrations SET state = 'partial', updated_at = ? WHERE state = 'applying'`)
+      .prepare(
+        `UPDATE integrations SET state = 'partial', updated_at = ? WHERE state = 'applying' AND id NOT IN (SELECT id FROM run_integrations)`,
+      )
       .run(now(this.clock));
   }
 
@@ -420,6 +423,10 @@ export class ReviewService {
       .prepare('SELECT * FROM review_decisions WHERE id = ? AND session_id = ?')
       .get(decisionId, sessionId) as Record<string, string> | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such decision');
+    if (
+      this.db.prepare('SELECT 1 FROM run_integration_decisions WHERE decision_id=?').get(decisionId)
+    )
+      throw new ResultRefusal('REVISION_CONFLICT', 'scope_mismatch');
     if (row.decision !== 'approved')
       throw new WorkspaceError('CAPABILITY_DENIED', 'only approved changes are applied');
     return row;
@@ -473,6 +480,7 @@ export class ReviewService {
 
   async integrate(sessionId: string, decisionId: string): Promise<IntegrationView> {
     this.files.assertReviewWritable(sessionId);
+    this.decision(sessionId, decisionId);
     return this.files.withOriginalCheckpoint(
       sessionId,
       'Before whole-file integration',
@@ -579,15 +587,25 @@ export class ReviewService {
       | Record<string, string>
       | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such integration');
+    const combined = this.db
+      .prepare<[string], { state: IntegrationView['state'] }>(
+        'SELECT state FROM run_integrations WHERE id=?',
+      )
+      .get(id);
     return {
       integrationId: id,
       decisionId: String(row.decision_id),
-      state: row.state as IntegrationView['state'],
+      state: combined?.state ?? (row.state as IntegrationView['state']),
       createdAt: String(row.created_at),
       files: this.integrationFiles(id).map(({ path, action, outcome, detail }) => ({
         path,
         action,
-        outcome,
+        outcome:
+          combined && outcome === 'planned'
+            ? combined.state === 'applying'
+              ? 'pending'
+              : 'unattempted'
+            : outcome,
         detail,
       })),
     };

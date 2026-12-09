@@ -298,6 +298,7 @@ describe('a local host shares the Paddock', () => {
     await s.service.prepareRun('writer');
     s.run('reader_before');
     s.service.acquireRun('reader_before', 's1', false);
+    s.service.recordRunTarget('reader_before', 's1');
     await s.service.prepareRun('reader_before');
     expect(await s.service.changeDocument('s1', s.save('between_readers'))).toMatchObject({
       state: 'succeeded',
@@ -312,6 +313,12 @@ describe('a local host shares the Paddock', () => {
     expect((await s.service.readPreviewSnapshot('reader_after', 'a.txt'))?.toString()).toBe(
       'two\n',
     );
+    await s.service.captureRunEnd('reader_before');
+    const observed = s.db
+      .prepare("SELECT start_tree,end_tree FROM result_run_targets WHERE run_id='reader_before'")
+      .get() as { start_tree: string; end_tree: string };
+    expect(observed.start_tree).toMatch(/^[a-f0-9]{40,64}$/);
+    expect(observed.end_tree).toBe(observed.start_tree);
   });
 
   it('restore is unsafe only while an agent writes, not while a task runs', async () => {

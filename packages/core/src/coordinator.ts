@@ -435,6 +435,8 @@ export interface FileTools {
   meetingReadsAllowed?(sessionId: string): boolean;
   acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
   prepareRun?(runId: string): Promise<void>;
+  recordRunTarget?(runId: string, sessionId: string): void;
+  captureRunEnd?(runId: string): Promise<unknown> | undefined;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
   stopRunServices?(runId: string): Promise<void>;
   hasUnsettledCommand?(runId: string): boolean;
@@ -3172,6 +3174,7 @@ export class Coordinator {
           projection: emptyProjection(runId),
           sessionId: request.sessionId ?? null,
         });
+        if (request.sessionId) this.files?.recordRunTarget?.(runId, request.sessionId);
         this.write(runId, events, projection);
         for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
           this.store.putArtifactText(runId, source.sourceRef, source.text);
@@ -6408,27 +6411,28 @@ export class Coordinator {
     if (TERMINAL_RUN_STATUSES.has(projection.status)) {
       this.live.delete(run.runId);
       this.wake(run);
-      const ended = this.onRunEnded;
-      if (ended && !TERMINAL_RUN_STATUSES.has(before.status))
-        void Promise.resolve()
-          .then(() => ended(run.runId))
-          .catch(() => {
-            // The listener owns its failure; the run is already committed.
-          });
-      this.files?.releaseRun?.(
-        run.runId,
+      if (TERMINAL_RUN_STATUSES.has(before.status)) return;
+      const confirmed =
         !this.drainingRuns.has(run) &&
-          Object.values(projection.executions).every((execution) =>
-            TERMINAL_EXECUTION_STATUSES.has(execution.status),
-          ) &&
-          !this.store
-            .readEvents(run.runId, 0)
-            .some(
-              (event) =>
-                event.type === 'execution.settled' &&
-                event.payload.terminationMode === 'unconfirmed',
-            ),
-      );
+        Object.values(projection.executions).every((e) =>
+          TERMINAL_EXECUTION_STATUSES.has(e.status),
+        ) &&
+        !this.store
+          .readEvents(run.runId, 0)
+          .some(
+            (e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed',
+          );
+      const settle = () => {
+        this.files?.releaseRun?.(run.runId, confirmed);
+        const ended = this.onRunEnded;
+        if (ended)
+          void Promise.resolve()
+            .then(() => ended(run.runId))
+            .catch(() => undefined);
+      };
+      const capture = confirmed ? this.files?.captureRunEnd?.(run.runId) : undefined;
+      if (capture) void capture.then(settle, settle);
+      else settle();
     }
   }
 

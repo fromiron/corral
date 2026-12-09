@@ -42,6 +42,10 @@ export class WorkspaceAccessStore {
   }
 
   userWriteBlocker(key: string, sessionId: string, owners = this.ownersAt(key)) {
+    const exclusive = owners.find(
+      (a) => a.owner_kind === 'user' && a.owner_id.startsWith('@integration/'),
+    );
+    if (exclusive) return exclusive;
     return owners.find((access) =>
       this.shares
         ? access.state === 'uncertain'
@@ -120,6 +124,14 @@ export class WorkspaceAccessStore {
               (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state,tree)
               VALUES(?,?,?,?,?,?,'active',?)`)
             .run(owner.kind, owner.id, sessionId, key, copyGeneration, Number(writer), tree);
+        const exclusive = owner.kind === 'user' && owner.id.startsWith('@integration/');
+        const reserved = this.ownersAt(key).find((a) =>
+          exclusive
+            ? a.writer === 1 || a.state === 'uncertain'
+            : a.owner_kind === 'user' && a.owner_id.startsWith('@integration/'),
+        );
+        if (reserved)
+          throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', this.holder(reserved));
         if (this.shares) {
           const owners = this.ownersAt(key);
           const unsettled = owners.find((access) => access.state === 'uncertain');

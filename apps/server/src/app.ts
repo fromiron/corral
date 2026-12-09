@@ -79,6 +79,7 @@ import {
   TeamAssistantRequest,
   TextAttachments,
   TrustSharedConfig,
+  WholeCopyApply,
   WorkspaceTarget,
 } from '@corral/contracts';
 import {
@@ -159,7 +160,10 @@ import { gitText } from './files/git.ts';
 import { registerGitAdvancedRoutes } from './files/git-advanced-routes.ts';
 import { type FffModule, FffPathEngine } from './files/path-engine.ts';
 import { ReviewService } from './files/review.ts';
+import { type IntegrationIo, RunIntegrations } from './files/run-integrations.ts';
+import { ResultBundles, ResultRefusal } from './files/run-result-bundle.ts';
 import { type ChangeScope, WorkspaceError, WorkspaceService } from './files/service.ts';
+import { WholeCopyPlanner } from './files/whole-copy-plan.ts';
 import { McpCredentials } from './harness/mcp-credentials.ts';
 import { McpService } from './harness/mcp-service.ts';
 import { registerHarnessRoutes } from './harness/routes.ts';
@@ -257,6 +261,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  integrationIo?: IntegrationIo;
   cliSessionImport?: CliSessionImportOptions;
   providerQuotaReader?: ProviderQuotaReaders;
   desktopPreviewBrowser?: DesktopPreviewBrowser;
@@ -1753,6 +1758,15 @@ async function createCorralServer(
     directory: proofDirectory,
     reviewGuides,
   });
+  const bundles = new ResultBundles(db, files, store, (sid, id) => proofBriefs.image(sid, id));
+  const wholeCopy = new WholeCopyPlanner(db, files, bundles);
+  const runIntegrations = new RunIntegrations(
+    db,
+    wholeCopy,
+    (work, sid) => coordinator.withFileRestore(work, sid),
+    clock,
+    options.integrationIo,
+  );
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
@@ -2819,14 +2833,10 @@ async function createCorralServer(
     const baseline = (await files.startBaseline(runId)) ?? startTree;
     if (!baseline) return;
     await files.recordRunStart(runId, sessionId, baseline);
-    const stop = coordinator.subscribe(runId, 0, (event) => {
-      if (event.type === 'run.state_changed' && TERMINAL_RUN_STATUSES.has(event.payload.to)) {
-        stop();
-        void files.snapshotRun(runId, sessionId, 'end').catch(() => undefined);
-      }
-    });
   }
   const workspaceFail = (reply: FastifyReply, error: unknown) => {
+    if (error instanceof ResultRefusal)
+      return fail(reply, error.code, error.code, undefined, error.reason);
     if (error instanceof PrReadError)
       return fail(
         reply,
@@ -3837,13 +3847,10 @@ async function createCorralServer(
   // ── Review comments, decisions, applying and reverting ──────────────
   const Tree = z.string().regex(/^[0-9a-f]{40,64}$/);
   const guarded =
-    <T>(
-      work: (
-        request: FastifyRequest<{ Params: { sessionId: string } }>,
-        reply: FastifyReply,
-      ) => Promise<T>,
+    <T, P extends { sessionId: string } = { sessionId: string }>(
+      work: (request: FastifyRequest<{ Params: P }>, reply: FastifyReply) => Promise<T>,
     ) =>
-    async (request: FastifyRequest<{ Params: { sessionId: string } }>, reply: FastifyReply) => {
+    async (request: FastifyRequest<{ Params: P }>, reply: FastifyReply) => {
       try {
         return await work(request, reply);
       } catch (error) {
@@ -3928,24 +3935,68 @@ async function createCorralServer(
     '/api/v1/sessions/:sessionId/decisions',
     guarded(async (request) => review.decisions(request.params.sessionId)),
   );
+  app.get<{ Params: { sessionId: string; runId: string } }>(
+    '/api/v1/sessions/:sessionId/runs/:runId/result-bundle',
+    guarded(async (request: FastifyRequest<{ Params: { sessionId: string; runId: string } }>) =>
+      bundles.read(request.params.sessionId, request.params.runId),
+    ),
+  );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/decisions',
     guarded(async (request, reply) => {
       const body = parse(ReviewDecisionRequest, request, reply);
       if (!body) return reply;
-      return reply.code(201).send({ decisionId: review.decide(request.params.sessionId, body) });
+      const sid = request.params.sessionId;
+      if (!body.runId) return reply.code(201).send({ decisionId: review.decide(sid, body) });
+      bundles.selected(sid, body.runId);
+      await files.waitRunEnd(body.runId);
+      const record = bundles.target(sid, body.runId);
+      const pair = record && (await bundles.interval(record));
+      if (
+        !pair ||
+        pair.from !== body.from ||
+        pair.to !== body.to ||
+        !body.expectedCopyGeneration ||
+        JSON.parse(record!.target_json ?? 'null')?.copyGeneration !== body.expectedCopyGeneration
+      )
+        throw new ResultRefusal('REVISION_CONFLICT', 'scope_mismatch');
+      const decisionId = db.transaction(() => {
+        const decision = review.decide(sid, body);
+        db.prepare('INSERT INTO run_integration_decisions VALUES(?,?,?)').run(
+          decision,
+          body.runId,
+          body.expectedCopyGeneration,
+        );
+        return decision;
+      })();
+      return reply.code(201).send({ decisionId });
     }),
   );
-  app.get<SessionParams & { Querystring: { decisionId?: string } }>(
+  app.get<SessionParams & { Querystring: { decisionId?: string; runId?: string } }>(
     '/api/v1/sessions/:sessionId/integration-plan',
-    async (request, reply) => {
-      if (!request.query.decisionId) return fail(reply, 'SCHEMA_INVALID', 'decisionId is required');
-      try {
-        return await review.plan(request.params.sessionId, request.query.decisionId);
-      } catch (error) {
-        return workspaceFail(reply, error);
-      }
-    },
+    guarded(async (request, reply) => {
+      const q = z
+        .union([z.strictObject({ decisionId: Identifier }), z.strictObject({ runId: Identifier })])
+        .safeParse(request.query);
+      if (!q.success) return fail(reply, 'SCHEMA_INVALID', 'SCHEMA_INVALID');
+      return 'runId' in q.data
+        ? wholeCopy.plan(request.params.sessionId, q.data.runId)
+        : review.plan(request.params.sessionId, q.data.decisionId);
+    }),
+  );
+  app.get<{ Params: { sessionId: string; operationId: string } }>(
+    '/api/v1/sessions/:sessionId/integrations/:operationId',
+    guarded(
+      async (request: FastifyRequest<{ Params: { sessionId: string; operationId: string } }>) =>
+        runIntegrations.receipt(request.params.sessionId, request.params.operationId),
+    ),
+  );
+  app.get<{ Params: { sessionId: string; operationId: string } }>(
+    '/api/v1/sessions/:sessionId/integrations/:operationId/revert',
+    guarded(
+      async (request: FastifyRequest<{ Params: { sessionId: string; operationId: string } }>) =>
+        runIntegrations.revertResult(request.params.sessionId, request.params.operationId),
+    ),
   );
   app.get<SessionParams>(
     '/api/v1/sessions/:sessionId/integrations',
@@ -3954,6 +4005,25 @@ async function createCorralServer(
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/integrations',
     guarded(async (request, reply) => {
+      const command = WholeCopyApply.safeParse(request.body);
+      if (command.success) {
+        const cancellation = new AbortController();
+        const closed = () => {
+          if (!reply.raw.writableFinished) cancellation.abort();
+        };
+        reply.raw.once('close', closed);
+        if (reply.raw.destroyed || request.raw.aborted) closed();
+        try {
+          const result = await runIntegrations.apply(
+            request.params.sessionId,
+            command.data,
+            cancellation.signal,
+          );
+          return reply.code(result.created ? 201 : 200).send(result.receipt);
+        } finally {
+          reply.raw.off('close', closed);
+        }
+      }
       const body = parse(z.strictObject({ decisionId: Identifier }), request, reply);
       if (!body) return reply;
       return reply
@@ -3970,6 +4040,13 @@ async function createCorralServer(
     '/api/v1/sessions/:sessionId/integrations/:integrationId/revert',
     async (request, reply) => {
       try {
+        if (
+          db.prepare('SELECT 1 FROM run_integrations WHERE id=?').get(request.params.integrationId)
+        )
+          return await runIntegrations.revert(
+            request.params.sessionId,
+            request.params.integrationId,
+          );
         return await coordinator.withFileRestore(
           () => review.revert(request.params.sessionId, request.params.integrationId),
           request.params.sessionId,

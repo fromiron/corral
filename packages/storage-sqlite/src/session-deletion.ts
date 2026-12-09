@@ -208,6 +208,9 @@ export function previewSessionDeletion(db: Db, sessionId: string): SessionDeleti
       db,
       `SELECT COUNT(DISTINCT integration_id) AS n FROM integration_files
        WHERE outcome IN ('applied', 'uncertain', 'revert_conflict')
+         AND NOT EXISTS(SELECT 1 FROM run_integrations r,json_each(r.revert_json,'$.files') f
+           WHERE r.id=integration_id AND json_extract(f.value,'$.path')=integration_files.path
+             AND json_extract(f.value,'$.outcome')='reverted')
          AND integration_id IN (SELECT id FROM integrations WHERE session_id=?)`,
       sessionId,
     ),

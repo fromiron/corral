@@ -13,20 +13,19 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import {
-  type VerificationOwner,
-  VerificationReport,
-  VisualCompareBlock,
-} from '@corral/contracts';
+import { type VerificationOwner, VerificationReport, VisualCompareBlock } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
-const io: { beforeMutation?: (to: string) => Promise<void>; beforeConsent?: () => Promise<void> } = {};
+const io: {
+  beforeMutation?: (to: string) => Promise<void>;
+  beforeConsent?: (signal: AbortSignal) => Promise<void>;
+} = {};
 
-vi.setConfig({testTimeout: 45000,hookTimeout:45000});
+vi.setConfig({ testTimeout: 45000, hookTimeout: 45000 });
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -60,7 +59,12 @@ async function setup(worktree = true) {
     workspace,
     worktreeRoot: copies,
     bootstrapToken: token,
-    ...{ integrationIo: { beforeMutation: (path: string) => io.beforeMutation?.(path), beforeConsent: () => io.beforeConsent?.() } },
+    ...{
+      integrationIo: {
+        beforeMutation: (path: string) => io.beforeMutation?.(path),
+        beforeConsent: (signal: AbortSignal) => io.beforeConsent?.(signal),
+      },
+    },
     port: 0,
     clock: new FakeClock(stamp),
     ids: new SequentialIdFactory(),
@@ -122,12 +126,12 @@ async function setup(worktree = true) {
     });
   const get = (path: string) => call(base + path);
   let serial = 0;
-  const start = (action: typeof during = () => {}) => {
+  const start = (action: typeof during = () => {}, forSession = sessionId) => {
     during = action;
     return post(`${api}/runs/auto`, {
       schemaVersion: '0.1',
       commandId: `cmd_result_${++serial}`,
-      sessionId,
+      sessionId: forSession,
       brief: `private request ${serial}`,
       choice: { modelProfile: 'model-a' },
       mode: 'mock',
@@ -161,8 +165,8 @@ async function setup(worktree = true) {
   const command = async (runId: string, operationId = 'apply_result') => {
     const response = await get(`/integration-plan?runId=${runId}`);
     expect(response.status).toBe(200);
-    const {scope,target,copyTree,originalsHash,planDigest} = await response.json();
-    return {operationId,scope,target,copyTree,originalsHash,planDigest};
+    const { scope, target, copyTree, originalsHash, planDigest } = await response.json();
+    return { operationId, scope, target, copyTree, originalsHash, planDigest };
   };
   const count = (
     table:
@@ -184,6 +188,34 @@ async function setup(worktree = true) {
     harness,
     sessionId,
     server,
+    async reopen() {
+      await server.close();
+      const service = await startCorralServer({
+        workspace,
+        worktreeRoot: copies,
+        bootstrapToken: token,
+        port: 0,
+        clock: new FakeClock(stamp),
+        agents: new ScriptedAgentAdapter({ turns: 1 }),
+      });
+      cleanups.push(() => service.close());
+      const login = await fetch(service.url + '/api/v1/session', {
+        method: 'POST',
+        headers: { origin: service.url, 'content-type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      return (path: string, data?: unknown) =>
+        fetch(service.url + '/api/v1/sessions/' + sessionId + path, {
+          method: data === undefined ? 'GET' : 'POST',
+          headers: {
+            origin: service.url,
+            'content-type': 'application/json',
+            cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+            'x-corral-csrf': login.headers.get('x-corral-csrf')!,
+          },
+          ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+        });
+    },
     call,
     get,
     post,
@@ -331,14 +363,14 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   };
   await setCriteria('First criterion');
   const first = await s.finishRun({ 'one.txt': 'first' });
-  const scope = await s.ws.changes(s.sessionId,{kind:'run',runId:first});
+  const scope = await s.ws.changes(s.sessionId, { kind: 'run', runId: first });
   assert(scope.from && scope.to);
   expect(
     (await s.ws.changes(s.sessionId, { kind: 'run', runId: first })).files.map((f) => f.path),
   ).toEqual(['one.txt']);
   await setCriteria('Second criterion');
   const second = await s.finishRun({ 'two.txt': 'second' });
-  const later = await s.ws.changes(s.sessionId,{kind:'run',runId:second});
+  const later = await s.ws.changes(s.sessionId, { kind: 'run', runId: second });
   assert(later.from && later.to);
   const firstSnapshot = s.server.coordinator.getRunSnapshot(first);
   assert(firstSnapshot);
@@ -469,9 +501,20 @@ it('discloses the earlier, selected and outside-Run intervals in the whole-copy 
   expect(await res.json()).toMatchObject({
     ...expected,
     files: [
-      { path: 'base.txt', outcome:'apply', origins:expect.arrayContaining([{kind:'run',sessionId:s.sessionId,runId:run,relation:'selected'}]) },
-      {path:'human.txt',origins:expect.arrayContaining([{kind:'outside_run'}])},
-      {path:'previous.txt',origins:expect.arrayContaining([expect.objectContaining({kind:'run',relation:'earlier'})])},
+      {
+        path: 'base.txt',
+        outcome: 'apply',
+        origins: expect.arrayContaining([
+          { kind: 'run', sessionId: s.sessionId, runId: run, relation: 'selected' },
+        ]),
+      },
+      { path: 'human.txt', origins: expect.arrayContaining([{ kind: 'outside_run' }]) },
+      {
+        path: 'previous.txt',
+        origins: expect.arrayContaining([
+          expect.objectContaining({ kind: 'run', relation: 'earlier' }),
+        ]),
+      },
       { path: 'result.txt', action: 'write', outcome: 'apply', reason: null },
     ],
   });
@@ -504,15 +547,21 @@ it('approves and writes once across concurrent submissions, a lost answer, and a
       target: command.target,
       copyTree: command.copyTree,
       originalsHash: command.originalsHash,
-      files: ['human.txt','previous.txt','result.txt'].map(path=>({path,outcome:'apply'})),
+      files: ['human.txt', 'previous.txt', 'result.txt'].map((path) => ({
+        path,
+        outcome: 'apply',
+      })),
     },
     beforeCheckpointId: expect.any(String),
     state: 'applied',
-    files: ['human.txt','previous.txt','result.txt'].map(path=>({path,outcome:'applied'})),
+    files: ['human.txt', 'previous.txt', 'result.txt'].map((path) => ({
+      path,
+      outcome: 'applied',
+    })),
   });
   expect(readFileSync(join(s.original, 'result.txt'), 'utf8')).toBe('new');
-  expect(readFileSync(join(s.original,'previous.txt'),'utf8')).toBe('prior');
-  expect(readFileSync(join(s.original,'human.txt'),'utf8')).toBe('person');
+  expect(readFileSync(join(s.original, 'previous.txt'), 'utf8')).toBe('prior');
+  expect(readFileSync(join(s.original, 'human.txt'), 'utf8')).toBe('person');
   writeFileSync(join(s.original, 'result.txt'), 'later original edit');
   writeFileSync(join(s.copy, 'result.txt'), 'later copy edit');
   const retry = await s.apply(command);
@@ -623,7 +672,7 @@ it('preserves approve-only and refuses to widen a Run decision into a legacy who
   const s = await setup();
   writeFileSync(join(s.copy, 'unrelated.txt'), 'earlier');
   const command = await s.command(await s.finishRun({ 'result.txt': 'new' }));
-  const runChanges=await s.ws.changes(s.sessionId,{kind:'run',runId:command.scope.runId});
+  const runChanges = await s.ws.changes(s.sessionId, { kind: 'run', runId: command.scope.runId });
   const approval = await s.post(`${s.base}/decisions`, {
     runId: command.scope.runId,
     from: runChanges.from,
@@ -876,77 +925,600 @@ it('keeps a write whose settlement was lost uncertain, without recording failure
   expect(s.count('integrations')).toBe(1);
 });
 
-it('uses the last confirmed state for successive applies, preserves original-only edits and reverts the actual preimage',async()=>{
-  const s=await setup();
-  const first=await s.finishRun({'base.txt':'B'});
-  expect((await s.apply(await s.command(first,'apply_b'))).status).toBe(201);
-  writeFileSync(join(s.original,'original-only.txt'),'mine');
-  const later=await s.finishRun({'base.txt':'C'});
-  const plan=await (await s.preview(first)).json();
-  expect(plan.files).toMatchObject([{path:'base.txt',outcome:'apply',origins:expect.arrayContaining([expect.objectContaining({runId:later,relation:'later'})])}]);
-  const cmd=await s.command(first,'apply_c');
-  expect((await s.apply({...cmd,planDigest:'0'.repeat(64)})).status).toBe(409);
-  const res=await s.apply(cmd);expect(res.status).toBe(201);const receipt=await res.json();
-  expect(readFileSync(join(s.original,'base.txt'),'utf8')).toBe('C');
-  const reversal=await s.post(s.base+'/integrations/apply_c/revert',{});
-  expect(reversal.status).toBe(200);expect(await reversal.json()).toMatchObject({state:'reverted'});
-  expect(readFileSync(join(s.original,'base.txt'),'utf8')).toBe('B');
-  expect(readFileSync(join(s.original,'original-only.txt'),'utf8')).toBe('mine');
+it('uses the last confirmed state for successive applies, preserves original-only edits and reverts the actual preimage', async () => {
+  const s = await setup();
+  const first = await s.finishRun({ 'base.txt': 'B' });
+  expect((await s.apply(await s.command(first, 'apply_b'))).status).toBe(201);
+  writeFileSync(join(s.original, 'original-only.txt'), 'mine');
+  const later = await s.finishRun({ 'base.txt': 'C' });
+  const plan = await (await s.preview(first)).json();
+  expect(plan.files).toMatchObject([
+    {
+      path: 'base.txt',
+      outcome: 'apply',
+      origins: expect.arrayContaining([
+        expect.objectContaining({ runId: later, relation: 'later' }),
+      ]),
+    },
+  ]);
+  const cmd = await s.command(first, 'apply_c');
+  expect((await s.apply({ ...cmd, planDigest: '0'.repeat(64) })).status).toBe(409);
+  const res = await s.apply(cmd);
+  expect(res.status).toBe(201);
+  const receipt = await res.json();
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('C');
+  const reversal = await s.post(s.base + '/integrations/apply_c/revert', {});
+  expect(reversal.status).toBe(200);
+  expect(await reversal.json()).toMatchObject({ state: 'reverted' });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('B');
+  expect(readFileSync(join(s.original, 'original-only.txt'), 'utf8')).toBe('mine');
   expect(await (await s.get('/integrations/apply_c')).json()).toEqual(receipt);
 });
 
-it('keeps external mode and a new destination created at the mutation boundary',async()=>{
-  const s=await setup(); const run=await s.finishRun({'base.txt':'changed','new.txt':'from copy'});
-  const cmd=await s.command(run);io.beforeMutation=async(path)=>{
-    if(path===join(s.original,'base.txt')) chmodSync(path,0o755);
-    if(path===join(s.original,'new.txt')) writeFileSync(path,'external');
+it('keeps external mode and a new destination created at the mutation boundary', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'base.txt': 'changed', 'new.txt': 'from copy' });
+  const cmd = await s.command(run);
+  io.beforeMutation = async (path) => {
+    if (path === join(s.original, 'base.txt')) chmodSync(path, 0o755);
+    if (path === join(s.original, 'new.txt')) writeFileSync(path, 'external');
   };
-  const receipt=await (await s.apply(cmd)).json();
-  expect(receipt).toMatchObject({state:'conflict',files:[{path:'base.txt',outcome:'conflict'},{path:'new.txt',outcome:'conflict'}]});
-  expect(readFileSync(join(s.original,'base.txt'),'utf8')).toBe('initial\n');
-  expect(readFileSync(join(s.original,'new.txt'),'utf8')).toBe('external');
+  const receipt = await (await s.apply(cmd)).json();
+  expect(receipt).toMatchObject({
+    state: 'conflict',
+    files: [
+      { path: 'base.txt', outcome: 'conflict' },
+      { path: 'new.txt', outcome: 'conflict' },
+    ],
+  });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
+  expect(readFileSync(join(s.original, 'new.txt'), 'utf8')).toBe('external');
 });
 
-it('does not consent after a pre-admission disconnect, and records a checkpoint failure as unattempted',async()=>{
-  const s=await setup();const cmd=await s.command(await s.finishRun({'private-name.txt':'draft'}));
-  const gate=new Gate(), release=new Gate();io.beforeConsent=async()=>{gate.open();await release.wait()};
-  const abort=new AbortController();const wait=s.apply(cmd,abort.signal).catch(()=>null);
-  try { expect(await Promise.race([gate.wait().then(()=>true),wait.then(()=>false)])).toBe(true);
-    abort.abort();await wait; } finally {release.open();io.beforeConsent=undefined;}
-  s.db.exec("CREATE TRIGGER fixture_checkpoint BEFORE INSERT ON file_checkpoints WHEN NEW.kind='before_restore' BEGIN SELECT RAISE(ABORT,'private error'); END");
-  const good=await s.apply({...cmd,operationId:'second_consent'});
-  expect(good.status).toBe(201);expect(await good.json()).toMatchObject({state:'failed',beforeCheckpointId:null,files:[{outcome:'unattempted',reason:'checkpoint_failed'}]});
-  expect(s.count('review_decisions')).toBe(1);expect((await s.get('/integrations/'+cmd.operationId)).status).toBe(404);
-  const archive=await s.post(s.api+'/runs/'+cmd.scope.runId+'/export',{});
-  expect(archive.status).toBe(200);const text=await archive.text();expect(text).not.toContain('private-name.txt');expect(text).not.toContain('private error');
+it('does not consent after a pre-admission disconnect, and records a checkpoint failure as unattempted', async () => {
+  const s = await setup();
+  const cmd = await s.command(await s.finishRun({ 'private-name.txt': 'draft' }));
+  const gate = new Gate(),
+    release = new Gate(),
+    closed = new Gate();
+  io.beforeConsent = async (signal) => {
+    signal.addEventListener('abort', () => closed.open(), { once: true });
+    gate.open();
+    await release.wait();
+  };
+  const abort = new AbortController();
+  const wait = s.apply(cmd, abort.signal).catch(() => null);
+  try {
+    expect(await Promise.race([gate.wait().then(() => true), wait.then(() => false)])).toBe(true);
+    abort.abort();
+    await wait;
+    await closed.wait();
+  } finally {
+    release.open();
+    io.beforeConsent = undefined;
+  }
+  await vi.waitFor(
+    () =>
+      expect(
+        s.db
+          .prepare(
+            "SELECT 1 FROM workspace_access WHERE owner_id LIKE '@integration/%' AND state='active'",
+          )
+          .all(),
+      ).toEqual([]),
+    { timeout: 15000 },
+  );
+  s.db.exec(
+    "CREATE TRIGGER fixture_checkpoint BEFORE INSERT ON file_checkpoints WHEN NEW.kind='before_restore' BEGIN SELECT RAISE(ABORT,'private error'); END",
+  );
+  const good = await s.apply({ ...cmd, operationId: 'second_consent' });
+  expect(good.status).toBe(201);
+  expect(await good.json()).toMatchObject({
+    state: 'failed',
+    beforeCheckpointId: null,
+    files: [{ outcome: 'unattempted', reason: 'checkpoint_failed' }],
+  });
+  expect(s.count('review_decisions')).toBe(1);
+  expect((await s.get('/integrations/' + cmd.operationId)).status).toBe(404);
+  const archive = await s.post(s.api + '/runs/' + cmd.scope.runId + '/export', {});
+  expect(archive.status).toBe(200);
+  const text = await archive.text();
+  expect(text).not.toContain('private-name.txt');
+  expect(text).not.toContain('private error');
 });
 
 it('shows an unapplied dependency inherited from a parent with the parent Run interval', async () => {
   const s = await setup();
-  const parentRun = await s.finishRun({'inherited.txt':'parent work'});
-  const opened = await s.post(s.base+'/sub-sessions',{commandId:'open_child',title:'child'});
-  expect(opened.status).toBe(201); const {sessionId} = await opened.json();
-  const child = await s.post(s.api+'/runs/auto',{schemaVersion:'0.1',commandId:'child_run',sessionId,brief:'Read the inherited file',choice:{modelProfile:'model-a'},mode:'mock',team:'none',permissionMode:'auto'});
-  expect(child.status).toBe(201);const {runId} = await child.json();
-  await vi.waitFor(()=>expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),{timeout:30000});
-  const res=await s.call(s.api+'/sessions/'+sessionId+'/integration-plan?runId='+runId);
-  expect(res.status).toBe(200); expect((await res.json()).files).toContainEqual(expect.objectContaining({path:'inherited.txt',outcome:'apply',origins:expect.arrayContaining([expect.objectContaining({kind:'run',runId:parentRun,relation:'inherited'})])}));
+  const parentRun = await s.finishRun({ 'inherited.txt': 'parent work' });
+  const opened = await s.post(s.base + '/sub-sessions', {
+    commandId: 'open_child',
+    title: 'child',
+  });
+  expect(opened.status).toBe(201);
+  const { sessionId } = await opened.json();
+  const child = await s.post(s.api + '/runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'child_run',
+    sessionId,
+    brief: 'Read the inherited file',
+    choice: { modelProfile: 'model-a' },
+    mode: 'mock',
+    team: 'none',
+    permissionMode: 'auto',
+  });
+  expect(child.status).toBe(201);
+  const { runId } = await child.json();
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+    { timeout: 30000 },
+  );
+  const res = await s.call(s.api + '/sessions/' + sessionId + '/integration-plan?runId=' + runId);
+  expect(res.status).toBe(200);
+  expect((await res.json()).files).toContainEqual(
+    expect.objectContaining({
+      path: 'inherited.txt',
+      outcome: 'apply',
+      origins: expect.arrayContaining([
+        expect.objectContaining({ kind: 'run', runId: parentRun, relation: 'inherited' }),
+      ]),
+    }),
+  );
 });
 
-it('refuses original integration for an admitted review-derived target even when it has a conversation grant',async()=>{
-  const s=await setup(); s.db.prepare('UPDATE work_sessions SET permission_review_copy=1 WHERE id=?').run(s.sessionId);
-  const id=await s.finishRun({'review.txt':'review'});
+it('refuses original integration for an admitted review-derived target even when it has a conversation grant', async () => {
+  const s = await setup();
+  s.db.prepare('UPDATE work_sessions SET permission_review_copy=1 WHERE id=?').run(s.sessionId);
+  const id = await s.finishRun({ 'review.txt': 'review' });
   expect((await s.preview(id)).status).toBe(403);
-  const target=(await s.ws.readDocument(s.sessionId,'base.txt')).target;
-  const res=await s.apply({operationId:'review_apply',scope:{kind:'whole_copy',runId:id},target,copyTree:'a'.repeat(40),originalsHash:'0'.repeat(64),planDigest:'0'.repeat(64)});
-  expect(res.status).toBe(403);expect(s.count('integrations')).toBe(0);
+  const target = (await s.ws.readDocument(s.sessionId, 'base.txt')).target;
+  const res = await s.apply({
+    operationId: 'review_apply',
+    scope: { kind: 'whole_copy', runId: id },
+    target,
+    copyTree: 'a'.repeat(40),
+    originalsHash: '0'.repeat(64),
+    planDigest: '0'.repeat(64),
+  });
+  expect(res.status).toBe(403);
+  expect(s.count('integrations')).toBe(0);
 });
 
-it('keeps a replaced copy out of a historical result even when all bytes match',async()=>{
-  const s=await setup();const run=await s.finishRun({'old.txt':'result'});
-  const cmd=await s.command(run);await s.ws.removeWorktree(s.sessionId,cmd.target.copyGeneration);await s.ws.createWorktree(s.sessionId);
-  writeFileSync(join(s.copy,'old.txt'),'result');
-  const res=await s.bundle(run);expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({target:{copyGeneration:cmd.target.copyGeneration}});
+it('keeps a replaced copy out of a historical result even when all bytes match', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'old.txt': 'result' });
+  const cmd = await s.command(run);
+  await s.ws.removeWorktree(s.sessionId, cmd.target.copyGeneration);
+  await s.ws.createWorktree(s.sessionId);
+  writeFileSync(join(s.copy, 'old.txt'), 'result');
+  const res = await s.bundle(run);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ target: { copyGeneration: cmd.target.copyGeneration } });
   expect((await s.preview(run)).status).toBe(409);
+});
+
+it('advances the basis only for confirmed paths of a partially applied predecessor', async () => {
+  const s = await setup();
+  const a = await s.finishRun({ 'base.txt': 'first', 'side.txt': 'side' });
+  writeFileSync(join(s.original, 'side.txt'), 'outside');
+  expect(await (await s.apply(await s.command(a, 'partial_once'))).json()).toMatchObject({
+    state: 'partial',
+  });
+  const b = await s.finishRun({ 'base.txt': 'second', 'side.txt': 'next' });
+  expect(await (await s.preview(b)).json()).toMatchObject({
+    files: [
+      { path: 'base.txt', outcome: 'apply' },
+      { path: 'side.txt', outcome: 'conflict' },
+    ],
+  });
+  expect(await (await s.apply(await s.command(b, 'partial_twice'))).json()).toMatchObject({
+    state: 'partial',
+  });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('second');
+  expect(readFileSync(join(s.original, 'side.txt'), 'utf8')).toBe('outside');
+});
+
+it('does not expose private relative paths, criteria, advice or filesystem errors in the real public export', async () => {
+  const s = await setup();
+  const current = await s.repo.getSession(s.sessionId);
+  assert(current);
+  expect(
+    (
+      await s.repo.updateSession(s.sessionId, {
+        expectedRevision: current.revision,
+        criteria: ['PRIVATE_CRITERION'],
+      })
+    ).ok,
+  ).toBe(true);
+  const id = await s.finishRun({ 'PRIVATE_FILENAME.txt': 'private file bytes' });
+  const projection = s.server.coordinator.getSnapshot(id).projection;
+  const execution = projection.executionOrder[0];
+  assert(execution);
+  const note = {
+    adviceId: 'advice_private',
+    observerExecutionId: execution,
+    targetExecutionId: execution,
+    severity: 'concern',
+    delivery: 'preserve',
+    directiveId: null,
+    note: 'PRIVATE_ADVICE',
+    acceptedSeq: 1,
+  };
+  s.db
+    .prepare(
+      "UPDATE runs SET projection_json=json_set(projection_json,'$.advice',json(?)) WHERE id=?",
+    )
+    .run(JSON.stringify({ advice_private: note }), id);
+  const bundle = await (await s.bundle(id)).json();
+  expect(bundle.criteria.rows[0].text).toBe('PRIVATE_CRITERION');
+  expect(bundle.advice).toMatchObject([
+    { adviceId: 'advice_private', targetExecutionId: execution, personRead: false },
+  ]);
+  expect(s.db.prepare('SELECT 1 FROM execution_views WHERE run_id=?').get(id)).toBeUndefined();
+  await s.post(s.api + '/runs/' + id + '/executions/' + execution + '/opened', {});
+  expect(await (await s.bundle(id)).json()).toMatchObject({
+    advice: [{ adviceId: 'advice_private', personRead: true }],
+  });
+
+  io.beforeMutation = async () => {
+    throw new Error('PRIVATE_WRITE_ERROR');
+  };
+  const outcome = await (await s.apply(await s.command(id))).json();
+  expect(outcome.state).toBe('failed');
+  expect(await (await s.bundle(id)).json()).toMatchObject({
+    integrations: [{ operationId: 'apply_result', runId: id, state: 'failed' }],
+  });
+  const archive = await s.post(s.api + '/runs/' + id + '/export', {});
+  expect(archive.status).toBe(200);
+  const exported = await archive.text();
+  for (const secret of [
+    'PRIVATE_FILENAME',
+    'PRIVATE_CRITERION',
+    'PRIVATE_ADVICE',
+    'PRIVATE_WRITE_ERROR',
+    s.root,
+  ])
+    expect(exported).not.toContain(secret);
+});
+
+it.each(['consent', 'unknown_write'] as const)(
+  'recovers a stopped apply at %s without relaunching a write',
+  async (stop) => {
+    const s = await setup();
+    const run = await s.finishRun({ 'a.txt': 'a', 'z.txt': 'z' });
+    const cmd = await s.command(run);
+    s.db.exec(
+      "CREATE TRIGGER fixture_shutdown BEFORE UPDATE OF state ON run_integrations WHEN OLD.state='applying' BEGIN SELECT RAISE(ABORT,'shutdown'); END",
+    );
+    if (stop === 'consent')
+      s.db.exec(
+        "CREATE TRIGGER fixture_stop_before BEFORE INSERT ON file_checkpoints WHEN NEW.kind='before_restore' BEGIN SELECT RAISE(ABORT,'shutdown'); END",
+      );
+    else
+      s.db.exec(
+        "CREATE TRIGGER fixture_stop_after BEFORE UPDATE OF outcome ON integration_files WHEN NEW.outcome='applied' BEGIN SELECT RAISE(ABORT,'shutdown'); END",
+      );
+    expect((await s.apply(cmd)).status).toBe(503);
+    expect(existsSync(join(s.original, 'a.txt'))).toBe(stop === 'unknown_write');
+    s.db.exec('DROP TRIGGER fixture_shutdown');
+    s.db.exec(
+      'DROP TRIGGER ' + (stop === 'consent' ? 'fixture_stop_before' : 'fixture_stop_after'),
+    );
+    const call = await s.reopen();
+    const res = await call('/integrations/' + cmd.operationId);
+    expect(res.status).toBe(200);
+    const receipt = await res.json();
+    expect(receipt).toMatchObject({
+      state: stop === 'consent' ? 'failed' : 'uncertain',
+      files: [
+        { path: 'a.txt', outcome: stop === 'consent' ? 'unattempted' : 'uncertain' },
+        { path: 'z.txt', outcome: 'unattempted' },
+      ],
+    });
+    expect(await (await call('/integrations', cmd)).json()).toEqual(receipt);
+    expect(existsSync(join(s.original, 'z.txt'))).toBe(false);
+  },
+);
+
+it('excludes a direct command in another session on the same original in both orders', async () => {
+  const spy = vi.spyOn(WorkspaceService.prototype, 'bind');
+  const s = await setup();
+  const files = spy.mock.contexts[0];
+  spy.mockRestore();
+  assert(files instanceof WorkspaceService);
+  const run = await s.finishRun({ 'result.txt': 'value' });
+  const cmd = await s.command(run);
+  const other = await s.repo.createSession({ projectId: 'default', title: 'Direct' });
+  assert(other.ok);
+  const release = new Gate(),
+    active = new Gate();
+  const started = await s.start(async () => {
+    active.open();
+    await release.wait();
+  }, other.session.sessionId);
+  expect(started.status).toBe(201);
+  const direct = (await started.json()).runId;
+  await active.wait();
+  const executionId = Object.keys(
+    s.server.coordinator.getSnapshot(direct).projection.executions,
+  )[0];
+  assert(executionId);
+  const live = { aborted: false, onCancel: () => () => {} };
+  const request = {
+    runId: direct,
+    executionId,
+    attemptNo: 1,
+    effectId: 'direct_hold',
+    request: { command: 'touch running.flag; while [ ! -f release.flag ]; do sleep 0.05; done' },
+  };
+  try {
+    const plan = await files.planCommand(request, live);
+    const working = files.runCommand(request, plan, null, live);
+    try {
+      await vi.waitFor(() => expect(existsSync(join(s.original, 'running.flag'))).toBe(true), {
+        timeout: 15000,
+      });
+      expect((await s.apply(cmd)).status).toBe(409);
+      expect(s.count('integrations')).toBe(0);
+    } finally {
+      writeFileSync(join(s.original, 'release.flag'), 'go');
+      await working;
+    }
+    const entered = new Gate(),
+      finish = new Gate();
+    io.beforeMutation = async () => {
+      entered.open();
+      await finish.wait();
+    };
+    const submission = s.apply(cmd);
+    try {
+      expect(
+        await Promise.race([entered.wait().then(() => true), submission.then(() => false)]),
+      ).toBe(true);
+      const next = {
+        ...request,
+        effectId: 'second_direct',
+        request: { command: 'touch forbidden.flag' },
+      };
+      await expect(
+        (async () => files.runCommand(next, await files.planCommand(next, live), null, live))(),
+      ).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
+      expect(existsSync(join(s.original, 'forbidden.flag'))).toBe(false);
+    } finally {
+      finish.open();
+      expect((await submission).status).toBe(201);
+    }
+  } finally {
+    release.open();
+  }
+});
+
+it('captures the end while the writer still owns its copy before the next queued request writes', async () => {
+  const s = await setup();
+  const entered = new Gate(),
+    hold = new Gate(),
+    edited = new Gate(),
+    finish = new Gate();
+  const original = WorkspaceService.prototype.snapshotRun;
+  const hook = vi
+    .spyOn(WorkspaceService.prototype, 'snapshotRun')
+    .mockImplementation(async function (this: WorkspaceService, id, sid, phase) {
+      if (phase === 'end' && !seen) {
+        seen = true;
+        entered.open();
+        await hold.wait();
+      }
+      return original.call(this, id, sid, phase);
+    });
+  let seen = false,
+    n = 0;
+  try {
+    const response = await s.start(async () => {
+      n++;
+      writeFileSync(join(s.copy, 'queued.txt'), String(n));
+      if (n === 1) {
+        edited.open();
+        await finish.wait();
+      }
+    });
+    const { runId } = await response.json();
+    await edited.wait();
+    const entry = await s.repo.addSessionEntry(s.sessionId, {
+      intent: 'queue',
+      state: 'queued',
+      text: 'Next',
+      start: { mode: 'mock', team: 'none', choice: { modelProfile: 'model-a' } },
+    });
+    assert(entry.ok);
+    finish.open();
+    await entered.wait();
+    expect(
+      s.db
+        .prepare("SELECT state FROM workspace_access WHERE owner_kind='run' AND owner_id=?")
+        .get(runId),
+    ).toEqual({ state: 'active' });
+    hold.open();
+    await vi.waitFor(() => expect(n).toBe(2), { timeout: 30000 });
+    const result = await (await s.bundle(runId)).json();
+    expect(result.changes.kind).toBe('snapshot');
+    expect(
+      execFileSync('git', ['show', result.changes.to + ':queued.txt'], {
+        cwd: s.copy,
+        encoding: 'utf8',
+      }),
+    ).toBe('1');
+    expect(readFileSync(join(s.copy, 'queued.txt'), 'utf8')).toBe('2');
+  } finally {
+    hold.open();
+    finish.open();
+    hook.mockRestore();
+  }
+});
+
+it('adds person and restore origins only for confirmed transitions matching this file and generation', async () => {
+  const s = await setup();
+  const id = await s.finishRun({ 'other.txt': 'from Run' });
+  const document = await s.ws.readDocument(s.sessionId, 'base.txt');
+  assert(document.version);
+  const saved = await s.ws.changeDocument(s.sessionId, {
+    operationId: 'personal_save',
+    kind: 'save',
+    target: document.target,
+    path: 'base.txt',
+    text: 'person',
+    editVersion: 1,
+    baseHash: document.version.sha256,
+  });
+  expect(saved.state).toBe('succeeded');
+  const preview = await (await s.preview(id)).json();
+  expect(preview.files).toContainEqual(
+    expect.objectContaining({
+      path: 'base.txt',
+      origins: expect.arrayContaining([{ kind: 'person', operationId: 'personal_save' }]),
+    }),
+  );
+  writeFileSync(join(s.copy, 'base.txt'), 'later outside');
+  expect(
+    (await (await s.preview(id)).json()).files.find((f: { path: string }) => f.path === 'base.txt')
+      .origins,
+  ).not.toContainEqual({ kind: 'person', operationId: 'personal_save' });
+});
+
+it('reports a conflict-only plan without treating it as nothing to apply', async () => {
+  const s = await setup();
+  const id = await s.finishRun({ 'base.txt': 'copy' });
+  writeFileSync(join(s.original, 'base.txt'), 'original');
+  expect(await (await s.preview(id)).json()).toMatchObject({
+    files: [{ path: 'base.txt', outcome: 'conflict' }],
+  });
+  const result = await s.apply(await s.command(id));
+  expect(result.status).toBe(201);
+  expect(await result.json()).toMatchObject({ state: 'conflict', beforeCheckpointId: null });
+});
+
+it('marks a missing common baseline as a conflict and never overwrites an original-only edit', async () => {
+  const s = await setup();
+  const id = await s.finishRun({ 'base.txt': 'copy' });
+  s.db
+    .prepare('UPDATE result_copy_lineage SET common_tree=NULL WHERE session_id=?')
+    .run(s.sessionId);
+  const plan = await (await s.preview(id)).json();
+  expect(plan.files).toContainEqual(
+    expect.objectContaining({ path: 'base.txt', outcome: 'conflict', reason: 'baseline_unknown' }),
+  );
+  expect((await (await s.apply(await s.command(id))).json()).state).toBe('conflict');
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
+});
+
+it('ties the verdict to both the visible candidate and its final criteria version', async () => {
+  const s = await setup();
+  const run = await s.finishRun();
+  const snapshot = s.server.coordinator.getRunSnapshot(run);
+  assert(snapshot);
+  const review = (candidate: string, version: string, verdict: string, id: string) => ({
+    targetVersionId: candidate,
+    criteriaVersionId: version,
+    verdict,
+    reviewVersionId: id,
+    issues: [],
+  });
+  s.db
+    .prepare(
+      "UPDATE runs SET projection_json=json_set(projection_json,'$.output',json(?),'$.reviews',json(?)) WHERE id=?",
+    )
+    .run(
+      JSON.stringify({ nodeId: 'output', artifactVersionIds: ['candidate_a'] }),
+      JSON.stringify({
+        review_a: review('candidate_a', snapshot.criteriaVersionId, 'pass', 'review_a'),
+        other_candidate: review(
+          'candidate_b',
+          snapshot.criteriaVersionId,
+          'revise',
+          'other_candidate',
+        ),
+        other_version: review('candidate_a', 'criteria_old', 'inconclusive', 'other_version'),
+      }),
+      run,
+    );
+  expect((await (await s.bundle(run)).json()).criteria).toMatchObject({
+    candidateVersionId: 'candidate_a',
+    versionId: snapshot.criteriaVersionId,
+    latestVerdict: 'pass',
+  });
+});
+
+it('uses the matching restore operation as evidence and refuses to guess a partial hunk baseline', async () => {
+  const s = await setup();
+  const id = await s.finishRun({ 'base.txt': 'saved restore state\n' });
+  const saved = await s.ws.captureCheckpoint(s.sessionId, {
+    checkpointId: 'restore_source',
+    label: 'Saved',
+  });
+  assert(saved.manifestHash);
+  writeFileSync(join(s.copy, 'base.txt'), 'initial\n');
+  const preview = await s.ws.planCheckpointRestore(
+    s.sessionId,
+    saved.checkpointId,
+    saved.manifestHash,
+  );
+  expect(
+    (
+      await s.ws.restoreCheckpoint(s.sessionId, {
+        operationId: 'restore_file',
+        checkpointId: saved.checkpointId,
+        manifestHash: saved.manifestHash,
+        expectedTree: preview.expectedTree,
+      })
+    ).state,
+  ).toBe('applied');
+  expect((await (await s.preview(id)).json()).files).toContainEqual(
+    expect.objectContaining({
+      path: 'base.txt',
+      origins: expect.arrayContaining([{ kind: 'restore', operationId: 'restore_file' }]),
+    }),
+  );
+  const lines = Array.from({ length: 24 }, (_, i) => String(i));
+  const mid = await s.finishRun({ 'base.txt': lines.join('\n') + '\n' });
+  expect((await s.apply(await s.command(mid, 'install_lines'))).status).toBe(201);
+  lines[0] = 'first';
+  lines[23] = 'last';
+  const next = await s.finishRun({ 'base.txt': lines.join('\n') + '\n' });
+  const change = await s.ws.changes(s.sessionId, { kind: 'run', runId: next });
+  assert(change.from && change.to);
+  const input = { from: change.from, to: change.to, path: 'base.txt' };
+  const hunks = await s.ws.hunks(s.sessionId, input);
+  expect(hunks.hunks).toHaveLength(2);
+  const one = await s.ws.planHunks(s.sessionId, {
+    ...input,
+    planId: 'one_hunk',
+    patchHash: hunks.patchHash,
+    hunkIds: [hunks.hunks[0]!.id],
+    action: 'apply_original',
+  });
+  expect(
+    (
+      await s.ws.restoreCheckpoint(s.sessionId, {
+        operationId: 'apply_hunk',
+        checkpointId: one.checkpointId,
+        manifestHash: one.manifestHash,
+        expectedTree: one.expectedTree,
+      })
+    ).state,
+  ).toBe('applied');
+  expect((await (await s.preview(next)).json()).files).toContainEqual(
+    expect.objectContaining({ path: 'base.txt', outcome: 'conflict', reason: 'baseline_unknown' }),
+  );
+});
+
+it('disables executable Git filters for the plan and for the original checkpoint', async () => {
+  const s = await setup();
+  const id = await s.finishRun({ 'base.txt': 'new bytes' });
+  const marker = join(s.root, 'filter-ran');
+  execFileSync('git', ['config', 'filter.probe.clean', 'touch ' + marker + '; cat'], {
+    cwd: s.original,
+  });
+  for (const root of [s.original, s.copy])
+    writeFileSync(join(root, '.gitattributes'), '*.txt filter=probe\n');
+  expect((await s.apply(await s.command(id))).status).toBe(201);
+  expect(existsSync(marker)).toBe(false);
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('new bytes');
 });
