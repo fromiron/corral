@@ -4,6 +4,7 @@ import type {
   RunCompletionFact,
   RunNotificationMode,
   SessionReadState,
+  SessionTriageView,
 } from '@corral/contracts';
 import {
   type CorralRepository,
@@ -21,6 +22,8 @@ export function demoConversationSignals(
   clock: Pick<Clock, 'nowIso'>,
 ) {
   const visits = new Map<string, { openedAt: string; through: number }>();
+  const triages = new Map<string, SessionTriageView>();
+  const undos = new Map<string, { revision: number; previous: SessionTriageView | null }>();
   const facts: (RunCompletionFact & { at: string })[] = [];
   let tail = emptyCompletionBoundary;
   const positions = new Map<string, number>();
@@ -51,7 +54,26 @@ export function demoConversationSignals(
       unread: !!latest && positions.get(latest.runId)! > (visit?.through ?? 0),
     };
   }
-  const withRead = (session: WorkSession) => ({ ...session, readState: read(session.sessionId) });
+  const withRead = (session: WorkSession) => ({
+    ...session,
+    ...(triages.has(session.sessionId) ? { triage: triages.get(session.sessionId)! } : {}),
+    readState: read(session.sessionId),
+  });
+  const conflict = () => new ApiError(409, 'REVISION_CONFLICT', 'Reload the conversation');
+  async function current(id: string, expectedRevision: number) {
+    const session = await repository.getSession(id);
+    if (!session) throw new ApiError(404, 'TARGET_NOT_FOUND', 'Conversation not found');
+    if (session.revision !== expectedRevision) throw conflict();
+    return session;
+  }
+  async function advance(id: string, expectedRevision: number) {
+    const result = await repository.updateSession(id, { expectedRevision });
+    if (!result.ok) {
+      if (result.error === 'not_found') throw new ApiError(404, 'TARGET_NOT_FOUND', result.message);
+      throw conflict();
+    }
+    return result.session.revision;
+  }
   return {
     sessionReads: {
       async listSessions(projectId: string) {
@@ -65,6 +87,17 @@ export function demoConversationSignals(
         await observe();
         return withRead(session);
       },
+    },
+    async sessionTriage(projectId?: string) {
+      const rows = await Promise.all(
+        [...triages].map(async ([sessionId, triage]) => {
+          const session = await repository.getSession(sessionId);
+          return session && !session.archivedAt && (!projectId || session.projectId === projectId)
+            ? [{ sessionId, revision: session.revision, updatedAt: session.updatedAt, triage }]
+            : [];
+        }),
+      );
+      return rows.flat();
     },
     async sessionSidebar(projectId?: string) {
       const all = await repository.listProjects();
@@ -98,6 +131,50 @@ export function demoConversationSignals(
         through: Math.max(through, visits.get(id)?.through ?? 0),
       });
       return read(id);
+    },
+    async markSessionUnread(id: string, throughRunId: string) {
+      if (!(await repository.getSession(id)))
+        throw new ApiError(404, 'TARGET_NOT_FOUND', 'Conversation not found');
+      await observe();
+      const through = positions.get(throughRunId);
+      if (!through || facts[through - 1]?.sessionId !== id)
+        throw new ApiError(404, 'TARGET_NOT_FOUND', 'Completed Run not found');
+      const visit = visits.get(id);
+      if (visit && visit.through >= through) {
+        const previous = facts.slice(0, through - 1).findLast((f) => f.sessionId === id);
+        visits.set(id, { ...visit, through: previous ? positions.get(previous.runId)! : 0 });
+      }
+      return read(id);
+    },
+    async settleSession(
+      id: string,
+      { settled, expectedRevision }: { settled: boolean; expectedRevision: number },
+    ) {
+      const session = await current(id, expectedRevision);
+      const previous = triages.get(id) ?? session.triage ?? null;
+      if (previous?.settled === settled) return previous;
+      const revision = await advance(id, expectedRevision);
+      const at = clock.nowIso();
+      const triage: SessionTriageView = settled
+        ? { settled, reason: 'manual', settledAt: at }
+        : { ...previous, settled, resurfaced: { reason: 'manual', at } };
+      triages.set(id, triage);
+      if (settled) {
+        undos.set(id, { revision, previous });
+        return { ...triage, undoRevision: revision };
+      }
+      undos.delete(id);
+      return triage;
+    },
+    async undoSessionSettle(id: string, expectedRevision: number) {
+      await current(id, expectedRevision);
+      const token = undos.get(id);
+      if (!token || token.revision !== expectedRevision) throw conflict();
+      const revision = await advance(id, expectedRevision);
+      if (token.previous) triages.set(id, token.previous);
+      else triages.delete(id);
+      undos.delete(id);
+      return { revision, triage: token.previous };
     },
     async runNotificationSettings() {
       return { mode, revision };

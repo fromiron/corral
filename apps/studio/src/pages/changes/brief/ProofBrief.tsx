@@ -9,23 +9,15 @@ import type { WorkSession } from '@corral/core';
 import {
   AnswerHostContext,
   Button,
-  Card,
-  CardAction,
-  CardDescription,
-  CardGroup,
-  CardHeader,
-  CardMedia,
-  CardTitle,
   CopyTextButton,
   cn,
   ExternalTurns,
   fontWeights,
   Provenance,
-  Skeleton,
   shortTree,
   useProvenanceLabels,
 } from '@corral/react/components';
-import { History, ListChecks } from '@corral/react/icons';
+import { History } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { lazy, type ReactNode, Suspense, useContext, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -190,6 +182,8 @@ interface Loaded {
   meetings: MeetingHandoffReceipt[];
   scenarios: VisualScenarioConfig[];
   active: boolean;
+  order: string[];
+  latest: string | undefined;
 }
 
 async function loadBrief(services: StudioServices, session: WorkSession): Promise<Loaded> {
@@ -202,6 +196,9 @@ async function loadBrief(services: StudioServices, session: WorkSession): Promis
     harnesses ? harnesses.projectTools(projectId).catch(() => null) : null,
     transport.listRuns().catch(() => []),
   ]);
+  const mine = runs
+    .filter((run) => run.sessionId === sessionId)
+    .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt));
   const linked = brief.criteriaMatrix.rows.some((row) => row.meetingItemId);
   const meetings =
     linked && meetingHandoffs
@@ -214,9 +211,9 @@ async function loadBrief(services: StudioServices, session: WorkSession): Promis
     reports: new Map(reports.map((report) => [report.verificationId, report])),
     meetings,
     scenarios: tools?.visualScenarios ?? [],
-    active: runs.some(
-      (run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status),
-    ),
+    active: mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status)),
+    order: mine.map((run) => run.runId),
+    latest: mine.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
   };
 }
 
@@ -363,6 +360,8 @@ export function ProofBriefPanel({
               review={Boolean(session.reviewPrOrigin)}
               folderFailed={folderFailed}
               active={loaded.active}
+              runId={loaded.latest}
+              runNumber={(runId) => loaded.order.indexOf(runId) + 1 || undefined}
               primary={brief.overallProvenance.kind !== 'stale'}
               judged={!unchanged}
               barSlot={barSlot}
@@ -435,53 +434,5 @@ function DecisionBar({
         )}
       </div>
     </div>
-  );
-}
-
-export function ProofBriefHero({
-  sessionId,
-  settled,
-  onOpen,
-}: {
-  sessionId: string;
-  settled: string;
-  onOpen: () => void;
-}) {
-  const t = useTranslations('ProofBrief.hero');
-  const tc = useTranslations('Criteria');
-  const tv = useTranslations('Artifact.verdict');
-  const { workspaces } = useServices();
-  const read = useReading(sessionId, settled, () =>
-    workspaces ? workspaces.proofBrief(sessionId) : Promise.reject(new Error('No workspace')),
-  );
-  const brief = 'value' in read ? read.value : undefined;
-  if (read.state === 'failed' && !brief) return null;
-  const failing = brief?.checksCompare.rows.filter((row) => row.change === 'newly_failing').length;
-  const verdict = brief
-    ? brief.latestVerdict
-      ? tc('last', { verdict: tv(brief.latestVerdict) })
-      : tc('notReviewed')
-    : null;
-  return (
-    <CardGroup orientation="inline" data-testid="brief-hero" aria-busy={!brief}>
-      <Card>
-        <CardMedia icon={ListChecks} />
-        <CardHeader className="pr-4">
-          <CardTitle data-testid="brief-hero-line" className="truncate">
-            {verdict ?? <Skeleton className="h-3 w-40 max-w-full" />}
-          </CardTitle>
-          {failing ? (
-            <CardDescription data-testid="brief-hero-failing" className="text-destructive">
-              {t('newlyFailing', { count: failing })}
-            </CardDescription>
-          ) : null}
-          <CardAction>
-            <Button variant="secondary" onClick={onOpen}>
-              {t('open')}
-            </Button>
-          </CardAction>
-        </CardHeader>
-      </Card>
-    </CardGroup>
   );
 }

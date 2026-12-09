@@ -1572,6 +1572,7 @@
       "failed": "The tool could not finish the work.",
       "inputRefused": "This search or document request was not accepted, so it was not sent.",
       "inputFailed": "The request went out, but no usable response came back.",
+      "checkCapacity": "There was no capacity free to run the check, so it did not start.",
       "checkNotStarted": "The check could not start.",
       "terminationUnconfirmed": "Corral could not confirm that the process ended.",
       "other": "This call did not run to the end."
@@ -2444,6 +2445,12 @@
     "queueDeliveryUnknown": "Delivery unknown",
     "queueSendStale": "The queue or run changed. Try again.",
     "queueSendFailed": "Couldn’t send this request now.",
+    "markRead": "Mark read",
+    "markUnread": "Mark unread",
+    "settle": "Settle",
+    "undoSettle": "Undo",
+    "settledStatus": "Settled",
+    "moveToActive": "Move to active",
     "titleActions": {
       "regenerate": "Regenerate title",
       "pending": "Regenerating…",
@@ -2562,7 +2569,6 @@
     "connectionLost": "The server cannot be reached, so run states are unknown. They are not assumed finished or cancelled.",
     "retry": "Try again",
     "reviewLoadFailed": "Couldn't load items to review.",
-    "checked": "Checked: {name} {state}",
     "notChecked": "Not checked",
     "intentShort": {
       "explain": "Question"
@@ -2900,13 +2906,6 @@
     "staleDecision": "for an earlier version",
     "decisionScope": "Decisions and applying use the whole conversation's changes.",
     "integrateHeading": "Apply to the folder",
-    "integrateNote": "Writes the approved contents into the project source folder, file by file. No commit or push. A file changed in the folder is not overwritten.",
-    "plan": "Plan applying the approved changes",
-    "planOutcome": {
-      "apply": "Will write",
-      "skip": "Already so",
-      "conflict": "Conflict: not written"
-    },
     "apply": "Apply {count, plural, one {# file} other {# files}}",
     "integrationState": {
       "applying": "Applying",
@@ -2918,24 +2917,10 @@
       "partlyReverted": "Partly reverted",
       "notReverted": "Not reverted: files changed since applying"
     },
-    "fileOutcome": {
-      "planned": "Planned",
-      "applied": "Written",
-      "skipped": "Already so",
-      "conflict": "Conflict",
-      "failed": "Failed",
-      "reverted": "Reverted",
-      "revert_conflict": "Not reverted: changed after applying",
-      "uncertain": "Unknown"
-    },
     "revert": "Revert",
-    "revertNote": "Only files still as applied are reverted.",
     "retrySend": "Check the same request",
     "sendUnconfirmed": "The request or its record could not be confirmed. Check the same request before sending another.",
     "modelsUnavailable": "Model connection information is not available yet. Check model settings before sending.",
-    "confirmRevert": "Revert applied files",
-    "confirmRevertNote": "Revert these files in the original folder. Files changed outside Corral since applying are kept. A checkpoint is saved before reverting.",
-    "cancelRevert": "Cancel",
     "tabReview": "Review",
     "changesViews": "Changes views",
     "selectedRun": "Selected run",
@@ -2979,6 +2964,121 @@
     },
     "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub."
   },
+  "RunResult": {
+    "readFailed": "The result could not be read.",
+    "checks": {
+      "fail": "{count, plural, one {# check failed} other {# checks failed}}",
+      "open": "{count, plural, one {# check without a verdict} other {# checks without a verdict}}",
+      "running": "Checking",
+      "pass": "{count, plural, one {# check passed} other {# checks passed}}"
+    },
+    "criteria": "{count, plural, one {# criterion} other {# criteria}}",
+    "captures": "{count, plural, one {# capture pair} other {# capture pairs}}",
+    "state": {
+      "applying": "Applying to the original",
+      "applied": "Applied to the original",
+      "partial": "Partly applied to the original",
+      "conflict": "Not applied: conflicts",
+      "failed": "Applying failed",
+      "uncertain": "Apply not confirmed",
+      "revert_reverting": "Reverting the apply",
+      "revert_reverted": "Apply reverted",
+      "revert_partial": "Apply partly reverted",
+      "revert_failed": "Revert failed",
+      "revert_uncertain": "Revert not confirmed"
+    },
+    "group": {
+      "files": "Changed files",
+      "captures": "Before and after captures",
+      "criteria": "Completion criteria"
+    },
+    "more": "{count, number} more",
+    "unread": "Changes cannot be read",
+    "direct": "This run changed the original folder directly.",
+    "incomplete": "Some paths are left out because their observation was not continuous.",
+    "review": "A PR review worktree is not applied to the original folder.",
+    "unavailable": {
+      "snapshot_missing": "This run has no start and end record, so its changes cannot be compared.",
+      "copy_replaced": "The worktree was made again since this run, so its changes cannot be read.",
+      "direct_evidence_missing": "There is no record of the files this run's commands changed."
+    },
+    "tone": {
+      "pass": "Passed",
+      "fail": "Failed",
+      "open": "No verdict",
+      "running": "Checking"
+    },
+    "earlier": "Earlier content",
+    "required": "{count, number} required",
+    "advisory": "{count, number} advisory",
+    "before": "{name}, before",
+    "after": "{name}, after",
+    "side": {
+      "before": "Before",
+      "after": "After"
+    },
+    "openBrief": "Open Brief",
+    "apply": "Apply {count, plural, one {# file} other {# files}} to the original folder",
+    "nothing": "Nothing to apply to the original folder.",
+    "held": "Apply after the run ends.",
+    "planChanged": "Things changed meanwhile, so the plan was read again. Check it, then apply again.",
+    "planFailed": "The apply plan could not be read.",
+    "planGone": {
+      "copy_changed": "The worktree was made again since this run, so nothing can be applied from here.",
+      "snapshot_unavailable": "This run has no start and end record, so no apply plan can be made."
+    },
+    "unconfirmed": "The apply could not be confirmed.",
+    "checkAgain": "Check again",
+    "own": "{count, plural, one {# file} other {# files}} changed by this run",
+    "same": "{count, plural, one {# file is} other {# files are}} already the same in the original",
+    "action": {
+      "write": "Will write",
+      "delete": "Will delete"
+    },
+    "conflict": "Not written",
+    "reason": {
+      "original_changed": "the original changed meanwhile",
+      "unsupported": "unsupported kind of file",
+      "baseline_unknown": "no known common base",
+      "write_failed": "could not be written",
+      "checkpoint_failed": "the checkpoint could not be saved",
+      "interrupted": "interrupted"
+    },
+    "origin": {
+      "selected": "this run",
+      "run": "Run #{number, number}",
+      "earlier": "an earlier run",
+      "later": "a later run",
+      "inherited": "inherited from the parent conversation",
+      "outside_run": "outside a run",
+      "unknown": "origin unknown",
+      "person": "changed by a person",
+      "restore": "changed by a restore"
+    },
+    "receiptFailed": "The apply record could not be read.",
+    "receipt": {
+      "applying": "Applying to the original folder",
+      "applied": "Applied {count, plural, one {# file} other {# files}} to the original folder.",
+      "partial": "Applied {applied, plural, one {# file} other {# files}}; {missed, plural, one {# was} other {# were}} not applied.",
+      "conflict": "There were conflicts, so nothing was applied.",
+      "failed": "Could not apply to the original folder.",
+      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed. Check the original folder."
+    },
+    "outcome": {
+      "conflict": "Conflict",
+      "failed": "Failed",
+      "unattempted": "Not attempted",
+      "uncertain": "Not confirmed",
+      "pending": "Pending"
+    },
+    "reverted": {
+      "reverting": "Reverting the apply",
+      "reverted": "The apply was reverted.",
+      "partial": "Reverted {reverted, plural, one {# file} other {# files}}; {kept, plural, one {# was} other {# were}} left as is.",
+      "failed": "The apply could not be reverted.",
+      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the original folder."
+    }
+  },
   "Workbench": {
     "sidebar": "Projects and conversations",
     "collapseSidebar": "Hide the sidebar",
@@ -3011,6 +3111,17 @@
     "sidebarProjects": "Projects",
     "sidebarResizeHint": "Drag or use arrow keys to resize",
     "sidebarCollapseHint": "Click to collapse"
+  },
+  "RunNotifications": {
+    "title": "Run completion alerts",
+    "off": "Off",
+    "notifications": "Notifications only",
+    "sound": "Sound only",
+    "both": "Notifications and sound",
+    "denied": "Allow notifications in browser settings.",
+    "unsupported": "Notifications are unavailable here. Sound only is available.",
+    "succeeded": "Run finished",
+    "failed": "Run failed"
   },
   "Desktop": {
     "cliSource": "App package: {path}",
@@ -5640,6 +5751,11 @@
     "unstage": "Unstage {path}",
     "stageAll": "Stage all",
     "unstageAll": "Unstage all",
+    "proposal": {
+      "placeholder": "Leave blank to generate a commit message",
+      "writing": "Writing message…",
+      "failed": "Couldn't write a commit message. Enter one or try again."
+    },
     "commitMessage": "Commit message",
     "commit": "Commit {count, plural, one {# file} other {# files}}",
     "committing": "Committing…",
@@ -5897,10 +6013,6 @@
       "changed": "{share} of pixels changed",
       "noneChanged": "No pixels changed",
       "sizesDiffer": "The two images differ in size, so no pixel share was counted."
-    },
-    "hero": {
-      "open": "Open Brief",
-      "newlyFailing": "{count, plural, one {# check newly failing} other {# checks newly failing}}"
     },
     "openConversation": "Open conversation",
     "copyLink": "Copy link to Brief",
@@ -7723,6 +7835,20 @@
       "observed": "Read from GitHub {time}",
       "stale": "The PR head is {pr}; this copy's HEAD is {local}. Read from GitHub {time}"
     },
+    "commentWatch": {
+      "label": "Wake on reviews and comments",
+      "readFailed": "Couldn't read this setting",
+      "writeFailed": "Couldn't change this setting",
+      "stop": {
+        "comment_limit": "Stopped after 10 wakes in a row from reviews or comments",
+        "read_failure_limit": "Stopped after 8 failed reads in a row",
+        "pr_closed": "Stopped when the PR closed",
+        "merged": "Stopped when the PR merged",
+        "pr_replaced": "Stopped when the PR changed",
+        "branch_changed": "Stopped when the branch changed",
+        "session_archived": "Stopped when the conversation was archived"
+      }
+    },
     "wakes": {
       "button": "Wake log {count}",
       "title": "Wake log",
@@ -8213,6 +8339,66 @@
       "uncertain_terminal": "a terminal needs verification",
       "attention": "new item in Needs you"
     }
+  },
+  "WorktreeCleanup": {
+    "automatic": "Automatic worktree cleanup",
+    "card": {
+      "worktreeOnDelete": "When a conversation is deleted",
+      "worktreeOnMerge": "When its PR is merged",
+      "worktreeAfterDays": "After inactivity",
+      "worktreeSettledAfterDays": "After a conversation is settled",
+      "worktreeUnchanged": "When unchanged"
+    },
+    "duration": "{rule} duration",
+    "days": "{count, plural, one {# day} other {# days}}",
+    "custom": "Custom",
+    "customDays": "Custom days for {rule}",
+    "apply": "Apply",
+    "range": "Enter a whole number from {min} to {max}.",
+    "loading": "Loading…",
+    "readSettingsFailed": "Could not read cleanup settings.",
+    "retry": "Retry",
+    "settingsConflict": "Settings changed. Choose again.",
+    "saveFailed": "Could not save cleanup settings.",
+    "worktrees": "Worktrees",
+    "refresh": "Refresh",
+    "candidates": "Candidates",
+    "history": "Cleanup history",
+    "noCandidates": "No worktree candidates",
+    "noHistory": "No cleanup history",
+    "removed": "Removed",
+    "kept": "Kept",
+    "remove": "Remove",
+    "confirmTitle": "Remove this worktree?",
+    "confirmLoss": "Removing the worktree for {conversation} ({branch}) also removes ignored files such as .env. The conversation and branch stay.",
+    "cancel": "Cancel",
+    "confirm": "Remove worktree",
+    "lostResponse": "The removal result is unknown. Retry to check it.",
+    "stale": "The worktree changed. Confirm the new worktree to remove it.",
+    "removeFailed": "Could not remove the worktree.",
+    "generation": "Generation {n, number}",
+    "outcomeFor": "{outcome} · {conversation}",
+    "conversation": "Conversation {id}",
+    "readHistoryFailed": "Could not read cleanup history.",
+    "autoCheck": "Automatic check",
+    "rule": {
+      "candidate": "Manual removal",
+      "conversation_deleted": "Conversation deleted",
+      "pr_merged": "PR merged",
+      "inactive": "Inactivity",
+      "settled": "After settlement",
+      "unchanged": "No changes"
+    },
+    "reason": {
+      "not_due": "The cleanup period has not elapsed.",
+      "not_settled": "The conversation is still open.",
+      "not_merged": "The PR has no confirmed merge.",
+      "new_commits": "The worktree has commits outside the base branch.",
+      "rule_disabled": "The cleanup rule was turned off.",
+      "rule_changed": "The cleanup rule changed during the check.",
+      "remove_failed": "The worktree could not be removed."
+    },
+    "automaticRemoval": "Worktree removed automatically · {rule}"
   },
   "WorktreeReclaim": {
     "title": "Worktree reclaim candidates",

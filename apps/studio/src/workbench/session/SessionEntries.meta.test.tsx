@@ -50,7 +50,11 @@ vi.mock('../../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
-vi.mock('../RunChanges.tsx', () => ({ RunChanges: () => null }));
+vi.mock('../RunResult.tsx', () => ({
+  RunResult: () => null,
+  useRunResult: () => null,
+  countsChangedFiles: () => false,
+}));
 vi.mock('../ImageAttachments.tsx', () => ({ ImageAttachmentList: () => null }));
 vi.mock('../navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/settings' }) }),

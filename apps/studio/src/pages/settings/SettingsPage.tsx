@@ -15,11 +15,13 @@ import { AppearanceSettings, type ThemeListFocus } from './AppearanceSettings.ts
 import { PermissionDefaults } from './PermissionDefaults.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
+import { RunNotificationSettingsRow } from './RunNotificationSettingsRow.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
 import { SettingsScroll } from './SettingsScroll.tsx';
 import { SharedConfigReview } from './SharedConfigReview.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 import { ThemeEditor, type ThemeEditorTarget } from './ThemeEditor.tsx';
+import { WorktreeCleanupRules } from './WorktreeCleanupRules.tsx';
 import { WorktreeReclaimSettings } from './WorktreeReclaimSettings.tsx';
 
 export { SettingsFormDialog, SharedConfigReview };
@@ -97,7 +99,7 @@ export function SettingsPage({
 }) {
   const t = useTranslations('Desktop');
   const tp = useTranslations('Preferences');
-  const { serverVersion, mode } = useServices();
+  const { serverVersion, mode, workspaces } = useServices();
   const target = useSettingsRowTarget();
   const prefs = usePreferences();
   const { sendKey, notify, density } = prefs;
@@ -195,10 +197,16 @@ export function SettingsPage({
                 />
               </section>
             ) : null}
+            {typeof workspaces?.runNotificationSettings === 'function' ? (
+              <RunNotificationSettingsRow api={workspaces} />
+            ) : null}
             {mode === 'server' ? (
-              <div {...target('personal-permissions')}>
-                <PermissionDefaults />
-              </div>
+              <>
+                <div {...target('personal-permissions')}>
+                  <PermissionDefaults />
+                </div>
+                <WorktreeCleanupRules />
+              </>
             ) : null}
             <DesktopWorkspace />
           </div>
@@ -213,9 +221,7 @@ export function SettingsPage({
                   <PermissionDefaults key={`permissions:${project}`} projectId={project} />
                 </div>
               ) : null}
-              <div {...target('reclaim')}>
-                <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
-              </div>
+              <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               <div {...target('shared-config')}>
                 <SharedConfigSettings key={`shared:${project}`} projectId={project} />
               </div>

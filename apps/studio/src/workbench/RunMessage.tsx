@@ -161,6 +161,7 @@ export function RunMessage({
   endActions,
   listedPresence,
   readSkillBody,
+  changesBelow = false,
 }: {
   runId: string;
   sessionId: string | null;
@@ -177,6 +178,7 @@ export function RunMessage({
    */
   listedPresence?: Presence;
   readSkillBody?: ReadSkillBody;
+  changesBelow?: boolean;
 }) {
   const t = useTranslations('Desktop');
   const trun = useTranslations('Run');
@@ -796,7 +798,9 @@ export function RunMessage({
           ? adviserOf(unread[0])
           : '';
     const tailValues = [
-      changes ? { key: 'changes', node: tturn('changes', { count: changes }) } : null,
+      changes && !changesBelow
+        ? { key: 'changes', node: tturn('changes', { count: changes }) }
+        : null,
       blocks ? { key: 'results', node: tturn('results', { count: blocks }) } : null,
     ].filter((value) => value !== null);
     // The head names the answering role and the run's state: a reason saying only that this

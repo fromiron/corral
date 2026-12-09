@@ -17,7 +17,7 @@ const SENTENCES = {
   tool_refused: 'refused',
   tool_target_changed: 'targetChanged',
   tool_capacity: 'capacity',
-  check_capacity: 'capacity',
+  check_capacity: 'checkCapacity',
   tool_cancelled: 'cancelled',
   input_cancelled: 'cancelled',
   tool_timeout: 'timeout',
