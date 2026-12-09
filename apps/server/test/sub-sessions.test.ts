@@ -1351,8 +1351,9 @@ it.each(['valid', 'stale', 'capacity'] as const)(
       true,
     );
     const current = `${s.server.url}/api/v1/sessions/${s.parent}/permission-mode`;
+    expect(await s.workspaces.worktree(s.parent)).toBeNull();
     expect((await (await s.call(current)).json()).effective).toEqual({
-      mode: 'legacy',
+      mode: 'auto',
       source: 'builtin',
     });
     expect((await (await s.call(current + '?target=worktree')).json()).effective).toEqual({
@@ -1443,6 +1444,28 @@ it.each(['valid', 'stale', 'capacity'] as const)(
         fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
       });
       expect(JSON.stringify([readRequest, grant])).not.toContain('private-payroll.md');
+      const command = stream.find(
+        (e) => e.type === 'tool.requested' && e.payload.name === 'run_command',
+      );
+      if (command?.type !== 'tool.requested') throw new Error('missing command request');
+      expect(
+        stream.some(
+          (e) =>
+            e.type === 'approval.requested' &&
+            e.payload.tool?.toolCallId === command.payload.toolCallId,
+        ),
+      ).toBe(false);
+      const terminal = stream.find(
+        (e) => e.type === 'tool.finished' && e.payload.toolCallId === command.payload.toolCallId,
+      );
+      if (scenario === 'valid')
+        expect(terminal?.payload).toMatchObject({ error: null, resultRef: expect.any(String) });
+      if (scenario === 'stale')
+        expect(terminal?.payload).toMatchObject({
+          error: 'tool_target_changed',
+          errorCode: 'REVISION_CONFLICT',
+          resultRef: null,
+        });
       expect(expected?.runId).toBe(runId);
       expect(observed).toEqual(scenario === 'stale' ? [] : [runId]);
       const grants = store
