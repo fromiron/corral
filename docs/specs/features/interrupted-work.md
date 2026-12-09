@@ -18,13 +18,13 @@ Coordinator는 종료 정리 전에 원래 Run의 소유 시도, 마지막 이�
 
 한 부팅에서 각 중단된 작업에 후속 Run은 최대 하나다. 다시 부팅하면 미전달이 증명된 같은 예약을 잇는다. 전달 여부가 불분명하면 새로 보내지 않는다. 후속 Run이 실제로 일을 시작하고 새 복구 경계를 남긴 뒤에야 다음 중단으로 센다. 같은 요청 계보에서 연속 세 번까지 이어가며, 다섯 분 안의 연결된 재개도 최대 세 번이다. 경계 시각을 포함하며 시간이 지나는 것만으로 아직 끝나지 않은 같은 요청의 연속 중단 횟수는 초기화되지 않는다. 세 번째 후속 Run도 끊기면 다음 사람 요청을 기다린다. 같은 claim을 읽는 수동 명령은 횟수를 더하지 않는다.
 
-`checkpoint`는 단일 역할 런타임이 지원하고 고정된 모델·하네스·manifest·문맥·전이 의존 본문과 파일 증거가 모두 검증될 때 쓴다. 원래 권한 방식·출처와 현재의 신뢰·거부 조건을 적용한다. `fresh`는 동결된 실행 지점을 사용할 수 없는 crew·직접 폴더 등에서 원래 요청, 고정 입력, 확인된 결과 참조와 서버가 작성한 이어가기 메모를 사용한다. 메모는 중단된 동작을 다시 하기 전에 실제 결과를 확인하도록 한다. 새 모델 턴에는 미결 호출, 과거 대화 런타임과 이미 소비한 효과를 넣지 않는다. 이전 그래프의 진입부터 실행하면 확정된 외부 효과를 되풀이하게 되는 경우에도 거절한다. 파일 대상이 있으면 별도의 새 `before_run` 복원 지점을 먼저 만든다. 현재 설정으로 권한을 풀고, 원래 허용 범위를 넓히는 선택이나 범위를 비교할 수 없는 조합은 거절한다. 비밀·단발 승인·이전 프로세스 lease를 넘겨주지 않는다.
+`checkpoint`는 단일 역할 런타임이 지원하고 고정된 모델·하네스·manifest·문맥·전이 의존 본문과 파일 증거가 모두 검증될 때 쓴다. 원래 권한 방식·출처와 현재의 신뢰·거부 조건을 적용한다. `fresh`는 동결된 실행 지점을 사용할 수 없는 crew·직접 폴더 등에서 원래 요청, 고정 입력, 확인된 결과 참조와 서버가 작성한 `continuation_note` 입력을 사용한다. 메모는 중단된 동작을 다시 하기 전에 실제 결과를 확인하도록 한다. 새 모델 턴에는 미결 호출, 과거 대화 런타임과 이미 소비한 효과를 넣지 않는다. 이전 그래프의 진입부터 실행하면 확정된 외부 효과를 되풀이하게 되는 경우에도 거절한다. 파일 대상이 있으면 별도의 새 `before_run` 복원 지점을 먼저 만든다. 현재 설정으로 권한을 풀고, 원래 허용 범위를 넓히는 선택이나 범위를 비교할 수 없는 조합은 거절한다. 비밀·단발 승인·이전 프로세스 lease를 넘겨주지 않는다.
 
 ## 쓰기와 효과의 증거
 
 파일 브로커는 실제 쓰기 대상 단위로 `writeEpoch`를 저장한다. 같은 대상에 쓰는 다른 대화·사람·터미널·에이전트도 이 경계를 공유한다. 중단 전의 마지막 검증된 대상과 부팅 시의 관측을 비교하며, 쓰기를 받기 전에 부팅 경계를 세운다. 파일 변경·되돌리기·HEAD나 index 변경·세대 교체를 포함한 쓰기는 시작하기 전에 경계를 올린다. 원래 내용으로 복원해도 쓴 사실은 남는다. 후속 접수와 첫 실행 직전에 동일한 대상의 writer 예약 안에서 소유자·epoch·내용을 다시 확인한다. 그 사이에 새 쓰기가 있으면 전달을 거절한다.
 
-Worktree는 사본 세대·HEAD·index·작업 트리와 미정리 writer를 확인한다. 직접 모드는 물리 폴더의 동일성, 직접 체크포인트가 포괄하는 파일의 내용, 외부 쓰기의 관측 범위를 확인한다. 양쪽 모두 중단 당시 기준, 부팅 이후 관측의 연속성, 쓸 수 있는 전체 범위의 증거가 필요하다. 두 번의 같은 tree, 빈 runtime 파일 스냅샷 또는 조용한 터미널만으로는 충분하지 않다. 관측 공백·초과·제외 경로에 쓸 수 있는 작업자·종료를 확인할 수 없는 외부 writer가 있으면 자동 접수를 거절한다. 쓰기 대상이 없는 작업은 실제 파일 접근 권한이 없음을 확인한다.
+Worktree는 사본 세대·HEAD·index·작업 트리와 미정리 writer를 확인한다. 직접 모드는 물리 폴더의 동일성, 직접 체크포인트가 포괄하는 파일의 내용, 외부 쓰기의 관측 범위를 확인한다. 부팅 직후부터 실제 접수까지 외부 쓰기를 배제하거나 누락 없이 관측할 수 있는 브로커에서만 진행한다. 이 증거를 제공하지 않는 호스트의 직접 폴더는 `target_unverified`다. 양쪽 모두 중단 당시 기준, 부팅 이후 관측의 연속성, 쓸 수 있는 전체 범위의 증거가 필요하다. 두 번의 같은 tree, 빈 runtime 파일 스냅샷 또는 조용한 터미널만으로는 충분하지 않다. 관측 공백·초과·제외 경로에 쓸 수 있는 작업자·종료를 확인할 수 없는 외부 writer가 있으면 자동 접수를 거절한다. 쓰기 대상이 없는 작업은 실제 파일 접근 권한이 없음을 확인한다.
 
 전달되었을 수 있는 모델 요청, 종료 미확인 프로세스·PTY, 파일·Git·Join·배포 등 외부 효과에 대해 미실행 또는 정산된 실제 결과를 증명해야 한다. `uncertain_write`·`uncertain_terminal`은 그대로 보존한다. 이전 작업자를 정리했다는 것만으로 그 작업자의 쓰기나 외부 효과를 확정하지 않는다. 정산된 읽기와 결과가 검증된 로컬 쓰기는 새 턴이 그 결과를 사용할 수 있다.
 
@@ -32,7 +32,7 @@ Worktree는 사본 세대·HEAD·index·작업 트리와 미정리 writer를 확
 
 중단 저장소의 `run_interruptions` 행이 `(sourceRunId, ownerAttemptNo)`별 중단·claim·유일한 `successorRunId`를 소유한다. 행은 `logicalWorkId`, 원래 서버 세션, 중단 순번·시각·원인, 소유자 참조, 대기·대상 증거 참조, 결정·전달 상태를 보관한다. `run_recovery_holds`는 일반 본문 정리 전에 붙잡은 manifest·문맥·전이 의존 본문과 고정 입력을 비공개로 유지한다. 후속이 필요한 본문을 인수하거나 거절이 확정되면 해제한다. 부팅 중 다시 끊겨도 보존과 인수의 사이에 본문이 사라지지 않는다. `recovery_target_writes`는 물리 대상의 영속 쓰기 경계와 부팅 관측을 소유한다. 설정은 작업공간에 한 번 저장한다.
 
-목표는 목표·criteria revision, 라운드·예산·시작/평가/계속 예약과 목표 이벤트를 소유한다. 중단된 라운드는 `owner: {kind: goal, sessionId, goalId, roundNo, interruptedRunId, ownerAttemptNo, expectedGoalRevision}`으로 같은 `claimInterruptedRun`을 호출한다. 목표 쪽 복구 예약은 이 중단 기록을 가리킨다. 라운드 소유자 교체, 예약 소비, `goal.round_resumed`는 공통 접수와 함께 커밋한다. 라운드별 `recoveriesUsed`는 그 라운드에 귀속된 공통 접수 건수다. 세 번의 한도는 라운드 전체에 적용한다. 수동으로 먼저 이어도 같은 라운드·같은 claim이며 새 평가·후속 라운드 예산을 쓰지 않는다. 거절은 목표의 `recovery_unavailable`에 `recovery_limit`, `target_gone`, 또는 `admission_refused`를 연결하고 상세 사유는 원래 중단 기록에서 읽는다.
+목표는 목표·criteria revision, 라운드·예산·시작/평가/계속 예약과 목표 이벤트를 소유한다. 중단된 라운드는 `owner: {kind: goal, sessionId, goalId, roundNo, interruptedRunId, ownerAttemptNo, expectedGoalRevision}`으로 같은 `claimInterruptedRun`을 호출한다. 목표 쪽 복구 예약은 이 중단 기록을 가리킨다. 목표 소유자는 `current(sourceRunId)`로 실제 현재 라운드를 읽고 `replace(tx, owner, successorRunId, claimId)`로 기대한 라운드·판의 작업 소유자를 교체한다. 두 번째 연산은 공통 접수 트랜잭션을 쓰며, 기대와 다르면 거래 전체를 되돌린다. 라운드 소유자 교체, 예약 소비, `goal.round_resumed`는 공통 접수와 함께 커밋한다. `goal.round_resumed.claimId`는 공통 접수와 같은 값이다. 라운드별 `recoveriesUsed`는 그 라운드에 귀속된 공통 접수 건수다. 세 번의 한도는 라운드 전체에 적용한다. 수동으로 먼저 이어도 같은 라운드·같은 claim이며 새 평가·후속 라운드 예산을 쓰지 않는다. 거절은 목표의 `recovery_unavailable`에 `recovery_limit`, `target_gone`, 또는 `admission_refused`를 연결하고 상세 사유는 원래 중단 기록에서 읽는다.
 
 일정은 이미 시작한 occurrence의 ID·dueAt와 최초 Run 소유권을 유지하고 같은 중단 기록에 후속 Run을 연결한다. 아직 시작하지 않은 occurrence는 일정의 접수 계약을 따른다. 대기열의 보낸 지시나 `steer_queued_entry`를 재생하지 않는다. `delivery_unknown` 항목은 자동 시작에서 제외하고, 중단 이후의 새 요청·지시는 원래 요청보다 우선한다. 사용 한도 재전송은 [자체 예약과 resetAt](usage-limit-resend.md)을 따른다. 이 복구와 대기열·목표·일정 시작도 같은 대화의 시작 관문을 통과한다. 일반 후속 요청이 먼저 접수됐으면 중단된 이전 요청은 끝난다.
 
@@ -40,7 +40,7 @@ Worktree는 사본 세대·HEAD·index·작업 트리와 미정리 writer를 확
 
 인증된 `GET /api/v1/settings/recovery`는 작업공간의 `{autoResumeInterruptedRuns, revision}`을 반환한다. 기본값은 true다. CSRF 보호된 `PUT`은 `{autoResumeInterruptedRuns, expectedRevision}`을 받는다. 자동 접수 직전에도 설정을 확인한다. 끄면 자동 복구를 중지하며, 별도로 유효하게 보유 중인 체크포인트는 같은 소유권·안전 조건으로 시도할 수 있다. 다시 켜면 그 뒤에 끊기는 작업부터 적용한다.
 
-`run.interrupted`가 중단 경계를 남긴다. `run.recovery_decided`는 원래 Run에 한 번 기록하며 `interruptionId, sourceRunId, ownerAttemptNo, sourceSeq, trigger, status, nextAction`을 싣는다. 계속했으면 `claimId, successorRunId, mode`를, 거절했으면 `reason`을 싣는다. 후속 `run.started.recoveryOf`는 `{interruptionId, claimId, sourceRunId, mode}`다. 인증된 `GET /api/v1/runs/:id/recovery`는 같은 연결과 `pending | continued | refused`를 반환한다. 응답 본문은 `{recovery}`이며 중단이 없는 Run은 `{recovery:null}`이다. 중단된 작업의 실제 기록을 열 수 있고 거절로 새 받은 편지함 항목을 만들지 않는다. 공개 이벤트와 내보내기에는 원문 메모, 요청·명령·경로·지문을 넣지 않는다. 내보낼 때 연결된 참조는 일관되게 치환한다.
+`run.interrupted`가 중단 경계를 남긴다. `run.recovery_decided`는 원래 Run에 한 번 기록하며 `interruptionId, sourceRunId, ownerAttemptNo, sourceSeq, trigger, status, nextAction`을 싣는다. 계속했으면 `claimId, successorRunId, mode`를, 거절했으면 `reason`을 싣는다. 원래 소유 시도와 순번에 대한 명령 receipt에는 같은 `claimId`가 있다. 후속 `run.started.recoveryOf`는 `{interruptionId, claimId, sourceRunId, mode}`다. 인증된 `GET /api/v1/runs/:id/recovery`는 같은 연결과 `pending | continued | refused`를 반환한다. 응답 본문은 `{recovery}`이며 중단이 없는 Run은 `{recovery:null}`이다. 중단된 작업의 실제 기록을 열 수 있고 거절로 새 받은 편지함 항목을 만들지 않는다. 공개 이벤트와 내보내기에는 원문 메모, 요청·명령·경로·지문을 넣지 않는다. 내보낼 때 연결된 참조는 일관되게 치환한다.
 
 | reason | nextAction | 사람이 할 수 있는 일 |
 |---|---|---|
