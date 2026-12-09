@@ -140,6 +140,7 @@ export function ComposerCard({
         : { className: '@container/composer' })}
       role="region"
       aria-label={label}
+      data-focus-region="composer"
       inputRef={inputRef}
       value={text}
       onValueChange={onText}

@@ -75,6 +75,8 @@ it("the studio's whole default map reaches the native menu; a chord the menu can
     palette: 'CommandOrControl+K',
     help: 'CommandOrControl+/',
     'session.new': 'CommandOrControl+N',
+    'session.previous': 'CommandOrControl+Shift+[',
+    'session.next': 'CommandOrControl+Shift+]',
     'view.sidebar': 'CommandOrControl+B',
     'view.panel': 'CommandOrControl+Alt+B',
     'composer.focus': 'CommandOrControl+L',

@@ -1,6 +1,7 @@
 import {
   Button,
   cn,
+  focusRing,
   focusRingInset,
   LiveDot,
   MenuRadioGroup,
@@ -764,6 +765,7 @@ export function ChatView({
         ref={timeline}
         hidden={expandedHeader}
         data-testid="chat-timeline"
+        data-focus-region="conversation"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the scrolling conversation must be keyboard reachable
         tabIndex={0}
         aria-label={t('conversation')}
@@ -906,7 +908,8 @@ export function ChatView({
                     tabIndex={item.id === messageId || item.id === selfFocused ? -1 : undefined}
                     // Its own block, so the row's margins belong to its measured size.
                     className={cn(
-                      'flow-root transition-none',
+                      'flow-root scroll-my-2 transition-none focus-visible:rounded-lg',
+                      focusRing,
                       item.id === messageId && 'rounded-lg ring-2 ring-focus-ring',
                     )}
                     ref={rows.measureElement}

@@ -6,6 +6,8 @@ const COMMANDS = new Set([
   'palette',
   'help',
   'session.new',
+  'session.previous',
+  'session.next',
   'view.sidebar',
   'view.panel',
   'settings',

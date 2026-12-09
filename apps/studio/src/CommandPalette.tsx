@@ -55,8 +55,10 @@ import {
 } from './shortcutBindings.ts';
 import {
   effectiveShortcuts,
+  isRegionKey,
   LOCAL_KEYS,
   passesTyping,
+  pressedKey,
   SHORTCUTS,
   type ShortcutId,
   shortcutFor,
@@ -77,6 +79,7 @@ import {
 import { deviceStorage, readSeenMemory } from './workbench/panel/memory.ts';
 import { usePreferences } from './workbench/preferences.ts';
 import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
+import { cycleRegion } from './workbench/regionFocus.ts';
 import { loadRunIdentities, runIdentity, runIdentityText } from './workbench/runIdentity.ts';
 import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
@@ -178,6 +181,10 @@ export function CommandLayer({
       if (help && event.key === 'Escape') {
         event.preventDefault();
         close();
+        return;
+      }
+      if (isRegionKey(event)) {
+        if (!palette && !help && cycleRegion(event.shiftKey ? -1 : 1)) event.preventDefault();
         return;
       }
       const hit = shortcutFor(event);
@@ -900,6 +907,8 @@ const LABEL: Record<ShortcutId, string> = {
   help: 'help',
   'session.new': 'sessionNew',
   'session.jump': 'sessionJump',
+  'session.previous': 'sessionPrevious',
+  'session.next': 'sessionNext',
   'view.sidebar': 'viewSidebar',
   'view.panel': 'viewPanel',
   'view.dock': 'viewDock',
@@ -940,7 +949,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
         ? 'Digit'
         : /^Key[A-Z]$/.test(event.code)
           ? event.code.slice(3).toLowerCase()
-          : event.key.toLowerCase();
+          : pressedKey(event, { alt: event.altKey, shift: event.shiftKey }).toLowerCase();
     const chord = {
       key,
       mod: mac ? event.metaKey : event.ctrlKey,
@@ -967,6 +976,8 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   const sessionIds = new Set([
     'session.new',
     'session.jump',
+    'session.previous',
+    'session.next',
     'run.stop',
     'reply.quote',
     'browser.annotate',
@@ -981,7 +992,14 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   const local = (ids: string[]): [string, string][] =>
     LOCAL_KEYS.filter((k) => ids.includes(k.id)).map((k) => [t(k.id), k.keys(sendKey === 'enter')]);
   const groups = [
-    { id: 'app', rows: [...commands(false), [t('helpKey'), '?'], ...local(['close'])] },
+    {
+      id: 'app',
+      rows: [
+        ...commands(false),
+        [t('helpKey'), '?'],
+        ...local(['regionNext', 'regionPrevious', 'close']),
+      ],
+    },
     { id: 'session', rows: commands(true) },
     {
       id: 'composer',

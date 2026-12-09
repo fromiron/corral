@@ -99,7 +99,7 @@ import {
   sessionRunOpen,
   uncertainSessionTerminal,
 } from './sessionList.ts';
-import { familyOrder } from './sessionOrder.ts';
+import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
@@ -304,10 +304,7 @@ export const Sidebar = memo(function Sidebar({
     { session: WorkSession; working: boolean } | { projectId: string } | null
   >(null);
   const [contextOpen, setContextOpen] = useState(false);
-  const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(
-    'corral:sidebar-collapsed:v1',
-    {},
-  );
+  const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {});
   const scroll = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -331,19 +328,10 @@ export const Sidebar = memo(function Sidebar({
       | { kind: 'session'; session: WorkSession; depth: number }
       | { kind: 'empty'; id: string }
     )[] = [];
-    const groups = new Map<string, WorkSession[]>();
-    for (const session of model.sessions) {
-      if (session.triage?.settled) continue;
-      const group = groups.get(session.projectId) ?? [];
-      group.push(session);
-      groups.set(session.projectId, group);
-    }
-    for (const project of model.projects) {
-      const sessions = groups.get(project.projectId) ?? [];
+    for (const { project, sessions } of projectSessions(model.projects, model.sessions)) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
-      for (const { session, depth } of familyOrder(sessions))
-        result.push({ kind: 'session', session, depth });
+      for (const { session, depth } of sessions) result.push({ kind: 'session', session, depth });
       if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
     }
     return result;
@@ -682,7 +670,11 @@ export const Sidebar = memo(function Sidebar({
           {model.error}
         </p>
       ) : null}
-      <nav aria-label={tw('sidebar')} className="flex min-h-0 flex-1 flex-col">
+      <nav
+        aria-label={tw('sidebar')}
+        data-focus-region="sidebar"
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <p id="session-list-keys" className="sr-only">
           {ts('keyboardHint')}
         </p>

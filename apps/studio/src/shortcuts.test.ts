@@ -110,6 +110,25 @@ describe('shortcut table', () => {
     }
   });
 
+  it('goes to the previous and next conversation by the bracket keys’ place, with Shift in the desktop app and Alt in a browser', () => {
+    const left = { code: 'BracketLeft', ctrlKey: true };
+    const right = { code: 'BracketRight', ctrlKey: true };
+    expect(shortcutFor(press({ ...left, key: '“', altKey: true }))?.id).toBe('session.previous');
+    expect(shortcutFor(press({ ...right, key: '‘', altKey: true }))?.id).toBe('session.next');
+    expect(shortcutFor(press({ ...left, key: '{', shiftKey: true }))).toBeNull();
+    expect(shortcutFor(press({ ...left, key: '[' }))?.id).toBe('nav.back');
+    expect(shortcutLabel('session.previous')).toBe('Ctrl+Alt+[');
+    (globalThis as { corralDesktop?: unknown }).corralDesktop = {};
+    expect(shortcutFor(press({ ...left, key: '{', shiftKey: true }))?.id).toBe('session.previous');
+    expect(shortcutFor(press({ ...right, key: '}', shiftKey: true }))?.id).toBe('session.next');
+    expect(shortcutFor(press({ ...left, key: '“', altKey: true }))).toBeNull();
+    expect(shortcutLabel('session.next')).toBe('Ctrl+Shift+]');
+    const composer = document.createElement('div');
+    composer.innerHTML = '<div data-composer-input><textarea></textarea></div><input />';
+    expect(passesTyping('session.previous', composer.querySelector('textarea'))).toBe(true);
+    expect(passesTyping('session.next', composer.querySelector('input'))).toBe(false);
+  });
+
   it('gives every shortcut a distinct chord', () => {
     const chords = SHORTCUTS.map((s) => JSON.stringify(s.chord));
     expect(new Set(chords).size).toBe(chords.length);

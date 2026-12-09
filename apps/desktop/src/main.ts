@@ -866,6 +866,16 @@ function buildMenu() {
             accelerator: accelerator('nav.forward', 'CommandOrControl+]'),
             click: command('nav.forward'),
           },
+          {
+            label: say('Previous conversation', '이전 대화'),
+            accelerator: accelerator('session.previous', 'CommandOrControl+Shift+['),
+            click: command('session.previous'),
+          },
+          {
+            label: say('Next conversation', '다음 대화'),
+            accelerator: accelerator('session.next', 'CommandOrControl+Shift+]'),
+            click: command('session.next'),
+          },
           { type: 'separator' },
           { role: 'resetZoom' },
           { role: 'zoomIn' },

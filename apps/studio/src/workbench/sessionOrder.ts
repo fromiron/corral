@@ -68,3 +68,47 @@ export function familyOrder<T extends Linked>(sessions: readonly T[]) {
   for (const root of sessionTree(sessions)) walk(root, 0);
   return out;
 }
+
+type Listed = Linked & { triage?: { settled?: unknown } | null };
+
+export function projectSessions<P extends { projectId: string }, T extends Listed>(
+  projects: readonly P[],
+  sessions: readonly T[],
+) {
+  const groups = new Map<string, T[]>();
+  for (const session of sessions) {
+    if (session.triage?.settled) continue;
+    const group = groups.get(session.projectId) ?? [];
+    group.push(session);
+    groups.set(session.projectId, group);
+  }
+  return projects.map((project) => ({
+    project,
+    sessions: familyOrder(groups.get(project.projectId) ?? []),
+  }));
+}
+
+export const SIDEBAR_COLLAPSED = 'corral:sidebar-collapsed:v1';
+
+export function sidebarSessionOrder<T extends Listed>(
+  projects: readonly { projectId: string }[],
+  sessions: readonly T[],
+  collapsed: Readonly<Record<string, boolean>> | null | undefined,
+): string[] {
+  return projectSessions(projects, sessions).flatMap((group) =>
+    collapsed?.[group.project.projectId] === true
+      ? []
+      : group.sessions.map(({ session }) => session.sessionId),
+  );
+}
+
+export function sessionStepTarget(
+  order: readonly string[],
+  currentId: string | undefined,
+  step: 1 | -1,
+): string | undefined {
+  const at = currentId === undefined ? -1 : order.indexOf(currentId);
+  if (at < 0) return step > 0 ? order[0] : order.at(-1);
+  if (order.length < 2) return undefined;
+  return order[(at + step + order.length) % order.length];
+}
