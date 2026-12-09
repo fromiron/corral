@@ -380,6 +380,7 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
   db.prepare(
     `DELETE FROM workbench_operations WHERE json_extract(target_json, '$.sessionId')=?`,
   ).run(sessionId);
+  db.prepare("DELETE FROM model_operations WHERE instr(fingerprint, ? || '/')=1").run(sessionId);
   const attempts = (
     db
       .prepare(

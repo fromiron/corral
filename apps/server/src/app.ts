@@ -29,6 +29,8 @@ import {
   type DecisionCancellation,
   DocumentCommand,
   type ErrorCode,
+  type GitCommitMessageProposal,
+  GitCommitMessageProposalRequest,
   GitDiffRequest,
   GitWriteCommand,
   HarnessBindingRef,
@@ -160,6 +162,7 @@ import { registerGitAdvancedRoutes } from './files/git-advanced-routes.ts';
 import { type FffModule, FffPathEngine } from './files/path-engine.ts';
 import { ReviewService } from './files/review.ts';
 import { type ChangeScope, WorkspaceError, WorkspaceService } from './files/service.ts';
+import { COMMIT_MESSAGE_PROMPT, proposedCommitMessage } from './files/user-git-commit-message.ts';
 import { McpCredentials } from './harness/mcp-credentials.ts';
 import { McpService } from './harness/mcp-service.ts';
 import { registerHarnessRoutes } from './harness/routes.ts';
@@ -1717,8 +1720,7 @@ async function createCorralServer(
     },
   );
 
-  // A team proposal's admission record and its single in-flight request, by operation id.
-  const teamOperations = new Map<string, Promise<unknown>>();
+  const modelOperations = new Map<string, Promise<unknown>>();
   const proofDirectory = join(workspace.root, '.corral', 'proof-brief');
   const requestReviewGuide: ReviewGuideModel = async ({ sessionId, ...input }, signal) => {
     if (!registry)
@@ -1943,9 +1945,9 @@ async function createCorralServer(
     'INSERT INTO model_operations(operation_id, fingerprint) VALUES (?, ?)',
   );
   const finishOperation = db.prepare(
-    'UPDATE model_operations SET result_json=? WHERE operation_id=?',
+    'UPDATE model_operations SET result_json=? WHERE operation_id=? AND fingerprint=?',
   );
-  type ModelFailure = { ok: false; code: ErrorCode; message: string };
+  type ModelFailure = { ok: false; code: ErrorCode; message: string; reason?: string };
   const teamOperation = (
     reply: FastifyReply,
     id: string,
@@ -1972,7 +1974,8 @@ async function createCorralServer(
     const previous = findOperation.get(id);
     if (previous && previous.fingerprint !== fingerprint)
       return fail(reply, 'REVISION_CONFLICT', 'This operation belongs to another request.');
-    let work = teamOperations.get(id) as Promise<T | ModelFailure> | undefined;
+    const key = JSON.stringify([id, fingerprint]);
+    let work = modelOperations.get(key) as Promise<T | ModelFailure> | undefined;
     if (previous && !previous.result_json && !work)
       return fail(
         reply,
@@ -1993,18 +1996,18 @@ async function createCorralServer(
         if (reply.raw.destroyed) closed();
         work = send(controller.signal)
           .then((value) => {
-            finishOperation.run(JSON.stringify(value), id);
+            finishOperation.run(JSON.stringify(value), id, fingerprint);
             return value;
           })
           .finally(() => {
             reply.raw.off('close', closed);
-            teamOperations.delete(id);
+            modelOperations.delete(key);
           });
-        teamOperations.set(id, work);
+        modelOperations.set(key, work);
       }
       result = await work;
     }
-    if (!result.ok) return fail(reply, result.code, result.message);
+    if (!result.ok) return fail(reply, result.code, result.message, undefined, result.reason);
     return respond(result);
   };
 
@@ -3051,6 +3054,12 @@ async function createCorralServer(
     }
     return view;
   };
+  const commitMessageProfile = (session: WorkSession | null) => {
+    if (!registry || !session || session.archivedAt) return undefined;
+    const saved = session.auto?.modelProfile ?? null;
+    const profileId = registry.textProfile(saved, saved !== null)?.profileId;
+    return profileId && registry.resolve(profileId, 'live').ok ? profileId : undefined;
+  };
   // DW-05: the browser chooses a registered scope, never an absolute filesystem root.
   for (const [kind, base] of [
     ['project', '/api/v1/projects/:id/workspace'],
@@ -3063,6 +3072,9 @@ async function createCorralServer(
         const { id } = request.params;
         const status = await files.gitStatus({ kind, id });
         if (status.target.kind === 'session') {
+          status.commitMessageModelReady = Boolean(
+            commitMessageProfile(await corrals.getSession(id)),
+          );
           sessionTriage.observeHead(id, status.head.oid, status.target.copyGeneration);
           const relations = db
             .prepare(`
@@ -3544,7 +3556,80 @@ async function createCorralServer(
       }
     },
   );
-  // stage, unstage and commit in a session's managed copy, with a receipt.
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/worktree/git/commit-message-proposal',
+    async (request, reply) => {
+      const body = parse(GitCommitMessageProposalRequest, request, reply);
+      if (!body) return reply;
+      const sessionId = request.params.sessionId;
+      if (body.target.sessionId !== sessionId)
+        return fail(reply, 'SCHEMA_INVALID', 'SCHEMA_INVALID');
+      const session = await sessionOr404(reply, sessionId);
+      if (!session) return reply;
+      if (session.archivedAt) return fail(reply, 'TARGET_TERMINAL', 'TARGET_TERMINAL');
+      const requestHash = createHash('sha256')
+        .update(canonicalJson({ kind: 'git_commit_message', ...body }))
+        .digest('hex');
+      const refused = (
+        code: ErrorCode,
+        reason?: 'no_model' | 'generation_failed',
+      ): ModelFailure => ({ ok: false, code, message: code, ...(reason && { reason }) });
+      try {
+        return await modelOperation<{ ok: true; proposal: GitCommitMessageProposal }>(
+          reply,
+          body.operationId,
+          `${sessionId}/${requestHash}`,
+          async (signal) => {
+            try {
+              if (signal.aborted) return refused('TARGET_TERMINAL');
+              const profileId = commitMessageProfile(session);
+              if (!registry || !profileId) return refused('MODEL_UNAVAILABLE', 'no_model');
+              const content = await files.commitMessagePrompt(sessionId, body, signal);
+              signal.throwIfAborted();
+              const answer = await registry
+                .requestOneText(
+                  {
+                    systemPrompt: COMMIT_MESSAGE_PROMPT,
+                    content,
+                    operationId: body.operationId,
+                    profileId,
+                    exactProfile: true,
+                    sessionId,
+                    maxTokens: 512,
+                  },
+                  signal,
+                )
+                .catch(() => null);
+              signal.throwIfAborted();
+              if (!answer?.ok)
+                return refused(
+                  'MODEL_UNAVAILABLE',
+                  answer?.code === 'CAPABILITY_DENIED' ? 'no_model' : 'generation_failed',
+                );
+              const message =
+                answer.stopReason === 'stop' ? proposedCommitMessage(answer.text) : null;
+              if (!message) return refused('MODEL_UNAVAILABLE', 'generation_failed');
+              await files.assertCommitMessageTarget(sessionId, body);
+              const current = await corrals.getSession(sessionId);
+              if (!current) return refused('TARGET_NOT_FOUND');
+              if (current.archivedAt || signal.aborted) return refused('TARGET_TERMINAL');
+              return { ok: true, proposal: { ...body, message } };
+            } catch (error) {
+              if (signal.aborted) return refused('TARGET_TERMINAL');
+              return refused(
+                error instanceof WorkspaceError || error instanceof ToolRefusal
+                  ? error.code
+                  : 'STORAGE_UNAVAILABLE',
+              );
+            }
+          },
+          (result) => result.proposal,
+        );
+      } catch {
+        return fail(reply, 'STORAGE_UNAVAILABLE', 'STORAGE_UNAVAILABLE');
+      }
+    },
+  );
   app.post<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/worktree/git/operations',
     async (request, reply) => {

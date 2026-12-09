@@ -32,6 +32,8 @@ import type {
   GitAdvancedOperation,
   GitAdvancedReconcile,
   GitAuthor,
+  GitCommitMessageProposal,
+  GitCommitMessageProposalRequest,
   GitConflict,
   GitConflictRequest,
   GitDiff,
@@ -134,6 +136,8 @@ export type {
   GitAdvancedIntent,
   GitAdvancedOperation,
   GitAdvancedReconcile,
+  GitCommitMessageProposal,
+  GitCommitMessageProposalRequest,
   GitConflict,
   GitConflictRequest,
   GitDiff,
@@ -3205,6 +3209,17 @@ export class WorkspacesApi {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/worktree/setup/${encodeURIComponent(operationId)}`,
     );
+  }
+  proposeCommitMessage?(
+    sessionId: string,
+    request: GitCommitMessageProposalRequest,
+    signal?: AbortSignal,
+  ): Promise<GitCommitMessageProposal> {
+    return this.http.json(`${this.s(sessionId)}/worktree/git/commit-message-proposal`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+      ...(signal && { signal }),
+    });
   }
   /** Stage, unstage or commit in a managed copy; a retry reads the same receipt (P13). */
   gitChange(sessionId: string, command: GitWriteCommand): Promise<GitOperation> {
