@@ -357,9 +357,17 @@ it.each(['check', 'lsp'] as const)(
     };
     expect((await call('/harness/projects/default/tools')).body).toBeNull();
     expect(
-      (await call('/harness/projects/default/tools', { expectedRevision: 0, config }, 'PUT'))
-        .status,
-    ).toBe(400);
+      await call('/harness/projects/default/tools', { expectedRevision: 0, config }, 'PUT'),
+    ).toEqual({
+      status: 403,
+      body: {
+        error: {
+          code: 'REPOSITORY_TRUST_REQUIRED',
+          message: expect.any(String),
+          recovery: { kind: 'review_repository_trust' },
+        },
+      },
+    });
     expect((await call('/projects/default/workspace', { path: source }, 'PUT')).status).toBe(201);
     expect((await call('/projects/default/workspace', { trusted: true }, 'PATCH')).status).toBe(
       200,
