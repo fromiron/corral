@@ -891,6 +891,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
           corralId: request.team.corralId,
           name: corral.definition.name,
           revision: corral.definitionRevision,
+          ...(harness ? { inheritedHarness: harness } : {}),
         };
       }
       const conversation = conversationDefinition({ ...common, ...(roster ? { roster } : {}) });

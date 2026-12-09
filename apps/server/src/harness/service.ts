@@ -1316,14 +1316,8 @@ export class HarnessService {
       if (!saved) return null;
       const current = CorralDefinition.safeParse(JSON.parse(saved.definition_json));
       if (!current.success) return null;
-      const lead = definition.nodes.find((node) => node.id === definition.entryNodeId);
       const roles = borrowed
-        ? corralRoster(
-            current.data,
-            lead?.type === 'agent'
-              ? definition.roles.find((item) => item.id === lead.roleId)?.harness
-              : undefined,
-          ).roles
+        ? corralRoster(current.data, borrowed.inheritedHarness).roles
         : current.data.roles;
       const found = roles.find((item) => item.id === roleId);
       if (!found) return null;
@@ -1342,7 +1336,7 @@ export class HarnessService {
     }
     const override = frozen.layers?.find((layer) => layer.scope === 'run')?.binding;
     const management: number[] = [];
-    const currentProfile = (binding: HarnessBindingRef) => {
+    const currentProfile = (binding: HarnessBindingRef, assigned = false) => {
       const head = this.db
         .prepare<[string], { revision: number }>(
           'SELECT revision FROM harness_profile_revisions WHERE profile_id=? ORDER BY revision DESC LIMIT 1',
@@ -1351,7 +1345,9 @@ export class HarnessService {
       const state = this.store.profileManagement(binding.profileId);
       if (!head || state.archivedAt) throw new Error('grant policy is unavailable');
       management.push(state.managementRevision);
-      return this.profile({ profileId: binding.profileId, revision: head.revision });
+      return this.profile(
+        assigned ? binding : { profileId: binding.profileId, revision: head.revision },
+      );
     };
     try {
       const base = roleBinding(role, override);
@@ -1391,10 +1387,12 @@ export class HarnessService {
     runOverride?: HarnessBindingRef,
     role?: HarnessPreviewRole,
     library = true,
-    currentProfile?: (ref: HarnessBindingRef) => HarnessProfileRevision,
+    currentProfile?: (ref: HarnessBindingRef, assigned?: boolean) => HarnessProfileRevision,
     sessionId?: string,
   ) {
-    const profileFor = currentProfile ?? ((ref: HarnessBindingRef) => this.profile(ref));
+    const load = currentProfile ?? ((ref: HarnessBindingRef) => this.profile(ref));
+    const profileFor = (ref: HarnessBindingRef) => this.projectMcp.unassigned(load(ref));
+    const assigned = role?.harness && this.projectMcp.assigned(projectId, role.target, binding);
     const layers: {
       scope: 'personal' | 'project' | 'role' | 'run';
       profile: HarnessProfileRevision;
@@ -1405,8 +1403,11 @@ export class HarnessService {
     if (project) layers.push({ scope: 'project', profile: project });
     layers.push({
       scope: 'role',
-      profile:
-        role && !role.harness && !currentProfile ? this.minimalProfile() : profileFor(binding),
+      profile: assigned
+        ? load(binding, true)
+        : role && !role.harness && !currentProfile
+          ? this.minimalProfile()
+          : profileFor(binding),
     });
     if (runOverride) layers.push({ scope: 'run', profile: profileFor(runOverride) });
     return this.compose(layers, binding, projectId, role, library, sessionId);

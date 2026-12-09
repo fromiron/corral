@@ -469,7 +469,12 @@ export type TaskBrief = z.infer<typeof TaskBrief>;
 
 export const CorralDefinition = z.strictObject({
   sourceTeam: z
-    .strictObject({ corralId: Identifier, name: z.string().min(1), revision: z.int().min(1) })
+    .strictObject({
+      corralId: Identifier,
+      name: z.string().min(1),
+      revision: z.int().min(1),
+      inheritedHarness: HarnessBindingRef.optional(),
+    })
     .optional(),
   planOwnerRoleId: Identifier.optional(),
   sharedOutrider: SharedOutrider.optional(),
