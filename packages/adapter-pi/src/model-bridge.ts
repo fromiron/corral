@@ -93,7 +93,10 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
     if (channel.sendAsync) {
       const sendAsync = channel.sendAsync;
       outbox = outbox.then(() => sendAsync(value));
-      void outbox.catch(fail);
+      void outbox.catch(() => {
+        stop();
+        channel.kill('host_slot_lost');
+      });
       return outbox;
     }
     channel.send(value);

@@ -279,6 +279,7 @@ export {
   TermTooltip,
 } from './TermHint.tsx';
 export { Timeline } from './Timeline.tsx';
+export { RunNumberContext, RunPermission, useToolBasis, useToolName } from './ToolBasis.tsx';
 export { TrustMark, type TrustState } from './TrustMark.tsx';
 export { UsageInspector } from './UsageInspector.tsx';
 export {

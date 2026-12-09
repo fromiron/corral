@@ -4,8 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
-import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import type { ProfileConfig } from '../src/models/registry.ts';
@@ -555,3 +556,102 @@ it('returns an unconfirmed provider outcome on every same-ID read without dispat
   expect(await s.propose(req)).toEqual(first);
   expect(s.fake.seen.hostRequests).toHaveLength(1);
 });
+
+it.each([true, false])(
+  'regenerates only the current conversation title when a model is available (%s)',
+  async (live) => {
+    const s = await setup(live);
+    await s.select('model-b');
+    const def = linearCorral(['writer']);
+    def.input.brief = 'Explain the thermostat.';
+    const start = s.server.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId: 'title_run',
+      sessionId: s.sid,
+      mode: 'mock',
+      definition: def,
+    });
+    await waitForProjection(
+      new InProcessTransport(s.server.coordinator),
+      start.runId!,
+      (p) => p.status === 'succeeded',
+    );
+    const saved = await s.repo.getSession(s.sid);
+    assert(saved);
+    const calls: string[] = [];
+    s.fake.setResponses([
+      async (context) => {
+        calls.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage('Thermostat settings');
+      },
+    ]);
+    const invoke = async (id: string) => {
+      const r = await s.call(s.server.url + '/api/v1/sessions/' + s.sid + '/regenerate-title', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operationId: id, expectedRevision: saved.revision }),
+      });
+      return { status: r.status, body: await r.json() };
+    };
+    const outcome = await invoke('rename_once');
+    if (!live) {
+      expect(outcome.body).toMatchObject({
+        error: { code: 'MODEL_UNAVAILABLE', reason: 'no_model' },
+      });
+      expect((await s.repo.getSession(s.sid))?.title).toBe(saved.title);
+      return;
+    }
+    expect(outcome).toMatchObject({
+      status: 200,
+      body: { title: 'Thermostat settings', revision: saved.revision + 1 },
+    });
+    expect(calls[0]).toContain('Explain the thermostat');
+    expect(await invoke('rename_once')).toEqual(outcome);
+    expect((await invoke('stale_title')).body).toMatchObject({
+      error: { code: 'REVISION_CONFLICT' },
+    });
+    expect(calls).toHaveLength(1);
+  },
+);
+
+it('preserves a manual rename while a regenerated title is being proposed', async () => {
+  const s = await setup();
+  await s.select('model-b');
+  const definition = linearCorral(['writer']);
+  const r = s.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'work_title',
+    sessionId: s.sid,
+    mode: 'mock',
+    definition,
+  });
+  await waitForProjection(
+    new InProcessTransport(s.server.coordinator),
+    r.runId!,
+    (p) => p.status === 'succeeded',
+  );
+  const session = await s.repo.getSession(s.sid);
+  assert(session);
+  const entered = new Gate(),
+    release = new Gate();
+  s.fake.setResponses([
+    async () => {
+      entered.open();
+      await release.wait();
+      return fauxAssistantMessage('Late title');
+    },
+  ]);
+  const pending = s.call(s.server.url + '/api/v1/sessions/' + s.sid + '/regenerate-title', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ operationId: 'late_title', expectedRevision: session.revision }),
+  });
+  await entered.wait();
+  await s.repo.updateSession(s.sid, {
+    expectedRevision: session.revision,
+    title: 'Name from the person',
+  });
+  release.open();
+  expect(await (await pending).json()).toMatchObject({ error: { code: 'REVISION_CONFLICT' } });
+  expect((await s.repo.getSession(s.sid))?.title).toBe('Name from the person');
+}, 10000);

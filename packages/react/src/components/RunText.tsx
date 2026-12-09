@@ -13,6 +13,15 @@ type Described = { key: string; values: Values } | null;
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
 const num = (value: unknown) => (typeof value === 'number' ? value : 0);
 
+const AUTHORIZED = {
+  approval: 'toolAllowed',
+  run_grant: 'toolAuthorized',
+  conversation_grant: 'toolAllowedConversation',
+  rule: 'toolAllowedRule',
+  trust: 'toolAllowedTrust',
+  mode: 'allowedByMode',
+} as const;
+
 /** What the record knows beyond the event: who made a directive, which executions advise. */
 export interface EventContext {
   /** The person or an advisor's advice. */
@@ -140,9 +149,7 @@ export function describeEvent(
     case 'tool.allowed':
       return of('toolAllowed');
     case 'tool.authorized':
-      if ('approvalId' in event.payload)
-        return of(event.payload.basis.kind === 'run_grant' ? 'toolAuthorized' : 'toolAllowed');
-      return of('allowedByMode');
+      return of(AUTHORIZED[event.payload.basis.kind]);
     case 'tool.blocked':
       return of('toolBlocked', { reason: str(p.reason) });
     case 'tool.started':

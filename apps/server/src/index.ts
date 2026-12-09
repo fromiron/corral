@@ -26,3 +26,5 @@ export {
   startupMessage,
   startupProblem,
 } from './startup-errors.ts';
+
+export { connectExecStudio, openExecStudio, type StudioConnection } from './studio-runtime.ts';

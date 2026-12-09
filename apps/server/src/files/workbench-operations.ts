@@ -54,16 +54,15 @@ export class WorkbenchOperations {
   }
 
   list(kind: string, sessionId?: string): WorkbenchOperation[] {
+    const order = kind === 'terminal' ? 'rowid' : 'created_at,operation_id';
     const rows = (
       sessionId === undefined
         ? this.db
-            .prepare(
-              'SELECT operation_id FROM workbench_operations WHERE kind=? ORDER BY created_at,operation_id',
-            )
+            .prepare(`SELECT operation_id FROM workbench_operations WHERE kind=? ORDER BY ${order}`)
             .all(kind)
         : this.db
             .prepare(
-              "SELECT operation_id FROM workbench_operations WHERE kind=? AND json_extract(target_json,'$.sessionId')=? ORDER BY created_at,operation_id",
+              `SELECT operation_id FROM workbench_operations WHERE kind=? AND json_extract(target_json,'$.sessionId')=? ORDER BY ${order}`,
             )
             .all(kind, sessionId)
     ) as { operation_id: string }[];
@@ -160,7 +159,11 @@ export class WorkbenchOperations {
           return { admitted: false, receipt: prior };
         }
         this.access.acquire(
-          { kind: 'user', id: request.operationId },
+          {
+            kind: 'user',
+            id: request.operationId,
+            operation: request.kind === 'terminal' ? 'terminal' : undefined,
+          },
           request.target.sessionId,
           path,
           true,
@@ -232,7 +235,9 @@ export class WorkbenchOperations {
     return Boolean(
       this.db
         .prepare(
-          "SELECT 1 FROM workbench_operations WHERE state IN ('running','uncertain') LIMIT 1",
+          `SELECT 1 FROM workbench_operations
+           WHERE state='running' OR (state='uncertain' AND kind NOT IN ('pr.open','pr.merge','pr.delete-branch'))
+           LIMIT 1`,
         )
         .get(),
     );

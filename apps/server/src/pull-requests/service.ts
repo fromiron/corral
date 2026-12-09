@@ -2,13 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  type DeletedPullRequestBranch,
   type ErrorCode,
   hasProofBriefHeading,
   isGitBranchName,
+  type MergedPullRequest,
   type OpenPullRequest,
   type PullRequestBaseOption,
   type PullRequestDraft,
   type PullRequestLineage,
+  type PullRequestMergeTarget,
   type PullRequestPushCheck,
   type PullRequestSummary,
   type PullRequestView,
@@ -42,6 +45,8 @@ import {
   type PullRequestImages,
   prepareImages,
 } from './images.ts';
+import { type PrCommandResult, prFailure } from './operations.ts';
+import { type CommentRead, readPullRequestRemarks } from './remarks.ts';
 import {
   headInRepository,
   resolveStack,
@@ -81,14 +86,27 @@ export interface PullRequestDeps {
   imageSize?(sessionId: string, id: string): Promise<number>;
   image?(sessionId: string, id: string): Promise<Buffer>;
   evidence?(sessionId: string): Promise<PullRequestEvidence> | PullRequestEvidence;
+  commentWatchStartedAt?(
+    sessionId: string,
+    context: PullRequestWatchContext,
+    number: number,
+  ): string | null;
   observe?(
     sessionId: string,
     context: PullRequestWatchContext,
     prs: RawPr[],
     source: 'screen' | 'server',
     open?: RawPr | null,
+    comments?: CommentRead,
   ): Promise<unknown> | unknown;
   now(): string;
+  hasPushed?(
+    sessionId: string,
+    generation: number,
+    repository: string,
+    branch: string,
+    head: string,
+  ): boolean;
   wakeLog?(sessionId: string, number: number): PullRequestWakeEvent[];
   parentOf?(sessionId: string): Promise<{
     parentSessionId: string;
@@ -119,6 +137,7 @@ export interface RawPr extends WatchedPr {
   isDraft: boolean;
   title: string;
   headRefName?: string;
+  baseRefOid?: string;
   baseRefName: string;
   updatedAt: string;
   headRepositoryOwner?: { login?: string };
@@ -126,7 +145,7 @@ export interface RawPr extends WatchedPr {
 }
 
 const FIELDS =
-  'number,url,state,isDraft,title,headRefName,headRefOid,baseRefName,updatedAt,mergedAt,statusCheckRollup,reviewDecision,mergeable,comments,reviews,headRepositoryOwner,headRepository';
+  'number,url,state,isDraft,title,headRefName,headRefOid,baseRefName,baseRefOid,updatedAt,mergedAt,statusCheckRollup,reviewDecision,mergeable,comments,reviews,headRepositoryOwner,headRepository';
 const FAILED = new Set([
   'FAILURE',
   'TIMED_OUT',
@@ -287,25 +306,23 @@ export class PullRequestService {
         return (await ahead()) > 0
           ? { ...listed, branch: local.branch }
           : { kind: 'hidden', reason: 'nothing_to_open', branch: local.branch };
-      let prs = listed.prs;
-      if (!listed.complete) {
-        const missing = [
-          ...new Set(
-            [this.identified.get(sessionId), this.deps.watched?.(sessionId)]
-              .filter(
-                (known): known is { branch: string; number: number } =>
-                  known?.branch === local.branch && !prs.some((pr) => pr.number === known.number),
-              )
-              .map((known) => known.number),
-          ),
-        ];
-        for (const number of missing) {
-          const direct = await this.viewNumber(local, number);
-          if (typeof direct !== 'string' && 'kind' in direct)
-            return { ...direct, branch: local.branch };
-          if (direct !== 'missing') prs = [direct, ...prs];
-        }
-      }
+      const branchPrs = await this.includeKnownBranchPrs(sessionId, local, listed);
+      if (!('prs' in branchPrs)) return { ...branchPrs, branch: local.branch };
+      const { prs } = branchPrs;
+      const open = this.chosen(sessionId, local.branch, prs);
+      const startedAt =
+        open &&
+        source === 'server' &&
+        this.deps.commentWatchStartedAt?.(sessionId, local, open.number);
+      const comments =
+        startedAt && open
+          ? {
+              startedAt,
+              result: await readPullRequestRemarks(this.deps.gh, local.repo, open.number).catch(
+                () => null,
+              ),
+            }
+          : undefined;
       const current = await this.local(sessionId);
       if ('kind' in current) return current;
       if (
@@ -317,14 +334,17 @@ export class PullRequestService {
       local = current;
       kept = { local, prs, observedAt: this.deps.now() };
       this.remote.set(sessionId, kept);
-      if (source !== 'passive')
+      if (source !== 'passive') {
+        const selected = this.chosen(sessionId, local.branch, prs);
         await this.deps.observe?.(
           sessionId,
           local,
           prs,
           source,
-          this.chosen(sessionId, local.branch, prs),
+          selected,
+          selected?.number === open?.number ? comments : undefined,
         );
+      }
       if (source === 'screen') await this.readStack(sessionId, local);
     }
     const branch = local.branch;
@@ -354,6 +374,7 @@ export class PullRequestService {
         branch,
         base: local.base,
         pr: summarize(open, branch),
+        ...this.mergeOffer(sessionId, local, open),
         push,
         ...(common && common !== local.head && !push ? { sync: true as const } : {}),
         ...observed(open.number),
@@ -378,6 +399,190 @@ export class PullRequestService {
       ...observed(previous?.number),
       ...lineage,
     };
+  }
+
+  private mergeOffer(sessionId: string, local: Local, pr: RawPr) {
+    if (
+      !pr.headRefOid ||
+      !pr.baseRefOid ||
+      !SHA.test(pr.headRefOid) ||
+      !SHA.test(pr.baseRefOid) ||
+      !isGitBranchName(pr.baseRefName) ||
+      !pr.headRefName ||
+      pr.headRefName !== local.branch ||
+      this.mergeRefusal(sessionId, local, pr)
+    )
+      return {};
+    return {
+      mergeTarget: {
+        repository: local.repo,
+        number: pr.number,
+        copyGeneration: local.copyGeneration,
+        head: { branch: local.branch, commit: pr.headRefOid },
+        base: { branch: pr.baseRefName, commit: pr.baseRefOid },
+      },
+    };
+  }
+
+  private mergeRefusal(sessionId: string, local: Local, pr: RawPr) {
+    if (
+      !pr.headRefOid ||
+      !this.deps.hasPushed?.(
+        sessionId,
+        local.copyGeneration,
+        local.repo,
+        local.branch,
+        pr.headRefOid,
+      )
+    )
+      return prFailure('CAPABILITY_DENIED', 'head_not_pushed');
+    if (pr.state !== 'OPEN' || pr.isDraft || pr.mergeable !== 'MERGEABLE')
+      return prFailure('CAPABILITY_DENIED', 'not_mergeable');
+    const checks = pr.statusCheckRollup;
+    if (
+      !checks?.length ||
+      !checks.every(
+        (c) =>
+          (c.conclusion || c.state)?.toUpperCase() === 'SUCCESS' &&
+          (!c.status || c.status.toUpperCase() === 'COMPLETED'),
+      )
+    )
+      return prFailure('CAPABILITY_DENIED', 'checks_not_passed');
+    return null;
+  }
+
+  async settlePullRequest(
+    sessionId: string,
+    target: PullRequestMergeTarget,
+    action: 'merge' | 'delete-branch',
+  ): Promise<PrCommandResult<MergedPullRequest | DeletedPullRequestBranch>> {
+    if (this.deps.reviewSession?.(sessionId)) return prFailure('CAPABILITY_DENIED', 'review_copy');
+    const local = await this.local(sessionId);
+    if (
+      'kind' in local ||
+      elsewhere(local, target.repository) ||
+      local.copyGeneration !== target.copyGeneration ||
+      local.branch !== target.head.branch
+    )
+      return prFailure('REVISION_CONFLICT', 'branch_moved');
+    const listed = await this.list(local, 'all');
+    if (!('prs' in listed)) return prFailure('PULL_REQUEST_READ_FAILED', listed.kind);
+    const branchPrs = await this.includeKnownBranchPrs(sessionId, local, listed);
+    if (!('prs' in branchPrs)) return prFailure('PULL_REQUEST_READ_FAILED', branchPrs.kind);
+    const pr =
+      action === 'merge'
+        ? this.chosen(sessionId, local.branch, branchPrs.prs)
+        : branchPrs.prs.find((row) => row.number === target.number);
+    if (
+      pr?.number !== target.number ||
+      pr.headRefName !== target.head.branch ||
+      pr.headRefOid !== target.head.commit ||
+      pr.baseRefName !== target.base.branch ||
+      (action === 'merge' && pr.baseRefOid !== target.base.commit)
+    )
+      return prFailure('REVISION_CONFLICT', 'pr_changed');
+    if (action === 'delete-branch') return this.deleteMergedBranch(sessionId, local, pr, target);
+    const refused = this.mergeRefusal(sessionId, local, pr);
+    if (refused) return refused;
+    const result = await this.deps.gh([
+      'api',
+      '--method',
+      'PUT',
+      `repos/${local.repo}/pulls/${pr.number}/merge`,
+      '-f',
+      `sha=${target.head.commit}`,
+      '-f',
+      'merge_method=merge',
+      '--jq',
+      'select(.merged == true) | .sha',
+    ]);
+    if (result.code !== 0) return mutationFailure(result);
+    const mergeCommit = result.stdout.trim();
+    if (!SHA.test(mergeCommit)) return prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown');
+    this.remote.delete(sessionId);
+    return { ok: true, value: { number: pr.number, url: pr.url, mergeCommit } };
+  }
+
+  private async deleteMergedBranch(
+    sessionId: string,
+    local: Local,
+    pr: RawPr,
+    target: PullRequestMergeTarget,
+  ): Promise<PrCommandResult<DeletedPullRequestBranch>> {
+    if (
+      pr.state !== 'MERGED' ||
+      target.head.branch === target.base.branch ||
+      !this.deps.hasPushed?.(
+        sessionId,
+        local.copyGeneration,
+        local.repo,
+        local.branch,
+        target.head.commit,
+      )
+    )
+      return prFailure('CAPABILITY_DENIED', 'branch_not_deletable');
+    const details = await this.deps.gh([
+      'repo',
+      'view',
+      local.repo,
+      '--json',
+      'id,defaultBranchRef',
+    ]);
+    if (details.code !== 0) return prFailure('PULL_REQUEST_READ_FAILED', ghReadFailure(details));
+    const repo = JSON.parse(details.stdout) as { id?: string; defaultBranchRef?: { name: string } };
+    if (!repo.id || !repo.defaultBranchRef?.name || repo.defaultBranchRef.name === local.branch)
+      return prFailure('CAPABILITY_DENIED', 'branch_not_deletable');
+    const children = await this.deps.gh([
+      'pr',
+      'list',
+      '--repo',
+      local.repo,
+      '--state',
+      'open',
+      '--base',
+      local.branch,
+      '--limit',
+      '1',
+      '--json',
+      'number',
+    ]);
+    if (children.code !== 0) return prFailure('PULL_REQUEST_READ_FAILED', ghReadFailure(children));
+    const listed: unknown = JSON.parse(children.stdout);
+    if (!Array.isArray(listed)) return prFailure('PULL_REQUEST_READ_FAILED', 'read_failed');
+    if (listed.length) return prFailure('CAPABILITY_DENIED', 'branch_is_base');
+    const query = 'mutation($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}';
+    const ref = {
+      name: `refs/heads/${local.branch}`,
+      beforeOid: target.head.commit,
+      afterOid: '0'.repeat(target.head.commit.length),
+    };
+    const result = await this.deps.gh(
+      ['api', 'graphql', '--input', '-'],
+      JSON.stringify({ query, variables: { input: { repositoryId: repo.id, refUpdates: [ref] } } }),
+    );
+    if (result.code !== 0) return mutationFailure(result);
+    this.remote.delete(sessionId);
+    return { ok: true, value: { number: pr.number, branch: local.branch } };
+  }
+
+  private async includeKnownBranchPrs(
+    sessionId: string,
+    local: Local,
+    listed: { prs: RawPr[]; complete: boolean },
+  ): Promise<{ prs: RawPr[] } | Failure> {
+    if (listed.complete) return listed;
+    const prs = [...listed.prs];
+    const missing = new Set<number>();
+    for (const known of [this.identified.get(sessionId), this.deps.watched?.(sessionId)])
+      if (known?.branch === local.branch && !prs.some((pr) => pr.number === known.number))
+        missing.add(known.number);
+    for (const number of missing) {
+      const direct = await this.viewNumber(local, number);
+      if (direct === 'missing') continue;
+      if ('kind' in direct) return direct;
+      prs.unshift(direct);
+    }
+    return { prs };
   }
 
   private chosen(sessionId: string, branch: string, prs: readonly RawPr[]) {
@@ -1198,4 +1403,12 @@ function refused(reason: Failure): OpenResult {
           ? 'run gh auth login'
           : 'GitHub could not be read',
   };
+}
+
+function mutationFailure(result: GhResult) {
+  if (result.code === 'missing' || isGhSignedOut(result))
+    return prFailure('CAPABILITY_DENIED', ghReadFailure(result));
+  if (result.code === 'timeout' || !/\bHTTP 4\d\d\b/i.test(result.stderr ?? ''))
+    return prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown');
+  return prFailure('REVISION_CONFLICT', 'remote_refused');
 }

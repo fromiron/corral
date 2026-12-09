@@ -1214,6 +1214,62 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   },
   RUN_RESULT_MIGRATION,
   RUN_SCHEDULES_MIGRATION,
+  {
+    name: '0076_worktree_cleanup',
+    sql: `CREATE TABLE IF NOT EXISTS worktree_cleanup_receipts (
+      command_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+      session_id TEXT NOT NULL, copy_generation INTEGER NOT NULL CHECK(copy_generation > 0),
+      receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS cleanup_receipts_project ON worktree_cleanup_receipts(project_id);`,
+  },
+  {
+    name: '0077_conversation_goals',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_goals(
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      goal_id TEXT NOT NULL, record TEXT NOT NULL CHECK(json_valid(record)),
+      PRIMARY KEY(session_id,goal_id)
+    ) STRICT;`,
+  },
+  {
+    name: '0078_interrupted_work',
+    sql: `CREATE TABLE IF NOT EXISTS run_interruptions (
+      source_run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      details_json TEXT NOT NULL CHECK(json_valid(details_json)),
+      status TEXT NOT NULL CHECK(status IN ('pending','continued','refused')),
+      successor_run_id TEXT UNIQUE,
+      decision_json TEXT CHECK(decision_json IS NULL OR json_valid(decision_json))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS run_recovery_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+      revision INTEGER NOT NULL
+    ) STRICT;
+    INSERT OR IGNORE INTO run_recovery_settings VALUES(1,1,0);`,
+  },
+  {
+    name: '0079_pull_request_comment_watches',
+    sql: `CREATE TABLE IF NOT EXISTS pull_request_comment_events (
+      id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL, head_sha TEXT NOT NULL, at TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('wake','stopped','skipped')), reason TEXT,
+      sources_json TEXT CHECK(json_valid(sources_json)), entry_id TEXT, attachment_sha TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS pull_request_comment_events_by_session ON pull_request_comment_events(session_id, id);`,
+    data: (db) =>
+      addColumns(db, 'pull_request_watches', {
+        comment_watch_json:
+          'TEXT CHECK(comment_watch_json IS NULL OR json_valid(comment_watch_json))',
+      }),
+  },
+  {
+    name: '0080_project_lifecycle',
+    sql: `CREATE TABLE IF NOT EXISTS project_lifecycle_events(
+      command_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
+      request TEXT NOT NULL CHECK(json_valid(request)),event TEXT NOT NULL CHECK(json_valid(event)),recorded_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS project_lifecycle_by_project ON project_lifecycle_events(project_id,recorded_at);`,
+    data: (db) => addColumns(db, 'projects', { pinned_at: 'TEXT', deleted_at: 'TEXT' }),
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

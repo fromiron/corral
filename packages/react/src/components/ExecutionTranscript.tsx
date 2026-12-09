@@ -14,7 +14,7 @@ import type { PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
 import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
-import { toolReasonSentence } from '../run/tool-reason.ts';
+import { isPermissionReason, toolReasonSentence } from '../run/tool-reason.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { AdviceBlock } from './AdviceLine.tsx';
 import { FailureNotice } from './FailureNotice.tsx';
@@ -24,7 +24,6 @@ import {
   AccordionItem,
   AccordionTrigger,
   AgentStatusIcon,
-  Badge,
   Button,
   ChatMessage,
   cn,
@@ -36,6 +35,7 @@ import {
 import { ExternalTurns, type ReadSkillBody, RequestLine } from './RequestInputs.tsx';
 import { ReviewVersion } from './ReviewVersion.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
+import { useToolBasis } from './ToolBasis.tsx';
 
 /**
  * One execution as a conversation (roadmap UX-A3): what it was asked, what it replied while it
@@ -261,62 +261,64 @@ function useToolCalls(
   tools: ToolEntry[],
   onOpenArtifact: ((id: string) => void) | undefined,
   activityState: ActivityState | undefined,
+  ownBasis = true,
 ): ToolCall[] {
   const t = useTranslations('Transcript');
-  return tools.map((tool) => ({
-    id: tool.toolCallId,
-    name: tool.name,
-    status: activityState && unfinished(tool) ? activityState.status : toolStatus[tool.status],
-    statusLabel:
-      activityState && unfinished(tool)
-        ? activityState.label
-        : // A call that passed on an approval for the run says so after its state.
-          [t(`tool.${tool.status}`), tool.allowedForRun ? t('allowedForRun') : null]
-            .filter(Boolean)
-            .join(' · '),
-    args: tool.args,
-    ...(tool.modeAuthorization
-      ? {
-          badge: <Badge color="gray">{t('allowedByMode')}</Badge>,
-          detailContent: (
-            <pre className="whitespace-pre-wrap break-all">
-              {JSON.stringify(tool.modeAuthorization, null, 2)}
-            </pre>
-          ),
-        }
-      : {}),
-    ...(tool.detail ? { error: t(`toolReason.${toolReasonSentence(tool.detail)}`) } : {}),
-    ...(tool.resultRef
-      ? {
-          resultContent:
-            tool.resultRef.startsWith('artv_') && onOpenArtifact ? (
-              <Button
-                variant="ghost"
-                onClick={() => onOpenArtifact(tool.resultRef as string)}
-                className="font-mono"
-              >
-                {tool.resultRef}
-              </Button>
-            ) : (
-              <code className="font-mono text-caption">{tool.resultRef}</code>
-            ),
-        }
-      : {}),
-  }));
+  const basis = useToolBasis();
+  return tools.map((tool) => {
+    const detailContent = ownBasis ? basis.detail(tool) : null;
+    const error = tool.detail
+      ? isPermissionReason(tool.detail)
+        ? basis.reason(tool)
+        : t(`toolReason.${toolReasonSentence(tool.detail)}`)
+      : null;
+    return {
+      id: tool.toolCallId,
+      name: tool.name,
+      status: activityState && unfinished(tool) ? activityState.status : toolStatus[tool.status],
+      statusLabel:
+        activityState && unfinished(tool) && !tool.asking
+          ? activityState.label
+          : ownBasis
+            ? basis.status(tool, t(`tool.${tool.status}`))
+            : t(`tool.${tool.status}`),
+      args: tool.args,
+      ...(detailContent ? { detailContent } : {}),
+      ...(error ? { error } : {}),
+      ...(tool.resultRef
+        ? {
+            resultContent:
+              tool.resultRef.startsWith('artv_') && onOpenArtifact ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => onOpenArtifact(tool.resultRef as string)}
+                  className="font-mono"
+                >
+                  {tool.resultRef}
+                </Button>
+              ) : (
+                <code className="font-mono text-caption">{tool.resultRef}</code>
+              ),
+          }
+        : {}),
+    };
+  });
 }
 
 export function ExecutionToolGroup({
   tools,
   onOpenArtifact,
   activityState,
+  ownBasis = true,
 }: {
   tools: ToolEntry[];
   onOpenArtifact?: (id: string) => void;
   /** Current owner state for unfinished calls; finished/error observations stay unchanged. */
   activityState?: ActivityState;
+  ownBasis?: boolean;
 }) {
   const labels = useToolLabels();
-  const calls = useToolCalls(tools, onOpenArtifact, activityState);
+  const calls = useToolCalls(tools, onOpenArtifact, activityState, ownBasis);
   return (
     <ToolCallGroup
       calls={calls}

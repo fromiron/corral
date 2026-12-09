@@ -20,7 +20,6 @@ import {
 import {
   AdviceSummary,
   AdviceText,
-  Badge,
   Collapse,
   cn,
   DisclosureChevron,
@@ -32,12 +31,14 @@ import {
   ReasoningLevelLabel,
   ReasoningSummary,
   RollNumber,
+  RunPermission,
   ThinkingStep,
   ThinkingStepSource,
   ThinkingStepSources,
   ThinkingSteps,
   ThinkingStepsContent,
   useSize,
+  useToolBasis,
 } from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -277,6 +278,7 @@ export function TurnProcess({
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
   const tt = useTranslations('Transcript');
+  const basis = useToolBasis();
   // A bare status's presence; an execution's, when the status is one, knows whether it is an
   // advisor (its wait for a message is watching).
   const saidBeside = useWorkFlowShownBeside(projection.runId);
@@ -489,6 +491,7 @@ export function TurnProcess({
       {delegations}
       {canOpen ? (
         <ThinkingStepsContent id={panel} settledOnMount={returning}>
+          <RunPermission events={events} className="pb-1.5 pl-8 text-caption" />
           {process.rows.map((row, index) => {
             const last = index === process.rows.length - 1;
             if (row.kind === 'advice') {
@@ -563,16 +566,21 @@ export function TurnProcess({
                       description={[
                         row.intent,
                         row.artifact ? t('artifactTarget', row.artifact) : row.target,
-                        tt(`tool.${row.status}`),
-                        row.allowedForRun ? t('allowedForRun') : null,
+                        basis.status(row, tt(`tool.${row.status}`)),
                       ]
                         .filter(Boolean)
                         .join(' · ')}
                     >
-                      <ExecutionToolGroup tools={[row]} activityState={activityState(row.active)} />
+                      <div className={cn(size.type.body, 'empty:hidden pb-1.5')}>
+                        {basis.detail(row)}
+                      </div>
+                      <ExecutionToolGroup
+                        tools={[row]}
+                        activityState={activityState(row.active)}
+                        ownBasis={false}
+                      />
                     </StepDetails>
                   )}
-                  {row.modeAuthorization ? <Badge color="gray">{t('allowedByMode')}</Badge> : null}
                   <Sources sources={row.sources} />
                 </ThinkingStep>
               );

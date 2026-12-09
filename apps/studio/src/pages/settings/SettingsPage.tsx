@@ -11,6 +11,7 @@ import { changePreferences, usePreferences } from '../../workbench/preferences.t
 import { useSettingsSectionLabel } from '../../workbench/SettingsNavigation.tsx';
 import { WorkFolderSection } from '../FilesViews.tsx';
 import { AppearanceSettings, type ThemeListFocus } from './AppearanceSettings.tsx';
+import { PermissionDefaults } from './PermissionDefaults.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
@@ -190,12 +191,14 @@ export function SettingsPage({
                 />
               </section>
             ) : null}
+            <PermissionDefaults />
             <DesktopWorkspace />
           </div>
         ) : section === 'workspace' ? (
           project ? (
             <>
               <WorkFolderSection key={`folder:${project}`} projectId={project} />
+              <PermissionDefaults key={`permissions:${project}`} projectId={project} />
               <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               <SharedConfigSettings key={`shared:${project}`} projectId={project} />
               <PullRequestImagesSettings key={`pr-images:${project}`} projectId={project} />

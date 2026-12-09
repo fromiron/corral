@@ -366,7 +366,7 @@ export class ModelRegistry implements ModelResolver {
         throw error;
       }
     };
-    return admitted
+    return admitted || intent.purpose === 'goal_judgement'
       ? open()
       : managedRetryStream({
           model,
@@ -768,6 +768,7 @@ export class ModelRegistry implements ModelResolver {
       profileId: string | null;
       exactProfile?: boolean;
       sessionId?: string;
+      goalRunId?: string;
       maxTokens?: number;
     },
     signal?: AbortSignal,
@@ -808,9 +809,13 @@ export class ModelRegistry implements ModelResolver {
       {
         maxTokens: Math.min(request.maxTokens ?? Infinity, TEAM_ASSISTANT_MAX_OUTPUT_TOKENS),
         cacheRetention: resolution.snapshot.cachePolicy?.retention,
-        signal: signal
-          ? AbortSignal.any([signal, AbortSignal.timeout(TEAM_ASSISTANT_TIMEOUT_MS)])
-          : AbortSignal.timeout(TEAM_ASSISTANT_TIMEOUT_MS),
+        ...(request.goalRunId
+          ? { signal, sessionId: operationId }
+          : {
+              signal: signal
+                ? AbortSignal.any([signal, AbortSignal.timeout(TEAM_ASSISTANT_TIMEOUT_MS)])
+                : AbortSignal.timeout(TEAM_ASSISTANT_TIMEOUT_MS),
+            }),
       },
       fixedReasoning(
         lowest ? { mode: 'fixed', level: lowest } : { mode: 'provider_default' },
@@ -828,11 +833,12 @@ export class ModelRegistry implements ModelResolver {
         {
           requestId: operationId,
           owner: {
-            kind: 'draft',
+            kind: request.goalRunId ? 'goal_judge' : 'draft',
+            ...(request.goalRunId ? { runId: request.goalRunId, modelCallId: operationId } : {}),
             id: operationId,
             ...(request.sessionId && { sessionId: request.sessionId }),
           },
-          purpose: 'draft',
+          purpose: request.goalRunId ? 'goal_judgement' : 'draft',
           revision: 0,
         },
         false,

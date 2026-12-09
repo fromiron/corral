@@ -5,6 +5,7 @@ import {
   type RunEvent,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
+  type ToolRuleMatch,
 } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection } from '@corral/core';
 import type { StreamText } from './session.ts';
@@ -67,14 +68,10 @@ export type TranscriptEntry =
       resultRef: string | null;
       /** The validated arguments as recorded; large values are already size-and-hash stubs. */
       args: Record<string, unknown>;
-      /** It passed without asking on an earlier approval of this run for the same call. */
-      allowedForRun?: true;
-      modeAuthorization?: {
-        mode: 'accept_checks';
-        fingerprint: string;
-        targetLease: string;
-        configRevision?: number | undefined;
-      };
+      /** What the call was allowed on, when that is not the run's permission mode alone. */
+      basis?: ToolBasis;
+      reviewed?: 'repository' | 'personal';
+      asking?: true;
       intent?: string;
     }
   | {
@@ -252,10 +249,38 @@ export function buildTranscript(
     if (effectId && projection.effects[effectId]?.outcome === 'cancelled')
       tool.status = 'cancelled';
   }
+  for (const approval of Object.values(projection.approvals)) {
+    const asked = tools.get(approval.tool?.toolCallId ?? '');
+    if (!asked) continue;
+    if (
+      approval.status === 'pending' &&
+      (asked.status === 'requested' || asked.status === 'allowed')
+    )
+      asked.asking = true;
+    if (
+      approval.status === 'rejected' &&
+      asked.status === 'failed' &&
+      asked.detail === 'tool_refused'
+    ) {
+      asked.status = 'blocked';
+      asked.detail = 'approval_declined';
+    }
+    if (
+      approval.status === 'approved' &&
+      approval.scope === 'conversation' &&
+      asked.basis?.kind === 'approval'
+    )
+      asked.basis = { kind: 'approval', scope: 'conversation' };
+  }
   return entries;
 }
 
 type ToolEntry = Extract<TranscriptEntry, { kind: 'tool' }>;
+export type ToolBasis =
+  | { kind: 'approval'; scope?: 'conversation' }
+  | { kind: 'run_grant' | 'trust' }
+  | { kind: 'conversation_grant'; originRunId: string }
+  | { kind: 'rule'; matches: ToolRuleMatch[] };
 type ToolUpdate = Extract<
   RunEvent,
   { type: 'tool.allowed' | 'tool.authorized' | 'tool.blocked' | 'tool.started' | 'tool.finished' }
@@ -281,19 +306,15 @@ function updateTool(tool: ToolEntry, event: ToolUpdate): void {
     case 'tool.allowed':
       tool.status = 'allowed';
       return;
-    case 'tool.authorized':
-      if ('approvalId' in event.payload) {
-        if (event.payload.basis.kind === 'run_grant') tool.allowedForRun = true;
-      } else if (event.payload.basis.mode === 'accept_checks' && event.payload.targetLease) {
-        const { fingerprint, targetLease, configRevision } = event.payload;
-        tool.modeAuthorization = {
-          mode: 'accept_checks',
-          fingerprint,
-          targetLease,
-          configRevision,
-        };
-      }
+    case 'tool.authorized': {
+      const { basis, contentEvidence } = event.payload;
+      if (contentEvidence) tool.reviewed = contentEvidence.source;
+      if (basis.kind === 'conversation_grant')
+        tool.basis = { kind: basis.kind, originRunId: basis.originRunId };
+      else if (basis.kind === 'rule') tool.basis = { kind: basis.kind, matches: basis.matches };
+      else if (basis.kind !== 'mode') tool.basis = { kind: basis.kind };
       return;
+    }
     case 'tool.blocked':
       tool.status = 'blocked';
       tool.detail = event.payload.reason;

@@ -30,6 +30,7 @@ import type { RunProjection } from '../projection.ts';
 
 /** What a run was started with, fixed for its whole life. */
 export interface RunSnapshot {
+  invokedSkill?: import('@corral/contracts').RoleSkillRef & { name: string; nodeId: string };
   /** Callable workers created from shared consultation policies in this run's expanded copy. */
   sharedOutriderNodeIds?: string[];
   /** Shared responders permitted to review an explicitly named version in this run. */
@@ -40,6 +41,7 @@ export interface RunSnapshot {
   permissionMode: PermissionMode;
   permissionModeSource: PermissionModeSource;
   trustedCheckFingerprints?: string[];
+  recoveryOf?: import('@corral/contracts').RecoveryOf;
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
   /** The definition as run, with the run input applied. Later edits never reach it. */

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ErrorCode } from './errors.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
+import type { DefinedProjectTask } from './project-lifecycle.ts';
 
 export const WorkspaceTarget = z.strictObject({
   hostId: z.string().min(1).max(200),
@@ -90,21 +91,24 @@ export interface DocumentOperation extends WorkbenchOperation {
 
 /** a development task a person starts explicitly from the copy's package scripts. */
 export const TaskStart = z.strictObject({
+  projectTaskId: Identifier.optional(),
   operationId: Identifier,
   target: WorkspaceTarget,
   script: z.string().min(1).max(200),
 });
 export type TaskStart = z.infer<typeof TaskStart>;
 export interface TaskCandidates {
+  projectTasks?: DefinedProjectTask[];
   /** Chosen from the copy's lockfile; null when there is no package.json. */
   packageManager: 'pnpm' | 'yarn' | 'npm' | null;
   scripts: { name: string; command: string }[];
 }
 export interface UserTaskView {
+  projectTaskId?: string;
   operationId: string;
   script: string;
   command: string;
-  packageManager: 'pnpm' | 'yarn' | 'npm';
+  packageManager: 'pnpm' | 'yarn' | 'npm' | null;
   state: WorkbenchOperation['state'];
   pid?: number;
   exitCode?: number | null;
@@ -133,4 +137,60 @@ export interface WorktreeCandidate {
   copyGeneration: number;
   status: 'reclaimable' | 'protected';
   reasons: WorktreeProtection[];
+}
+
+export const WorktreeCleanupRules = z.strictObject({
+  worktreeOnDelete: z.boolean(),
+  worktreeOnMerge: z.boolean(),
+  worktreeAfterDays: z.int().min(1).max(3650).nullable(),
+  worktreeSettledAfterDays: z.int().min(0).max(3650).nullable(),
+  worktreeUnchanged: z.boolean(),
+});
+export type WorktreeCleanupRules = z.infer<typeof WorktreeCleanupRules>;
+export const DEFAULT_WORKTREE_CLEANUP: WorktreeCleanupRules = {
+  worktreeOnDelete: false,
+  worktreeOnMerge: false,
+  worktreeAfterDays: null,
+  worktreeSettledAfterDays: null,
+  worktreeUnchanged: false,
+};
+export const WorktreeCleanupSettings = z.strictObject({
+  revision: z.string().min(1).max(100),
+  rules: WorktreeCleanupRules,
+});
+export type WorktreeCleanupSettings = z.infer<typeof WorktreeCleanupSettings>;
+export const ReclaimWorktree = z.strictObject({
+  commandId: Identifier,
+  copyGeneration: z.int().positive(),
+});
+export type ReclaimWorktree = z.infer<typeof ReclaimWorktree>;
+export type WorktreeCleanupRule =
+  | 'candidate'
+  | 'conversation_deleted'
+  | 'pr_merged'
+  | 'inactive'
+  | 'settled'
+  | 'unchanged';
+export type WorktreeCleanupReason =
+  | WorktreeProtection
+  | {
+      kind:
+        | 'not_due'
+        | 'not_settled'
+        | 'not_merged'
+        | 'new_commits'
+        | 'rule_disabled'
+        | 'rule_changed'
+        | 'remove_failed';
+    };
+export interface WorktreeCleanupReceipt {
+  commandId: string;
+  projectId: string;
+  sessionId: string;
+  copyGeneration: number;
+  recordedAt: string;
+  trigger: 'automatic' | 'manual';
+  rule: WorktreeCleanupRule | null;
+  outcome: 'removed' | 'kept';
+  reasons: WorktreeCleanupReason[];
 }

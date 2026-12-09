@@ -66,12 +66,15 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     const tables = new Set(
       db
         .prepare<[], string>(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('imported_cli_sessions','conversation_branch_drafts')",
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('imported_cli_sessions','conversation_branch_drafts','project_lifecycle_events')",
         )
         .pluck()
         .all(),
     );
     const hasImportedSessions = tables.has('imported_cli_sessions');
+    const visibleProjects = tables.has('project_lifecycle_events')
+      ? 'SELECT * FROM projects WHERE deleted_at IS NULL'
+      : 'SELECT *, NULL AS pinned_at FROM projects';
     const sessionRows = tables.has('conversation_branch_drafts')
       ? publishedWorkSessions
       : 'work_sessions';
@@ -115,14 +118,8 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
            created_at) VALUES (?, ?, ?, ?, ?)`,
       ),
       remove: db.prepare('DELETE FROM corrals WHERE id = ?'),
-      projects: db.prepare(
-        `SELECT id, name, description, revision, created_at, updated_at, archived_at
-         FROM projects`,
-      ),
-      project: db.prepare(
-        `SELECT id, name, description, revision, created_at, updated_at, archived_at
-         FROM projects WHERE id = ?`,
-      ),
+      projects: db.prepare(visibleProjects),
+      project: db.prepare(`SELECT * FROM (${visibleProjects}) WHERE id = ?`),
       upsertProject: db.prepare(
         `INSERT INTO projects (id, name, description, revision, created_at, updated_at,
            archived_at)
@@ -562,6 +559,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
 }
 
 interface ProjectRow {
+  pinned_at: string | null;
   id: string;
   name: string;
   description: string;
@@ -634,6 +632,7 @@ function sessionFromRow(row: SessionRow): StoredWorkSession {
 function projectFromRow(row: ProjectRow): ProjectSummary {
   return {
     projectId: row.id,
+    pinnedAt: row.pinned_at,
     name: row.name,
     description: row.description,
     revision: row.revision,
