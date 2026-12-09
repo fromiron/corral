@@ -17,7 +17,9 @@ export type AttachRefusal =
   | 'pdfNoText'
   | 'pdfTooLarge'
   | 'pdfTextTooLong'
-  | 'pdfUnreadable';
+  | 'pdfUnreadable'
+  | 'attachBusy'
+  | 'sendBusy';
 
 export interface RefusedFile {
   name: string;

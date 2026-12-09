@@ -65,6 +65,7 @@ import { useRemembered } from '../pages/Workbench.tsx';
 import { AdviceArrival, type AdviceArrivalValue, bringAdviceIntoView } from './adviceArrival.ts';
 import { agentSummary } from './agentSummary.ts';
 import { holdPointer } from './ChatView.tsx';
+import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
 import { type ChatDensity, preferences } from './preferences.ts';
 import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
@@ -422,12 +423,18 @@ export function RunMessage({
   const summary = agentSummary(busy.map((execution) => execution.status));
   // Failures and cancellations stay in view. An ordinary success folds them.
   const exposed = executions.filter((execution) =>
-    ENDED_SHORT.has(executionViewPresence(execution).kind),
+    ENDED_SHORT.has(executionViewPresence(execution, projection).kind),
   );
   const name = (executionId: string) => {
     const execution = projection.executions[executionId];
     return execution
-      ? `${label(execution.nodeId)} · #${projection.executionOrder.indexOf(executionId) + 1}`
+      ? `${label(execution.nodeId)} · ${executionPlace(
+          projection,
+          executionId,
+          executions
+            .filter((other) => other.nodeId === execution.nodeId)
+            .map((other) => other.executionId),
+        )}`
       : executionId;
   };
   const toolCalls = Object.values(projection.toolCalls);
@@ -582,7 +589,7 @@ export function RunMessage({
         {name(execution.executionId)}
       </Link>
       <PresenceBadge
-        presence={executionViewPresence(execution)}
+        presence={executionViewPresence(execution, projection)}
         target={sessionId ? `execution:${execution.executionId}` : undefined}
       />
       {execution.modelCallIds.at(-1) ? (
@@ -601,7 +608,7 @@ export function RunMessage({
       {execution.error ? (
         <FailureNotice
           message={execution.error}
-          cancelled={executionViewPresence(execution).kind === 'cancelled'}
+          cancelled={executionViewPresence(execution, projection).kind === 'cancelled'}
         />
       ) : null}
     </li>
@@ -675,7 +682,8 @@ export function RunMessage({
       ).length +
       exposed.filter(
         (execution) =>
-          execution.executionId !== lead && executionViewPresence(execution).kind === 'failed',
+          execution.executionId !== lead &&
+          executionViewPresence(execution, projection).kind === 'failed',
       ).length;
     const leadExecution = lead ? projection.executions[lead] : undefined;
     // The state's name alone is the run's label; its detail (a loop that ran out of rounds
@@ -1038,22 +1046,22 @@ export function RunMessage({
                     label={name(id)}
                     status={
                       // Working on its own, not waiting on others (no detail).
-                      executionViewPresence(execution).kind === 'working' &&
-                      !executionViewPresence(execution).detail
+                      executionViewPresence(execution, projection).kind === 'working' &&
+                      !executionViewPresence(execution, projection).detail
                         ? 'active'
                         : 'complete'
                     }
                     icon={
-                      executionViewPresence(execution).kind === 'succeeded'
+                      executionViewPresence(execution, projection).kind === 'succeeded'
                         ? 'check'
-                        : ENDED_SHORT.has(executionViewPresence(execution).kind)
+                        : ENDED_SHORT.has(executionViewPresence(execution, projection).kind)
                           ? 'x'
                           : 'dot'
                     }
                     isLast={index === roles.length - 1}
                   >
                     <span className="flex flex-wrap items-center gap-2 text-caption">
-                      <PresenceBadge presence={executionViewPresence(execution)} />
+                      <PresenceBadge presence={executionViewPresence(execution, projection)} />
                       {call ? (
                         <ReasoningSummary
                           call={projection.modelCalls[call]!}

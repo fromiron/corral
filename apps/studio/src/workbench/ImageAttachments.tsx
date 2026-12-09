@@ -2,7 +2,7 @@ import { IMAGE_MAX_COUNT, type ImageAttachment } from '@corral/contracts';
 import { BROWSER_IMAGE_TYPES, normalizeBrowserImage } from '@corral/react';
 import { Button } from '@corral/react/components';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import type { RefusedFile } from './attachmentIntake.ts';
 
@@ -114,6 +114,7 @@ export function ImageAttachmentPicker({
 }) {
   const { mode } = useServices();
   const t = useTranslations('Composer');
+  const format = useFormatter();
   const id = useId(),
     input = useRef<HTMLInputElement>(null);
   const { busy, upload } = useImageUploads({ sessionId, value, onChange, onBusyChange });
@@ -126,7 +127,20 @@ export function ImageAttachmentPicker({
       setError(t('imageLimit'));
       return;
     }
-    if ((await upload(files)).length) setError(t('imageFailed'));
+    const failed = await upload(files);
+    if (failed.length)
+      setError(
+        t('notAttached', {
+          items: format.list(
+            failed.map((item) =>
+              t('refusedFile', {
+                name: item.name,
+                reason: t(`refused.${item.reason}`, { max: IMAGE_MAX_COUNT }),
+              }),
+            ),
+          ),
+        }),
+      );
   };
   return (
     <div className="flex flex-wrap items-center gap-2">

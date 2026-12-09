@@ -65,7 +65,6 @@ export {
   cancelExecution,
   cancelledByPerson,
   executionCancellable,
-  restartableTasks,
   taskRestartable,
   useCancelWaits,
 } from './run/executionControl.ts';
@@ -93,6 +92,7 @@ export {
 } from './run/history.ts';
 export { type RunPast, useRunPast } from './run/past.ts';
 export {
+  type ExecutionAwaits,
   executionPresence,
   executionWatching,
   PRESENCE_EXIT_GRACE_MS,
@@ -109,6 +109,7 @@ export {
   settle,
 } from './run/presence.ts';
 export {
+  executionAwaits,
   executionViewPresence,
   projectionPresence,
   statusPresence,

@@ -11,7 +11,7 @@ import { FileText, ImageIcon, LoaderCircle, Paperclip, X } from '@corral/react/i
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { type RefusedFile, sortFiles } from '../../attachmentIntake.ts';
+import { type AttachRefusal, type RefusedFile, sortFiles } from '../../attachmentIntake.ts';
 import { useImageUploads } from '../../ImageAttachments.tsx';
 import { useTextReads } from '../../TextAttachments.tsx';
 
@@ -19,7 +19,8 @@ const ACCEPTED_FILES =
   'text/*,.txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.css,.html,.xml,.yaml,.yml,.log,.toml,.sql,.go,.rs,.java,.c,.cpp,.h,.sh,.pdf,application/pdf';
 const CHIP =
   'flex h-8 max-w-full items-center gap-1 rounded-lg bg-subtle pr-0.5 pl-1.5 text-caption';
-const OPENER = `flex h-6 min-w-0 items-center gap-1.5 rounded-md pr-1 ${focusRing}`;
+const OPENER = `flex h-6 min-w-0 items-center gap-1.5 rounded-sm pr-1 ${focusRing}`;
+const ARRIVED_BUSY: ReadonlySet<AttachRefusal> = new Set(['attachBusy', 'sendBusy']);
 
 type Preview = { image: ImageAttachment } | { file: TextAttachment };
 
@@ -74,7 +75,12 @@ export function ComposerAttachments({
   const [preview, setPreview] = useState<Preview | null>(null);
   const working = uploads.busy || reads.loading;
   const add = async (incoming: File[]) => {
-    if (disabled || working || !incoming.length) return;
+    if (!incoming.length) return;
+    if (disabled || working) {
+      const reason: AttachRefusal = working ? 'attachBusy' : 'sendBusy';
+      setRefused((said) => [...said, ...incoming.map((file) => ({ name: file.name, reason }))]);
+      return;
+    }
     const sorted = sortFiles(incoming, {
       images: uploads.available ? IMAGE_MAX_COUNT - images.length - heldImages : null,
       texts: TEXT_ATTACHMENT_MAX_COUNT - attachments.length,
@@ -87,9 +93,14 @@ export function ComposerAttachments({
       reads.read(sorted.texts),
     ]);
     setPending([]);
-    setRefused([...sorted.refused, ...imagesRefused, ...textsRefused]);
+    setRefused((said) => [
+      ...sorted.refused,
+      ...imagesRefused,
+      ...textsRefused,
+      ...said.filter((item) => ARRIVED_BUSY.has(item.reason)),
+    ]);
   };
-  intake.current = disabled || working ? null : add;
+  intake.current = add;
   const picker = (ref: RefObject<HTMLInputElement | null>, accept: string, label: string) => (
     <input
       ref={ref}

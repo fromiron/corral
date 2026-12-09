@@ -113,7 +113,8 @@ export function buildTranscript(
   streams: Record<string, StreamText>,
   executionId: string,
 ): TranscriptEntry[] {
-  if (!projection?.executions[executionId]) return [];
+  const own = projection?.executions[executionId];
+  if (!projection || !own) return [];
   const entries: TranscriptEntry[] = [];
   const tools = new Map<string, Extract<TranscriptEntry, { kind: 'tool' }>>();
   const replies = new Map<string, Extract<TranscriptEntry, { kind: 'reply' }>>();
@@ -173,19 +174,22 @@ export function buildTranscript(
         const stream = streams[call];
         const responseRef = projection.modelCalls[call]?.responseRef;
         const bodyReleased = Boolean(responseRef && !canReadArtifactBody(projection, responseRef));
+        const cut =
+          !projection.modelCalls[call]?.finished &&
+          (TERMINAL_RUN_STATUSES.has(projection.status) ||
+            TERMINAL_EXECUTION_STATUSES.has(own.status));
         const reply = {
           kind: 'reply' as const,
           seq: event.runSeq,
           modelCallId: call,
           no: requests,
           text: bodyReleased ? '' : (stream?.text ?? ''),
-          live:
-            !projection.modelCalls[call]?.finished && !TERMINAL_RUN_STATUSES.has(projection.status),
+          live: !projection.modelCalls[call]?.finished && !cut,
           broken: stream?.broken ?? false,
           bodyReleased,
         };
         replies.set(call, reply);
-        entries.push(reply);
+        if (!cut || reply.text || bodyReleased) entries.push(reply);
         break;
       }
       case 'tool.requested': {

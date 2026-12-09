@@ -1,16 +1,18 @@
 import {
+  type Receipt,
   type ReceiptStatus,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { createStore, useStore } from 'zustand';
+import { createStore, type StoreApi, useStore } from 'zustand';
 import type { RunSessionStore } from './session.ts';
 
-type Projection = RunProjection | null | undefined;
+type Known = Pick<RunProjection, 'status' | 'executions' | 'tasks'>;
+type Projection = Known | null | undefined;
 
-const runOpen = (projection: Projection): projection is RunProjection =>
-  Boolean(projection) && !TERMINAL_RUN_STATUSES.has((projection as RunProjection).status);
+const runOpen = (projection: Projection): projection is Known =>
+  Boolean(projection) && !TERMINAL_RUN_STATUSES.has((projection as Known).status);
 
 export function executionCancellable(projection: Projection, executionId: string): boolean {
   if (!runOpen(projection) || projection.status === 'cancelling') return false;
@@ -35,12 +37,6 @@ export function taskRestartable(projection: Projection, executionId: string): bo
       parent?.status === 'waiting_children' &&
       parent.waitingOn?.targetIds.includes(execution.executionId),
   );
-}
-
-export function restartableTasks(projection: Projection): string[] {
-  return projection
-    ? (projection.executionOrder ?? []).filter((id) => taskRestartable(projection, id))
-    : [];
 }
 
 export function cancelledByPerson(projection: Projection, executionId: string): boolean {
@@ -97,4 +93,76 @@ export function useCancelWaits(session: RunSessionStore, executionId: string): b
     unconfirmedCancel(state.unconfirmedCommands, executionId),
   );
   return inFlight || unconfirmed;
+}
+
+const unconfirmedRestart = (
+  commands: ReturnType<RunSessionStore['getState']>['unconfirmedCommands'],
+  executionId: string,
+) =>
+  Object.values(commands).find(
+    ({ command }) =>
+      command.type === 'restart_task' && command.payload.previousExecutionId === executionId,
+  )?.command.commandId;
+
+const restarts = new WeakMap<RunSessionStore, StoreApi<Record<string, true>>>();
+
+function restartsOf(session: RunSessionStore) {
+  const known = restarts.get(session);
+  if (known) return known;
+  const made = createStore<Record<string, true>>(() => ({}));
+  restarts.set(session, made);
+  return made;
+}
+
+export type RestartOutcome =
+  | { kind: 'ignored' }
+  | { kind: 'paused' }
+  | { kind: 'sent'; receipt: Receipt }
+  | { kind: 'unconfirmed' };
+
+export async function restartTask(
+  session: RunSessionStore,
+  executionId: string,
+  instruction?: string,
+): Promise<RestartOutcome> {
+  const { runId, projection, unconfirmedCommands, sendCommand, retryCommand } = session.getState();
+  const key = sentKey(runId, executionId);
+  const restarting = restartsOf(session);
+  const execution = projection?.executions[executionId];
+  if (restarting.getState()[key] || !projection || !execution) return { kind: 'ignored' };
+  if (!taskRestartable(projection, executionId)) return { kind: 'ignored' };
+  if (projection.status === 'paused' || projection.status === 'pausing') return { kind: 'paused' };
+  const lost = unconfirmedRestart(unconfirmedCommands, executionId);
+  const text = instruction?.trim();
+  restarting.setState({ [key]: true });
+  try {
+    const receipt = lost
+      ? await retryCommand(lost)
+      : await sendCommand({
+          type: 'restart_task',
+          expectedControlRevision: projection.controlRevision,
+          payload: {
+            taskId: execution.taskId,
+            previousExecutionId: execution.executionId,
+            ...(text ? { instruction: text } : {}),
+          },
+        });
+    return { kind: 'sent', receipt };
+  } catch {
+    return { kind: 'unconfirmed' };
+  } finally {
+    const { [key]: _released, ...rest } = restarting.getState();
+    restarting.setState(rest, true);
+  }
+}
+
+export function useRestartWaits(session: RunSessionStore, executionId: string): boolean {
+  const runId = useStore(session, (state) => state.runId);
+  return useStore(restartsOf(session), (state) => Boolean(state[sentKey(runId, executionId)]));
+}
+
+export function useRestartUnconfirmed(session: RunSessionStore, executionId: string): boolean {
+  return useStore(session, (state) =>
+    Boolean(unconfirmedRestart(state.unconfirmedCommands, executionId)),
+  );
 }

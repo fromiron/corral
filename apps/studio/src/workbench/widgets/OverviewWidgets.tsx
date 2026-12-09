@@ -640,7 +640,13 @@ function AgentsWidget({ model, open }: { model: ChatWidgetModel; open: () => voi
   ].filter(Boolean);
   const counts = [tw('agents', model.agents), ...others].join(' · ');
   const rows = model.agentRows ?? [];
-  const kinds = rows.map((row) => ({ row, presence: executionPresence({ status: row.status }) }));
+  const kinds = rows.map((row) => ({
+    row,
+    presence: executionPresence({
+      status: row.status,
+      ...(row.awaits ? { awaits: row.awaits } : {}),
+    }),
+  }));
   const allStopped =
     kinds.length > 0 && kinds.every(({ presence }) => STOPPED_KINDS.has(presence.kind));
   const summaryStatus: AgentStatus =
@@ -670,7 +676,7 @@ function AgentsWidget({ model, open }: { model: ChatWidgetModel; open: () => voi
               <AgentIdentity
                 key={row.id}
                 name={row.name}
-                trailing={<PresenceMark presence={presence} name={word(row.status)} />}
+                trailing={<PresenceMark presence={presence} name={word(row.status, row.awaits)} />}
               />
             ))
           ) : (

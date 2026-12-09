@@ -1136,6 +1136,7 @@ function RunWorkspace({
                       .join(' · ')}
                     steer={!selected.finished && takesInstruction(selectedExecution)}
                     cancel={!selectedExecution?.advisor}
+                    restart={!operable}
                     onSteer={() => openSteering(selected.executionId)}
                   />
                 ) : null}
@@ -1541,7 +1542,7 @@ function RunFacts({
   const labelOf = useAgentName(definition);
   if (!projection) return null;
   const executions = projection.executionOrder.flatMap((id) => projection.executions[id] ?? []);
-  const kinds = executions.map((e) => ({ e, presence: executionViewPresence(e) }));
+  const kinds = executions.map((e) => ({ e, presence: executionViewPresence(e, projection) }));
   const working = [
     ...new Set(
       kinds
@@ -2298,7 +2299,10 @@ function NodeExecutions({
                     <ExecutionIdentity projection={projection} executionId={id} />
                   </div>
                 </div>
-                <PresenceBadge presence={executionViewPresence(e)} target={`execution:${id}`} />
+                <PresenceBadge
+                  presence={executionViewPresence(e, projection)}
+                  target={`execution:${id}`}
+                />
               </div>
               <div className="flex flex-wrap gap-1">
                 <Button

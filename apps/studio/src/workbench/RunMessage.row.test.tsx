@@ -18,7 +18,6 @@ import { sessionStore } from '../../../../packages/react/src/stories/fixtures.ts
 import { DelegationNavigation } from './DelegationLines.tsx';
 import { changePreferences, parsePreferences, preferences } from './preferences.ts';
 import { RunMessage } from './RunMessage.tsx';
-import { createPendingTrayStore, PendingTrayContext } from './session/pendingTrayState.ts';
 
 // The run row in a conversation keeps one fixed set of parts from its start to its end
 // (docs/specs/features/composer-flow.md, "튐 없는 본문" rule 3): a head line, a body that only
@@ -1600,9 +1599,10 @@ it('a line the person cancelled writes Cancelling and then Cancelled at its end;
   expect(text()).toEqual(['Helper Sources for part 1', 'Helper Sources for part 2']);
 });
 
-it('a cancelled task that can start again offers Restart task on its line, which asks the tray for that task’s card', async () => {
+function parked() {
   const projection = running();
   projection.status = 'awaiting_user';
+  projection.controlRevision = 7;
   (projection.executions.lead as ExecutionView).status = 'waiting_children';
   (projection.executions.lead as ExecutionView).waitingOn = {
     kind: 'children',
@@ -1615,22 +1615,85 @@ it('a cancelled task that can start again offers Restart task on its line, which
   delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1', status: 'cancelled' });
   Object.assign(projection.tasks.task_d1 ?? {}, { status: 'blocked', activeExecutionId: null });
   delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2', status: 'cancelled' });
-  const tray = createPendingTrayStore();
-  const f = await show(projection, undefined, 'session_row', (row) => (
-    <PendingTrayContext.Provider value={{ store: tray }}>{row}</PendingTrayContext.Provider>
-  ));
-  const [first, second] = delegationLines(f.container);
-  expect(second?.querySelector('button')).toBeNull();
-  const restart = first?.querySelector<HTMLButtonElement>(
+  return projection;
+}
+
+const restartOf = (line: HTMLElement | undefined) =>
+  line?.querySelector<HTMLButtonElement>(
     'button[aria-label="Restart task: Helper · Sources for part 1"]',
   );
-  expect(restart?.textContent).toBe(messages.Reins.restart);
-  await act(async () => restart?.click());
-  expect(tray.getState().reveal).toMatchObject({
-    sessionId: 'session_row',
-    runId: RUN,
-    executionId: 'd1',
+
+const pressAndSettle = (button: HTMLButtonElement | null | undefined) =>
+  act(async () => {
+    button?.click();
+    await new Promise((done) => setTimeout(done, 0));
   });
+
+it('a cancelled task that can start again restarts from its line in one press: one command, no instruction, nothing asked', async () => {
+  const f = await show(parked());
+  const sendCommand = vi.fn(() => new Promise<never>(() => undefined));
+  act(() => fixture.store?.setState({ sendCommand }));
+  const [first, second] = delegationLines(f.container);
+  expect(second?.querySelector('button')).toBeNull();
+  const restart = restartOf(first);
+  expect(restart?.textContent).toBe(messages.Reins.restart);
+  expect(restart?.closest('a')).toBeNull();
+  await act(async () => restart?.click());
+  await act(async () => restart?.click());
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  expect(sendCommand).toHaveBeenCalledWith({
+    type: 'restart_task',
+    expectedControlRevision: 7,
+    payload: { taskId: 'task_d1', previousExecutionId: 'd1' },
+  });
+  expect(document.querySelector('[role="dialog"], [role="alertdialog"], textarea')).toBeNull();
+});
+
+it('a restart from the line says a refusal under that line, and a paused run is told to resume without a command', async () => {
+  const projection = parked();
+  const f = await show(projection);
+  const sendCommand = vi.fn(async () => ({
+    commandId: 'cmd_restart',
+    runId: RUN,
+    status: 'rejected' as const,
+    acceptedSeq: null,
+    target: `run:${RUN}`,
+    requestedBoundary: 'immediate' as const,
+    relatedEventIds: [],
+    error: {
+      code: 'REVISION_CONFLICT' as const,
+      message: 'stale control revision',
+      retryable: true,
+    },
+  }));
+  act(() => fixture.store?.setState({ sendCommand }));
+  await pressAndSettle(restartOf(delegationLines(f.container)[0]));
+  const [line] = delegationLines(f.container);
+  expect(line?.querySelector('[role="alert"]')?.textContent).toBe(
+    `${messages.Reins.restartRefused} ${messages.Failure.code.REVISION_CONFLICT}`,
+  );
+  expect(line?.textContent).not.toContain('stale control revision');
+  sendCommand.mockClear();
+  await f.set({ ...projection, status: 'paused' });
+  await pressAndSettle(restartOf(delegationLines(f.container)[0]));
+  expect(sendCommand).not.toHaveBeenCalled();
+  expect(delegationLines(f.container)[0]?.querySelector('[role="alert"]')?.textContent).toBe(
+    messages.Reins.resumeBeforeRestart,
+  );
+});
+
+it('a parked run says Waiting for you only once its task can be restarted; while the cancel settles it says what the lead does', async () => {
+  const projection = parked();
+  const settling = structuredClone(projection);
+  (settling.executions.d1 as ExecutionView).status = 'cancelling';
+  Object.assign(settling.tasks.task_d1 ?? {}, { status: 'in_progress', activeExecutionId: 'd1' });
+  const f = await show(settling);
+  const head = () => f.container.querySelector(`[data-presence-label="run:${RUN}"]`)?.textContent;
+  expect(head()).toBe(messages.Presence.state.working);
+  expect(f.container.textContent).not.toContain(messages.Presence.state.awaiting_user);
+  await f.set(projection);
+  expect(head()).toBe(messages.Presence.state.awaiting_user);
+  expect(f.container.textContent).not.toContain(messages.Presence.detail.waiting_agents);
 });
 
 it('names who gave the task when the receiving role passed it on', async () => {

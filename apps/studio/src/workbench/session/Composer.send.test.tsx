@@ -2092,6 +2092,30 @@ describe('files dropped on or pasted into the request box', () => {
     expect(chipNames(f)).toEqual(['pasted-image.png']);
   });
 
+  it('names a picture pasted or dropped while another is still uploading, and still attaches the first', async () => {
+    const api = uploads();
+    let finish: (image: ImageAttachment) => void = () => undefined;
+    api.uploadImage.mockImplementationOnce(
+      () => new Promise<ImageAttachment>((resolve) => (finish = resolve)),
+    );
+    const f = await mount({ workspaces: api });
+    await paste(f.box(), [picture('image.png')]);
+    expect(strip(f)?.querySelector('[aria-busy="true"]')).not.toBeNull();
+    const late = await paste(f.box(), [picture('image.png')]);
+    expect(late.defaultPrevented).toBe(true);
+    const dropped = await drag('drop', card(f), [picture('late.png')]);
+    expect(dropped.defaultPrevented).toBe(true);
+    const said = `${messages.Composer.notAttached.replace('{items}', '')}`;
+    expect(refusal(f)).toContain(said);
+    expect(refusal(f)).toContain(`pasted-image.png (${messages.Composer.refused.attachBusy})`);
+    expect(refusal(f)).toContain(`late.png (${messages.Composer.refused.attachBusy})`);
+    await act(async () => finish(saved('pasted-image.png')));
+    for (let turn = 0; turn < 3; turn++) await act(async () => {});
+    expect(api.uploadImage).toHaveBeenCalledTimes(1);
+    expect(chipNames(f)).toEqual(['pasted-image.png']);
+    expect(refusal(f)).toContain('late.png');
+  });
+
   it('opens a chip as a preview of that attachment', async () => {
     const f = await mount({ workspaces: uploads() });
     await drag('drop', card(f), [picture('screen.png')]);

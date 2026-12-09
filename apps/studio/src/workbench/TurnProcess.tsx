@@ -281,8 +281,15 @@ export function TurnProcess({
   const presenceOf = (status: string, executionId?: string) => {
     const parsed = ExecutionStatus.safeParse(status);
     if (!parsed.success) return statusPresence(status);
-    const advisor = executionId ? projection.executions[executionId]?.advisor : undefined;
-    return executionViewPresence({ status: parsed.data, ...(advisor ? { advisor } : {}) });
+    const execution = executionId ? projection.executions[executionId] : undefined;
+    return executionViewPresence(
+      {
+        status: parsed.data,
+        ...(execution?.advisor ? { advisor: execution.advisor } : {}),
+        ...(execution?.status === parsed.data ? { waitingOn: execution.waitingOn } : {}),
+      },
+      projection,
+    );
   };
   // A state's name with its detail beside it, never instead of it (presence.md).
   const words = (presence: Presence | null) =>

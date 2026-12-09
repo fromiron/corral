@@ -13,6 +13,7 @@ const ANY_ROOT = Object.values(ROOT).join(', ');
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const OPEN_LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+const WAITING = '[data-pending-tray]';
 
 type Seen = (element: Element) => boolean;
 
@@ -46,8 +47,10 @@ function landing(region: FocusRegion, root: HTMLElement, seen: Seen): HTMLElemen
     case 'conversation': {
       const turns = [...root.querySelectorAll<HTMLElement>('[data-chat-item]')];
       if (!turns.length) return null;
-      if (lastInConversation?.isConnected && root.contains(lastInConversation))
-        return lastInConversation;
+      const last = lastInConversation?.isConnected ? lastInConversation : null;
+      const waiting = first(root, WAITING, seen);
+      if (waiting) return last && waiting.contains(last) ? last : waiting;
+      if (last && root.contains(last)) return last;
       return turns.find((turn) => turn.dataset.latest !== undefined) ?? turns.at(-1) ?? null;
     }
     case 'composer':
@@ -80,7 +83,9 @@ function stops(seen: Seen): Stop[] {
 
 function land(target: HTMLElement) {
   if (!target.matches(FOCUSABLE) && !target.hasAttribute('tabindex')) target.tabIndex = -1;
-  target.focus();
+  if (!target.matches(WAITING)) return target.focus();
+  target.scrollIntoView?.({ block: 'nearest' });
+  target.focus({ preventScroll: true });
 }
 
 export function regionOf(element: Element | null): FocusRegion | null {

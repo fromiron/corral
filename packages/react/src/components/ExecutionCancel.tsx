@@ -42,7 +42,7 @@ export function CancelExecutionButton({
       </Button>
     );
   return (
-    <Tooltip content={t('cancelExecution')}>
+    <Tooltip content={t('cancelExecutionNamed', { name })}>
       <Button
         type="button"
         size="icon-compact"

@@ -10,6 +10,8 @@ import {
 } from '../run/advisor.ts';
 import { criteriaVersions } from '../run/criteria.ts';
 import { useRunDisplay } from '../run/display.tsx';
+import type { PresenceTone } from '../run/presence.ts';
+import { statusPresence } from '../run/projectionPresence.ts';
 import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
@@ -20,9 +22,11 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  AgentStatusIcon,
   Badge,
   Button,
   ChatMessage,
+  cn,
   fontWeights,
   type ToolCall,
   ToolCallGroup,
@@ -211,6 +215,14 @@ const toolStatus: Record<ToolEntry['status'], ToolCall['status']> = {
   finished: 'success',
   failed: 'error',
   cancelled: 'stopped',
+};
+
+const SETTLED_TEXT: Record<PresenceTone, string> = {
+  neutral: 'text-muted-foreground',
+  active: 'text-muted-foreground',
+  success: 'text-success',
+  warning: 'text-warning',
+  danger: 'text-danger',
 };
 
 type ActivityState = { status: 'waiting' | 'stopped'; label: string };
@@ -435,18 +447,23 @@ function Entry({
           )}
         </p>
       );
-    case 'settled':
+    case 'settled': {
       // The host's cause line above already says this execution failed: no second "Failed".
       if (failureShown && entry.outcome === 'failed') return null;
+      const state = statusPresence(entry.outcome);
       return (
-        <div
-          className={`text-center text-caption ${entry.outcome === 'succeeded' ? 'text-success' : 'text-danger'}`}
-        >
-          {t(`settled.${entry.outcome}`)}
+        <div className={cn('text-center text-caption', SETTLED_TEXT[state?.tone ?? 'neutral'])}>
+          <span className="inline-flex items-center gap-1">
+            {state?.glyph ? (
+              <AgentStatusIcon status={state.glyph} size={11} colored={false} />
+            ) : null}
+            {t(`settled.${entry.outcome}`)}
+          </span>
           {entry.error ? (
             <FailureNotice message={entry.error} cancelled={entry.outcome === 'cancelled'} />
           ) : null}
         </div>
       );
+    }
   }
 }

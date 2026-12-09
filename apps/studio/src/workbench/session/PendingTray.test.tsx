@@ -15,7 +15,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
-import { setCommands } from '../../commandRegistry.ts';
 import { ChatView } from '../ChatView.tsx';
 import { RunMessage } from '../RunMessage.tsx';
 import { RunResponseArea } from '../RunResponseArea.tsx';
@@ -1840,73 +1839,9 @@ function parkedRun(runId: string) {
   return store;
 }
 
-async function typeIntoArea(input: HTMLTextAreaElement, value: string) {
-  const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
-  await act(async () => {
-    set?.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-}
-
-it('asks about a cancelled required task: Restart task sends the instruction once, Stop the run goes the confirming way', async () => {
-  const store = parkedRun('run_a');
-  const sendCommand = vi.fn(() => new Promise<Receipt>(() => undefined));
-  store.setState({ sendCommand });
-  const stop = vi.fn();
-  setCommands('test', [
-    { id: 'run:stop', title: 'Stop', group: 'Run', shortcutId: 'run.stop', run: stop },
-  ]);
-  cleanup.push(async () => setCommands('test', null));
-  const { container } = await show(['run_a']);
-  const card = trayOf(container)?.querySelector<HTMLElement>('[data-restart-task="d1"]');
-  expect(card?.querySelector('[data-request-head]')?.textContent).toBe(
-    `${messages.Reins.restartQuestion.replace('{name}', 'Sources for part 1')}Helper`,
-  );
-  const [stopRun, restart] = buttons(card, messages.Reins.stopRun, messages.Reins.restart);
-  expect(restart?.disabled).toBe(true);
-  await act(async () => stopRun?.click());
-  expect(stop).toHaveBeenCalledTimes(1);
-  expect(sendCommand).not.toHaveBeenCalled();
-  await typeIntoArea(
-    card?.querySelector('textarea') as HTMLTextAreaElement,
-    ' Primary sources only ',
-  );
-  expect(restart?.disabled).toBe(false);
-  await act(async () => restart?.click());
-  await act(async () => restart?.click());
-  expect(sendCommand).toHaveBeenCalledTimes(1);
-  expect(sendCommand).toHaveBeenCalledWith({
-    type: 'restart_task',
-    expectedControlRevision: 7,
-    payload: { taskId: 'task_d1', previousExecutionId: 'd1', instruction: 'Primary sources only' },
-  });
-});
-
-it('takes the person to a cancelled task’s instruction field when its line asks, and leaves when the task starts again', async () => {
-  const store = parkedRun('run_a');
+it('a required task the person cancelled puts no card in the tray and counts as nothing waiting', async () => {
+  parkedRun('run_a');
   const { container, tray } = await show(['run_a']);
-  await act(async () => revealPendingTray(tray, SESSION, 'run_a', 'd1'));
-  await settleFrames();
-  expect(document.activeElement).toBe(
-    trayOf(container)?.querySelector('[data-restart-task="d1"] textarea'),
-  );
-  const projection = store.getState().projection as RunProjection;
-  await act(async () =>
-    store.setState({
-      projection: {
-        ...projection,
-        status: 'running',
-        tasks: {
-          ...projection.tasks,
-          task_d1: {
-            ...projection.tasks.task_d1,
-            status: 'in_progress',
-            activeExecutionId: 'd2',
-            attemptCount: 2,
-          } as never,
-        },
-      },
-    }),
-  );
   expect(trayOf(container)).toBeNull();
+  expect(tray.getState().waiting).toBe(0);
 });

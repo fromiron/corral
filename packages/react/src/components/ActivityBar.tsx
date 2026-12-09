@@ -84,8 +84,8 @@ export interface ActivityBarRole {
   /** The whole name: the tooltip and the buttons' accessible names. */
   name: string;
   /**
-   * The end of `name` that tells it from another open execution of the same role (" · #2", as
-   * the send menu says it); the name before it shortens, this never does.
+   * The end of `name` that tells it from another open execution of the same role (its task, or
+   * " · #2", as the send menu says it); both shorten, neither below its first few letters.
    */
   place?: string;
   glyph: AgentStatus | null;
@@ -617,6 +617,8 @@ function RoleList({ roles }: { roles: ActivityBarRole[] }) {
  * invisible, zero-height copy of the text capped at 3em (generated content, so the name is in the
  * DOM once); it sets the grid's smallest width, while the visible text gives up its own.
  */
+const PLACE_JOIN = ' · ';
+
 function NameFloor({
   text,
   title,
@@ -677,14 +679,12 @@ function RoleRow({
         */}
         {/* `data-activity-name`: the whole name as shown, place included. */}
         {place ? (
-          <span
-            data-activity-name=""
-            className="flex"
-            style={{ fontVariationSettings: fontWeights.semibold }}
-            title={role.name}
-          >
-            <NameFloor text={role.name.slice(0, -place.length)} />
-            <span className="shrink-0 whitespace-pre">{place}</span>
+          <span data-activity-name="" className="flex" title={role.name}>
+            <NameFloor text={role.name.slice(0, -place.length)} semibold />
+            <span className="flex min-w-0 text-muted-foreground">
+              <span className="shrink-0 whitespace-pre">{PLACE_JOIN}</span>
+              <NameFloor text={place.slice(PLACE_JOIN.length)} />
+            </span>
           </span>
         ) : (
           <NameFloor text={role.name} title={role.name} semibold name />

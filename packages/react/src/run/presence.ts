@@ -118,13 +118,20 @@ function presence(kind: PresenceKind, need?: PresenceNeed, detail?: PresenceDeta
   };
 }
 
+export type ExecutionAwaits = 'agents' | 'person' | 'nothing';
+
 export function executionPresence(execution: {
   status: ExecutionStatus;
   observer?: boolean;
+  awaits?: ExecutionAwaits;
 }): Presence {
+  if (execution.status === 'waiting_children' && execution.awaits === 'person')
+    return presence('awaiting_user', 'continue');
   const detail: PresenceDetail | undefined =
     execution.status === 'waiting_children'
-      ? 'waiting_agents'
+      ? execution.awaits === 'nothing'
+        ? undefined
+        : 'waiting_agents'
       : execution.status === 'waiting_message'
         ? execution.observer
           ? 'watching'
@@ -155,7 +162,10 @@ export function executionWatching(
  * row, not as the Run's state.
  */
 export function runPresence(
-  run: { status: RunStatus },
+  run: {
+    status: RunStatus;
+    answerable?: boolean;
+  },
   executions: readonly { status: ExecutionStatus }[],
   pending: readonly PresenceRequest[],
   /** Each Loop's last finished round's outcome, in the order the Loops started. */
@@ -167,9 +177,9 @@ export function runPresence(
       undefined,
     );
     const approvalWaits = executions.some((execution) => execution.status === 'waiting_approval');
-    if (earliest || approvalWaits || run.status === 'awaiting_user')
-      // With nothing open, the Run waits on whether to restart a cancelled required task.
+    if (earliest || approvalWaits || (run.status === 'awaiting_user' && run.answerable !== false))
       return presence('awaiting_user', earliest?.kind ?? (approvalWaits ? 'approval' : 'continue'));
+    if (run.status === 'awaiting_user') return presence('working');
   }
   const kind = RUN_KIND[run.status];
   // A completed Run that went on from a Loop's last candidate says why: the first Loop to start
