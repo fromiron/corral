@@ -95,7 +95,7 @@ export class PrReviewSessions {
   private binding(projectId: string) {
     const binding = this.deps.db
       .prepare<[string], Binding>(
-        'SELECT b.id,b.root_path,b.trusted FROM workspace_bindings b JOIN projects p ON b.project_id=p.id WHERE p.id=? AND p.archived_at IS NULL',
+        'SELECT b.id,b.root_path,b.trusted FROM workspace_bindings b JOIN projects p ON b.project_id=p.id WHERE p.id=? AND p.deleted_at IS NULL AND p.archived_at IS NULL',
       )
       .get(projectId);
     if (!binding) throw missing('Link a project folder first');

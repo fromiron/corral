@@ -153,6 +153,7 @@ import {
 } from '../processes/pty-session.ts';
 import { CommandCapacityError, CommandRuntime, type UserTaskOwner } from '../processes/runtime.ts';
 import { commandEnvironment, listShells, resolveShellCommand } from '../processes/shells.ts';
+import { projectTasks } from '../project-lifecycle.ts';
 import {
   ContentReviewRequired,
   type ContentScope,
@@ -647,6 +648,7 @@ export class WorkspaceService implements FileTools {
   private readonly allowSharedDevelopment: boolean;
   /** Folders that may never be linked: Corral's own data and credentials. */
   private readonly forbidden: string[];
+  private readonly beforeBindFolder?: (root: string) => void;
   /** Per-worktree write lease: one Corral write at a time. */
   private readonly leases = new Map<string, Promise<unknown>>();
   private readonly endCaptures = new Map<string, Promise<string | null>>();
@@ -672,6 +674,7 @@ export class WorkspaceService implements FileTools {
     worktreeRoot: string;
     gitAuthors?: ProjectGitAuthors;
     forbidden: string[];
+    beforeBindFolder?: (root: string) => void;
     hostId?: string;
     allowSharedDevelopment?: boolean;
     timers?: Scheduler;
@@ -685,6 +688,7 @@ export class WorkspaceService implements FileTools {
     setup?: SetupOptions;
   }) {
     this.db = options.db;
+    this.beforeBindFolder = options.beforeBindFolder;
     this.runEndEvidence = new RunEndEvidence(options.db, this, options.worktreeRoot);
     this.gitAuthors = options.gitAuthors ?? new ProjectGitAuthors(options.db);
     this.pathEngine = options.pathEngine ?? null;
@@ -976,6 +980,7 @@ export class WorkspaceService implements FileTools {
       if (inside === '' || (!inside.startsWith('..') && !isAbsolute(inside)))
         throw new WorkspaceError('CAPABILITY_DENIED', 'Corral’s own data cannot be a work folder');
     }
+    this.beforeBindFolder?.(root);
     let isGit = false;
     try {
       const top = await gitText(root, ['rev-parse', '--show-toplevel']);
@@ -8424,7 +8429,8 @@ export class WorkspaceService implements FileTools {
       operationId: receipt.operationId,
       script: result.script ?? '',
       command: result.command ?? '',
-      packageManager: result.packageManager ?? 'npm',
+      packageManager: result.projectTaskId ? null : (result.packageManager ?? 'npm'),
+      ...(result.projectTaskId ? { projectTaskId: result.projectTaskId } : {}),
       state: owner?.state === 'uncertain' ? 'uncertain' : receipt.state,
       ...(result.pid ? { pid: result.pid } : {}),
       ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
@@ -8454,15 +8460,29 @@ export class WorkspaceService implements FileTools {
       return this.taskView(prior);
     }
     const { row } = this.documentTarget(sessionId, input.target, true);
-    const candidates = await this.taskCandidates(sessionId);
-    const script = candidates.scripts.find((item) => item.name === input.script);
-    if (!script || !candidates.packageManager)
-      throw new WorkspaceError('TARGET_NOT_FOUND', 'that script is not in package.json');
-    const base = {
-      script: script.name,
-      command: script.command,
-      packageManager: candidates.packageManager,
-    };
+    let base: Pick<UserTaskView, 'script' | 'command' | 'packageManager' | 'projectTaskId'>;
+    if (input.projectTaskId) {
+      const task = projectTasks(this.db, input.target.projectId)?.tasks.find(
+        (t) => t.taskId === input.projectTaskId && t.name === input.script,
+      );
+      if (!task) throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+      base = {
+        projectTaskId: task.taskId,
+        script: task.name,
+        command: task.command,
+        packageManager: null,
+      };
+    } else {
+      const candidates = await this.taskCandidates(sessionId);
+      const script = candidates.scripts.find((item) => item.name === input.script);
+      if (!script || !candidates.packageManager)
+        throw new WorkspaceError('TARGET_NOT_FOUND', 'that script is not in package.json');
+      base = {
+        script: script.name,
+        command: script.command,
+        packageManager: candidates.packageManager,
+      };
+    }
     this.workbenchOperations.admit(
       { operationId: input.operationId, target: input.target, kind: 'task', requestHash },
       row.worktree_path,
@@ -8475,7 +8495,9 @@ export class WorkspaceService implements FileTools {
           operationId: input.operationId,
           owner: { kind: 'user', hostId: this.hostId, sessionId, operationId: input.operationId },
           directory: row.worktree_path,
-          command: { executable: candidates.packageManager, args: ['run', script.name] },
+          command: base.packageManager
+            ? { executable: base.packageManager, args: ['run', base.script] }
+            : await resolveShellCommand(base.command),
           // The runtime's longest bound; a dev server is restarted explicitly after it.
           timeoutMs: 3_600_000,
         },
@@ -8484,7 +8506,7 @@ export class WorkspaceService implements FileTools {
           this.previewCandidates.observe(sessionId, {
             ownerKind: 'task',
             ownerId: input.operationId,
-            ownerLabel: script.name,
+            ownerLabel: base.script,
             copyGeneration: input.target.copyGeneration,
           }),
       );

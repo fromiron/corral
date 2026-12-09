@@ -270,6 +270,7 @@ export type { SessionTitle };
 
 /** POST /api/v1/runs/auto. */
 export interface AutoRunStart {
+  invokedSkill?: import('@corral/contracts').RoleSkillRef;
   goal?: import('@corral/contracts').ConversationGoalInput;
   harness?: import('@corral/contracts').HarnessBindingRef;
   permissionMode?: import('@corral/contracts').PermissionMode;
@@ -1573,6 +1574,24 @@ export class RestCorralRepository implements CorralRepository {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
   }
 
+  githubCandidates(
+    sessionId: string,
+    query = '',
+  ): Promise<{ items: { kind: 'issue' | 'pull_request'; number: number; title: string }[] }> {
+    return this.http.json(
+      `/sessions/${encodeURIComponent(sessionId)}/github-candidates?q=${encodeURIComponent(query)}`,
+    );
+  }
+  regenerateTitle(
+    sessionId: string,
+    command: { operationId: string; expectedRevision: number },
+  ): Promise<{ title: string; revision: number }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/regenerate-title`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
+  }
+
   async getSession(sessionId: string): Promise<WorkSession | null> {
     const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`);
     if (response.status === 404) return null;
@@ -1580,6 +1599,29 @@ export class RestCorralRepository implements CorralRepository {
     return (await response.json()) as WorkSession;
   }
 
+  projectTasks(
+    id: string,
+  ): Promise<{ revision: number; tasks: import('@corral/contracts').DefinedProjectTask[] }> {
+    return this.http.json(`/projects/${encodeURIComponent(id)}/tasks`);
+  }
+  defineProjectTask(
+    id: string,
+    input: import('@corral/contracts').DefineProjectTask,
+  ): Promise<{ revision: number; task: import('@corral/contracts').DefinedProjectTask }> {
+    return this.http.json(`/projects/${encodeURIComponent(id)}/tasks`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+  projectCommand(
+    projectId: string,
+    command: import('@corral/contracts').ProjectLifecycleCommand,
+  ): Promise<import('@corral/contracts').ProjectLifecycleEvent> {
+    return this.http.json(`/projects/${encodeURIComponent(projectId)}/commands`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
+  }
   createSession(input: NewSession): Promise<SessionResult> {
     return this.projectWrite('/sessions', 'POST', input) as Promise<SessionResult>;
   }
