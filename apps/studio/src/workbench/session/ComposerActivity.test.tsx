@@ -1123,6 +1123,37 @@ it('with the panel open, the waiting line leaves its state to the role row that 
   expect(visibleText(view.panel())).toContain(messages.Presence.state.awaiting_user);
 });
 
+it('gives a delegated role’s row its own Cancel at the row’s end: one press sends that execution’s cancel; the answering role has none', async () => {
+  const projection = teamProjection({
+    exec_lead: { node: 'lead', status: 'waiting_children' },
+    exec_w2: { node: 'writer', status: 'active' },
+  });
+  (projection.executions.exec_w2 as { parentExecutionId: string }).parentExecutionId = 'exec_lead';
+  projection.tasks.task_exec_w2 = { taskId: 'task_exec_w2', label: 'Draft part 2' } as never;
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const sendCommand = vi.fn(() => new Promise<never>(() => undefined));
+  fixture.store.setState({ sendCommand });
+  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
+  await act(async () => view.toggle()?.click());
+  const row = (id: string) => view.panel()?.querySelector(`[data-activity-role="${id}"]`);
+  expect(row('exec_lead')?.querySelector('[data-cancel-execution]')).toBeNull();
+  const cancel = row('exec_w2')?.querySelector<HTMLButtonElement>('[data-cancel-execution]');
+  expect(cancel?.getAttribute('aria-label')).toBe('Cancel: writer · Draft part 2');
+  expect(row('exec_w2')?.lastElementChild?.contains(cancel ?? null)).toBe(true);
+  expect(row('exec_lead')?.children.length).toBe(row('exec_w2')?.children.length);
+  await act(async () => cancel?.click());
+  await act(async () => cancel?.click());
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  expect(sendCommand).toHaveBeenCalledWith({
+    type: 'cancel',
+    payload: {
+      scope: { kind: 'execution', executionId: 'exec_w2' },
+      reason: 'User cancelled the selected execution',
+    },
+  });
+  expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+});
+
 it('tells executions of one role apart as the send menu does, and lists only live ones', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',

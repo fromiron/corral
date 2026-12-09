@@ -55,7 +55,7 @@ import {
 } from '../../workbench/navigation.ts';
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
-import { useSessionJump } from '../../workbench/SessionJump.tsx';
+import { useSessionJump, useSessionStep } from '../../workbench/SessionJump.tsx';
 import { SettingsDialog } from '../../workbench/SettingsDialog.tsx';
 import {
   SettingsLeavePrompt,
@@ -157,6 +157,7 @@ function RootFrame() {
         : undefined));
   const project = sidebar.projects.find((item) => item.projectId === projectId) ?? data?.project;
   useSessionJump(sidebar.sessions, projectId);
+  useSessionStep(sidebar.projects, sidebar.sessions, location.pathname);
   const entryProjectId = overlay
     ? sidebar.projects.find(
         (item) => item.projectId === (overlaySearch.settingsProject ?? projectId),
@@ -378,6 +379,7 @@ function RootFrame() {
               {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
                   the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
               <div
+                data-focus-region="page"
                 className={cn(
                   'app-main relative overflow-hidden bg-background',
                   'peer-data-[variant=inset]:m-2 peer-data-[variant=inset]:peer-data-[side=left]:ml-0',

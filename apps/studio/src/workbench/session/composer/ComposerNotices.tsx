@@ -1,3 +1,4 @@
+import { type TextAttachment, textAttachmentKey } from '@corral/contracts';
 import type { SessionIntent } from '@corral/core';
 import { Banner, BannerActions, BannerTitle, Button } from '@corral/react/components';
 import { X } from '@corral/react/icons';
@@ -9,14 +10,13 @@ import { isNote, noteImages } from '../../browser/noteChips.ts';
 import type { Blocked, SendChoice } from '../../composerIntent.ts';
 import { type MentionItem, mentionLabel } from '../../composerMenu.ts';
 import { SourceAttachments } from '../../context/SourceAttachments.tsx';
-import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
 import { useSettingsNavigation } from '../../navigation.ts';
 import { RefusalHelp } from '../../RefusalHelp.tsx';
 import { refusalKind } from '../../refusal.ts';
 import { TerminalWriterNotice } from '../../TerminalWriterNotice.tsx';
-import { TextAttachmentPicker } from '../../TextAttachments.tsx';
 import type { RoleModel } from '../../useModels.ts';
 import { requestTextCount, START_ITEMS_MAX, startItemsOver } from './availability.ts';
+import { ComposerAttachments } from './ComposerAttachments.tsx';
 import type { Refusal } from './send.ts';
 import type { ComposerDraftState } from './useComposerDraft.ts';
 
@@ -70,6 +70,8 @@ export function ComposerNotices({
   draft,
   imageFiles,
   textFiles,
+  intake,
+  dropping,
   busy,
   destinationId,
   destination,
@@ -109,6 +111,8 @@ export function ComposerNotices({
   >;
   imageFiles: RefObject<HTMLInputElement | null>;
   textFiles: RefObject<HTMLInputElement | null>;
+  intake: RefObject<((files: File[]) => void) | null>;
+  dropping: boolean;
   busy: boolean;
   destinationId: string;
   destination: string;
@@ -119,10 +123,20 @@ export function ComposerNotices({
   const { attachmentEpoch, images, attachments, attachmentsBusy } = draft;
   // Collected page notes are chips of their own, each holding its screenshot: the plain rows
   // show the rest, and a change there keeps them.
-  const notes = attachments.filter(isNote);
   const shots = noteImages(attachments, images);
   const plainImages = images.filter((image) => !shots.includes(image));
-  const plainAttachments = attachments.filter((item) => !isNote(item));
+  const isCapture = (item: TextAttachment) => !isNote(item) && Boolean(item.provenance);
+  const captures = attachments.filter(isCapture);
+  const files = attachments.filter((item) => !isNote(item) && !item.provenance);
+  const changeCaptures = (next: TextAttachment[]) => {
+    let at = 0;
+    const kept = new Set(next.map(textAttachmentKey));
+    draft.setAttachments(
+      next.length === captures.length
+        ? attachments.map((item) => (isCapture(item) ? (next[at++] ?? item) : item))
+        : attachments.filter((item) => !isCapture(item) || kept.has(textAttachmentKey(item))),
+    );
+  };
   const overLimit = startItemsOver(intent, draft);
   const count = requestTextCount(intent, draft.text);
   return (
@@ -231,33 +245,27 @@ export function ComposerNotices({
           draft.setImages(next.images);
         }}
       />
-      <ImageAttachmentPicker
-        key={`images:${attachmentEpoch}`}
-        inputRef={imageFiles}
-        // Images can be added while a run goes: a next request takes them, a join leaves them
-        // in the box (features/composer-flow.md "합류 대상").
+      <ComposerAttachments
+        key={attachmentEpoch}
         sessionId={sessionId}
-        value={plainImages}
-        held={shots.length}
-        onChange={(next) => draft.setImages([...next, ...shots])}
-        onBusyChange={draft.setImagesBusy}
+        images={plainImages}
+        heldImages={shots.length}
+        attachments={attachments}
+        files={files}
         disabled={busy}
-      />
-      <TextAttachmentPicker
-        key={`text:${attachmentEpoch}`}
-        inputRef={textFiles}
-        value={attachments}
-        onChange={draft.setAttachments}
-        onLoading={draft.setAttachmentsBusy}
-        disabled={busy}
-        // Text attachments ride every send (features/composer-flow.md "합류 대상").
-        enabled
-        hideList
+        dropping={dropping}
+        intake={intake}
+        imageFiles={imageFiles}
+        textFiles={textFiles}
+        onImages={(next) => draft.setImages([...next, ...shots])}
+        onAttachments={draft.setAttachments}
+        onImagesBusy={draft.setImagesBusy}
+        onAttachmentsBusy={draft.setAttachmentsBusy}
       />
       <SourceAttachments
         sessionId={sessionId}
-        value={plainAttachments}
-        onChange={(next) => draft.setAttachments([...next, ...notes])}
+        value={captures}
+        onChange={changeCaptures}
         disabled={busy || attachmentsBusy}
       />
       {/* Where Send goes, for assistive tech: the tool line's target and keys show it. */}

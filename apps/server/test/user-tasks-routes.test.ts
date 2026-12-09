@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { PreviewCandidateList } from '@corral/contracts';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { openDatabase } from '@corral/storage-sqlite';
+import { FakeClock, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
 import { startCorralServer } from '../src/index.ts';
 
 vi.setConfig({ testTimeout: 40_000 });
@@ -105,6 +107,38 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
     return PreviewCandidateList.parse(JSON.parse(frame.slice(frame.indexOf('data: ') + 6)));
   };
   expect(await snapshot()).toEqual({ candidates: [] });
+  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  try {
+    const receipts = new WorkbenchOperations(db, new FakeClock());
+    const terminalId = 'terminal_private_id';
+    receipts.admit(
+      {
+        operationId: terminalId,
+        target: document.target,
+        kind: 'terminal',
+        requestHash: 'terminal',
+      },
+      join(root, 'copies', document.target.bindingId, sessionId),
+    );
+    for (const reason of ['terminal_active', 'terminal_cleanup_unconfirmed']) {
+      const blocked = await call(`${server.url}/api/v1/sessions/${sessionId}/worktree/tasks`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operationId: 'task_http', target: document.target, script: 'dev' }),
+      });
+      expect(blocked.status).toBe(409);
+      const payload = await blocked.json();
+      expect(payload).toEqual({
+        error: { code: 'RUN_ALREADY_ACTIVE', reason, message: expect.any(String) },
+      });
+      expect(JSON.stringify(payload)).not.toContain(terminalId);
+      expect(receipts.get('task_http')).toBeUndefined();
+      if (reason === 'terminal_active') receipts.finish(terminalId, 'uncertain', {});
+    }
+    receipts.reconcileTerminal(terminalId, {});
+  } finally {
+    db.close();
+  }
   const task = await workspaces.startTask(sessionId, {
     operationId: 'task_http',
     target: document.target,

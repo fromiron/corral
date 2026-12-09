@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   AgentRole,
+  type CommandError,
   ContentHash,
   canonicalJson,
   HarnessBindingRef,
@@ -27,14 +28,12 @@ const safeErrors = new Set([
   'resource integrity changed; review and trust the new content',
   'strict policy refuses native extensions',
   'codemode requires trusted-native policy',
-  'MCP requires trusted-native policy',
   'mandatory skill size limit exceeded',
   'resource review expired or already installed',
   'package source requires an exact version or commit',
   'unknown or duplicate skill name',
   'package contains no supported skills or extensions',
   'selected project tool is not registered',
-  'trust the repository before configuring tools',
   'trust the repository before inspecting tools',
   'no such registered tool',
   'MCP launch requires current fingerprint trust',
@@ -62,12 +61,30 @@ const safeErrors = new Set([
   'package requires trust before MCP launch',
 ]);
 
-/** Filesystem, package-manager and parser errors never reach the browser verbatim. */
+const configurationRefusals = new Map<string, Pick<CommandError, 'code' | 'recovery'>>([
+  [
+    'trust the repository before configuring tools',
+    {
+      code: 'REPOSITORY_TRUST_REQUIRED',
+      recovery: { kind: 'review_repository_trust' },
+    },
+  ],
+  [
+    'MCP requires trusted-native policy',
+    {
+      code: 'MCP_TRUSTED_NATIVE_REQUIRED',
+      recovery: { kind: 'change_harness_policy', policy: 'trusted-native' },
+    },
+  ],
+]);
+
 async function action(reply: FastifyReply, work: () => unknown) {
   try {
     return await work();
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
+    const refusal = configurationRefusals.get(message);
+    if (refusal) return reply.code(403).send({ error: { ...refusal, message } });
     const conflict =
       [
         'profile revision changed',

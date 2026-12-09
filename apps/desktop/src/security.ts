@@ -77,6 +77,8 @@ export const DESKTOP_COMMANDS = [
   'palette',
   'help',
   'session.new',
+  'session.previous',
+  'session.next',
   'view.sidebar',
   'view.panel',
   'settings',

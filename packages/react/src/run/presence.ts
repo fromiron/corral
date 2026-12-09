@@ -38,7 +38,7 @@ export interface Presence {
   /** The kit glyph; a session without a run has none. */
   glyph: AgentStatus | null;
   /** Key in the `Presence` message namespace. */
-  labelKey: `state.${PresenceKind}`;
+  labelKey: `state.${PresenceKind | 'cancelling'}`;
   detailKey?: `detail.${PresenceDetail}`;
 }
 
@@ -130,11 +130,12 @@ export function executionPresence(execution: {
           ? 'watching'
           : 'waiting_reply'
         : undefined;
-  return presence(
+  const shown = presence(
     EXECUTION_KIND[execution.status],
     execution.status === 'waiting_approval' ? 'approval' : undefined,
     detail,
   );
+  return execution.status === 'cancelling' ? { ...shown, labelKey: 'state.cancelling' } : shown;
 }
 
 /** An advisor resting between reviews: it watches, and waits for nobody's answer. */

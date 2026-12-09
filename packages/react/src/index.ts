@@ -62,6 +62,14 @@ export {
   useRunDisplayPast,
 } from './run/display.tsx';
 export {
+  cancelExecution,
+  cancelledByPerson,
+  executionCancellable,
+  restartableTasks,
+  taskRestartable,
+  useCancelWaits,
+} from './run/executionControl.ts';
+export {
   type FlowEvidenceRef,
   type RunFlowDecision,
   type RunFlowIteration,

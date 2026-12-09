@@ -9,14 +9,18 @@ import { Button } from '@corral/react/components';
 import { Quote, X } from '@corral/react/icons';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import {
+  type AttachRefusal,
+  isPdfFile,
+  isTextFile,
+  PDF_REFUSALS,
+  type RefusedFile,
+} from './attachmentIntake.ts';
 import { AttachmentSource } from './context/ContextAttachments.tsx';
-import { PDF_MAX_BYTES, type PdfRefusal, PdfTextError, pdfText } from './pdfExtract.ts';
+import { PDF_MAX_BYTES, PdfTextError, pdfText } from './pdfExtract.ts';
 
-const sourceFile =
-  /\.(txt|md|markdown|json|csv|ts|tsx|js|jsx|py|css|html|xml|ya?ml|log|toml|sql|go|rs|java|c|cpp|h|sh)$/i;
 const ACCEPTED_FILES =
   'text/*,.txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.css,.html,.xml,.yaml,.yml,.log,.toml,.sql,.go,.rs,.java,.c,.cpp,.h,.sh,.pdf,application/pdf';
-const isPdf = (file: File) => file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
 
 type AttachmentProblem =
   | 'attachmentError'
@@ -25,18 +29,18 @@ type AttachmentProblem =
   | 'pdfTooLarge'
   | 'pdfTextTooLong'
   | 'pdfUnreadable';
-const PDF_PROBLEMS: Record<PdfRefusal, AttachmentProblem> = {
-  encrypted: 'pdfEncrypted',
-  no_text: 'pdfNoText',
-  too_large: 'pdfTooLarge',
-  too_long: 'pdfTextTooLong',
-  unreadable: 'pdfUnreadable',
+const LEGACY_PROBLEMS: Partial<Record<AttachRefusal, AttachmentProblem>> = {
+  pdfEncrypted: 'pdfEncrypted',
+  pdfNoText: 'pdfNoText',
+  pdfTooLarge: 'pdfTooLarge',
+  pdfTextTooLong: 'pdfTextTooLong',
+  pdfUnreadable: 'pdfUnreadable',
 };
 class AttachmentRefusal extends Error {
-  readonly problem: AttachmentProblem;
-  constructor(problem: AttachmentProblem) {
-    super(problem);
-    this.problem = problem;
+  readonly reason: AttachRefusal;
+  constructor(reason: AttachRefusal) {
+    super(reason);
+    this.reason = reason;
   }
 }
 
@@ -44,12 +48,85 @@ async function pdfAttachment(file: File) {
   if (file.size > PDF_MAX_BYTES) throw new AttachmentRefusal('pdfTooLarge');
   const text = await pdfText(new Uint8Array(await file.arrayBuffer())).catch((error: unknown) => {
     throw new AttachmentRefusal(
-      error instanceof PdfTextError ? PDF_PROBLEMS[error.reason] : 'pdfUnreadable',
+      error instanceof PdfTextError ? PDF_REFUSALS[error.reason] : 'pdfUnreadable',
     );
   });
   if (new TextEncoder().encode(text).length > TEXT_ATTACHMENT_MAX_BYTES)
     throw new AttachmentRefusal('pdfTextTooLong');
   return createTextAttachment(file.name, 'application/pdf', text);
+}
+
+async function fileAttachment(file: File) {
+  if (isPdfFile(file)) return pdfAttachment(file);
+  if (!isTextFile(file)) throw new AttachmentRefusal('unsupported');
+  if (file.size > TEXT_ATTACHMENT_MAX_BYTES) throw new AttachmentRefusal('textTooLarge');
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+  const mime =
+    file.type === 'application/json' || file.type === 'text/markdown' || file.type === 'text/csv'
+      ? file.type
+      : 'text/plain';
+  return createTextAttachment(file.name, mime, text);
+}
+
+export function useTextReads({
+  value,
+  onChange,
+  onLoading,
+}: {
+  value: TextAttachment[];
+  onChange(value: TextAttachment[]): void;
+  onLoading(loading: boolean): void;
+}) {
+  const epoch = useRef(0);
+  const latest = useRef({ value, onChange, onLoading });
+  latest.current = { value, onChange, onLoading };
+  const [loading, setLoading] = useState(false);
+  useEffect(
+    () => () => {
+      epoch.current += 1;
+    },
+    [],
+  );
+  const read = async (files: File[]): Promise<RefusedFile[]> => {
+    if (!files.length) return [];
+    const owner = ++epoch.current;
+    setLoading(true);
+    latest.current.onLoading(true);
+    try {
+      const results = await Promise.all(
+        files.map(async (file) => {
+          try {
+            return { item: await fileAttachment(file) };
+          } catch (caught) {
+            const reason = caught instanceof AttachmentRefusal ? caught.reason : 'notText';
+            return { refused: { name: file.name, reason } satisfies RefusedFile };
+          }
+        }),
+      );
+      if (epoch.current !== owner) return [];
+      const refused = results.flatMap((result) => (result.refused ? [result.refused] : []));
+      const added = results.flatMap((result) => (result.item ? [result.item] : []));
+      if (!added.length) return refused;
+      const next = [
+        ...new Map(
+          [...latest.current.value, ...added].map((item) => [textAttachmentKey(item), item]),
+        ).values(),
+      ];
+      if (!validTextAttachments(next))
+        return [
+          ...refused,
+          ...added.map((item) => ({ name: item.name, reason: 'textLimit' as const })),
+        ];
+      latest.current.onChange(next);
+      return refused;
+    } finally {
+      if (epoch.current === owner) {
+        setLoading(false);
+        latest.current.onLoading(false);
+      }
+    }
+  };
+  return { loading, read };
 }
 
 export function TextAttachmentPicker({
@@ -71,61 +148,16 @@ export function TextAttachmentPicker({
 }) {
   const t = useTranslations('Composer');
   const input = useRef<HTMLInputElement>(null);
-  const epoch = useRef(0);
-  const latest = useRef({ value, onChange });
-  latest.current = { value, onChange };
-  const [loading, setLoading] = useState(false);
+  const { loading, read } = useTextReads({ value, onChange, onLoading });
   const [error, setError] = useState<AttachmentProblem | null>(null);
-  useEffect(
-    () => () => {
-      epoch.current += 1;
-    },
-    [],
-  );
   async function attach(files: File[]) {
-    const owner = ++epoch.current;
     setError(null);
-    setLoading(true);
-    onLoading(true);
-    try {
-      if (files.length + value.length > TEXT_ATTACHMENT_MAX_COUNT)
-        throw new Error('too many files');
-      const added = await Promise.all(
-        files.map(async (file) => {
-          if (isPdf(file)) return pdfAttachment(file);
-          if (
-            file.size > TEXT_ATTACHMENT_MAX_BYTES ||
-            (!file.type.startsWith('text/') && !sourceFile.test(file.name))
-          )
-            throw new Error('unsupported text file');
-          const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-          const mime =
-            file.type === 'application/json' ||
-            file.type === 'text/markdown' ||
-            file.type === 'text/csv'
-              ? file.type
-              : 'text/plain';
-          return createTextAttachment(file.name, mime, text);
-        }),
-      );
-      if (epoch.current === owner) {
-        const next = [
-          ...new Map(
-            [...latest.current.value, ...added].map((item) => [textAttachmentKey(item), item]),
-          ).values(),
-        ];
-        if (!validTextAttachments(next)) throw new Error('invalid text attachments');
-        latest.current.onChange(next);
-      }
-    } catch (caught) {
-      if (epoch.current === owner)
-        setError(caught instanceof AttachmentRefusal ? caught.problem : 'attachmentError');
-    } finally {
-      if (epoch.current === owner) {
-        setLoading(false);
-        onLoading(false);
-      }
+    if (files.length + value.length > TEXT_ATTACHMENT_MAX_COUNT) {
+      setError('attachmentError');
+      return;
     }
+    const [first] = await read(files);
+    if (first) setError(LEGACY_PROBLEMS[first.reason] ?? 'attachmentError');
   }
   return (
     <div className="flex flex-col gap-1">

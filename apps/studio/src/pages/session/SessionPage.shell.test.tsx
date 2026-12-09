@@ -3101,6 +3101,29 @@ it('실행이 없는 대화에서 파일 탭이 선택돼 있고 포커스가 �
   expect(document.activeElement).toBe(composerInput());
 });
 
+it('대화가 둘이고 포커스가 초안을 쓰던 입력란에 있다 → 다음 대화 단축키를 누른다 → 다른 대화가 열리고 포커스는 그 입력란에 있다 → 다시 누른다 → 처음 대화로 돌아오고 초안은 그대로다', async () => {
+  const world = await createShellWorld();
+  const other = await world.createConversation('Other');
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  await until(() => Boolean(composerInput()));
+  await typeDraft('half a thought');
+  const next = { key: ']', code: 'BracketRight', ctrlKey: true, altKey: true };
+  const arrived = (sessionId: string) =>
+    pathname(shell) === `/sessions/${sessionId}` && document.activeElement === composerInput();
+
+  await key(composerInput() as HTMLElement, next);
+  await until(() => arrived(other), 10_000);
+  expect(pathname(shell)).toBe(`/sessions/${other}`);
+  expect(document.activeElement).toBe(composerInput());
+  expect(draft()).toBe('');
+
+  await key(composerInput() as HTMLElement, next);
+  await until(() => arrived(world.sessionId), 10_000);
+  expect(pathname(shell)).toBe(`/sessions/${world.sessionId}`);
+  expect(document.activeElement).toBe(composerInput());
+  expect(draft()).toBe('half a thought');
+});
+
 it('파일 · 변경 탭이 열려 있고 변경 탭이 선택돼 있으며 포커스가 입력란에 있다 → 설정만 바뀐 주소로 간다 → 포커스는 변경 탭으로 옮겨지지 않는다', async () => {
   const world = await createShellWorld({ folder: true });
   remember(world.sessionId, [{ kind: 'files' }, { kind: 'changes' }], 'changes');

@@ -18,6 +18,7 @@ interface ForkOrigin {
   files: { head: string; tree: string } | null;
   start: string;
   paddock?: 'as_parent';
+  message?: { commandId: string; artifactId: string };
 }
 
 interface Parent {
@@ -51,12 +52,25 @@ export async function openSubSession(
   fork?: ForkOrigin,
   source?: (runId: string) => { sessionId: string | null; projection: RunProjection } | null,
 ): Promise<{ sessionId: string; created: boolean }> {
-  const requestHash = digest(canonicalJson({ parentId, ...request, ...(fork ? { fork } : {}) }));
+  const { message, ...origin } = fork ?? {};
+  const requestHash = digest(
+    canonicalJson({ parentId, ...request, ...(fork ? { fork: origin } : {}) }),
+  );
   const prior = db
     .prepare('SELECT request_hash, session_id FROM sub_session_commands WHERE command_id=?')
     .get(request.commandId) as { request_hash: string; session_id: string } | undefined;
-  if (prior && prior.request_hash !== requestHash)
-    throw new WorkspaceError('REVISION_CONFLICT', 'the sub-session command changed');
+  if (prior) {
+    const bound =
+      message &&
+      db
+        .prepare('SELECT request_hash FROM message_branches WHERE command_id=? AND session_id=?')
+        .pluck()
+        .get(message.commandId, prior.session_id);
+    if (bound ? bound !== fork?.start : prior.request_hash !== requestHash)
+      throw new WorkspaceError('REVISION_CONFLICT', 'the sub-session command changed');
+    if (message && fork && !bound)
+      recordMessageBranch(db, fork, message, prior.session_id, clock.nowIso());
+  }
   if (prior && files.subSessionReady(prior.session_id))
     return { sessionId: prior.session_id, created: false };
   const parent = readParent(db, parentId);
@@ -121,6 +135,23 @@ function linkExistingDelegation(
   return linked.id;
 }
 
+function recordMessageBranch(
+  db: Db,
+  fork: ForkOrigin,
+  message: NonNullable<ForkOrigin['message']>,
+  sessionId: string,
+  at: string,
+) {
+  db.prepare('INSERT INTO message_branches VALUES (?,?,?,?,?,?)').run(
+    message.commandId,
+    fork.start,
+    fork.runId,
+    message.artifactId,
+    sessionId,
+    at,
+  );
+}
+
 function insert(
   db: Db,
   clock: Clock,
@@ -175,6 +206,7 @@ function insert(
         id,
         session.createdAt,
       );
+    if (fork?.message) recordMessageBranch(db, fork, fork.message, id, session.createdAt);
   })();
   return id;
 }

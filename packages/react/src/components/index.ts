@@ -186,6 +186,7 @@ export { CopyTextButton } from './CopyTextButton.tsx';
 export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
 export { chipClass } from './chip.ts';
 export { EmptyView, type EmptyViewAction } from './EmptyView.tsx';
+export { CancelExecutionButton } from './ExecutionCancel.tsx';
 export { ExecutionSteering, type ExecutionSteeringProps } from './ExecutionSteering.tsx';
 export {
   ExecutionToolGroup,
@@ -235,6 +236,7 @@ export {
   RequestRunContext,
 } from './RequestCard.tsx';
 export { ExternalTurns } from './RequestInputs.tsx';
+export { RestartCancelledTasks, RestartTaskFields } from './RestartTask.tsx';
 export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
 export { type ComparedRun, RunComparison, type RunEvidence } from './RunComparison.tsx';

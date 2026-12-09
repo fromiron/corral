@@ -63,12 +63,12 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | ID | 항목 | 주체 | 고칠 명세 | 의존 | 상태 |
 |---|---|---|---|---|---|
 | M1-1 | 사람을 부른 횟수 재기(신뢰한 워크트리 / 원본 폴더 직접 / 새 프로젝트) | 작업자 P | (테스트 지표) | 없음 | 병합됨 |
-| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 병합됨, 리뷰 중 |
+| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 병합됨, 리뷰 지적 고치는 중 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 진행 중 |
-| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 병합됨, 리뷰 중 |
+| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 리뷰 지적 7·8 고침, 병합됨, 재확인 대기 |
 | M1-4b | B03·B04 합치기·리베이스 검토 화면의 작성자 입력 | UI/UX | `workbench.md`, `features/sub-sessions.md` | M1-4a | 대기 |
-| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 병합됨, 리뷰 중 |
+| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 리뷰 지적 5·6 고침, 병합됨, 재확인 대기 |
 | M1-6 | 영역 순환(F6)과 이전·다음 대화 단축키 | UI/UX | `features/session-panel.md`, `workbench.md` | 없음 | 진행 중 |
 | M1-7 | 파일 끌어놓기와 이미지 붙여넣기 | UI/UX | `features/composer-flow.md`, `features/request-inputs.md` | 없음 | 진행 중 |
 | M1-8 | "올리기" 꺼내기 | UI/UX | `workbench.md` | 없음 | 대기 |
@@ -93,7 +93,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 | ID | 항목 | 주체 | 상태 |
 |---|---|---|---|
-| S0-E | B06·B07·B27·B28·B29·B30·B31의 서버 쪽: 영어 문장과 내부 ID 대신 계약 오류 코드 | 작업자 E | 진행 중 |
+| S0-E | B06·B07·B27·B28·B29·B30·B31의 서버 쪽: 영어 문장과 내부 ID 대신 계약 오류 코드 | 작업자 E | 병합됨, 리뷰 대기 |
 | S0-E 화면 | 위 코드의 문구(en·ko)와 다음 행동 | UI/UX | 대기 |
 
 ### 스키마 단계 번호
@@ -138,7 +138,18 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 요청·타입·오류 코드는 그대로다. 전송, 스키마, 복구 콜백, lease 형식을 바꾸지 않았다.
 - 요청 다시 실행은 원본의 attempt가 정리됐을 것을 요구하고, 원본 범위만 잠그고, 대상의 되살리기를 확인한다. 호스트 전체 작업자 정리를 부르지 않는다. 기존 체크포인트 복구는 호스트 전체 배제를 지킨다.
 - 대화가 크루의 역할을 빌려 만든 실행은 예정된 단계가 `work` 하나뿐이다. 그 단계에는 "이 요청 다시 실행"을 낸다. 저장된 크루를 그대로 돌린 실행은 고친 역할로 단계부터 다시 실행한다.
-- 종료가 확인되지 않은 옛 실행은 `owner.state = uncertain`으로 계속 거절한다.
+- 명령 ID의 주인은 하나다. Coordinator가 비동기 준비 전에 ID를 잡고, 사본 예약이 원래 본문의 해시를 `message_branches`에 남긴다. 준비를 기다리는 동안과 재시작 뒤에도 같은 본문의 재시도는 같은 사본과 실행을 받고, 다른 본문은 `IDEMPOTENCY_CONFLICT`를 받으며 영수증을 남기지 않는다.
+- 재시작 뒤: 시작 복구가 성공하면 그 전의 Run ID들을 증거로 남긴다. 원본의 작업자와 소유가 확인되고 모델·도구 효과의 결과가 정해졌으면 다시 실행할 수 있다. 효과가 불확실하거나 SDK 정리로 종료를 확인할 수 없는 외부 ACP 실행은 `owner.state = uncertain`으로 남는다. 어느 길도 지금 도는 작업자를 정리하지 않는다.
+
+#### 서버 오류 코드 (S0-E, 작업자 E) — 병합됨
+
+- MCP 서버 더하기: `REPOSITORY_TRUST_REQUIRED`와 `recovery.kind = review_repository_trust`, `MCP_TRUSTED_NATIVE_REQUIRED`와 `recovery = { kind: 'change_harness_policy', policy: 'trusted-native' }`.
+- 터미널이 열린 채 작업 시작: `RUN_ALREADY_ACTIVE`와 `reason = terminal_active | terminal_cleanup_unconfirmed`. 오류에 내부 ID가 없다.
+- Git 복제: 바로 실패하면 `error.code`, 진행 중 실패하면 `operation.error.code`. 인증, 저장소, 네트워크, 대상 폴더, 취소, 시간 초과, Git 없음, 그 밖으로 가른다. 진단에는 허용 목록의 조각만 싣는다.
+- PR 읽기: 모든 PR 화면, 프로젝트 필터, 계정 재확인이 `gh_missing | gh_signed_out | read_failed`를 같게 말한다.
+- 바꾸기 제안의 목록과 상세가 `source.kind`와 `query`를 싣는다. 되살리기 전 체크포인트는 `kind = before_restore`이면서 `restores[].beforeCheckpointId`와 맞는 것이다(이 종류는 통합·되돌리기에도 쓰인다).
+- 남은 일(화면 먼저): `EditProposalReview.tsx:352,464`와 `CheckpointPanel.tsx:215`가 번역 문구로 이름을 지은 뒤, 서버의 영어 제목(`files/service.ts:2143,2997`, 되돌리기 제목 `:2409`의 `proposal.title`)을 작업자 E가 지운다.
+- B28은 화면만의 일이다: `approvals[target].tool.toolCallId`를 `projection.toolCalls`에서 찾아 기록된 도구 이름을 보인다.
 
 ### 통합 순서
 
@@ -158,6 +169,8 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 충돌: `succeeded/conflicted`와 살아 있는 sequence. 그때 사람이 적은 작성자는 기억된다.
 - 다시 보내기: 작성자를 적어 다시 보낼 때는 새 operation ID를 쓴다. 응답을 잃었을 때는 원래 ID와 본문을 그대로 다시 보낸다.
 - 리베이스는 원래 커밋의 작성자를 지키고, 고른 신원을 커미터로 쓴다.
+- 복구: 보통 커밋과 충돌 없는 합치기는 Git HEAD reflog에 원래 요청의 해시를 남긴다. 재시작 뒤의 복구는 그 표시가 있는 커밋, 검토한 두 부모, 실제 작성자·커미터가 모두 맞을 때만 정산하고 lease를 푼다. 따로 생긴 병합이나 되돌려진 HEAD는 불확실로 남아 lease를 쥔다. Git을 다시 띄우지 않는다.
+- 기억의 순서: 프로젝트마다 작성자 설정의 `PUT`과 받아들여진 쓰기에 순서를 매긴다. 늦게 온 복구가 더 새 `PUT`이나 다른 워크트리의 더 새 작성자를 덮지 못한다.
 
 #### 권한 (M1-2a, 작업자 P) — 병합됨, 잠김
 
@@ -179,6 +192,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 |---|---|---|---|---|---|
 | 2026-12-09 | 구현 전 설계(A-1 불변식, 파일 소유, B01·B02) | 리뷰어 1 | 다시 짜기 | 암묵적 `auto`의 신뢰 경계 없음. B01의 잠금을 좁히면 호스트 전체 작업자 정리가 다른 작업자를 죽임 | 불변식 1–8과 통합 순서에 반영하고 작업자 P·F에게 수락 조건으로 전달. "새 기본값도 미리보기·이미지 물음을 지킨다"는 조건만 받지 않음(불변식 6: 모드의 뜻은 출처에 따라 달라지지 않는다) |
 | 2026-12-09 | 구현 전 화면 방향(M1-2b·3·4b·6·7·8·9) | 리뷰어 2 | 고쳐서 수락 | 도구 행마다 같은 "모드로 허용" 배지와 JSON. 권한 칩의 값과 실행에 기록된 값이 어긋나고 기본값으로 돌아갈 길이 없음. "올리기"가 커밋 직후 사라짐 | 수락 조건을 UI/UX 스레드에 출발선으로 전달(지금 묶음: 지적 5·6·11·12·13). 계약에 닿는 것은 불변식 1·2와 위 "화면이 근거를 보이는 방식"에 반영. 전문은 `output/finished-state/reviews/` |
+| 2026-12-09 | 묶음 1의 서버 쪽(`f5fc6b740..572f7491b`) | 리뷰어 1 | 다시 짜기 | 정적 미리보기(`preview_file`)가 허용 근거 없이 리스너를 연다(테스트 대역이 가림) | 지적 1·2·3·4·9·10 → 작업자 P, 5·6 → 작업자 F, 7·8 → 작업자 G. 구현 전 수락 조건 9개 가운데 4개 충족, 4개 부분 충족(1·2·9는 충족, 4·5·6·7은 아래 지적으로 이어짐). 옛 기록(지적 3·4)은 읽는 쪽을 느슨하게 하지 않고 0069 단계에서 한 번에 정리한다. 전문은 `output/finished-state/reviews/sol-m1-server.md` |
 
 ## 6. 지표
 

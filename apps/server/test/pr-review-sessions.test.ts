@@ -86,6 +86,7 @@ async function fixture(
   const token = 'pr-review-fixture-0123456789abcdef';
   const workspace = join(root, 'workspace');
   const beforeObservation = vi.fn(async () => {});
+  const viewFailure = vi.fn((): GhResult | undefined => undefined);
   const agents = new ScriptedAgentAdapter({ turns: 1, ...(script ? { script } : {}) });
   const fake = script ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
   const server = await startCorralServer({
@@ -114,6 +115,8 @@ async function fixture(
       calls.push(args);
       if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: '101' };
       if (list && args[1] === 'list') return list(args);
+      const failure = args[1] === 'view' && viewFailure();
+      if (failure) return failure;
       return { code: 0, stdout: JSON.stringify(pr) };
     },
   });
@@ -169,6 +172,7 @@ async function fixture(
     files,
     previewEvents,
     beforeObservation,
+    viewFailure,
     git,
     api,
     automation,
@@ -966,6 +970,68 @@ it('filters the project PR list in gh before the limit and only truncates on a 5
   expect(f.calls.filter((args) => args[0] === 'pr')).toHaveLength(3);
 });
 
+it('preserves the gh failure when rereading a review copy over HTTP', async () => {
+  const f = await fixture();
+  const { session } = (await f.create()).body;
+  for (const [kind, result] of [
+    ['gh_signed_out', { code: 1, stderr: 'gh: Bad credentials (HTTP 401)' }],
+    ['gh_missing', { code: 'missing' }],
+    ['read_failed', { code: 'timeout' }],
+  ] as const) {
+    f.viewFailure.mockReturnValue({ ...result, stdout: '' });
+    expect(await f.api.pullRequest(session.sessionId, true)).toEqual({ kind, branch: 'topic' });
+  }
+});
+
+it('only reports an empty personal filter when the repository PRs are readable', async () => {
+  const db = openDatabase(':memory:');
+  cleanup.push(async () => {
+    db.close();
+  });
+  const project = {
+    projectId: 'default',
+    bindingId: 'binding',
+    root: '.',
+    repository: 'acme/widgets',
+  };
+  let listing: GhResult = {
+    code: 1,
+    stdout: '',
+    stderr: 'GraphQL: Could not resolve to a Repository',
+  };
+  const service = new ProjectPullRequests({
+    db,
+    now: () => '2026-12-02T00:00:00Z',
+    gh: async (args) => {
+      if (args[0] === 'api') return { code: 0, stdout: '101' };
+      if (args.includes('--search') || args.includes('--author')) return { code: 0, stdout: '[]' };
+      return listing;
+    },
+  });
+  for (const [kind, result] of [
+    ['read_failed', listing],
+    ['gh_missing', { code: 'missing', stdout: '' }],
+    [
+      'gh_signed_out',
+      { code: 1, stdout: '', stderr: 'To get started with GitHub CLI, please run: gh auth login' },
+    ],
+  ] as const) {
+    listing = result;
+    for (const filter of ['all', 'review_requested', 'mine'] as const)
+      expect(await service.list(project, filter)).toEqual({
+        kind,
+        repository: project.repository,
+        filter,
+        lastObserved: null,
+      });
+  }
+  listing = { code: 0, stdout: JSON.stringify([listRow(7)]) };
+  expect(await service.list(project, 'review_requested')).toMatchObject({
+    kind: 'ready',
+    items: [],
+  });
+});
+
 it('merges concurrent project PR list reads and retains only the matching last observation on failure', async () => {
   let result: GhResult = { code: 0, stdout: JSON.stringify([listRow(7)]) };
   const db = openDatabase(':memory:');
@@ -1108,7 +1174,10 @@ it.each([
     } finally {
       release.open();
     }
-    expect(await pending).toMatchObject({ kind: 'read_failed', lastObserved: null });
+    expect(await pending).toMatchObject({
+      kind: nextViewer.code === 4 ? 'gh_signed_out' : 'read_failed',
+      lastObserved: null,
+    });
     viewer = { code: 0, stdout: '101' };
     listing = { code: 1, stdout: '' };
     expect(await service.list(project, 'mine')).toMatchObject({

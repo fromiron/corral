@@ -19,6 +19,8 @@ export type ShortcutId =
   | 'help'
   | 'session.new'
   | 'session.jump'
+  | 'session.previous'
+  | 'session.next'
   | 'view.sidebar'
   | 'view.panel'
   | 'view.dock'
@@ -43,6 +45,16 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'help', chord: { mod: true, key: '/' } },
   { id: 'session.new', chord: { mod: true, key: 'n' }, web: { mod: true, alt: true, key: 'n' } },
   { id: 'session.jump', chord: { mod: true, key: 'Digit' }, web: null },
+  {
+    id: 'session.previous',
+    chord: { mod: true, shift: true, key: '[' },
+    web: { mod: true, alt: true, key: '[' },
+  },
+  {
+    id: 'session.next',
+    chord: { mod: true, shift: true, key: ']' },
+    web: { mod: true, alt: true, key: ']' },
+  },
   { id: 'view.sidebar', chord: { mod: true, key: 'b' } },
   { id: 'view.panel', chord: { mod: true, alt: true, key: 'b' } },
   // The bottom dock (features/session-panel.md 하단 도크): the same keys in a browser.
@@ -85,6 +97,8 @@ export const LOCAL_KEYS = [
   { id: 'undo', keys: () => formatChord({ mod: true, key: 'z' }) },
   { id: 'redo', keys: () => formatChord({ mod: true, shift: true, key: 'z' }) },
   { id: 'close', keys: () => 'Esc' },
+  { id: 'regionNext', keys: () => 'F6' },
+  { id: 'regionPrevious', keys: () => formatChord({ shift: true, key: 'F6' }) },
 ] as const;
 
 /** Shortcuts that work while the focus is in a text field (the composer, an input). */
@@ -93,6 +107,8 @@ const COMPOSER_ALSO_HEARS: readonly ShortcutId[] = [
   'view.sidebar',
   'session.new',
   'session.jump',
+  'session.previous',
+  'session.next',
   'settings',
   'nav.back',
   'nav.forward',
@@ -178,10 +194,26 @@ export function shortcutFor(event: KeyboardEvent): { id: ShortcutId; digit?: num
       continue;
     }
     // Alt changes `key` on a Mac keyboard (⌥B is ∫); the physical key decides then.
-    const pressed = chord.alt && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : event.key;
-    if (pressed.toLowerCase() === chord.key.toLowerCase()) return { id: shortcut.id };
+    if (pressedKey(event, chord).toLowerCase() === chord.key.toLowerCase())
+      return { id: shortcut.id };
   }
   return null;
+}
+
+const BRACKETS: Record<string, string> = { BracketLeft: '[', BracketRight: ']' };
+
+export function pressedKey(
+  event: Pick<KeyboardEvent, 'key' | 'code'>,
+  chord: Pick<Chord, 'alt' | 'shift'>,
+): string {
+  if (chord.alt && /^Key[A-Z]$/.test(event.code)) return event.code.slice(3);
+  return ((chord.alt || chord.shift) && BRACKETS[event.code]) || event.key;
+}
+
+export function isRegionKey(
+  event: Pick<KeyboardEvent, 'key' | 'altKey' | 'isComposing' | 'keyCode'>,
+): boolean {
+  return event.key === 'F6' && !event.altKey && !event.isComposing && event.keyCode !== 229;
 }
 
 export const stashKeyLabel = () => formatChord({ mod: true, key: 's' });
