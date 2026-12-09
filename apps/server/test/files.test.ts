@@ -1310,7 +1310,7 @@ describe('file broker', () => {
       'physically changed',
     );
   });
-  it.each(['capacity', 'callback', 'verdict'] as const)(
+  it.each(['capacity', 'callback', 'declined', 'stale', 'verdict'] as const)(
     'settles a registered check in Run events when its outcome is %s',
     async (scenario) => {
       const spawn = ownedProcesses.spawnOwnedProcess;
@@ -1355,9 +1355,10 @@ describe('file broker', () => {
           },
           { aborted: false, onCancel: () => () => {} },
         );
+        const waitsForApproval = scenario === 'declined' || scenario === 'stale';
         service.projectTools.setTrust(
           { projectId: 'default', kind: 'check', id: 'checked', fingerprint: plan.fingerprint },
-          true,
+          !waitsForApproval,
         );
         db.prepare("DELETE FROM runs WHERE id='run_1'").run();
         if (scenario === 'callback') {
@@ -1428,7 +1429,36 @@ describe('file broker', () => {
           tools: [descriptor],
           diagnostics: [],
         });
-        const result = await host.invokeTool({ name: 'run_check', args: { commandId: 'checked' } });
+        const pending = host.invokeTool({ name: 'run_check', args: { commandId: 'checked' } });
+        if (waitsForApproval) {
+          const runId = start.runId;
+          const approval = await vi.waitFor(() => {
+            const event = store.readEvents(runId, 0).find((e) => e.type === 'approval.requested');
+            if (!event) throw new Error('awaiting check approval');
+            return event.payload;
+          });
+          expect(approval.tool?.purpose).toBe('check');
+          if (scenario === 'stale')
+            writeFileSync(
+              join(service.copyOf('session_1')!.worktree, 'a.txt'),
+              'updated while awaiting approval',
+            );
+          expect(
+            coordinator.submit({
+              schemaVersion: '0.1',
+              commandId: 'resolve_check',
+              runId,
+              type: 'resolve_approval',
+              expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+              payload: {
+                approvalId: approval.approvalId,
+                subjectVersionId: approval.subjectVersionIds[0]!,
+                decision: scenario === 'declined' ? 'reject' : 'approve',
+              },
+            }).status,
+          ).toBe('applied');
+        }
+        const result = await pending;
         const ev = store.readEvents(start.runId, 0);
         const call = ev.find(
           (e) => e.type === 'tool.started' && e.payload.toolCallId === result.toolCallId,
@@ -1445,7 +1475,7 @@ describe('file broker', () => {
           ev.filter(
             (e) => e.type === 'tool.authorized' && e.payload.toolCallId === result.toolCallId,
           ),
-        ).toHaveLength(scenario === 'callback' ? 0 : 1);
+        ).toHaveLength(scenario === 'capacity' || scenario === 'verdict' ? 1 : 0);
         expect(launches).toBe(scenario === 'verdict' ? 1 : 0);
         expect(finished?.payload).toMatchObject({
           error:
@@ -1455,6 +1485,12 @@ describe('file broker', () => {
                 ? 'check_capacity'
                 : 'check_not_started',
         });
+        if (waitsForApproval) {
+          expect(finished?.payload).toMatchObject({
+            errorCode: scenario === 'stale' ? 'REVISION_CONFLICT' : 'CAPABILITY_DENIED',
+            resultRef: null,
+          });
+        }
         expect(settled?.payload).toMatchObject({
           outcome: scenario === 'verdict' ? 'succeeded' : 'failed',
         });
