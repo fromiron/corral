@@ -215,7 +215,7 @@ it('a check runs from its snapshot while a task holds the copy', async () => {
       {
         id: 'ok',
         name: 'OK',
-        argv: [process.execPath, '-e', 'console.log("ok")'],
+        argv: [process.execPath, '--version'],
         timeoutMs: 10000,
       },
     ],

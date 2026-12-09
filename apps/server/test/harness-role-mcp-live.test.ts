@@ -16,6 +16,7 @@ import {
   fauxToolCall,
 } from '../src/testing.ts';
 import { oauthFixture } from './fixtures/mcp-oauth.ts';
+import { stdioProgram } from './fixtures/stdio-mcp.ts';
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -428,39 +429,21 @@ const prepareAdd = async (s: Setup, request: Record<string, unknown>) => {
   return { ...request, expectedState: preview.stateHash };
 };
 
-const script = `const results = JSON.parse(process.argv[1]);
-require('node:readline').createInterface({input: process.stdin}).on('line', line => {
-  const {method, id, params} = JSON.parse(line);
-  if (id === undefined) return;
-  const result = results[method];
-  if (method === 'initialize') result.protocolVersion = params.protocolVersion;
-  process.stdout.write(JSON.stringify({jsonrpc: '2.0', id, result}) + '\\n');
-});`;
-const responses = {
-  initialize: { capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } },
-  'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object', properties: {} } }] },
-  'tools/call': { content: [{ type: 'text', text: 'fixture result' }] },
-};
-const stdioSource =
-  '#!/usr/bin/env node\n' +
-  script.replace('JSON.parse(process.argv[1])', JSON.stringify(responses));
+const stdioSource = '#!/usr/bin/env node\n' + stdioProgram;
 
 it.each(['stdio', 'http'] as const)(
   'one-flow %s registration discovers exact tools and the next agent calls one',
   async (transport) => {
     const s = await setup(['researcher'], 'personal');
     const base = addInput(s, 'one_flow');
-    const entry = join(s.root, 'installed-mcp');
+    const entry = join(s.root, 'installed-mcp.cjs');
     writeFileSync(entry, stdioSource, { mode: 0o755 });
     const draft =
       transport === 'stdio'
         ? {
             name: 'Installed',
             transport,
-            argv:
-              process.platform === 'win32'
-                ? [process.execPath, '-e', script, JSON.stringify(responses)]
-                : [entry],
+            argv: process.platform === 'win32' ? [process.execPath, entry] : [entry],
             enabled: true,
             exposure: 'direct',
             timeoutMs: 10000,

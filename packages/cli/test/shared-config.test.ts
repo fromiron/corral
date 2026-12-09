@@ -51,6 +51,7 @@ test('inspect, explicit verify, eval list and missing proof use local headless p
         write: (line) => lines.push(line),
       });
     mkdirSync(join(root, '.corral'));
+    writeFileSync(join(root, 'marker.cjs'), "require('fs').writeFileSync('marker','yes')");
     writeFileSync(
       join(root, '.corral/checks.json'),
       JSON.stringify([
@@ -58,7 +59,7 @@ test('inspect, explicit verify, eval list and missing proof use local headless p
           id: 'touch',
           name: 'Create marker',
           timeoutMs: 10000,
-          argv: [process.execPath, '-e', "require('fs').writeFileSync('marker','yes')"],
+          argv: [process.execPath, 'marker.cjs'],
         },
       ]),
     );
@@ -137,8 +138,11 @@ test.skipIf(process.platform === 'win32')(
       const timeoutMs = 3_000;
       const survivorDelayMs = timeoutMs + 500;
       const grandchild = `const fs = require('node:fs'); fs.writeFileSync('started',''); setTimeout(()=>fs.writeFileSync('survived',''),${survivorDelayMs})`;
-      const parent =
-        "require('node:child_process').spawn(process.execPath,['-e',process.argv[1]],{stdio:'ignore'})";
+      writeFileSync(join(root, 'grandchild.cjs'), grandchild);
+      writeFileSync(
+        join(root, 'parent.cjs'),
+        "require('node:child_process').spawn(process.execPath,['grandchild.cjs'],{stdio:'ignore'})",
+      );
       writeFileSync(
         join(root, '.corral/checks.json'),
         JSON.stringify([
@@ -146,7 +150,7 @@ test.skipIf(process.platform === 'win32')(
             id: 'slow',
             name: 'Slow',
             timeoutMs,
-            argv: [process.execPath, '-e', parent, grandchild],
+            argv: [process.execPath, 'parent.cjs'],
           },
         ]),
       );

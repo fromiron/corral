@@ -32,6 +32,8 @@ export {
   type ModelResolution,
   type ModelResolver,
   type OneShotCommandEnvironment,
+  type RegisteredDispatch,
+  RegisteredLaunchExpired,
   SIMULATED_MODELS,
   type StartRunResult,
   type ToolCancellation,
