@@ -1,19 +1,18 @@
 import {
   type BundleLineage,
-  type BundleSource,
   canonicalJson,
   type ErrorCode,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
   VerificationReport,
   VisualCompareBlock,
-  type WorkspaceTarget,
 } from '@corral/contracts';
 import type { RunStore } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
 import { gitText } from './git.ts';
 import type { JoinPath } from './join-apply.ts';
+import { qualifiedEndCheck, type RunEvidenceRow } from './run-end-evidence.ts';
 import type { WorkspaceService } from './service.ts';
 
 export class ResultRefusal extends Error {
@@ -24,17 +23,6 @@ export class ResultRefusal extends Error {
     this.code = code;
     this.reason = reason;
   }
-}
-export interface RunTargetRecord {
-  run_id: string;
-  session_id: string;
-  source: BundleSource;
-  target_json: string | null;
-  original_id: string | null;
-  lineage_json: string;
-  comparison_json: string | null;
-  start_tree: string | null;
-  end_tree: string | null;
 }
 export class ResultBundles {
   readonly db: Db;
@@ -61,63 +49,42 @@ export class ResultBundles {
   }
   target(sessionId: string, runId: string) {
     return this.db
-      .prepare<[string, string], RunTargetRecord>(
+      .prepare<[string, string], RunEvidenceRow>(
         'SELECT * FROM result_run_targets WHERE run_id=? AND session_id=?',
       )
       .get(runId, sessionId);
   }
-  async interval(row: RunTargetRecord) {
+  async interval(row: RunEvidenceRow) {
     const root = this.files.retainedDirectory(row.session_id, row.original_id);
     if (!root || !row.start_tree || !row.end_tree) return null;
-    const phases = this.db
-      .prepare<[string, string], { phase: string; tree: string }>(
-        'SELECT phase,tree FROM run_snapshots WHERE run_id=? AND session_id=?',
+    const seal = await this.files.sealedRunEnd(row.session_id, row.run_id);
+    const start = this.db
+      .prepare<[string, string], { tree: string }>(
+        "SELECT tree FROM run_snapshots WHERE session_id=? AND run_id=? AND phase='start'",
       )
-      .all(row.run_id, row.session_id);
-    const ref = `refs/corral/${row.session_id}/runs/${row.run_id}`;
-    for (const [phase, tree] of [
-      ['start', row.start_tree],
-      ['end', row.end_tree],
-    ] as const) {
-      if (
-        !phases.some((p) => p.phase === phase && p.tree === tree) ||
-        (await gitText(
-          root,
-          ['--no-replace-objects', 'rev-parse', '--verify', ref + '/' + phase + '^{tree}'],
-          { GIT_NO_LAZY_FETCH: '1' },
-        ).catch(() => null)) !== tree
-      )
-        return null;
-    }
+      .get(row.session_id, row.run_id);
+    if (!seal || start?.tree !== row.start_tree) return null;
+    const observed = await gitText(
+      root,
+      [
+        '--no-replace-objects',
+        'rev-parse',
+        '--verify',
+        `refs/corral/${row.session_id}/runs/${row.run_id}/start^{tree}`,
+      ],
+      { GIT_NO_LAZY_FETCH: '1' },
+    ).catch(() => null);
+    if (observed !== start.tree) return null;
     return { root, from: row.start_tree, to: row.end_tree };
   }
-  private direct(sessionId: string, runId: string): RunResultBundle['changes'] {
-    const rows = this.db
-      .prepare<
-        [string, string],
-        { document: string | null; confirmed: number | null; unavailable: string | null }
-      >(`SELECT json_extract(owner_json,'$.directChanges') document,
-      json_extract(report_json,'$.cleanupConfirmed') confirmed,json_extract(plan_json,'$.restorePointUnavailable') unavailable
-      FROM command_operations WHERE session_id=? AND run_id=? ORDER BY rowid`)
-      .all(sessionId, runId);
-    const paths = new Map<string, JoinPath>(),
-      gaps = new Set<string>();
-    for (const row of rows) {
-      if (!row.document || !row.confirmed || row.unavailable)
-        return { kind: 'direct_commands', incomplete: true, files: [] };
-      for (const entry of JSON.parse(row.document) as JoinPath[]) {
-        const previous = paths.get(entry.path);
-        if (previous && canonicalJson(previous.after) !== canonicalJson(entry.before))
-          gaps.add(entry.path);
-        paths.set(entry.path, { ...entry, before: previous ? previous.before : entry.before });
-      }
-    }
+  private direct(row: RunEvidenceRow | undefined): RunResultBundle['changes'] {
+    const stored: { incomplete: boolean; files: JoinPath[] } = row?.direct_json
+      ? JSON.parse(row.direct_json)
+      : { incomplete: true, files: [] };
     return {
       kind: 'direct_commands',
-      incomplete: gaps.size > 0,
-      files: [...paths.values()]
-        .filter((p) => !gaps.has(p.path) && canonicalJson(p.before) !== canonicalJson(p.after))
-        .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path))),
+      incomplete: stored.incomplete,
+      files: stored.files.filter((p) => canonicalJson(p.before) !== canonicalJson(p.after)),
     };
   }
   async read(sessionId: string, runId: string): Promise<RunResultBundle> {
@@ -126,22 +93,16 @@ export class ResultBundles {
     const row = this.target(sessionId, runId);
     const interval = row && (await this.interval(row));
     const source = row?.source ?? null;
+    const files = interval
+      ? await this.files
+          .recordedTreeChanges(sessionId, runId, interval.root, interval.from, interval.to)
+          .catch(() => null)
+      : null;
     const changes: RunResultBundle['changes'] =
       source === 'direct'
-        ? this.direct(sessionId, runId)
-        : interval
-          ? {
-              kind: 'snapshot',
-              from: interval.from,
-              to: interval.to,
-              files: await this.files.recordedTreeChanges(
-                sessionId,
-                runId,
-                interval.root,
-                interval.from,
-                interval.to,
-              ),
-            }
+        ? this.direct(row)
+        : interval && files
+          ? { kind: 'snapshot', from: interval.from, to: interval.to, files }
           : {
               kind: 'unavailable',
               reason: source === 'none' || !source ? 'no_workspace' : 'snapshot_missing',
@@ -169,6 +130,9 @@ export class ResultBundles {
       verdict: r.verdict,
       match: r.owner.kind === 'manual' ? ('end_tree' as const) : ('run' as const),
       matchesFinalTree: r.tree === interval?.to,
+      qualifiesForRunEnd: Boolean(
+        qualifiedEndCheck(this.db, row, run.projection, interval?.to ?? null, r),
+      ),
     }));
     const { projection, snapshot } = run;
     const candidates = new Set(
@@ -195,8 +159,8 @@ export class ResultBundles {
     const captures: RunResultBundle['captures'] = [];
     if (interval) {
       const saved = this.db
-        .prepare<[string], { block_json: string }>(
-          'SELECT block_json FROM proof_captures WHERE session_id=? ORDER BY id',
+        .prepare<[string], { block_json: string; scenario_id: string; scenario_revision: number }>(
+          'SELECT block_json,scenario_id,scenario_revision FROM proof_captures WHERE session_id=? ORDER BY id',
         )
         .all(sessionId);
       for (const capture of saved) {
@@ -204,6 +168,8 @@ export class ResultBundles {
         if (!block.success) continue;
         for (const pair of block.data.pairs) {
           if (
+            pair.scenarioId !== capture.scenario_id ||
+            pair.scenarioRevision !== capture.scenario_revision ||
             pair.baseTree !== interval.from ||
             pair.headTree !== interval.to ||
             pair.base.provenance.kind !== 'observed' ||
@@ -232,8 +198,9 @@ export class ResultBundles {
           p.state === 'ready' &&
           p.manifestHash &&
           (source === 'direct'
-            ? p.target === 'original'
-            : (p.target ?? 'working_copy') === 'working_copy'),
+            ? p.target === 'original' && p.direct?.rootIdentity === row?.original_id
+            : (source === 'worktree' || source === 'pr_review') &&
+              (p.target ?? 'working_copy') === 'working_copy'),
       );
     const point = (p: (typeof points)[number]) => ({
       checkpointId: p.checkpointId,

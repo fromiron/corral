@@ -184,6 +184,7 @@ import {
   mergeHashlineEvidence,
   readHashline,
 } from './hashline.ts';
+import { observeOriginal } from './integration-files.ts';
 import { applyJoinPaths, type JoinPath, JoinPathChanged } from './join-apply.ts';
 import { checkLaunchFingerprint, launchFingerprint } from './launch-fingerprint.ts';
 import { removeLegacyCandidateCopies } from './legacy-candidate-copies.ts';
@@ -199,6 +200,12 @@ import {
 } from './paddock-setup.ts';
 import type { FffPathEngine, PathEngineStatus } from './path-engine.ts';
 import { RunAccessStore } from './run-access.ts';
+import {
+  RunEndEvidence,
+  type RunEvidenceRow,
+  readDirectObservations,
+  type TargetValidation,
+} from './run-end-evidence.ts';
 import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
 import { stagedCommitPrompt } from './user-git-commit-message.ts';
@@ -612,6 +619,7 @@ export class WorkspaceService implements FileTools {
     string,
     { sessionId: string; cancel: () => void; completion: Promise<VerificationReport> }
   >();
+  readonly runEndEvidence: RunEndEvidence;
   private readonly db: Db;
   readonly gitAuthors: ProjectGitAuthors;
   private readonly clock: Clock;
@@ -627,6 +635,7 @@ export class WorkspaceService implements FileTools {
   private readonly forbidden: string[];
   /** Per-worktree write lease: one Corral write at a time. */
   private readonly leases = new Map<string, Promise<unknown>>();
+  private readonly endCaptures = new Map<string, Promise<string | null>>();
   private readonly pendingSnapshots = new Map<string, Promise<string | null>>();
   private readonly pathsBetweenTrees = new Map<string, string[]>();
   /** Run → execution → path hash: another attempt's read never authorizes an overwrite. */
@@ -663,6 +672,7 @@ export class WorkspaceService implements FileTools {
     setup?: SetupOptions;
   }) {
     this.db = options.db;
+    this.runEndEvidence = new RunEndEvidence(options.db, this, options.worktreeRoot);
     this.gitAuthors = options.gitAuthors ?? new ProjectGitAuthors(options.db);
     this.pathEngine = options.pathEngine ?? null;
     this.hostId = options.hostId ?? 'local';
@@ -1715,7 +1725,7 @@ export class WorkspaceService implements FileTools {
     return this.worktreeView(sessionId) as WorktreeView;
   }
 
-  private originalIdentity(root: string) {
+  folderIdentity(root: string) {
     const canonical = realpathSync.native(root);
     const { dev, ino, birthtimeMs } = statSync(canonical);
     return sha256(Buffer.from(canonicalJson({ root: canonical, dev, ino, birthtimeMs })));
@@ -1729,7 +1739,7 @@ export class WorkspaceService implements FileTools {
   ) {
     const row = this.worktree(sessionId);
     if (!row) return;
-    const originalId = this.originalIdentity(original);
+    const originalId = this.folderIdentity(original);
     const parent = parentId ? this.availableWorktree(parentId) : null;
     const ancestor =
       parent &&
@@ -1746,8 +1756,10 @@ export class WorkspaceService implements FileTools {
       : [];
     if (parent && ancestor) {
       const { n } = this.db
-        .prepare<[], { n: number }>('SELECT COALESCE(MAX(rowid),0) n FROM run_snapshots')
-        .get()!;
+        .prepare<[string], { n: number }>(
+          'SELECT COALESCE(MAX(rowid),0) n FROM run_snapshots WHERE session_id=?',
+        )
+        .get(parent.session_id)!;
       lineage.push({
         sessionId: parent.session_id,
         copyGeneration: parent.copy_generation,
@@ -1790,6 +1802,10 @@ export class WorkspaceService implements FileTools {
     const direct = this.directRuns.get(runId);
     const row = access ? this.availableWorktree(sessionId) : null;
     const binding = this.bindingOfSession(sessionId);
+    const projectId = this.db
+      .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
+      .get(sessionId)?.project_id;
+    if (!projectId) return;
     const target = row
       ? this.documentTarget(sessionId).target
       : direct && binding
@@ -1799,7 +1815,7 @@ export class WorkspaceService implements FileTools {
             projectId: binding.project_id,
             hostId: this.hostId,
             bindingId: binding.id,
-            identity: this.originalIdentity(binding.root_path),
+            identity: this.folderIdentity(binding.root_path),
           }
         : null;
     const review = hasReviewOrigin(this.db, sessionId);
@@ -1824,7 +1840,7 @@ export class WorkspaceService implements FileTools {
       : null;
     this.db
       .prepare(
-        'INSERT INTO result_run_targets(run_id,session_id,source,target_json,lineage_json,comparison_json,original_id) VALUES(?,?,?,?,?,?,?)',
+        'INSERT INTO result_run_targets(run_id,session_id,source,target_json,lineage_json,comparison_json,original_id,copy_identity,project_id,observation_id) VALUES(?,?,?,?,?,?,?,?,?,?)',
       )
       .run(
         runId,
@@ -1833,27 +1849,211 @@ export class WorkspaceService implements FileTools {
         target ? canonicalJson(target) : null,
         lineage?.lineage_json ?? '[]',
         comparison ? canonicalJson(comparison) : null,
-        binding && (row || direct) ? this.originalIdentity(binding.root_path) : null,
+        binding && (row || direct) ? this.folderIdentity(binding.root_path) : null,
+        row ? this.folderIdentity(row.worktree_path) : null,
+        projectId,
+        'end_' + sha256(Buffer.from(canonicalJson([sessionId, runId]))),
       );
+  }
+  private ownsResultCopy(runId: string, row: WorktreeRow) {
+    const admitted = this.db
+      .prepare<
+        [string, string, number],
+        { copy_identity: string }
+      >(`SELECT copy_identity FROM result_run_targets
+      WHERE run_id=? AND session_id=? AND json_extract(target_json,'$.copyGeneration')=?`)
+      .get(runId, row.session_id, row.copy_generation);
+    if (!admitted?.copy_identity) return false;
+    try {
+      return admitted.copy_identity === this.folderIdentity(row.worktree_path);
+    } catch {
+      return false;
+    }
   }
   captureRunEnd(runId: string) {
     const access = this.runAccess.get(runId);
-    if (
-      !access ||
-      access.state !== 'active' ||
-      this.availableWorktree(access.session_id)?.copy_generation !== access.copy_generation
-    )
+    if (!access || access.state !== 'active') return undefined;
+    const row = this.availableWorktree(access.session_id);
+    if (!row || row.copy_generation !== access.copy_generation || !this.ownsResultCopy(runId, row))
       return undefined;
-    return this.snapshotRun(runId, access.session_id, 'end');
+    const capture = this.snapshotRun(runId, access.session_id, 'end');
+    this.endCaptures.set(runId, capture);
+    return capture;
   }
   waitRunEnd(runId: string) {
-    return this.pendingSnapshots.get(runId + ':end');
+    return this.endCaptures.get(runId);
+  }
+  recordRunEnd(runId: string, tree: string | null) {
+    const row = this.db
+      .prepare<[string], RunEvidenceRow>('SELECT * FROM result_run_targets WHERE run_id=?')
+      .get(runId);
+    if (!row) return;
+    const direct = row.source === 'direct' ? readDirectObservations(this.db, row) : null;
+    this.db
+      .prepare(`UPDATE result_run_targets SET end_confirmed=1,direct_json=?,
+      end_tree=CASE WHEN start_tree IS NOT NULL AND EXISTS(SELECT 1 FROM run_snapshots s WHERE s.run_id=result_run_targets.run_id AND s.session_id=result_run_targets.session_id AND s.phase='end' AND s.tree=?) THEN ? END WHERE run_id=?`)
+      .run(direct ? canonicalJson(direct) : null, tree, tree, runId);
+  }
+  async sealedRunEnd(
+    sessionId: string,
+    runId: string,
+  ): Promise<import('@corral/contracts').SealedRunEnd | null> {
+    await this.waitRunEnd(runId)?.catch(() => null);
+    const saved = this.db
+      .prepare<[string, string], { tree: string; target_json: string; original_id: string }>(
+        `SELECT r.end_tree tree,r.target_json,r.original_id FROM result_run_targets r JOIN run_snapshots s ON s.run_id=r.run_id AND s.session_id=r.session_id AND s.phase='end' AND s.tree=r.end_tree WHERE r.session_id=? AND r.run_id=? AND r.end_confirmed=1 AND r.source IN ('worktree','pr_review')`,
+      )
+      .get(sessionId, runId);
+    if (!saved) return null;
+    const root = this.retainedDirectory(sessionId, saved.original_id);
+    if (!root) return null;
+    const retained = (ref: string) =>
+      gitText(root, ['--no-replace-objects', 'rev-parse', '--verify', ref + '^{tree}'], {
+        GIT_NO_LAZY_FETCH: '1',
+      }).catch(() => null);
+    if ((await retained(`refs/corral/${sessionId}/runs/${runId}/end`)) !== saved.tree) return null;
+    const point = this.checkpoints(sessionId).find(
+      (p) =>
+        p.runId === runId &&
+        p.kind === 'after_run' &&
+        p.state === 'ready' &&
+        p.tree === saved.tree &&
+        p.manifestHash,
+    );
+    let checkpoint: FileCheckpoint | null = null;
+    if (point) {
+      const { state: _state, pinned: _pinned, manifestHash, ...manifest } = point;
+      if (
+        sha256(Buffer.from(canonicalJson(manifest))) === manifestHash &&
+        (await retained(this.checkpointRef(sessionId, point.checkpointId))) === saved.tree
+      )
+        checkpoint = point;
+    }
+    return {
+      target: JSON.parse(saved.target_json),
+      tree: saved.tree,
+      checkpointId: checkpoint?.checkpointId ?? null,
+      manifestHash: checkpoint?.manifestHash ?? null,
+    };
+  }
+  async guardRunEndTarget<T>(
+    row: RunEvidenceRow,
+    observed: import('./join-apply.ts').JoinPath[],
+    commit: (db: Db) => T,
+  ): Promise<TargetValidation<T>> {
+    const sid = row.session_id;
+    const expected = row.target_json ? JSON.parse(row.target_json) : null;
+    const current = () => {
+      if (
+        !this.db
+          .prepare(
+            'SELECT 1 FROM result_run_targets r JOIN work_sessions s ON s.id=r.session_id AND s.project_id=r.project_id WHERE r.observation_id=? AND r.end_confirmed=1',
+          )
+          .get(row.observation_id)
+      )
+        return false;
+      const mode = this.sessionFiles(sid).mode;
+      if (row.source === 'none') return mode === 'none';
+      const binding = this.bindingOfSession(sid);
+      if (
+        !binding ||
+        !binding.trusted ||
+        binding.id !== expected?.bindingId ||
+        this.hostId !== expected.hostId ||
+        binding.project_id !== row.project_id ||
+        this.folderIdentity(binding.root_path) !== row.original_id
+      )
+        return false;
+      if (row.source === 'direct') return mode === 'direct';
+      const copy = this.availableWorktree(sid);
+      if (
+        mode !== 'copy' ||
+        !copy ||
+        copy.copy_generation !== expected.copyGeneration ||
+        this.folderIdentity(copy.worktree_path) !== row.copy_identity
+      )
+        return false;
+      if (row.comparison_json) {
+        const pr = this.copyOf(sid)?.reviewPrOrigin,
+          comparison = JSON.parse(row.comparison_json);
+        return (
+          !!pr &&
+          pr.headSha === comparison.headSha &&
+          pr.baseSha === comparison.baseSha &&
+          pr.mergeBase === comparison.mergeBase
+        );
+      }
+      return true;
+    };
+    const write = (): TargetValidation<T> => {
+      if (!current()) return { status: 'target_changed' };
+      const value = commit(this.db);
+      if (value instanceof Promise) throw new TypeError('Synchronous Run end commit required');
+      return { status: 'current', value };
+    };
+    try {
+      if (!current()) return { status: 'target_changed' };
+    } catch {
+      return { status: 'unavailable' };
+    }
+    if (row.source === 'none') return this.db.transaction(write).immediate();
+    const root =
+      row.source === 'direct'
+        ? this.bindingOfSession(sid)!.root_path
+        : this.availableWorktree(sid)!.worktree_path;
+    const owner = { kind: 'user' as const, id: '@run-end/' + randomUUID() };
+    try {
+      this.workspaceAccess.acquire(owner, sid, root, true, expected.copyGeneration ?? 1);
+    } catch {
+      return { status: 'unavailable' };
+    }
+    const release = () =>
+      this.db
+        .prepare("DELETE FROM workspace_access WHERE owner_kind='user' AND owner_id=?")
+        .run(owner.id);
+    try {
+      return await this.lease(root, async (): Promise<TargetValidation<T>> => {
+        try {
+          if (!current()) return { status: 'target_changed' };
+          if (row.source === 'direct') {
+            for (const path of observed) {
+              const { image, bytes } = await observeOriginal(root, path.path);
+              if (image.kind === 'unsupported') return { status: 'unavailable' };
+              if (!path.after) {
+                if (image.kind !== 'absent') return { status: 'target_changed' };
+                continue;
+              }
+              if (
+                !bytes ||
+                image.mode !== path.after.mode ||
+                createHash(path.after.oid.length === 64 ? 'sha256' : 'sha1')
+                  .update('blob ' + bytes.length + '\0')
+                  .update(bytes)
+                  .digest('hex') !== path.after.oid
+              )
+                return { status: 'target_changed' };
+            }
+          } else if ((await this.snapshotTree(root)) !== row.end_tree)
+            return { status: 'target_changed' };
+        } catch {
+          return { status: 'unavailable' };
+        }
+        return this.db
+          .transaction(() => {
+            release();
+            return write();
+          })
+          .immediate();
+      });
+    } finally {
+      release();
+    }
   }
   retainedDirectory(sessionId: string, identity: string | null) {
     const binding = this.bindingOfSession(sessionId);
     if (!binding || !identity) return null;
     try {
-      return this.originalIdentity(binding.root_path) === identity ? binding.root_path : null;
+      return this.folderIdentity(binding.root_path) === identity ? binding.root_path : null;
     } catch {
       return null;
     }
@@ -2867,13 +3067,14 @@ export class WorkspaceService implements FileTools {
     return {
       target,
       root,
+      sourceIdentity: this.folderIdentity(copy.worktree_path),
       worktree: copy.worktree_path,
       baseTree: copy.base_tree,
       original: {
         hostId: target.hostId,
         projectId: target.projectId,
         bindingId: target.bindingId,
-        identity: this.originalIdentity(root),
+        identity: this.folderIdentity(root),
       },
     };
   }
@@ -3287,6 +3488,17 @@ export class WorkspaceService implements FileTools {
       manifest.tree,
     );
     this.db.prepare("UPDATE file_checkpoints SET state='ready' WHERE id=?").run(input.checkpointId);
+    if (manifest.target === 'working_copy') {
+      const registered = this.availableWorktree(row.session_id);
+      if (registered && registered.worktree_path === row.worktree_path)
+        this.db
+          .prepare('INSERT INTO result_checkpoint_targets VALUES(?,?,?)')
+          .run(
+            input.checkpointId,
+            registered.copy_generation,
+            this.folderIdentity(row.worktree_path),
+          );
+    }
     return { ...manifest, manifestHash: hash, state: 'ready', pinned: input.pinned };
   }
 
@@ -3298,7 +3510,7 @@ export class WorkspaceService implements FileTools {
     );
   }
 
-  private checkpointRef(sessionId: string, checkpointId: string) {
+  checkpointRef(sessionId: string, checkpointId: string) {
     return `refs/corral/${sessionId}/checkpoints/${sha256(Buffer.from(checkpointId))}`;
   }
 
@@ -3715,7 +3927,13 @@ export class WorkspaceService implements FileTools {
     const key = `${runId}:${phase}`;
     const pending = this.pendingSnapshots.get(key);
     if (pending) return pending;
+    const admitted =
+      phase === 'end' &&
+      this.db
+        .prepare('SELECT 1 FROM result_run_targets WHERE run_id=? AND session_id=?')
+        .get(runId, sessionId);
     const work = this.lease(row.worktree_path, async () => {
+      if (admitted && !this.ownsResultCopy(runId, row)) return null;
       const access = this.runAccess.get(runId);
       const tree =
         access?.writer === 0 && access.tree
@@ -3730,22 +3948,13 @@ export class WorkspaceService implements FileTools {
         tree,
         pinned: false,
       });
+      if (admitted && !this.ownsResultCopy(runId, row)) return null;
       this.db
         .prepare(
           `INSERT OR IGNORE INTO run_snapshots (run_id, phase, session_id, tree, captured_at)
          VALUES (?, ?, ?, ?, ?)`,
         )
         .run(runId, phase, sessionId, tree, this.clock.nowIso());
-      if (
-        phase === 'end' &&
-        access?.state === 'active' &&
-        access.copy_generation === row.copy_generation
-      )
-        this.db
-          .prepare(
-            "UPDATE result_run_targets SET end_tree=? WHERE run_id=? AND start_tree IS NOT NULL AND json_extract(target_json,'$.copyGeneration')=?",
-          )
-          .run(tree, runId, row.copy_generation);
       return tree;
     });
     this.pendingSnapshots.set(key, work);
@@ -3984,35 +4193,48 @@ export class WorkspaceService implements FileTools {
     from: string,
     to: string,
   ) {
+    const env = {
+      GIT_NO_LAZY_FETCH: '1',
+      GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
     const raw = (
-      await git(directory, [
-        'diff-tree',
-        '-r',
-        '-z',
-        '--no-renames',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--no-abbrev',
-        '--raw',
-        from,
-        to,
-      ])
+      await git(
+        directory,
+        [
+          'diff-tree',
+          '-r',
+          '-z',
+          '--no-renames',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-abbrev',
+          '--raw',
+          from,
+          to,
+        ],
+        { env },
+      )
     ).stdout
       .toString('utf8')
       .split('\0');
     const numstat = (
-      await git(directory, [
-        'diff-tree',
-        '-r',
-        '-z',
-        '--no-renames',
-        '--no-ext-diff',
-        '--no-textconv',
-        '--no-abbrev',
-        '--numstat',
-        from,
-        to,
-      ])
+      await git(
+        directory,
+        [
+          'diff-tree',
+          '-r',
+          '-z',
+          '--no-renames',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-abbrev',
+          '--numstat',
+          from,
+          to,
+        ],
+        { env },
+      )
     ).stdout
       .toString('utf8')
       .split('\0');
@@ -4060,6 +4282,7 @@ export class WorkspaceService implements FileTools {
       if (file.afterBlob) {
         // Corral writes at most 1 MiB, so a larger result cannot be its write.
         const bytes = await git(directory, ['cat-file', 'blob', file.afterBlob], {
+          env,
           maxBuffer: MAX_TEXT + 1,
         }).then(
           (result) => result.stdout,
@@ -6636,6 +6859,8 @@ export class WorkspaceService implements FileTools {
         parentCancellation: cancellation,
         approvedFingerprint,
         isolation: input.isolation,
+        observedWorkspace: input.workspaceRef ?? { kind: 'session_paddock', sessionId },
+        observedGeneration: row.copy_generation,
         revalidate: () => {
           const checked = this.checkContext(input);
           if (
@@ -6678,6 +6903,8 @@ export class WorkspaceService implements FileTools {
       parentCancellation?: ToolCancellation;
       approvedFingerprint?: string | null;
       isolation?: 'linux-bwrap';
+      observedWorkspace?: WorkspaceRef;
+      observedGeneration?: number;
       revalidate?: () => void;
       authorizeDispatch?: () => void;
       content: {
@@ -6703,6 +6930,16 @@ export class WorkspaceService implements FileTools {
             `INSERT INTO verifications (id, session_id, command_id, command_json, tree, exit_code, signal, timed_out, duration_ms, output_tail, state, started_at, ended_at) VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, NULL, '', 'running', ?, NULL)`,
           )
           .run(id, sessionId, command.id, JSON.stringify(command), tree, this.clock.nowIso());
+        if (owner.kind === 'execution' && options.observedWorkspace && options.observedGeneration)
+          this.db
+            .prepare('INSERT INTO result_check_targets VALUES(?,?,?,?,?)')
+            .run(
+              id,
+              owner.runId,
+              canonicalJson(options.observedWorkspace),
+              options.observedGeneration,
+              this.folderIdentity(sourceDirectory),
+            );
         if (content?.evidence)
           this.sharedConfig.decisions.record(
             content.scope,
@@ -8596,8 +8833,7 @@ export class WorkspaceService implements FileTools {
       return Promise.reject(new ToolRefusal('TARGET_NOT_FOUND', 'working copy is unavailable'));
     }
     const work = this.lease(row.worktree_path, async () => {
-      // A concurrent reader observes the writer's pinned input, never partially written files.
-      // On a shared copy each reader reads its own snapshot of the copy as it starts.
+      const admitted = this.ownsResultCopy(runId, row);
       const writer = this.allowSharedDevelopment
         ? undefined
         : this.runAccess.writerAt(access.worktree_key);
@@ -8616,11 +8852,6 @@ export class WorkspaceService implements FileTools {
           "INSERT OR IGNORE INTO run_snapshots(run_id,phase,session_id,tree,captured_at) VALUES(?,'start',?,?,?)",
         )
         .run(runId, access.session_id, tree, this.clock.nowIso());
-      this.db
-        .prepare(
-          "UPDATE result_run_targets SET start_tree=? WHERE run_id=? AND json_extract(target_json,'$.copyGeneration')=?",
-        )
-        .run(tree, runId, row.copy_generation);
       await this.checkpointAt(row, {
         checkpointId: `checkpoint_${sha256(Buffer.from(`${runId}:start`)).slice(0, 32)}`,
         label: 'Before Run',
@@ -8629,6 +8860,10 @@ export class WorkspaceService implements FileTools {
         tree,
         pinned: false,
       });
+      if (admitted && this.ownsResultCopy(runId, row))
+        this.db
+          .prepare('UPDATE result_run_targets SET start_tree=? WHERE run_id=?')
+          .run(tree, runId);
     });
     this.preparingRuns.set(runId, work);
     const settled = () => {
@@ -8783,6 +9018,7 @@ export class WorkspaceService implements FileTools {
   }
 
   releaseRun(runId: string, terminationConfirmed: boolean): void {
+    this.endCaptures.delete(runId);
     this.cancelPendingContent({ runId });
     const arms = this.db
       .prepare("SELECT * FROM run_branch_worktrees WHERE run_id=? AND state!='removed'")

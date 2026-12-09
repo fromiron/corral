@@ -238,7 +238,7 @@ SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 even
 
 ### 실행 범위의 원본 반영
 
-1. 인증된 `GET /api/v1/sessions/:id/integration-plan?runId=R`은 `{scope:{kind:'whole_copy',runId},target,original,baseline,copyTree,originalsHash,planDigest,files}`를 돌려준다. target은 WorkspaceTarget, original은 같은 host·project·binding에 등록한 canonical 폴더의 불투명한 identity다. baseline은 확인된 공통 Git tree다. 부모에게 물려받은 비교 tree와 원본의 공통 기준은 구별한다. 이전에 이 계보에서 반영·되돌리기를 확인한 파일은 실제 마감 상태를 다음 기준으로 쓴다. 원본에만 생긴 변경은 후보가 아니다.
+1. 인증된 `GET /api/v1/sessions/:id/integration-plan?runId=R`은 `{scope:{kind:'whole_copy',runId},target,sourceIdentity,original,baseline,copyTree,originalsHash,planDigest,files}`를 돌려준다. target은 WorkspaceTarget, sourceIdentity는 등록된 사본 폴더의 불투명한 식별자, original은 같은 host·project·binding에 등록한 canonical 폴더의 불투명한 identity다. baseline은 확인된 공통 Git tree다. 부모에게 물려받은 비교 tree와 원본의 공통 기준은 구별한다. 이전에 이 계보에서 반영·되돌리기를 확인한 파일은 실제 마감 상태를 다음 기준으로 쓴다. 원본에만 생긴 변경은 후보가 아니다.
 2. 파일 행은 `{path,action:'write'|'delete',baseline,before,after,outcome:'apply'|'skip'|'conflict',reason,origins}`다. 상태는 종류·일반 파일 바이트 SHA-256·Git 실행 모드, 없거나 지원하지 않는 종류는 별도로 표시한다. 원본이 원하는 결과와 같으면 skip, 검증한 기준과 같으면 apply, 기준 미확인·서로 다른 변경·링크 등은 conflict다. origins에는 관찰된 실행 각각의 ID와 선택한 실행과의 관계(selected/earlier/later/inherited), 관찰된 outside_run 구간 또는 unknown을 담는다. 사람 편집·복원은 해당 경로와 전후가 일치하는 확정 기록이 있을 때만 표시한다.
 3. 원본 상태들의 originalsHash와 전체 계획의 planDigest는 경로 바이트순으로 정렬한 canonical JSON의 SHA-256이다. planDigest는 scope, 양쪽 대상 identity, 공통 기준과 파일별 기준·동작·전후·출처, copyTree를 포함한다. `POST /api/v1/sessions/:id/integrations`는 `{operationId,scope,target,copyTree,originalsHash,planDigest}`를 받는다. 두 쓰기 대상을 마감까지 예약하고 계획을 다시 계산한다. 비교·출처가 달라지거나 접수 전에 연결을 끊으면 동의와 쓰기 전에 거절한다. 충돌만 있는 계획도 충돌 영수증을 남길 수 있다. 빈 계획과 이미 일치하는 계획만 nothing_to_apply이다.
 4. 정규화한 요청 지문, 사람의 승인, 보인 계획을 한 트랜잭션에 남긴 뒤 원본 체크포인트를 확보한다. 고정한 tree에서 바이트를 읽고 각 파일의 종류·내용·실행 비트를 쓰기 직전에 확인한다. 새 파일은 이미 존재하는 파일을 교체하지 않는 방식으로 설치한다. 외부 편집이 이 재확인과 기존 파일 교체 사이에 일어나는 구간은 보호 범위 밖이다. 각 파일의 쓰기 시도와 확인을 따로 기록한다.
@@ -253,6 +253,7 @@ SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 even
 | 403 CAPABILITY_DENIED | 신뢰·쓰기 권한이 없거나 직접 모드·읽기 전용 PR 사본이다. 원래 대상과 권한을 확인한다. |
 | 409 RUN_ALREADY_ACTIVE | 실행 결과가 아직 없거나 쓰기 대상이 사용 중이다. 기존 owner가 있으면 그 상태를 읽고 끝난 뒤 계획을 확인한다. |
 | 409 REVISION_CONFLICT | reason은 copy_changed, original_changed, snapshot_unavailable, nothing_to_apply, nothing_to_revert, scope_mismatch 중 하나다. 대상·계획을 다시 읽고 변경 범위를 확인한다. 기록이 없는 과거 tree를 현재 tree로 대체하지 않는다. 이미 같으면 끝이다. |
+| 409 TARGET_TERMINAL | 동의를 기록하기 전에 요청을 취소했다. 연결이 끊겼다면 같은 ID의 영수증으로 접수 여부를 확인한다. |
 | 409 IDEMPOTENCY_CONFLICT | 같은 ID를 다른 요청에 썼다. 기존 영수증을 읽고 다른 동의에는 새 ID를 쓴다. |
 | 503 STORAGE_UNAVAILABLE | 접수 확정 여부를 알 수 없다. 같은 ID로 영수증을 확인한다. 접수 뒤 확정한 파일 실패·충돌은 위 영수증의 결과다. |
 

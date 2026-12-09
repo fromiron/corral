@@ -437,7 +437,8 @@ export interface FileTools {
   acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
   prepareRun?(runId: string): Promise<void>;
   recordRunTarget?(runId: string, sessionId: string): void;
-  captureRunEnd?(runId: string): Promise<unknown> | undefined;
+  captureRunEnd?(runId: string): Promise<string | null> | undefined;
+  recordRunEnd?(runId: string, tree: string | null): void;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
   stopRunServices?(runId: string): Promise<void>;
   hasUnsettledCommand?(runId: string): boolean;
@@ -1234,6 +1235,7 @@ export class Coordinator {
   private restoringFiles = false;
   private readonly restoringScopes = new Set<string>();
   private readonly drainingRuns = new Set<LiveRun>();
+  private readonly finishingRuns = new Map<string, Promise<void>>();
   private hostModels = 0;
   private hostResidents = 0;
   private readonly modelWaiters: { run?: LiveRun; grant: () => void }[] = [];
@@ -4071,6 +4073,12 @@ export class Coordinator {
       return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
     try {
+      if (this.finishingRuns.has(command.runId) && command.type !== 'submit_advice')
+        return this.refuseControl(command, payloadHash, {
+          code: 'TARGET_TERMINAL',
+          message: 'The Run has ended',
+          ...(command.type === 'steer_queued_entry' ? { reason: 'run_finished' } : {}),
+        });
       if (command.type === 'steer_queued_entry') {
         try {
           return this.steer(command, payloadHash);
@@ -4508,6 +4516,7 @@ export class Coordinator {
               runState(run.projection.status, 'awaiting_user', 'required_task_cancelled'),
             );
         }
+        if (stopsRun) return this.finishRun(run, confirmed);
         this.commit(run, confirmed);
       })
       .catch(() => this.failRun(run, 'cancellation_cleanup_failed'));
@@ -6475,29 +6484,48 @@ export class Coordinator {
     if (TERMINAL_RUN_STATUSES.has(projection.status)) {
       this.live.delete(run.runId);
       this.wake(run);
-      if (TERMINAL_RUN_STATUSES.has(before.status)) return;
-      const confirmed =
-        !this.drainingRuns.has(run) &&
-        Object.values(projection.executions).every((e) =>
-          TERMINAL_EXECUTION_STATUSES.has(e.status),
-        ) &&
-        !this.store
-          .readEvents(run.runId, 0)
-          .some(
-            (e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed',
-          );
-      const settle = () => {
-        this.files?.releaseRun?.(run.runId, confirmed);
-        const ended = this.onRunEnded;
-        if (ended)
-          void Promise.resolve()
-            .then(() => ended(run.runId))
-            .catch(() => undefined);
-      };
-      const capture = confirmed ? this.files?.captureRunEnd?.(run.runId) : undefined;
-      if (capture) void capture.then(settle, settle);
-      else settle();
+      this.files?.releaseRun?.(run.runId, this.terminationConfirmed(run));
+      const ended = this.onRunEnded;
+      if (ended && !TERMINAL_RUN_STATUSES.has(before.status))
+        void Promise.resolve()
+          .then(() => ended(run.runId))
+          .catch(() => undefined);
     }
+  }
+
+  private terminationConfirmed(run: LiveRun) {
+    return (
+      !this.drainingRuns.has(run) &&
+      Object.values(run.projection.executions).every((e) =>
+        TERMINAL_EXECUTION_STATUSES.has(e.status),
+      ) &&
+      !this.store
+        .readEvents(run.runId, 0)
+        .some((e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed')
+    );
+  }
+
+  private finishRun(run: LiveRun, drafts: EventDraft[]): Promise<void> | undefined {
+    const pending = this.finishingRuns.get(run.runId);
+    if (pending) return pending;
+    const confirmed = this.terminationConfirmed(run);
+    const write = (tree: string | null) => {
+      this.commit(
+        run,
+        drafts,
+        confirmed ? () => this.files?.recordRunEnd?.(run.runId, tree) : undefined,
+      );
+    };
+    const capture = confirmed ? this.files?.captureRunEnd?.(run.runId) : undefined;
+    if (!capture) {
+      write(null);
+      return undefined;
+    }
+    const completion = capture
+      .then(write, () => write(null))
+      .finally(() => this.finishingRuns.delete(run.runId));
+    this.finishingRuns.set(run.runId, completion);
+    return completion;
   }
 
   private pump(subscriber: Subscriber) {
@@ -6589,7 +6617,11 @@ export class Coordinator {
     this.wakeApprovalWaiters(run);
     this.wake(run);
     try {
-      this.commit(run, [...drafts, ...this.closeRounds(run), runState(status, 'failed', reason)]);
+      void this.finishRun(run, [
+        ...drafts,
+        ...this.closeRounds(run),
+        runState(status, 'failed', reason),
+      ])?.catch(() => undefined);
     } catch {
       // Storage is gone; the next start marks this run interrupted.
     }
@@ -8799,9 +8831,7 @@ export class Coordinator {
       return;
     }
     this.checkRequiredOutputReviews(run, output.requiredReviews, visible, requiredCandidates);
-    // The output and the run's success are one fact: readers never see one without the other.
-    // An approval still waiting (a stopped child's, say) closes in the same commit.
-    this.commit(run, [
+    await this.finishRun(run, [
       ...this.runEndClosings(run, 'execution_ended'),
       {
         type: 'output.finalized',
@@ -10213,11 +10243,11 @@ export class Coordinator {
       );
       return;
     }
-    this.commit(run, [
+    void this.finishRun(run, [
       ...this.runEndClosings(run, 'cancelled'),
       ...this.closeRounds(run),
       runState(status, to, reason),
-    ]);
+    ])?.catch(() => undefined);
   }
 
   /** Run-owned services outlive a tool call, but never a pause or confirmed Run ending. */

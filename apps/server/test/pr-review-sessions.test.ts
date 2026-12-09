@@ -1802,3 +1802,68 @@ it('links the current review before the author in the project PR list and exclud
   ).toEqual([]);
   expect(f.calls.filter((args) => args[1] === 'list')).toHaveLength(6);
 });
+
+it('reads the admitted PR comparison after refresh and refuses original apply on plan and command', async () => {
+  const f = await fixture(false, undefined, async (_input, host) => {
+    const permit = await host.prepareModelRequest();
+    await host.modelRequestDispatched?.(permit.modelCallId);
+    await host.observe({
+      kind: 'model_completed',
+      modelCallId: permit.modelCallId,
+      text: 'Reviewed',
+      usage: { inputTokens: null, outputTokens: 1 },
+    });
+    return { outcome: 'succeeded', finalTextModelCallId: permit.modelCallId };
+  });
+  const sessionId = (await f.create()).body.session.sessionId;
+  const path = 'sessions/' + sessionId;
+  const start = await f.request('runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'pr_result',
+    sessionId,
+    brief: 'Read the change',
+    choice: { modelProfile: 'model-a' },
+    mode: 'mock',
+    team: 'none',
+  });
+  expect(start.status).toBe(201);
+  const runId = start.body.runId;
+  await vi.waitFor(
+    () => expect(f.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+    { timeout: 30000 },
+  );
+  assert(f.api.runResultBundle);
+  const bundle = await f.api.runResultBundle(sessionId, runId);
+  expect(bundle).toMatchObject({
+    source: 'pr_review',
+    target: { sessionId, copyGeneration: 1 },
+    reviewComparison: {
+      baseTree: f.git('rev-parse', f.base + '^{tree}'),
+      headTree: f.git('rev-parse', f.head + '^{tree}'),
+      baseSha: f.base,
+      headSha: f.head,
+      mergeBase: f.base,
+    },
+    changes: { kind: 'snapshot' },
+  });
+  expect(await f.request(path + '/integration-plan?runId=' + runId)).toMatchObject({
+    status: 403,
+    body: { error: { code: 'CAPABILITY_DENIED' } },
+  });
+  expect(
+    await f.request(path + '/integrations', {
+      operationId: 'pr_no_apply',
+      scope: { kind: 'whole_copy', runId },
+      target: bundle.target,
+      copyTree: f.head,
+      originalsHash: '0'.repeat(64),
+      planDigest: '0'.repeat(64),
+    }),
+  ).toMatchObject({ status: 403, body: { error: { code: 'CAPABILITY_DENIED' } } });
+  f.git('commit', '--allow-empty', '-qm', 'advance base');
+  f.pr.baseRefOid = f.git('rev-parse', 'HEAD');
+  expect(
+    await f.request(path + '/pr-review/refresh', { operationId: 'refresh_result' }),
+  ).toMatchObject({ status: 200, body: { copyGeneration: 2 } });
+  expect(await f.api.runResultBundle(sessionId, runId)).toEqual(bundle);
+}, 60000);

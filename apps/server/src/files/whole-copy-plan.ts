@@ -1,7 +1,3 @@
-import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
-import { join } from 'node:path';
 import {
   type BundleLineage,
   type ChangeOrigin,
@@ -12,90 +8,25 @@ import {
   type WorkspaceTarget,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
-import { git, gitText } from './git.ts';
+import { gitText } from './git.ts';
+import {
+  digest,
+  observeOriginal,
+  sameImage,
+  treeEnv,
+  treeFiles,
+  treeImage,
+} from './integration-files.ts';
 import { type ResultBundles, ResultRefusal } from './run-result-bundle.ts';
-import { safeRelative, type WorkspaceService } from './service.ts';
+import type { WorkspaceService } from './service.ts';
 
-export const digest = (value: unknown) =>
-  createHash('sha256').update(canonicalJson(value)).digest('hex');
-export const contentHash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-export const sameImage = (a: FileImage | null, b: FileImage | null) =>
-  Boolean(a && b && a.kind !== 'unsupported' && canonicalJson(a) === canonicalJson(b));
-const absent: FileImage = { kind: 'absent', hash: null, mode: null };
-const unsupported: FileImage = { kind: 'unsupported', hash: null, mode: null };
-export async function observeOriginal(
-  root: string,
-  path: string,
-): Promise<{ image: FileImage; bytes: Buffer | null }> {
-  try {
-    if (safeRelative(path) !== path) return { image: unsupported, bytes: null };
-    const parts = path.split('/');
-    let current = root;
-    for (const [index, part] of parts.entries()) {
-      current = join(current, part);
-      const info = await lstat(current);
-      if (info.isSymbolicLink() || (index < parts.length - 1 && !info.isDirectory()))
-        return { image: unsupported, bytes: null };
-      if (index === parts.length - 1) {
-        if (!info.isFile()) return { image: unsupported, bytes: null };
-        await using fd = await open(current, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-        const before = await fd.stat();
-        if (!before.isFile() || before.dev !== info.dev || before.ino !== info.ino)
-          return { image: unsupported, bytes: null };
-        const bytes = await fd.readFile();
-        const after = await fd.stat();
-        if (before.ctimeMs !== after.ctimeMs || before.size !== bytes.length)
-          return { image: unsupported, bytes: null };
-        return {
-          image: {
-            kind: 'file',
-            hash: contentHash(bytes),
-            mode: after.mode & 0o100 ? '100755' : '100644',
-          },
-          bytes,
-        };
-      }
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { image: absent, bytes: null };
-  }
-  return { image: unsupported, bytes: null };
-}
-type Entry = { mode: string; oid: string };
-const env = { GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
-async function treeFiles(root: string, tree: string) {
-  const raw = (await git(root, ['ls-tree', '-rz', tree], { env })).stdout;
-  const rows = new TextDecoder('utf8', { fatal: true }).decode(raw).split('\0').filter(Boolean);
-  return new Map(
-    rows.map((row) => {
-      const tab = row.indexOf('\t');
-      const [mode, , oid] = row.slice(0, tab).split(' ');
-      return [row.slice(tab + 1), { mode: mode!, oid: oid! }];
-    }),
-  );
-}
-export const blobAt = (root: string, tree: string, path: string) =>
-  git(root, ['cat-file', 'blob', tree + ':' + path], { env }).then((r) => r.stdout);
-async function treeImage(
-  root: string,
-  entry: Entry | undefined,
-  cache: Map<string, string>,
-): Promise<FileImage> {
-  if (!entry) return absent;
-  if (entry.mode !== '100644' && entry.mode !== '100755') return unsupported;
-  let hash = cache.get(entry.oid);
-  if (!hash) {
-    hash = contentHash((await git(root, ['cat-file', 'blob', entry.oid], { env })).stdout);
-    cache.set(entry.oid, hash);
-  }
-  return { kind: 'file', hash, mode: entry.mode };
-}
 type CopyRow = {
   common_tree: string | null;
   initial_tree: string;
   original_id: string;
   lineage_json: string;
 };
+type ConfirmedFile = { sessionId: string; generation: number; through: number; image: FileImage };
 export class WholeCopyPlanner {
   readonly db: Db;
   readonly files: WorkspaceService;
@@ -120,10 +51,20 @@ export class WholeCopyPlanner {
     currentTree: string,
     initial: string,
     paths: Set<string>,
+    confirmed: Map<string, ConfirmedFile>,
   ) {
     const result = new Map<string, ChangeOrigin[]>();
     const diffs = new Map<string, string[]>();
-    const mark = async (from: string, to: string, origin: ChangeOrigin) => {
+    const verifiedPaths = new Map<string, Awaited<ReturnType<typeof treeFiles>>>();
+    const hashes = new Map<string, string>();
+    const mark = async (
+      from: string,
+      to: string,
+      origin: ChangeOrigin,
+      segment: number,
+      begin: number,
+      end: number,
+    ) => {
       if (from === to) return;
       const key = from + ':' + to;
       let names = diffs.get(key);
@@ -138,6 +79,25 @@ export class WholeCopyPlanner {
       }
       for (const path of names)
         if (paths.has(path)) {
+          const proof = confirmed.get(path);
+          if (proof && proof.through > 0) {
+            const appliedAt = segments.findIndex(
+              (s) => s.sessionId === proof.sessionId && s.copyGeneration === proof.generation,
+            );
+            if (segment < appliedAt || (segment === appliedAt && end <= proof.through)) continue;
+            if (segment === appliedAt && begin <= proof.through) {
+              let observed = verifiedPaths.get(to);
+              if (!observed) {
+                observed = await treeFiles(root, to).catch(() => undefined);
+                if (observed) verifiedPaths.set(to, observed);
+              }
+              if (
+                observed &&
+                sameImage(await treeImage(root, observed.get(path), hashes), proof.image)
+              )
+                continue;
+            }
+          }
           const list = result.get(path) ?? [];
           if (!list.some((o) => canonicalJson(o) === canonicalJson(origin))) list.push(origin);
           result.set(path, list);
@@ -158,6 +118,7 @@ export class WholeCopyPlanner {
     for (const [index, segment] of segments.entries()) {
       const info = this.copy(segment.sessionId, segment.copyGeneration);
       let previous = info?.initial_tree ?? initial;
+      let previousRow = 0;
       let unknown =
         !info ||
         Boolean(
@@ -177,11 +138,13 @@ export class WholeCopyPlanner {
             tree: string;
             runId: string;
             ord: number;
+            observation: number;
+            startRow: number;
             start_tree: string | null;
             end_tree: string | null;
           }
         >(
-          `SELECT s.phase,s.tree,s.run_id runId,r.rowid ord,r.start_tree,r.end_tree FROM run_snapshots s JOIN result_run_targets r ON r.run_id=s.run_id AND r.session_id=s.session_id WHERE s.session_id=? AND json_extract(r.target_json,'$.copyGeneration')=? AND s.rowid<=? ORDER BY s.rowid`,
+          `SELECT s.phase,s.tree,s.run_id runId,r.rowid ord,s.rowid observation,(SELECT p.rowid FROM run_snapshots p WHERE p.run_id=s.run_id AND p.phase='start') startRow,r.start_tree,r.end_tree FROM run_snapshots s JOIN result_run_targets r ON r.run_id=s.run_id AND r.session_id=s.session_id WHERE s.session_id=? AND json_extract(r.target_json,'$.copyGeneration')=? AND s.rowid<=? ORDER BY s.rowid`,
         )
         .all(segment.sessionId, segment.copyGeneration, segment.throughObservation);
       const active = new Set<string>();
@@ -193,30 +156,52 @@ export class WholeCopyPlanner {
             continue;
           }
           if (!active.size)
-            await mark(previous, tree, { kind: unknown ? 'unknown' : 'outside_run' });
+            await mark(
+              previous,
+              tree,
+              { kind: unknown ? 'unknown' : 'outside_run' },
+              index,
+              previousRow,
+              observation.observation,
+            );
           active.add(runId);
         } else {
           if (!active.delete(runId) || tree !== observation.end_tree || !observation.start_tree) {
             unknown = true;
             continue;
           }
-          await mark(observation.start_tree, tree, {
-            kind: 'run',
-            sessionId: segment.sessionId,
-            runId,
-            relation: next
-              ? 'inherited'
-              : runId === selected
-                ? 'selected'
-                : ord < selectedOrder
-                  ? 'earlier'
-                  : 'later',
-          });
+          await mark(
+            observation.start_tree,
+            tree,
+            {
+              kind: 'run',
+              sessionId: segment.sessionId,
+              runId,
+              relation: next
+                ? 'inherited'
+                : runId === selected
+                  ? 'selected'
+                  : ord < selectedOrder
+                    ? 'earlier'
+                    : 'later',
+            },
+            index,
+            observation.startRow,
+            observation.observation,
+          );
         }
         previous = tree;
+        previousRow = observation.observation;
       }
       if (last)
-        await mark(previous, last, { kind: active.size || unknown ? 'unknown' : 'outside_run' });
+        await mark(
+          previous,
+          last,
+          { kind: active.size || unknown ? 'unknown' : 'outside_run' },
+          index,
+          previousRow,
+          Number.MAX_SAFE_INTEGER,
+        );
     }
     return result;
   }
@@ -229,7 +214,8 @@ export class WholeCopyPlanner {
     const ws = await this.files.integrationWorkspace(sessionId);
     if (
       recorded.target_json !== canonicalJson(ws.target) ||
-      recorded.original_id !== ws.original.identity
+      recorded.original_id !== ws.original.identity ||
+      recorded.copy_identity !== ws.sourceIdentity
     )
       throw new ResultRefusal('REVISION_CONFLICT', 'copy_changed');
     if (!(await this.bundles.interval(recorded)))
@@ -245,7 +231,7 @@ export class WholeCopyPlanner {
           '--verify',
           `refs/corral/${sessionId}/generations/${ws.target.copyGeneration}/common^{tree}`,
         ],
-        env,
+        treeEnv,
       ).catch(() => null)) === copy.common_tree
         ? copy.common_tree
         : null;
@@ -254,13 +240,20 @@ export class WholeCopyPlanner {
     const head = await treeFiles(ws.root, copyTree);
     const base = await treeFiles(ws.root, common ?? ws.baseTree).catch(() => null);
     const lineage: BundleLineage[] = JSON.parse(recorded.lineage_json);
-    const confirmed = new Map<string, FileImage>();
+    const confirmed = new Map<string, ConfirmedFile>();
     const receipts = this.db
       .prepare<
         [string],
-        { session_id: string; generation: number; seq: number; path: string; image_json: string }
+        {
+          session_id: string;
+          generation: number;
+          seq: number;
+          through_observation: number;
+          path: string;
+          image_json: string;
+        }
       >(
-        `SELECT a.session_id,json_extract(a.plan_json,'$.target.copyGeneration') generation,b.seq,b.path,b.image_json FROM run_integration_baselines b JOIN run_integrations a ON a.id=b.integration_id WHERE json_extract(a.plan_json,'$.original.identity')=? ORDER BY b.seq`,
+        `SELECT session_id,generation,seq,through_observation,path,image_json FROM run_integration_baselines WHERE original_id=? ORDER BY seq`,
       )
       .all(ws.original.identity);
     for (const r of receipts)
@@ -273,7 +266,12 @@ export class WholeCopyPlanner {
             r.seq <= o.throughBaseline,
         )
       )
-        confirmed.set(r.path, JSON.parse(r.image_json));
+        confirmed.set(r.path, {
+          sessionId: r.session_id,
+          generation: r.generation,
+          through: r.through_observation,
+          image: JSON.parse(r.image_json),
+        });
     const candidates = new Set([...head.keys(), ...(base?.keys() ?? []), ...confirmed.keys()]);
     for (const path of candidates)
       if (
@@ -292,6 +290,7 @@ export class WholeCopyPlanner {
       copyTree,
       ws.baseTree,
       candidates,
+      confirmed,
     );
     const documents = this.db
       .prepare<
@@ -359,7 +358,7 @@ export class WholeCopyPlanner {
     )) {
       const after = await treeImage(ws.root, head.get(path), cache);
       const baseline =
-        confirmed.get(path) ??
+        confirmed.get(path)?.image ??
         (common && base ? await treeImage(ws.root, base.get(path), cache) : null);
       if (
         confirmed.has(path) &&
@@ -417,6 +416,7 @@ export class WholeCopyPlanner {
       scope: { kind: 'whole_copy' as const, runId },
       target: ws.target,
       original: ws.original,
+      sourceIdentity: ws.sourceIdentity,
       baseline: common,
       copyTree,
       originalsHash,

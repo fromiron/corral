@@ -2842,11 +2842,9 @@ async function createCorralServer(
   );
 
   // ── Work folders and file changes ───────────────────────────────────
-  /** A run's start snapshot is recorded, and its end snapshot taken when it ends. */
   async function trackRunFiles(runId: string, sessionId: string, startTree?: string) {
-    const baseline = (await files.startBaseline(runId)) ?? startTree;
-    if (!baseline) return;
-    await files.recordRunStart(runId, sessionId, baseline);
+    if (!(await files.startBaseline(runId)) && startTree)
+      await files.recordRunStart(runId, sessionId, startTree);
   }
   const workspaceFail = (reply: FastifyReply, error: unknown) => {
     if (error instanceof ResultRefusal)

@@ -8,6 +8,7 @@ import {
   type ReviewDecisionRequest,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
+import { observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
 import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
@@ -527,10 +528,8 @@ export class ReviewService {
             );
             continue;
           }
-          // Recorded before the folder is touched, so a stop leaves an uncertain file, not a lost one.
           record.run(id, file.path, file.action, expected, after, 'planned', null);
           try {
-            // The folder may have changed since the plan: check again right before writing.
             const state = await originalState(copy.root, file.path);
             const current =
               state.kind === 'file' ? state.hash : state.kind === 'absent' ? null : 'other';
@@ -541,7 +540,6 @@ export class ReviewService {
             const full = join(copy.root, file.path);
             if (file.action === 'delete') await unlink(full);
             else await writeAtomically(full, target as Buffer);
-            settle.run('applied', null, id, file.path);
           } catch (error) {
             settle.run(
               'failed',
@@ -549,7 +547,23 @@ export class ReviewService {
               id,
               file.path,
             );
+            continue;
           }
+          const { image } = await observeOriginal(copy.root, file.path);
+          this.db.transaction(() => {
+            settle.run('applied', null, id, file.path);
+            if (image.kind !== 'unsupported' && image.hash === after)
+              recordIntegrationBaseline(
+                this.db,
+                id,
+                sessionId,
+                copy.copyGeneration,
+                this.files.folderIdentity(copy.root),
+                file.path,
+                image,
+                'apply',
+              );
+          })();
         }
         const outcomes = this.integrationFiles(id).map((f) => f.outcome);
         const state = outcomes.every((o) => o === 'applied' || o === 'skipped')
@@ -648,7 +662,6 @@ export class ReviewService {
           const full = join(copy.root, file.path);
           if (base) await writeAtomically(full, base);
           else await unlink(full);
-          settle.run('reverted', null, integrationId, file.path);
         } catch (error) {
           settle.run(
             'failed',
@@ -656,7 +669,23 @@ export class ReviewService {
             integrationId,
             file.path,
           );
+          continue;
         }
+        const { image } = await observeOriginal(copy.root, file.path);
+        this.db.transaction(() => {
+          settle.run('reverted', null, integrationId, file.path);
+          if (image.kind !== 'unsupported' && image.hash === file.expected_hash)
+            recordIntegrationBaseline(
+              this.db,
+              integrationId,
+              sessionId,
+              copy.copyGeneration,
+              this.files.folderIdentity(copy.root),
+              file.path,
+              image,
+              'revert',
+            );
+        })();
       }
       const outcomes = this.integrationFiles(integrationId).map((f) => f.outcome);
       if (outcomes.some((o) => o === 'reverted'))

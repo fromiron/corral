@@ -12,15 +12,16 @@ import {
   type WholeCopyPlanFile,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
-import { ResultRefusal } from './run-result-bundle.ts';
 import {
   blobAt,
   contentHash,
   digest,
   observeOriginal,
+  recordIntegrationBaseline,
   sameImage,
-  type WholeCopyPlanner,
-} from './whole-copy-plan.ts';
+} from './integration-files.ts';
+import { ResultRefusal } from './run-result-bundle.ts';
+import type { WholeCopyPlanner } from './whole-copy-plan.ts';
 
 export interface IntegrationIo {
   beforeMutation?(absoluteFile: string): void | Promise<void>;
@@ -41,6 +42,7 @@ type Row = {
 };
 type Outcome = RunIntegrationReceipt['files'][number];
 class FileChanged extends Error {}
+class OutcomeUnknown extends Error {}
 async function install(
   root: string,
   path: string,
@@ -82,6 +84,7 @@ async function install(
       }
     } else if (temporary) await rename(temporary, full);
     else throw new Error('write_failed');
+    if (!sameImage((await observeOriginal(root, path)).image, desired)) throw new OutcomeUnknown();
   } finally {
     if (temporary) await rm(temporary, { force: true }).catch(() => undefined);
   }
@@ -214,6 +217,7 @@ export class RunIntegrations {
             throw new ResultRefusal('REVISION_CONFLICT', 'nothing_to_apply');
           const ws = await this.planner.files.integrationWorkspace(sessionId);
           if (
+            ws.sourceIdentity !== plan.sourceIdentity ||
             canonicalJson(ws.original) !== canonicalJson(plan.original) ||
             canonicalJson(ws.target) !== canonicalJson(plan.target)
           )
@@ -260,13 +264,33 @@ export class RunIntegrations {
                   this.io.beforeMutation,
                 );
               } catch (error) {
-                outcome = error instanceof FileChanged ? 'conflict' : 'failed';
-                reason = error instanceof FileChanged ? 'original_changed' : 'write_failed';
+                outcome =
+                  error instanceof FileChanged
+                    ? 'conflict'
+                    : error instanceof OutcomeUnknown
+                      ? 'uncertain'
+                      : 'failed';
+                reason =
+                  error instanceof FileChanged
+                    ? 'original_changed'
+                    : error instanceof OutcomeUnknown
+                      ? 'interrupted'
+                      : 'write_failed';
               }
               try {
                 this.db.transaction(() => {
                   this.file(id, file.path, outcome, reason);
-                  if (outcome === 'applied') this.baseline(id, file.path, file.after);
+                  if (outcome === 'applied')
+                    recordIntegrationBaseline(
+                      this.db,
+                      id,
+                      sessionId,
+                      plan.target.copyGeneration,
+                      ws.original.identity,
+                      file.path,
+                      file.after,
+                      'apply',
+                    );
                 })();
               } catch {
                 break;
@@ -337,13 +361,6 @@ export class RunIntegrations {
       .prepare('UPDATE integration_files SET outcome=?,detail=? WHERE integration_id=? AND path=?')
       .run(outcome, reason, id, path);
   }
-  private baseline(id: string, path: string, image: FileImage) {
-    this.db
-      .prepare(
-        'INSERT INTO run_integration_baselines(integration_id,path,image_json) VALUES(?,?,?)',
-      )
-      .run(id, path, canonicalJson(image));
-  }
   private settle(id: string, unattemptedReason: 'interrupted' | 'checkpoint_failed') {
     this.db.transaction(() => {
       this.db
@@ -394,6 +411,7 @@ export class RunIntegrations {
           if (!receipt.files.some((f) => f.outcome === 'applied'))
             throw new ResultRefusal('REVISION_CONFLICT', 'nothing_to_revert');
           if (
+            ws.sourceIdentity !== receipt.approval.sourceIdentity ||
             canonicalJson(ws.original) !== canonicalJson(receipt.approval.original) ||
             canonicalJson(ws.target) !== canonicalJson(receipt.approval.target)
           )
@@ -448,21 +466,41 @@ export class RunIntegrations {
               f.outcome = 'reverted';
               f.reason = null;
             } catch (error) {
-              f.outcome = error instanceof FileChanged ? 'conflict' : 'failed';
-              f.reason = error instanceof FileChanged ? 'original_changed' : 'write_failed';
+              f.outcome =
+                error instanceof FileChanged
+                  ? 'conflict'
+                  : error instanceof OutcomeUnknown
+                    ? 'uncertain'
+                    : 'failed';
+              f.reason =
+                error instanceof FileChanged
+                  ? 'original_changed'
+                  : error instanceof OutcomeUnknown
+                    ? 'interrupted'
+                    : 'write_failed';
             }
             this.db.transaction(() => {
               this.saveRevert(result);
-              if (f.outcome === 'reverted') this.baseline(id, f.path, plan.before);
+              if (f.outcome === 'reverted')
+                recordIntegrationBaseline(
+                  this.db,
+                  id,
+                  sessionId,
+                  ws.target.copyGeneration,
+                  ws.original.identity,
+                  f.path,
+                  plan.before,
+                  'revert',
+                );
             })();
           }
-          result.state = result.files.every(
-            (f) => f.outcome === 'skipped' || f.outcome === 'reverted',
-          )
-            ? 'reverted'
-            : result.files.some((f) => f.outcome === 'reverted')
-              ? 'partial'
-              : 'failed';
+          result.state = result.files.some((f) => f.outcome === 'uncertain')
+            ? 'uncertain'
+            : result.files.every((f) => f.outcome === 'skipped' || f.outcome === 'reverted')
+              ? 'reverted'
+              : result.files.some((f) => f.outcome === 'reverted')
+                ? 'partial'
+                : 'failed';
           this.saveRevert(result);
           return result;
         }),

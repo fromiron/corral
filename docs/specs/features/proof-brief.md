@@ -37,7 +37,17 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `captures[]` | 실제 저장된 VisualCapturePair. 같은 세션의 정확한 `baseTree=from, headTree=to`에서 해당 revision에 등록된 시나리오가 같은 viewport·theme로 양쪽 이미지를 완료한 쌍만 싣는다. 당시 revision·캡처 ID·출처를 유지한다. 같은 tree 쌍을 찍은 증거는 그 Run이 직접 캡처했다는 뜻이 아니다. 다른 쌍의 나중 캡처가 앞선 일치 기록을 가리지 않는다. 일치하는 쌍이 없거나 한쪽만 있으면 빈 배열이다. 이미지는 기존 인증된 이미지 조회로 연다. |
 | `restorePoint` | 해당 세션·Run의 준비된 `before_run` 파일 체크포인트에서 `{checkpointId,manifestHash,target:'working_copy'\|'original'}`을 읽는다. 없거나 만료됐으면 null이다. 같은 tree의 다른 Run 지점이나 나중 지시의 before_request를 대신 쓰지 않는다. |
 
-실행을 접수할 때 대상과 계보를 고정한다. 쓰기 실행의 끝을 관찰하는 동안 다음 쓰기 실행은 그 사본을 넘겨받지 않는다. 읽기 전용 실행은 자기 입력 tree만 증명한다. 확인되지 않은 종료·세대 교체·유실된 보존 tree에서는 끝을 추정하지 않는다. PR 검토에서는 당시의 PR 기준·머리 비교도 남긴다. 검사는 configRevision·fingerprint와 끝 tree 일치 여부를 함께 싣는다. 기준 판정은 최종 후보와 같은 기준 판에 연결된 것만 쓴다. `integrations[]`는 이 실행에서 시작한 반영의 operationId·runId·상태, `advice[]`는 adviceId·targetExecutionId·severity·delivery·personRead다. 조언을 열었다고 기록하지 않는다. `requestRestorePoints[]`는 실제 전달된 뒤 지시의 before_request를 원래 before_run과 구분한다.
+실행을 접수할 때 대상과 계보를 고정한다. 결과 묶음·메시지 분기·목표 판정은 같은 종료 관찰을 쓴다. `sealedRunEnd(sessionId, runId)`는 진행 중인 마감을 기다려 당시 대상과 보존된 tree를 반환한다. 종료 tree를 확인할 수 없으면 결과가 null이다. tree는 보존됐지만 체크포인트가 만료되거나 해당 참조가 없으면 checkpointId와 manifestHash만 null이다. Coordinator는 종료를 마감하는 동안 사본을 보유하고, 확인된 종료 tree와 실행의 종료를 함께 기록한 뒤 다음 쓰기 실행을 깨운다. 이 사이에 도착한 새 제어 명령은 종료된 실행으로 처리하고 기존 명령 ID의 영수증은 다시 읽을 수 있다. 읽기 전용 실행은 자기 입력 tree만 증명한다. 확인되지 않은 종료·세대 교체·유실된 보존 tree에서는 끝을 추정하지 않는다. PR 검토에서는 당시의 PR 기준·머리 비교도 남긴다. 검사는 configRevision·fingerprint와 끝 tree 일치 여부를 함께 싣는다. 기준 판정은 최종 후보와 같은 기준 판에 연결된 것만 쓴다. `integrations[]`는 이 실행에서 시작한 반영의 operationId·runId·상태, `advice[]`는 adviceId·targetExecutionId·severity·delivery·personRead다. 조언을 열었다고 기록하지 않는다. `requestRestorePoints[]`는 실제 전달된 뒤 지시의 before_request를 원래 before_run과 구분한다.
+
+분기와 목표 판정이 사용하는 서버 내부 조회는 다음과 같다. 이 연산은 공개 전송 계약에 추가되지 않는다.
+
+| 연산 | 보존된 근거와 범위 |
+| --- | --- |
+| `readRunEndEvidence({sessionId,runId})` | observationId, sessionId, runId, 접수 대상과 세대·폴더 identity·workspaceRef·PR 비교, baseTree(그 Run의 시작), endTree, availability와 reason, before_run·after_run의 ID·manifestHash·ref를 제공한다. 과거 대상이나 종료 근거가 없으면 unavailable이다. 직접 모드는 전체 tree 대신 원본 identity와 명령에서 이어진 경로별 전후 상태만 보존한다. |
+| `readPinnedChanges({observationId,maxFiles,maxBytes,fromTree?,paths?})` | 기본은 그 Run의 구간이다. 같은 대상·세대에서 보존과 출처를 확인한 이전 tree로 비교를 넓힐 수 있다. paths를 지정하면 변경되지 않은 파일도 종료 tree에서 읽는다. 직접 모드에서는 명령이 관찰한 경로만 읽고 다른 경로는 근거 없음으로 돌려준다. 파일은 observation에 묶인 evidenceId, path, 상태, 전후 Git blob ID·모드와 텍스트 발췌를 담는다. 최대 32개, UTF-8 본문 합계 32 KiB이며 요청 한도가 더 작으면 그것을 따른다. 비밀·제외 경로는 열지 않고 자격 증명은 가린다. 잘림·바이너리·제외·누락·불연속을 complete와 구분한다. |
+| `withCurrentRunEndTarget(observationId,commit)` | 대상의 쓰기 경계에서 사본의 원래 세대·폴더 identity·현재 tree, 직접 모드의 바인딩·폴더 identity·관찰 경로의 끝 상태, 파일 없는 모드의 접수 대상을 재검증한다. 일치할 때만 같은 SQLite 트랜잭션에서 호출자의 동기 커밋을 실행한다. 실제 변화는 target_changed, 확인할 수 없는 대상은 unavailable이다. |
+
+결과 묶음의 matchesFinalTree는 tree가 같다는 뜻이다. qualifiesForRunEnd는 그 Run의 실행과 시도, 마감된 run_check 효과, 검사가 접수한 작업공간·세대, 종료 tree, 완료 판정을 모두 확인한 경우에만 true다. 수동 검사와 동일한 tree를 검사한 격리 작업은 목표 판정의 checks에 포함되지 않는다.
 
 조회는 새 판단·검사·캡처·체크포인트·공개 proof를 만들지 않고 Run의 상태나 사용량을 바꾸지 않는다. 이 로컬 응답을 공개 이벤트나 내보내기에 복제하지 않는다. 공개 기록에는 로컬 경로, 요청·답변·판단 본문, 검사 출력과 이미지가 들어가지 않는다.
 

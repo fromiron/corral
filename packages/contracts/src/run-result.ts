@@ -44,6 +44,7 @@ export interface WholeCopyPlanFile {
   origins: ChangeOrigin[];
 }
 export interface WholeCopyPlan extends Omit<WholeCopyApply, 'operationId'> {
+  sourceIdentity: string;
   original: { hostId: string; projectId: string; bindingId: string; identity: string };
   baseline: string | null;
   files: WholeCopyPlanFile[];
@@ -99,6 +100,12 @@ export interface BundlePoint {
   manifestHash: string;
   target: 'working_copy' | 'original';
 }
+export interface SealedRunEnd {
+  target: WorkspaceTarget;
+  tree: string;
+  checkpointId: string | null;
+  manifestHash: string | null;
+}
 export interface RunResultBundle {
   sessionId: string;
   runId: string;
@@ -141,7 +148,12 @@ export interface RunResultBundle {
   checks: (Pick<
     VerificationReport,
     'verificationId' | 'commandId' | 'configRevision' | 'fingerprint' | 'tree' | 'state' | 'verdict'
-  > & { name: string; match: 'run' | 'end_tree'; matchesFinalTree: boolean })[];
+  > & {
+    name: string;
+    match: 'run' | 'end_tree';
+    matchesFinalTree: boolean;
+    qualifiesForRunEnd: boolean;
+  })[];
   criteria: Pick<CriteriaMatrixBlock, 'rows' | 'latestVerdict'> & {
     versionId: string | null;
     candidateVersionId: string | null;

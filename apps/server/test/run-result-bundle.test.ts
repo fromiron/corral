@@ -3,10 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -14,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { type VerificationOwner, VerificationReport, VisualCompareBlock } from '@corral/contracts';
-import { openDatabase } from '@corral/storage-sqlite';
+import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
@@ -803,6 +805,45 @@ it('exposes only recorded direct-command changes and uses the existing original-
     excludedCounts: { ambiguous: expect.any(Number), unfinished: 0 },
   });
   expect(readFileSync(join(s.original, 'outside.txt'), 'utf8')).toBe('external later write');
+  const privateEnd = await files.runEndEvidence.readRunEndEvidence({
+    sessionId: s.sessionId,
+    runId: run,
+  });
+  expect(privateEnd).toMatchObject({
+    availability: 'available',
+    baseTree: null,
+    endTree: null,
+    target: { mode: 'direct' },
+    before: { checkpointId: point.checkpointId },
+    after: null,
+  });
+  assert(privateEnd.observationId);
+  const pinned = { observationId: privateEnd.observationId, maxFiles: 8, maxBytes: 128 };
+  expect(
+    await files.runEndEvidence.readPinnedChanges({
+      ...pinned,
+      paths: ['direct.txt', 'outside.txt'],
+    }),
+  ).toMatchObject({
+    status: 'truncated',
+    reason: 'direct_unobserved',
+    files: [{ path: 'direct.txt', afterText: 'recorded' }],
+  });
+  expect(
+    await files.runEndEvidence.withCurrentRunEndTarget(
+      privateEnd.observationId,
+      (db) => db.inTransaction,
+    ),
+  ).toEqual({ status: 'current', value: true });
+  writeFileSync(join(s.original, 'direct.txt'), 'later direct edit');
+  const commit = vi.fn();
+  expect(
+    await files.runEndEvidence.withCurrentRunEndTarget(privateEnd.observationId, commit),
+  ).toEqual({ status: 'target_changed' });
+  expect(commit).not.toHaveBeenCalled();
+  expect((await files.runEndEvidence.readPinnedChanges(pinned)).files[0]?.afterText).toBe(
+    'recorded',
+  );
   const res = await s.bundle(run);
   expect(res.status).toBe(200);
   expect(await res.json()).toMatchObject({
@@ -1203,6 +1244,9 @@ it.each(['consent', 'unknown_write'] as const)(
     s.db.exec(
       'DROP TRIGGER ' + (stop === 'consent' ? 'fixture_stop_before' : 'fixture_stop_after'),
     );
+    const schema = MIGRATIONS.findIndex((m) => m.name === '0074_run_results');
+    expect(schema).toBeGreaterThan(0);
+    s.db.pragma('user_version=' + schema);
     const call = await s.reopen();
     const res = await call('/integrations/' + cmd.operationId);
     expect(res.status).toBe(200);
@@ -1331,6 +1375,17 @@ it('captures the end while the writer still owns its copy before the next queued
     assert(entry.ok);
     finish.open();
     await entered.wait();
+    expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('running');
+    await expect(s.bundle(runId).then((r) => r.status)).resolves.toBe(409);
+    expect(
+      s.server.coordinator.submit({
+        schemaVersion: '0.1',
+        commandId: 'late_pause_at_seal',
+        runId,
+        type: 'pause',
+        payload: { scope: 'run' },
+      }),
+    ).toMatchObject({ status: 'rejected', error: { code: 'TARGET_TERMINAL' } });
     expect(
       s.db
         .prepare("SELECT state FROM workspace_access WHERE owner_kind='run' AND owner_id=?")
@@ -1521,4 +1576,293 @@ it('disables executable Git filters for the plan and for the original checkpoint
   expect((await s.apply(await s.command(id))).status).toBe(201);
   expect(existsSync(marker)).toBe(false);
   expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('new bytes');
+});
+
+it('provides a shared sealed end checkpoint and refuses a replaced source directory with identical Git bytes', async () => {
+  const spy = vi.spyOn(WorkspaceService.prototype, 'bind');
+  const s = await setup();
+  const service = spy.mock.contexts[0];
+  spy.mockRestore();
+  assert(service instanceof WorkspaceService);
+  const run = await s.finishRun({ 'same.txt': 'same' });
+  const first = await (await s.bundle(run)).json();
+  const seal = await service.sealedRunEnd(s.sessionId, run);
+  expect(seal).toMatchObject({
+    target: first.target,
+    tree: first.changes.to,
+    manifestHash: expect.any(String),
+    checkpointId: expect.any(String),
+  });
+  renameSync(s.copy, s.copy + '.old');
+  cpSync(s.copy + '.old', s.copy, { recursive: true });
+  const plan = await s.preview(run);
+  expect(plan.status).toBe(409);
+  expect(await plan.json()).toMatchObject({ error: { reason: 'copy_changed' } });
+  expect(await service.sealedRunEnd(s.sessionId, run)).toEqual(seal);
+  s.db.prepare("UPDATE file_checkpoints SET state='expired' WHERE id=?").run(seal!.checkpointId);
+  expect(await service.sealedRunEnd(s.sessionId, run)).toEqual({
+    ...seal,
+    checkpointId: null,
+    manifestHash: null,
+  });
+});
+
+it('leaves the end unavailable if the admitted copy is replaced during the Run with the same bytes', async () => {
+  const spy = vi.spyOn(WorkspaceService.prototype, 'bind');
+  const s = await setup();
+  const service = spy.mock.contexts[0];
+  spy.mockRestore();
+  assert(service instanceof WorkspaceService);
+  const entered = new Gate(),
+    release = new Gate();
+  const start = await s.start(async () => {
+    entered.open();
+    await release.wait();
+  });
+  expect(start.status).toBe(201);
+  const { runId } = await start.json();
+  try {
+    await entered.wait();
+    renameSync(s.copy, s.copy + '.old');
+    cpSync(s.copy + '.old', s.copy, { recursive: true });
+  } finally {
+    release.open();
+  }
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  expect(await service.sealedRunEnd(s.sessionId, runId)).toBeNull();
+  expect(await (await s.bundle(runId)).json()).toMatchObject({
+    changes: { kind: 'unavailable', reason: 'snapshot_missing' },
+  });
+});
+
+it('uses a confirmed whole-file apply from the existing decision route as the next verified baseline', async () => {
+  const s = await setup();
+  const first = await s.finishRun({ 'base.txt': 'legacy applied' });
+  const changes = await s.ws.changes(s.sessionId, { kind: 'run', runId: first });
+  assert(changes.from && changes.to);
+  const consent = await s.ws.decide(s.sessionId, {
+    from: changes.from,
+    to: changes.to,
+    decision: 'approved',
+    note: '',
+  });
+  expect((await s.ws.integrate(s.sessionId, consent.decisionId)).state).toBe('applied');
+  const second = await s.finishRun({ 'base.txt': 'new apply' });
+  expect((await (await s.preview(second)).json()).files).toMatchObject([
+    {
+      path: 'base.txt',
+      outcome: 'apply',
+      origins: [{ kind: 'run', runId: second, relation: 'selected' }],
+    },
+  ]);
+  expect((await s.apply(await s.command(second))).status).toBe(201);
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('new apply');
+});
+
+it('keeps continuous direct command observations and excludes a path edited between commands', async () => {
+  const bound = vi.spyOn(WorkspaceService.prototype, 'bind');
+  const s = await setup(false);
+  const files = bound.mock.contexts[0];
+  bound.mockRestore();
+  assert(files instanceof WorkspaceService);
+  const release = new Gate();
+  let run: string;
+  try {
+    const start = await s.start(() => release.wait());
+    expect(start.status).toBe(201);
+    run = (await start.json()).runId;
+    const executionId = await vi.waitFor(
+      () => {
+        const id = s.server.coordinator.getSnapshot(run).projection.executionOrder[0];
+        expect(id).toBeTruthy();
+        return id!;
+      },
+      { timeout: 10000 },
+    );
+    const write = async (effectId: string, command: string) => {
+      const input = { runId: run, executionId, attemptNo: 1, effectId, request: { command } };
+      const live = { aborted: false, onCancel: () => () => {} };
+      const plan = await files.planCommand(input, live);
+      expect((await files.runCommand(input, plan, null, live)).exitCode).toBe(0);
+    };
+    await write('direct_a', 'printf first > stable.txt && printf first > gap.txt');
+    writeFileSync(join(s.original, 'gap.txt'), 'external');
+    await write('direct_b', 'printf second > stable.txt && printf second > gap.txt');
+  } finally {
+    release.open();
+  }
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  expect(await (await s.bundle(run)).json()).toMatchObject({
+    changes: {
+      kind: 'direct_commands',
+      incomplete: true,
+      files: [{ path: 'stable.txt', before: null, after: { oid: expect.any(String) } }],
+    },
+  });
+});
+
+async function evidenceFixture(copy = true) {
+  const bind = vi.spyOn(WorkspaceService.prototype, 'bind');
+  const s = await setup(copy);
+  const files = bind.mock.contexts[0];
+  bind.mockRestore();
+  assert(files instanceof WorkspaceService);
+  return { ...s, files, evidence: files.runEndEvidence };
+}
+
+it('reads prior pinned trees and unchanged named end files within one private redacted allowance', async () => {
+  const s = await evidenceFixture();
+  const a = await s.finishRun({ 'one.txt': 'first accepted' });
+  const b = await s.finishRun({
+    'two.txt': 'second',
+    'private.key': 'SECRET_KEY',
+    '.env': 'PASSWORD_PRIVATE',
+    'unicode.txt': '한글'.repeat(100),
+  });
+  const first = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: a });
+  const end = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: b });
+  expect(end).toMatchObject({
+    availability: 'available',
+    baseTree: first.endTree,
+    target: { mode: 'worktree', copyGeneration: 1 },
+    before: { kind: 'before_run' },
+    after: { kind: 'after_run' },
+  });
+  assert(end.observationId && first.baseTree);
+  writeFileSync(join(s.copy, 'one.txt'), 'future');
+  const args = { observationId: end.observationId, maxFiles: 32, maxBytes: 32768 };
+  const named = await s.evidence.readPinnedChanges({ ...args, paths: ['one.txt', 'two.txt'] });
+  expect(named.status).toBe('complete');
+  expect(named.files).toMatchObject([
+    { path: 'one.txt', status: 'unchanged', afterText: 'first accepted' },
+    { path: 'two.txt', status: 'added', afterText: 'second' },
+  ]);
+  const cumulative = await s.evidence.readPinnedChanges({
+    ...args,
+    fromTree: first.baseTree,
+    paths: ['one.txt', 'two.txt'],
+  });
+  expect(cumulative.files).toMatchObject([
+    { path: 'one.txt', status: 'added' },
+    { path: 'two.txt', status: 'added' },
+  ]);
+  expect(await s.evidence.readPinnedChanges({ ...args, fromTree: '9'.repeat(40) })).toMatchObject({
+    status: 'unavailable',
+    files: [],
+  });
+  const clipped = await s.evidence.readPinnedChanges({
+    ...args,
+    maxBytes: 7,
+    paths: ['unicode.txt'],
+  });
+  expect(clipped.status).toBe('truncated');
+  expect(Buffer.byteLength(clipped.files[0]!.afterText!)).toBeLessThanOrEqual(7);
+  expect(JSON.stringify(clipped)).not.toContain('�');
+  const hidden = await s.evidence.readPinnedChanges({ ...args, paths: ['.env', 'private.key'] });
+  expect(hidden).toMatchObject({ status: 'truncated', files: [] });
+  const again = await s.evidence.readPinnedChanges({ ...args, paths: ['one.txt', 'two.txt'] });
+  expect(again).toEqual(named);
+  const stale = vi.fn();
+  expect(await s.evidence.withCurrentRunEndTarget(end.observationId, stale)).toMatchObject({
+    status: 'target_changed',
+  });
+  expect(stale).not.toHaveBeenCalled();
+  writeFileSync(join(s.copy, 'one.txt'), 'first accepted');
+  expect(
+    await s.evidence.withCurrentRunEndTarget(end.observationId, (db) => db.inTransaction),
+  ).toEqual({ status: 'current', value: true });
+  renameSync(s.copy, s.copy + '.old');
+  cpSync(s.copy + '.old', s.copy, { recursive: true });
+  expect(await s.evidence.withCurrentRunEndTarget(end.observationId, stale)).toMatchObject({
+    status: 'target_changed',
+  });
+  expect(stale).not.toHaveBeenCalled();
+});
+
+it('qualifies only the settled check of the admitted copy and attempt even when an isolated arm and a manual check have the same tree', async () => {
+  const s = await evidenceFixture();
+  const run = await s.finishRun();
+  const end = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: run });
+  assert(end.endTree);
+  const projection = s.server.coordinator.getSnapshot(run).projection;
+  const exec = projection.executions[projection.executionOrder[0]!]!;
+  const scope = { kind: 'session_paddock', sessionId: s.sessionId };
+  for (const kind of ['owned', 'arm', 'attempt', 'unsettled', 'generation', 'manual']) {
+    const id = 'check_' + kind,
+      executionId = 'exec_' + kind,
+      effectId = 'effect_' + kind;
+    const arm = { kind: 'run_arm_paddock', runId: run, splitActivationId: 'split_a', armIndex: 1 };
+    const workspace = kind === 'arm' ? arm : scope;
+    seedCheck(
+      s,
+      id,
+      end.endTree,
+      kind === 'manual'
+        ? { kind: 'manual', sessionId: s.sessionId }
+        : { kind: 'execution', runId: run, executionId, attemptNo: 1, effectId },
+    );
+    s.db
+      .prepare(
+        "UPDATE verifications SET report_json=json_set(report_json,'$.targetUnchanged',json('true')) WHERE id=?",
+      )
+      .run(id);
+    if (kind === 'manual') continue;
+    const effect = {
+      scope: executionId,
+      effectId,
+      epoch: 1,
+      kind: 'tool',
+      status: kind === 'unsettled' ? 'admitted' : 'settled',
+      outcome: 'succeeded',
+      dispatched: true,
+    };
+    const execution = {
+      ...exec,
+      executionId,
+      workspaceRef: workspace,
+      attemptNo: kind === 'attempt' ? 2 : 1,
+    };
+    const tool = {
+      toolCallId: 'tool_' + kind,
+      executionId,
+      name: 'run_check',
+      phase: 'finished',
+      status: 'requested',
+      effectId,
+      resultRef: 'result_' + kind,
+    };
+    s.db
+      .prepare(
+        'UPDATE runs SET projection_json=json_set(projection_json,?,json(?),?,json(?),?,json(?)) WHERE id=?',
+      )
+      .run(
+        '$.executions.' + executionId,
+        JSON.stringify(execution),
+        '$.effects.' + effectId,
+        JSON.stringify(effect),
+        '$.toolCalls.tool_' + kind,
+        JSON.stringify(tool),
+        run,
+      );
+    s.db
+      .prepare(
+        'INSERT INTO result_check_targets(verification_id,run_id,workspace_json,generation,copy_identity) VALUES(?,?,?,?,?)',
+      )
+      .run(id, run, JSON.stringify(workspace), kind === 'generation' ? 2 : 1, end.target!.identity);
+  }
+  const bound = await s.evidence.readRunEndEvidence({ sessionId: s.sessionId, runId: run });
+  expect(bound.checks.map((c) => c.verificationId)).toEqual(['check_owned']);
+  const view = await (await s.bundle(run)).json();
+  expect(
+    view.checks
+      .filter((c: { qualifiesForRunEnd: boolean }) => c.qualifiesForRunEnd)
+      .map((c: { verificationId: string }) => c.verificationId),
+  ).toEqual(['check_owned']);
+  expect(view.checks).toHaveLength(6);
 });
