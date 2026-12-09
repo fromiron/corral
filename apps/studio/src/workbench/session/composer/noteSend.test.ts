@@ -85,7 +85,6 @@ function harness(intent: 'next' | 'queue' = 'next') {
       how: () => ({ intent, delivery: null }),
       unavailable: () => false,
       steerTarget: () => '',
-      permissionMode: () => undefined,
       advisorConfirmed,
       refusalText: (kind: string) => `refusal:${kind}`,
       advisorUnconfirmed: 'advisor',

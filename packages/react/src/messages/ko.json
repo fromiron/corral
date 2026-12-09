@@ -175,6 +175,7 @@
     "connectionFailed": "서버에 연결하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.",
     "fillField": "이 칸을 채워 주세요.",
     "retryConnection": "다시 시도",
+    "reopenWorkspace": "작업 공간 다시 열기",
     "retry": "다시 시도"
   },
   "Shell": {
@@ -1270,6 +1271,18 @@
       "materializeFailed": "브랜치를 만들지 못했습니다: {message}",
       "doneApply": "분기 변경을 워크트리에 적용함",
       "doneContinue": "지금 워크트리로 계속함"
+    },
+    "doneToolConversation": "이 대화 동안 허용함: {call}",
+    "noRestorePoint": {
+      "git_unavailable": "Git이 없어 이 호출은 되돌릴 지점 없이 실행됩니다.",
+      "capture_limit": "폴더가 되돌릴 지점을 잡을 수 있는 크기를 넘어 이 호출은 되돌릴 지점 없이 실행됩니다."
+    },
+    "refusedAs": {
+      "APPROVAL_STALE": "이 요청은 이미 닫혔습니다. 적용되지 않았습니다.",
+      "STALE_CONTROL_REVISION": "그 사이 실행이 바뀌었습니다. 카드를 확인하고 다시 답하세요.",
+      "TARGET_TERMINAL": "실행이 이미 끝났습니다. 적용되지 않았습니다.",
+      "LIMIT_REACHED": "요청이 몰렸습니다. 잠시 뒤 다시 답하세요.",
+      "STORAGE_UNAVAILABLE": "저장하지 못했습니다. 다시 답하세요."
     }
   },
   "Inbox": {
@@ -1507,8 +1520,6 @@
     "rawReply": "모델 호출 {no} · 응답 원문",
     "streaming": "아직 받는 중입니다. 요청이 끝나야 최종입니다.",
     "gap": "스트림 일부를 놓쳤습니다. 최종 답이 이를 대신합니다.",
-    "allowedByMode": "모드로 허용",
-    "allowedForRun": "이 실행 동안 허용됨",
     "tool": {
       "requested": "요청됨",
       "allowed": "실행 중",
@@ -1614,7 +1625,10 @@
     "adviceDirectiveUndelivered": "조언이 전달되지 않음({status})",
     "corralDirectiveAttached": "Corral 알림이 요청에 첨부됨",
     "corralDirectiveDispatched": "Corral 알림을 보냄",
-    "corralDirectiveUndelivered": "Corral 알림이 전달되지 않음({status})"
+    "corralDirectiveUndelivered": "Corral 알림이 전달되지 않음({status})",
+    "toolAllowedConversation": "이 대화 동안 허용된 도구 호출",
+    "toolAllowedRule": "규칙으로 허용된 도구 호출",
+    "toolAllowedTrust": "신뢰한 등록으로 허용된 도구 호출"
   },
   "RunReasons": {
     "run_requested": "실행 시작을 요청함",
@@ -2931,6 +2945,18 @@
     "sidebarCollapseHint": "클릭하여 접기"
   },
   "Desktop": {
+    "cliSource": "앱 패키지: {path}",
+    "cliCommand": "corral 명령",
+    "addToPath": "PATH에 추가",
+    "removeFromPath": "PATH에서 제거",
+    "cliInstalled": "새 터미널에서 {command} → {target} 명령을 쓸 수 있습니다.",
+    "cliRemoved": "{command}에서 {target}으로 연결한 명령을 제거했습니다.",
+    "cliPathChange": "{path}을(를) 변경했습니다.",
+    "cliConflict": "{path}에 다른 명령이 있습니다.",
+    "cliUnsupported": "{command} → {target} 명령을 바로 실행하거나 셸의 PATH에 {directory} 폴더를 추가하세요.",
+    "viewNotices": "오픈소스 고지 보기",
+    "hideNotices": "오픈소스 고지 닫기",
+    "noticeFile": "고지 파일",
     "conversation": "대화",
     "toLatest": "최신 내용으로",
     "toLatestNew": "최신 내용으로 · 아래에 새 내용",
@@ -3230,7 +3256,6 @@
       "accept_checks": "편집·검사 허용",
       "fieldLabel": "권한",
       "label": "다음 요청의 권한",
-      "defaultTip": "다음 요청의 권한: 기본 정책",
       "legacy": "기본 정책",
       "ask": "매번 확인",
       "accept_edits": "편집 허용",
@@ -3238,7 +3263,21 @@
       "legacyHint": "저장된 승인 규칙을 사용합니다. 진행 중인 실행의 권한은 바뀌지 않습니다.",
       "askHint": "편집과 명령 실행 전에 확인합니다.",
       "accept_editsHint": "허용된 파일 편집은 진행하고 명령 실행 전에 확인합니다.",
-      "autoHint": "도구 정책이 허용하는 모든 동작을 명령까지 묻지 않고 실행합니다."
+      "autoHint": "도구 정책이 허용하는 모든 동작을 명령까지 묻지 않고 실행합니다.",
+      "default": "기본값",
+      "defaultHint": "프로젝트 기본값, 그다음 내 기본값을 따릅니다.",
+      "tip": "다음 요청의 권한: {value}",
+      "reload": "다시 읽기",
+      "unread": "권한을 읽지 못했습니다.",
+      "grants": "이 대화에서 허용한 것",
+      "saveFailed": "권한을 저장하지 못했습니다",
+      "source": {
+        "request": "이 요청",
+        "conversation": "이 대화",
+        "project": "프로젝트",
+        "personal": "내 설정",
+        "builtin": "Corral"
+      }
     },
     "autoHarnessDefault": "기본값 사용 · 프로젝트가 개인보다 우선",
     "requestOptions": "요청 옵션",
@@ -4300,7 +4339,13 @@
       "count": "{count, plural, other {체크포인트 #개}}",
       "current": "{label}, 최신",
       "rewindHint": "{label}, Enter로 복원 미리보기"
-    }
+    },
+    "excluded": "되돌리지 않는 파일 {count}개",
+    "excludedReason": {
+      "ambiguous": "다른 변경과 가를 수 없음",
+      "unfinished": "아직 끝나지 않은 명령이 씀"
+    },
+    "excludedMore": "외 {count}개"
   },
   "RunStatus": {
     "environment": "환경",
@@ -6494,8 +6539,6 @@
     "requestFinished": "응답 완료",
     "requestUnconfirmed": "응답 완료 기록 없음",
     "stepDetails": "{step} 상세",
-    "allowedByMode": "모드로 허용",
-    "allowedForRun": "이 실행 동안 허용됨",
     "steps": "{count}단계",
     "failedCount": "실패 {count}",
     "logToggle": "작업 기록 · {state}",
@@ -8062,5 +8105,90 @@
     "passed": "값을 전달했습니다",
     "declined": "요청을 거절했습니다",
     "noLongerCurrent": "이 요청은 더 이상 유효하지 않습니다. 값은 전달되지 않았습니다."
+  },
+  "Grants": {
+    "title": "이 대화에서 허용한 것",
+    "unread": "이 대화에서 허용한 것을 읽지 못했습니다.",
+    "reload": "다시 읽기",
+    "empty": "이 대화에서 허용한 것이 없습니다",
+    "revoke": "거두기",
+    "revokeNamed": "{what} 거두기",
+    "refused": {
+      "busy": "요청이 몰렸습니다. 잠시 뒤 다시 거두세요.",
+      "storage": "저장하지 못했습니다. 다시 거두세요.",
+      "failed": "거두지 못했습니다. 다시 거두세요."
+    },
+    "where": {
+      "execution": "이 작업",
+      "worktree": "워크트리",
+      "project_folder": "원본 폴더",
+      "preview": "미리보기",
+      "project_tool": "프로젝트 도구",
+      "image_profile": "이미지 모델",
+      "artifact": "산출물"
+    }
+  },
+  "Permission": {
+    "label": "권한",
+    "source": {
+      "request": "이 요청에서 고름",
+      "conversation": "이 대화에서 고름",
+      "project": "프로젝트 기본값",
+      "personal": "내 기본값",
+      "builtin": "Corral 기본값"
+    },
+    "asking": "묻는 중",
+    "basis": {
+      "approval": "직접 허용함",
+      "conversation_grant": "이 대화 동안 허용됨",
+      "run_grant": "이 실행 동안 허용됨",
+      "rule": "규칙으로 허용됨",
+      "trust": "신뢰한 등록으로 허용됨"
+    },
+    "detail": {
+      "approval": "이 호출을 한 번 허용했습니다.",
+      "conversation_grant": "실행 #{number}에서 허용한 것을 다시 썼습니다.",
+      "conversation_grantEarlier": "앞선 실행에서 허용한 것을 다시 썼습니다.",
+      "run_grant": "이 실행에서 앞서 허용한 것을 다시 썼습니다.",
+      "rule": "이 실행의 하네스가 허용했습니다: {rules}.",
+      "ruleAt": "정책 {policy}의 규칙 {rule}",
+      "trust": "신뢰한 등록이어서 묻지 않았습니다.",
+      "approvalConversation": "이 대화 동안 허용했습니다."
+    },
+    "reviewed": {
+      "repository": "검토한 내용 · 저장소",
+      "personal": "검토한 내용 · 내 등록"
+    },
+    "reason": {
+      "policy_denied": "규칙이 막았습니다",
+      "approval_declined": "거절했습니다",
+      "mode_restricted": "이 실행 방식에서는 쓸 수 없습니다",
+      "trust_required": "신뢰한 뒤에 쓸 수 있습니다",
+      "needs_working_copy": "워크트리가 있어야 합니다",
+      "invalid_arguments": "인자가 맞지 않습니다",
+      "tool_refused": "허용되지 않았습니다",
+      "tool_target_changed": "대상이 바뀌었습니다",
+      "tool_capacity": "자리가 날 때까지 쓸 수 없었습니다",
+      "tool_cancelled": "취소됐습니다",
+      "tool_timeout": "시간이 다 됐습니다",
+      "tool_failed": "끝내지 못했습니다",
+      "input_refused": "입력이 거절됐습니다",
+      "input_response_failed": "쓸 수 있는 응답을 받지 못했습니다",
+      "input_cancelled": "입력이 취소됐습니다",
+      "input_timeout": "입력의 시간이 다 됐습니다",
+      "check_not_started": "검사를 시작하지 못했습니다",
+      "check_capacity": "검사를 돌릴 자리가 없었습니다",
+      "termination_unconfirmed": "프로세스가 끝났는지 확인하지 못했습니다",
+      "unknown": "끝내지 못했습니다"
+    }
+  },
+  "PermissionDefaults": {
+    "personalTitle": "신뢰한 프로젝트의 새 대화 권한",
+    "projectTitle": "신뢰한 동안 이 프로젝트의 새 대화 권한",
+    "corral": "Corral 기본값",
+    "followsCorral": "Corral의 기본값을 따릅니다.",
+    "unread": "기본값을 읽지 못했습니다.",
+    "reload": "다시 읽기",
+    "saveFailed": "기본값을 저장하지 못했습니다."
   }
 }

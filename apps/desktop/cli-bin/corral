@@ -1,0 +1,11 @@
+#!/bin/sh
+path=$0
+while [ -L "$path" ]; do
+  link=$(readlink "$path") || exit 1
+  case "$link" in
+    /*) path=$link ;;
+    *) path=$(dirname "$path")/$link ;;
+  esac
+done
+runtime=$(CDPATH= cd -P "$(dirname "$path")/.." && pwd) || exit 1
+exec "$runtime/node" "$runtime/server/cli/src/main.js" "$@"

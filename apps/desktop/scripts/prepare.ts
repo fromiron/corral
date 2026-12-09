@@ -109,16 +109,22 @@ function compile(path: string, output = path) {
       mkdirSync(dest, { recursive: true });
       compile(input, dest);
     } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
-      const result = ts.transpileModule(readFileSync(input, 'utf8'), {
-        fileName: input,
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2023,
-          module: ts.ModuleKind.ESNext,
-          rewriteRelativeImportExtensions: true,
-          verbatimModuleSyntax: true,
+      const source = readFileSync(input, 'utf8');
+      const result = ts.transpileModule(
+        path === cliSource
+          ? source.replaceAll("'../../../apps/server/src/", "'../../src/")
+          : source,
+        {
+          fileName: input,
+          compilerOptions: {
+            target: ts.ScriptTarget.ES2023,
+            module: ts.ModuleKind.ESNext,
+            rewriteRelativeImportExtensions: true,
+            verbatimModuleSyntax: true,
+          },
+          transformers: { before: [workerUrls] },
         },
-        transformers: { before: [workerUrls] },
-      });
+      );
       writeFileSync(`${dest.slice(0, -3)}.js`, result.outputText);
       if (input === dest) rmSync(input);
     } else if (input !== dest && entry.isFile()) cpSync(input, dest);
@@ -140,6 +146,7 @@ function compile(path: string, output = path) {
   }
 }
 
+const cliSource = join(root, 'packages/cli/src');
 const internal = new Set<string>([join(staging, 'server')]);
 assertRelocatableRuntime(staging);
 function collectInternalPackages(modules: string) {
@@ -195,6 +202,10 @@ try {
 const helperName = helperFileName(target.platform);
 mkdirSync(join(localAi, 'bin'), { recursive: true });
 cpSync(join(helperCrate, 'target/release', helperName), join(localAi, 'bin', helperName));
+const cliOutput = join(staging, 'server/cli/src');
+mkdirSync(cliOutput, { recursive: true });
+compile(cliSource, cliOutput);
+cpSync(join(desktop, 'cli-bin'), join(staging, 'bin'), { recursive: true });
 compile(join(desktop, 'src'), dist);
 cpSync(join(desktop, 'src/sidecar.mjs'), join(staging, 'server/sidecar.mjs'));
 // The server entry is also the deployed root package, not a dependency of itself.
@@ -208,7 +219,7 @@ writeFileSync(
 const bundledNode = join(staging, target.node);
 cpSync(process.execPath, bundledNode);
 cpSync(join(desktop, 'build/icon.png'), join(staging, 'icon.png'));
-cpSync(join(root, 'apps/studio/dist'), join(staging, 'studio'), { recursive: true });
+cpSync(join(root, 'apps/studio/dist'), join(staging, 'apps/studio/dist'), { recursive: true });
 cpSync(join(root, 'THIRD-PARTY-NOTICES'), join(staging, 'THIRD-PARTY-NOTICES'), {
   recursive: true,
 });
@@ -259,5 +270,5 @@ writeFileSync(
   ),
 );
 console.log(
-  `Prepared ${target.platform} ${target.arch} runtime: Node ${NODE_VERSION}, SQLite, both Pi workers, local AI assets and helper, PTY runtime and Studio; ${inventory.files} physical files, zero links.`,
+  `Prepared ${target.platform} ${target.arch} runtime: Node ${NODE_VERSION}, SQLite, both Pi workers, local AI assets and helper, PTY runtime, Studio and the corral CLI; ${inventory.files} physical files, zero links.`,
 );

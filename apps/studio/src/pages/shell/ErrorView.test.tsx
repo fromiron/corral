@@ -6,7 +6,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { ServerUnreachable } from '../../sessionConnection.ts';
-import { ErrorView, PageErrorView } from './RootLayout.tsx';
+import { ErrorView, PageErrorView, SessionMissingView } from './RootLayout.tsx';
 
 vi.mock('@tanstack/react-router', async (original) => ({
   ...(await original<typeof import('@tanstack/react-router')>()),
@@ -57,6 +57,38 @@ it('keeps the server’s reason for any other failure', async () => {
 it('says an unreachable server in the page’s words alone', async () => {
   expect(await show(new ServerUnreachable())).toBe(messages.Studio.connectionFailed);
 });
+
+it.each(['at startup', 'inside a page'])(
+  'reopens the current desktop workspace after session expiry %s',
+  async (where) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const reopenWorkspace = vi.fn(async () => {});
+    vi.stubGlobal('corralDesktop', { reopenWorkspace });
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    cleanup.push(async () => {
+      await act(async () => root.unmount());
+    });
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages}>
+          {where === 'at startup' ? (
+            <SessionMissingView />
+          ) : (
+            <PageErrorView
+              error={new ApiError(401, 'SESSION_INVALID', 'expired')}
+              reset={() => {}}
+            />
+          )}
+        </IntlProvider>,
+      ),
+    );
+    const action = container.querySelector('button');
+    expect(action?.textContent).toBe('Reopen workspace');
+    await act(async () => action?.click());
+    expect(reopenWorkspace).toHaveBeenCalledOnce();
+  },
+);
 
 it('is every page’s error view, so a page that fails keeps the sidebar and top bar', async () => {
   const { createStudioRouter } = await import('../../router.tsx');
