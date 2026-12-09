@@ -8,6 +8,8 @@
 
 실행 중에는 실행·승인·취소 정리에 필요한 본문을 유지한다. Run이 종료되고 모든 실행과 effect가 정리된 뒤 최종 결과, 단계 결과 및 기본 길이 가리키는 비공개 근거(취소된 작업의 초안 포함)를 유지하며 나머지 중간 산출물과 내부 실행 본문을 해제한다. 단계 결과는 노드마다 마지막으로 완료 제출한 버전, 파일 체크포인트가 있는 Loop 회차에 전달한 직전 결과와 [포크](features/fork-and-breakpoints.md#포크)가 복사해 온 버전이다. 같은 세션에서 더 최근에 시작한 Run이 성공적인 최종 결과를 확정하면 앞선 Run의 최종 본문과 단계 결과도 해제한다. 기본 길의 근거로 연결된 버전은 이후에도 비공개 기록에서 읽을 수 있다. 예외는 [그때 파일로 포크](features/fork-and-breakpoints.md#그때-파일로-포크)의 원래 Run이다: 거기서 갈라 나온 가지 대화가 하나라도 남아 있는 동안 그 Run의 최종 본문과 단계 결과는 유지하고, 마지막 가지 대화가 지워진 뒤에는 보통 규칙으로 돌아간다(같은 세션에 더 최근의 성공 Run이 있으면 다음 정리 때 해제한다). 보관하거나 부모에 합친 가지 대화는 남아 있는 것이다. 실패한 새 Run은 앞선 최종 결과를 대체하지 않는다. 세션이 없는 Run은 자신의 최종 결과를 유지한다. 바이너리 산출물에도 같은 규칙을 적용한다. 회의는 참여자별 최신 최종 답변과 다음 발언에 필요한 최신 실행 컨텍스트 하나 및 그 의존 본문만 유지한다. 참여자의 새 답변이 확정되면 앞선 컨텍스트는 해제하며, 이 운영 컨텍스트를 산출물 조회·export로 제공하지 않는다. 회의 기록은 산출물 보관과 분리한다. 종료된 회의 Run마다 본문을 해제하기 전에 그 답변 텍스트 하나를 회의 기록으로 저장하고, 앞선 답변의 산출물 본문이 해제된 뒤에도 회의 화면은 이 저장한 답변을 보여 준다. 참여자에게 보낸 라운드 지시는 저장하지 않는다.
 
+[중단된 작업 이어가기](features/interrupted-work.md)에 사용할 runtime 본문은 부팅 때 이어가기 결정을 마치고 정리한다. 운영 문맥은 산출물 조회·검색·내보내기로 열리지 않는다.
+
 본문 해제는 불변 본문 수정의 예외가 아니라 명시적인 수명 종료이며, 해제된 ID는 다시 저장할 수 없다. `artifact.content_released` 이벤트는 해제된 산출물 ID와 사유를 기록하며 메타데이터·hash·생성/전달 관계를 삭제하지 않는다. 본문 조회·복사·export는 해제된 본문을 반환하지 않고, 클라이언트는 이전에 캐시한 본문도 표시하지 않는다. 본문에서 파생된 전문 검색 행도 같은 트랜잭션에서 폐기하며, 다음 검색은 현재 조회 가능한 결과와 일반 대화만 다시 색인한다. 이전 버전의 검색 복사본은 스키마 갱신 시 비우고 원본 일반 대화 항목은 유지한다. 현재 실행의 유효한 입력·승인 대상과 현재 최종 결과는 계속 조회할 수 있다.
 
 일반 대화의 연속성은 산출물 보관과 분리한다. 종료된 일반 Run마다 원래 요청과 대표 답변 한 개만 대화 차례로 저장한다. 모든 산출물·버전·모델 응답을 대화로 복사하지 않는다. 후속 대화는 이 요청·답변을 기존 크기 제한 안에서 사용하며 산출물 본문 복구 수단으로 노출하지 않는다.
@@ -329,7 +331,6 @@ steer receipt의 applied는 입력 dispatch 확인을 의미한다. 품질 준�
 | RUN_ALREADY_ACTIVE | 409 | workspace에 이미 활성 Run이 있음. 새 Run과 effect 없음 (구현 중 추가) |
 | RESOURCE_CAPACITY | 409 | 동적 자식/응답 worker 용량 예약 실패. 부모를 무기한 대기에 넣지 않음. 로컬 번들을 설치 중·계산 중에 제거하려 할 때와 계산 중에 회의 분석 장치를 바꾸려 할 때도 이 코드다([로컬 AI](features/local-intelligence.md)). 파일과 프로세스는 그대로다 |
 | CRITERIA_CHANGE_REQUIRES_NEW_RUN | 409 | Loop가 이미 종료되어 완료 기준 변경은 새 Run 필요 |
-| RESTART_NOT_ALLOWED | 409 | 부모가 더 이상 대기하지 않거나 downstream 진행 |
 | APPROVAL_STALE | 409 | 대상/기준 버전 변경 또는 이미 해결 |
 | LIMIT_REACHED | 409 | 새 effect admission 불가; 별도 approval/상한 변경 필요 |
 | STORAGE_UNAVAILABLE | 503 | 사실 기록이 불가하므로 신규 admission 닫음 |
@@ -366,6 +367,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `breakpoints.changed` | nodeIds. Run의 중단점 목록 전체([중단점](features/fork-and-breakpoints.md#중단점)) |
 | `run.state_changed` | from,to,reasonCode |
 | `run.interrupted` | previousStatus,backendSessionId |
+| `run.recovery_decided` | [중단된 작업 이어가기](features/interrupted-work.md)의 결정. 후속 실행의 `run.started.recoveryOf`로 연결한다. |
 | `execution.created` | parentExecutionId,nodeId,taskId,attemptNo,depth,iterationId,advisor(Outrider 실행 단위일 때만 `true`) |
 | `execution.state_changed` | from,to,activity,waitingOn |
 | `execution.settled` | outcome,terminationMode,error |

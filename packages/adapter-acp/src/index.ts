@@ -5,6 +5,7 @@ import {
   ReviewArtifact,
 } from '@corral/contracts';
 import { type ReviewConfig, runReview, type SnapshotFile } from './reviewer.ts';
+import { AcpWorkerLost } from './transport.ts';
 
 export interface AcpBinding extends ReviewConfig {
   roleId: string;
@@ -82,6 +83,9 @@ export function codexReviewer(binding: AcpBinding): AgentAdapter {
           (error): AgentSettlement => ({
             outcome: cancelled ? 'cancelled' : 'failed',
             error: 'ACP review did not complete',
+            ...(!cancelled && error instanceof AcpWorkerLost
+              ? { interruption: { kind: 'adapter_worker_lost' as const } }
+              : {}),
             terminationMode:
               error?.message === 'ACP termination unconfirmed'
                 ? 'unconfirmed'

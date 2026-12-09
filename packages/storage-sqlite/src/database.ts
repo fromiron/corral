@@ -1231,6 +1231,36 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       PRIMARY KEY(session_id,goal_id)
     ) STRICT;`,
   },
+  {
+    name: '0078_interrupted_work',
+    sql: `CREATE TABLE IF NOT EXISTS run_interruptions (
+      source_run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      details_json TEXT NOT NULL CHECK(json_valid(details_json)),
+      status TEXT NOT NULL CHECK(status IN ('pending','continued','refused')),
+      successor_run_id TEXT UNIQUE,
+      decision_json TEXT CHECK(decision_json IS NULL OR json_valid(decision_json))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS run_recovery_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+      revision INTEGER NOT NULL
+    ) STRICT;
+    INSERT OR IGNORE INTO run_recovery_settings VALUES(1,1,0);`,
+  },
+  {
+    name: '0079_pull_request_comment_watches',
+    sql: `CREATE TABLE IF NOT EXISTS pull_request_comment_events (
+      id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL, head_sha TEXT NOT NULL, at TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('wake','stopped','skipped')), reason TEXT,
+      sources_json TEXT CHECK(json_valid(sources_json)), entry_id TEXT, attachment_sha TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS pull_request_comment_events_by_session ON pull_request_comment_events(session_id, id);`,
+    data: (db) =>
+      addColumns(db, 'pull_request_watches', {
+        comment_watch_json:
+          'TEXT CHECK(comment_watch_json IS NULL OR json_valid(comment_watch_json))',
+      }),
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

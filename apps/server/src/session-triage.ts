@@ -133,6 +133,9 @@ export class SessionTriage {
           END AS reason
         FROM runs r JOIN run_events e ON e.run_id=r.id
         WHERE r.session_id=@id AND json_extract(e.event_json,'$.recordedAt')>@after
+          AND NOT EXISTS (SELECT 1 FROM run_interruptions i WHERE i.source_run_id=r.id
+            AND json_extract(i.details_json,'$.reason')='conversation_settled'
+            AND e.seq>json_extract(i.details_json,'$.sourceSeq'))
         UNION ALL SELECT started_at, 'activity' FROM runs WHERE session_id=@id
         UNION ALL SELECT json_extract(entry.value,'$.createdAt'),
           CASE WHEN json_extract(entry.value,'$.pullRequest.number') IS NULL

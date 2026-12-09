@@ -42,6 +42,7 @@ import {
   type PullRequestImages,
   prepareImages,
 } from './images.ts';
+import { type CommentRead, readPullRequestRemarks } from './remarks.ts';
 import {
   headInRepository,
   resolveStack,
@@ -81,12 +82,18 @@ export interface PullRequestDeps {
   imageSize?(sessionId: string, id: string): Promise<number>;
   image?(sessionId: string, id: string): Promise<Buffer>;
   evidence?(sessionId: string): Promise<PullRequestEvidence> | PullRequestEvidence;
+  commentWatchStartedAt?(
+    sessionId: string,
+    context: PullRequestWatchContext,
+    number: number,
+  ): string | null;
   observe?(
     sessionId: string,
     context: PullRequestWatchContext,
     prs: RawPr[],
     source: 'screen' | 'server',
     open?: RawPr | null,
+    comments?: CommentRead,
   ): Promise<unknown> | unknown;
   now(): string;
   wakeLog?(sessionId: string, number: number): PullRequestWakeEvent[];
@@ -306,6 +313,20 @@ export class PullRequestService {
           if (direct !== 'missing') prs = [direct, ...prs];
         }
       }
+      const open = this.chosen(sessionId, local.branch, prs);
+      const startedAt =
+        open &&
+        source === 'server' &&
+        this.deps.commentWatchStartedAt?.(sessionId, local, open.number);
+      const comments =
+        startedAt && open
+          ? {
+              startedAt,
+              result: await readPullRequestRemarks(this.deps.gh, local.repo, open.number).catch(
+                () => null,
+              ),
+            }
+          : undefined;
       const current = await this.local(sessionId);
       if ('kind' in current) return current;
       if (
@@ -317,14 +338,17 @@ export class PullRequestService {
       local = current;
       kept = { local, prs, observedAt: this.deps.now() };
       this.remote.set(sessionId, kept);
-      if (source !== 'passive')
+      if (source !== 'passive') {
+        const selected = this.chosen(sessionId, local.branch, prs);
         await this.deps.observe?.(
           sessionId,
           local,
           prs,
           source,
-          this.chosen(sessionId, local.branch, prs),
+          selected,
+          selected?.number === open?.number ? comments : undefined,
         );
+      }
       if (source === 'screen') await this.readStack(sessionId, local);
     }
     const branch = local.branch;
