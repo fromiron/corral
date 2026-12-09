@@ -4389,7 +4389,31 @@
       "ambiguous": "다른 변경과 가를 수 없음",
       "unfinished": "아직 끝나지 않은 명령이 씀"
     },
-    "excludedMore": "외 {count}개"
+    "excludedMore": "외 {count}개",
+    "run": {
+      "action": "이 실행 전으로 되돌리기",
+      "title": "{run} 전으로 되돌리기",
+      "files": "파일 {count}개",
+      "change": {
+        "reverted": "되돌아감",
+        "restored": "다시 생김",
+        "removed": "지워짐"
+      },
+      "kept": "지금 상태는 먼저 체크포인트로 저장합니다.",
+      "matches": "이미 이 실행 전과 같습니다.",
+      "confirm": {
+        "workingCopy": "워크트리 되돌리기",
+        "original": "원본 폴더 되돌리기"
+      },
+      "done": {
+        "workingCopy": "워크트리를 {run} 전으로 되돌렸습니다.",
+        "original": "원본 폴더를 {run} 전으로 되돌렸습니다."
+      },
+      "unread": "되돌릴 내용을 읽지 못했습니다.",
+      "reread": "다시 읽기",
+      "changed": "목록을 읽은 뒤 파일이 바뀌어 되돌리지 않았습니다.",
+      "failed": "되돌리지 못했습니다."
+    }
   },
   "RunStatus": {
     "environment": "환경",

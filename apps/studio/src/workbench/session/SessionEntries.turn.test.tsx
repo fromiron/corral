@@ -47,6 +47,13 @@ vi.mock('../../pages/Workbench.tsx', () => ({
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('../RunChanges.tsx', () => ({ RunChanges: () => null }));
+vi.mock('../RunRestore.tsx', () => ({
+  RunRestoreOffer: ({ runId, name }: { runId: string; name: string }) => (
+    <span data-testid="restore-offer" data-run={runId}>
+      {name}
+    </span>
+  ),
+}));
 vi.mock('../../pages/changes/ReviewPage.tsx', () => ({
   ProofBriefHero: ({ sessionId, onOpen }: { sessionId: string; onOpen: () => void }) => (
     <button type="button" data-testid="brief-hero" data-session={sessionId} onClick={onOpen}>
@@ -509,6 +516,17 @@ it('only the newest finished run offers its brief, as one row that opens the Cha
   expect(heroes[0]?.getAttribute('data-session')).toBe('session_turn');
   await act(async () => heroes[0]?.click());
   expect(onPanel).toHaveBeenCalledExactlyOnceWith('changes', { brief: true });
+});
+
+it('a finished run offers its restore under its own name, and none does while a run of the conversation works', async () => {
+  const f = await show(entry());
+  const offer = f.container.querySelector('[data-testid="restore-offer"]');
+  expect(offer?.getAttribute('data-run')).toBe('run_turn');
+  expect(offer?.textContent).toBe('Run #2');
+  const working = await show(entry(), {
+    runs: [...runs, { ...runs[1], runId: 'run_next', status: 'running' } as RunSummary],
+  });
+  expect(working.container.querySelector('[data-testid="restore-offer"]')).toBeNull();
 });
 
 it('a run of a session whose checks are not known offers no brief', async () => {

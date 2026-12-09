@@ -336,6 +336,7 @@ export function WorkTab({
                     run={run}
                     number={runs.findIndex((item) => item.runId === run.runId) + 1}
                     latest={runs.at(-1)?.runId === run.runId}
+                    held={Boolean(liveRunId)}
                     artifactMetadataVersion={artifactMetadataVersion}
                     onPanel={onPanel}
                   />

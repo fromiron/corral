@@ -11,6 +11,7 @@ import {
   PopoverTrigger,
   Skeleton,
   Tooltip,
+  useSize,
 } from '@corral/react/components';
 import { PanelRight, Pencil, Settings } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useEffect, useState } from 'react';
@@ -28,6 +29,7 @@ import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
 import { SentQuotes } from '../ReplySelection.tsx';
 import { RunChanges } from '../RunChanges.tsx';
 import { RunMessage } from '../RunMessage.tsx';
+import { RunRestoreOffer } from '../RunRestore.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { TextAttachmentList } from '../TextAttachments.tsx';
 import { CHECKS_CHANGED } from '../workspaceEvents.ts';
@@ -153,6 +155,7 @@ export function EntryCard({
         number={runs.findIndex((item) => item.runId === run.runId) + 1}
         nested
         latest={runs.at(-1)?.runId === run.runId}
+        held={!canResend}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
         endActions={
@@ -288,6 +291,11 @@ export function EntryCard({
 /** A run with its status and, once it has one, its final result. */
 /** Each ended run's latest check of its own end state, when the session has checks. */
 type RunCheck = { name: string; state: 'running' | 'passed' | 'failed' | 'error' } | null;
+const GHOST_EDGE = {
+  default: { pull: '-ml-3', push: 'ml-3' },
+  compact: { pull: '-ml-2', push: 'ml-2' },
+};
+
 export const RunChecks = createContext<{ known: boolean; of: (runId: string) => RunCheck }>({
   known: false,
   of: () => null,
@@ -364,6 +372,7 @@ export function RunCard({
   artifactMetadataVersion,
   nested = false,
   latest = false,
+  held = false,
   onPanel,
   endActions,
 }: {
@@ -373,6 +382,7 @@ export function RunCard({
   artifactMetadataVersion: string;
   nested?: boolean;
   latest?: boolean;
+  held?: boolean;
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: ReactNode;
@@ -384,6 +394,7 @@ export function RunCard({
   const check = checks.of(run.runId);
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
   const name = number > 0 ? t('runNumber', { number }) : run.runId;
+  const edge = useSize().variant === 'compact' ? GHOST_EDGE.compact : GHOST_EDGE.default;
   return (
     <section
       aria-label={name}
@@ -431,8 +442,17 @@ export function RunCard({
         }
       />
       {/* Only a session with a working copy has changes to review (its checks are known). */}
-      {ended && checks.known && run.sessionId ? (
-        <RunChanges sessionId={run.sessionId} runId={run.runId} />
+      {ended && run.sessionId ? (
+        <div className={`flex flex-wrap items-center gap-y-1 empty:hidden ${edge.pull}`}>
+          {checks.known ? (
+            <div className={edge.push}>
+              <RunChanges sessionId={run.sessionId} runId={run.runId} />
+            </div>
+          ) : null}
+          {held ? null : (
+            <RunRestoreOffer sessionId={run.sessionId} runId={run.runId} name={name} />
+          )}
+        </div>
       ) : null}
       {ended && checks.known && run.sessionId && latest ? (
         <ProofBriefHero
