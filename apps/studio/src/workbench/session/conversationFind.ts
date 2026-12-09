@@ -93,7 +93,7 @@ function collect(timeline: HTMLElement, rows: readonly FindRow[], query: string)
     const replies = root
       ? Array.from(
           root.querySelectorAll<HTMLElement>(
-            '[data-reply-body], [data-testid="chat-result"] .corral-markdown',
+            '[data-reply-body], div[data-testid="chat-result"] .corral-markdown',
           ),
         ).filter((node) => !node.parentElement?.closest('[data-reply-body]'))
       : [];

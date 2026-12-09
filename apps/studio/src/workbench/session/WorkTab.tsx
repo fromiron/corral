@@ -226,13 +226,6 @@ export function WorkTab({
   }, [arrival, arrivalRow, runsListed, session.sessionId]);
   return (
     <AdviceArrival.Provider value={arrival}>
-      <ConversationFind
-        key={session.sessionId}
-        session={session}
-        loose={loose}
-        runOnly={placement.runOnly}
-        revision={artifactMetadataVersion}
-      />
       {/* The conversation's one selection listener; its toolbar floats over the rows. */}
       {workspaceId ? (
         <ReplySelection
@@ -417,6 +410,13 @@ export function WorkTab({
           </section>
         </ChatView>
       </DelegationConversation.Provider>
+      <ConversationFind
+        key={session.sessionId}
+        session={session}
+        loose={loose}
+        runOnly={placement.runOnly}
+        revision={artifactMetadataVersion}
+      />
     </AdviceArrival.Provider>
   );
 }

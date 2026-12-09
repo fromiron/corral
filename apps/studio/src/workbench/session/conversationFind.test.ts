@@ -11,7 +11,7 @@ it('marks consecutive text nodes, follows a streaming reply, and reveals an alre
   const timeline = document.createElement('div');
   document.body.append(timeline);
   timeline.innerHTML =
-    '<div data-chat-item="a"><div data-reply-body><p>one <strong>match</strong> here</p><button>one match</button></div></div>';
+    '<div data-chat-item="a"><div data-reply-body><p>one <strong>match</strong> here</p><button>one match</button></div><details open data-testid="chat-result"><p class="corral-markdown">one match in a check report</p></details></div>';
   const highlights = new Map<string, Set<Range>>();
   vi.stubGlobal('CSS', { highlights });
   vi.stubGlobal(
