@@ -110,6 +110,7 @@ export {
   Square,
   SquarePen,
   Sun,
+  Target,
   Terminal,
   TextSearch,
   Trash2,

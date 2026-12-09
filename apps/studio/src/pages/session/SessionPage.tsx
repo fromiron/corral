@@ -293,6 +293,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     search.run,
     session.revision,
     session.entries,
+    session.goalRevision,
   );
   useEffect(() => setCurrentProject(session.projectId), [session.projectId]);
   const team = corrals.find((c) => c.corralId === session.corralId) ?? null;

@@ -11,6 +11,7 @@ export function useSessionRuns(
   selectedRunId: string | undefined,
   revision: number,
   entries: readonly SessionEntry[],
+  goalRevision = 0,
 ) {
   const { transport, repository } = useServices();
   const router = useRouter();
@@ -43,7 +44,7 @@ export function useSessionRuns(
   }
   const refreshRead = useRef(() => {});
   const refresh = useCallback(() => refreshRead.current(), []);
-  const persistedState = canonicalJson([revision, entries]);
+  const persistedState = canonicalJson([revision, entries, goalRevision]);
   if (answered.state === null || answered.state === persistedState)
     shown.current = Math.max(shown.current, answered.asking);
   useEffect(() => {
@@ -66,7 +67,9 @@ export function useSessionRuns(
           const asking = readsAsked.current;
           const session = await repository.getSession(sessionId);
           if (!current()) return;
-          const nextState = session ? canonicalJson([session.revision, session.entries]) : null;
+          const nextState = session
+            ? canonicalJson([session.revision, session.entries, session.goalRevision ?? 0])
+            : null;
           setAnswered((latest) => (asking > latest.asking ? { asking, state: nextState } : latest));
           if (nextState && nextState !== knownState) {
             await router.invalidate();

@@ -210,6 +210,7 @@ export function ChatView({
   children,
   items,
   composer,
+  head,
   header,
   aside,
   centerEmpty = false,
@@ -232,6 +233,7 @@ export function ChatView({
    */
   tray?: ReactNode;
   composer: ReactNode;
+  head?: ReactNode;
   header?: ReactNode;
   /** Read a long header (meeting records) without displacing the composer. */
   expandedHeader?: boolean;
@@ -763,6 +765,7 @@ export function ChatView({
           </div>
         </div>
       ) : null}
+      {head}
       <section
         ref={timeline}
         hidden={expandedHeader}

@@ -18,7 +18,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
-import { Archive, CircleHelp } from '@corral/react/icons';
+import { Archive, CircleHelp, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
   type ClipboardEvent,
@@ -143,6 +143,8 @@ import { useSessionSettings } from './composer/useSessionSettings.ts';
 import { useSettledAppearance } from './settle.ts';
 import { useActiveExecutionCount, useCommandSending } from './useActivity.ts';
 
+const GOAL_COMMAND = 'composer:goal';
+
 /**
  * The composer (features/composer-flow.md "화면 틀"): one component for a conversation and a
  * meeting. Both draw the same card; the send target adapter decides where a send goes — the join
@@ -177,6 +179,7 @@ function SessionComposer({
   queued,
   onChange,
   onSent,
+  onGoalShown,
   onRunStarted,
   reference,
   onReferenceUsed,
@@ -199,6 +202,7 @@ function SessionComposer({
   onChange: () => void;
   /** The person sent. The conversation follows the end again. */
   onSent?: () => void;
+  onGoalShown?: () => void;
   onRunStarted?: (runId: string) => void;
   reference: FileReference | null;
   onReferenceUsed: () => void;
@@ -219,6 +223,7 @@ function SessionComposer({
   useShortcutBindings();
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
+  const tGoal = useTranslations('Goal');
   const format = useFormatter();
   const destinationId = useId();
   const tr = useTranslations('Reins');
@@ -468,7 +473,7 @@ function SessionComposer({
   const send = async (pick: { role: SendKeyRole } | { choice: SendChoice }, readOnly = false) => {
     if (pinning) return;
     const typed = valueCommand(text, slashCommands);
-    if (typed) {
+    if (typed && typed.command.id !== GOAL_COMMAND) {
       if (typed.command.disabled) return busy ? undefined : setNotice(typed.command.hint ?? null);
       if (!typed.command.multiline) onText('');
       return void typed.command.run(typed.value);
@@ -477,11 +482,13 @@ function SessionComposer({
     const body = text.trim();
     const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
     const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
-    const goal =
-      how.intent === 'next' && services.mode === 'server'
+    const typedGoal =
+      services.mode === 'server'
         ? parseGoalCommand(body, [...references, ...attachments, ...images])
         : null;
-    const goalControl = goal?.kind === 'show' || goal?.kind === 'clear';
+    const goalControl = typedGoal?.kind === 'show' || typedGoal?.kind === 'clear';
+    const goal = goalControl || how.intent === 'next' ? typedGoal : null;
+    if (typedGoal && !goal) return busy ? undefined : setNotice(tGoal('newRequestOnly'));
     const now = availableFor(how.intent, explicitQueue);
     if (
       !body ||
@@ -524,7 +531,7 @@ function SessionComposer({
       },
       {
         body,
-        intent: how.intent,
+        intent: goalControl ? 'next' : how.intent,
         delivery: how.delivery,
         steerTarget,
         references,
@@ -539,6 +546,10 @@ function SessionComposer({
     );
     if (!mounted.current) return;
     setLowered(outcome.lowered);
+    if (goal?.kind === 'show') {
+      if (session.goal) onGoalShown?.();
+      else setNotice(tGoal('none'));
+    }
     if (outcome.startedRunId) onRunStarted?.(outcome.startedRunId);
   };
 
@@ -1061,6 +1072,21 @@ function SessionComposer({
       hint: tc('stash.empty'),
       run: (value) => void stashText(value ?? ''),
     },
+    ...(services.mode === 'server'
+      ? [
+          {
+            id: GOAL_COMMAND,
+            title: tGoal('command'),
+            group: tc('groupRequest'),
+            slash: 'goal',
+            icon: Target,
+            keywords: ['goal', '목표'],
+            takesValue: true,
+            multiline: true,
+            run: (value?: string) => onText(value ? `/goal ${value}` : '/goal '),
+          },
+        ]
+      : []),
   ];
   useRegisterCommands('composer-context', contextCommands);
   useRegisterCommands(

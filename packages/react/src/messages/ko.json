@@ -3075,6 +3075,39 @@
       "uncertain": "파일 {count, number}개는 되돌렸는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
     }
   },
+  "Goal": {
+    "name": "목표",
+    "more": "+{count, number}",
+    "record": "목표 기록",
+    "criteria": "기준",
+    "rounds": "회차",
+    "round": "{round, number}회차",
+    "roundOf": "{round, number}/{total, number}",
+    "roundsLabel": "{round, number}회차, 최대 {total, number}회차",
+    "state": {
+      "working": "진행 중",
+      "judging": "판정 중",
+      "queued": "다음 회차 대기",
+      "met": "달성",
+      "continuation_limit": "횟수를 다 씀",
+      "judgement_unavailable": "판정 못 함",
+      "work_failed": "작업 실패",
+      "stopped": "멈춤",
+      "cleared": "지움"
+    },
+    "verdict": {
+      "met": "달성",
+      "unmet": "미달",
+      "undetermined": "판정 불가"
+    },
+    "stop": "중지",
+    "stopLabel": "목표 중지",
+    "clearLabel": "목표 지우기",
+    "refused": "목표가 받아들이지 못했습니다. 다시 해 보세요.",
+    "none": "목표가 없습니다",
+    "command": "목표 정하기",
+    "newRequestOnly": "목표는 새 요청으로 시작합니다. 실행이 끝난 뒤에 보내세요."
+  },
   "Workbench": {
     "sidebar": "프로젝트와 대화",
     "collapseSidebar": "사이드바 숨기기",

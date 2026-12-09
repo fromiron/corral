@@ -3075,6 +3075,39 @@
       "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the original folder."
     }
   },
+  "Goal": {
+    "name": "Goal",
+    "more": "+{count, number}",
+    "record": "Goal record",
+    "criteria": "Criteria",
+    "rounds": "Rounds",
+    "round": "Round {round, number}",
+    "roundOf": "{round, number}/{total, number}",
+    "roundsLabel": "Round {round, number} of {total, number}",
+    "state": {
+      "working": "Working",
+      "judging": "Judging",
+      "queued": "Next round queued",
+      "met": "Met",
+      "continuation_limit": "Out of rounds",
+      "judgement_unavailable": "Not judged",
+      "work_failed": "Work failed",
+      "stopped": "Stopped",
+      "cleared": "Cleared"
+    },
+    "verdict": {
+      "met": "Met",
+      "unmet": "Not met",
+      "undetermined": "Undetermined"
+    },
+    "stop": "Stop",
+    "stopLabel": "Stop goal",
+    "clearLabel": "Clear goal",
+    "refused": "The goal did not take that. Try again.",
+    "none": "No goal is set",
+    "command": "Set a goal",
+    "newRequestOnly": "A goal starts as a new request. Send it when the run ends."
+  },
   "Workbench": {
     "sidebar": "Projects and conversations",
     "collapseSidebar": "Hide the sidebar",
