@@ -3,7 +3,11 @@ import { redactPortableText } from './redact.ts';
 import type { ConversationGrantKey, RunStore, StoredConversationGrant } from './store/run-store.ts';
 
 export function grantDisplaySummary(text: string) {
-  return redactPortableText(text).replace(/\s+/gu, ' ').trim().slice(0, 200);
+  const preview = text.replace(
+    /((?:^|[\s"'`])(?:--?[\w-]*(?:token|secret|password|api[-_]?key|credential|authorization)["'`]?[\s=]+|authorization:\s*))[\s\S]+$/iu,
+    '$1[redacted]',
+  );
+  return redactPortableText(preview).replace(/\s+/gu, ' ').trim().slice(0, 200);
 }
 
 export function sameGrantKey(a: ConversationGrantKey, b: ConversationGrantKey) {
