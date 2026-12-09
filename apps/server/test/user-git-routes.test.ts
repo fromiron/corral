@@ -25,6 +25,7 @@ import {
 import { type Db, openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as userGit from '../src/files/user-git.ts';
 import { startCorralServer } from '../src/index.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
 
@@ -953,6 +954,13 @@ it('records parent merge evidence when Git status reads a child commit into its 
   git(parent.path, 'merge', '--ff-only', branch);
   await s.status(parent.prefix);
   expect((await read()).triage).toMatchObject({ settled: true, reason: 'parent_merged' });
+  const generation = (await s.workspaces.worktree(sessionId))!.copyGeneration;
+  const kept = await reclaim(s, { sessionId, path: child, prefix: '', generation }, 'merged_child');
+  expect(await kept.json()).toMatchObject({
+    outcome: 'kept',
+    reasons: expect.arrayContaining([expect.objectContaining({ kind: 'retained_checkpoint' })]),
+  });
+  expect(existsSync(child)).toBe(true);
 });
 
 it('notifies the session of a ready preview and its stop through the lifecycle stream', async () => {
@@ -1586,4 +1594,39 @@ it('worktree cleanup evaluates the child separately using its settled parent and
     parentSessionId: parent.sessionId,
   });
   expect(await s.workspaces.worktree(sessionId)).toBeTruthy();
+}, 60000);
+
+it('worktree cleanup keeps the copy when its rule is turned off during the final inspection', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [copy] = s.copies;
+  assert(copy);
+  clock.advance(3 * day);
+  const entered = new Gate();
+  const done = new Gate();
+  const read = userGit.readUserGitStatus;
+  const capture = vi
+    .spyOn(userGit, 'readUserGitStatus')
+    .mockImplementation(async (root, options) => {
+      if (root === copy.path) {
+        entered.open();
+        await done.wait();
+      }
+      return read(root, options);
+    });
+  try {
+    await cleanupRules(s, { worktreeAfterDays: 1 });
+    await entered.wait();
+    await cleanupRules(s, {});
+    done.open();
+    await cleanupReceipt(s, copy.sessionId, {
+      outcome: 'kept',
+      rule: 'inactive',
+      reasons: [{ kind: 'rule_disabled' }],
+    });
+    expect(existsSync(copy.path)).toBe(true);
+  } finally {
+    done.open();
+    capture.mockRestore();
+  }
 }, 60000);

@@ -176,6 +176,7 @@ export type WorktreeCleanupReason =
         | 'not_merged'
         | 'new_commits'
         | 'rule_disabled'
+        | 'rule_changed'
         | 'remove_failed';
     };
 export interface WorktreeCleanupReceipt {

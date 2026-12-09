@@ -20,4 +20,4 @@
 
 `GET /api/v1/projects/:projectId/worktree-candidates`에서 읽은 행의 `sessionId`, `copyGeneration`과 새 `commandId`를 사용한다. `POST /api/v1/projects/:projectId/worktree-candidates/:sessionId/remove`에 `{ commandId, copyGeneration }`을 보내면 서버는 해당 세대의 보호 이유를 삭제 직전에 다시 확인하고 영수증을 돌려준다. 같은 명령을 다시 보내면 같은 영수증을 읽는다. 다른 대상이나 세대로 명령 ID를 재사용하거나 사본이 교체됐으면 `REVISION_CONFLICT`다.
 
-`GET /api/v1/projects/:projectId/worktree-cleanup/receipts`에서 최근 기록을 읽는다. 기록은 명령 ID, 프로젝트·대화 ID, 사본 세대, 시각, 실행 계기, 해당 규칙, 결과(`removed` 또는 `kept`)와 보존 이유를 담는다. 규칙의 조건을 채우지 않은 사본은 그 이유를 남긴다. 규칙이 모두 꺼져 있으면 자동 정리가 사본을 읽거나 처리하지 않는다. 결과는 프로젝트에 남아 서버를 다시 열거나 대화를 지운 뒤에도 읽을 수 있다. 후보 목록과 자동 정리는 같은 [보호 이유](../workbench.md#문맥형-설정)를 적용한다.
+`GET /api/v1/projects/:projectId/worktree-cleanup/receipts`에서 최근 기록을 읽는다. 기록은 명령 ID, 프로젝트·대화 ID, 사본 세대, 시각, 실행 계기, 해당 규칙, 결과(`removed` 또는 `kept`)와 보존 이유를 담는다. 규칙의 조건을 채우지 않은 사본은 그 이유를 남긴다. 확인하는 동안 해당 규칙을 끄거나 기간을 바꾸면 그 판정으로 사본을 지우지 않고 설정이 바뀐 이유를 기록한다. 규칙이 모두 꺼져 있으면 자동 정리가 사본을 읽거나 처리하지 않는다. 결과는 프로젝트에 남아 서버를 다시 열거나 대화를 지운 뒤에도 읽을 수 있다. 후보 목록과 자동 정리는 같은 [보호 이유](../workbench.md#문맥형-설정)를 적용한다.

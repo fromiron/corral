@@ -1215,7 +1215,7 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   RUN_RESULT_MIGRATION,
   RUN_SCHEDULES_MIGRATION,
   {
-    name: '0079_worktree_cleanup',
+    name: '0076_worktree_cleanup',
     sql: `CREATE TABLE IF NOT EXISTS worktree_cleanup_receipts (
       command_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
       session_id TEXT NOT NULL, copy_generation INTEGER NOT NULL CHECK(copy_generation > 0),

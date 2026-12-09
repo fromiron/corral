@@ -6,7 +6,7 @@ import { WorkspacesApi } from '@corral/client';
 import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
 const disposals: Array<() => Promise<void> | void> = [];
@@ -514,3 +514,49 @@ it('uses a fixed direct conversation’s own choice, leaves its ordinary questio
     });
   }
 }, 60_000);
+
+it('worktree cleanup keeps scheduled Run evidence and a new occurrence gets its own copy', async () => {
+  const s = await setup();
+  const schedule = await s.ok('/schedules', 'POST', base);
+  const fire = (commandId: string) =>
+    s.ok('/schedules/' + schedule.id + '/run', 'POST', {
+      expectedRevision: schedule.revision,
+      commandId,
+    });
+  const first = await fire('cleanup_first');
+  await s.finish(first.runId);
+  const session = await s.ok('/sessions/' + first.sessionId);
+  await s.files.settleSession(first.sessionId, {
+    settled: true,
+    expectedRevision: session.revision,
+  });
+  const path = '/settings/worktree-cleanup';
+  const settings = await s.ok(path);
+  await s.ok(path, 'PUT', {
+    ...settings,
+    rules: { ...settings.rules, worktreeSettledAfterDays: 0 },
+  });
+  await vi.waitFor(
+    async () =>
+      expect(await s.ok('/projects/default/worktree-cleanup/receipts')).toContainEqual(
+        expect.objectContaining({
+          sessionId: first.sessionId,
+          rule: 'settled',
+          outcome: 'kept',
+          reasons: expect.arrayContaining([
+            expect.objectContaining({ kind: 'retained_checkpoint' }),
+          ]),
+        }),
+      ),
+    { timeout: 10000 },
+  );
+  const second = await fire('cleanup_second');
+  await s.finish(second.runId);
+  expect(second.sessionId).not.toBe(first.sessionId);
+  expect(await s.files.worktree(second.sessionId)).toMatchObject({ copyGeneration: 1 });
+  expect(
+    (await s.ok('/schedules/' + schedule.id + '/occurrences')).occurrences.map(
+      (entry: { sessionId: string }) => entry.sessionId,
+    ),
+  ).toEqual([second.sessionId, first.sessionId]);
+}, 60000);

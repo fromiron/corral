@@ -17,6 +17,13 @@ import { lastPrReviewObservation } from './pull-requests/review-sessions.ts';
 import { readWorkspaceConfig, writeConfigFields } from './workspace.ts';
 
 const DAY = 86_400_000;
+const settingFor = {
+  conversation_deleted: 'worktreeOnDelete',
+  pr_merged: 'worktreeOnMerge',
+  inactive: 'worktreeAfterDays',
+  settled: 'worktreeSettledAfterDays',
+  unchanged: 'worktreeUnchanged',
+} as const;
 type Copy = { projectId: string; sessionId: string; copyGeneration: number };
 type Decision = { rule: WorktreeCleanupRule | null; reason?: WorktreeCleanupReason };
 type CleanupInput = 'candidate' | 'conversation_deleted' | 'sweep';
@@ -65,6 +72,7 @@ interface CleanupOptions {
   clock: Clock;
   timers: Scheduler;
   id: () => string;
+  reportFailure: () => void;
 }
 
 export class WorktreeCleanup {
@@ -154,7 +162,7 @@ export class WorktreeCleanup {
             throw error;
         }
       }
-    }).catch(() => {});
+    }).catch(this.options.reportFailure);
   }
 
   candidate(projectId: string, sessionId: string, request: ReclaimWorktree) {
@@ -317,10 +325,12 @@ export class WorktreeCleanup {
       );
     let rule: WorktreeCleanupRule | null = input === 'sweep' ? null : input;
     let receipt: WorktreeCleanupReceipt | undefined;
+    let selected: WorktreeCleanupRules | undefined;
     await files.removeWorktree(copy.sessionId, copy.copyGeneration, {
       decide: async (path, original) => {
         if (input === 'candidate') return [];
         const { rules } = this.settings();
+        selected = rules;
         if (input === 'conversation_deleted') {
           if (
             db
@@ -338,6 +348,13 @@ export class WorktreeCleanup {
         const decision = await this.decision(copy, path, original, rules);
         rule = decision.rule;
         return decision.reason ? [decision.reason] : [];
+      },
+      confirm: () => {
+        if (!selected || !rule || rule === 'candidate') return null;
+        const key = settingFor[rule];
+        const current = this.settings().rules[key];
+        if (current === selected[key]) return null;
+        return { kind: current === false || current === null ? 'rule_disabled' : 'rule_changed' };
       },
       record: (reasons) => {
         receipt = {

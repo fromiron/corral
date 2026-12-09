@@ -2451,6 +2451,7 @@ export class WorkspaceService implements FileTools {
     expectedGeneration?: number,
     cleanup?: {
       decide: (copy: string, original: string) => Promise<WorktreeCleanupReason[]>;
+      confirm: () => WorktreeCleanupReason | null;
       record: (reasons: WorktreeCleanupReason[]) => void;
     },
   ) {
@@ -2487,6 +2488,8 @@ export class WorkspaceService implements FileTools {
             : [{ kind: 'read_failed' } as const];
           const plan = await this.inspectRemoval(current, true).catch(() => null);
           const reasons = [...this.candidateProtections(sessionId, current, plan), ...eligibility];
+          const changed = cleanup.confirm();
+          if (changed) reasons.push(changed);
           if (reasons.length) {
             cleanup.record(reasons);
             return;

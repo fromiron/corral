@@ -4246,6 +4246,7 @@ async function createCorralServer(
     clock,
     timers: options.timers ?? systemTimers,
     id: newFeatureId,
+    reportFailure: () => app.log.error('Automatic worktree cleanup could not finish'),
   });
   resources.defer(() => cleanup.close());
   app.get('/api/v1/settings/worktree-cleanup', async () => cleanup.settings());
