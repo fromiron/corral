@@ -214,7 +214,31 @@ export function exportRunArchive(
   });
 }
 
-/** An archive is data only. It never creates a Coordinator, replays effects, or writes a store. */
+export class RetiredArchiveFormat extends Error {
+  readonly code = 'ARCHIVE_FORMAT_RETIRED';
+  constructor() {
+    super('This private history format no longer carries readable permission evidence');
+  }
+}
+
+const retiredMode = PermissionMode.exclude(['legacy']).optional();
+const retiredHeader = z.object({
+  format: z.literal('corral-history'),
+  visibility: z.literal('private'),
+  snapshot: z.object({
+    permissionMode: retiredMode,
+    permissionModeSource: z.undefined().optional(),
+  }),
+  events: z.array(z.unknown()).min(1),
+});
+const retiredStart = z.object({
+  type: z.literal('run.started'),
+  payload: z.object({
+    permissionMode: retiredMode,
+    permissionModeSource: z.undefined().optional(),
+  }),
+});
+
 export function openRunArchive(input: unknown) {
   if (
     input &&
@@ -227,6 +251,9 @@ export function openRunArchive(input: unknown) {
       `Unsupported archive format version ${typeof input.formatVersion === 'number' ? input.formatVersion : '(invalid)'}`,
     );
   }
+  const old = retiredHeader.safeParse(input);
+  if (old.success && retiredStart.safeParse(old.data.events[0]).success)
+    throw new RetiredArchiveFormat();
   const archive = Archive.parse(input);
   for (const [index, event] of archive.events.entries()) {
     if (event.runSeq !== index + 1) throw new Error('archive event sequence is incomplete');

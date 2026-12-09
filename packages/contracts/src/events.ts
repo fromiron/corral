@@ -225,7 +225,12 @@ export const TaskCreated = event(
 );
 export const TaskAttemptAssigned = event(
   'task.attempt_assigned',
-  z.strictObject({ taskId: Identifier, executionId: Identifier, attemptNo: z.int().min(1) }),
+  z.strictObject({
+    taskId: Identifier,
+    executionId: Identifier,
+    attemptNo: z.int().min(1),
+    restartInstructionAdded: z.boolean().optional(),
+  }),
 );
 export const TaskSubmitted = event(
   'task.submitted',

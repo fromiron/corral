@@ -99,7 +99,11 @@ export class LspRunner {
     ]).finally(() => cancel());
   }
 
-  async query(input: LspInput, cancellation: ToolCancellation): Promise<LspResponse> {
+  async query(
+    input: LspInput,
+    cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
+  ): Promise<LspResponse> {
     if (cancellation.aborted) throw new LspFailure('language server query cancelled');
     if (
       !input.argv.length ||
@@ -159,6 +163,7 @@ export class LspRunner {
     let truncated = false;
     try {
       if (cancellation.aborted) throw new LspFailure('language server query cancelled');
+      authorizeDispatch?.();
       child = this.spawn(input.argv[0] as string, input.argv.slice(1), {
         cwd: input.cwd,
         shell: false,

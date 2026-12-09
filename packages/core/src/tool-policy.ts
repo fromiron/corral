@@ -199,6 +199,7 @@ export function toolGrantPayload(
     attemptNo: number;
     toolCallId: string;
     proposal: ToolProposal;
+    recordedArgs: Record<string, unknown>;
     descriptor: ToolDescriptor | undefined;
     harness: EffectiveHarnessSnapshot | null | undefined;
     matches: ToolRuleMatch[];
@@ -215,13 +216,19 @@ export function toolGrantPayload(
       ? { kind: 'artifact', id: artifact.data }
       : { kind: 'execution', id: executionId });
   const file = brokerFileTool(proposal.name) || proposal.name === 'read';
-  const path = file && ResourcePath.safeParse(proposal.args.path);
+  const path = file && ResourcePath.safeParse(input.recordedArgs.path);
   const basename = path && path.success ? path.data.split('/').at(-1) : undefined;
-  const name = subject.name ?? (basename && basename.length <= 200 ? basename : undefined);
+  const named = subject.name && Object.values(input.recordedArgs).includes(subject.name);
+  const name = named ? subject.name : basename && basename.length <= 200 ? basename : undefined;
+  const id =
+    ['project_tool', 'image_profile'].includes(subject.kind) &&
+    !Object.values(input.recordedArgs).includes(subject.id)
+      ? `target_${hash([subject.kind, subject.id])}`
+      : subject.id;
   const target = {
     tool: proposal.name,
     kind: subject.kind,
-    id: subject.id,
+    id,
     ...(name ? { name } : {}),
     argumentsHash: hash(proposal.args),
   };

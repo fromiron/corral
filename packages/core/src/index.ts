@@ -35,6 +35,7 @@ export {
   SIMULATED_MODELS,
   type StartRunResult,
   type ToolCancellation,
+  ToolExecutionError,
   ToolRefusal,
   ToolTerminationUnconfirmed,
 } from './coordinator.ts';

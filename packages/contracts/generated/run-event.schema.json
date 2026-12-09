@@ -5763,6 +5763,9 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 9007199254740991
+            },
+            "restartInstructionAdded": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -12367,11 +12370,13 @@
               "type": "string",
               "enum": [
                 "SCHEMA_INVALID",
+                "ARCHIVE_FORMAT_RETIRED",
                 "GRAPH_INVALID",
                 "CAPABILITY_DENIED",
                 "REPOSITORY_TRUST_REQUIRED",
                 "MCP_TRUSTED_NATIVE_REQUIRED",
                 "GIT_AUTHOR_REQUIRED",
+                "PULL_REQUEST_READ_FAILED",
                 "GIT_NOT_INSTALLED",
                 "GIT_CLONE_AUTH_REQUIRED",
                 "GIT_CLONE_REPOSITORY_NOT_FOUND",

@@ -8,6 +8,7 @@ import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/c
 import {
   type AgentAdapter,
   type AgentStartInput,
+  type Clock,
   type CorralDefinition,
   DEFAULT_LIMITS,
   type RunEvent,
@@ -15,7 +16,7 @@ import {
 import { SPEC_HARD_CAPS, waitForProjection } from '@corral/core';
 import { describeTransportContract } from '@corral/core/testing';
 import { openDatabase } from '@corral/storage-sqlite';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { FakeClock, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -38,13 +39,14 @@ function tempWorkspace() {
 }
 
 async function start(
-  options: { agents?: AgentAdapter; workspace?: string; staticDir?: string } = {},
+  options: { agents?: AgentAdapter; workspace?: string; staticDir?: string; clock?: Clock } = {},
 ) {
   const server = await startCorralServer({
     workspace: options.workspace ?? tempWorkspace(),
     port: 0,
     agents: options.agents ?? new ScriptedAgentAdapter({ turns: 1 }),
     bootstrapToken: TOKEN,
+    clock: options.clock,
     worktreeRoot: join(tempWorkspace(), 'worktrees'),
     ...(options.staticDir ? { staticDir: options.staticDir } : {}),
   });
@@ -536,6 +538,77 @@ describe('local security boundary', () => {
     }
   });
 
+  it('loads fourteen quick conversation switches after a warm minute of signed-in navigation reads', async () => {
+    const server = await start({ clock: new FakeClock() });
+    const { call } = await browser(server);
+    const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
+    const ids: string[] = [];
+    for (let i = 0; i < 15; i++) {
+      const session = await repository.createSession({
+        projectId: 'default',
+        title: 'Switch ' + i,
+      });
+      if (!session.ok) throw new Error('Fixture conversation was refused');
+      ids.push(session.session.sessionId);
+    }
+    const visit = async (id: string) => {
+      const session = '/sessions/' + id;
+      const indexes = [
+        '/projects',
+        '/corrals',
+        '/sessions?projectId=default',
+        session,
+        '/projects/default/inbox',
+        '/sessions/triage',
+        '/terminals/attention',
+      ];
+      const urls = [
+        ...indexes,
+        ...indexes,
+        ...indexes,
+        '/runs',
+        '/runs',
+        session + '/worktree',
+        session + '/terminals',
+        session + '/meeting-handoffs',
+        '/projects/default/workspace',
+        '/model-profiles',
+        session + '/previews',
+        session + '/previews/events',
+        session + '/pull-request?passive=1',
+      ];
+      const statuses = await Promise.all(
+        urls.map(async (path) => {
+          const response = await call(server.url + '/api/v1' + path);
+          if (path.endsWith('/events')) await response.body?.cancel();
+          else await response.arrayBuffer();
+          return response.status;
+        }),
+      );
+      expect(new Set(statuses)).toEqual(new Set([200]));
+    };
+    for (let step = 0; step < 46; step++) await visit(ids[step % ids.length]!);
+  }, 10000);
+
+  it('keeps unsigned navigation on the ordinary read limit', async () => {
+    const server = await start({ clock: new FakeClock() });
+    const { call } = await browser(server);
+    const index = server.url + '/api/v1/projects';
+    for (let batch = 0; batch < 60; batch++) {
+      const statuses = await Promise.all(
+        Array.from({ length: 20 }, async () => {
+          const response = await fetch(index);
+          await response.arrayBuffer();
+          return response.status;
+        }),
+      );
+      expect(new Set(statuses)).toEqual(new Set([401]));
+    }
+    expect((await fetch(index)).status).toBe(429);
+    expect((await call(index)).status).toBe(200);
+    expect((await call(server.url + '/api/v1/health')).status).toBe(429);
+  }, 10000);
+
   it('shares the mutation rate limit across canonical, encoded and absolute-form routes', async () => {
     const server = await start();
     const { cookie, login } = await browser(server);
@@ -545,6 +618,7 @@ describe('local security boundary', () => {
       'content-type': 'application/json',
       'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
     };
+    expect(await rawStatus(server.url, '/api/v1/projects', { cookie })).toBe(200);
     const prefixes = ['/api/v1', '/%61pi/v1', `${server.url}/api/v1`];
     for (let i = 0; i < 120; i++) {
       const status = await rawStatus(

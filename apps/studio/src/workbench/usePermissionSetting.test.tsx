@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
+
+import { ApiError } from '@corral/client';
 import type { PermissionMode, SessionPermissionSetting } from '@corral/contracts';
 import { Gate } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { projectRequest } from '../projects-api.ts';
 import { usePermissionSetting } from './usePermissionSetting.ts';
-
-vi.mock('../projects-api.ts', () => ({ projectRequest: vi.fn() }));
 
 it('returns confirmed settings after save, cross-tab updates, conflicts and late reads', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -25,19 +24,29 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
       ? { mode: stored, source: 'conversation' }
       : { mode: inherited, source: 'project' },
   });
-  vi.mocked(projectRequest).mockImplementation(async (_path, body) => {
-    if (body) {
-      const update = body as { permissionMode: PermissionMode | null; expectedRevision: number };
+  let failure: { code: string; status: number } | null = null;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
+    if (path === '/api/v1/session') return Response.json({ csrfToken: 'test' });
+    if (failure)
+      return Response.json(
+        { error: { code: failure.code, message: 'server refusal' } },
+        { status: failure.status },
+      );
+    if (init.method === 'POST') {
+      const update = JSON.parse(String(init.body));
       if (update.expectedRevision !== revision)
-        throw new Error('Permission setting revision changed');
+        return Response.json(
+          { error: { code: 'REVISION_CONFLICT', message: 'revision changed' } },
+          { status: 409 },
+        );
       stored = update.permissionMode;
       revision++;
     } else if (late) {
       const pending = late;
       late = null;
-      return pending;
+      return Response.json(await pending);
     }
-    return view();
+    return Response.json(view());
   });
   function ReadSetting() {
     query = usePermissionSetting(scope);
@@ -80,13 +89,29 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
     revision++;
     stored = 'ask';
     await act(async () => {
-      await expect(query.save('auto')).rejects.toThrow('revision changed');
+      await expect(query.save('auto')).rejects.toMatchObject({
+        code: 'REVISION_CONFLICT',
+        status: 409,
+      });
     });
     expect(query.value).toEqual({
       revision: 3,
       permissionMode: 'ask',
       effective: { mode: 'ask', source: 'conversation' },
     });
+    for (const [code, status] of [
+      ['SCHEMA_INVALID', 400],
+      ['TARGET_NOT_FOUND', 404],
+      ['SESSION_INVALID', 401],
+      ['ORIGIN_REJECTED', 403],
+    ] as const) {
+      failure = { code, status };
+      await act(async () => {
+        await query.reload();
+      });
+      expect(query.error).toBeInstanceOf(ApiError);
+      expect(query.error).toMatchObject({ code, status });
+    }
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

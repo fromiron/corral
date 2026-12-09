@@ -1,3 +1,4 @@
+import { ApiError, Http } from '@corral/client';
 import {
   type PermissionMode,
   PermissionSetting,
@@ -5,7 +6,7 @@ import {
   SessionPermissionSetting,
 } from '@corral/contracts';
 import { useMemo, useSyncExternalStore } from 'react';
-import { projectRequest } from '../projects-api.ts';
+import { sessionFetch } from '../sessionConnection.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 export type PermissionSettingScope =
@@ -34,6 +35,7 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
       : kind === 'project'
         ? ProjectPermissionSetting
         : PermissionSetting;
+  const http = new Http({ baseUrl: '', fetch: sessionFetch });
   const listeners = new Set<() => void>();
   let current: { value: View<S> | null; error: Error | null } = { value: null, error: null };
   let sequence = 0;
@@ -43,7 +45,7 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
   const reload = async () => {
     const seq = ++sequence;
     try {
-      const value = schema.parse(await projectRequest(path)) as View<S>;
+      const value = schema.parse(await http.json(path)) as View<S>;
       if (seq === sequence) current = { value, error: null };
     } catch (e) {
       if (seq === sequence)
@@ -75,10 +77,17 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
     },
     reload,
     save: async (permissionMode: PermissionMode | null) => {
-      if (!current.value) throw new Error('Permission setting is unavailable');
+      if (!current.value)
+        throw (
+          current.error ??
+          new ApiError(409, 'REVISION_CONFLICT', 'Read the permission setting before saving')
+        );
       try {
         const value = schema.parse(
-          await projectRequest(path, { permissionMode, expectedRevision: current.value.revision }),
+          await http.json(path, {
+            method: 'POST',
+            body: JSON.stringify({ permissionMode, expectedRevision: current.value.revision }),
+          }),
         ) as View<S>;
         ++sequence;
         current = { value, error: null };

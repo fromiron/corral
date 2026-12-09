@@ -270,7 +270,6 @@ export class PreviewToolsBroker {
       ['filename', 'paths', 'time'].some((name) => name in args)
     )
       throw new ToolRefusal('CAPABILITY_DENIED', 'preview action is not available');
-    authorizeTarget?.(leaseId);
     const cancel = cancellation.onCancel(() => {
       void this.previews.stop(sessionId, leaseId).catch(() => {});
     });
@@ -283,8 +282,6 @@ export class PreviewToolsBroker {
         }
         throw new ToolRefusal('CAPABILITY_DENIED', 'preview target no longer available');
       }
-      if (shared && tool === 'browser_close') return { result: { content: [], isError: false } };
-      const browser = await this.browser(sessionId, leaseId);
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
       const callArgs = { ...args } as Record<string, unknown>;
@@ -292,6 +289,9 @@ export class PreviewToolsBroker {
         callArgs.url = new URL(callArgs.url, target.url).href;
       }
       assertBrowserCall(target, tool, callArgs);
+      authorizeTarget?.(leaseId);
+      if (shared && tool === 'browser_close') return { result: { content: [], isError: false } };
+
       const handoff =
         tool === 'browser_snapshot' && shared ? this.handoffSnapshots.get(leaseId) : undefined;
       if (handoff) this.handoffSnapshots.delete(leaseId);
@@ -301,6 +301,9 @@ export class PreviewToolsBroker {
         Object.entries(callArgs).every(([option, value]) => option === 'boxes' && value === false)
           ? handoff
           : null;
+      const browser = await this.browser(sessionId, leaseId, target);
+      if (cancellation.aborted)
+        throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
       const result = returned?.result ?? (await browser.client.callTool(tool, callArgs));
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
@@ -431,7 +434,11 @@ export class PreviewToolsBroker {
     }
   }
 
-  private browser(sessionId: string, leaseId: string): Promise<Browser> {
+  private browser(
+    sessionId: string,
+    leaseId: string,
+    validatedTarget?: NonNullable<Awaited<ReturnType<PreviewService['desktopTarget']>>>,
+  ): Promise<Browser> {
     const existing = this.browsers.get(leaseId);
     if (existing) return existing;
     const evict = () => {
@@ -441,7 +448,7 @@ export class PreviewToolsBroker {
       return true;
     };
     const starting = (async () => {
-      const target = await this.previews.desktopTarget(sessionId, leaseId);
+      const target = validatedTarget ?? (await this.previews.desktopTarget(sessionId, leaseId));
       if (!target) throw new Error('preview is no longer available');
       const directory = join(this.options.directory, 'browsers', leaseId);
       await mkdir(directory, { recursive: true, mode: 0o700 });

@@ -5248,6 +5248,7 @@ export class WorkspaceService implements FileTools {
     rawPlan: CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<LspReport> {
     const plan = CheckPlan.parse(rawPlan),
       { sessionId, row, config, query, server, languageId } = this.lspContext(input);
@@ -5305,6 +5306,7 @@ export class WorkspaceService implements FileTools {
           : {}),
       },
       cancellation,
+      authorizeDispatch,
     );
     const source = { path: query.path, sha256: sha256(bytes), text };
     const readUri = async (uri: string) => {
@@ -5700,6 +5702,7 @@ export class WorkspaceService implements FileTools {
     rawPlan: CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<VerificationReport & { stale: boolean }> {
     const plan = CheckPlan.parse(rawPlan);
     const { sessionId, row, config, command } = this.checkContext(input);
@@ -5753,6 +5756,7 @@ export class WorkspaceService implements FileTools {
         )
           throw new Error('check target or registration changed');
       },
+      authorizeDispatch,
     );
     const report = await this.waitVerification(id);
     return {
@@ -5777,6 +5781,7 @@ export class WorkspaceService implements FileTools {
     approvedFingerprint?: string | null,
     isolation?: 'linux-bwrap',
     revalidate?: () => void,
+    authorizeDispatch?: () => void,
   ): string {
     const id = this.newVerificationId();
     this.db
@@ -5809,6 +5814,7 @@ export class WorkspaceService implements FileTools {
           configRevision,
           fingerprint,
           command,
+          authorizeDispatch,
           beforeLaunch: async (directory) => {
             requireReviewConfig(this.db, sessionId);
             if (!this.binding(projectId)?.trusted) throw new Error('repository trust was revoked');
@@ -6163,8 +6169,17 @@ export class WorkspaceService implements FileTools {
     registration: PreviewServiceRegistration,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ) {
-    return this.launchCommand(input, plan, approvedFingerprint, cancellation, registration);
+    return this.launchCommand(
+      input,
+      plan,
+      approvedFingerprint,
+      cancellation,
+      registration,
+      undefined,
+      authorizeDispatch,
+    );
   }
 
   runCommand(
@@ -6173,8 +6188,17 @@ export class WorkspaceService implements FileTools {
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
     secret?: OneShotCommandEnvironment,
+    authorizeDispatch?: () => void,
   ) {
-    return this.launchCommand(input, plan, approvedFingerprint, cancellation, undefined, secret);
+    return this.launchCommand(
+      input,
+      plan,
+      approvedFingerprint,
+      cancellation,
+      undefined,
+      secret,
+      authorizeDispatch,
+    );
   }
 
   private launchCommand(
@@ -6184,6 +6208,7 @@ export class WorkspaceService implements FileTools {
     cancellation: ToolCancellation,
     registration?: PreviewServiceRegistration,
     secret?: OneShotCommandEnvironment,
+    authorizeDispatch?: () => void,
   ): Promise<CommandReport> {
     const plan = CommandPlan.parse(rawPlan);
     if (
@@ -6334,6 +6359,7 @@ export class WorkspaceService implements FileTools {
                   },
                 }
               : undefined,
+            authorizeDispatch,
           );
         } catch (error) {
           if (!(error instanceof CommandCapacityError)) throw error;
@@ -6393,16 +6419,27 @@ export class WorkspaceService implements FileTools {
         const settled = (lock: boolean) => {
           const save = (report: CommandReport) =>
             lock ? this.lease(row.worktree_path, () => finish(report)) : finish(report);
-          return lease.completion.then(save, async (error) => {
-            if (secret && error instanceof ToolRefusal)
-              await save({
-                operationId: plan.operationId,
-                state: 'failed',
-                exitCode: null,
-                cleanupConfirmed: true,
-              });
-            throw error;
-          });
+          return lease.completion.then(
+            async ({ startFailure, ...report }) => {
+              const recorded = await save(report);
+              if (startFailure === 'capacity')
+                throw new ToolRefusal(
+                  'RESOURCE_CAPACITY',
+                  'No process started because host process capacity was reached',
+                );
+              return recorded;
+            },
+            async (error) => {
+              if (error instanceof ToolRefusal)
+                await save({
+                  operationId: plan.operationId,
+                  state: 'failed',
+                  exitCode: null,
+                  cleanupConfirmed: true,
+                });
+              throw error;
+            },
+          );
         };
         if (plan.mode === 'service') {
           // Keep the durable writer reservation, but free the per-operation mutex so the same
@@ -6416,7 +6453,7 @@ export class WorkspaceService implements FileTools {
             completion,
           });
           void completion.catch((error) => {
-            if (secret && error instanceof ToolRefusal) return;
+            if (error instanceof ToolRefusal) return;
             if (folderOwner) releaseFolder(false);
             else this.runAccess.release(input.runId, false);
           });
@@ -7746,6 +7783,7 @@ export class WorkspaceService implements FileTools {
       attemptNo?: number;
     },
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown> | null> {
     const access = this.runAccess.get(input.runId);
     if (cancellation.aborted || (access && access.state !== 'active'))
@@ -7791,6 +7829,7 @@ export class WorkspaceService implements FileTools {
         }
         found.push({ path: file.path, bytes: file.bytes });
       }
+      authorizeDispatch?.();
       return { files: found, truncated: files.length > 500 };
     }
     const file = listing.find((file) => file.path === path);
@@ -7800,6 +7839,7 @@ export class WorkspaceService implements FileTools {
       .stdout;
     if (input.name === 'read_hashline') {
       const { evidence: _evidence, ...display } = this.hashlineRead(input, bytes, path);
+      authorizeDispatch?.();
       return display;
     }
     const text = decodeText(bytes);
@@ -7811,6 +7851,7 @@ export class WorkspaceService implements FileTools {
       sha256(bytes),
       input.args,
       this.readsOf(input.runId, input.executionId),
+      authorizeDispatch,
     );
   }
 
@@ -8445,11 +8486,12 @@ export class WorkspaceService implements FileTools {
       toolCallId: string;
     },
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown>> {
     const frozen =
       input.workspaceRef?.kind === 'run_arm_paddock'
         ? null
-        : await this.readPinnedRun(input, cancellation);
+        : await this.readPinnedRun(input, cancellation, authorizeDispatch);
     if (frozen) return frozen;
     if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
     if (input.name === 'write') {
@@ -8457,6 +8499,7 @@ export class WorkspaceService implements FileTools {
       return this.execute(
         { ...input, name: 'write_file', args: { path: args.path, text: args.content } },
         cancellation,
+        authorizeDispatch,
       );
     }
     const folder = this.runFolder(input.runId, input.workspaceRef);
@@ -8483,6 +8526,7 @@ export class WorkspaceService implements FileTools {
         const { evidence, ...display } = this.hashlineRead(input, bytes, path);
         if (cancellation.aborted)
           throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
+        authorizeDispatch?.();
         const entries = this.hashlineReads.get(input.runId) ?? new Map<string, HashlineEvidence>();
         const key = JSON.stringify([input.executionId, path]);
         entries.set(key, mergeHashlineEvidence(entries.get(key), evidence));
@@ -8519,6 +8563,9 @@ export class WorkspaceService implements FileTools {
               limit: error.unseen.end - error.unseen.start + 1,
               maxOutputBytes: MAX_TEXT + 4096,
             });
+            if (cancellation.aborted)
+              throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
+            authorizeDispatch?.();
             const known = this.hashlineReads.get(input.runId) ?? new Map();
             known.set(key, mergeHashlineEvidence(known.get(key), evidence));
             this.hashlineReads.set(input.runId, known);
@@ -8550,6 +8597,7 @@ export class WorkspaceService implements FileTools {
             () => {
               this.hashlineScope(input);
             },
+            authorizeDispatch,
           );
           entries?.delete(key);
           // A partial Hashline read/edit must not become a whole-file Pi write grant.
@@ -8596,6 +8644,8 @@ export class WorkspaceService implements FileTools {
             reads,
             cancellation,
             before,
+            undefined,
+            authorizeDispatch,
           );
           // An edit shows only what it replaced, so a file read in part stays read in part.
           if (!whole) {
@@ -8620,7 +8670,10 @@ export class WorkspaceService implements FileTools {
             throw new ToolRefusal('TARGET_NOT_FOUND', 'the folder is unavailable');
           throw error;
         });
-        if (!query) return listed;
+        if (!query) {
+          authorizeDispatch?.();
+          return listed;
+        }
         const needle = query.toLowerCase();
         const files: { path: string; bytes: number }[] = [];
         for (const file of listed.files) {
@@ -8634,6 +8687,7 @@ export class WorkspaceService implements FileTools {
             // A path that is no longer a plain file is not a match.
           }
         }
+        authorizeDispatch?.();
         return { files, truncated: listed.truncated };
       }
       case 'read':
@@ -8646,11 +8700,20 @@ export class WorkspaceService implements FileTools {
           throw new ToolRefusal('LIMIT_REACHED', `${rel} is larger than 1 MiB`);
         const text = decodeText(bytes);
         if (text === null) throw new ToolRefusal('CAPABILITY_DENIED', `${rel} is not UTF-8 text`);
-        return this.fileRead(name, rel, text, sha256(bytes), input.args, reads);
+        return this.fileRead(name, rel, text, sha256(bytes), input.args, reads, authorizeDispatch);
       }
       default:
         return this.lease(root, () =>
-          this.change(root, found.sessionId, { ...input, name }, reads, cancellation),
+          this.change(
+            root,
+            found.sessionId,
+            { ...input, name },
+            reads,
+            cancellation,
+            undefined,
+            undefined,
+            authorizeDispatch,
+          ),
         );
     }
   }
@@ -8663,9 +8726,15 @@ export class WorkspaceService implements FileTools {
     hash: string,
     args: Record<string, unknown>,
     reads: Map<string, string>,
+    authorizeDispatch?: () => void,
   ) {
-    if (name !== 'read') return this.fileRange(path, text, hash, args, reads);
-    this.fileRange(path, text, hash, {}, reads);
+    if (name !== 'read') return this.fileRange(path, text, hash, args, reads, authorizeDispatch);
+    const line = text.split('\n')[Number(args.offset ?? 1) - 1];
+    if (line === undefined)
+      throw new ToolRefusal('SCHEMA_INVALID', 'read offset is beyond the end of the file');
+    if (Buffer.byteLength(line) > 50 * 1024)
+      throw new ToolRefusal('LIMIT_REACHED', 'the requested line exceeds the read size limit');
+    this.fileRange(path, text, hash, {}, reads, authorizeDispatch);
     return { path, text, sha256: hash };
   }
 
@@ -8675,6 +8744,7 @@ export class WorkspaceService implements FileTools {
     hash: string,
     args: Record<string, unknown>,
     reads: Map<string, string>,
+    authorizeDispatch?: () => void,
   ) {
     const offset = args.offset ?? 0,
       limit = args.limit ?? 8192;
@@ -8692,6 +8762,7 @@ export class WorkspaceService implements FileTools {
     const points = Array.from(text);
     if (Number(offset) > points.length)
       throw new ToolRefusal('SCHEMA_INVALID', 'offset exceeds the file length');
+    authorizeDispatch?.();
     const end = Math.min(points.length, Number(offset) + Number(limit));
     const ranges = this.readRanges.get(reads) ?? new Map();
     this.readRanges.set(reads, ranges);
@@ -8818,6 +8889,7 @@ export class WorkspaceService implements FileTools {
     cancellation: ToolCancellation,
     expectedBefore?: string,
     validateAttempt?: () => void,
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown>> {
     const now = () => this.clock.nowIso();
     const key = (path: string) => (process.platform === 'win32' ? path.toLowerCase() : path);
@@ -8892,14 +8964,17 @@ export class WorkspaceService implements FileTools {
       let temporary: string | undefined;
       try {
         const full = join(root, rel);
-        await mkdir(dirname(full), { recursive: true });
+        const parent = dirname(full);
+        let staging = parent;
+        while (staging !== root && !existsSync(staging)) staging = dirname(staging);
         await expectFile(root, rel, before);
         const mode = kind === 'file' ? (await stat(full)).mode : 0o644;
-        temporary = join(dirname(full), `.${basename(full)}.corral-${randomUUID().slice(0, 8)}`);
+        temporary = join(staging, `.${basename(full)}.corral-${randomUUID().slice(0, 8)}`);
         await this.io.writeFile(temporary, bytes, { mode, flag: 'wx' });
         await expectFile(root, rel, before);
         guard();
-        // link is exclusive for a new destination; rename replaces only a checked existing file.
+        authorizeDispatch?.();
+        if (staging !== parent) await mkdir(parent, { recursive: true });
         if (before === null) await this.io.link(temporary, full);
         else await this.io.rename(temporary, full);
         applied = true;
@@ -8937,6 +9012,7 @@ export class WorkspaceService implements FileTools {
       try {
         await expectFile(root, rel, before);
         guard();
+        authorizeDispatch?.();
         await this.io.unlink(join(root, rel));
         applied = true;
         settle('applied');
@@ -8968,10 +9044,12 @@ export class WorkspaceService implements FileTools {
     plan('move', from, to, before, before);
     let applied = false;
     try {
-      await mkdir(dirname(join(root, to)), { recursive: true });
       await expectFile(root, from, before);
       await expectFile(root, to, null);
       guard();
+      authorizeDispatch?.();
+      if (!existsSync(dirname(join(root, to))))
+        await mkdir(dirname(join(root, to)), { recursive: true });
       await this.io.rename(join(root, from), join(root, to));
       applied = true;
       settle('applied');

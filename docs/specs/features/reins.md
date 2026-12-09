@@ -88,6 +88,14 @@ accepted → queued → attached_to_request → delivered
 
 patch의 `applied`(정책 commit, `patch.committed`)와 미래 실행이 실제로 쓴 사실(`patch.activated`)은 다르다. UI는 둘을 구분해 표시한다.
 
+실행 단위 하나를 가리키는 취소 명령의 영수증은 접수·적용·거절 모두 `commandType: "cancel"`과 `target: "execution:<executionId>"`로 요청한 실행 단위를 가리킨다. 작업 범위는 `task:<taskId>`, 전체 실행 범위는 `run:<runId>`다. 거절된 명령은 실행이나 작업 상태를 바꾸지 않는다.
+
+### 취소된 작업 다시 시작
+
+부모가 아직 기다리는 필수 작업의 확정된 취소는 `restart_task`로 다시 시작할 수 있다. 요청에는 `taskId`, `previousExecutionId`, 현재 `expectedControlRevision`이 필요하다. `payload.instruction`을 생략하면 첫 시도에 맡긴 지시와 당시 확정한 입력을 그대로 사용한다. 직전 시도가 남긴 결과는 두 경우 모두 명시적인 버전 참조로 함께 전달한다. 비어 있지 않은 지시를 보내면 그 시도에만 `restart_instruction` 입력을 더한다.
+
+새 시도는 같은 작업, 새 실행 단위와 다음 시도 번호를 갖는다. `applied` 영수증의 대상은 `task:<taskId>`다. 영수증과 그 명령의 `task.attempt_assigned` 이벤트는 사람이 지시를 덧붙였는지를 `restartInstructionAdded`로 기록하고 지시 원문을 싣지 않는다. 같은 명령의 재전송은 같은 영수증을 돌려준다. 일시정지, 부모 대기 종료, 낡은 시도·제어 버전과 실행 상한은 새 시도를 허용하지 않는다.
+
 ## 4. 종료 규칙
 
 1. 취소 의도를 접수하면 같은 트랜잭션에서 대상 scope의 새 admission을 막는다(`cancel.requested`, fenceSeq).

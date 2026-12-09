@@ -13,6 +13,7 @@ import {
   type Assignment,
   BinaryArtifact,
   type BrokerFileToolName,
+  CancelScope,
   CheckPlan,
   type Clock,
   type CommandError,
@@ -373,6 +374,7 @@ export interface ExternalTools {
       executionId: string;
     },
     cancellation: ToolCancellation,
+    authorizeDispatch: () => void,
   ): Promise<Record<string, unknown>>;
 }
 
@@ -429,6 +431,7 @@ export interface FileTools {
     registration: PreviewServiceRegistration,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<CommandReport>;
   planCommand?(input: CommandExecution, cancellation: ToolCancellation): Promise<CommandPlan>;
   runCommand?(
@@ -437,6 +440,7 @@ export interface FileTools {
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
     secret?: OneShotCommandEnvironment,
+    authorizeDispatch?: () => void,
   ): Promise<CommandReport>;
   runStartFiles?(runId: string): RuntimeFiles | null;
   /** null when the run works in a folder that file checkpoints do not cover. */
@@ -473,6 +477,7 @@ export interface FileTools {
     plan: import('@corral/contracts').CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<import('@corral/contracts').LspReport>;
   planCheck?(
     input: import('@corral/contracts').CheckExecution,
@@ -483,6 +488,7 @@ export interface FileTools {
     plan: import('@corral/contracts').CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<import('@corral/contracts').VerificationReport & { stale: boolean }>;
   execute(
     input: {
@@ -495,10 +501,31 @@ export interface FileTools {
       toolCallId: string;
     },
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown>>;
 }
 
-/** A refusal a tool backend explains to the agent (no local paths in the message). */
+const toolExecutionReasons = [
+  'input_refused',
+  'input_response_failed',
+  'input_cancelled',
+  'input_timeout',
+  'check_not_started',
+  'check_capacity',
+] as const;
+
+export class ToolExecutionError extends Error {
+  readonly reason: (typeof toolExecutionReasons)[number];
+  readonly code?: CommandError['code'];
+  constructor(reason: (typeof toolExecutionReasons)[number], code?: CommandError['code']) {
+    super(reason);
+    if (!toolExecutionReasons.includes(reason))
+      throw new TypeError('invalid tool execution reason');
+    this.reason = reason;
+    this.code = code;
+  }
+}
+
 export class ToolRefusal extends Error {
   readonly code: CommandError['code'];
   readonly owner?: CommandError['owner'];
@@ -558,7 +585,8 @@ export interface CoordinatorDeps {
       args: GenerateImageArgs,
       profile: ImageGenerationProfile,
       cancellation: ToolCancellation,
-      referenceImages?: ImageInput[],
+      referenceImages: ImageInput[],
+      authorizeDispatch: () => void,
     ): Promise<ImageGenerationResult>;
   };
   branchReservationHash?: (commandId: string) => string | undefined;
@@ -1028,6 +1056,7 @@ interface ToolFrame {
   effectId: string;
   toolCallId: string;
   opening: EventDraft[];
+  planning: EventDraft[];
   closing(
     resultRef: string | null,
     error?: string | null,
@@ -3851,23 +3880,28 @@ export class Coordinator {
   }
 
   submit(raw: RunCommand): Receipt {
+    const withCancelTarget = (receipt: Receipt) => ({ ...receipt, ...cancelReceiptFields(raw) });
     const parsed = RunCommand.safeParse(raw);
-    if (!parsed.success) return rejected(raw.commandId, raw.runId, schemaError(parsed.error));
+    if (!parsed.success)
+      return withCancelTarget(rejected(raw.commandId, raw.runId, schemaError(parsed.error)));
     const command = parsed.data;
     if (!this.store.getRun(command.runId)) {
-      return rejected(command.commandId, command.runId, {
-        code: 'TARGET_NOT_FOUND',
-        message: `run ${command.runId} does not exist`,
-      });
+      return withCancelTarget(
+        rejected(command.commandId, command.runId, {
+          code: 'TARGET_NOT_FOUND',
+          message: `run ${command.runId} does not exist`,
+        }),
+      );
     }
     const payloadHash = hashOf(command);
     const previous = this.store.getCommand(command.runId, command.commandId);
     if (previous) {
-      if (previous.payloadHash !== payloadHash) return conflict(command.commandId, command.runId);
+      if (previous.payloadHash !== payloadHash)
+        return withCancelTarget(conflict(command.commandId, command.runId));
       return this.currentReceipt(previous);
     }
     if (this.storageError) {
-      return unavailable(command.commandId, command.runId, this.storageError);
+      return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
     try {
       if (command.type === 'steer') return this.steer(command, payloadHash);
@@ -3892,7 +3926,7 @@ export class Coordinator {
         return this.answerExtensionUi(command, payloadHash);
       return this.control(command, payloadHash);
     } catch {
-      return unavailable(command.commandId, command.runId, this.storageError);
+      return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
   }
 
@@ -3917,15 +3951,15 @@ export class Coordinator {
           status,
           acceptedSeq: events[0]?.runSeq ?? run.projection.lastSeq,
           target:
-            command.type === 'cancel' && command.payload.scope.kind !== 'run'
-              ? command.payload.scope.kind === 'execution'
-                ? `execution:${command.payload.scope.executionId}`
-                : `task:${command.payload.scope.taskId}`
-              : command.type === 'compact_context'
-                ? `execution:${command.payload.executionId}`
-                : command.type === 'restart_task'
-                  ? `task:${command.payload.taskId}`
-                  : `run:${run.runId}`,
+            command.type === 'compact_context'
+              ? `execution:${command.payload.executionId}`
+              : command.type === 'restart_task'
+                ? `task:${command.payload.taskId}`
+                : `run:${run.runId}`,
+          ...cancelReceiptFields(command),
+          ...(command.type === 'restart_task'
+            ? { restartInstructionAdded: command.payload.instruction !== undefined }
+            : {}),
           requestedBoundary: boundary,
           relatedEventIds: events.map((e) => e.eventId),
         };
@@ -3948,7 +3982,10 @@ export class Coordinator {
     payloadHash: string,
     error: CommandError,
   ): Receipt {
-    const receipt = rejected(command.commandId, command.runId, error);
+    const receipt = {
+      ...rejected(command.commandId, command.runId, error),
+      ...cancelReceiptFields(command),
+    };
     this.persist(() =>
       this.store.putCommand({
         scope: command.runId,
@@ -4494,7 +4531,10 @@ export class Coordinator {
       });
     const task = run.projection.tasks[taskId],
       previous = run.projection.executions[previousExecutionId],
-      spec = run.assignments.get(previousExecutionId);
+      original = [...run.startInputs.values()].find(
+        (input) => input.taskId === taskId && input.attemptNo === 1,
+      ),
+      spec = original && run.assignments.get(original.executionId);
     const parent = previous?.parentExecutionId
       ? run.projection.executions[previous.parentExecutionId]
       : null;
@@ -4524,37 +4564,42 @@ export class Coordinator {
     const spawned = Object.values(run.projection.executions).filter(
       (e) => e.parentExecutionId !== null,
     ).length;
-    // A retry is an additional attempt; it cannot consume a later item's reserved slot.
     if (spawned + this.reservedItemSpawns(run) + 1 > run.limits.maxSpawns)
       return this.refuseControl(command, payloadHash, {
         code: 'LIMIT_REACHED',
         message: 'the spawn attempt limit was reached',
       });
+    const results = Object.values(run.projection.artifacts)
+      .filter((artifact) => artifact.authorExecutionId === previousExecutionId)
+      .map((artifact) => ({
+        name: 'previous_attempt_result',
+        kind: 'explicit_version' as const,
+        artifactVersionId: artifact.artifactVersionId,
+        text: this.store.getArtifactText(run.runId, artifact.artifactVersionId) ?? '',
+      }));
     const prepared = this.prepareExecution(run, {
       ...spec,
       taskId,
       previousExecutionId,
       attemptNo: previous.attemptNo + 1,
-      given: [
-        ...spec.given.filter(
-          (i) => i.name !== 'restart_instruction' && i.name !== 'previous_attempt_result',
-        ),
-        ...Object.values(run.projection.artifacts)
-          .filter((a) => a.authorExecutionId === previousExecutionId)
-          .map((a) => ({
-            name: 'previous_attempt_result',
-            kind: 'explicit_version' as const,
-            artifactVersionId: a.artifactVersionId,
-            text: this.store.getArtifactText(run.runId, a.artifactVersionId) ?? '',
-          })),
-        {
-          name: 'restart_instruction',
-          kind: 'run_input',
-          artifactVersionId: null,
-          text: instruction,
-        },
-      ],
+      ...(instruction === undefined
+        ? { inputs: [...original.inputs, ...results] }
+        : {
+            given: [
+              ...spec.given,
+              ...results,
+              {
+                name: 'restart_instruction',
+                kind: 'run_input' as const,
+                artifactVersionId: null,
+                text: instruction,
+              },
+            ],
+          }),
     });
+    for (const draft of prepared.drafts)
+      if (draft.type === 'task.attempt_assigned')
+        draft.payload.restartInstructionAdded = instruction !== undefined;
     const waiting =
       run.approvals.size > 0 ||
       run.userInputs.size > 0 ||
@@ -10240,7 +10285,7 @@ export class Coordinator {
     const previous = run.projection.workPlans?.[key];
     const refuse = (message: string): ToolOutcome => {
       if (!this.storageError && !TERMINAL_RUN_STATUSES.has(run.projection.status))
-        this.commit(run, [...tool.opening, ...tool.closing(null, message)]);
+        this.commit(run, [...tool.planning, ...tool.closing(null, message)]);
       return {
         ok: false,
         toolCallId: tool.toolCallId,
@@ -10518,7 +10563,13 @@ export class Coordinator {
     // Authorized calls of this execution; each may run once.
     const authorized = new Map<
       string,
-      { proposal: ToolProposal; ran: boolean; claimed: boolean; descriptorHash?: string }
+      {
+        proposal: ToolProposal;
+        recordedArgs: Record<string, unknown>;
+        ran: boolean;
+        claimed: boolean;
+        descriptorHash?: string;
+      }
     >();
 
     const advisor = input.assignment.kind === 'advisor';
@@ -10566,6 +10617,7 @@ export class Coordinator {
           proposal,
           mode: run.snapshot.permissionMode,
           source: run.snapshot.permissionModeSource,
+          recordedArgs: authorized.get(toolCallId)!.recordedArgs,
           descriptor: permissionDescriptor(proposal.name),
           harness: advisorStyle ?? harness,
           matches,
@@ -10652,6 +10704,9 @@ export class Coordinator {
         run.projection.questions[questionId]?.status !== 'open';
       const withheld =
         Boolean(harness) || ['ask_user', 'update_plan', 'advise'].includes(proposal.name);
+      const recordedArgs = withheld
+        ? { hash: hashOf(proposal.args), bytes: utf8ToBytes(canonicalJson(proposal.args)).length }
+        : summarizeArgs(proposal.args);
       this.commit(run, [
         {
           type: 'tool.requested',
@@ -10665,15 +10720,7 @@ export class Coordinator {
             ...(recordedIntent(proposal, withheld)
               ? { intent: recordedIntent(proposal, withheld) }
               : {}),
-            validatedArgs: error
-              ? {}
-              : // An advice's text is kept only where it is delivered or preserved, never here.
-                withheld
-                ? {
-                    hash: hashOf(proposal.args),
-                    bytes: utf8ToBytes(canonicalJson(proposal.args)).length,
-                  }
-                : summarizeArgs(proposal.args),
+            validatedArgs: error ? {} : recordedArgs,
           },
         },
         error
@@ -10734,6 +10781,7 @@ export class Coordinator {
       if (error) return { ok: false, toolCallId, error };
       authorized.set(toolCallId, {
         proposal,
+        recordedArgs,
         ran: false,
         claimed: false,
         ...(harness ? { descriptorHash: hashOf(descriptors.get(proposal.name) ?? null) } : {}),
@@ -10897,8 +10945,10 @@ export class Coordinator {
           'preview_app',
           'preview_action',
           'generate_image',
+          'search',
+          'read_document',
         ].includes(call.proposal.name);
-      const opening: EventDraft[] = [
+      const planning: EventDraft[] = [
         {
           type: 'effect.admitted',
           executionId,
@@ -10910,7 +10960,6 @@ export class Coordinator {
             modelCallId: null,
           },
         },
-        ...(brokerGrant ? [] : [grant()]),
         { type: 'tool.started', executionId, payload: { executionId, toolCallId, effectId } },
       ];
       const closing = (
@@ -10947,7 +10996,10 @@ export class Coordinator {
         grant,
         askCheckPlan,
         ...(lease && permission === 'allow' ? { modeLease: lease } : {}),
-        opening,
+        planning,
+        get opening() {
+          return brokerGrant ? planning : [planning[0]!, grant(), planning[1]!];
+        },
         closing,
         toolCallId,
         effectId,
@@ -11053,7 +11105,7 @@ export class Coordinator {
         await this.boundary(run, executionId);
         requireActive();
         if (reason) {
-          this.commit(run, [...tool.opening, ...tool.closing(null, reason)]);
+          this.commit(run, [...tool.planning, ...tool.closing(null, reason)]);
           const context = this.recipeForExecution(run, executionId);
           // A candidate whose round has ended stops no recipe: the round's end stands.
           if (context && this.inOpenRound(run, executionId))
@@ -12459,7 +12511,10 @@ export class Coordinator {
     const cancelled = () =>
       run.stop.aborted || !this.currentQuestionOwner(run, input.executionId, input.attemptNo);
     if (batches.some((batch) => batch.waiting)) {
-      this.commit(run, [...tool.opening, ...tool.closing(null, 'item batch already has a waiter')]);
+      this.commit(run, [
+        ...tool.planning,
+        ...tool.closing(null, 'item batch already has a waiter'),
+      ]);
       return {
         ok: false,
         toolCallId: tool.toolCallId,
@@ -12935,7 +12990,7 @@ export class Coordinator {
       : (proposal.args.artifactVersionId as string);
     const text = id ? this.store.getArtifactText(run.runId, id) : null;
     if (!id || text === null) {
-      this.commit(run, [...tool.opening, ...tool.closing(null, 'original source unavailable')]);
+      this.commit(run, [...tool.planning, ...tool.closing(null, 'original source unavailable')]);
       return {
         ok: false,
         toolCallId: tool.toolCallId,
@@ -12959,7 +13014,7 @@ export class Coordinator {
           );
     } catch {
       this.commit(run, [
-        ...tool.opening,
+        ...tool.planning,
         ...tool.closing(null, 'original image is unavailable or exceeds this model vision limits'),
       ]);
       return {
@@ -13111,10 +13166,6 @@ export class Coordinator {
       acquired = true;
       if (cancellation.aborted || !tool.stillAuthorized?.()) throw new Error('image scope ended');
       const artifactVersionId = this.ids.next('artifact_version');
-      this.commit(run, [
-        tool.grant({ kind: 'image_profile', id: profile.profileId, name: profile.profileId }),
-      ]);
-      dispatched = true;
       const result = await backend.generate(
         {
           runId: run.runId,
@@ -13127,6 +13178,14 @@ export class Coordinator {
         profile,
         cancellation,
         referenceImages,
+        () => {
+          if (cancellation.aborted || !tool.stillAuthorized?.())
+            throw new ToolRefusal('TARGET_TERMINAL', 'image dispatch is no longer authorized');
+          this.commit(run, [
+            tool.grant({ kind: 'image_profile', id: profile.profileId, name: profile.profileId }),
+          ]);
+          dispatched = true;
+        },
       );
       if (
         typeof result.costUsd === 'number' &&
@@ -13191,6 +13250,18 @@ export class Coordinator {
             { type: 'usage.recorded', executionId: input.executionId, payload: record },
           ]);
       }
+      const interruption = timedOut
+        ? 'image generation timed out'
+        : cancellation.aborted
+          ? 'image generation cancelled'
+          : null;
+      const message = interruption
+        ? knownNotStarted
+          ? interruption
+          : interruption + ', provider outcome unknown'
+        : knownNotStarted
+          ? 'image generation unavailable'
+          : 'image generation outcome unknown';
       if (run.projection.effects[tool.effectId]?.status === 'admitted')
         this.commit(run, [
           {
@@ -13200,9 +13271,7 @@ export class Coordinator {
               executionId: input.executionId,
               toolCallId: tool.toolCallId,
               resultRef: null,
-              error: knownNotStarted
-                ? 'image generation unavailable'
-                : 'image generation outcome unknown',
+              error: message,
             },
           },
           {
@@ -13212,9 +13281,9 @@ export class Coordinator {
           },
         ]);
       return refuse(
-        knownNotStarted
-          ? 'image generation unavailable'
-          : 'image generation outcome unknown; no automatic retry',
+        !knownNotStarted && !interruption
+          ? 'image generation outcome unknown; no automatic retry'
+          : message,
       );
     } finally {
       cancelTimer();
@@ -13271,6 +13340,12 @@ export class Coordinator {
     let cancelTimer = this.timers.after(30_000, timeout);
     this.commit(run, tool.opening);
     try {
+      const authorize = (target: DispatchTarget) => {
+        if (cancellation.aborted || !tool.stillAuthorized?.())
+          throw new ToolRefusal('TARGET_TERMINAL', 'tool dispatch is no longer authorized');
+        this.commit(run, [tool.grant(target)]);
+        launchDispatched = true;
+      };
       const fileTarget = (): DispatchTarget => {
         const lease = this.files?.ownedWorktree?.(input.runId, input.workspaceRef);
         if (tool.modeLease && lease !== tool.modeLease)
@@ -13483,8 +13558,8 @@ export class Coordinator {
             throw new ToolRefusal('TARGET_TERMINAL', 'service launch cancelled');
           this.serviceRuns.add(run);
         }
-        this.commit(run, [
-          tool.grant({
+        const dispatch = () =>
+          authorize({
             kind: plan.copyGeneration === 0 ? 'project_folder' : 'worktree',
             id: plan.copyGeneration === 0 ? plan.workspaceBindingId : plan.worktreeId,
             ...(registration
@@ -13501,13 +13576,25 @@ export class Coordinator {
                   ) === index,
               ),
             ...(approvalGrant ? { approval: approvalGrant } : {}),
-          }),
-        ]);
-        launchDispatched = true;
+          });
         result = (secretEnvironment ? SecretCommandReport : CommandReport).parse(
           registration
-            ? await files.runPreviewService!(command, plan, registration, approved, cancellation)
-            : await files.runCommand(command, plan, approved, cancellation, secretEnvironment),
+            ? await files.runPreviewService!(
+                command,
+                plan,
+                registration,
+                approved,
+                cancellation,
+                dispatch,
+              )
+            : await files.runCommand(
+                command,
+                plan,
+                approved,
+                cancellation,
+                secretEnvironment,
+                dispatch,
+              ),
         );
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {
         const files = this.files,
@@ -13525,7 +13612,10 @@ export class Coordinator {
           selection,
         };
         let plan: CheckPlan;
-        let execute: (approved: string | null) => Promise<Record<string, unknown>>;
+        let execute: (
+          approved: string | null,
+          dispatch: () => void,
+        ) => Promise<Record<string, unknown>>;
         if (proposal.name === 'run_check') {
           if (!files.planCheck || !files.runCheck)
             throw new ToolRefusal('CAPABILITY_DENIED', 'check runner unavailable');
@@ -13539,14 +13629,14 @@ export class Coordinator {
           };
           plan = CheckPlan.parse(await files.planCheck(check, cancellation));
           const runCheck = files.runCheck.bind(files);
-          execute = (approved) => runCheck(check, plan, approved, cancellation);
+          execute = (approved, dispatch) => runCheck(check, plan, approved, cancellation, dispatch);
         } else {
           if (!files.planLsp || !files.runLsp)
             throw new ToolRefusal('CAPABILITY_DENIED', 'language server runner unavailable');
           const query = { ...owner, query: LspQuery.parse(proposal.args) };
           plan = CheckPlan.parse(await files.planLsp(query, cancellation));
           const runLsp = files.runLsp.bind(files);
-          execute = (approved) => runLsp(query, plan, approved, cancellation);
+          execute = (approved, dispatch) => runLsp(query, plan, approved, cancellation, dispatch);
         }
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         cancelTimer();
@@ -13577,8 +13667,8 @@ export class Coordinator {
             throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
         }
         cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
-        this.commit(run, [
-          tool.grant({
+        result = await execute(approved, () =>
+          authorize({
             kind: 'project_tool',
             id: plan.commandId,
             name: plan.commandId,
@@ -13588,36 +13678,27 @@ export class Coordinator {
             ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
             ...(approvalGrant ? { approval: approvalGrant } : {}),
           }),
-        ]);
-        launchDispatched = true;
-        result = await execute(approved);
+        );
       } else if (proposal.name === 'read') {
         const path = String(proposal.args.path);
         if (path.startsWith('skills/')) {
           if (!input.harness || !this.harnesses?.readSkill)
             throw new ToolRefusal('CAPABILITY_DENIED', 'skill broker unavailable');
-          this.commit(run, [
-            tool.grant({
-              kind: 'execution',
-              id: executionId,
-              name: input.harness.binding.profileId,
-            }),
-          ]);
           result = this.harnesses.readSkill(input.harness, path);
         } else {
           if (!this.files) throw new ToolRefusal('CAPABILITY_DENIED', 'worktree unavailable');
-          this.commit(run, [tool.grant(fileTarget())]);
           result = await this.files.execute(
             {
               name: 'read',
               ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
-              args: { path },
+              args: proposal.args,
               runId: run.runId,
               executionId,
               attemptNo: input.attemptNo,
               toolCallId: tool.toolCallId,
             },
             cancellation,
+            () => authorize(fileTarget()),
           );
         }
         const lines = String(result.text ?? '').split('\n');
@@ -13626,6 +13707,8 @@ export class Coordinator {
           throw new ToolRefusal('SCHEMA_INVALID', 'read offset is beyond the end of the file');
         if (utf8ToBytes(lines[offset - 1] ?? '').length > 50 * 1024)
           throw new ToolRefusal('LIMIT_REACHED', 'the requested line exceeds the read size limit');
+        if (path.startsWith('skills/'))
+          authorize({ kind: 'execution', id: executionId, name: input.harness!.binding.profileId });
       } else if (brokerFileTool(proposal.name)) {
         const files = this.files;
         if (!files) throw new ToolRefusal('CAPABILITY_DENIED', 'no worktree for this run');
@@ -13634,7 +13717,6 @@ export class Coordinator {
             'CAPABILITY_DENIED',
             'Meeting repository access is no longer available.',
           );
-        this.commit(run, [tool.grant(fileTarget())]);
         result = await files.execute(
           {
             name: proposal.name as BrokerFileToolName,
@@ -13646,6 +13728,7 @@ export class Coordinator {
             toolCallId: tool.toolCallId,
           },
           cancellation,
+          () => authorize(fileTarget()),
         );
       } else {
         const tools = this.tools;
@@ -13659,6 +13742,7 @@ export class Coordinator {
             executionId,
           },
           cancellation,
+          () => authorize({ kind: 'execution', id: executionId }),
         );
       }
       if (
@@ -13798,9 +13882,14 @@ export class Coordinator {
         },
       };
     } catch (error) {
-      // A file backend's refusal (conflict, path policy) is told to the agent as it is.
-      const refusal = error instanceof ToolRefusal ? error : null;
-      const message = refusal?.message ?? 'external tool failed';
+      const refusal =
+        error instanceof ToolRefusal || error instanceof ToolExecutionError ? error : null;
+      const message =
+        error instanceof ToolExecutionError
+          ? timedOut && error.reason === 'input_cancelled'
+            ? 'input_timeout'
+            : error.reason
+          : (refusal?.message ?? 'external tool failed');
       if (error instanceof ToolTerminationUnconfirmed) {
         if (run.projection.effects[tool.effectId]?.status === 'admitted')
           this.commit(run, [
@@ -13960,6 +14049,20 @@ function startPointText(
 
 function hashOf(value: unknown): string {
   return bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
+}
+
+function cancelReceiptFields(command: RunCommand | Pick<RunCommand, 'runId' | 'commandId'>) {
+  if (!('type' in command) || command.type !== 'cancel') return {};
+  const parsed = CancelScope.safeParse(command.payload?.scope);
+  if (!parsed.success) return {};
+  const scope = parsed.data;
+  const target =
+    scope.kind === 'execution'
+      ? `execution:${scope.executionId}`
+      : scope.kind === 'task'
+        ? `task:${scope.taskId}`
+        : `run:${command.runId}`;
+  return { commandType: 'cancel' as const, target };
 }
 
 function rejected(

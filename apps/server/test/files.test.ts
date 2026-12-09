@@ -13,13 +13,15 @@ import {
 import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { ToolRefusal } from '@corral/core';
-import { openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate } from '@corral/testkit';
+import type { AgentHost, EffectiveHarnessSnapshot, ToolDescriptor } from '@corral/contracts';
+import { Coordinator, ToolRefusal } from '@corral/core';
+import { openDatabase, SqliteProjectToolStore, SqliteRunStore } from '@corral/storage-sqlite';
+import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReviewService } from '../src/files/review.ts';
 import { safeRelative, WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
+import * as ownedProcesses from '../src/processes/owned-process.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
 // These integration cases create real Git worktrees and capture multiple trees
@@ -95,6 +97,52 @@ async function setup(
 }
 
 describe('file broker', () => {
+  it('checks the read ledger before granting a managed write and withholds publication if the grant fails', async () => {
+    const { service, call, db } = await setup();
+    const grant = vi.fn(() => {
+      throw new ToolRefusal('STORAGE_UNAVAILABLE', 'grant failed');
+    });
+    const write = () =>
+      service.execute(
+        {
+          name: 'write_file',
+          runId: 'run_1',
+          executionId: 'exec_1',
+          toolCallId: 'tool_write',
+          args: { path: 'a.txt', text: 'new' },
+        },
+        { aborted: false, onCancel: () => () => {} },
+        grant,
+      );
+    try {
+      await expect(write()).rejects.toThrow(/read/i);
+      expect(grant).not.toHaveBeenCalled();
+      await call('read_file', { path: 'a.txt' });
+      await expect(write()).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+      expect(grant).toHaveBeenCalledOnce();
+      const nestedRoot = service.copyOf('session_1')!.worktree;
+      await expect(
+        service.execute(
+          {
+            name: 'write_file',
+            runId: 'run_1',
+            executionId: 'exec_1',
+            toolCallId: 'nested_write',
+            args: { path: 'unpublished/note.txt', text: 'draft' },
+          },
+          { aborted: false, onCancel: () => () => {} },
+          grant,
+        ),
+      ).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+      expect(existsSync(join(nestedRoot, 'unpublished'))).toBe(false);
+      expect(readFileSync(join(service.copyOf('session_1')!.worktree, 'a.txt'), 'utf8')).toBe(
+        'one\n',
+      );
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
   it('reports a missing list folder as a safe typed refusal', async () => {
     const s = await setup();
     try {
@@ -1097,10 +1145,13 @@ describe('file broker', () => {
   it('LSP results are relative, pinned and do not create agent write evidence for returned locations', async () => {
     const s = await lspSetup('other_file');
     const plan = await s.service.planLsp(s.input, s.cancellation);
-    await expect(s.service.runLsp(s.input, plan, null, s.cancellation)).rejects.toThrow(
+    const grant = vi.fn();
+    await expect(s.service.runLsp(s.input, plan, null, s.cancellation, grant)).rejects.toThrow(
       /approval|trust/,
     );
-    const result = await s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation);
+    expect(grant).not.toHaveBeenCalled();
+    const result = await s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation, grant);
+    expect(grant).toHaveBeenCalledOnce();
     expect(result).toMatchObject({
       serverId: 'fixture',
       configRevision: 1,
@@ -1259,10 +1310,169 @@ describe('file broker', () => {
       'physically changed',
     );
   });
+  it.each(['capacity', 'callback', 'verdict'] as const)(
+    'settles a registered check in Run events when its outcome is %s',
+    async (scenario) => {
+      const spawn = ownedProcesses.spawnOwnedProcess;
+      let launches = 0;
+      const realSpawn = vi
+        .spyOn(ownedProcesses, 'spawnOwnedProcess')
+        .mockImplementation((...args) => {
+          if (scenario === 'capacity') throw new ownedProcesses.HostProcessCapacityError();
+          launches++;
+          return spawn(...args);
+        });
+      const { service, db, clock } = await setup();
+      const done = new Gate(),
+        ready = new Gate();
+      try {
+        await service.configure('default', {
+          verifyCommands: [
+            {
+              id: 'checked',
+              name: 'Check',
+              argv: [process.execPath, '-e', 'process.exit(7)'],
+              timeoutMs: 10000,
+            },
+          ],
+        });
+        const config = service.projectTools.latest('default')!;
+        const selection = {
+          projectId: 'default',
+          revision: config.revision,
+          hash: config.hash,
+          checkIds: ['checked'],
+          lspServerIds: [],
+        };
+        const plan = await service.planCheck(
+          {
+            runId: 'run_1',
+            executionId: 'exec_init',
+            attemptNo: 1,
+            effectId: 'init',
+            selection,
+            commandId: 'checked',
+          },
+          { aborted: false, onCancel: () => () => {} },
+        );
+        service.projectTools.setTrust(
+          { projectId: 'default', kind: 'check', id: 'checked', fingerprint: plan.fingerprint },
+          true,
+        );
+        db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+        if (scenario === 'callback') {
+          const broker = service.runCheck.bind(service);
+          vi.spyOn(service, 'runCheck').mockImplementation((input, plan, approval, cancel) =>
+            broker(input, plan, approval, cancel, () => {
+              throw new ToolRefusal('CAPABILITY_DENIED', 'private callback detail');
+            }),
+          );
+        }
+        const descriptor: ToolDescriptor = {
+          name: 'run_check',
+          source: 'corral',
+          schemaHash: 'a'.repeat(64),
+          exposure: 'direct',
+          sideEffect: 'external',
+        };
+        const harness: EffectiveHarnessSnapshot = {
+          binding: { profileId: 'checks', revision: 1 },
+          snapshotHash: 'a'.repeat(64),
+          piVersion: '1.3.0',
+          policyRevision: 1,
+          policy: 'trusted-native',
+          resources: [],
+          allowedTools: ['run_check'],
+          tools: [],
+          diagnostics: [],
+          projectTools: selection,
+        };
+        let host!: AgentHost;
+        const store = new SqliteRunStore(db);
+        const coordinator = new Coordinator({
+          clock,
+          timers: clock,
+          ids: new SequentialIdFactory(),
+          store,
+          files: service,
+          harnesses: { resolve: () => harness },
+          agents: {
+            start: async (_input, h) => {
+              host = h;
+              ready.open();
+              return {
+                cancel: async () => done.open(),
+                waitForSettlement: async () => {
+                  await done.wait();
+                  return { outcome: 'cancelled' };
+                },
+              };
+            },
+          },
+        });
+        const definition = linearCorral(['writer']);
+        definition.roles[0]!.harness = harness.binding;
+        const start = coordinator.startRun({
+          schemaVersion: '0.1',
+          commandId: 'run_registered_check',
+          sessionId: 'session_1',
+          mode: 'mock',
+          permissionMode: 'auto',
+          definition,
+        });
+        if (!start.runId) throw new Error(start.receipt.error?.message);
+        await ready.wait();
+        await host.reportHarness!({
+          ok: true,
+          snapshotHash: harness.snapshotHash,
+          tools: [descriptor],
+          diagnostics: [],
+        });
+        const result = await host.invokeTool({ name: 'run_check', args: { commandId: 'checked' } });
+        const ev = store.readEvents(start.runId, 0);
+        const call = ev.find(
+          (e) => e.type === 'tool.started' && e.payload.toolCallId === result.toolCallId,
+        );
+        if (call?.type !== 'tool.started')
+          throw new Error('missing check planning ' + JSON.stringify(result));
+        const finished = ev.find(
+          (e) => e.type === 'tool.finished' && e.payload.toolCallId === result.toolCallId,
+        );
+        const settled = ev.find(
+          (e) => e.type === 'effect.settled' && e.payload.effectId === call.payload.effectId,
+        );
+        expect(
+          ev.filter(
+            (e) => e.type === 'tool.authorized' && e.payload.toolCallId === result.toolCallId,
+          ),
+        ).toHaveLength(scenario === 'callback' ? 0 : 1);
+        expect(launches).toBe(scenario === 'verdict' ? 1 : 0);
+        expect(finished?.payload).toMatchObject({
+          error:
+            scenario === 'verdict'
+              ? null
+              : scenario === 'capacity'
+                ? 'check_capacity'
+                : 'check_not_started',
+        });
+        expect(settled?.payload).toMatchObject({
+          outcome: scenario === 'verdict' ? 'succeeded' : 'failed',
+        });
+        if (scenario === 'verdict')
+          expect(result).toMatchObject({ ok: true, result: { verdict: 'fail', exitCode: 7 } });
+        else expect(result.ok).toBe(false);
+      } finally {
+        done.open();
+        realSpawn.mockRestore();
+        await service.dispose();
+        db.close();
+      }
+    },
+  );
   it.each(process.platform === 'linux' ? [undefined, 'linux-bwrap' as const] : [undefined])(
     'automatic checks enforce pinned selection, exact fingerprint approval, owner and stale-tree rejection (%s)',
     async (isolation) => {
-      const { service, call } = await setup();
+      const { service, call, db } = await setup();
       await service.configure('default', {
         verifyCommands: [
           {
@@ -1307,7 +1517,33 @@ describe('file broker', () => {
       await expect(service.runCheck(context, plan, 'f'.repeat(64), cancellation)).rejects.toThrow(
         /approval|fingerprint/,
       );
-      const report = await service.runCheck(context, plan, plan.fingerprint, cancellation);
+      const grant = vi.fn();
+      await expect(service.runCheck(context, plan, null, cancellation, grant)).rejects.toThrow(
+        /approval|trust/,
+      );
+      expect(grant).not.toHaveBeenCalled();
+      await expect(
+        service.runCheck(
+          { ...context, effectId: 'effect_failed_grant' },
+          plan,
+          plan.fingerprint,
+          cancellation,
+          () => {
+            throw new Error('grant failed');
+          },
+        ),
+      ).rejects.toMatchObject({ reason: 'check_not_started' });
+      const saved = db
+        .prepare(
+          "SELECT report_json FROM verifications WHERE json_extract(report_json,'$.owner.effectId')='effect_failed_grant'",
+        )
+        .pluck()
+        .get() as string;
+      const refused = JSON.parse(saved);
+      expect(refused.exitCode).toBeNull();
+      expect(refused).toMatchObject({ state: 'error', verdict: 'inconclusive' });
+      const report = await service.runCheck(context, plan, plan.fingerprint, cancellation, grant);
+      expect(grant).toHaveBeenCalledOnce();
       expect(report).toMatchObject({
         owner: {
           kind: 'execution',

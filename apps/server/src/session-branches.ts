@@ -18,7 +18,7 @@ export function branchReservationHash(db: Db) {
   return (commandId: string) => query.get(commandId) as string | undefined;
 }
 
-export async function recoverRequestWorkers(db: Db, directory: string, acpReviewerRole?: string) {
+export async function recoverRequestWorkers(db: Db, directory: string) {
   await recoverSdkWorkers(directory);
   const priorRuns = new Set(db.prepare('SELECT id FROM runs').pluck().all() as string[]);
   const held =
@@ -47,7 +47,7 @@ export async function recoverRequestWorkers(db: Db, directory: string, acpReview
       if (
         !role ||
         role.externalAgentId ||
-        role.id === acpReviewerRole ||
+        source.projection.usage[id]?.kind === 'external_acp' ||
         (target?.kind === 'external_acp' && target.nodeId === execution?.nodeId)
       )
         return 'uncertain';

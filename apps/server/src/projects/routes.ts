@@ -3,7 +3,7 @@ import { Identifier } from '@corral/contracts';
 import type { CorralRepository } from '@corral/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { CloneDestinationError, ProjectClones } from './clones.ts';
+import { CloneRequestError, ProjectClones } from './clones.ts';
 import { ProjectMaterials } from './materials.ts';
 
 export function registerProjectRoutes(
@@ -21,8 +21,8 @@ export function registerProjectRoutes(
     try {
       return await fn();
     } catch (error) {
-      if (error instanceof CloneDestinationError)
-        return reply.code(error.code === 'GIT_CLONE_DESTINATION_EXISTS' ? 409 : 422).send({
+      if (error instanceof CloneRequestError)
+        return reply.code(error.code === 'GIT_CLONE_DESTINATION_UNWRITABLE' ? 422 : 409).send({
           error: { code: error.code, message: error.message },
         });
       return reply.code(400).send({

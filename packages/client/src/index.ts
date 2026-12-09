@@ -322,14 +322,37 @@ export class ApiError extends Error {
   }
 }
 
-class Http {
+type NavigationRead = {
+  controller: AbortController;
+  callers: number;
+  response: Promise<() => Response>;
+};
+
+const navigationReads = new WeakMap<HttpOptions, Map<string, NavigationRead>>();
+const navigationPath =
+  /^\/(?:projects|corrals|runs|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
+
+function callerError(failure: unknown) {
+  if (failure instanceof DOMException) return new DOMException(failure.message, failure.name);
+  if (failure instanceof Error)
+    return Object.defineProperties(
+      Object.setPrototypeOf(new Error(), Object.getPrototypeOf(failure)),
+      Object.getOwnPropertyDescriptors(failure),
+    );
+  return failure;
+}
+
+export class Http {
   readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private csrfToken: string | null = null;
+  private readonly pending: Map<string, NavigationRead>;
 
   constructor(options: HttpOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
     this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
+    this.pending = navigationReads.get(options) ?? new Map();
+    navigationReads.set(options, this.pending);
   }
 
   async request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -347,11 +370,81 @@ class Http {
     if (init.body !== undefined && !headers.has('content-type'))
       headers.set('content-type', 'application/json');
     headers.set('accept', headers.get('accept') ?? 'application/json');
-    return this.fetchImpl(`${this.baseUrl}/api/v1${path}`, {
-      ...init,
-      headers,
-      credentials: 'same-origin',
-    });
+    const url = `${this.baseUrl}/api/v1${path}`;
+    const options = { ...init, headers, credentials: 'same-origin' } satisfies RequestInit;
+    if (
+      method === 'GET' &&
+      headers.get('accept') === 'application/json' &&
+      navigationPath.test(path.split('?')[0] ?? '') &&
+      Object.keys(init).every((key) => ['method', 'headers', 'signal', 'credentials'].includes(key))
+    ) {
+      return this.navigationRead(url, options);
+    }
+    if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return this.fetchImpl(url, options);
+    this.pending.clear();
+    try {
+      return await this.fetchImpl(url, options);
+    } finally {
+      this.pending.clear();
+    }
+  }
+
+  private async navigationRead(url: string, options: RequestInit & { headers: Headers }) {
+    const { signal } = options;
+    signal?.throwIfAborted();
+    const key = JSON.stringify([url, Array.from(options.headers)]);
+    let read = this.pending.get(key);
+    if (!read) {
+      const controller = new AbortController();
+      const response = this.fetchImpl(url, { ...options, signal: controller.signal }).then(
+        async (received) => {
+          await received.clone().arrayBuffer();
+          return () => received.clone();
+        },
+      );
+      const entry = { controller, callers: 0, response };
+      this.pending.set(key, entry);
+      const settled = () => {
+        if (this.pending.get(key) === entry) this.pending.delete(key);
+      };
+      void response.then(settled, settled);
+      read = entry;
+    }
+    const shared = read;
+    shared.callers++;
+    let onAbort: (() => void) | undefined;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      shared.callers--;
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
+    };
+    try {
+      const response = signal
+        ? await Promise.race([
+            shared.response,
+            new Promise<never>((_, reject) => {
+              onAbort = () => {
+                release();
+                if (!shared.callers) {
+                  if (this.pending.get(key) === shared) this.pending.delete(key);
+                  shared.controller.abort();
+                }
+                reject(signal.reason);
+              };
+              if (signal.aborted) onAbort();
+              else signal.addEventListener('abort', onAbort, { once: true });
+            }),
+          ])
+        : await shared.response;
+      signal?.throwIfAborted();
+      return response();
+    } catch (failure) {
+      throw signal?.aborted ? signal.reason : callerError(failure);
+    } finally {
+      release();
+    }
   }
 
   async json<T>(path: string, init: RequestInit = {}): Promise<T> {

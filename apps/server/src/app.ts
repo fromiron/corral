@@ -104,6 +104,7 @@ import {
   parseWorkspaceConfig,
   pendingInteractions,
   planRun,
+  RetiredArchiveFormat,
   redactCredentialsAndPaths,
   routeAdvisorOf,
   type SaveResult,
@@ -202,7 +203,7 @@ import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.t
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
 import { ProjectPullRequests } from './pull-requests/project-list.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
-import { PrReviewSessions } from './pull-requests/review-sessions.ts';
+import { PrReadError, PrReviewSessions } from './pull-requests/review-sessions.ts';
 import { type Ancestor, PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
@@ -216,6 +217,7 @@ import {
   assertLoopback,
   boundaryFor,
   InteractiveRequestLimiter,
+  NAVIGATION_READ_ROUTES,
   newBootstrapToken,
   PREVIEW_HEADERS,
   RequestLimiter,
@@ -372,11 +374,13 @@ export interface CorralServer {
 
 const STATUS: Record<ErrorCode, number> = {
   SCHEMA_INVALID: 400,
+  ARCHIVE_FORMAT_RETIRED: 422,
   GRAPH_INVALID: 422,
   CAPABILITY_DENIED: 403,
   REPOSITORY_TRUST_REQUIRED: 403,
   MCP_TRUSTED_NATIVE_REQUIRED: 403,
   GIT_AUTHOR_REQUIRED: 422,
+  PULL_REQUEST_READ_FAILED: 502,
   GIT_NOT_INSTALLED: 503,
   GIT_CLONE_AUTH_REQUIRED: 403,
   GIT_CLONE_REPOSITORY_NOT_FOUND: 404,
@@ -584,11 +588,7 @@ async function createCorralServer(
   resources.defer(() => {
     db.close();
   });
-  const recoveredWorkers = await recoverRequestWorkers(
-    db,
-    workerLeaseDirectory,
-    options.acpReviewer?.roleId,
-  );
+  const recoveredWorkers = await recoverRequestWorkers(db, workerLeaseDirectory);
   const corrals = new SqliteCorralRepository(db, {
     clock,
     newCorralId: () => ids.next('artifact').replace(/^art_/, 'corral_'),
@@ -811,8 +811,8 @@ async function createCorralServer(
         return image.success ? image.data : null;
       },
       resolve: (id) => imageProfiles.resolve(id)?.profile ?? null,
-      generate: (owner, args, profile, cancellation, referenceImages) =>
-        imageGeneration.generate(owner, args, cancellation, profile, referenceImages),
+      generate: (owner, args, profile, cancellation, references, dispatch) =>
+        imageGeneration.generate(owner, args, cancellation, profile, references, dispatch),
     },
     branchReservationHash: branchReservationHash(db),
     runtimeRecovery: {
@@ -986,7 +986,11 @@ async function createCorralServer(
         return fail(reply, 'SCHEMA_INVALID', 'credentials are not accepted in query strings');
       }
       const interactive = request.method === 'POST' && PTY_INTERACTIVE_ROUTES.includes(path);
-      if (!interactive && !limiter.allow(!safe)) {
+      const navigation =
+        request.method === 'GET' &&
+        NAVIGATION_READ_ROUTES.has(path) &&
+        sessions.valid(request.headers.cookie);
+      if (!interactive && !limiter.allow(navigation ? 'navigation' : safe ? 'read' : 'write')) {
         return reply
           .header('retry-after', '60')
           .code(429)
@@ -1312,7 +1316,8 @@ async function createCorralServer(
   app.post('/api/v1/history/import', async (request, reply) => {
     try {
       return openRunArchive(request.body);
-    } catch {
+    } catch (error) {
+      if (error instanceof RetiredArchiveFormat) return fail(reply, error.code, error.message);
       return fail(reply, 'SCHEMA_INVALID', 'invalid history archive');
     }
   });
@@ -2788,6 +2793,14 @@ async function createCorralServer(
     });
   }
   const workspaceFail = (reply: FastifyReply, error: unknown) => {
+    if (error instanceof PrReadError)
+      return fail(
+        reply,
+        error.kind === 'read_failed' ? 'PULL_REQUEST_READ_FAILED' : 'CAPABILITY_DENIED',
+        error.message,
+        undefined,
+        error.kind,
+      );
     if (error instanceof WorkspaceError) return fail(reply, error.code, error.message);
     if (error instanceof ToolRefusal) return fail(reply, error.code, error.message, error.owner);
     // Git's message can name local paths; only the step is reported.

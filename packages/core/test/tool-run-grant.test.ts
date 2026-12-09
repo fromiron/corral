@@ -117,7 +117,8 @@ function setup(
     store,
     files: {
       available: () => true,
-      execute: async (value) => {
+      execute: async (value, _cancellation, dispatch) => {
+        dispatch?.();
         written.push(value.args);
         return { path: value.args.path, created: true };
       },
@@ -896,7 +897,10 @@ describe('allow for this run on a command', () => {
    * timeout, mode, working-copy identity, source command and final arguments).
    */
   function commandSetup(options: Parameters<typeof setup>[0] = {}) {
-    const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async () => report);
+    const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async (...args) => {
+      args[5]?.();
+      return report;
+    });
     const world = {
       tree: 'd'.repeat(40),
       rootIdentity: 'c'.repeat(64),
@@ -1482,11 +1486,14 @@ describe('allow for this run on a command', () => {
     const writer = await s.next(0);
     await s.call(runId, writer, command(), 'run');
     const entered = new Gate();
-    s.runCommand.mockImplementation(async (_input, _plan, _approved, cancellation) => {
-      entered.open();
-      await new Promise<void>((resolve) => cancellation.onCancel(resolve));
-      return { ...report, state: 'cancelled', exitCode: null };
-    });
+    s.runCommand.mockImplementation(
+      async (_input, _plan, _approved, cancellation, _secret, dispatch) => {
+        dispatch?.();
+        entered.open();
+        await new Promise<void>((resolve) => cancellation.onCancel(resolve));
+        return { ...report, state: 'cancelled', exitCode: null };
+      },
+    );
     const auth = await writer.host.authorizeTool(command());
     if (!auth.ok) throw new Error(auth.error.message);
     const pending = writer.host.executeTool(auth.toolCallId);
