@@ -304,7 +304,7 @@ describe('SQLite database', () => {
       'goal',
       record,
     );
-    const step = MIGRATIONS.findIndex((m) => m.name === '0076_conversation_goals');
+    const step = MIGRATIONS.findIndex((m) => m.name === '0077_conversation_goals');
     expect(step).toBeGreaterThan(0);
     db.pragma(`user_version = ${step}`);
     db.close();
