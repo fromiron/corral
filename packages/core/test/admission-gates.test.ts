@@ -133,9 +133,7 @@ describe('admission gates', () => {
     const blocked = events.filter((e) => e.type === 'tool.blocked');
     expect(blocked.length).toBeGreaterThan(0);
     for (const e of blocked) {
-      expect(e.type === 'tool.blocked' && e.payload.reason).toBe(
-        'POLICY_ERROR: policy check broken@1 failed',
-      );
+      expect(e.payload).toMatchObject({ reason: 'tool_failed', errorCode: 'POLICY_ERROR' });
     }
     expect(events.some((e) => e.type === 'tool.allowed')).toBe(false);
     expect(events.some((e) => e.type === 'effect.admitted' && e.payload.kind === 'tool')).toBe(

@@ -1264,3 +1264,30 @@ it('M2 offers one approval when Git is unavailable and a failed grant leaves the
     vi.unstubAllEnvs();
   }
 });
+
+it('keeps a human-declined named ask on the blocked call and the diagnostic on the agent result', async () => {
+  const s = await fixture();
+  await s.setPolicy({ default: 'allow', rules: [{ tool: 'read_file', action: 'ask' }] });
+  const id = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const call = await s.begin(id, { path: 'private/fixture.txt' }, 'read_file');
+  if (!call.card) throw new Error('missing named-rule approval');
+  expect((await s.resolve(id, call.card, 'once', 'reject')).status).toBe('applied');
+  const refused = await call.result;
+  expect(refused).toMatchObject({
+    ok: false,
+    error: { code: 'CAPABILITY_DENIED', message: 'tool permission was not granted' },
+  });
+  const facts = s
+    .events(id)
+    .filter(
+      (e) =>
+        (e.type === 'tool.blocked' || e.type === 'tool.finished' || e.type === 'tool.started') &&
+        e.payload.toolCallId === refused.toolCallId,
+    );
+  expect(facts).toMatchObject([
+    {
+      type: 'tool.blocked',
+      payload: { reason: 'approval_declined', errorCode: 'CAPABILITY_DENIED' },
+    },
+  ]);
+});

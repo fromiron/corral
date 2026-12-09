@@ -747,8 +747,11 @@ describe('bounded review recipes (H6)', () => {
     ).toBe(true);
     const rejected = s
       .events()
-      .find((e) => e.type === 'tool.finished' && e.payload.error === 'repeated_output');
-    expect(rejected?.type).toBe('tool.finished');
+      .find((e) => e.type === 'tool.finished' && e.payload.errorCode === 'LIMIT_REACHED');
+    expect(rejected).toMatchObject({
+      type: 'tool.finished',
+      payload: { error: 'tool_refused', errorCode: 'LIMIT_REACHED' },
+    });
     if (rejected?.type === 'tool.finished')
       expect(
         s

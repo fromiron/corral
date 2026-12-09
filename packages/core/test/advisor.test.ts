@@ -912,7 +912,17 @@ describe('advice', () => {
       },
     });
     await s.ended();
-    expect(results.map((o) => (o.ok ? null : o.error.code))).toEqual(['CAPABILITY_DENIED']);
+    expect(results[0]).toMatchObject({
+      ok: false,
+      error: { code: 'CAPABILITY_DENIED', message: expect.stringMatching(/review/i) },
+    });
+    expect(
+      s
+        .events()
+        .filter(
+          (e) => e.type === 'tool.finished' && e.payload.toolCallId === results[0]!.toolCallId,
+        ),
+    ).toMatchObject([{ payload: { error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' } }]);
     expect(s.events().some((e) => e.type.startsWith('advice.'))).toBe(false);
   });
 

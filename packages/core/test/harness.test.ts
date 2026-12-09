@@ -1267,11 +1267,20 @@ describe('Coordinator harness boundary (H2)', () => {
   });
   it('nested calls require a live native parent and cannot execute after it closes', async () => {
     const s = await loaded();
+    const nested = await s
+      .host()
+      .authorizeTool({ name: 'echo', args: { text: 'child' }, parentToolCallId: 'unknown' });
+    expect(nested).toMatchObject({
+      ok: false,
+      error: { code: 'CAPABILITY_DENIED', message: 'nested tool parent is closed or unknown' },
+    });
     expect(
-      await s
-        .host()
-        .authorizeTool({ name: 'echo', args: { text: 'child' }, parentToolCallId: 'unknown' }),
-    ).toMatchObject({ ok: false });
+      s
+        .events()
+        .filter((e) => e.type === 'tool.blocked' && e.payload.toolCallId === nested.toolCallId),
+    ).toMatchObject([
+      { payload: { reason: 'tool_target_changed', errorCode: 'CAPABILITY_DENIED' } },
+    ]);
     const parent = await s.host().authorizeTool({ name: 'echo', args: { text: 'parent' } });
     await s.host().beginNativeTool!(parent.toolCallId, hash({ text: 'parent' }));
     const child = await s.host().authorizeTool({
@@ -2490,3 +2499,156 @@ it('review-only scope refuses native startup before an execution exists', () => 
   expect(s.result.receipt.error?.code).toBe('CAPABILITY_DENIED');
   expect(s.coordinator.listRuns()).toHaveLength(0);
 });
+
+it('records a failed native completion once and keeps the worker completion protocol', async () => {
+  const s = await loaded();
+  const call = await s
+    .host()
+    .authorizeTool({ name: 'echo', args: { text: 'private native request' } });
+  try {
+    await s.host().beginNativeTool!(call.toolCallId, hash({ text: 'private native request' }));
+    await expect(s.host().finishNativeTool!(call.toolCallId, 'failed')).resolves.toBeUndefined();
+    await expect(s.host().finishNativeTool!(call.toolCallId, 'failed')).rejects.toThrow(
+      'native call is closed',
+    );
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === call.toolCallId),
+    ).toMatchObject([{ payload: { error: 'tool_failed', errorCode: 'CAPABILITY_DENIED' } }]);
+  } finally {
+    s.done.open();
+  }
+});
+
+it.each(['stale', 'cancel', 'timeout'] as const)(
+  'keeps the registered-check %s dispatch diagnostic out of its terminal reason',
+  async (scenario) => {
+    const plan: CheckPlan = {
+      commandId: 'types',
+      name: 'Types',
+      argv: ['node', 'private/check.mjs'],
+      timeoutMs: 10000,
+      configRevision: 1,
+      fingerprint: 'e'.repeat(64),
+      tree: 'f'.repeat(40),
+      trusted: true,
+    };
+    const entered = new Gate(),
+      release = new Gate();
+    const s = setup(
+      true,
+      {
+        ...snapshot,
+        allowedTools: ['run_check'],
+        projectTools: {
+          projectId: 'default',
+          revision: 1,
+          hash: 'a'.repeat(64),
+          checkIds: ['types'],
+          lspServerIds: [],
+        },
+      },
+      {
+        permissionMode: 'auto',
+        files: {
+          available: () => true,
+          execute: async () => ({}),
+          planCheck: async () => plan,
+          runCheck: async (input, _plan, _approved, _cancel, dispatch) => {
+            dispatch!();
+            entered.open();
+            await release.wait();
+            if (scenario === 'stale')
+              throw new ToolRefusal(
+                'REVISION_CONFLICT',
+                'check result moved from /private/check.mjs',
+              );
+            return {
+              verificationId: 'verify_one',
+              owner: {
+                kind: 'execution',
+                runId: input.runId,
+                executionId: input.executionId,
+                attemptNo: input.attemptNo,
+                effectId: input.effectId,
+              },
+              sessionId: 'session_one',
+              commandId: 'types',
+              configRevision: 1,
+              fingerprint: plan.fingerprint,
+              tree: plan.tree,
+              state: 'completed',
+              verdict: 'pass',
+              exitCode: 0,
+              signal: null,
+              timedOut: false,
+              cleanupConfirmed: true,
+              targetUnchanged: true,
+              durationMs: 1,
+              startedAt: '2026-10-18T00:00:00.000Z',
+              endedAt: '2026-10-18T00:00:01.000Z',
+              retainUntil: '2026-10-25T00:00:00.000Z',
+              output: { text: 'ok', bytes: 2, hash: 'b'.repeat(64), truncated: false },
+              stale: false,
+            };
+          },
+        },
+      },
+    );
+    try {
+      await s.started.wait();
+      await s.host().reportHarness!({
+        ok: true,
+        snapshotHash: snapshot.snapshotHash,
+        tools: [{ ...descriptor, name: 'run_check', source: 'corral', sideEffect: 'external' }],
+        diagnostics: [],
+      });
+      const pending = s.host().invokeTool({ name: 'run_check', args: { commandId: 'types' } });
+      await entered.wait();
+      if (scenario === 'cancel')
+        s.coordinator.submit({
+          schemaVersion: '0.1',
+          commandId: 'cancel_result',
+          runId: s.input().runId,
+          type: 'cancel',
+          payload: {
+            scope: { kind: 'execution', executionId: s.input().executionId },
+            reason: 'stop check',
+          },
+        });
+      if (scenario === 'timeout') s.clock.advance(plan.timeoutMs + 120001);
+      release.open();
+      const outcome = await pending;
+      const code = scenario === 'stale' ? 'REVISION_CONFLICT' : 'TARGET_TERMINAL';
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: {
+          code,
+          message:
+            scenario === 'stale' ? 'check result moved from /private/check.mjs' : 'scope cancelled',
+        },
+      });
+      expect(
+        s
+          .events()
+          .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId),
+      ).toMatchObject([
+        {
+          payload: {
+            error:
+              scenario === 'stale'
+                ? 'tool_target_changed'
+                : scenario === 'timeout'
+                  ? 'tool_timeout'
+                  : 'tool_cancelled',
+            errorCode: code,
+          },
+        },
+      ]);
+    } finally {
+      release.open();
+      s.done.open();
+    }
+  },
+);
