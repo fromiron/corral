@@ -27,6 +27,7 @@ import {
 } from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
+import { RecoveryResponse, RecoverySettings, SetRecoverySettings } from './run-recovery.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -35,6 +36,17 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
+  'run-recovery.schema.json': [RecoveryResponse, 'urn:corral:run-recovery:1', 'RecoveryResponse'],
+  'recovery-settings.schema.json': [
+    RecoverySettings,
+    'urn:corral:recovery-settings:1',
+    'RecoverySettings',
+  ],
+  'set-recovery-settings.schema.json': [
+    SetRecoverySettings,
+    'urn:corral:set-recovery-settings:1',
+    'SetRecoverySettings',
+  ],
   'open-branch-draft.schema.json': [
     OpenBranchDraft,
     'urn:corral:open-branch-draft:1',

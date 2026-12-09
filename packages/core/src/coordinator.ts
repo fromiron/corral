@@ -1,4 +1,12 @@
-import type { LoopRoundStart, McpChallenge, StepStart } from '@corral/contracts';
+import type {
+  LoopRoundStart,
+  McpChallenge,
+  RecoveryDecision,
+  RecoveryOf,
+  RecoveryTrigger,
+  StepStart,
+  TransientInterruption,
+} from '@corral/contracts';
 import {
   type AdvisorReviewRequest,
   type AgentAdapter,
@@ -229,6 +237,13 @@ import {
 } from './queued-steering.ts';
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { queueSteeringOffer, type SessionEntry, type WorkSession } from './repository/index.ts';
+import {
+  continuationInputs,
+  continuationLimitReached,
+  type InterruptedWork,
+  interruptedWork,
+  type RestartContinuations,
+} from './restart-continuation.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
@@ -440,7 +455,7 @@ export interface FileTools {
   ): Promise<Receipt['joinApply']>;
   meetingReadsAllowed?(sessionId: string): boolean;
   acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
-  prepareRun?(runId: string): Promise<void>;
+  prepareRun?(runId: string, freshContinuation?: boolean): Promise<void>;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
   stopRunServices?(runId: string): Promise<void>;
   hasUnsettledCommand?(runId: string): boolean;
@@ -632,6 +647,7 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  continuations?: RestartContinuations;
   queueSteering?: QueueSteeringStore;
   permissionDefaults?(sessionId?: string, plannedWorktree?: boolean): PermissionDefaults;
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
@@ -824,6 +840,8 @@ interface RecipeRun {
   failureSignature?: string;
 }
 interface LiveRun {
+  continuationInputs?: ResolvedInput[];
+  interruption?: { executionId: string; trigger: TransientInterruption };
   branchesWaitingOnlyAt?: (splitIds: ReadonlySet<string>) => boolean;
   preparingSplits: Set<string>;
   stepWorkspaces: Map<string, WorkspaceRef>;
@@ -1233,6 +1251,7 @@ export class Coordinator {
   private readonly previewTools: CoordinatorDeps['previewTools'];
   private readonly harnesses: HarnessResolver | undefined;
   private readonly runtimeRecovery: CoordinatorDeps['runtimeRecovery'];
+  private readonly continuations: RestartContinuations | undefined;
   private readonly branchReservationHash: CoordinatorDeps['branchReservationHash'];
   private readonly preparingBranches = new Map<
     string,
@@ -1296,6 +1315,7 @@ export class Coordinator {
     this.previewTools = deps.previewTools;
     this.harnesses = deps.harnesses;
     this.runtimeRecovery = deps.runtimeRecovery;
+    this.continuations = deps.continuations;
     this.branchReservationHash = deps.branchReservationHash;
     this.gates = resolveGates(deps.admission);
     this.observers = deps.admission?.observers ?? [];
@@ -2227,6 +2247,7 @@ export class Coordinator {
     forkBranch?: ForkBranch,
     sessionHarness?: HarnessBindingRef,
     handoff?: RunSnapshot['meetingHandoff'],
+    continuation?: { work: InterruptedWork; mode: RecoveryOf['mode']; source: StoredRun },
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -2416,7 +2437,7 @@ export class Coordinator {
       }
     }
     const autoRoute = 'autoRoute' in request ? request.autoRoute : undefined;
-    const original = recovery?.source ?? branch?.source ?? forkSource;
+    const original = recovery?.source ?? branch?.source ?? forkSource ?? continuation?.source;
     const authoredRequest = original
       ? portableRequest(original.snapshot)
       : (resolved.definition as CorralDefinition | undefined)?.input?.brief;
@@ -2509,15 +2530,16 @@ export class Coordinator {
       return refuse({ code: 'GRAPH_INVALID', message });
     }
     const requiredReviewSources = {
-      ...(recovery?.source ?? branch?.source)?.snapshot.requiredReviewSources,
+      ...(recovery?.source ?? branch?.source ?? continuation?.source)?.snapshot
+        .requiredReviewSources,
       ...planned.requiredReviewSources,
     };
     const sharedOutriderNodeIds =
       planned.sharedOutriderNodeIds ??
-      (recovery?.source ?? branch?.source)?.snapshot.sharedOutriderNodeIds;
+      (recovery?.source ?? branch?.source ?? continuation?.source)?.snapshot.sharedOutriderNodeIds;
     const artifactReviewNodeIds =
       planned.artifactReviewNodeIds ??
-      (recovery?.source ?? branch?.source)?.snapshot.artifactReviewNodeIds;
+      (recovery?.source ?? branch?.source ?? continuation?.source)?.snapshot.artifactReviewNodeIds;
     for (const [roleId, override] of Object.entries(request.roleOverrides ?? {})) {
       const role = planned.definition.roles.find((role) => role.id === roleId);
       if (!role)
@@ -3053,6 +3075,9 @@ export class Coordinator {
         : undefined) ??
       handoff;
     const snapshot: RunSnapshot = {
+      ...(continuation
+        ? { recoveryOf: { sourceRunId: continuation.work.sourceRunId, mode: continuation.mode } }
+        : {}),
       ...(meetingHandoff ? { meetingHandoff } : {}),
       ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
@@ -3169,7 +3194,7 @@ export class Coordinator {
     const { events, projection } = this.prepare(run, [
       {
         type: 'run.started',
-        actor: USER,
+        actor: continuation ? RUNTIME : USER,
         commandId: request.commandId,
         payload: {
           corralId: definition.id,
@@ -3211,6 +3236,7 @@ export class Coordinator {
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
           ...(snapshot.aside ? { aside: true as const } : {}),
+          ...(snapshot.recoveryOf ? { recoveryOf: snapshot.recoveryOf } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
           ...(snapshot.branchedFrom ? { branchedFrom: snapshot.branchedFrom } : {}),
         },
@@ -3251,6 +3277,15 @@ export class Coordinator {
           sessionId: request.sessionId ?? null,
         });
         this.write(runId, events, projection);
+        if (continuation) {
+          this.writeRecoveryDecision({
+            sourceRunId: continuation.work.sourceRunId,
+            trigger: continuation.work.trigger,
+            status: 'continued',
+            mode: continuation.mode,
+            successorRunId: runId,
+          });
+        }
         for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
           this.store.putArtifactText(runId, source.sourceRef, source.text);
         if (meetingContext)
@@ -3304,10 +3339,11 @@ export class Coordinator {
       this.files?.releaseRun?.(runId, true);
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
     }
+    if (continuation) run.continuationInputs = continuationInputs(continuation.work);
     this.live.set(runId, run);
     this.publish(run, projection);
     this.schedule(run, async () => {
-      await this.files?.prepareRun?.(runId);
+      await this.files?.prepareRun?.(runId, continuation?.mode === 'fresh');
       if (!TERMINAL_RUN_STATUSES.has(run.projection.status)) await this.drive(run);
     });
     return { runId, receipt, ...this.forkBranchSession(runId) };
@@ -6214,7 +6250,11 @@ export class Coordinator {
           (sweepsSession && summary.sessionId === current?.sessionId),
       )
       .map((summary) => this.store.getRun(summary.runId)!)
-      .filter((run) => canReleaseArtifactBodies(run.projection));
+      .filter(
+        (run) =>
+          canReleaseArtifactBodies(run.projection) &&
+          this.continuations?.read(run.runId)?.status !== 'pending',
+      );
     // Capture conversation and meeting answers before any source/final body is released.
     for (const run of candidates)
       if (!this.store.getConversationTurn(run.runId))
@@ -6633,7 +6673,87 @@ export class Coordinator {
     }
   }
 
-  // ── recovery (RUN-007) ────────────────────────────────────────────────────
+  private captureInterruption(source: StoredRun, trigger: RecoveryTrigger) {
+    this.continuations!.capture(
+      interruptedWork(source, this.store.readEvents(source.runId, 0), trigger, this.clock.nowIso()),
+      source,
+    );
+  }
+
+  private writeRecoveryDecision(decision: RecoveryDecision) {
+    const source = this.store.getRun(decision.sourceRunId)!;
+    const prepared = this.prepare(source, [{ type: 'run.recovery_decided', payload: decision }]);
+    this.write(source.runId, prepared.events, prepared.projection);
+    this.continuations!.decide(decision);
+  }
+
+  resumeInterruptedWork() {
+    for (const work of this.continuations?.pending() ?? [])
+      this.scheduleContinuation(work.sourceRunId);
+  }
+
+  private scheduleContinuation(sourceRunId: string) {
+    this.continuations?.dispatch({
+      sourceRunId,
+      run: async () => this.continueInterruptedRun(sourceRunId),
+    });
+  }
+
+  private continueInterruptedRun(sourceRunId: string) {
+    const continuations = this.continuations;
+    if (!continuations || continuations.read(sourceRunId)?.status !== 'pending') return;
+    const source = this.store.getRun(sourceRunId);
+    const work = continuations.pending().find((item) => item.sourceRunId === sourceRunId);
+    if (!source || !work) return;
+    let reason = work.reason ?? continuations.reason(source);
+    if (!reason && continuationLimitReached(source, work.interruptedAt, this.store))
+      reason = 'recovery_limit';
+    if (!reason) {
+      const record = Object.values(source.projection.runtimeCheckpoints ?? {}).at(-1);
+      let checkpoint;
+      if (record && source.snapshot.mode === 'live') {
+        try {
+          checkpoint = this.loadRuntimeCheckpoint(sourceRunId, record.checkpointId);
+        } catch {}
+      }
+      const definition = structuredClone(source.snapshot.definition);
+      if (checkpoint) {
+        definition.roles = [checkpoint.state.role];
+        definition.input.criteria = [checkpoint.state.criteria];
+        definition.limits = source.projection.limits ?? definition.limits;
+      }
+      const mode = checkpoint ? 'checkpoint' : 'fresh';
+      const started = this.startRunWithRecovery(
+        {
+          schemaVersion: '0.1',
+          commandId: `restart_continuation_${hashOf(sourceRunId).slice(0, 32)}`,
+          definition,
+          mode: source.snapshot.mode,
+          ...(source.sessionId ? { sessionId: source.sessionId } : {}),
+        },
+        checkpoint ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) } : undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { source, work, mode },
+      );
+      if (!started.runId) reason = 'admission_refused';
+    }
+    this.persist(() => {
+      if (reason)
+        this.writeRecoveryDecision({
+          sourceRunId,
+          trigger: work.trigger,
+          status: 'refused',
+          reason,
+        });
+      this.releaseSettledBodies(sourceRunId);
+    });
+    for (const subscriber of this.subscribers)
+      if (subscriber.runId === sourceRunId) void this.pump(subscriber);
+  }
 
   private recover() {
     for (const summary of this.store.listRuns()) {
@@ -6651,7 +6771,10 @@ export class Coordinator {
           : drafts,
       );
       try {
-        this.persist(() => this.write(summary.runId, events, projection));
+        this.persist(() => {
+          if (!terminal && this.continuations) this.captureInterruption(stored, 'server_restart');
+          this.write(summary.runId, events, projection);
+        });
       } catch {
         return;
       }
@@ -6750,9 +6873,34 @@ export class Coordinator {
         // finalizeOutput already ended the run; reaching here still running is a runner bug.
         this.failRun(run, `runner_finished_without_output: ${result.outputNodeId}`);
         return;
-      case 'failed':
+      case 'failed': {
+        const lost = run.interruption;
+        if (
+          this.continuations &&
+          lost &&
+          run.projection.nodeExecutions[result.nodeId]?.at(-1) === lost.executionId
+        ) {
+          const source = this.store.getRun(run.runId)!;
+          this.commit(
+            run,
+            [
+              {
+                type: 'run.interrupted',
+                payload: {
+                  previousStatus: run.projection.status,
+                  backendSessionId: this.sessionId,
+                },
+              },
+              runState(run.projection.status, 'interrupted', lost.trigger),
+            ],
+            () => this.captureInterruption(source, lost.trigger),
+          );
+          this.scheduleContinuation(run.runId);
+          return;
+        }
         this.failRun(run, `execution_failed: ${result.nodeId}`);
         return;
+      }
       case 'stopped':
         return;
       // An exhausted Loop with no exhausted path: the Loop and why are in the reason.
@@ -7854,6 +8002,10 @@ export class Coordinator {
         ...perBinding.flat(),
       ],
     };
+    if (run.continuationInputs && spec.assignment.kind === 'scheduled' && !advisor) {
+      input.inputs.push(...run.continuationInputs);
+      delete run.continuationInputs;
+    }
     if (requiredSources.size) {
       const { iterationId } = spec;
       const targetVersions = new Set(
@@ -8306,6 +8458,13 @@ export class Coordinator {
       // Already ended elsewhere (run over, storage closed): a late report changes nothing.
       return { ok: false, reason: 'the execution had already ended' };
     }
+    if (
+      settlement.outcome === 'failed' &&
+      settlement.terminationMode !== 'unconfirmed' &&
+      settlement.interruption &&
+      !run.cancelRequested.has(input.executionId)
+    )
+      run.interruption = { executionId: input.executionId, trigger: settlement.interruption.kind };
     const task = run.projection.tasks[input.taskId];
     // An advisor submits nothing: it is done once the flow ended and it was told so.
     const advisorDone =

@@ -6862,7 +6862,7 @@ export class WorkspaceService implements FileTools {
     };
   }
 
-  private directPointId(input: CommandExecution) {
+  private directPointId(input: Pick<CommandExecution, 'runId' | 'requestBoundary'>) {
     return (
       'checkpoint_' +
       sha256(
@@ -8394,9 +8394,51 @@ export class WorkspaceService implements FileTools {
     return held ? this.workspaceAccess.holder(held) : undefined;
   }
 
-  prepareRun(runId: string): Promise<void> {
+  private async prepareDirectContinuation(runId: string, sessionId: string) {
+    const binding = this.bindingOfSession(sessionId);
+    if (!binding) return;
+    const root = await realpath(binding.root_path);
+    await this.lease(root, async () => {
+      const info = await stat(root);
+      const capture = await this.directStore(sessionId).capture(
+        root,
+        binding.is_git === 1,
+        boundedFile,
+      );
+      if (capture.tree)
+        await this.checkpointAt(
+          { session_id: sessionId, worktree_path: root },
+          {
+            checkpointId: this.directPointId({ runId }),
+            kind: 'before_run',
+            label: 'Before Run',
+            target: 'original',
+            runId,
+            tree: capture.tree,
+            pinned: false,
+            direct: {
+              bindingId: binding.id,
+              rootIdentity: sha256(
+                Buffer.from(
+                  canonicalJson({
+                    root,
+                    dev: info.dev,
+                    ino: info.ino,
+                    birthtimeMs: info.birthtimeMs,
+                  }),
+                ),
+              ),
+            },
+          },
+        );
+    });
+  }
+
+  prepareRun(runId: string, freshContinuation = false): Promise<void> {
     const pending = this.preparingRuns.get(runId);
     if (pending) return pending;
+    const direct = this.directRuns.get(runId);
+    if (freshContinuation && direct) return this.prepareDirectContinuation(runId, direct.sessionId);
     const access = this.runAccess.get(runId);
     if (!access || (access.tree && this.runTree(runId, 'start'))) return Promise.resolve();
     const row = this.availableWorktree(access.session_id);

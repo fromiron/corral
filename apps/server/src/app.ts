@@ -75,6 +75,7 @@ import {
   SchemaVersion,
   SecretResponseSubmission,
   SessionSearchRequest,
+  SetRecoverySettings,
   StartFrom,
   SubSessionRequest,
   TaskStart,
@@ -178,6 +179,7 @@ import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
 import { registerCanvas } from './interactive-canvas/service.ts';
+import { RunContinuations } from './interrupted-work.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
@@ -262,6 +264,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  recoveryJobs?: { dispatch(job: { sourceRunId: string; run(): Promise<void> }): void };
   cliSessionImport?: CliSessionImportOptions;
   providerQuotaReader?: ProviderQuotaReaders;
   desktopPreviewBrowser?: DesktopPreviewBrowser;
@@ -801,7 +804,17 @@ async function createCorralServer(
     images,
     workspace.policy.maxArtifactBytes,
   );
+  const continuations = new RunContinuations(
+    db,
+    (id) => corrals.session(id),
+    external.protectedRuns,
+    options.recoveryJobs?.dispatch ??
+      ((job) => {
+        void job.run().catch(() => {});
+      }),
+  );
   const coordinator = new Coordinator({
+    continuations,
     draftConversation: drafts.context,
     queueSteering: {
       readSession: (id) => corrals.session(id),
@@ -4858,6 +4871,20 @@ async function createCorralServer(
   });
 
   type RunParams = { Params: { runId: string } };
+  app.get('/api/v1/settings/recovery', () => continuations.settings());
+  app.put('/api/v1/settings/recovery', (request, reply) => {
+    const input = parse(SetRecoverySettings, request, reply);
+    if (!input) return reply;
+    return (
+      continuations.set(input.autoResumeInterruptedRuns, input.expectedRevision) ??
+      fail(reply, 'REVISION_CONFLICT', 'Recovery setting revision changed')
+    );
+  });
+  app.get<RunParams>('/api/v1/runs/:runId/recovery', (request, reply) => {
+    if (!store.getRun(request.params.runId))
+      return fail(reply, 'TARGET_NOT_FOUND', 'Run unavailable');
+    return { recovery: continuations.read(request.params.runId) };
+  });
   app.get<RunParams>('/api/v1/runs/:runId/registered-executions', (request, reply) => {
     const { runId } = request.params;
     if (!db.prepare('SELECT 1 FROM runs WHERE id=?').get(runId))
@@ -5273,6 +5300,7 @@ async function createCorralServer(
     return reply.header('cache-control', 'no-cache').type('text/html').send(studioPage);
   });
 
+  coordinator.resumeInterruptedWork();
   await app.listen({ host, port });
   const address = app.server.address();
   port = typeof address === 'object' && address ? address.port : port;

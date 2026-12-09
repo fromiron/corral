@@ -208,6 +208,7 @@ class WorkerExecution {
               }
             : (this.pendingSettlement ?? {
                 outcome: 'failed',
+                interruption: { kind: code === null ? 'host_slot_lost' : 'adapter_worker_lost' },
                 error: `the model worker stopped unexpectedly (${code === null ? 'killed' : `exit ${code}`})`,
               }),
         );
@@ -797,6 +798,12 @@ class WorkerExecution {
                 : null;
         this.pendingSettlement = {
           outcome: frame.outcome,
+          ...(frame.outcome === 'failed' &&
+          (failure.code === 'TRANSPORT' ||
+            (failure.code === 'UNKNOWN' &&
+              (failure.cause === 'connection_lost' || failure.cause === 'no_answer')))
+            ? { interruption: { kind: 'provider_stream_cut' as const } }
+            : {}),
           ...(frame.finalTextModelCallId
             ? { finalTextModelCallId: frame.finalTextModelCallId }
             : {}),

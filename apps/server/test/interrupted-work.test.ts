@@ -605,7 +605,10 @@ it('starts fresh after a direct-folder edit, with current permissions, a new res
   const after = await reboot(before);
   writeFileSync(join(root, 'note.txt'), 'edited after restart\n');
   await after.drain();
-  expect(after.attempts, 'one fresh continuation for the crew').toHaveLength(1);
+  await vi.waitFor(
+    () => expect(after.attempts, 'one fresh continuation for the crew').toHaveLength(1),
+    wait,
+  );
   const next = after.attempts[0]!.input;
   expect(next.resumeContext).toBeUndefined();
   expect(after.store.getRun(next.runId)?.snapshot.permissionMode).toBe('ask');
@@ -691,7 +694,7 @@ it('continues after an in-flight command and leaves its output in the target exa
     expect((await call).ok).toBe(true);
   });
   await after.drain();
-  expect(after.attempts).toHaveLength(1);
+  await vi.waitFor(() => expect(after.attempts).toHaveLength(1), wait);
   expect(after.attempts[0]?.input.inputs.find((i) => i.name === 'continuation_note')?.text).toBe(
     continuePrompt,
   );

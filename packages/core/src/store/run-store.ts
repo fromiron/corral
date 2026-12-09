@@ -40,6 +40,7 @@ export interface RunSnapshot {
   permissionMode: PermissionMode;
   permissionModeSource: PermissionModeSource;
   trustedCheckFingerprints?: string[];
+  recoveryOf?: import('@corral/contracts').RecoveryOf;
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
   /** The definition as run, with the run input applied. Later edits never reach it. */
