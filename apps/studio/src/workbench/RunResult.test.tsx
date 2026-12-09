@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+import { ApiError } from '@corral/client';
+import type { RunIntegrationRevert, RunResultBundle } from '@corral/contracts';
+import { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { RunResult } from './RunResult.tsx';
+import {
+  applyRevert,
+  bundleCheck,
+  planFile,
+  resultBundle,
+  wholeCopyPlan,
+} from './runResult.fixture.ts';
+import { CHECKS_CHANGED } from './workspaceEvents.ts';
+
+const fixture = vi.hoisted(() => ({ services: {} }));
+vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({
+    children,
+    to,
+    search,
+  }: {
+    children?: ReactNode;
+    to: string;
+    search?: Record<string, string>;
+  }) => <a href={`${to}?${new URLSearchParams(search).toString()}`}>{children}</a>,
+}));
+vi.mock('use-intl', () => ({
+  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
+    values ? `${namespace}.${key}${JSON.stringify(values)}` : `${namespace}.${key}`,
+}));
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.unstubAllGlobals();
+});
+
+const absent = () => new ApiError(404, 'TARGET_NOT_FOUND', 'none');
+
+function server(bundle: () => Promise<RunResultBundle>) {
+  return {
+    runResultBundle: vi.fn(bundle),
+    wholeCopyPlan: vi.fn(async () => wholeCopyPlan([planFile('src/app.ts')])),
+    runIntegration: vi.fn(async () => Promise.reject(absent())),
+    runIntegrationRevert: vi.fn<() => Promise<RunIntegrationRevert>>(async () =>
+      Promise.reject(absent()),
+    ),
+    proofCaptureImageUrl: (_sessionId: string, captureId: string) => `/capture/${captureId}`,
+  };
+}
+
+async function mount(workspaces: ReturnType<typeof server>, onOpenBrief = vi.fn()) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.services = { workspaces };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <RunResult
+        sessionId="session"
+        runId="run_2"
+        settled="succeeded"
+        held={false}
+        onOpenBrief={onOpenBrief}
+      />,
+    ),
+  );
+  await act(async () => {});
+  return { container, onOpenBrief };
+}
+
+const line = (view: HTMLElement) =>
+  view.querySelector<HTMLButtonElement>('[data-testid="run-result-line"]');
+const open = async (view: HTMLElement) => {
+  await act(async () => line(view)?.click());
+  await act(async () => {});
+};
+
+it('says a finished run’s result in one line and reads no plan until the person opens it', async () => {
+  const workspaces = server(async () =>
+    resultBundle({
+      checks: [bundleCheck('lint', 'pass'), bundleCheck('unit', 'fail')],
+      criteria: {
+        rows: [
+          {
+            index: 1,
+            text: 'Be brief.',
+            reviewFindings: [
+              {
+                runId: 'run_2',
+                executionId: 'e',
+                round: 1,
+                text: 'Too long',
+                severity: 'required',
+              },
+            ],
+            counterFindings: [],
+            linkedChecks: [],
+          },
+        ],
+        latestVerdict: 'revise',
+        versionId: null,
+        candidateVersionId: null,
+      },
+    }),
+  );
+  const { container, onOpenBrief } = await mount(workspaces);
+  expect(line(container)?.textContent).toBe(
+    'Workbench.changeCount{"count":2}+42 −7·RunResult.checks.fail{"count":1}·Criteria.last{"verdict":"Artifact.verdict.revise"}',
+  );
+  expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
+  expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
+  expect(container.querySelector('[data-testid="run-result-files"]')).toBeNull();
+
+  await open(container);
+  expect(line(container)?.getAttribute('aria-expanded')).toBe('true');
+  const files = [...container.querySelectorAll('[data-testid="run-result-files"] a')];
+  expect(files.map((file) => file.getAttribute('href'))).toEqual([
+    '/sessions/$sessionId/review?scope=run&runId=run_2&file=src%2Fnotes%2Fsummary.md',
+    '/sessions/$sessionId/review?scope=run&runId=run_2&file=src%2Fapp.ts',
+  ]);
+  expect(
+    [...container.querySelectorAll('[data-testid="run-result-checks"] li')].map(
+      (check) => check.textContent,
+    ),
+  ).toEqual(['lintRunResult.tone.pass', 'unitRunResult.tone.fail']);
+  expect(container.querySelector('[data-testid="run-result-criteria"]')?.textContent).toBe(
+    '1.Be brief.RunResult.required{"count":1}',
+  );
+  expect(container.querySelector('[data-testid="apply-original"]')?.textContent).toBe(
+    'RunResult.apply{"count":1}',
+  );
+  await act(async () =>
+    container.querySelector<HTMLElement>('[data-testid="run-result-brief"]')?.click(),
+  );
+  expect(onOpenBrief).toHaveBeenCalledOnce();
+});
+
+it('draws nothing for a run that had no folder and left no record', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({ source: 'none', changes: { kind: 'unavailable', reason: 'no_workspace' } }),
+    ),
+  );
+  expect(container.textContent).toBe('');
+});
+
+it('draws nothing while the run has not ended on the server', async () => {
+  const { container } = await mount(
+    server(async () => Promise.reject(new ApiError(409, 'RUN_ALREADY_ACTIVE', 'active'))),
+  );
+  expect(container.textContent).toBe('');
+});
+
+it('says a failed read once and reads again on Try again', async () => {
+  const workspaces = server(async () => resultBundle());
+  workspaces.runResultBundle.mockRejectedValueOnce(new ApiError(503, 'STORAGE_UNAVAILABLE', 'x'));
+  const { container } = await mount(workspaces);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('RunResult.readFailed');
+  await act(async () => container.querySelector('button')?.click());
+  await act(async () => {});
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(line(container)).not.toBeNull();
+});
+
+it('lists what a direct-folder run’s commands were seen to change, and offers no apply', async () => {
+  const workspaces = server(async () =>
+    resultBundle({
+      source: 'direct',
+      changes: {
+        kind: 'direct_commands',
+        files: [
+          { path: 'made.txt', before: null, after: { mode: '100644', oid: 'a'.repeat(40) } },
+          {
+            path: 'gone.txt',
+            before: { mode: '100644', oid: 'b'.repeat(40) },
+            after: null,
+          },
+        ],
+        incomplete: true,
+      },
+    }),
+  );
+  const { container } = await mount(workspaces);
+  expect(line(container)?.textContent).toBe('Workbench.changeCount{"count":2}·Sessions.notChecked');
+  await open(container);
+  expect(
+    [...container.querySelectorAll('[data-testid="run-result-files"] li')].map(
+      (file) => file.textContent,
+    ),
+  ).toEqual(['AFiles.status.addedmade.txt', 'DFiles.status.deletedgone.txt']);
+  expect(container.querySelector('[data-testid="run-result-files"] a')).toBeNull();
+  expect(container.textContent).toContain('RunResult.direct RunResult.incomplete');
+  expect(container.querySelector('[data-testid="run-apply"]')).toBeNull();
+  expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it('offers no apply to the original from a PR review worktree, and says so', async () => {
+  const workspaces = server(async () => resultBundle({ source: 'pr_review' }));
+  const { container } = await mount(workspaces);
+  await open(container);
+  expect(container.querySelector('[data-testid="run-apply"]')).toBeNull();
+  expect(container.textContent).toContain('RunResult.review');
+  expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it('says why a run’s changes cannot be read instead of calling them none', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({ changes: { kind: 'unavailable', reason: 'snapshot_missing' } }),
+    ),
+  );
+  expect(line(container)?.textContent).toBe('Sessions.notChecked');
+  await open(container);
+  expect(container.textContent).toContain('RunResult.unavailable.snapshot_missing');
+});
+
+it('reads the line again when a check ends, without the screen being opened again', async () => {
+  const checks: RunResultBundle['checks'] = [];
+  const workspaces = server(async () => resultBundle({ checks: [...checks] }));
+  const { container } = await mount(workspaces);
+  expect(line(container)?.textContent).toContain('Sessions.notChecked');
+  checks.push(bundleCheck('lint', 'pass'));
+  await act(async () => {
+    window.dispatchEvent(new Event(CHECKS_CHANGED));
+  });
+  await act(async () => {});
+  expect(line(container)?.textContent).toContain('RunResult.checks.pass{"count":1}');
+  expect(line(container)?.textContent).not.toContain('Sessions.notChecked');
+});
+
+it('does not call an apply that was reverted applied', async () => {
+  const workspaces = server(async () =>
+    resultBundle({ integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'applied' }] }),
+  );
+  workspaces.runIntegrationRevert.mockResolvedValue(
+    applyRevert('reverted', [{ path: 'src/app.ts', outcome: 'reverted', reason: null }]),
+  );
+  const { container } = await mount(workspaces);
+  expect(container.querySelector('[data-testid="run-result-applied"]')?.textContent).toBe(
+    'RunResult.state.revert_reverted',
+  );
+});
+
+it('keeps a long list of files to the first eight until asked for the rest', async () => {
+  const many = Array.from({ length: 11 }, (_, index) => ({
+    path: `src/file-${index}.ts`,
+    status: 'modified' as const,
+    additions: 1,
+    deletions: 0,
+    binary: false,
+    beforeBlob: null,
+    afterBlob: null,
+    provenance: 'managed_agent' as const,
+  }));
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({ changes: { kind: 'snapshot', from: 'a', to: 'b', files: many } }),
+    ),
+  );
+  await open(container);
+  const rows = () => container.querySelectorAll('[data-testid="run-result-files"] li').length;
+  expect(rows()).toBe(8);
+  const more = [...container.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('RunResult.more{"count":3}'),
+  );
+  await act(async () => more?.click());
+  expect(rows()).toBe(11);
+});

@@ -4,7 +4,8 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Checks } from './ChecksView.tsx';
-import { useRunChecks } from './session/SessionEntries.tsx';
+import { RunResult } from './RunResult.tsx';
+import { bundleCheck, resultBundle } from './runResult.fixture.ts';
 import { CHECKS_CHANGED, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
@@ -389,14 +390,21 @@ it('a run row reads its check again when a check starts or ends, without a reloa
     workspaces: {
       verifications: async () => [...results],
       verify,
-      worktree: async () => ({}),
-      runSnapshots: async () => [{ runId: 'run_1', phase: 'end', tree: 'a'.repeat(40) }],
+      runResultBundle: async () =>
+        resultBundle({ runId: 'run_1', checks: results.map(() => bundleCheck('readme', 'pass')) }),
     },
   };
-  const Row = () => {
-    const checks = useRunChecks('session', []);
-    return <output>{checks.known ? (checks.of('run_1')?.state ?? 'none') : 'unread'}</output>;
-  };
+  const Row = () => (
+    <output>
+      <RunResult
+        sessionId="session"
+        runId="run_1"
+        settled="succeeded"
+        held={false}
+        onOpenBrief={() => {}}
+      />
+    </output>
+  );
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -425,7 +433,7 @@ it('a run row reads its check again when a check starts or ends, without a reloa
     ),
   );
   await act(async () => {});
-  expect(container.querySelector('output')?.textContent).toBe('none');
+  expect(container.querySelector('output')?.textContent).toContain('Sessions.notChecked');
   const heard = vi.fn();
   window.addEventListener(CHECKS_CHANGED, heard);
   cleanups.push(async () => window.removeEventListener(CHECKS_CHANGED, heard));
@@ -437,5 +445,6 @@ it('a run row reads its check again when a check starts or ends, without a reloa
   await act(async () => {});
   expect(verify).toHaveBeenCalled();
   expect(heard).toHaveBeenCalledTimes(1);
-  expect(container.querySelector('output')?.textContent).toBe('passed');
+  expect(container.querySelector('output')?.textContent).toContain('RunResult.checks.pass');
+  expect(container.querySelector('output')?.textContent).not.toContain('Sessions.notChecked');
 });

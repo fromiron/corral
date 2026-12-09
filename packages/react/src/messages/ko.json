@@ -2944,6 +2944,115 @@
     },
     "decisionCorralOnly": "이 판단은 Corral에만 기록됩니다. GitHub에는 리뷰를 남기지 않습니다."
   },
+  "RunResult": {
+    "readFailed": "결과를 읽지 못했습니다.",
+    "checks": {
+      "fail": "검사 {count, number}개 실패",
+      "open": "검사 {count, number}개 판정 못 함",
+      "running": "검사 중",
+      "pass": "검사 {count, number}개 통과"
+    },
+    "captures": "캡처 {count, number}쌍",
+    "state": {
+      "applying": "원본에 반영 중",
+      "applied": "원본에 반영함",
+      "partial": "원본에 일부만 반영함",
+      "conflict": "원본 반영 안 됨: 충돌",
+      "failed": "원본 반영 실패",
+      "uncertain": "원본 반영 확인 못 함",
+      "revert_reverting": "반영 되돌리는 중",
+      "revert_reverted": "반영을 되돌림",
+      "revert_partial": "반영을 일부만 되돌림",
+      "revert_failed": "반영 되돌리기 실패",
+      "revert_uncertain": "반영 되돌리기 확인 못 함"
+    },
+    "group": {
+      "files": "바뀐 파일",
+      "captures": "전후 캡처",
+      "criteria": "완료 기준"
+    },
+    "more": "외 {count, number}개",
+    "direct": "원본 폴더에서 바로 바꾼 실행입니다.",
+    "incomplete": "관찰이 이어지지 않아 빠진 경로가 있습니다.",
+    "review": "PR 검토 워크트리는 원본 폴더에 반영하지 않습니다.",
+    "unavailable": {
+      "snapshot_missing": "이 실행의 시작과 끝 기록이 없어 변경을 비교할 수 없습니다.",
+      "copy_replaced": "워크트리를 다시 만든 뒤라 이 실행의 변경을 읽을 수 없습니다.",
+      "direct_evidence_missing": "이 실행의 명령이 바꾼 파일을 관찰한 기록이 없습니다."
+    },
+    "tone": {
+      "pass": "통과",
+      "fail": "실패",
+      "open": "판정 못 함",
+      "running": "검사 중"
+    },
+    "earlier": "끝나기 전 내용",
+    "required": "필수 지적 {count, number}개",
+    "advisory": "참고 지적 {count, number}개",
+    "before": "{name} 전",
+    "after": "{name} 후",
+    "openBrief": "브리프 열기",
+    "apply": "원본 폴더에 파일 {count, number}개 반영",
+    "nothing": "원본 폴더에 반영할 것이 없습니다.",
+    "held": "실행이 끝난 뒤 반영할 수 있습니다.",
+    "planChanged": "그사이 바뀌어 계획을 다시 읽었습니다. 확인한 뒤 다시 반영하세요.",
+    "planFailed": "반영 계획을 읽지 못했습니다.",
+    "planGone": {
+      "copy_changed": "워크트리를 다시 만든 뒤라 이 실행에서는 반영할 수 없습니다.",
+      "snapshot_unavailable": "이 실행의 시작과 끝 기록이 없어 반영 계획을 만들 수 없습니다."
+    },
+    "unconfirmed": "반영 결과를 확인하지 못했습니다.",
+    "checkAgain": "다시 확인",
+    "own": "이 실행이 바꾼 파일 {count, number}개",
+    "same": "원본에 이미 같은 파일 {count, number}개",
+    "action": {
+      "write": "씀",
+      "delete": "지움"
+    },
+    "conflict": "충돌: 쓰지 않음",
+    "reason": {
+      "original_changed": "원본이 그사이 바뀜",
+      "unsupported": "지원하지 않는 파일 종류",
+      "baseline_unknown": "공통 기준을 모름",
+      "write_failed": "쓰지 못함",
+      "checkpoint_failed": "체크포인트를 저장하지 못함",
+      "interrupted": "도중에 끊김"
+    },
+    "origin": {
+      "selected": "이 실행",
+      "run": "실행 #{number, number}",
+      "earlier": "앞선 실행",
+      "later": "뒤 실행",
+      "inherited": "부모 대화에서 물려받음",
+      "outside_run": "실행 밖",
+      "unknown": "출처 모름",
+      "person": "사람이 반영함",
+      "restore": "복원으로 바뀜"
+    },
+    "receiptFailed": "반영 기록을 읽지 못했습니다.",
+    "receipt": {
+      "applying": "원본 폴더에 반영하는 중",
+      "applied": "원본 폴더에 파일 {count, number}개를 반영했습니다.",
+      "partial": "파일 {applied, number}개를 반영했고 {missed, number}개는 반영하지 못했습니다.",
+      "conflict": "원본이 그사이 바뀌어 반영하지 않았습니다.",
+      "failed": "원본 폴더에 반영하지 못했습니다.",
+      "uncertain": "파일 {count, number}개는 반영됐는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
+    },
+    "outcome": {
+      "conflict": "충돌",
+      "failed": "실패",
+      "unattempted": "시도하지 않음",
+      "uncertain": "확인 못 함",
+      "pending": "대기"
+    },
+    "reverted": {
+      "reverting": "반영을 되돌리는 중",
+      "reverted": "반영을 되돌렸습니다.",
+      "partial": "파일 {reverted, number}개를 되돌렸고 {kept, number}개는 그대로 두었습니다.",
+      "failed": "반영을 되돌리지 못했습니다.",
+      "uncertain": "파일 {count, number}개는 되돌렸는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
+    }
+  },
   "Workbench": {
     "sidebar": "프로젝트와 대화",
     "collapseSidebar": "사이드바 숨기기",

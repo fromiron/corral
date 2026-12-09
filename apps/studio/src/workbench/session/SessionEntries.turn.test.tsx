@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
-import { EntryCard, RunCard, RunChecks } from './SessionEntries.tsx';
+import { EntryCard, RunCard } from './SessionEntries.tsx';
 
 // One turn of the conversation: a plain bubble with a quiet icon row, then the run's one
 // process line, whose run part opens the run record.
@@ -46,10 +46,29 @@ vi.mock('../../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
-vi.mock('../RunChanges.tsx', () => ({ RunChanges: () => null }));
-vi.mock('../../pages/changes/ReviewPage.tsx', () => ({
-  ProofBriefHero: ({ sessionId, onOpen }: { sessionId: string; onOpen: () => void }) => (
-    <button type="button" data-testid="brief-hero" data-session={sessionId} onClick={onOpen}>
+vi.mock('../RunResult.tsx', () => ({
+  RunResult: ({
+    sessionId,
+    runId,
+    held,
+    runNumber,
+    onOpenBrief,
+  }: {
+    sessionId: string;
+    runId: string;
+    held: boolean;
+    runNumber: (runId: string) => number | undefined;
+    onOpenBrief: () => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="run-result"
+      data-session={sessionId}
+      data-run={runId}
+      data-held={String(held)}
+      data-number={runNumber(runId)}
+      onClick={onOpenBrief}
+    >
       Open Brief
     </button>
   ),
@@ -471,7 +490,7 @@ it('a sent request shows its page notes as what they carried, apart from its oth
   expect(container.textContent).toContain('button.pay 120×32');
 });
 
-it('only the newest finished run offers its brief, as one row that opens the Changes view', async () => {
+it('every finished run of a conversation has its result under it, and the result opens the Brief', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -488,30 +507,35 @@ it('only the newest finished run offers its brief, as one row that opens the Cha
         timeZone="UTC"
         now={new Date('2026-11-09T12:00:00Z')}
       >
-        <RunChecks.Provider value={{ known: true, of: () => null }}>
-          {runs.map((run) => (
-            <EntryCard
-              key={run.runId}
-              sessionId="session_turn"
-              entry={entry({ entryId: `entry_${run.runId}`, runId: run.runId })}
-              runs={runs}
-              artifactMetadataVersion="run_turn"
-              onPanel={onPanel}
-            />
-          ))}
-        </RunChecks.Provider>
+        {runs.map((run) => (
+          <EntryCard
+            key={run.runId}
+            sessionId="session_turn"
+            entry={entry({ entryId: `entry_${run.runId}`, runId: run.runId })}
+            runs={runs}
+            artifactMetadataVersion="run_turn"
+            onPanel={onPanel}
+          />
+        ))}
       </IntlProvider>,
     ),
   );
-  const heroes = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="brief-hero"]')];
-  expect(heroes).toHaveLength(1);
-  expect(heroes[0]?.closest('[data-testid="run-card-run_turn"]')).not.toBeNull();
-  expect(heroes[0]?.getAttribute('data-session')).toBe('session_turn');
-  await act(async () => heroes[0]?.click());
+  const results = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="run-result"]')];
+  expect(results.map((result) => [result.dataset.run, result.dataset.number])).toEqual([
+    ['run_first', '1'],
+    ['run_turn', '2'],
+  ]);
+  expect(results[1]?.closest('[data-testid="run-card-run_turn"]')).not.toBeNull();
+  expect(results.map((result) => result.dataset.held)).toEqual(['false', 'false']);
+  await act(async () => results[1]?.click());
   expect(onPanel).toHaveBeenCalledExactlyOnceWith('changes', { brief: true });
 });
 
-it('a run of a session whose checks are not known offers no brief', async () => {
-  const f = await show(entry());
-  expect(f.container.querySelector('[data-testid="brief-hero"]')).toBeNull();
+it('a run that is still going has no result under it, and holds the apply of the ended ones', async () => {
+  const going = [runs[0], { ...runs[1], status: 'running' }] as RunSummary[];
+  const f = await show(entry({ runId: 'run_first' }), { runs: going });
+  const results = [...f.container.querySelectorAll<HTMLElement>('[data-testid="run-result"]')];
+  expect(results.map((result) => [result.dataset.run, result.dataset.held])).toEqual([
+    ['run_first', 'true'],
+  ]);
 });

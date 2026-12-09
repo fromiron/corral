@@ -1,0 +1,523 @@
+import type {
+  ChangeOrigin,
+  RunIntegrationReceipt,
+  RunIntegrationRevert,
+  RunResultBundle,
+  WholeCopyApply,
+  WholeCopyPlanFile,
+} from '@corral/contracts';
+import { useFailureText } from '@corral/react';
+import { Button, cn, DisclosureChevron, focusRing } from '@corral/react/components';
+import { CircleAlert, CircleCheck, TriangleAlert, Undo2 } from '@corral/react/icons';
+import { Link } from '@tanstack/react-router';
+import { type ReactNode, useId, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { useServices } from '../services.tsx';
+import { newCommandId } from '../sessionActions.ts';
+import {
+  applyCommand,
+  applyRefusal,
+  foreignOrigins,
+  isAbsent,
+  type PlanView,
+  planView,
+  receiptView,
+  revertView,
+} from './runResult.ts';
+import {
+  useRunIntegration,
+  useRunIntegrationRevert,
+  useRunResultBundle,
+  useWholeCopyPlan,
+} from './runResultData.ts';
+import { readWorkspaceAgain } from './workspaceEvents.ts';
+
+export type RunNumber = (runId: string) => number | undefined;
+
+const GONE = new Set(['copy_changed', 'snapshot_unavailable']);
+
+export function FilePath({ path, className }: { path: string; className?: string }) {
+  return (
+    <span dir="rtl" title={path} className={cn('min-w-0 truncate text-left font-mono', className)}>
+      <bdi>{path}</bdi>
+    </span>
+  );
+}
+
+export function RunApply({
+  sessionId,
+  runId,
+  integrations,
+  held,
+  runNumber,
+}: {
+  sessionId: string;
+  runId: string;
+  integrations: RunResultBundle['integrations'];
+  held: boolean;
+  runNumber?: RunNumber | undefined;
+}) {
+  const t = useTranslations('RunResult');
+  const tf = useTranslations('Files');
+  const tr = useTranslations('Review');
+  const say = useFailureText();
+  const { workspaces } = useServices();
+  const [again, setAgain] = useState(0);
+  const plan = useWholeCopyPlan(sessionId, runId, again);
+  const [sent, setSent] = useState<readonly string[]>([]);
+  const [spent, setSpent] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  const [unconfirmed, setUnconfirmed] = useState<WholeCopyApply | null>(null);
+  const operations = [
+    ...integrations.map((integration) => integration.operationId),
+    ...sent.filter((id) => !integrations.some((integration) => integration.operationId === id)),
+  ];
+  const accepted = (command: WholeCopyApply) => {
+    setSent((ids) => (ids.includes(command.operationId) ? ids : [...ids, command.operationId]));
+    setSpent(command.planDigest);
+    setUnconfirmed(null);
+    readWorkspaceAgain();
+  };
+  const stored = (command: WholeCopyApply) =>
+    workspaces?.runIntegration?.(sessionId, command.operationId).then(
+      () => 'stored' as const,
+      (cause: unknown) => (isAbsent(cause) ? ('absent' as const) : ('unknown' as const)),
+    ) ?? Promise.resolve('unknown' as const);
+  const send = async (command: WholeCopyApply) => {
+    if (!workspaces?.applyWholeCopy) return;
+    setBusy(true);
+    setChanged(false);
+    setFailure(null);
+    try {
+      await workspaces.applyWholeCopy(sessionId, command);
+      accepted(command);
+    } catch (cause) {
+      const refusal = applyRefusal(cause);
+      if (refusal === 'unconfirmed') {
+        if ((await stored(command)) === 'stored') accepted(command);
+        else setUnconfirmed(command);
+      } else {
+        setUnconfirmed(null);
+        if (refusal === 'changed') {
+          setChanged(true);
+          setAgain((value) => value + 1);
+        } else setFailure(cause);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirm = async (command: WholeCopyApply) => {
+    setBusy(true);
+    const state = await stored(command);
+    if (state === 'stored') accepted(command);
+    setBusy(false);
+    if (state === 'absent') await send(command);
+  };
+  const value = 'value' in plan ? plan.value : undefined;
+  const settling = plan.state !== 'ready' && value?.planDigest === spent;
+  const applying = integrations.some((integration) => integration.state === 'applying');
+  const gone = plan.state === 'failed' && !value ? plan.error?.reason : undefined;
+  return (
+    <section
+      aria-label={tr('integrateHeading')}
+      data-testid="run-apply"
+      className="flex min-w-0 flex-col gap-2 empty:hidden"
+    >
+      {operations.map((operationId) => (
+        <Receipt key={operationId} sessionId={sessionId} operationId={operationId} held={held} />
+      ))}
+      {unconfirmed ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <p role="alert" className="m-0 text-warning">
+            {t('unconfirmed')}
+          </p>
+          <Button variant="tertiary" disabled={busy} onClick={() => void confirm(unconfirmed)}>
+            {t('checkAgain')}
+          </Button>
+        </div>
+      ) : null}
+      {changed ? (
+        <p role="status" data-testid="apply-plan-changed" className="m-0 text-warning">
+          {t('planChanged')}
+        </p>
+      ) : null}
+      {failure ? (
+        <p role="alert" className="m-0 text-destructive">
+          {say(failure)}
+        </p>
+      ) : null}
+      {unconfirmed || applying || settling ? null : value ? (
+        <Plan
+          view={planView(value)}
+          bare={operations.length === 0}
+          disabled={busy || plan.state !== 'ready'}
+          held={held}
+          runNumber={runNumber}
+          onApply={() => void send(applyCommand(value, newCommandId()))}
+        />
+      ) : gone && GONE.has(gone) ? (
+        <p className="m-0 text-muted-foreground">
+          {t(`planGone.${gone as 'copy_changed' | 'snapshot_unavailable'}`)}
+        </p>
+      ) : plan.state === 'failed' ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <p role="alert" className="m-0 text-destructive">
+            {t('planFailed')}
+          </p>
+          <Button variant="tertiary" onClick={() => setAgain((count) => count + 1)}>
+            {tf('retry')}
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+export function LatestRunApply({
+  sessionId,
+  runId,
+  held,
+  changed,
+  runNumber,
+}: {
+  sessionId: string;
+  runId: string;
+  held: boolean;
+  changed: string | number;
+  runNumber?: RunNumber | undefined;
+}) {
+  const t = useTranslations('RunResult');
+  const read = useRunResultBundle(sessionId, runId, changed);
+  const bundle = 'value' in read ? read.value : undefined;
+  if (!bundle)
+    return read.state === 'failed' ? (
+      <p role="alert" className="m-0 text-caption text-destructive">
+        {t('readFailed')}
+      </p>
+    ) : null;
+  return bundle.source === 'worktree' ? (
+    <div className="flex min-w-0 flex-col text-caption empty:hidden">
+      <RunApply
+        sessionId={sessionId}
+        runId={runId}
+        integrations={bundle.integrations}
+        held={held}
+        runNumber={runNumber}
+      />
+    </div>
+  ) : null;
+}
+
+function useOriginText(runNumber: RunNumber | undefined) {
+  const t = useTranslations('RunResult.origin');
+  return (origin: ChangeOrigin) => {
+    if (origin.kind !== 'run') return t(origin.kind);
+    if (origin.relation === 'selected' || origin.relation === 'inherited')
+      return t(origin.relation);
+    const number = runNumber?.(origin.runId);
+    return number ? t('run', { number }) : t(origin.relation);
+  };
+}
+
+function Plan({
+  view,
+  bare,
+  disabled,
+  held,
+  runNumber,
+  onApply,
+}: {
+  view: PlanView;
+  bare: boolean;
+  disabled: boolean;
+  held: boolean;
+  runNumber: RunNumber | undefined;
+  onApply: () => void;
+}) {
+  const t = useTranslations('RunResult');
+  const [ownOpen, setOwnOpen] = useState(false);
+  const ownId = useId();
+  const exceptions = [...view.conflicts, ...view.foreign];
+  if (!view.applying && !view.conflicts.length)
+    return bare ? (
+      <p data-testid="apply-nothing" className="m-0 text-muted-foreground">
+        {t('nothing')}
+      </p>
+    ) : null;
+  return (
+    <>
+      {exceptions.length ? (
+        <ul data-testid="apply-plan" className="m-0 flex list-none flex-col gap-1 p-0">
+          {exceptions.map((file) => (
+            <PlanRow key={file.path} file={file} runNumber={runNumber} />
+          ))}
+        </ul>
+      ) : null}
+      {view.own.length ? (
+        <div className="flex min-w-0 flex-col">
+          <button
+            type="button"
+            aria-expanded={ownOpen}
+            aria-controls={ownId}
+            onClick={() => setOwnOpen((open) => !open)}
+            className={cn(
+              'flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 self-start rounded-sm text-left text-muted-foreground hover:text-foreground',
+              focusRing,
+            )}
+          >
+            {t('own', { count: view.own.length })}
+            <DisclosureChevron open={ownOpen} size={12} className="shrink-0 text-current" />
+          </button>
+          <ul
+            id={ownId}
+            hidden={!ownOpen}
+            data-testid="apply-own"
+            className="m-0 flex list-none flex-col gap-1 p-0 pt-1"
+          >
+            {view.own.map((file) => (
+              <PlanRow key={file.path} file={file} runNumber={runNumber} />
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {view.same ? (
+        <p className="m-0 text-muted-foreground">{t('same', { count: view.same })}</p>
+      ) : null}
+      {view.applying ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+          <Button
+            variant="primary"
+            type="button"
+            data-testid="apply-original"
+            disabled={disabled || held}
+            onClick={onApply}
+            className="h-auto min-h-8 whitespace-normal py-1.5 text-left"
+          >
+            {t('apply', { count: view.applying })}
+          </Button>
+          {held ? <span className="text-muted-foreground">{t('held')}</span> : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function PlanRow({
+  file,
+  runNumber,
+}: {
+  file: WholeCopyPlanFile;
+  runNumber: RunNumber | undefined;
+}) {
+  const t = useTranslations('RunResult');
+  const origin = useOriginText(runNumber);
+  const conflict = file.outcome === 'conflict';
+  const origins = [...new Set(foreignOrigins(file).map(origin))];
+  const said = [
+    conflict ? t('conflict') : t(`action.${file.action}`),
+    conflict && file.reason ? t(`reason.${file.reason}`) : null,
+    origins.length ? origins.join(', ') : null,
+  ].filter(Boolean);
+  return (
+    <li
+      data-outcome={file.outcome}
+      className={cn('flex min-w-0 flex-wrap items-baseline gap-x-2', conflict && 'text-warning')}
+    >
+      {conflict ? <TriangleAlert aria-hidden size={12} className="shrink-0 self-center" /> : null}
+      <FilePath path={file.path} className="max-w-full text-foreground" />
+      <span className={cn('min-w-0', !conflict && 'text-muted-foreground')}>
+        {said.join(' · ')}
+      </span>
+    </li>
+  );
+}
+
+function StateLine({
+  tone,
+  children,
+}: {
+  tone: 'done' | 'warn' | 'fail' | 'quiet';
+  children: ReactNode;
+}) {
+  const Mark =
+    tone === 'done'
+      ? CircleCheck
+      : tone === 'fail'
+        ? CircleAlert
+        : tone === 'warn'
+          ? TriangleAlert
+          : Undo2;
+  return (
+    <p role="status" className="m-0 flex min-w-0 items-baseline gap-1.5">
+      <Mark
+        aria-hidden
+        size={12}
+        className={cn(
+          'shrink-0 translate-y-0.5',
+          tone === 'done' && 'text-success',
+          tone === 'warn' && 'text-warning',
+          tone === 'fail' && 'text-destructive',
+          tone === 'quiet' && 'text-muted-foreground',
+        )}
+      />
+      <span className="min-w-0">{children}</span>
+    </p>
+  );
+}
+
+type OutcomeFile = { path: string; outcome: string; reason: WholeCopyPlanFile['reason'] };
+
+function OutcomeRows({ sessionId, files }: { sessionId: string; files: readonly OutcomeFile[] }) {
+  const t = useTranslations('RunResult');
+  if (!files.length) return null;
+  return (
+    <ul data-testid="apply-outcomes" className="m-0 flex list-none flex-col gap-1 p-0 pl-[18px]">
+      {files.map((file) => (
+        <li key={file.path} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          {file.outcome === 'uncertain' ? (
+            <Link
+              to="/sessions/$sessionId"
+              params={{ sessionId }}
+              search={{ panel: 'document', file: file.path, target: 'original' }}
+              className={cn('flex min-w-0 max-w-full rounded-sm underline', focusRing)}
+            >
+              <FilePath path={file.path} />
+            </Link>
+          ) : (
+            <FilePath path={file.path} className="max-w-full" />
+          )}
+          <span className="min-w-0 text-muted-foreground">
+            {[
+              t(`outcome.${file.outcome as 'conflict'}`),
+              file.reason ? t(`reason.${file.reason}`) : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function receiptTone(state: RunIntegrationReceipt['state']) {
+  return state === 'applied'
+    ? 'done'
+    : state === 'failed'
+      ? 'fail'
+      : state === 'applying'
+        ? 'quiet'
+        : 'warn';
+}
+
+function revertTone(state: RunIntegrationRevert['state']) {
+  return state === 'reverted' || state === 'reverting'
+    ? 'quiet'
+    : state === 'failed'
+      ? 'fail'
+      : 'warn';
+}
+
+function Receipt({
+  sessionId,
+  operationId,
+  held,
+}: {
+  sessionId: string;
+  operationId: string;
+  held: boolean;
+}) {
+  const t = useTranslations('RunResult');
+  const tr = useTranslations('Review');
+  const say = useFailureText();
+  const { workspaces } = useServices();
+  const read = useRunIntegration(sessionId, operationId);
+  const reverting = useRunIntegrationRevert(sessionId, operationId);
+  const [done, setDone] = useState<RunIntegrationRevert | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  const receipt = 'value' in read ? read.value : undefined;
+  const revert = ('value' in reverting ? reverting.value : undefined) ?? done;
+  if (!receipt)
+    return read.state === 'failed' ? (
+      <p role="alert" className="m-0 text-destructive">
+        {say(read.error ?? null, t('receiptFailed'))}
+      </p>
+    ) : null;
+  const view = receiptView(receipt);
+  const undone = revert ? revertView(revert) : null;
+  const undo = async () => {
+    if (!workspaces?.revertRunIntegration) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      setDone(await workspaces.revertRunIntegration(sessionId, operationId));
+    } catch (cause) {
+      setFailure(cause);
+    } finally {
+      setBusy(false);
+      readWorkspaceAgain();
+    }
+  };
+  return (
+    <div
+      data-testid="apply-receipt"
+      data-state={revert ? `revert:${revert.state}` : receipt.state}
+      className="flex min-w-0 flex-col gap-1"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        {revert && undone ? (
+          <StateLine tone={revertTone(revert.state)}>
+            {revert.state === 'partial'
+              ? t('reverted.partial', { reverted: undone.reverted, kept: undone.kept.length })
+              : revert.state === 'uncertain'
+                ? t('reverted.uncertain', { count: undone.uncertain.length })
+                : t(`reverted.${revert.state}`)}
+          </StateLine>
+        ) : (
+          <StateLine tone={receiptTone(receipt.state)}>
+            {receipt.state === 'applied'
+              ? t('receipt.applied', { count: view.applied })
+              : receipt.state === 'partial'
+                ? t('receipt.partial', {
+                    applied: view.applied,
+                    missed: view.missed.length + view.uncertain.length,
+                  })
+                : receipt.state === 'uncertain'
+                  ? t('receipt.uncertain', { count: view.uncertain.length })
+                  : t(`receipt.${receipt.state}`)}
+          </StateLine>
+        )}
+        {!revert && view.applied > 0 && receipt.state !== 'applying' ? (
+          <Button
+            variant="tertiary"
+            data-testid="apply-revert"
+            disabled={busy || held}
+            onClick={() => void undo()}
+          >
+            <Undo2 aria-hidden />
+            {tr('revert')}
+          </Button>
+        ) : null}
+      </div>
+      <OutcomeRows
+        sessionId={sessionId}
+        files={
+          undone
+            ? [...undone.uncertain, ...undone.kept]
+            : receipt.state === 'applying'
+              ? []
+              : [...view.uncertain, ...view.missed]
+        }
+      />
+      {failure ? (
+        <p role="alert" className="m-0 text-destructive">
+          {say(failure)}
+        </p>
+      ) : null}
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import type { EffectiveHarnessSnapshot } from '@corral/contracts';
-import { type EditorDraft, type EditorStore } from '@corral/react';
+import type { EditorDraft, EditorStore } from '@corral/react';
 import {
   Button,
   Checkbox,
