@@ -13,14 +13,14 @@ import {
 import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import type {
-  AgentHost,
-  EffectiveHarnessSnapshot,
-  RegisteredCheck,
-  ToolDescriptor,
-  ToolOutcome,
+import {
+  type AgentHost,
+  type EffectiveHarnessSnapshot,
+  type RegisteredCheck,
+  TERMINAL_RUN_STATUSES,
+  type ToolDescriptor,
+  type ToolOutcome,
 } from '@corral/contracts';
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { Coordinator, InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
 import { openDatabase, SqliteProjectToolStore, SqliteRunStore } from '@corral/storage-sqlite';
 import {
@@ -369,6 +369,81 @@ describe('repository execution trust', () => {
 });
 
 describe('file broker', () => {
+  it('returns managed-file diagnostics to the agent and stores only the reason for missing and failed deletions', async () => {
+    const { db, service, clock } = await setup(undefined, {
+      unlink: async () => {
+        throw new Error('private host failure');
+      },
+    });
+    try {
+      db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const store = new SqliteRunStore(db);
+      const results: ToolOutcome[] = [];
+      const coordinator = new Coordinator({
+        clock,
+        timers: clock,
+        ids: new SequentialIdFactory(),
+        store,
+        files: service,
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async (_input, host) => {
+            results.push(
+              await host.invokeTool({
+                name: 'delete_file',
+                args: { path: 'requested-private.txt' },
+              }),
+            );
+            await host.invokeTool({ name: 'read_file', args: { path: 'a.txt' } });
+            results.push(await host.invokeTool({ name: 'delete_file', args: { path: 'a.txt' } }));
+            return { outcome: 'failed' };
+          },
+        }),
+      });
+      const definition = linearCorral(['editor']);
+      definition.roles[0]!.allowedWorkTools = ['read_file', 'delete_file'];
+      const start = coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'delete',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: 'auto',
+        definition,
+      });
+      if (!start.runId) throw new Error(start.receipt.error?.message);
+      await waitForProjection(new InProcessTransport(coordinator), start.runId, (p) =>
+        TERMINAL_RUN_STATUSES.has(p.status),
+      );
+      expect(results).toMatchObject([
+        {
+          ok: false,
+          error: {
+            code: 'TARGET_NOT_FOUND',
+            message: expect.stringContaining('requested-private.txt'),
+          },
+        },
+        {
+          ok: false,
+          error: { code: 'CAPABILITY_DENIED', message: expect.stringContaining('a.txt') },
+        },
+      ]);
+      const outcomes = store
+        .readEvents(start.runId, 0)
+        .flatMap((e) =>
+          e.type === 'tool.finished' && results.some((r) => r.toolCallId === e.payload.toolCallId)
+            ? [e.payload]
+            : [],
+        );
+      expect(outcomes).toMatchObject([
+        { error: 'tool_target_changed', errorCode: 'TARGET_NOT_FOUND', resultRef: null },
+        { error: 'tool_failed', errorCode: 'CAPABILITY_DENIED', resultRef: null },
+      ]);
+      expect(outcomes.map((o) => o.error).join(' ')).not.toMatch(/private|a\.txt|could not/);
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
   it('checks the read ledger before granting a managed write and withholds publication if the grant fails', async () => {
     const { service, call, db } = await setup();
     const grant = vi.fn(() => {
@@ -1704,11 +1779,14 @@ describe('file broker', () => {
         const pending = host.invokeTool({ name: 'run_check', args: { commandId: 'checked' } });
         if (waitsForApproval) {
           const runId = start.runId;
-          const approval = await vi.waitFor(() => {
-            const event = store.readEvents(runId, 0).find((e) => e.type === 'approval.requested');
-            if (!event) throw new Error('awaiting check approval');
-            return event.payload;
-          });
+          const approval = await vi.waitFor(
+            () => {
+              const event = store.readEvents(runId, 0).find((e) => e.type === 'approval.requested');
+              if (!event) throw new Error('awaiting check approval');
+              return event.payload;
+            },
+            { timeout: 10000 },
+          );
           expect(approval.tool?.purpose).toBe('check');
           if (scenario === 'stale')
             writeFileSync(

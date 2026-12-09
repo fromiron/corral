@@ -455,6 +455,14 @@ it.each(['auto', 'approved', 'commit_failure', 'missing'] as const)(
         expect(observed).toEqual([]);
         expect(grants()).toHaveLength(0);
         expect(outcome?.ok).not.toBe(true);
+        if (scenario === 'missing')
+          expect(
+            store
+              .readEvents(runId, 0)
+              .find(
+                (e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome?.toolCallId,
+              )?.payload,
+          ).toMatchObject({ error: 'tool_target_changed', errorCode: 'TARGET_NOT_FOUND' });
         return;
       }
       if (!outcome?.ok) throw new Error('static preview failed');
@@ -482,6 +490,32 @@ it.each(['auto', 'approved', 'commit_failure', 'missing'] as const)(
         });
         expect(refused.ok).toBe(false);
         expect(grants().filter((e) => e.payload.toolCallId === refused.toolCallId)).toEqual([]);
+        const terminal = (id: string) =>
+          store
+            .readEvents(runId, 0)
+            .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === id)?.payload;
+        expect(terminal(refused.toolCallId)).toMatchObject({
+          error: 'tool_refused',
+          errorCode: 'CAPABILITY_DENIED',
+        });
+        for (let i = 1; i < 8; i++) await service.start('session_1', { path: 'site/index.html' });
+        const full = await host.invokeTool({
+          name: 'preview_file',
+          args: { path: 'site/index.html' },
+        });
+        expect(terminal(full.toolCallId)).toMatchObject({
+          error: 'tool_capacity',
+          errorCode: 'RESOURCE_CAPACITY',
+        });
+        await service.stop('session_1', String(lease));
+        const closed = await host.invokeTool({
+          name: 'preview_action',
+          args: { leaseId: lease, tool: 'browser_snapshot', args: {} },
+        });
+        expect(terminal(closed.toolCallId)).toMatchObject({
+          error: 'tool_target_changed',
+          errorCode: 'CAPABILITY_DENIED',
+        });
       }
     } finally {
       listener.mockRestore();

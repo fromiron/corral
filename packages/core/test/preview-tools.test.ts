@@ -46,12 +46,13 @@ it.each(['auto', 'accept_checks', 'builtin'] as const)(
       },
     );
     let host!: AgentHost;
+    let ownedCopy = 'copy_one';
     const coordinator = new Coordinator({
       clock,
       timers: clock,
       ids: new SequentialIdFactory(),
       store,
-      files: { ownedWorktree: () => 'copy_one', available: () => true, execute: async () => ({}) },
+      files: { ownedWorktree: () => ownedCopy, available: () => true, execute: async () => ({}) },
       harnesses: { resolve: () => harness },
       permissionDefaults: () => ({ kind: 'worktree' }),
       previewTools: { execute, closeRun, closeExecution: async () => {} },
@@ -197,6 +198,27 @@ it.each(['auto', 'accept_checks', 'builtin'] as const)(
     ])
       expect((await host.invokeTool({ name: 'preview_action', args })).ok).toBe(false);
     expect(execute).toHaveBeenCalledTimes(2);
+    if (selected === 'accept_checks') {
+      execute.mockImplementationOnce(async (_input, _cancel, grant) => {
+        ownedCopy = 'copy_two';
+        grant?.('preview_one');
+        return {};
+      });
+      const stale = await host.invokeTool({
+        name: 'preview_action',
+        args: { leaseId: 'preview_one', tool: 'browser_snapshot', args: {} },
+      });
+      expect(stale).toMatchObject({
+        ok: false,
+        error: { code: 'CAPABILITY_DENIED', message: 'preview target changed' },
+      });
+      expect(
+        store
+          .readEvents(result.runId, 0)
+          .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === stale.toolCallId)
+          ?.payload,
+      ).toMatchObject({ error: 'tool_target_changed', errorCode: 'CAPABILITY_DENIED' });
+    }
     coordinator.submit({
       schemaVersion: '0.1',
       commandId: 'close_previews',
