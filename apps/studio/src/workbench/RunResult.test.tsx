@@ -252,7 +252,9 @@ it('reads the line again when a check ends, without the screen being opened agai
 it('does not call an apply that was reverted applied', async () => {
   const workspaces = server(async () =>
     resultBundle({
-      integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'applied', revert: null }],
+      integrations: [
+        { operationId: 'cmd_1', runId: 'run_2', state: 'applied', revert: { state: 'reverted' } },
+      ],
     }),
   );
   workspaces.runIntegrationRevert.mockResolvedValue(
