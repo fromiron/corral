@@ -6669,7 +6669,6 @@
     "terminalUnconfirmed": "Corral could not confirm that the terminal ended, so it is holding the worktree.",
     "capacity": "There is no free slot to run this right now. Try again shortly.",
     "criteria": "Completion criteria cannot change while a run is going. Change them with a new request.",
-    "restart": "This task cannot be restarted.",
     "limit": "It is over a limit, so it was not taken.",
     "rate": "Too many requests at once. Try again shortly.",
     "storage": "Corral could not read or write its records. Try again shortly.",

@@ -30,7 +30,6 @@ const BY_CODE = {
   RUN_ALREADY_ACTIVE: 'busy',
   RESOURCE_CAPACITY: 'capacity',
   CRITERIA_CHANGE_REQUIRES_NEW_RUN: 'criteria',
-  RESTART_NOT_ALLOWED: 'restart',
   LIMIT_REACHED: 'limit',
   STORAGE_UNAVAILABLE: 'storage',
   SESSION_INVALID: 'session',
