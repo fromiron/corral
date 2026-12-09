@@ -5187,6 +5187,8 @@
     "team": "Crew"
   },
   "Browser": {
+    "attachScreenshot": "Attach screenshot",
+    "screenshotFailed": "Couldn’t capture the page",
     "annotate": "Annotate",
     "annotateOn": "Annotate on",
     "annotateOff": "Annotate off",

@@ -113,6 +113,7 @@ export function ComposerAttachments({
       ...textsRefused,
       ...said.filter((item) => ARRIVED_BUSY.has(item.reason)),
     ]);
+    return sorted.refused.length + imagesRefused.length + textsRefused.length === 0;
   };
   intake.current = add;
   const picker = (ref: RefObject<HTMLInputElement | null>, accept: string, label: string) => (

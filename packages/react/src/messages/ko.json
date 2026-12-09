@@ -5187,6 +5187,8 @@
     "team": "크루"
   },
   "Browser": {
+    "attachScreenshot": "스크린샷 첨부",
+    "screenshotFailed": "페이지를 캡처하지 못했습니다",
     "annotate": "주석",
     "annotateOn": "주석 켜짐",
     "annotateOff": "주석 꺼짐",

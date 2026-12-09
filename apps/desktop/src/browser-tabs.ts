@@ -222,6 +222,7 @@ interface Tab {
   frozen: boolean;
   stillId: string | null;
   stillEpoch: number;
+  documentRevision: number;
   challenge: Challenge | null;
   gate: NewWindowActivation;
   asks: Ask[];
@@ -665,6 +666,27 @@ export class BrowserTabs {
   }
 
   /** Step 1 of the still-image swap: a picture of the live view, which stays live. */
+  async screenshot(tabId: string): Promise<Uint8Array> {
+    const tab = this.tabs.get(tabId);
+    const contents = tab?.contents;
+    if (!tab || !contents || !this.visible(tab) || tab.loading || !this.canInteract(tab))
+      throw new Error('Page unavailable');
+    const revision = tab.documentRevision;
+    const epoch = tab.lease?.shared?.state.epoch;
+    const image = await contents.capturePage();
+    if (
+      tab.contents !== contents ||
+      revision !== tab.documentRevision ||
+      epoch !== tab.lease?.shared?.state.epoch ||
+      !this.visible(tab) ||
+      tab.loading ||
+      !this.canInteract(tab) ||
+      image.isEmpty()
+    )
+      throw new Error('Page unavailable');
+    return image.toPNG({ scaleFactor: 1 });
+  }
+
   async still(tabId: string): Promise<BrowserStill | null> {
     const tab = this.tabs.get(tabId);
     const contents = tab?.contents;
@@ -1025,6 +1047,7 @@ export class BrowserTabs {
       frozen: false,
       stillId: null,
       stillEpoch: 0,
+      documentRevision: 0,
       challenge: null,
       gate: new NewWindowActivation(this.ports.now),
       asks: [],
@@ -1310,6 +1333,7 @@ export class BrowserTabs {
         this.cancelCapture(tab);
       }
       if (!details.isMainFrame || details.isSameDocument) return;
+      tab.documentRevision++;
       // A move ends what the old page was asking for, unanswered and unremembered.
       this.endAsks(tab);
       this.endLogins(tab);

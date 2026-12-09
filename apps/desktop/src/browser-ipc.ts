@@ -91,6 +91,7 @@ export function browserHandlers(
         throw new Error('Invalid preview control request');
       return tabs.changeControl(token(tabId), action, epoch);
     },
+    'browser-screenshot': (tabId) => tabs.screenshot(token(tabId)),
     'browser-place': (tabId, box) => tabs.place(token(tabId), rect(box)),
     'browser-close': (tabId) => tabs.close(token(tabId)),
     'browser-unload': (tabId) => tabs.unload(token(tabId)),

@@ -17,6 +17,7 @@ export {
   Boxes,
   Brain,
   Bug,
+  Camera,
   Check,
   CheckCheck,
   ChevronDown,

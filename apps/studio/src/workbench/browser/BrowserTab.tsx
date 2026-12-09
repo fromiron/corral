@@ -17,11 +17,21 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { ArrowLeft, ArrowRight, Ellipsis, RefreshCw, SquarePen, X } from '@corral/react/icons';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  Check,
+  Ellipsis,
+  RefreshCw,
+  SquarePen,
+  X,
+} from '@corral/react/icons';
 import {
   type FormEvent,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -31,7 +41,7 @@ import { useTranslations } from 'use-intl';
 import type { BrowserFailure, BrowserTabState } from '../../../../desktop/src/browser-bridge.ts';
 import { desktop } from '../../desktop.tsx';
 import { shortcutFor, shortcutLabel } from '../../shortcuts.ts';
-import { useAnnotating, useBrowserAnnotateContext } from './annotate.tsx';
+import { ComposerAnnotateContext, useAnnotating, useBrowserAnnotateContext } from './annotate.tsx';
 import { BlockedLine, DownloadLines, PermissionLines } from './BrowserLines.tsx';
 import { ClearDataDialog, SitePermissionsDialog } from './BrowserMenuDialogs.tsx';
 import { type BrowserTab as Tab, useBrowserPage, useBrowserTabsContext } from './browserTabs.tsx';
@@ -80,6 +90,10 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const annotate = useBrowserAnnotateContext();
   const annotating = useAnnotating(tab.browserId);
   const page = useBrowserPage(tab.browserId);
+  const composer = useContext(ComposerAnnotateContext);
+  const captureRequest = useRef(0);
+  const [screenshot, setScreenshot] = useState<'idle' | 'pending' | 'done' | 'failed'>('idle');
+  const takingScreenshot = useRef(false);
   const preview = Boolean(tab.lease);
   const address = useRef<HTMLInputElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -226,6 +240,35 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
       () => {},
     );
   };
+  const attachScreenshot = async () => {
+    const port = composer?.get();
+    if (takingScreenshot.current || !port?.attachScreenshot) return;
+    takingScreenshot.current = true;
+    const request = ++captureRequest.current;
+    setScreenshot('pending');
+    try {
+      const bytes = await b.screenshot(tabId);
+      if (
+        !tabs.visiting() ||
+        !root.current?.hasAttribute(PAGE_ON_SCREEN) ||
+        composer?.get() !== port
+      ) {
+        setScreenshot('idle');
+        return;
+      }
+      const file = new File([new Uint8Array(bytes)], 'screenshot.png', { type: 'image/png' });
+      if (await port.attachScreenshot(file)) {
+        setScreenshot('done');
+        window.setTimeout(() => {
+          if (captureRequest.current === request) setScreenshot('idle');
+        }, 1500);
+      } else setScreenshot('idle');
+    } catch {
+      setScreenshot('failed');
+    } finally {
+      takingScreenshot.current = false;
+    }
+  };
   const openSystem = () => {
     if (page?.url) void desktop?.openExternal(page.url).catch(() => {});
   };
@@ -326,6 +369,24 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             autoComplete="off"
           />
         </form>
+        <Tooltip content={t('attachScreenshot')}>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t('attachScreenshot')}
+            disabled={
+              !visible ||
+              !live ||
+              page.loading ||
+              !canInteract ||
+              !composer ||
+              screenshot === 'pending'
+            }
+            onClick={attachScreenshot}
+          >
+            {screenshot === 'done' ? <Check /> : <Camera />}
+          </Button>
+        </Tooltip>
         {annotate ? (
           <Tooltip content={t('annotate')} shortcut={shortcutLabel('browser.annotate')}>
             <Button
@@ -449,6 +510,11 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
       {controlError && control?.phase !== 'closed' ? (
         <p role="status" className="px-3 py-1 text-caption text-destructive">
           {t('controlError')}
+        </p>
+      ) : null}
+      {screenshot === 'failed' ? (
+        <p role="alert" className="px-3 py-1 text-caption text-danger">
+          {t('screenshotFailed')}
         </p>
       ) : null}
       {unsupported ? (

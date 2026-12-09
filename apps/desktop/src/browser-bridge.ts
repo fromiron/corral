@@ -187,6 +187,7 @@ export interface BrowserBridge {
   forward(tabId: string): Promise<void>;
   /** "다시 열기" after the page closed itself: the last address in a new page. */
   reopen(tabId: string): Promise<void>;
+  screenshot(tabId: string): Promise<Uint8Array>;
   zoom(tabId: string, zoom: 'in' | 'out' | 'reset'): Promise<void>;
   /** Moves keyboard focus into the page. */
   focus(tabId: string): Promise<void>;
