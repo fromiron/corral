@@ -47,6 +47,7 @@ export * from './repo-config.ts';
 export * from './review.ts';
 export * from './review-recipe.ts';
 export * from './runtime-checkpoints.ts';
+export * from './schedules.ts';
 export * from './secret-requests.ts';
 export * from './session-continuity.ts';
 export * from './skill-quality.ts';

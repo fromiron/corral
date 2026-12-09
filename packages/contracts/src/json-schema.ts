@@ -27,6 +27,7 @@ import {
 } from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
+import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -35,6 +36,13 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
+  'schedule.schema.json': [Schedule, 'urn:corral:schedule:1', 'Schedule'],
+  'schedule-draft.schema.json': [ScheduleDraft, 'urn:corral:schedule-draft:1', 'ScheduleDraft'],
+  'scheduled-occurrence.schema.json': [
+    ScheduledOccurrence,
+    'urn:corral:scheduled-occurrence:1',
+    'ScheduledOccurrence',
+  ],
   'open-branch-draft.schema.json': [
     OpenBranchDraft,
     'urn:corral:open-branch-draft:1',
