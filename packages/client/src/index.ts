@@ -3066,6 +3066,14 @@ export class WorkspacesApi {
     const id = encodeURIComponent(scope.id);
     return scope.kind === 'project' ? `/projects/${id}/workspace` : `/sessions/${id}/worktree`;
   }
+  gitShipProgress?(
+    sessionId: string,
+    ids: import('@corral/contracts').GitShipQuery,
+  ): Promise<import('@corral/contracts').GitShipProgress> {
+    const query = new URLSearchParams({ commitId: ids.commitId, pushId: ids.pushId });
+    if (ids.prId) query.set('prId', ids.prId);
+    return this.send(`${this.s(sessionId)}/worktree/git/ship?${query}`);
+  }
   gitCommits?(
     scope: FileBrowseScope,
     input: Partial<import('@corral/contracts').GitCommitPageQuery> = {},

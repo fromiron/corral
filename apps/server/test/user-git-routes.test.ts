@@ -1649,3 +1649,176 @@ it('pages pinned commits and compares the first parent or a selected ref with a 
   expect(large.body.truncated).toBe(true);
   expect(Buffer.byteLength(large.body.patch)).toBeLessThanOrEqual(256 * 1024);
 });
+
+it('resumes only PR creation after push succeeded and the server restarts, using the three original step receipts', async () => {
+  let failed = true,
+    uncertain = false,
+    creates = 0,
+    open = false,
+    branch = '',
+    head = '';
+  const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[1] === 'create') {
+      creates++;
+      if (uncertain) return { code: 'timeout', stdout: '' };
+      if (failed) return { code: 1, stdout: '', stderr: 'HTTP 422: refused' };
+      open = true;
+      return { code: 0, stdout: 'https://github.com/acme/widgets/pull/29' };
+    }
+    if (args[1] === 'list')
+      return {
+        code: 0,
+        stdout: JSON.stringify(
+          open
+            ? [
+                {
+                  number: 29,
+                  url: 'https://github.com/acme/widgets/pull/29',
+                  title: 'Ship',
+                  state: 'OPEN',
+                  isDraft: false,
+                  headRefName: branch,
+                  headRefOid: head,
+                  baseRefName: 'main',
+                  headRepositoryOwner: { login: 'acme' },
+                  headRepository: { name: 'widgets' },
+                  updatedAt: '2026-01-01T00:00:00Z',
+                },
+              ]
+            : [],
+        ),
+      };
+    return { code: 1, stdout: '' };
+  };
+  const f = await fixture({ clock: new FakeClock(), gh }, true),
+    copy = f.copies[0]!;
+  const remote = join(f.root, 'ship.git');
+  git(f.original, 'init', '--bare', '-q', remote);
+  const ssh = join(f.root, 'ship-transport.sh');
+  writeFileSync(
+    ssh,
+    `case "$*" in *git-receive-pack*) exec git-receive-pack '${remote}';; *git-upload-pack*) exec git-upload-pack '${remote}';; *) exit 1;; esac\n`,
+  );
+  git(f.original, 'config', 'core.sshCommand', `sh '${ssh}'`);
+  git(f.original, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+  git(f.original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(f.original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  branch = git(copy.path, 'branch', '--show-current').toString().trim();
+  const ids = { commitId: 'ship_commit', pushId: 'ship_push', prId: 'ship_pr' };
+  const suffix =
+    '/api/v1/sessions/' + copy.sessionId + '/worktree/git/ship?' + new URLSearchParams(ids);
+  expect
+    .soft(await (await f.request(suffix)).json())
+    .toEqual({ commit: null, push: null, pr: null });
+  writeFileSync(join(copy.path, 'carried.txt'), 'staged\n');
+  git(copy.path, 'add', 'carried.txt');
+  writeFileSync(join(copy.path, 'left.txt'), 'private unstaged text\n');
+  const status = await f.status(copy.prefix);
+  assert(status.target.kind === 'session');
+  const { kind: _, ...target } = status.target;
+  const commit = await f.workspaces.gitChange(copy.sessionId, {
+    kind: 'commit',
+    operationId: ids.commitId,
+    target,
+    expect: { head: status.head.oid, indexHash: status.indexHash },
+    staged: ['carried.txt'],
+    message: 'Ship',
+    runHooks: false,
+    author: supplied,
+  });
+  expect(commit.state).toBe('succeeded');
+  const committed = await f.status(copy.prefix);
+  head = committed.head.oid!;
+  expect(git(copy.path, 'ls-tree', '--name-only', head).toString()).not.toContain('left.txt');
+  const push = await f.workspaces.gitChange(copy.sessionId, {
+    kind: 'push',
+    operationId: ids.pushId,
+    target,
+    expect: { head, indexHash: committed.indexHash },
+    remote: 'origin',
+    branch,
+    runHooks: false,
+  });
+  expect(push.state).toBe('succeeded');
+  const draft = await f.workspaces.pullRequestDraft(copy.sessionId, { operationId: 'ship_draft' });
+  const request = {
+    operationId: ids.prId,
+    head: draft.head,
+    base: draft.base,
+    repository: draft.repository,
+    mergeBase: draft.mergeBase,
+    title: 'Ship',
+    body: 'Private PR body',
+  };
+  await expect(f.workspaces.openPullRequest(copy.sessionId, request)).rejects.toMatchObject({
+    code: 'POLICY_ERROR',
+  });
+  expect(creates).toBe(1);
+  await f.server.close();
+  const token = 'ship-restart-0123456789abcdef0123456789';
+  const second = await startCorralServer({
+    workspace: join(f.root, 'workspace'),
+    worktreeRoot: join(f.root, 'copies'),
+    bootstrapToken: token,
+    port: 0,
+    clock: new FakeClock(),
+    gh,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+  });
+  try {
+    const login = await fetch(second.url + '/api/v1/session', {
+      method: 'POST',
+      headers: { origin: second.url, 'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify({ token }),
+    });
+    const headers = {
+      origin: second.url,
+      'content-type': 'application/json',
+      cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+      'x-corral-csrf': login.headers.get('x-corral-csrf')!,
+      connection: 'close',
+    };
+    const read = async () => (await fetch(second.url + suffix, { headers })).json();
+    const retry = async (body: unknown) =>
+      fetch(second.url + '/api/v1/sessions/' + copy.sessionId + '/pull-request', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+    const stopped = await read();
+    expect(stopped).toMatchObject({
+      commit: { state: 'succeeded', head },
+      push: { state: 'succeeded', head },
+      pr: { operationId: ids.prId, state: 'failed', code: 'POLICY_ERROR' },
+    });
+    expect(JSON.stringify(stopped)).not.toContain('Private PR body');
+    failed = false;
+    expect((await retry(request)).status).toBe(200);
+    expect(await read()).toMatchObject({
+      commit: stopped.commit,
+      push: stopped.push,
+      pr: { state: 'succeeded', number: 29, url: 'https://github.com/acme/widgets/pull/29' },
+    });
+    expect((await retry(request)).status).toBe(200);
+    expect((await retry({ ...request, title: 'Another request' })).status).toBe(409);
+    expect(creates).toBe(2);
+    open = false;
+    uncertain = true;
+    const lost = { ...request, operationId: 'ship_lost' };
+    expect((await (await retry(lost)).json()).error.code).toBe('REQUEST_OUTCOME_UNKNOWN');
+    expect((await (await retry(lost)).json()).error.code).toBe('REQUEST_OUTCOME_UNKNOWN');
+    expect(creates).toBe(3);
+    const outsider = await fetch(
+      second.url + suffix.replace(copy.sessionId, f.copies[1]!.sessionId),
+      { headers },
+    );
+    expect(await outsider.json()).toEqual({ commit: null, push: null, pr: null });
+    expect(
+      git(remote, 'rev-parse', 'refs/heads/' + branch)
+        .toString()
+        .trim(),
+    ).toBe(head);
+  } finally {
+    await second.close();
+  }
+});

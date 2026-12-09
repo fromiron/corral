@@ -36,6 +36,7 @@ import {
   GitComparisonQuery,
   GitDiffRequest,
   GitRefPageQuery,
+  GitShipQuery,
   GitWriteCommand,
   HarnessBindingRef,
   HunkPlanRequest,
@@ -4747,15 +4748,37 @@ async function createCorralServer(
       },
     );
   }
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/worktree/git/ship',
+    async (request, reply) => {
+      const ids = GitShipQuery.safeParse(request.query);
+      if (!ids.success) return fail(reply, 'SCHEMA_INVALID', 'invalid_ship_receipts');
+      if (!(await sessionOr404(reply, request.params.sessionId))) return reply;
+      return prOperations.ship(request.params.sessionId, ids.data);
+    },
+  );
   app.post<SessionParams>('/api/v1/sessions/:sessionId/pull-request', async (request, reply) => {
     const body = parse(OpenPullRequest, request, reply);
     if (!body) return reply;
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
-    const opened = await pullRequests.open(session.sessionId, body);
-    return opened.ok
-      ? { pr: opened.pr }
-      : fail(reply, opened.code, opened.message, undefined, opened.reason);
+    if (session.reviewPrOrigin)
+      return fail(reply, 'CAPABILITY_DENIED', 'This PR review is observation only');
+    try {
+      const result = await prOperations.run(session.sessionId, 'pr.open', body, async () => {
+        const opened = await pullRequests.open(session.sessionId, body);
+        if (opened.ok) return { ok: true, value: { pr: opened.pr } };
+        const reason =
+          opened.reason ??
+          (opened.code === 'REQUEST_OUTCOME_UNKNOWN' ? 'outcome_unknown' : 'pr_create_failed');
+        return { ...opened, reason, message: opened.reason ? opened.message : reason };
+      });
+      return result.ok
+        ? result.value
+        : fail(reply, result.code, result.message, undefined, result.reason);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
   });
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/pull-request/push-check',

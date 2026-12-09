@@ -15,7 +15,7 @@ export const GitBranchRef = z
     if (ref.startsWith('refs/heads/')) return isGitBranchName(ref.slice('refs/heads/'.length));
     if (!ref.startsWith('refs/remotes/')) return false;
     const name = ref.slice('refs/remotes/'.length);
-    return name.includes('/') && isGitBranchName(name) && !name.endsWith('/HEAD');
+    return name.includes('/') && isGitBranchName(name);
   });
 export const GitRefPageQuery = z.strictObject({
   offset: z.coerce.number().int().min(0).max(10000).default(0),
@@ -276,6 +276,28 @@ export type GitWriteResult = (
 export interface GitOperation extends WorkbenchOperation {
   kind: `git.${GitWriteCommand['kind']}`;
   result: GitWriteResult | null;
+}
+
+export const GitShipQuery = z.strictObject({
+  commitId: Identifier,
+  pushId: Identifier,
+  prId: Identifier.optional(),
+});
+export type GitShipQuery = z.infer<typeof GitShipQuery>;
+export interface GitShipStep {
+  operationId: string;
+  state: WorkbenchOperation['state'];
+  copyGeneration: number;
+  head: string | null;
+  number: number | null;
+  url: string | null;
+  code: ErrorCode | null;
+  reason: string | null;
+}
+export interface GitShipProgress {
+  commit: GitShipStep | null;
+  push: GitShipStep | null;
+  pr: GitShipStep | null;
 }
 
 export const GIT_IDENTITY_KEYS = [
