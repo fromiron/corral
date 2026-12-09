@@ -447,6 +447,13 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
   await s.send('POST', prefs, { expectedRevision: current.body.revision, permissionMode: 'ask' });
   judge.open();
   expect(await s.phase(id, 'queued')).toMatchObject({ latestResultRunId: first, roundNo: 1 });
+  const waiting = await s.read(id);
+  const successor = waiting.entries.find(
+    (entry: { goalContinuation?: string }) => entry.goalContinuation === first,
+  );
+  const ordinaryEntry = waiting.entries.find((entry: { text: string }) => entry.text === 'Later A');
+  expect(waiting.queueSteeringOffers[successor.entryId].reason).toBe('run_only_request');
+  expect(waiting.queueSteeringOffers[ordinaryEntry.entryId].reason).toBeNull();
   ordinary.open();
   const end = await s.phase(id, 'stopped');
   expect(end).toMatchObject({ roundNo: 2, stopReason: 'met' });

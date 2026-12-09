@@ -21,7 +21,7 @@ Studio와 CLI는 명시적으로 새 요청을 보낼 때 같은 `parseGoalComma
 |---|---|
 | `working` | 기존 Run이 결과를 확정하면 Coordinator가 회차를 처리한다. 실패한 작업은 `work_failed`, 취소된 작업은 `stopped`로 끝난다. 서버가 다시 열릴 때 후임 없이 중단된 Run은 기존 사유와 함께 `work_failed`로 끝난다. |
 | `judging` | 첫 scheduled 검토 역할의 모델을 쓰고, 검토 역할이 없으면 요청을 맡은 리드의 모델을 쓴다. 서버가 새 컨텍스트에서 도구 없는 모델 호출 하나를 보낸다. 기존 호스트 슬롯과 사용량 원장을 거치며 기한은 슬롯 대기를 포함해 5분이다. 서버가 다시 뜰 때 판정을 기다리고 있으면 다시 한 번 묻는다. |
-| `queued` | 유효한 `unmet`이나 `undetermined`이고 횟수가 남으면 `continue_goal`이 보통 요청 하나를 같은 대화의 대기열 맨 앞에 넣는다. 이미 실행 중인 요청은 계속 일하고 나머지 일반 항목은 서로의 순서를 유지한다. 대기열의 기존 시작·재전송 동작으로 새 Run이 시작되며 그때의 권한 설정을 따른다. |
+| `queued` | 유효한 `unmet`이나 `undetermined`이고 횟수가 남으면 `continue_goal`이 보통 요청 하나를 같은 대화의 대기열 맨 앞에 넣는다. 목표 이어가기는 자체 Run에서 작업하고 판정받는 항목이므로 조향 제안의 사유는 `run_only_request`다. 이미 실행 중인 요청은 계속 일하고 나머지 일반 항목은 서로의 순서를 유지한다. 대기열의 기존 시작·재전송 동작으로 새 Run이 시작되며 그때의 권한 설정을 따른다. |
 | `stopped` | 현재 목표 작업이 끝났다. 사람이 새 목표를 설정할 수 있고 지움은 세션 머리에서만 목표를 제거한다. |
 
 판정 입력은 목표 글, 해당 Run의 결과, 기존 파일 변경 조회가 돌려준 경로·변경 종류·추가/삭제 줄 수의 짧은 목록이다. 결과 텍스트와 변경 목록은 길이를 제한하고 생략·조회 불가를 표시한다. 모델 제안은 `{verdict:'met'|'unmet'|'undetermined',summary}`다. Coordinator가 회차별 결과 Run, 판정, 판정자, 작업 사용량, 판정 호출 ID와 사용량, 종료 사유를 사건에 기록한다. 사용량 미보고는 null이다. 모델 답변이나 화면에서 직접 회차를 마감하지 않는다. 이력에는 `goal.set`, `goal.round_started`, `goal.judgement_requested`, `goal.round_finished`, `goal.stopped`, `goal.cleared`가 기록 순서대로 남는다. 각 사건은 `type,recordedAt,payload`를 제공한다. 일반 메시지와 가져온 기록은 목표를 설정하지 않는다.

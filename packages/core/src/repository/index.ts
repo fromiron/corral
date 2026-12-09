@@ -883,6 +883,7 @@ function queueSteeringIneligible(entry: SessionEntry) {
   if (entry.images?.length) return 'images_not_supported';
   if (entry.references?.length) return 'references_not_supported';
   if (
+    entry.goalContinuation ||
     entry.taskScope ||
     entry.verificationScope ||
     entry.start?.taskScope ||
