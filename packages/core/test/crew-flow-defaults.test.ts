@@ -1043,6 +1043,53 @@ describe('crew flow defaults', () => {
         .filter((e) => e.type === 'workflow.joined' || e.type === 'workflow.default_selected'),
     ).toEqual([]);
   });
+  it('a later successful Loop activation clears the earlier cancelled submission from the outgoing rule', async () => {
+    const f = setup('required_task', 'scheduled', {
+      cancelRound: 1,
+      configure: (d) => {
+        const worker = d.nodes.find((n) => n.id === 'worker')!;
+        worker.parentId = 'round';
+        d.entryNodeId = 'round';
+        const rule = {
+          type: 'decision' as const,
+          mode: 'rule' as const,
+          rule: 'required_tasks_submitted' as const,
+          label: 'Submitted',
+          inputBindings: [{ kind: 'task_output' as const, sourceNodeId: 'worker', name: 'result' }],
+        };
+        d.nodes.push(
+          { id: 'round', type: 'loop', label: 'Attempts', maxIterations: 2 },
+          { ...rule, id: 'inside', parentId: 'round' },
+          { ...rule, id: 'outside' },
+        );
+        d.controlEdges = (
+          [
+            ['round', 'body', 'worker', 'in'],
+            ['worker', 'out', 'inside', 'in'],
+            ['inside', 'yes', 'round', 'exit'],
+            ['inside', 'no', 'round', 'repeat'],
+            ['round', 'next', 'outside', 'in'],
+            ['outside', 'yes', 'output', 'in'],
+            ['outside', 'no', 'output', 'in'],
+          ] as const
+        ).map(([source, sourcePort, target, targetPort], i) => ({
+          id: 'e' + i,
+          source,
+          sourcePort,
+          target,
+          targetPort,
+        }));
+      },
+    });
+    await f.ready();
+    f.trigger();
+    const final = await f.settled();
+    expect(final.status).toBe('succeeded');
+    const decisions = f.events().filter((e) => e.type === 'workflow.branch_selected');
+    expect(decisions.map((e) => e.payload.selectedPort)).toEqual(['no', 'yes', 'yes']);
+    const recent = final.executions[final.nodeExecutions.worker!.at(-1)!]!;
+    expect(decisions.at(-1)?.payload.evidenceRefs).toEqual([{ kind: 'task', id: recent.taskId }]);
+  });
   it('a cancelled second attempt cannot borrow the first Loop round submission', async () => {
     const f = setup('required_task', 'scheduled', {
       cancelRound: 2,

@@ -860,6 +860,11 @@ it('an isolated any Join records arm one as the winner and retains both final re
   const agents: AgentAdapter = {
     start: async (input, host) => {
       if (input.nodeId !== 'a1') return scripted.start(input, host);
+      const draft = await host.invokeTool({
+        name: 'write_file',
+        args: { path: 'losing-draft', text: 'recoverable draft' },
+      });
+      if (!draft.ok) throw new Error(draft.error.message);
       started.open();
       return {
         cancel: async () => stop.open(),
@@ -882,7 +887,12 @@ it('an isolated any Join records arm one as the winner and retains both final re
   );
   if (selection?.site !== 'isolated_join') throw new Error('missing Join');
   expect(selection).toMatchObject({ winningArmIndex: 1, action: 'apply_and_continue' });
-  expect(selection.recoverableArms.map((a) => a.armIndex)).toEqual([1]);
+  expect(selection.recoverableArms.map((a) => a.armIndex)).toEqual([0, 1]);
+  expect(existsSync(join(s.path, 'losing-draft'))).toBe(false);
+  const recovered = await s.service.materializeBranches(runId, selection.splitActivationId, [0]);
+  expect(await git.gitText(s.path, ['show', recovered.branches[0]!.branch + ':losing-draft'])).toBe(
+    'recoverable draft',
+  );
   const splitId = selection.splitActivationId;
   const joined = new SqliteRunStore(s.db)
     .readEvents(runId, 0)
