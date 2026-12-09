@@ -48,6 +48,7 @@ export * from './agent-library.ts';
 export const DEFAULT_PROJECT_ID = 'default';
 
 export interface ProjectSummary {
+  pinnedAt?: string | null;
   projectId: string;
   /** Empty only for the default project, which Studio names in the reader's language. */
   name: string;
@@ -1010,6 +1011,7 @@ export function defaultProject(now: string): ProjectSummary {
     createdAt: now,
     updatedAt: now,
     archivedAt: null,
+    pinnedAt: null,
   };
 }
 
@@ -1040,6 +1042,7 @@ export function planProjectCreate(
       createdAt: context.now,
       updatedAt: context.now,
       archivedAt: null,
+      pinnedAt: null,
     },
   };
 }
@@ -1115,7 +1118,9 @@ export function sortProjects(projects: ProjectSummary[]): ProjectSummary[] {
       ? -1
       : b.projectId === DEFAULT_PROJECT_ID
         ? 1
-        : a.name.localeCompare(b.name) || a.projectId.localeCompare(b.projectId),
+        : Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt)) ||
+          a.name.localeCompare(b.name) ||
+          a.projectId.localeCompare(b.projectId),
   );
 }
 
@@ -1306,6 +1311,7 @@ function planCreate(
 }
 
 const StoredProject = z.strictObject({
+  pinnedAt: z.string().nullable().optional(),
   projectId: z.string().min(1),
   name: z.string(),
   description: z.string(),

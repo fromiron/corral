@@ -57,6 +57,7 @@ import {
   OpenBranchDraft,
   OpenPullRequest,
   PermissionMode,
+  ProjectLifecycleCommand,
   ProjectPullRequestFilter,
   type PullRequestDraft,
   PullRequestDraftRequest,
@@ -219,6 +220,7 @@ import { registerPreviewRoutes } from './preview/routes.ts';
 import { PreviewService } from './preview/service.ts';
 import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
+import { changeProject } from './project-lifecycle.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
@@ -1307,6 +1309,15 @@ async function createCorralServer(
             : 'STORAGE_UNAVAILABLE';
     return fail(reply, code, result.message);
   };
+  app.post<{ Params: { projectId: string } }>(
+    '/api/v1/projects/:projectId/commands',
+    async (request, reply) => {
+      const cmd = parse(ProjectLifecycleCommand, request, reply);
+      if (!cmd) return reply;
+      const result = changeProject(db, clock, request.params.projectId, cmd);
+      return result.ok ? result.event : fail(reply, result.code, result.code);
+    },
+  );
   app.get('/api/v1/projects', async () => corrals.listProjects());
   app.post('/api/v1/projects', async (request, reply) => {
     const body = parse(CreateProject, request, reply);
@@ -3332,7 +3343,8 @@ async function createCorralServer(
   }
 
   const prImagesPath = '/api/v1/projects/:projectId/pr-images';
-  const projectExists = (id: string) => db.prepare('SELECT 1 FROM projects WHERE id=?').get(id);
+  const projectExists = (id: string) =>
+    db.prepare('SELECT 1 FROM projects WHERE id=? AND deleted_at IS NULL').get(id);
   const inspectPrImages = async (id: string) => {
     const inspection = await prImages.inspectDestination(id);
     return { config: inspection.config, inspection };

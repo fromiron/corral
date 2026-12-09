@@ -90,7 +90,7 @@ export class SessionSearch {
         .prepare(
           `SELECT s.*,p.name AS project_name,p.revision AS project_revision,
             w.last_observed_branch,w.copy_generation,pr.number AS pr_number,pr.url AS pr_url
-           FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id ${metadataJoins}`,
+           FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL ${metadataJoins}`,
         )
         .all() as {
         id: string;
@@ -288,7 +288,7 @@ export class SessionSearch {
       request.projectId ?? null,
       request.projectId ?? null,
     ];
-    const from = `FROM session_search_v1 d JOIN ${publishedWorkSessions} s ON s.id=d.session_id JOIN projects p ON p.id=s.project_id ${metadataJoins}
+    const from = `FROM session_search_v1 d JOIN ${publishedWorkSessions} s ON s.id=d.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL ${metadataJoins}
       WHERE ${match} AND (?=1 OR d.kind='session') AND (?=1 OR (s.archived_at IS NULL AND p.archived_at IS NULL)) AND (? IS NULL OR s.project_id=?)
         AND NOT EXISTS (SELECT 1 FROM runs aside WHERE aside.id=d.run_id AND ${asideRun('aside')})`;
     const group = `CASE WHEN d.run_id IS NULL THEN json_array(d.id) ELSE json_array(d.session_id,d.run_id,d.source_hash) END`;

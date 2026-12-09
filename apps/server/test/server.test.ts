@@ -2503,3 +2503,81 @@ it('tells an idle compact caller to wait for live work using the same bounded re
   });
   expect(await runtime.sendCommand(command)).toEqual(refused);
 });
+
+it('pins and removes the project without erasing its folder or recorded Run', async () => {
+  const workspace = tempWorkspace(),
+    server = await start({ workspace });
+  const { call } = await browser(server);
+  const opts = { baseUrl: server.url, fetch: call },
+    repo = new RestCorralRepository(opts),
+    api = new WorkspacesApi(opts);
+  const a = await repo.createProject({ name: 'Alpha' }),
+    z = await repo.createProject({ name: 'Zulu' });
+  if (!a.ok || !z.ok) throw new Error();
+  const id = z.project.projectId;
+  const folder = tempWorkspace();
+  execFileSync('git', ['init', '-q', folder]);
+  writeFileSync(join(folder, 'keep.txt'), 'keep');
+  await api.bind(id, folder);
+  const made = await repo.createSession({ projectId: id, title: 'Earlier work' });
+  if (!made.ok) throw new Error();
+  const startRun = server.coordinator.startRun({
+    commandId: 'project_history',
+    schemaVersion: '0.1',
+    sessionId: made.session.sessionId,
+    mode: 'mock',
+    definition: linearCorral(['writer']),
+  });
+  const transport = new HttpSseTransport(opts);
+  await waitForProjection(transport, startRun.runId!, (p) => p.status === 'succeeded');
+  const execute = async (projectId: string, cmd: object) => {
+    const r = await call(server.url + '/api/v1/projects/' + projectId + '/commands', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(cmd),
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const pin = {
+    type: 'pin_project',
+    pinned: true,
+    expectedRevision: z.project.revision,
+    commandId: 'pin',
+  };
+  const pinned = await execute(id, pin);
+  expect(pinned).toMatchObject({
+    status: 200,
+    body: { type: 'project.meta-updated', pinnedAt: expect.any(String), deletedAt: null },
+  });
+  expect(await execute(id, pin)).toEqual(pinned);
+  expect((await repo.listProjects()).map((x) => x.projectId)).toEqual([
+    'default',
+    id,
+    a.project.projectId,
+  ]);
+  expect((await execute(id, { ...pin, pinned: false })).body).toMatchObject({
+    error: { code: 'IDEMPOTENCY_CONFLICT' },
+  });
+  const remove = {
+    type: 'remove_project',
+    commandId: 'remove',
+    expectedRevision: pinned.body.revision,
+  };
+  expect(
+    (await execute(id, { ...remove, expectedRevision: 1, commandId: 'stale' })).body,
+  ).toMatchObject({ error: { code: 'REVISION_CONFLICT' } });
+  const removed = await execute(id, remove);
+  expect(removed).toMatchObject({
+    status: 200,
+    body: { type: 'project.deleted', deletedAt: expect.any(String) },
+  });
+  expect(await execute(id, remove)).toEqual(removed);
+  expect((await repo.listProjects()).map((x) => x.projectId)).not.toContain(id);
+  expect((await repo.createSession({ projectId: id, title: 'New' })).ok).toBe(false);
+  expect((await repo.getSession(made.session.sessionId))?.title).toBe('Earlier work');
+  expect((await transport.getSnapshot(startRun.runId!)).projection.status).toBe('succeeded');
+  expect(readFileSync(join(folder, 'keep.txt'), 'utf8')).toBe('keep');
+  expect(
+    (await execute('default', { ...remove, commandId: 'default', expectedRevision: 1 })).body,
+  ).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
+});
