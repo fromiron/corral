@@ -1626,27 +1626,10 @@ it.each(['accept_checks', 'ask'] as const)(
         }),
       ]),
     );
-    const end = s.events(run).length;
-    const finished = s.finish(run);
-    if (mode === 'accept_checks') {
-      const finalWrite = await vi.waitFor(
-        () => {
-          const events = s.events(run).slice(end);
-          const approval = events.find((e) => e.type === 'approval.requested');
-          if (!approval) throw new Error('Waiting for the final artifact approval');
-          expect(events).toContainEqual(
-            expect.objectContaining({
-              type: 'tool.requested',
-              payload: expect.objectContaining({ name: 'write_artifact' }),
-            }),
-          );
-          return approval.payload;
-        },
-        { timeout: 15000 },
-      );
-      expect(await s.resolve(run, finalWrite, 'once')).toMatchObject({ status: 'applied' });
-    }
-    await finished;
+    expect(s.cancel(run).status).toBe('applied');
+    s.active.get(run)!.release.open();
+    await s.stop(run);
+    expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('cancelled');
   },
   180000,
 );

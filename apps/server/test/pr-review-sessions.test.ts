@@ -704,11 +704,15 @@ it.each([
     ...sourceCheck,
     argv:
       outcome === 'inline interpreter'
-        ? ['node', '--print', '"one-shot"']
+        ? ['node', '--print', 'require("./label.cjs")']
         : ['sh', '-c', 'sh "$1"', 'entry', 'show.sh'],
   };
   writeChecks(f.original, [check]);
   writeFileSync(join(f.original, 'show.sh'), 'echo one-shot\n');
+  if (outcome === 'inline interpreter') {
+    writeFileSync(join(f.original, 'label.cjs'), "module.exports = 'one-shot';\n");
+    f.git('add', 'label.cjs');
+  }
   f.git('add', '-f', '.corral/checks.json', 'show.sh');
   f.git('commit', '-qm', 'dynamic check');
   const folder = await f.automation.sharedConfig('default');
