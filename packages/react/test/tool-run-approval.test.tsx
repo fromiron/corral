@@ -12,36 +12,39 @@ import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
 const RAW_ID = /(?:artv|crit|exec|call|appr)_[A-Za-z0-9]/;
 
-const permission = toolPermissionPlan(
-  { snapshotHash: 'c'.repeat(64), policyRevision: 2 },
-  {
-    name: 'run_command',
-    source: 'corral',
-    schemaHash: 'd'.repeat(64),
-    exposure: 'direct',
-    sideEffect: 'external',
-  },
-  {
-    operationId: 'command_1',
-    hostId: 'local',
-    sessionId: 'session_1',
-    workspaceBindingId: 'binding_1',
-    worktreeId: 'worktree_1',
-    rootIdentity: 'a'.repeat(64),
-    tree: 'b'.repeat(40),
-    shellId: 'bash',
-    command: 'npm test',
-    executable: 'bash',
-    argv: ['-lc', 'npm test'],
-    cwd: '.',
-    environmentHash: 'c'.repeat(64),
-    timeoutMs: 120000,
-    mode: 'foreground',
-    launchFingerprint: 'e'.repeat(64),
-    fingerprint: 'd'.repeat(64),
-    request: { command: 'npm test', mode: 'foreground' },
-  },
-);
+const commandIn = (place: Record<string, unknown> = {}) =>
+  toolPermissionPlan(
+    { snapshotHash: 'c'.repeat(64), policyRevision: 2 },
+    {
+      name: 'run_command',
+      source: 'corral',
+      schemaHash: 'd'.repeat(64),
+      exposure: 'direct',
+      sideEffect: 'external',
+    },
+    {
+      operationId: 'command_1',
+      hostId: 'local',
+      sessionId: 'session_1',
+      workspaceBindingId: 'binding_1',
+      worktreeId: 'worktree_1',
+      rootIdentity: 'a'.repeat(64),
+      tree: 'b'.repeat(40),
+      shellId: 'bash',
+      command: 'npm test',
+      executable: 'bash',
+      argv: ['-lc', 'npm test'],
+      cwd: '.',
+      environmentHash: 'c'.repeat(64),
+      timeoutMs: 120000,
+      mode: 'foreground',
+      launchFingerprint: 'e'.repeat(64),
+      fingerprint: 'd'.repeat(64),
+      request: { command: 'npm test', mode: 'foreground' },
+      ...place,
+    },
+  );
+const permission = commandIn();
 
 const approval = (
   approvalId: string,
@@ -71,9 +74,10 @@ function show(
   approvals: Record<string, ReturnType<typeof approval>>,
   locale: 'en' | 'ko' = 'en',
   resolveApproval = vi.fn(async () => ({ status: 'applied' }) as Receipt),
+  plan = permission,
 ) {
   const texts = Object.fromEntries(
-    Object.values(approvals).map((a) => [a.tool.bodyRef, JSON.stringify(permission)]),
+    Object.values(approvals).map((a) => [a.tool.bodyRef, JSON.stringify(plan)]),
   );
   const session = sessionStore({
     projection: projectionWith({ status: 'awaiting_user', approvals: approvals as never }),
@@ -366,6 +370,35 @@ describe('a decision for the conversation', () => {
       expect(refusal.textContent).not.toContain('raw server sentence');
     },
   );
+});
+
+// features/permission-surface.md "직접 모드": the card says where the command runs. A command in the
+// source folder is not a command in a worktree, whatever its relative path.
+describe('where a command runs', () => {
+  it.each([
+    ['en', {}, 'Worktree root'],
+    ['en', { workspaceKind: 'worktree', cwd: 'packages/app' }, 'packages/app'],
+    ['en', { workspaceKind: 'project_folder' }, 'Source folder'],
+    ['ko', { workspaceKind: 'project_folder' }, '원본 폴더'],
+    [
+      'en',
+      { workspaceKind: 'project_folder', cwd: 'packages/app' },
+      'Source folder · packages/app',
+    ],
+  ] as const)('%s %j reads "%s"', async (locale, place, said) => {
+    const plan = commandIn(place);
+    const pending = approval('approval_tool', 'pending', 'tool_body');
+    show(
+      { approval_tool: { ...pending, tool: { ...pending.tool, fingerprint: plan.fingerprint } } },
+      locale,
+      undefined,
+      plan,
+    );
+    const summary = await screen.findByTestId('command-approval-summary');
+    const words = (locale === 'ko' ? ko : en).Approvals.toolSummary;
+    const label = within(summary).getByText(words.workingDirectory);
+    expect(label.nextElementSibling?.textContent).toBe(said);
+  });
 });
 
 describe('a call that has no restore point', () => {

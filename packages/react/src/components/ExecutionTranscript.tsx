@@ -14,7 +14,6 @@ import type { PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
 import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
-import { isPermissionReason, toolReasonSentence } from '../run/tool-reason.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { AdviceBlock } from './AdviceLine.tsx';
 import { FailureNotice } from './FailureNotice.tsx';
@@ -267,24 +266,26 @@ function useToolCalls(
   const basis = useToolBasis();
   return tools.map((tool) => {
     const detailContent = ownBasis ? basis.detail(tool) : null;
-    const error = tool.detail
-      ? isPermissionReason(tool.detail)
-        ? basis.reason(tool)
-        : t(`toolReason.${toolReasonSentence(tool.detail)}`)
-      : null;
+    const ended = tool.status === 'blocked' || tool.status === 'failed';
+    const declined = tool.status === 'blocked' && tool.detail === 'approval_declined';
     return {
       id: tool.toolCallId,
       name: tool.name,
-      status: activityState && unfinished(tool) ? activityState.status : toolStatus[tool.status],
+      status:
+        activityState && unfinished(tool)
+          ? activityState.status
+          : declined
+            ? 'stopped'
+            : toolStatus[tool.status],
       statusLabel:
         activityState && unfinished(tool) && !tool.asking
           ? activityState.label
-          : ownBasis
+          : ownBasis || declined
             ? basis.status(tool, t(`tool.${tool.status}`))
             : t(`tool.${tool.status}`),
       args: tool.args,
       ...(detailContent ? { detailContent } : {}),
-      ...(error ? { error } : {}),
+      ...(ended ? { error: basis.saysWhy(tool) ? null : t('toolReason.other') } : {}),
       ...(tool.resultRef
         ? {
             resultContent:

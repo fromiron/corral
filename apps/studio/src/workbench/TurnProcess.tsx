@@ -491,7 +491,7 @@ export function TurnProcess({
       {delegations}
       {canOpen ? (
         <ThinkingStepsContent id={panel} settledOnMount={returning}>
-          <RunPermission events={events} className="pb-1.5 pl-8 text-caption" />
+          <RunPermission events={events} className="pb-1.5 pl-8 text-caption text-foreground" />
           {process.rows.map((row, index) => {
             const last = index === process.rows.length - 1;
             if (row.kind === 'advice') {

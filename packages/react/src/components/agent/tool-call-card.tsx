@@ -64,8 +64,8 @@ interface ToolCall {
   args?: unknown;
   /** Result, rendered as JSON (strings render as-is). */
   result?: unknown;
-  /** Error message for `status: "error"`. */
-  error?: string;
+  /** Error message for `status: "error"`; `null` when the status label of an error or stopped call already says why, and no error or result is drawn. */
+  error?: string | null;
   /** Host status word beside the glyph and in the announcement (`refused`); defaults to the lifecycle word. */
   statusLabel?: string;
   badge?: ReactNode;
@@ -526,65 +526,68 @@ const ToolCallCardBody = forwardRef<HTMLDivElement, Omit<ToolCallCardProps, 'siz
                 <CodeBlock text={argsText} />
               </div>
             )}
-            <div className="grid gap-1.5">
-              <SectionHead
-                label={call.status === 'error' ? labels.error : labels.result}
-                copyText={
-                  call.status === 'success' && call.resultContent === undefined
-                    ? resultText
-                    : undefined
-                }
-              />
-              {call.status === 'running' && (
-                <p className={cn('pulse-soft m-0 text-muted-foreground', size.type.caption)}>
-                  {labels.waiting}
-                </p>
-              )}
-              {(call.status === 'waiting' || call.status === 'stopped') && (
-                <p className={cn('m-0 text-muted-foreground', size.type.caption)}>
-                  {call.statusLabel ??
-                    (call.status === 'waiting' ? labels.waiting : labels.noResult)}
-                </p>
-              )}
-              {call.status === 'success' &&
-                (call.resultContent !== undefined ? (
-                  call.resultContent
-                ) : resultText !== undefined ? (
-                  <CodeBlock text={resultText} cap={resultCap || undefined} />
-                ) : (
+            {(call.status === 'error' || call.status === 'stopped') &&
+            call.error === null ? null : (
+              <div className="grid gap-1.5">
+                <SectionHead
+                  label={call.status === 'error' ? labels.error : labels.result}
+                  copyText={
+                    call.status === 'success' && call.resultContent === undefined
+                      ? resultText
+                      : undefined
+                  }
+                />
+                {call.status === 'running' && (
+                  <p className={cn('pulse-soft m-0 text-muted-foreground', size.type.caption)}>
+                    {labels.waiting}
+                  </p>
+                )}
+                {(call.status === 'waiting' || call.status === 'stopped') && (
                   <p className={cn('m-0 text-muted-foreground', size.type.caption)}>
-                    {labels.noResult}
+                    {call.statusLabel ??
+                      (call.status === 'waiting' ? labels.waiting : labels.noResult)}
                   </p>
-                ))}
-              {call.status === 'error' && (
-                <div
-                  className="flex min-h-11 items-center gap-2 rounded-lg border py-2 pr-2 pl-3"
-                  style={{
-                    background: 'color-mix(in srgb, var(--destructive) 5%, transparent)',
-                    borderColor: 'color-mix(in srgb, var(--destructive) 18%, transparent)',
-                  }}
-                >
-                  <p
-                    className={cn(
-                      'm-0 max-h-[200px] min-w-0 flex-1 overflow-y-auto overscroll-contain whitespace-pre-line text-destructive [overflow-wrap:anywhere]',
-                      size.type.body,
-                    )}
+                )}
+                {call.status === 'success' &&
+                  (call.resultContent !== undefined ? (
+                    call.resultContent
+                  ) : resultText !== undefined ? (
+                    <CodeBlock text={resultText} cap={resultCap || undefined} />
+                  ) : (
+                    <p className={cn('m-0 text-muted-foreground', size.type.caption)}>
+                      {labels.noResult}
+                    </p>
+                  ))}
+                {call.status === 'error' && (
+                  <div
+                    className="flex min-h-11 items-center gap-2 rounded-lg border py-2 pr-2 pl-3"
+                    style={{
+                      background: 'color-mix(in srgb, var(--destructive) 5%, transparent)',
+                      borderColor: 'color-mix(in srgb, var(--destructive) 18%, transparent)',
+                    }}
                   >
-                    {call.error ?? labels.errorFallback}
-                  </p>
-                  {onRetry && (
-                    <Button
-                      variant="ghost"
-                      size="compact"
-                      leadingIcon={icons['rotate-ccw']}
-                      onClick={() => onRetry(call)}
+                    <p
+                      className={cn(
+                        'm-0 max-h-[200px] min-w-0 flex-1 overflow-y-auto overscroll-contain whitespace-pre-line text-destructive [overflow-wrap:anywhere]',
+                        size.type.body,
+                      )}
                     >
-                      {labels.retry}
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
+                      {call.error ?? labels.errorFallback}
+                    </p>
+                    {onRetry && (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        leadingIcon={icons['rotate-ccw']}
+                        onClick={() => onRetry(call)}
+                      >
+                        {labels.retry}
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </Collapse>
       </Frame>

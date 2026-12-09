@@ -9,15 +9,17 @@ import { PermissionDefaults } from './PermissionDefaults.tsx';
 
 // features/permission-surface.md "새 대화의 기본값".
 
-vi.mock('../../services.tsx', () => ({ useServices: () => ({ mode: 'server' }) }));
+const fixture = vi.hoisted(() => ({ services: { mode: 'server' } as Record<string, unknown> }));
+vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 Element.prototype.getAnimations ??= () => [];
 
 const words = messages.Composer.permissionMode;
-const builtin = `${words.source.builtin} · ${words.auto}`;
+const builtin = `${words.auto} · ${words.source.builtin}`;
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
+  fixture.services = { mode: 'server' };
 });
 
 async function shown(projectId?: string) {
@@ -118,7 +120,7 @@ it('my default is one of the five modes or Corral’s own, saved as it is chosen
 
 it('a project that sets nothing names what it follows and draws that mode', async () => {
   const f = await shown('project_one');
-  const follows = `${words.source.personal} · ${words.auto}`;
+  const follows = `${words.auto} · ${words.source.personal}`;
   expect(f.chosen()).toBe(follows);
   expect(
     [...(f.cards()[0]?.querySelectorAll('[data-lane]') ?? [])].map((lane) =>
@@ -157,4 +159,53 @@ it('a default that could not be read offers no cards, and reads again', async ()
   f.server.down = false;
   await act(async () => f.container.querySelector('button')?.click());
   expect(f.cards()).toHaveLength(6);
+});
+
+const lanes = (card: Element | null | undefined) =>
+  [...(card?.querySelectorAll('[data-lane]') ?? [])].map((lane) => lane.getAttribute('data-lane'));
+
+it('the default policy’s picture ends every lane with the mark of the rules, and no other picture has it', async () => {
+  const f = await shown();
+  const marks = (mode: string) =>
+    f.container.querySelectorAll(`[data-mode-picture="${mode}"] [data-rules-mark]`).length;
+  expect(marks('legacy')).toBe(3);
+  for (const mode of ['ask', 'accept_edits', 'accept_checks', 'auto']) expect(marks(mode)).toBe(0);
+});
+
+it.each([
+  ['no trusted check or preview', { checks: [{ id: 'lint' }] }, null, ['goes', 'asks', 'asks']],
+  [
+    'a trusted check',
+    { checks: [{ id: 'lint' }] },
+    '2026-12-01T00:00:00Z',
+    ['goes', 'goes', 'asks'],
+  ],
+  ['a preview', { checks: [], previewServices: [{ id: 'web' }] }, null, ['goes', 'goes', 'asks']],
+] as const)(
+  'a project with %s draws Accept edits & checks as it will run there',
+  async (_name, tools, trustedAt, drawn) => {
+    fixture.services = {
+      mode: 'server',
+      harnesses: {
+        projectTools: vi.fn(async () => tools),
+        inspectProjectTool: vi.fn(async () => ({ trustedAt })),
+      },
+    };
+    const f = await shown('project_one');
+    await act(async () => {});
+    expect(lanes(f.container.querySelector('[data-mode-picture="accept_checks"]'))).toEqual(drawn);
+    await f.choose(words.accept_checks);
+    expect(f.container.querySelector('[data-mode-says]')?.textContent).toBe(
+      drawn[1] === 'asks' ? words.emptyHint : words.accept_checksHint,
+    );
+  },
+);
+
+it('my own default draws Accept edits & checks with its checks going, whatever a project holds', async () => {
+  const f = await shown();
+  expect(lanes(f.container.querySelector('[data-mode-picture="accept_checks"]'))).toEqual([
+    'goes',
+    'goes',
+    'asks',
+  ]);
 });

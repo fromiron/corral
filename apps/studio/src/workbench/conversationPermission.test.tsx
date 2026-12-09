@@ -110,11 +110,14 @@ it('shows a choice at once, and a send waits for its save and gets what the serv
   });
   expect(remembered).toBe('ask');
   expect(now()).toMatchObject({ mode: 'ask', chosen: true, saving: false, failed: false });
+  server.hold = new Gate();
   await act(async () => now().choose(null));
+  expect(now()).toMatchObject({ mode: 'auto', chosen: false, saving: true });
   await act(async () => {
+    server.hold?.open();
     expect(await now().remembered()).toBeNull();
   });
-  expect(now()).toMatchObject({ mode: 'auto', chosen: false });
+  expect(now()).toMatchObject({ mode: 'auto', chosen: false, saving: false });
 });
 
 it('a refused save goes back to what the server holds and says it failed', async () => {
@@ -148,11 +151,16 @@ const grant = (approvalId: string, name?: string): ConversationGrant => ({
 });
 
 async function grantsDialog(held: ConversationGrant[]) {
-  const server = { held, refusal: null as { code: string; status: number } | null };
+  const server = {
+    held,
+    refusal: null as { code: string; status: number } | null,
+    hold: null as Gate | null,
+  };
   const deleted: string[] = [];
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
     if (path === '/api/v1/session') return Response.json({ csrfToken: 'test' });
     if (init.method !== 'DELETE') return Response.json({ grants: server.held });
+    await server.hold?.wait();
     deleted.push(path);
     if (server.refusal)
       return Response.json(
@@ -185,21 +193,42 @@ async function grantsDialog(held: ConversationGrant[]) {
 
 it('lists what the conversation allowed in words and withdraws one without asking again', async () => {
   const f = await grantsDialog([grant('appr_new', 'npm test'), grant('appr_old')]);
+  const command = messages.Approvals.toolSummary.runCommand;
+  // The approved command first, then what kind of call it was and where; a grant with no saved
+  // command is named by its tool, once.
   expect(f.rows().map((row) => row.textContent)).toEqual([
-    expect.stringContaining(`${messages.Approvals.toolSummary.runCommand} · npm test`),
-    expect.stringContaining(
-      `${messages.Approvals.toolSummary.runCommand} · ${messages.Grants.where.worktree}`,
-    ),
+    expect.stringMatching(new RegExp(`^npm test${command} · ${messages.Grants.where.worktree} · `)),
+    expect.stringMatching(new RegExp(`^${command}${messages.Grants.where.worktree} · `)),
   ]);
+  for (const row of f.rows()) expect(row.textContent?.split(command)).toHaveLength(2);
+  expect(document.body.textContent).not.toContain('run_command');
   expect(f.rows()[0]?.textContent).toContain('Run #3');
+  expect(f.rows()[0]?.querySelector('button')?.getAttribute('aria-label')).toBe(
+    'Withdraw npm test',
+  );
   expect(document.body.textContent).not.toContain('f'.repeat(64));
   expect(document.body.textContent).not.toContain('appr_new');
   await f.revoke(f.rows()[0]);
   expect(f.deleted).toEqual(['/api/v1/sessions/session/permission-grants/run_one/appr_new']);
   expect(f.rows()).toHaveLength(1);
+  // Focus follows the list: the next row's Withdraw, and the dialog's close once nothing is left.
+  expect(document.activeElement).toBe(f.rows()[0]?.querySelector('button'));
   await f.revoke(f.rows()[0]);
   expect(f.rows()).toHaveLength(0);
   expect(document.body.textContent).toContain(messages.Grants.empty);
+  expect(document.activeElement?.textContent).toBe('Close');
+});
+
+it('shows which withdrawal is going while the server answers, and holds the others', async () => {
+  const f = await grantsDialog([grant('appr_new', 'npm test'), grant('appr_old')]);
+  f.server.hold = new Gate();
+  const [pressed, other] = f.rows().map((row) => row.querySelector('button'));
+  await act(async () => pressed?.click());
+  expect(pressed?.querySelector('svg')).not.toBeNull();
+  expect(other?.querySelector('svg')).toBeNull();
+  expect(other?.disabled).toBe(true);
+  await act(async () => f.server.hold?.open());
+  await vi.waitFor(() => expect(f.rows()).toHaveLength(1));
 });
 
 it('reads the list with the conversation, and again when the chip opens', async () => {

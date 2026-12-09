@@ -3706,10 +3706,23 @@ describe('a run tab beside the conversation and over it', () => {
     expect(
       (views?.compareDocumentPosition(info as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    await act(async () =>
+      run.setState({
+        events: [
+          {
+            type: 'run.started',
+            payload: { permissionMode: 'ask', permissionModeSource: 'conversation' },
+          },
+        ] as never,
+      }),
+    );
     await act(async () => info?.click());
     expect(side(container)?.querySelector('[data-testid="run-facts"]')).not.toBeNull();
+    // The conversation's turn says the run's permissions; Run info beside it does not say them again.
+    expect(container.querySelector('[data-run-permission]')).toBeNull();
     // Maximized, the head brings back the request, the state and the clock.
     await setOperable(false);
+    expect(container.querySelectorAll('[data-run-permission]')).toHaveLength(1);
     expect(header(container)?.querySelector('[data-run-title]')?.textContent).toBe(
       'Summarise the release',
     );

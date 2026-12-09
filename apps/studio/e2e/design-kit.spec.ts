@@ -218,7 +218,10 @@ test('described select choices stay separated and readable without losing a draf
   await page.goto('/');
   await newConversation(page);
   await requestBox(page).fill('Keep this draft');
-  const picker = page.getByRole('combobox', { name: 'Permissions for next request', exact: true });
+  const picker = page.getByRole('combobox', {
+    name: 'Permissions in this conversation',
+    exact: true,
+  });
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await picker.click();

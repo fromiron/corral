@@ -7,7 +7,7 @@ import type {
 } from '@corral/contracts';
 import { Button, Dialog, DialogContent, DialogTitle } from '@corral/react/components';
 import { History } from '@corral/react/icons';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { ExcludedPaths } from './CheckpointPanel.tsx';
@@ -40,6 +40,7 @@ export function RunRestore({
   const [view, setView] = useState<View | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   if (!workspaces) return null;
   const target = point.target === 'original' ? 'original' : 'workingCopy';
   const read = async () => {
@@ -92,13 +93,14 @@ export function RunRestore({
         leadingIcon={History}
         className="self-start"
         data-testid="run-restore"
+        ref={trigger}
         loading={busy && !open}
         onClick={() => void read()}
       >
         {t('run.action')}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-w-lg flex-col gap-4 p-6">
+        <DialogContent className="flex max-w-lg flex-col gap-4 p-6" finalFocus={trigger}>
           <DialogTitle>{t('run.title', { run: name })}</DialogTitle>
           {view?.at === 'unread' ? (
             <div className="flex flex-wrap items-center gap-3">
@@ -138,7 +140,7 @@ export function RunRestore({
                     </li>
                   ))}
                 </ul>
-                <ExcludedPaths plan={view.plan} />
+                <ExcludedPaths plan={view.plan} title={(count) => t('run.excluded', { count })} />
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 {view.refusal ? (

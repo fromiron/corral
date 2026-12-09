@@ -6,10 +6,12 @@ import {
   PreviewCardGrid,
   PreviewCardGroup,
 } from '@corral/react/components';
-import { Check, CircleHelp, ListChecks, Pencil, Terminal } from '@corral/react/icons';
+import { Check, CircleHelp, ListChecks, Pencil, Shield, Terminal } from '@corral/react/icons';
 import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { hasTrustedCheck } from '../../workbench/PermissionModePicker.tsx';
+import { useReading } from '../../workbench/reading.ts';
 import { usePermissionSetting } from '../../workbench/usePermissionSetting.ts';
 
 const MODES = ['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto'] as const;
@@ -30,7 +32,10 @@ const ACTIONS = [
   { kind: 'commands', Icon: Terminal },
 ] as const;
 
-function ModePicture({ mode }: { mode: PermissionMode | null }) {
+const UNCHECKED: readonly [Lane, Lane, Lane] = ['goes', 'asks', 'asks'];
+
+function ModePicture({ mode, unchecked }: { mode: PermissionMode | null; unchecked: boolean }) {
+  const lanes = mode ? (mode === 'accept_checks' && unchecked ? UNCHECKED : LANES[mode]) : null;
   return (
     <div
       aria-hidden="true"
@@ -38,7 +43,7 @@ function ModePicture({ mode }: { mode: PermissionMode | null }) {
       className="flex size-full flex-col justify-center gap-[10%] bg-card px-[11%]"
     >
       {ACTIONS.map(({ kind, Icon }, index) => {
-        const lane = mode ? LANES[mode][index] : null;
+        const lane = lanes?.[index] ?? null;
         return (
           <div key={kind} data-lane={lane ?? 'unknown'} className="flex items-center gap-[7%]">
             <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.5} />
@@ -51,7 +56,7 @@ function ModePicture({ mode }: { mode: PermissionMode | null }) {
                     : lane === 'asks'
                       ? 'w-2/5 bg-warning'
                       : lane === 'rules'
-                        ? 'w-full bg-border'
+                        ? 'w-full bg-muted-foreground/60'
                         : 'w-full border-t border-dashed border-border',
                 )}
               />
@@ -59,10 +64,21 @@ function ModePicture({ mode }: { mode: PermissionMode | null }) {
                 <CircleHelp className="ml-[6%] size-3.5 shrink-0 text-warning" strokeWidth={1.5} />
               ) : null}
             </span>
-            <Check
-              className={cn('size-3.5 shrink-0 text-success', lane === 'goes' ? null : 'invisible')}
-              strokeWidth={2}
-            />
+            {lane === 'rules' ? (
+              <Shield
+                data-rules-mark=""
+                className="size-3.5 shrink-0 text-muted-foreground"
+                strokeWidth={1.5}
+              />
+            ) : (
+              <Check
+                className={cn(
+                  'size-3.5 shrink-0 text-success',
+                  lane === 'goes' ? null : 'invisible',
+                )}
+                strokeWidth={2}
+              />
+            )}
           </div>
         );
       })}
@@ -76,6 +92,11 @@ function Defaults({ projectId }: { projectId?: string }) {
   const setting = usePermissionSetting(
     projectId ? { kind: 'project', projectId } : { kind: 'personal' },
   );
+  const { harnesses } = useServices();
+  const checks = useReading(`trusted-checks:${projectId ?? ''}`, '', async () =>
+    projectId && harnesses ? hasTrustedCheck(harnesses, projectId) : true,
+  );
+  const unchecked = checks.state === 'ready' && !checks.value;
   const [pending, setPending] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const headingId = useId();
@@ -130,10 +151,10 @@ function Defaults({ projectId }: { projectId?: string }) {
                 value={UNSET}
                 label={
                   inherited
-                    ? `${modes(`source.${inherited.source}`)} · ${modes(inherited.mode)}`
+                    ? `${modes(inherited.mode)} · ${modes(`source.${inherited.source}`)}`
                     : t('corral')
                 }
-                preview={<ModePicture mode={inherited?.mode ?? null} />}
+                preview={<ModePicture mode={inherited?.mode ?? null} unchecked={unchecked} />}
               />
               {MODES.map((mode, index) => (
                 <PreviewCard
@@ -141,14 +162,14 @@ function Defaults({ projectId }: { projectId?: string }) {
                   index={index + 1}
                   value={mode}
                   label={modes(mode)}
-                  preview={<ModePicture mode={mode} />}
+                  preview={<ModePicture mode={mode} unchecked={unchecked} />}
                 />
               ))}
             </PreviewCardGrid>
           </PreviewCardGroup>
-          {value ? (
+          {applied ? (
             <p data-mode-says="" className="m-0 text-body text-muted-foreground">
-              {applied ? modes(`${applied}Hint`) : t('followsCorral')}
+              {modes(applied === 'accept_checks' && unchecked ? 'emptyHint' : `${applied}Hint`)}
             </p>
           ) : null}
         </>

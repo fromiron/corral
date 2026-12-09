@@ -455,7 +455,12 @@ export function RunMessage({
       phase: call.phase ?? call.status,
       effect: call.effectId ? projection.effects[call.effectId]?.outcome : null,
     })),
-  ).filter((row) => row.tone !== 'ok' && row.tone !== 'running');
+  ).filter(
+    (row) =>
+      row.tone !== 'ok' &&
+      row.tone !== 'running' &&
+      !(row.tone === 'blocked' && projection.toolCalls[row.id]?.reason === 'approval_declined'),
+  );
   const textOf = (result: ResultItem) => {
     const text =
       result.artifactVersionId === preservedTurn?.artifactVersionId

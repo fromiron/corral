@@ -263,7 +263,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     const applying = page.getByTestId('run-apply');
     await applying.getByTestId('apply-original').click();
     const receipt = applying.getByTestId('apply-receipt').first();
-    await expect(receipt).toContainText(/Applied \d+ files? to the original folder\./);
+    await expect(receipt).toContainText(/Applied \d+ files? to the source folder\./);
     await expect(page.getByTestId('decision')).toContainText('Approved');
     expect(existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(true);
     await receipt.getByRole('button', { name: 'Revert', exact: true }).click();
@@ -276,7 +276,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .first()
       .check();
     await parts.getByRole('button', { name: 'Preview applying to the folder' }).click();
-    await expect(parts).toContainText('Target: original folder');
+    await expect(parts).toContainText('Target: source folder');
     await parts.getByRole('button', { name: 'Approve and apply to the folder' }).click();
     await expect.poll(() => existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(true);
     // Checkpoints are the Changes view beside the review (workbench.md: "보조 보기로
@@ -288,12 +288,12 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     const originalBackup = checkpoints
       .getByTestId('checkpoint-row')
       .filter({ hasText: 'Before restore' })
-      .filter({ hasText: 'Original folder' })
+      .filter({ hasText: 'Source folder' })
       .first();
     await originalBackup.getByRole('button', { name: 'Preview restore' }).click();
     const originalPreview = checkpoints.getByRole('region', { name: 'Preview restore' });
-    await expect(originalPreview).toContainText('Original folder');
-    await originalPreview.getByRole('button', { name: 'Restore original folder' }).click();
+    await expect(originalPreview).toContainText('Source folder');
+    await originalPreview.getByRole('button', { name: 'Restore source folder' }).click();
     await expect.poll(() => existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(false);
 
     await checkpoints.getByLabel('Checkpoint name').fill('After review');

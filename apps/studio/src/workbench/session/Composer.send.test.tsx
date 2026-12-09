@@ -909,7 +909,7 @@ describe('while the run’s record is read', () => {
     const f = await mount({ runState: another });
     const settings = () => [
       f.container.querySelector('[aria-label="Crew"]'),
-      f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.label}"]`),
+      f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.chipLabel}"]`),
     ];
     expect(settings()).toEqual([null, null]);
     // Send's place keeps its button: Stop while nothing is written, Send once something is.
@@ -2792,7 +2792,7 @@ describe('where the run works', () => {
     };
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
     const picker = f.container.querySelector<HTMLButtonElement>('[aria-label="Base branch"]');
-    expect(picker?.textContent).toContain('Original HEAD');
+    expect(picker?.textContent).toContain('Source HEAD');
     await act(async () => picker?.click());
     const choice = () =>
       [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(

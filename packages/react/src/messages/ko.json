@@ -1249,7 +1249,8 @@
       "service": "서비스",
       "foreground": "완료까지 실행",
       "timeout": "시간 제한",
-      "editFile": "파일 변경"
+      "editFile": "파일 변경",
+      "sourceFolder": "원본 폴더"
     },
     "continueHeading": "결정 {count}건",
     "continueAnswered": "답함",
@@ -1563,18 +1564,6 @@
       "failedCount": "{count}개 실패"
     },
     "toolReason": {
-      "arguments": "에이전트가 보낸 인자가 이 도구의 형식에 맞지 않았습니다.",
-      "refused": "허용된 범위를 벗어나 실행하지 않았습니다.",
-      "targetChanged": "대상이 그사이 바뀌었거나 사라져 실행하지 않았습니다.",
-      "capacity": "필요한 자리를 다른 작업이 쓰고 있어 시작하지 못했습니다.",
-      "cancelled": "끝나기 전에 취소되었습니다.",
-      "timeout": "기한 안에 끝나지 않았습니다.",
-      "failed": "도구가 일을 끝내지 못했습니다.",
-      "inputRefused": "이 검색·문서 요청은 받아들여지지 않아 보내지 않았습니다.",
-      "inputFailed": "요청은 보냈지만 쓸 수 있는 응답을 받지 못했습니다.",
-      "checkCapacity": "검사를 돌릴 자리가 없어 시작하지 못했습니다.",
-      "checkNotStarted": "검사를 시작하지 못했습니다.",
-      "terminationUnconfirmed": "프로세스가 끝났는지 확인하지 못했습니다.",
       "other": "이 호출은 끝까지 실행되지 않았습니다."
     },
     "retiredBody": "응답 본문은 더 이상 보관하지 않습니다."
@@ -3460,7 +3449,10 @@
         "project": "프로젝트",
         "personal": "내 설정",
         "builtin": "Corral"
-      }
+      },
+      "chipLabel": "이 대화의 권한",
+      "chipTip": "이 대화의 권한: {value}",
+      "follow": "기본값 따르기"
     },
     "autoHarnessDefault": "기본값 사용 · 프로젝트가 개인보다 우선",
     "requestOptions": "요청 옵션",
@@ -4525,9 +4517,9 @@
       "current": "{label}, 최신",
       "rewindHint": "{label}, Enter로 복원 미리보기"
     },
-    "excluded": "되돌리지 않는 파일 {count}개",
+    "excluded": "복구하지 않는 파일 {count}개",
     "excludedReason": {
-      "ambiguous": "다른 변경과 가를 수 없음",
+      "ambiguous": "다른 변경과 구별할 수 없음",
       "unfinished": "아직 끝나지 않은 명령이 씀"
     },
     "excludedMore": "외 {count}개",
@@ -4553,7 +4545,8 @@
       "unread": "되돌릴 내용을 읽지 못했습니다.",
       "reread": "다시 읽기",
       "changed": "목록을 읽은 뒤 파일이 바뀌어 되돌리지 않았습니다.",
-      "failed": "되돌리지 못했습니다."
+      "failed": "되돌리지 못했습니다.",
+      "excluded": "되돌리지 않는 파일 {count}개"
     }
   },
   "RunStatus": {
@@ -6741,7 +6734,7 @@
       "edit": "편집",
       "edit_hashline": "편집",
       "read_hashline": "읽기",
-      "run_command": "실행",
+      "run_command": "명령 실행",
       "search": "검색",
       "read_document": "읽기",
       "read_artifact": "읽기",
@@ -8512,9 +8505,9 @@
     },
     "detail": {
       "approval": "이 호출을 한 번 허용했습니다.",
-      "conversation_grant": "실행 #{number}에서 허용한 것을 다시 썼습니다.",
-      "conversation_grantEarlier": "앞선 실행에서 허용한 것을 다시 썼습니다.",
-      "run_grant": "이 실행에서 앞서 허용한 것을 다시 썼습니다.",
+      "conversation_grant": "실행 #{number}의 허용을 따랐습니다.",
+      "conversation_grantEarlier": "앞선 실행의 허용을 따랐습니다.",
+      "run_grant": "이 실행의 앞선 허용을 따랐습니다.",
       "rule": "이 실행의 하네스가 허용했습니다: {rules}.",
       "ruleAt": "정책 {policy}의 규칙 {rule}",
       "trust": "신뢰한 등록이어서 묻지 않았습니다.",
@@ -8526,7 +8519,7 @@
     },
     "reason": {
       "policy_denied": "규칙이 막았습니다",
-      "approval_declined": "거절했습니다",
+      "approval_declined": "직접 거절함",
       "mode_restricted": "이 실행 방식에서는 쓸 수 없습니다",
       "trust_required": "신뢰한 뒤에 쓸 수 있습니다",
       "needs_working_copy": "워크트리가 있어야 합니다",
@@ -8543,15 +8536,13 @@
       "input_timeout": "입력의 시간이 다 됐습니다",
       "check_not_started": "검사를 시작하지 못했습니다",
       "check_capacity": "검사를 돌릴 자리가 없었습니다",
-      "termination_unconfirmed": "프로세스가 끝났는지 확인하지 못했습니다",
-      "unknown": "끝내지 못했습니다"
+      "termination_unconfirmed": "프로세스가 끝났는지 확인하지 못했습니다"
     }
   },
   "PermissionDefaults": {
     "personalTitle": "신뢰한 프로젝트의 새 대화 권한",
-    "projectTitle": "신뢰한 동안 이 프로젝트의 새 대화 권한",
+    "projectTitle": "이 프로젝트를 신뢰할 때 새 대화의 권한",
     "corral": "Corral 기본값",
-    "followsCorral": "Corral의 기본값을 따릅니다.",
     "unread": "기본값을 읽지 못했습니다.",
     "reload": "다시 읽기",
     "saveFailed": "기본값을 저장하지 못했습니다."
