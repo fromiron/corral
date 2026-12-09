@@ -787,7 +787,14 @@ export class WorkspaceService implements FileTools {
       options.newLspProposalId ?? (() => `lsp_${randomUUID().replaceAll('-', '')}`);
     this.edit = options.edit ?? ((request, cancellation) => editText(request, { cancellation }));
     this.worktreeRoot = resolve(options.worktreeRoot);
-    this.forbidden = [...options.forbidden, this.worktreeRoot].map((p) => resolve(p));
+    this.forbidden = [
+      ...new Set(
+        [...options.forbidden, this.worktreeRoot].flatMap((p) => {
+          const path = resolve(p);
+          return existsSync(path) ? [path, realpathSync.native(path)] : [path];
+        }),
+      ),
+    ];
     this.previewCandidates = new PreviewCandidates(
       (sessionId) => this.worktree(sessionId)?.copy_generation,
       () => this.clock.nowIso(),
@@ -1655,7 +1662,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit?: string,
-    options: { branchTitle?: string } = {},
+    options: { branchTitle?: string; draft?: boolean } = {},
   ): Promise<WorktreeView> {
     this.assertReviewWritable(sessionId);
     if (baseCommit !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseCommit))
@@ -1669,13 +1676,15 @@ export class WorkspaceService implements FileTools {
       throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before making copies');
     if (this.worktree(sessionId))
       throw new WorkspaceError('REVISION_CONFLICT', 'this session already has a working copy');
+    const protectedCheckout = options.draft || hasReviewOrigin(this.db, sessionId);
+    const env = protectedCheckout ? await this.draftGitEnvironment(binding.root_path) : undefined;
     let head: string;
     try {
-      head = await gitText(binding.root_path, [
-        'rev-parse',
-        '--verify',
-        `${baseCommit ?? 'HEAD'}^{commit}`,
-      ]);
+      head = await gitText(
+        binding.root_path,
+        ['rev-parse', '--verify', `${baseCommit ?? 'HEAD'}^{commit}`],
+        env,
+      );
     } catch {
       throw new WorkspaceError(
         'SCHEMA_INVALID',
@@ -1684,6 +1693,8 @@ export class WorkspaceService implements FileTools {
     }
     const path = join(this.worktreeRoot, binding.id, sessionId);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    if (options.draft && existsSync(path))
+      throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
     const title =
       options.branchTitle ??
       (
@@ -1693,19 +1704,38 @@ export class WorkspaceService implements FileTools {
       )?.title ??
       '';
     const branch = await freeBranch(binding.root_path, paddockBranch(title, sessionId));
-    await git(binding.root_path, ['worktree', 'add', '-b', branch, path, head]);
-    const tree = await gitText(path, ['rev-parse', `${head}^{tree}`]);
-    await this.pin(path, `refs/corral/${sessionId}/base`, tree);
-    this.db
-      .prepare(
-        `INSERT OR REPLACE INTO session_worktrees (session_id, binding_id, worktree_path,
+    const tree = await gitText(binding.root_path, ['rev-parse', `${head}^{tree}`], env);
+    const register = () =>
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO session_worktrees (session_id, binding_id, worktree_path,
            base_commit, base_tree, reviewed_tree, created_at, removed_at, copy_generation,
            last_observed_branch, created_branch)
          VALUES (?, ?, ?, ?, ?, NULL, ?, NULL,
            COALESCE((SELECT copy_generation+1 FROM session_worktrees WHERE session_id=?),1), ?, ?)`,
-      )
-      .run(sessionId, binding.id, path, head, tree, this.clock.nowIso(), sessionId, branch, branch);
-    this.previewCandidates.refresh(sessionId);
+        )
+        .run(
+          sessionId,
+          binding.id,
+          path,
+          head,
+          tree,
+          this.clock.nowIso(),
+          sessionId,
+          branch,
+          branch,
+        );
+    if (options.draft) register();
+    await git(
+      binding.root_path,
+      ['worktree', 'add', ...(options.draft ? ['--no-checkout'] : []), '-b', branch, path, head],
+      { env },
+    );
+    if (!options.draft) {
+      await this.pin(path, `refs/corral/${sessionId}/base`, tree);
+      register();
+      this.previewCandidates.refresh(sessionId);
+    }
     return this.worktreeView(sessionId) as WorktreeView;
   }
 
@@ -3310,7 +3340,12 @@ export class WorkspaceService implements FileTools {
         )
         .run(request.operationId, sessionId, requestHash, canonicalJson(result));
       const index = join(tmpdir(), `corral-restore-${randomUUID()}`);
-      const env = { GIT_INDEX_FILE: index };
+      const env = {
+        ...(hasReviewOrigin(this.db, sessionId)
+          ? await checkGitEnvironment(row.worktree_path)
+          : {}),
+        GIT_INDEX_FILE: index,
+      };
       const writer = { kind: 'user' as const, id: 'restore_' + requestHash };
       let holdsFolder = false;
       try {
@@ -3449,18 +3484,39 @@ export class WorkspaceService implements FileTools {
     return sha256(Buffer.from(`${truncated ? 'truncated' : 'complete'}\n${parts.join('\n')}`));
   }
 
-  /** The worktree as a git tree, from a temporary index; .gitignore'd files are left out. */
-  private async snapshotTree(worktree: string, isolation?: 'linux-bwrap'): Promise<string> {
+  private async draftGitEnvironment(path: string, original?: string) {
+    const expected = original ? canonicalEditorWorktree(this.worktreeRoot, path) : path;
+    if (!expected) throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+    const ceiling = { GIT_CEILING_DIRECTORIES: dirname(expected), GIT_NO_REPLACE_OBJECTS: '1' };
+    const root = await gitText(path, ['rev-parse', '--show-toplevel'], ceiling).catch(() => null);
+    if (
+      !root ||
+      (await realpath(root).catch(() => null)) !== expected ||
+      (original && !(await registeredEditorWorktree(expected, original)))
+    )
+      throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+    return { ...(await checkGitEnvironment(path)), ...ceiling };
+  }
+
+  private async snapshotTree(
+    worktree: string,
+    isolation?: 'linux-bwrap',
+    draft?: { env: Record<string, string>; excluded: string[] },
+  ): Promise<string> {
     const index = join(tmpdir(), `corral-index-${randomUUID()}`);
+    const session =
+      !draft && !isolation
+        ? this.db
+            .prepare<[string], { session_id: string; pinned_head_tree: string | null }>(
+              'SELECT session_id,pinned_head_tree FROM session_worktrees WHERE worktree_path=? AND removed_at IS NULL',
+            )
+            .get(worktree)
+        : undefined;
+    const protectedCopy =
+      isolation ||
+      (session && (session.pinned_head_tree || hasReviewOrigin(this.db, session.session_id)));
     const env = {
-      ...(isolation ||
-      this.db
-        .prepare(
-          'SELECT 1 FROM session_worktrees WHERE worktree_path=? AND pinned_head_tree IS NOT NULL AND removed_at IS NULL',
-        )
-        .get(worktree)
-        ? await checkGitEnvironment(worktree)
-        : {}),
+      ...(draft?.env ?? (protectedCopy ? await checkGitEnvironment(worktree) : {})),
       GIT_INDEX_FILE: index,
     };
     try {
@@ -3470,7 +3526,25 @@ export class WorkspaceService implements FileTools {
         });
         await git(worktree, ['update-index', '-z', '--index-info'], { env, input: entries.stdout });
       } else await git(worktree, ['read-tree', 'HEAD'], { env });
-      await git(worktree, ['add', '-A', '--', '.'], { env });
+      const excluded = draft?.excluded ?? [];
+      if (excluded.length)
+        await git(
+          worktree,
+          [
+            'rm',
+            '--cached',
+            '--ignore-unmatch',
+            '-rf',
+            '--',
+            ...excluded.map((path) => ':(top,literal)' + path),
+          ],
+          { env },
+        );
+      await git(
+        worktree,
+        ['add', '-A', '--', '.', ...excluded.map((path) => ':(top,exclude,literal)' + path)],
+        { env },
+      );
       return await gitText(worktree, ['write-tree'], env);
     } finally {
       await rm(index, { force: true });
@@ -8919,6 +8993,7 @@ export class WorkspaceService implements FileTools {
     anchor: BranchMessageAnchor,
     choice: OpenBranchDraft['files'],
     inherited: boolean,
+    commandId: string,
   ): Promise<{ files: BranchDraftFiles; bindingId: string | null }> {
     const source = this.draftFileSource(sessionId);
     if (choice?.kind === 'checkpoint' && (inherited || !source?.parent))
@@ -8930,6 +9005,14 @@ export class WorkspaceService implements FileTools {
       };
     const { binding, parent, path } = source;
     return this.lease(path, async () => {
+      const current = this.draftFileSource(sessionId);
+      if (
+        !current ||
+        current.binding.id !== binding.id ||
+        current.path !== path ||
+        current.parent?.copy_generation !== parent?.copy_generation
+      )
+        throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
       if (choice?.kind === 'checkpoint') {
         const recorded = this.checkpoints(sessionId).find(
           (item) => item.checkpointId === choice.checkpointId,
@@ -8948,42 +9031,102 @@ export class WorkspaceService implements FileTools {
           files: { ...choice, source: 'copy', head: parent.base_commit, tree: point.tree },
         };
       }
-      const head = await gitText(path, ['rev-parse', '--verify', 'HEAD^{commit}']).catch(
-        (error) => {
-          if (error instanceof GitError)
-            throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
-          throw error;
-        },
-      );
-      const tree = await this.snapshotTree(path);
-      return {
-        bindingId: binding.id,
-        files: { kind: 'current', source: parent ? 'copy' : 'direct', head, tree },
-      };
+      const env = await this.draftGitEnvironment(path, parent ? binding.root_path : undefined);
+      return this.workspaceAccess.captureDraft(accessKey(path), sessionId, commandId, async () => {
+        const excluded = this.forbidden
+          .map((dir) => relative(path, dir))
+          .filter((p) => p && p !== '..' && !p.startsWith('..' + sep) && !isAbsolute(p))
+          .map((p) => p.split(sep).join('/'));
+        const head = await gitText(path, ['rev-parse', '--verify', 'HEAD^{commit}'], env).catch(
+          (error) => {
+            if (error instanceof GitError)
+              throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+            throw error;
+          },
+        );
+        const tree = await this.snapshotTree(path, undefined, { env, excluded });
+        return {
+          bindingId: binding.id,
+          files: {
+            kind: 'current' as const,
+            source: parent ? ('copy' as const) : ('direct' as const),
+            head,
+            tree,
+          },
+        };
+      });
     });
   }
 
   async prepareDraftCopy(
     sessionId: string,
-    parentId: string,
     title: string,
     origin: BranchDraftFiles,
     bindingId: string | null,
   ) {
     if (origin.source === 'none') return;
-    const binding = this.bindingOfSession(sessionId);
-    if (!binding?.trusted || binding.id !== bindingId)
-      throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
-    const seeded = await this.lease(`sub-session:${sessionId}`, () =>
-      this.seedSubSession(
-        parentId,
-        sessionId,
-        title,
-        { head: origin.head, tree: origin.tree },
-        false,
-      ),
-    );
-    if (seeded !== origin.tree) throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+    await this.lease(`sub-session:${sessionId}`, async () => {
+      const draft = this.db
+        .prepare<[string], { ready: number }>(
+          'SELECT ready FROM conversation_branch_drafts WHERE session_id=?',
+        )
+        .get(sessionId);
+      if (!draft) throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+      if (draft.ready) return;
+      const binding = this.bindingOfSession(sessionId);
+      if (!binding?.trusted || binding.id !== bindingId)
+        throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+      await this.draftGitEnvironment(binding.root_path);
+      const checkpointId = `sub_${sessionId}`;
+      await this.pin(binding.root_path, `refs/corral/${sessionId}/base`, origin.tree);
+      if (this.worktree(sessionId)) {
+        await this.discardNewCopy(sessionId, binding.project_id, origin.head);
+        this.db
+          .prepare('DELETE FROM file_checkpoints WHERE id=? AND session_id=? AND state<>?')
+          .run(checkpointId, sessionId, 'ready');
+      }
+      await this.createWorktree(sessionId, binding.project_id, origin.head, {
+        branchTitle: title,
+        draft: true,
+      });
+      const row = this.worktree(sessionId)!;
+      await this.lease(row.worktree_path, async () => {
+        const env = await this.draftGitEnvironment(row.worktree_path, binding.root_path);
+        await git(
+          row.worktree_path,
+          ['-c', 'submodule.recurse=false', 'read-tree', '--reset', '-u', origin.tree],
+          { env },
+        );
+        await git(row.worktree_path, ['read-tree', origin.head], { env });
+        const tree = await this.snapshotTree(row.worktree_path, undefined, { env, excluded: [] });
+        if (tree !== origin.tree)
+          throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+        await this.checkpointAt(row, {
+          checkpointId,
+          label: 'Sub-session start',
+          kind: 'manual',
+          tree,
+          pinned: true,
+        });
+        this.db.transaction(() => {
+          const baseline = this.db
+            .prepare(
+              'UPDATE session_worktrees SET base_tree=? WHERE session_id=? AND binding_id=? AND copy_generation=? AND removed_at IS NULL',
+            )
+            .run(tree, sessionId, binding.id, row.copy_generation);
+          if (!baseline.changes) throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+          if (
+            !this.db
+              .prepare(
+                'UPDATE conversation_branch_drafts SET ready=1 WHERE session_id=? AND ready=0',
+              )
+              .run(sessionId).changes
+          )
+            throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+        })();
+      });
+      this.previewCandidates.refresh(sessionId);
+    });
   }
 
   async branchFromCopy(
