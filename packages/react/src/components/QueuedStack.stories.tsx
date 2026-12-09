@@ -26,6 +26,9 @@ export default meta;
 export const Conversation: StoryObj<typeof meta> = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
+    await waitFor(() => expect(canvasElement.getAnimations({ subtree: true })).toHaveLength(0), {
+      timeout: 10_000,
+    });
     for (const button of [
       canvas.getByRole('button', { name: 'Send now' }),
       canvas.getByRole('button', { name: /Edit queued message/ }),
