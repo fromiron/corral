@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld(
     openWorkspace: () => ipcRenderer.invoke('desktop:open-workspace'),
     reopenWorkspace: () => ipcRenderer.invoke('desktop:reopen-workspace'),
     notices: () => ipcRenderer.invoke('desktop:notices'),
+    setCliPath: (action) => ipcRenderer.invoke('desktop:cli-path', action),
     shortcuts: (bindings) => ipcRenderer.invoke('desktop:shortcuts', bindings),
     openInteractiveCanvas: (id) => ipcRenderer.invoke('desktop:open-interactive-canvas', id),
     openPreview: (sessionId, leaseId) =>

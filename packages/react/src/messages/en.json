@@ -2932,6 +2932,15 @@
     "sidebarCollapseHint": "Click to collapse"
   },
   "Desktop": {
+    "cliSource": "App package: {path}",
+    "cliCommand": "corral command",
+    "addToPath": "Add to PATH",
+    "removeFromPath": "Remove from PATH",
+    "cliInstalled": "New terminals can run {command} → {target}.",
+    "cliRemoved": "Removed the connection from {command} to {target}.",
+    "cliPathChange": "Updated {path}.",
+    "cliConflict": "Another command already exists at {path}.",
+    "cliUnsupported": "This shell needs manual PATH setup. Run {target} directly.",
     "viewNotices": "View open-source notices",
     "hideNotices": "Hide open-source notices",
     "noticeFile": "Notice file",

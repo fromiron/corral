@@ -61,6 +61,7 @@ async function desktopAbout(updates: boolean, bridge = {}) {
       workspace: '/data/workspaces/default',
       node: '26.13.1',
       updates,
+      cliPath: null,
     }),
   });
   const { DesktopAbout: About } = await import('./desktop.tsx');
@@ -101,4 +102,27 @@ it('reads a distributed license as text inside About', async () => {
   expect(container.textContent).toContain('Node-LICENSE');
   expect(container.querySelector('pre')?.textContent).toBe(text);
   expect(container.querySelector('pre em')).toBeNull();
+});
+
+it('shows where the CLI was linked, the PATH edit and the undo action', async () => {
+  const receipt = {
+    status: 'installed',
+    command: '/home/person/.local/bin/corral',
+    target: '/bundle/bin/corral',
+    pathChange: '/home/person/.zshrc',
+  };
+  const setCliPath = vi.fn(async (action: string) => ({
+    ...receipt,
+    status: action === 'install' ? 'installed' : 'removed',
+  }));
+  const container = await desktopAbout(false, { setCliPath });
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((item) => item.textContent === label);
+  expect(button('Add to PATH')).toBeDefined();
+  await act(async () => button('Add to PATH')?.click());
+  for (const path of [receipt.command, receipt.target, receipt.pathChange])
+    expect(container.textContent).toContain(path);
+  await act(async () => button('Remove from PATH')?.click());
+  expect(setCliPath.mock.calls).toEqual([['install'], ['remove']]);
+  expect(button('Add to PATH')).toBeDefined();
 });

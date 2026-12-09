@@ -3,6 +3,7 @@ import { FolderOpen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../desktop/src/browser-bridge.ts';
+import type { CliPathReceipt } from '../../desktop/src/cli-path.ts';
 import type { EditorBridge } from '../../desktop/src/editor-bridge.ts';
 import type { NotificationTarget } from './workbench/notifications.ts';
 
@@ -16,6 +17,7 @@ interface DesktopInfo {
   workspace: string;
   node: string;
   updates: boolean;
+  cliPath?: CliPathReceipt | null;
 }
 interface PreviewBridge {
   openInteractiveCanvas?(id: string): Promise<{ inertFallback: boolean }>;
@@ -34,6 +36,7 @@ interface DesktopBridge extends PreviewBridge {
   openWorkspace(): Promise<void>;
   reopenWorkspace(): Promise<void>;
   notices(): Promise<{ name: string; text: string }[]>;
+  setCliPath(action: 'install' | 'remove'): Promise<CliPathReceipt>;
   shortcuts(
     bindings: Partial<
       Record<string, { key: string; mod?: boolean; shift?: boolean; alt?: boolean }>
@@ -126,6 +129,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   const [error, setError] = useState(false);
   const [notices, setNotices] = useState<Awaited<ReturnType<DesktopBridge['notices']>>>([]);
   const [noticeName, setNoticeName] = useState('');
+  const [pathBusy, setPathBusy] = useState(false);
   useEffect(() => {
     if (desktop) void desktop.info().then(setInfo, () => setError(true));
   }, []);
@@ -139,6 +143,20 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   const reveal = () => {
     setError(false);
     void desktop?.revealWorkspace().catch(() => setError(true));
+  };
+  const path = info?.cliPath;
+  const changePath = async () => {
+    if (!desktop || !info) return;
+    setPathBusy(true);
+    setError(false);
+    try {
+      const receipt = await desktop.setCliPath(path?.status === 'installed' ? 'remove' : 'install');
+      setInfo({ ...info, cliPath: receipt });
+    } catch {
+      setError(true);
+    } finally {
+      setPathBusy(false);
+    }
   };
   return (
     <>
@@ -186,6 +204,38 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
           <pre className="mt-3 whitespace-pre-wrap break-words text-body">
             {notices.find(({ name }) => name === noticeName)?.text}
           </pre>
+        </section>
+      ) : null}
+      {path !== undefined ? (
+        <section className="settings-row">
+          <div>
+            <h3>{t('cliCommand')}</h3>
+            {path ? (
+              <div role="status" className="break-all">
+                {path.status === 'conflict' ? (
+                  t('cliConflict', { path: path.command })
+                ) : path.status === 'shell_unsupported' ? (
+                  t('cliUnsupported', { target: path.target })
+                ) : (
+                  <>
+                    <p>
+                      {t(path.status === 'installed' ? 'cliInstalled' : 'cliRemoved', {
+                        command: path.command,
+                        target: path.target,
+                      })}
+                    </p>
+                    {path.source ? <p>{t('cliSource', { path: path.source })}</p> : null}
+                    {path.pathChange ? (
+                      <p>{t('cliPathChange', { path: path.pathChange })}</p>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
+          <Button variant="tertiary" disabled={pathBusy} onClick={changePath}>
+            {t(path?.status === 'installed' ? 'removeFromPath' : 'addToPath')}
+          </Button>
         </section>
       ) : null}
       {info ? (
