@@ -13,6 +13,7 @@ import type {
 import { ToolRefusal } from '@corral/core';
 import { checkGitEnvironment, GitError, git, gitText } from './git.ts';
 import { readGitBlob, readUserGitStatus } from './user-git.ts';
+import { gitUpstream, resolveGitBranch } from './user-git-refs.ts';
 import {
   type GitPlanProcessOptions,
   type GitWritePlan,
@@ -319,12 +320,14 @@ export async function readGitSequence(root: string): Promise<SequenceState> {
         throw refused('Git returned an invalid local branch');
       return { name: ref.slice('refs/heads/'.length), oid };
     });
+  const upstream = status.head.upstream ? await gitUpstream(root) : null;
   return {
     head: status.head.oid,
     indexHash: status.indexHash,
     workingTreeHash,
     sequence: value,
     localBranches,
+    ...(upstream && { upstream: { ref: upstream.ref, commit: upstream.commit } }),
     conflicts: status.entries
       .filter((entry) => entry.kind === 'unmerged')
       .map((entry) => entry.path),
@@ -416,12 +419,17 @@ export async function planGitSequence(
     const status = await readUserGitStatus(root);
     if (status.entries.length || status.head.unborn || status.head.detached)
       throw refused('A clean working tree and local branch are required');
-    await git(root, ['check-ref-format', '--branch', command.branch], { env });
-    const branchCommit = await gitText(
-      root,
-      ['rev-parse', '--verify', `refs/heads/${command.branch}^{commit}`],
-      env,
-    );
+    let branchCommit: string | null;
+    if (command.kind === 'rebase' && command.branchSource === 'remote_tracking') {
+      branchCommit = await resolveGitBranch(root, command.branch).catch(() => null);
+    } else {
+      await git(root, ['check-ref-format', '--branch', command.branch], { env });
+      branchCommit = await gitText(
+        root,
+        ['rev-parse', '--verify', `refs/heads/${command.branch}^{commit}`],
+        env,
+      );
+    }
     if (branchCommit !== command.branchCommit) throw changed();
     const commits =
       command.kind === 'rebase'

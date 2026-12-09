@@ -3359,6 +3359,40 @@ export class WorkspacesApi {
     const id = encodeURIComponent(scope.id);
     return scope.kind === 'project' ? `/projects/${id}/workspace` : `/sessions/${id}/worktree`;
   }
+  gitShipProgress?(
+    sessionId: string,
+    ids: import('@corral/contracts').GitShipQuery,
+  ): Promise<import('@corral/contracts').GitShipProgress> {
+    const query = new URLSearchParams({ commitId: ids.commitId, pushId: ids.pushId });
+    if (ids.prId) query.set('prId', ids.prId);
+    return this.send(`${this.s(sessionId)}/worktree/git/ship?${query}`);
+  }
+  gitCommits?(
+    scope: FileBrowseScope,
+    input: Partial<import('@corral/contracts').GitCommitPageQuery> = {},
+  ): Promise<import('@corral/contracts').GitCommitPage> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(input))
+      if (value !== undefined) query.set(key, String(value));
+    return this.send(`${this.browsePath(scope)}/git/commits?${query}`);
+  }
+  gitComparison?(
+    scope: FileBrowseScope,
+    input: import('@corral/contracts').GitComparisonInput,
+  ): Promise<import('@corral/contracts').GitComparisonView> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(input))
+      if (value !== undefined)
+        query.set(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
+    return this.send(`${this.browsePath(scope)}/git/comparison?${query}`);
+  }
+  gitRefs?(
+    scope: FileBrowseScope,
+    offset = 0,
+    limit = 50,
+  ): Promise<import('@corral/contracts').GitRefPage> {
+    return this.send(`${this.browsePath(scope)}/git/refs?offset=${offset}&limit=${limit}`);
+  }
   gitStatus(scope: FileBrowseScope): Promise<GitStatus> {
     return this.send(`${this.browsePath(scope)}/git/status`);
   }
@@ -3702,9 +3736,9 @@ export class WorkspacesApi {
     const s = encodeURIComponent(sessionId);
     return (await this.send<{ worktree: WorktreeView | null }>(`/sessions/${s}/worktree`)).worktree;
   }
-  async createWorktree(sessionId: string): Promise<WorktreeView> {
+  async createWorktree(sessionId: string, options?: { baseRef?: string }): Promise<WorktreeView> {
     const s = encodeURIComponent(sessionId);
-    return (await this.send<{ worktree: WorktreeView }>(`/sessions/${s}/worktree`, 'POST'))
+    return (await this.send<{ worktree: WorktreeView }>(`/sessions/${s}/worktree`, 'POST', options))
       .worktree;
   }
   openSubSession(parentId: string, request: SubSessionRequest): Promise<{ sessionId: string }> {
@@ -3749,6 +3783,18 @@ export class WorkspacesApi {
     );
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as PullRequestDraft;
+  }
+  mergePullRequest?(
+    sessionId: string,
+    command: import('@corral/contracts').PullRequestMergeCommand,
+  ): Promise<import('@corral/contracts').MergedPullRequest> {
+    return this.send(`${this.s(sessionId)}/pull-request/merge`, 'POST', command);
+  }
+  deletePullRequestBranch?(
+    sessionId: string,
+    command: import('@corral/contracts').PullRequestMergeCommand,
+  ): Promise<import('@corral/contracts').DeletedPullRequestBranch> {
+    return this.send(`${this.s(sessionId)}/pull-request/delete-branch`, 'POST', command);
   }
   openPullRequest(
     sessionId: string,
