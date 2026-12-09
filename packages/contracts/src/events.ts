@@ -25,6 +25,7 @@ import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
 import { MeetingHandoffOrigin } from './meeting-handoff.ts';
 import { PreviewControlReleased, PreviewControlTaken } from './preview-control.ts';
 import { ProviderHandoffMetadata } from './provider-portability.ts';
+import { QueuedDirectiveSource } from './queue-steering.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
@@ -718,6 +719,7 @@ export const DirectiveAccepted = event(
     delivery: z.enum(['next_request', 'interrupt']),
     /** Who made it: the person or an accepted advice (features/reins.md). */
     origin: DirectiveOrigin,
+    queueEntry: QueuedDirectiveSource.optional(),
     attachments: TextAttachments.optional(),
   }),
 );

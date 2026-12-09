@@ -42,6 +42,18 @@ export const SteerCommand = z.strictObject({
 });
 export type SteerCommand = z.infer<typeof SteerCommand>;
 
+export const SteerQueuedEntryCommand = z.strictObject({
+  ...base,
+  type: z.literal('steer_queued_entry'),
+  payload: z.strictObject({
+    entryId: Identifier,
+    expectedEntryRevision: ContentHash,
+    targetExecutionId: Identifier,
+    attemptNo: z.int().positive(),
+  }),
+});
+export type SteerQueuedEntryCommand = z.infer<typeof SteerQueuedEntryCommand>;
+
 export const AdviceSeverity = z.enum(['nit', 'concern', 'blocker']);
 export const AdviceCriterionId = z.string().min(1).max(40);
 export type AdviceSeverity = z.infer<typeof AdviceSeverity>;
@@ -197,6 +209,7 @@ export const RunCommand = z.discriminatedUnion('type', [
   AnswerExtensionUiCommand,
   AnswerUserCommand,
   SteerCommand,
+  SteerQueuedEntryCommand,
   SubmitAdviceCommand,
   PauseCommand,
   ResumeCommand,

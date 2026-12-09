@@ -68,6 +68,7 @@ export interface TaskView {
 
 export interface DirectiveView {
   directiveId: string;
+  queueEntry?: EventPayload<'directive.accepted'>['queueEntry'];
   targetExecutionId: string;
   text: string;
   /** Who made it: the person or an accepted advice. */
@@ -646,6 +647,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         text,
         origin,
         delivery,
+        ...(event.payload.queueEntry ? { queueEntry: event.payload.queueEntry } : {}),
         ...(attachments?.length ? { attachments } : {}),
         status: 'queued',
         commandId: event.commandId ?? null,
