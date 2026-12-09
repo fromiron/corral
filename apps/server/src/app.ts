@@ -50,6 +50,7 @@ import {
   ImageAttachment,
   ImageAttachments,
   ImageInput,
+  MarkSessionUnread,
   MaterializeJoinBranches,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
@@ -4443,6 +4444,14 @@ async function createCorralServer(
       fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completed Run not found.')
     );
   });
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/unread', (request, reply) => {
+    const body = parse(MarkSessionUnread, request, reply);
+    if (!body) return reply;
+    return (
+      signals.markUnread(request.params.sessionId, body.throughRunId) ??
+      fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completed Run not found.')
+    );
+  });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/triage/undo', (request, reply) => {
     const body = parse(z.strictObject({ expectedRevision: z.int().positive() }), request, reply);
     if (!body) return reply;
@@ -4492,14 +4501,16 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
-  app.get<ProjectParams>(
+  app.get<ProjectParams & { Querystring: { sessionId?: string } }>(
     '/api/v1/projects/:projectId/worktree-cleanup/receipts',
     async (request, reply) => {
       if (!projectExists(request.params.projectId))
         return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+      if (request.query.sessionId !== undefined && typeof request.query.sessionId !== 'string')
+        return fail(reply, 'SCHEMA_INVALID', 'Invalid conversation');
       return reply
         .header('cache-control', 'private, no-store')
-        .send(cleanup.receipts(request.params.projectId));
+        .send(cleanup.receipts(request.params.projectId, request.query.sessionId));
     },
   );
   app.post<{ Params: { projectId: string; sessionId: string } }>(

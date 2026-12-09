@@ -2441,6 +2441,12 @@
     }
   },
   "Sessions": {
+    "markRead": "읽음으로 표시",
+    "markUnread": "읽지 않음으로 표시",
+    "settle": "정리",
+    "undoSettle": "되돌리기",
+    "settledStatus": "정리됨",
+    "moveToActive": "활성 목록으로 이동",
     "titleActions": {
       "regenerate": "제목 다시 만들기",
       "pending": "제목 만드는 중…",
@@ -3101,6 +3107,17 @@
     "sidebarProjects": "프로젝트",
     "sidebarResizeHint": "드래그하거나 방향키로 너비 조절",
     "sidebarCollapseHint": "클릭하여 접기"
+  },
+  "RunNotifications": {
+    "title": "실행 완료 알림",
+    "off": "끔",
+    "notifications": "알림만",
+    "sound": "소리만",
+    "both": "알림과 소리",
+    "denied": "브라우저 설정에서 알림을 허용하세요.",
+    "unsupported": "여기서는 알림을 사용할 수 없습니다. 소리만 선택할 수 있습니다.",
+    "succeeded": "실행 완료",
+    "failed": "실행 실패"
   },
   "Desktop": {
     "cliSource": "앱 패키지: {path}",
@@ -5715,6 +5732,11 @@
     "unstage": "{path} 스테이지 해제",
     "stageAll": "모두 스테이지",
     "unstageAll": "모두 스테이지 해제",
+    "proposal": {
+      "placeholder": "비워 두면 커밋 메시지를 써 줍니다",
+      "writing": "메시지 작성 중…",
+      "failed": "커밋 메시지를 작성하지 못했습니다. 직접 입력하거나 다시 시도하세요."
+    },
     "commitMessage": "커밋 메시지",
     "commit": "{count}개 파일 커밋",
     "committing": "커밋 중…",
@@ -7794,6 +7816,20 @@
       "observed": "GitHub에서 {time}에 읽었습니다",
       "stale": "PR 커밋은 {pr}, 사본 HEAD는 {local}입니다. GitHub에서 {time}에 읽었습니다"
     },
+    "commentWatch": {
+      "label": "리뷰·댓글에 에이전트 깨우기",
+      "readFailed": "이 설정을 읽지 못했습니다",
+      "writeFailed": "이 설정을 바꾸지 못했습니다",
+      "stop": {
+        "comment_limit": "리뷰·댓글로만 10번 연속 깨워 멈췄습니다",
+        "read_failure_limit": "PR을 8번 연속 읽지 못해 멈췄습니다",
+        "pr_closed": "PR이 닫혀 멈췄습니다",
+        "merged": "PR이 병합되어 멈췄습니다",
+        "pr_replaced": "PR이 바뀌어 멈췄습니다",
+        "branch_changed": "브랜치가 바뀌어 멈췄습니다",
+        "session_archived": "대화가 보관되어 멈췄습니다"
+      }
+    },
     "wakes": {
       "button": "깨우기 기록 {count}",
       "title": "깨우기 기록",
@@ -8284,6 +8320,66 @@
       "uncertain_terminal": "터미널 종료 확인 필요",
       "attention": "새 확인 필요 항목"
     }
+  },
+  "WorktreeCleanup": {
+    "automatic": "워크트리 자동 정리",
+    "card": {
+      "worktreeOnDelete": "대화를 삭제할 때",
+      "worktreeOnMerge": "PR이 병합될 때",
+      "worktreeAfterDays": "사용하지 않은 기간이 지나면",
+      "worktreeSettledAfterDays": "대화 정리 후",
+      "worktreeUnchanged": "변경이 없을 때"
+    },
+    "duration": "{rule} 기간",
+    "days": "{count, number}일",
+    "custom": "직접 입력",
+    "customDays": "{rule} 일수 직접 입력",
+    "apply": "적용",
+    "range": "{min}~{max} 범위의 정수를 입력하세요.",
+    "loading": "불러오는 중…",
+    "readSettingsFailed": "정리 설정을 읽지 못했습니다.",
+    "retry": "다시 시도",
+    "settingsConflict": "설정이 변경되었습니다. 다시 선택하세요.",
+    "saveFailed": "정리 설정을 저장하지 못했습니다.",
+    "worktrees": "워크트리",
+    "refresh": "새로 고침",
+    "candidates": "정리 후보",
+    "history": "정리 기록",
+    "noCandidates": "정리할 워크트리가 없습니다",
+    "noHistory": "정리 기록이 없습니다",
+    "removed": "제거됨",
+    "kept": "유지됨",
+    "remove": "제거",
+    "confirmTitle": "이 워크트리를 제거하시겠습니까?",
+    "confirmLoss": "{conversation}({branch})의 워크트리를 제거하면 .env 같은 무시된 파일도 지워집니다. 대화와 브랜치는 남습니다.",
+    "cancel": "취소",
+    "confirm": "워크트리 제거",
+    "lostResponse": "제거 결과를 확인하지 못했습니다. 다시 시도해 확인하세요.",
+    "stale": "워크트리가 바뀌었습니다. 새 워크트리를 확인한 후 제거하세요.",
+    "removeFailed": "워크트리를 제거하지 못했습니다.",
+    "generation": "{n, number}세대",
+    "outcomeFor": "{outcome} · {conversation}",
+    "conversation": "대화 {id}",
+    "readHistoryFailed": "정리 기록을 읽지 못했습니다.",
+    "autoCheck": "자동 확인",
+    "rule": {
+      "candidate": "직접 제거",
+      "conversation_deleted": "대화 삭제",
+      "pr_merged": "PR 병합",
+      "inactive": "미사용 기간 경과",
+      "settled": "대화 정리 후",
+      "unchanged": "변경 없음"
+    },
+    "reason": {
+      "not_due": "정리 기간이 지나지 않았습니다.",
+      "not_settled": "대화가 아직 정리되지 않았습니다.",
+      "not_merged": "PR 병합을 확인하지 못했습니다.",
+      "new_commits": "기준 브랜치에 없는 커밋이 있습니다.",
+      "rule_disabled": "정리 규칙이 꺼졌습니다.",
+      "rule_changed": "확인하는 동안 정리 규칙이 바뀌었습니다.",
+      "remove_failed": "워크트리를 제거하지 못했습니다."
+    },
+    "automaticRemoval": "워크트리 자동 정리 · {rule}"
   },
   "WorktreeReclaim": {
     "title": "워크트리 회수 후보",

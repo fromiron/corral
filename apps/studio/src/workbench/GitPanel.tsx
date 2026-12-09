@@ -37,6 +37,7 @@ import { useTranslations } from 'use-intl';
 import { FileDiff } from '../pages/changes/ReviewPage.tsx';
 import { useServices } from '../services.tsx';
 import { shortHash } from './automation.ts';
+import { useStagedCommitMessage } from './commitMessageData.ts';
 import { documentStore } from './documents/store.ts';
 import { GitAuthorField, type GitAuthorRead, useGitAuthor } from './GitAuthorField.tsx';
 import { GitConflicts } from './GitConflicts.tsx';
@@ -176,6 +177,7 @@ const typingElsewhere = () => {
 export function GitPanel({
   sessionId,
   projectId,
+  shown = true,
   mergeBranch,
   revealBranch = 0,
   onRefresh,
@@ -184,6 +186,7 @@ export function GitPanel({
 }: {
   sessionId: string;
   projectId: string;
+  shown?: boolean;
   mergeBranch?: string;
   revealBranch?: number;
   onRefresh?: () => void;
@@ -192,6 +195,18 @@ export function GitPanel({
 }) {
   const t = useTranslations('Git');
   const { workspaces, workspaceId, mode } = useServices();
+  const {
+    state: proposalState,
+    cancel: cancelProposal,
+    observe: observeProposal,
+    generate,
+  } = useStagedCommitMessage(sessionId);
+  const trackProposal = useCallback(
+    (node: HTMLElement | null) => {
+      if (!node) cancelProposal();
+    },
+    [cancelProposal],
+  );
   // The source the person chose; until then a conversation with a copy starts on its Paddock and
   // one without starts on the original (workbench.md), so nothing reads over an empty view.
   const [chosen, setSource] = useState<'session' | 'project' | null>(null);
@@ -532,6 +547,7 @@ export function GitPanel({
             (target.kind === 'project'
               ? target.projectId === query.scope.id
               : target.sessionId === query.scope.id);
+          if (!observeProposal(data)) say({ area: 'action', failed: 'stateChanged' });
           setLoaded({ query, data: matches ? data : null, error: !matches });
         },
         () => {
@@ -556,7 +572,7 @@ export function GitPanel({
     return () => {
       live = false;
     };
-  }, [query, sourceKnown]);
+  }, [query, sourceKnown, observeProposal, say]);
   const loadKey =
     status && selected
       ? canonicalJson([
@@ -736,7 +752,6 @@ export function GitPanel({
   const change = async (
     body:
       | { kind: 'stage' | 'unstage'; paths: string[] }
-      | { kind: 'commit'; message: string; staged: string[]; runHooks: boolean }
       | { kind: 'branch'; name: string }
       | { kind: 'switch'; branch: string }
       | { kind: 'fetch'; remote: string }
@@ -759,11 +774,47 @@ export function GitPanel({
       ...body,
       target,
       expect: { head: status.head.oid, indexHash: status.indexHash },
-      ...(body.kind === 'commit' && author.provided ? { author: author.provided } : {}),
     } as GitInput;
     await execute(command);
   };
   const stopped = Boolean(busy || unconfirmed);
+  const latestExecute = useRef(execute);
+  latestExecute.current = execute;
+  const commit = async () => {
+    if (!shown || stopped || author.blocked || !staged.length || status?.target.kind !== 'session')
+      return;
+    const { kind: _kind, ...target } = status.target;
+    const expect = { head: status.head.oid, indexHash: status.indexHash };
+    const input = {
+      kind: 'commit' as const,
+      target,
+      expect,
+      staged: staged.map((entry) => entry.path),
+      runHooks,
+      ...(author.provided ? { author: author.provided } : {}),
+    };
+    if (message.trim()) {
+      cancelProposal();
+      await execute({ ...input, message });
+      return;
+    }
+    if (!status.commitMessageModelReady) return;
+    say(null);
+    let proposed: string | undefined;
+    try {
+      proposed = await generate({ operationId: crypto.randomUUID(), target, expect });
+    } catch {
+      say({ area: 'action', failed: 'stateChanged' });
+      setRevision((value) => value + 1);
+      return;
+    }
+    if (!proposed) return;
+    if (!currentStatus.current) {
+      say({ area: 'action', failed: 'stateChanged' });
+      return;
+    }
+    await latestExecute.current({ ...input, message: proposed });
+  };
   const notice = (area: Area) => {
     if (!said) return null;
     const place = FOLDED.has(said.area) && !branchOpen ? 'changes' : said.area;
@@ -940,7 +991,12 @@ export function GitPanel({
     />
   );
   return (
-    <section aria-label={t('title')} className="flex min-w-0 flex-col gap-3">
+    <section
+      key={JSON.stringify([workspaceId, projectId, sessionId])}
+      ref={shown && source === 'session' ? trackProposal : null}
+      aria-label={t('title')}
+      className="flex min-w-0 flex-col gap-3"
+    >
       <div className="flex flex-wrap items-end gap-2">
         <Select
           label={t('source')}
@@ -1022,30 +1078,49 @@ export function GitPanel({
                   className="flex flex-col gap-2"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void change({
-                      kind: 'commit',
-                      message,
-                      staged: staged.map((entry) => entry.path),
-                      runHooks,
-                    });
+                    void commit();
                   }}
                 >
                   <Textarea
                     id="git-commit-message"
                     aria-label={t('commitMessage')}
-                    placeholder={t('commitMessage')}
+                    placeholder={t(
+                      status.commitMessageModelReady ? 'proposal.placeholder' : 'commitMessage',
+                    )}
                     rows={2}
                     value={message}
-                    onChange={(event) => setMessage(event.target.value)}
+                    onChange={(event) => {
+                      cancelProposal();
+                      setMessage(event.target.value);
+                    }}
                   />
+                  {proposalState === 'failed' ? (
+                    <p role="alert" className="text-caption text-danger">
+                      {t('proposal.failed')}
+                    </p>
+                  ) : null}
                   <GitAuthorField model={author} label={t('author.label')} disabled={stopped} />
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <Button type="submit" disabled={!message.trim() || author.blocked || stopped}>
-                      {busy?.kind === 'commit'
-                        ? t('committing')
-                        : t('commit', { count: staged.length })}
+                    <Button
+                      type="submit"
+                      disabled={
+                        (!message.trim() && !status.commitMessageModelReady) ||
+                        proposalState === 'writing' ||
+                        author.blocked ||
+                        stopped
+                      }
+                    >
+                      {proposalState === 'writing'
+                        ? t('proposal.writing')
+                        : busy?.kind === 'commit'
+                          ? t('committing')
+                          : t('commit', { count: staged.length })}
                     </Button>
-                    {busy?.kind === 'commit' ? (
+                    {proposalState === 'writing' ? (
+                      <Button type="button" variant="tertiary" onClick={cancelProposal}>
+                        {t('cancel')}
+                      </Button>
+                    ) : busy?.kind === 'commit' ? (
                       <Button
                         type="button"
                         variant="tertiary"

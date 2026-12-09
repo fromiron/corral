@@ -1541,9 +1541,12 @@ export function createKeyValueCorralRepository(
     },
 
     async updateSession(sessionId, change) {
-      return writeSession(
-        planSessionUpdate(findSession(sessionId), sessionId, change, options.clock.nowIso()),
-      );
+      const session = findSession(sessionId);
+      const at =
+        session && Object.keys(change).every((key) => key === 'expectedRevision')
+          ? session.updatedAt
+          : options.clock.nowIso();
+      return writeSession(planSessionUpdate(session, sessionId, change, at));
     },
 
     async addSessionEntry(sessionId, entry) {

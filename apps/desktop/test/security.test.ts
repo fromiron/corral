@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import { externalUrl, localRoute, trustedSender } from '../src/security.ts';
+import { externalUrl, localRoute, notificationTarget, trustedSender } from '../src/security.ts';
 import { studioDesktopBindings } from './studio-shortcuts.ts';
 
 it('[DW-07] desktop capabilities accept the app main frame only', () => {
@@ -225,4 +225,17 @@ it('refuses finished-result identities as native notification targets', async ()
       executionId: 'exec_a',
     }),
   ).toBeNull();
+});
+
+it('accepts only session and Run identities for completion notification clicks', () => {
+  const target = { kind: 'completion', sessionId: 'session_1', runId: 'run_2' };
+  expect(notificationTarget(target)).toEqual(target);
+  for (const value of [
+    { ...target, runId: null },
+    { ...target, body: 'private' },
+    { ...target, terminalId: 'terminal' },
+    { ...target, executionId: 'execution' },
+    { ...target, sessionId: '/private/folder' },
+  ])
+    expect(notificationTarget(value)).toBeNull();
 });

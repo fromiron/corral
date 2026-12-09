@@ -2941,9 +2941,13 @@ export class WorktreeCleanupApi {
       { method: 'POST', body: JSON.stringify(input) },
     );
   }
-  receipts(projectId: string): Promise<import('@corral/contracts').WorktreeCleanupReceipt[]> {
+  receipts(
+    projectId: string,
+    sessionId?: string,
+  ): Promise<import('@corral/contracts').WorktreeCleanupReceipt[]> {
+    const path = '/projects/' + encodeURIComponent(projectId) + '/worktree-cleanup/receipts';
     return this.http.json(
-      '/projects/' + encodeURIComponent(projectId) + '/worktree-cleanup/receipts',
+      sessionId === undefined ? path : path + '?' + new URLSearchParams({ sessionId }),
     );
   }
 }
@@ -3834,6 +3838,12 @@ export class WorkspacesApi {
     throughRunId: string | null,
   ): Promise<import('@corral/contracts').SessionReadState> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/opened`, 'POST', { throughRunId });
+  }
+  markSessionUnread(
+    sessionId: string,
+    throughRunId: string,
+  ): Promise<import('@corral/contracts').SessionReadState> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/unread`, 'POST', { throughRunId });
   }
   undoSessionSettle(
     sessionId: string,
