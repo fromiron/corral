@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { linearCorral } from '@corral/testkit';
-import { lastRunSucceeded, maximizePanel } from '../workbench.ts';
+import { lastRunSucceeded } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
-test('selects a registered check, approves its SDK call and reads the owned verification report', async ({
+test('selects a registered check, runs its SDK call under the content review and reads the owned verification report', async ({
   page,
   corral,
 }) => {
@@ -48,6 +48,9 @@ test('selects a registered check, approves its SDK call and reads the owned veri
         },
         'PUT',
       );
+      // The check runs a repository file: its content is reviewed once (repo-config.md).
+      const review = await (await fetch('/api/v1/projects/default/shared-config')).json();
+      await call('/projects/default/shared-config/trust', { expectedHash: review.diskHash }, 'POST');
     }, source);
     await page.reload();
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
@@ -95,18 +98,7 @@ test('selects a registered check, approves its SDK call and reads the owned veri
       return { sessionId, runId: started.runId };
     }, definition);
     await page.goto(`${corral.server.url}/runs/${ids.runId}?view=run`);
-    // A session's run opens in its tab beside the conversation, which also shows the request.
-    // Maximized, the record has the room to read the request; its Respond restores the panel and
-    // the conversation's needed-now tray answers it.
-    await maximizePanel(page);
-    await expect(
-      page.getByTestId('run-side').getByText('node check.mjs', { exact: true }),
-    ).toBeVisible();
-    await page.getByTestId('run-side').getByTestId('respond-in-conversation').click();
-    const needsYou = page.locator('[data-pending-tray]');
-    await expect(needsYou).toBeFocused();
-    await expect(needsYou.getByText('node check.mjs', { exact: true })).toBeVisible();
-    await needsYou.getByRole('button', { name: 'Run this check once', exact: true }).click();
+    // The content review covers the check's registered launch, so the agent's call asks nothing.
     // Beside the conversation the record does not say the run's state; the conversation does.
     await expect(lastRunSucceeded(page)).toBeVisible();
     const reports = await page.evaluate(
@@ -125,9 +117,9 @@ test('selects a registered check, approves its SDK call and reads the owned veri
       },
     });
     await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
-    // Opening the check's row reads its command, then the row's details hold the trust action.
+    // Opening the check's row reads its command; the content review already trusts its launch,
+    // so the row's details hold the way to revoke it.
     await page.getByRole('button', { name: 'Types types', exact: true }).click();
-    await page.getByRole('button', { name: 'Trust this launch', exact: true }).click();
     await expect(
       page.getByRole('button', { name: 'Revoke launch trust', exact: true }),
     ).toBeVisible();
