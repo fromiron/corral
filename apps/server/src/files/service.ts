@@ -8751,34 +8751,42 @@ export class WorkspaceService implements FileTools {
     return { checkpointId: checkpoint.checkpointId, manifestHash, tree };
   }
 
-  async draftFiles(
-    sessionId: string,
-    anchor: BranchMessageAnchor,
-    choice: OpenBranchDraft['files'],
-    inherited: boolean,
-  ): Promise<{ files: BranchDraftFiles; bindingId: string | null }> {
+  draftFileSource(sessionId: string) {
     const binding = this.bindingOfSession(sessionId);
     const mode = this.sessionFiles(sessionId);
     const copy = this.worktreeView(sessionId);
-    if (choice?.kind === 'checkpoint' && (inherited || mode.mode !== 'copy'))
-      throw new ToolRefusal('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
-    if (copy?.missing) throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+    if (copy?.missing || (mode.mode !== 'copy' && hasReviewOrigin(this.db, sessionId)))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
     if (mode.mode === 'none') {
       if (mode.reason === 'untrusted')
         throw new ToolRefusal('REPOSITORY_TRUST_REQUIRED', 'REPOSITORY_TRUST_REQUIRED');
       if (mode.reason !== 'unlinked')
         throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
-      return {
-        bindingId: null,
-        files: { kind: 'current', source: 'none', head: null, tree: null },
-      };
+      return null;
     }
     if (!binding?.trusted || !binding.is_git)
       throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
     const parent = this.availableWorktree(sessionId);
     if (parent && parent.binding_id !== binding.id)
       throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
-    const path = parent?.worktree_path ?? binding.root_path;
+    return { binding, parent, path: parent?.worktree_path ?? binding.root_path };
+  }
+
+  async draftFiles(
+    sessionId: string,
+    anchor: BranchMessageAnchor,
+    choice: OpenBranchDraft['files'],
+    inherited: boolean,
+  ): Promise<{ files: BranchDraftFiles; bindingId: string | null }> {
+    const source = this.draftFileSource(sessionId);
+    if (choice?.kind === 'checkpoint' && (inherited || !source?.parent))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+    if (!source)
+      return {
+        bindingId: null,
+        files: { kind: 'current', source: 'none', head: null, tree: null },
+      };
+    const { binding, parent, path } = source;
     return this.lease(path, async () => {
       if (choice?.kind === 'checkpoint') {
         const recorded = this.checkpoints(sessionId).find(
@@ -8798,7 +8806,13 @@ export class WorkspaceService implements FileTools {
           files: { ...choice, source: 'copy', head: parent.base_commit, tree: point.tree },
         };
       }
-      const head = await gitText(path, ['rev-parse', '--verify', 'HEAD^{commit}']);
+      const head = await gitText(path, ['rev-parse', '--verify', 'HEAD^{commit}']).catch(
+        (error) => {
+          if (error instanceof GitError)
+            throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+          throw error;
+        },
+      );
       const tree = await this.snapshotTree(path);
       return {
         bindingId: binding.id,

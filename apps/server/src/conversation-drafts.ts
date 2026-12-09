@@ -119,13 +119,12 @@ export class ConversationDrafts {
       ...(entry?.attachments ?? []),
       ...(entry?.images ?? []),
     ];
+    const imageRefs = (run.snapshot.definition.input.images ?? []).filter(
+      (image) =>
+        !refs.some((ref) => ref.kind === 'result' && ref.artifactVersionId === image.imageId),
+    );
     const references = [
-      ...new Map(
-        [...refs, ...(run.snapshot.definition.input.images ?? [])].map((r) => [
-          canonicalJson(r),
-          r,
-        ]),
-      ).values(),
+      ...new Map([...refs, ...imageRefs].map((r) => [canonicalJson(r), r])).values(),
     ];
     return {
       ...turn,
@@ -140,6 +139,7 @@ export class ConversationDrafts {
     coordinator: Coordinator,
   ): Promise<BranchMessagePoints> {
     const { selected, inherited } = this.source(parentId, runId, coordinator);
+    this.files.draftFileSource(parentId);
     const point = async (anchor: BranchMessageAnchor) => ({
       anchor,
       checkpoint: inherited ? null : await this.files.draftCheckpoint(parentId, anchor),
@@ -256,6 +256,15 @@ export class ConversationDrafts {
       const existing = prior?.results.find(
         (r) => r.runId === ref.runId && r.artifactVersionId === ref.artifactVersionId,
       );
+      const image =
+        existing?.image ??
+        this.runs
+          .getRun(ownerRunId)
+          ?.snapshot.definition.input.images?.find(
+            (image) => image.imageId === ref.artifactVersionId,
+          );
+      const captured = image ? this.copyImage(parentId, childId, ownerRunId, image) : null;
+      if (image && !captured) return null;
       if (existing) {
         context.results.push(existing);
         return ref;
@@ -265,13 +274,14 @@ export class ConversationDrafts {
       const text =
         this.runs.getArtifactText(ref.runId, ref.artifactVersionId) ??
         (primary?.artifactVersionId === ref.artifactVersionId ? primary.answer : null);
-      if (!version || text == null) return null;
+      if (!version || text == null) return captured;
       context.results.push({
         runId: ref.runId,
         artifactVersionId: ref.artifactVersionId,
         name: version.name,
         version: version.version,
         text,
+        ...(captured ? { image: captured } : {}),
       });
     } else if (ref.kind === 'run') {
       const status =

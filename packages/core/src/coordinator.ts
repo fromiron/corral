@@ -2444,6 +2444,15 @@ export class Coordinator {
         ...(request.references ?? []).flatMap((ref) => (ref.kind === 'result' ? [ref] : [])),
       ];
       for (const source of sources) {
+        const retained = draft?.context.results.find(
+          (r) => r.runId === source.runId && r.artifactVersionId === source.artifactVersionId,
+        )?.image;
+        if (retained && sent.sessionId) {
+          const image = this.images?.read(sent.sessionId, retained);
+          if (!image) return refuse({ code: 'TARGET_NOT_FOUND', message: 'TARGET_NOT_FOUND' });
+          copiedImages.set(image.imageId, image);
+          continue;
+        }
         const projection = this.findSnapshot(source.runId)?.projection;
         if (!projection?.artifacts[source.artifactVersionId]?.media) continue;
         for (const image of generatedImageInputs(

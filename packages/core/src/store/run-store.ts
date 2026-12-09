@@ -6,6 +6,7 @@ import type {
   ConversationTurn,
   CorralDefinition,
   EffectiveHarnessSnapshot,
+  ImageAttachment,
   ImageGenerationProfile,
   MeetingHandoffOrigin,
   MeetingRunOrigin,
@@ -118,6 +119,7 @@ export interface DraftConversationContext {
     name: string;
     version: number;
     text: string;
+    image?: ImageAttachment;
   }[];
   runReferences: { runId: string; status: RunStatus }[];
 }
