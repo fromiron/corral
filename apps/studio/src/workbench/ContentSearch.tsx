@@ -49,6 +49,8 @@ export function ContentSearch({
 }) {
   const { contents } = useWorkspaceSearch(sessionId);
   const source = 'kind' in target;
+  const canReplace = typeof edits?.previewFileEdits === 'function';
+  const hasHistory = typeof edits?.fileEditProposals === 'function';
   const t = useTranslations('ContentSearch');
   const te = useTranslations('FileEdits');
   const files = useTranslations('Files');
@@ -379,11 +381,10 @@ export function ContentSearch({
       ) : null}
       {!source &&
       edits &&
-      ((result?.matches.length && edits.previewFileEdits) ||
-        (!targetLabel && edits.fileEditProposals)) ? (
+      ((result?.matches.length && canReplace) || (!targetLabel && hasHistory)) ? (
         <details className="fill-group p-2">
           <summary className="cursor-pointer text-caption">{t('replace')}</summary>
-          {result?.matches.length && edits.previewFileEdits ? (
+          {result?.matches.length && canReplace ? (
             <div className="mt-2 flex flex-col gap-2">
               <label htmlFor={replacementId} className="flex flex-col gap-1 text-caption">
                 {te('replacement')}
@@ -410,7 +411,7 @@ export function ContentSearch({
               </Button>
             </div>
           ) : null}
-          {edits.fileEditProposals ? (
+          {hasHistory ? (
             <EditProposals
               api={edits}
               owner={owner}
