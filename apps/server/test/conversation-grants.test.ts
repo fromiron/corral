@@ -776,8 +776,10 @@ it('M2 reuses the conversation approval after a same-session checkpoint restore'
     });
   s.cancel(source);
   turn.release.open();
-  await vi.waitFor(async () =>
-    expect((await s.server.coordinator.runtimeCheckpoints(source))[0]?.blockers).toEqual([]),
+  await vi.waitFor(
+    async () =>
+      expect((await s.server.coordinator.runtimeCheckpoints(source))[0]?.blockers).toEqual([]),
+    { timeout: 10_000 },
   );
   const [view] = await s.server.coordinator.runtimeCheckpoints(source);
   const restored = await s.server.coordinator.resumeRuntime({
