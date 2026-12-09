@@ -1,6 +1,6 @@
 import type { WholeCopyApply } from '@corral/contracts';
 import { expect, it } from 'vitest';
-import { SchedulesApi, WorkspacesApi } from '../src/index.ts';
+import { RunRecoveryApi, SchedulesApi, WorkspacesApi } from '../src/index.ts';
 
 type Call = { path: string; method: string; body: unknown };
 function endpoint(reply: (call: Call) => Response = () => Response.json({})) {
@@ -67,4 +67,30 @@ it('sends the shown schedule revision, preserves run-now identity and reads a pa
     ['GET', '/api/v1/schedules/s%2F1/occurrences?limit=20&before=old%2F1', null],
     ['DELETE', '/api/v1/schedules/s%2F1', { expectedRevision: 3 }],
   ]);
+});
+
+it('resumes the same interrupted attempt and reports a conflicting settings revision', async () => {
+  const { calls, options } = endpoint((c) =>
+    c.method === 'PUT'
+      ? Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
+      : Response.json({ runId: 'successor' }),
+  );
+  const api = new RunRecoveryApi(options);
+  const command = { commandId: 'recover', expectedSourceSeq: 13 };
+  await api.resume('r/1', command);
+  await api.resume('r/1', command);
+  await api.resume('r/1', { ...command, checkpointId: 'point', manifestHash: 'a'.repeat(64) });
+  await expect(api.save(5, false)).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(calls[0]).toEqual({
+    method: 'POST',
+    path: '/api/v1/runs/r%2F1/resume-runtime',
+    body: command,
+  });
+  expect(calls[1]).toEqual(calls[0]);
+  expect(calls[2]?.body).toEqual({
+    ...command,
+    checkpointId: 'point',
+    manifestHash: 'a'.repeat(64),
+  });
+  expect(calls[3]?.body).toEqual({ expectedRevision: 5, autoResumeInterruptedRuns: false });
 });

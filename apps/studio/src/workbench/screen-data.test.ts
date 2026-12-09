@@ -4,6 +4,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
+import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
 import { useScheduleOccurrences } from './scheduleData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
@@ -94,4 +95,23 @@ it('keeps a missing schedule history separate from an empty page', async () => {
   fetch.mockResolvedValueOnce(Response.json({ occurrences: [], nextCursor: null }));
   await act(async () => readWorkspaceAgain());
   expect(read()).toEqual({ state: 'ready', value: { occurrences: [], nextCursor: null } });
+});
+
+it('reads the bounded recovery reason and distinguishes an uninterrupted Run', async () => {
+  vi.stubGlobal('fetch', fetch);
+  fetch.mockResolvedValueOnce(
+    Response.json({
+      recovery: {
+        sourceRunId: 'interrupted',
+        trigger: 'server_restart',
+        status: 'refused',
+        reason: 'target_gone',
+      },
+    }),
+  );
+  const read = await observe(() => useRunRecovery('interrupted'));
+  expect(read()).toMatchObject({ state: 'ready', value: { recovery: { reason: 'target_gone' } } });
+  fetch.mockResolvedValueOnce(Response.json({ recovery: null }));
+  await act(async () => readWorkspaceAgain());
+  expect(read()).toEqual({ state: 'ready', value: { recovery: null } });
 });

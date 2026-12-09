@@ -213,6 +213,8 @@ import {
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
   type Receipt,
+  RecoveryResponse,
+  RecoverySettings,
   type RegisteredCheck,
   type RegisteredMcpServer,
   type ReviewRecipeRevision,
@@ -2711,6 +2713,40 @@ export interface WorktreeCommandView {
   command: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type ResumeInterruptedRequest = import('@corral/contracts').ResumeInterruptedWork &
+  (
+    | Pick<import('@corral/contracts').ResumeRuntimeRequest, 'checkpointId' | 'manifestHash'>
+    | { checkpointId?: never; manifestHash?: never }
+  );
+export class RunRecoveryApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  async read(runId: string) {
+    return RecoveryResponse.parse(
+      await this.http.json(`/runs/${encodeURIComponent(runId)}/recovery`),
+    );
+  }
+  async settings() {
+    return RecoverySettings.parse(await this.http.json('/settings/recovery'));
+  }
+  async save(expectedRevision: number, autoResumeInterruptedRuns: boolean) {
+    return RecoverySettings.parse(
+      await this.http.json('/settings/recovery', {
+        method: 'PUT',
+        body: JSON.stringify({ expectedRevision, autoResumeInterruptedRuns }),
+      }),
+    );
+  }
+  resume(sourceRunId: string, command: ResumeInterruptedRequest): Promise<StartRunResult> {
+    return this.http.json(`/runs/${encodeURIComponent(sourceRunId)}/resume-runtime`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
+  }
 }
 
 export class SchedulesApi {
