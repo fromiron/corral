@@ -350,7 +350,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `tool.blocked` | toolCallId,reason |
 | `tool.authorized` | executionId, attemptNo, toolCallId, fingerprint, target과 허용 근거. 사람의 승인에 의한 허용은 approvalId, 자동 허용은 방식·출처·대상과 일치한 규칙을 담는다. 전체 형식은 `packages/contracts/src/events.ts`의 `ToolAuthorized` |
 | `tool.started` | effectId,toolCallId |
-| `tool.finished` | resultRef,error |
+| `tool.finished` | resultRef,error,errorCode? |
 | `model.request_prepared` | modelCallId,contextSnapshotId,profile,configRevision,reasoning(선택: 그 요청의 추론 기록. 요청한 선택(`requested`), 적용한 수준(`resolved`, provider default면 null), 출처(`fixed`·`provider-default`). 규칙은 [모델·추론](models-and-resources.md)이 정한다) |
 | `model.finished` | responseRef(완료된 확정 응답일 때만. 끼어들기로 끊겼거나 오류로 끝난 호출은 null이고 받은 글은 [부분 출력](#부분-모델-출력-읽기)으로만 읽는다),rawUsage,normalizedUsage,certainty,interrupted(끼어들기로 끊긴 호출일 때만 true) |
 | `model.usage_reconciled` | executionId,modelCallId,rawUsage,normalizedUsage,certainty. 종료 후 새로 확인된 사용량만 보충하며 응답 본문·실행 상태는 바꾸지 않음 |
@@ -361,7 +361,20 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `observation.late` | originalEvent,whyIgnored |
 | `output.finalized` | artifactVersionIds,approvalId |
 
-`tool.finished.error`는 입력 브로커의 실행 전 거부, 발송 후 응답 실패, 취소, 시간 초과를 각각 `input_refused`, `input_response_failed`, `input_cancelled`, `input_timeout`으로 구분한다. 검사가 시작되지 않으면 `check_not_started`, 호스트 프로세스 용량으로 시작이 거부되면 `check_capacity`와 `errorCode: RESOURCE_CAPACITY`를 기록한다. 이 값에는 예외 메시지와 입력 내용을 싣지 않는다.
+브로커가 효과를 접수한 호출의 `tool.finished.error`에는 아래의 정해진 까닭만 기록한다. 접수 전 정책 거절은 `tool.blocked`로 알리며 종료 이벤트를 만들지 않는다. 접수 전 파일·미리보기 권한 요청을 거절한 경우에도 종료 이벤트를 만들지 않는다. 에이전트에게 돌려주는 도구 응답에는 문제를 고칠 진단을 줄 수 있다. 종료 이벤트의 `error`에는 예외 문장, 경로, URL, 요청 내용을 싣지 않는다.
+
+| 도구 | `tool.finished.error` | 뜻 |
+|---|---|---|
+| 검색·문서 읽기 | `input_refused`, `input_response_failed`, `input_cancelled`, `input_timeout` | 차례로 실행 전 거절, 발송 후 응답 실패, 취소, 시간 초과 |
+| 등록 검사 | `check_not_started`, `check_capacity` | 검사를 시작하지 못함, 호스트 프로세스 용량 부족으로 시작하지 못함 |
+| 셸·LSP·미리보기·관리형 파일 | `tool_refused` | 정책이나 허락, 인자 또는 사용 한도 때문에 요청을 수행할 수 없음 |
+| 같은 네 종류 | `tool_target_changed` | 계획·승인·작업 사본 또는 대상이 바뀌었거나 사라져 다시 확인해야 함 |
+| 같은 네 종류 | `tool_capacity` | 다른 작업이 자원을 사용 중이거나 호스트의 동시 실행 한도에 도달함 |
+| 같은 네 종류 | `tool_cancelled`, `tool_timeout` | 호출이 취소됨, 호출이나 승인을 기다리던 시간이 만료됨. Coordinator 범위가 닫혀 결과를 받지 못하면 `resultRef`는 `null`이다. 범위가 살아 있는 셸이 작업 패널의 중지나 프로세스 자체 기한 만료를 보고하면 같은 까닭과 `TARGET_TERMINAL`을 싣고 `resultRef`가 원래 명령 보고서를 가리킨다. 이때 `effect.settled.outcome`은 보고서를 전달했으므로 `succeeded`다. |
+| 같은 네 종류 | `tool_failed` | 브로커가 작업을 마치거나 결과를 전달하지 못함 |
+| 셸·LSP | `termination_unconfirmed` | 프로세스 종료를 확인하지 못해 효과가 미확정으로 남음 |
+
+`errorCode`는 해당 거절의 계약 오류 코드를 유지한다. 호스트 용량 부족은 `RESOURCE_CAPACITY`다. 셸의 0이 아닌 종료 코드나 검사의 `fail` 판정처럼 도구가 내놓은 실행 결과는 `resultRef`로 전달하고 `error`는 `null`이다.
 
 구현에서 정한 검토·승인 규칙:
 

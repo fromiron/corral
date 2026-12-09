@@ -5,7 +5,12 @@ import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import type { Clock, Scheduler } from '@corral/contracts';
-import { type ToolCancellation, ToolRefusal, ToolTerminationUnconfirmed } from '@corral/core';
+import {
+  type ToolCancellation,
+  ToolExecutionError,
+  ToolRefusal,
+  ToolTerminationUnconfirmed,
+} from '@corral/core';
 import {
   ApplyWorkspaceEditRequest,
   CancellationTokenSource,
@@ -42,9 +47,9 @@ function isAction(value: unknown): value is CodeAction {
   });
 }
 
-class LspFailure extends ToolRefusal {
+class LspFailure extends ToolExecutionError {
   constructor(message: string) {
-    super('CAPABILITY_DENIED', message);
+    super('tool_failed', 'CAPABILITY_DENIED', message);
   }
 }
 
@@ -104,7 +109,13 @@ export class LspRunner {
     cancellation: ToolCancellation,
     authorizeDispatch?: () => void,
   ): Promise<LspResponse> {
-    if (cancellation.aborted) throw new LspFailure('language server query cancelled');
+    const cancelled = () =>
+      new ToolExecutionError(
+        'tool_cancelled',
+        'TARGET_TERMINAL',
+        'language server query cancelled',
+      );
+    if (cancellation.aborted) throw cancelled();
     if (
       !input.argv.length ||
       input.argv.some((arg) => arg.includes('\0')) ||
@@ -114,16 +125,16 @@ export class LspRunner {
       input.timeoutMs < 1 ||
       input.timeoutMs > 1800000
     )
-      throw new LspFailure('language server input exceeds limits');
+      throw new ToolRefusal('CAPABILITY_DENIED', 'language server input exceeds limits');
     if (['definition', 'references', 'rename'].includes(input.operation) && !input.position)
-      throw new LspFailure('language server position is required');
+      throw new ToolRefusal('CAPABILITY_DENIED', 'language server position is required');
     if (
       input.operation === 'rename' &&
       (!input.newName || input.newName.length > 200 || /[\r\n\0]/.test(input.newName))
     )
-      throw new LspFailure('invalid rename identifier');
+      throw new ToolRefusal('CAPABILITY_DENIED', 'invalid rename identifier');
     if (input.operation === 'code_actions' && !input.range)
-      throw new LspFailure('code action range is required');
+      throw new ToolRefusal('CAPABILITY_DENIED', 'code action range is required');
     const home = await mkdtemp(join(tmpdir(), 'corral-lsp-home-'));
     const started = this.clock.monotonicMs();
     let child: ChildProcess | undefined, connection: ProtocolConnection | undefined;
@@ -139,10 +150,10 @@ export class LspRunner {
       rejectStop = reject;
     });
     void interruption.catch(() => {});
-    const stop = (message: string) => {
+    const stop = (cause: string | Error) => {
       if (stopped || finishing) return;
       stopped = true;
-      rejectStop(new LspFailure(message));
+      rejectStop(typeof cause === 'string' ? new LspFailure(cause) : cause);
       token.cancel();
       if (child) killProcessGroup(child);
     };
@@ -162,7 +173,7 @@ export class LspRunner {
     let failure: Error | undefined;
     let truncated = false;
     try {
-      if (cancellation.aborted) throw new LspFailure('language server query cancelled');
+      if (cancellation.aborted) throw cancelled();
       authorizeDispatch?.();
       child = this.spawn(input.argv[0] as string, input.argv.slice(1), {
         cwd: input.cwd,
@@ -223,7 +234,13 @@ export class LspRunner {
       connection.onNotification(PublishDiagnosticsNotification.type, (params) => {
         if (!opened || params.uri !== input.document.uri) return;
         if (params.version !== undefined && params.version !== input.document.version) {
-          stop('diagnostic document version changed');
+          stop(
+            new ToolExecutionError(
+              'tool_target_changed',
+              'CAPABILITY_DENIED',
+              'diagnostic document version changed',
+            ),
+          );
           return;
         }
         if (!Array.isArray(params.diagnostics)) {
@@ -233,15 +250,19 @@ export class LspRunner {
         publish(params.diagnostics);
       });
       connection.listen();
-      off = cancellation.onCancel(() => stop('language server query cancelled'));
+      off = cancellation.onCancel(() => stop(cancelled()));
       cancelDeadline = this.timers.after(input.timeoutMs, () =>
         stop(
-          input.operation === 'diagnostics'
-            ? 'language server diagnostic timeout; no diagnostic result was established'
-            : 'language server query timeout',
+          new ToolExecutionError(
+            'tool_timeout',
+            'TARGET_TERMINAL',
+            input.operation === 'diagnostics'
+              ? 'language server diagnostic timeout; no diagnostic result was established'
+              : 'language server query timeout',
+          ),
         ),
       );
-      if (cancellation.aborted) stop('language server query cancelled');
+      if (cancellation.aborted) stop(cancelled());
       const initialized = await wait(
         connection.sendRequest(
           InitializeRequest.type,
@@ -404,13 +425,11 @@ export class LspRunner {
       }
     } catch (error) {
       failure =
-        error instanceof LspFailure
+        error instanceof ToolExecutionError || error instanceof ToolRefusal
           ? error
-          : new LspFailure(
-              error instanceof HostProcessCapacityError
-                ? error.message
-                : 'language server query failed',
-            );
+          : error instanceof HostProcessCapacityError
+            ? new ToolExecutionError('tool_capacity', 'RESOURCE_CAPACITY', error.message)
+            : new LspFailure('language server query failed');
     } finally {
       finishing = true;
       cancelDeadline();
@@ -437,7 +456,7 @@ export class LspRunner {
       else failure = new ToolTerminationUnconfirmed('language server termination unconfirmed');
     }
     if (failure) throw failure;
-    if (cancellation.aborted) throw new LspFailure('language server query cancelled');
+    if (cancellation.aborted) throw cancelled();
     if (!response) throw new LspFailure('language server returned no response');
     return {
       ...response,

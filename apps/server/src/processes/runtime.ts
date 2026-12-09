@@ -330,6 +330,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
             Math.max(100, Math.min(input.timeoutMs ?? 120000, 3600000)),
             () => {
               timedOut = true;
+              secret?.onTimeout?.();
               operation.stop();
             },
           );
