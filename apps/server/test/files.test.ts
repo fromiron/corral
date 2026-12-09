@@ -23,7 +23,12 @@ import {
   type ToolOutcome,
 } from '@corral/contracts';
 import { Coordinator, InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
-import { openDatabase, SqliteProjectToolStore, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  openDatabase,
+  SqliteHarnessStore,
+  SqliteProjectToolStore,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
 import {
   FakeClock,
   Gate,
@@ -571,6 +576,87 @@ describe('repository execution trust', () => {
       });
       expect(selected.servers[0]?.content).toMatchObject({ source: 'personal' });
       expect((await s.service.sessionReview('session_1')).pendingLaunches).toEqual([]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('a second native MCP connection in the same attempt needs a fresh one-shot review', async () => {
+    const s = await fixture();
+    try {
+      const { McpService } = await import('../src/harness/mcp-service.ts');
+      const { McpCredentials } = await import('../src/harness/mcp-credentials.ts');
+      const server = {
+        id: 'dynamic',
+        name: 'Dynamic',
+        transport: 'stdio' as const,
+        argv: ['sh', '-c', 'sh "$1"', 'entry', 'script.sh'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      const config = s.service.configureProjectTools(
+        'default',
+        s.service.projectTools.latest('default')!.revision,
+        { checks: [], lspServers: [], mcpServers: [server] },
+      );
+      s.service.registerPersonalMcp('default', server);
+      const tool = 'mcp__dynamic__sample';
+      const input = {
+        runId: 'run_1',
+        sessionId: 'session_1',
+        executionId: 'exec_1',
+        attemptNo: 1,
+        harness: {
+          policy: 'trusted-native',
+          allowedTools: [tool],
+          projectTools: {
+            projectId: 'default',
+            revision: config.revision,
+            hash: config.hash,
+            checkIds: [],
+            lspServerIds: [],
+            mcpServerIds: [server.id],
+          },
+        },
+      } satisfies Parameters<InstanceType<typeof McpService>['authorization']>[0];
+      s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
+        JSON.stringify({
+          executions: { exec_1: { status: 'active', attemptNo: 1, taskId: 'task' } },
+          tasks: { task: { activeExecutionId: 'exec_1' } },
+        }),
+      );
+      const mcp = new McpService(s.service, new McpCredentials({ directory: temp() }), {
+        store: new SqliteHarnessStore(s.db, s.clock),
+        clock: s.clock,
+        leaseDirectory: temp(),
+      });
+      const open = async () => {
+        const ready = mcp.authorization(input, server.id).then(
+          () => null,
+          (error) => error,
+        );
+        try {
+          const view = await vi.waitFor(async () => {
+            const v = await s.service.sessionReview('session_1');
+            expect(v.pendingLaunches).toHaveLength(1);
+            return v;
+          });
+          const ref = view.pendingLaunches![0]!.reviewRef;
+          await s.service.sessionReview('session_1', {
+            expectedHash: view.diskHash!,
+            reviewRef: ref,
+          });
+          expect(await ready).toBeNull();
+          mcp.dispatched(input, server.id);
+          expect((await mcp.checkTool(input, tool, {}))?.reviewRef).toBe(ref);
+          return ref;
+        } finally {
+          s.service.cancelPendingContent({ runId: input.runId });
+          await ready;
+        }
+      };
+      const first = await open();
+      expect(await open()).not.toBe(first);
     } finally {
       await s.service.dispose();
       s.db.close();

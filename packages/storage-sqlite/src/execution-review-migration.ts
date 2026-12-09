@@ -23,5 +23,8 @@ export const EXECUTION_REVIEW_MIGRATION = {
   CREATE TABLE IF NOT EXISTS registered_launch_records (
     record_id TEXT PRIMARY KEY, session_id TEXT, operation_id TEXT, scope_key TEXT NOT NULL,
     evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)), UNIQUE(session_id,operation_id)
-  ) STRICT;`,
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS registered_launch_by_attempt ON registered_launch_records
+    (session_id,json_extract(evidence_json,'$.owner.runId'),json_extract(evidence_json,'$.owner.executionId'),
+     json_extract(evidence_json,'$.owner.attemptNo'),json_extract(evidence_json,'$.commandId'));`,
 };

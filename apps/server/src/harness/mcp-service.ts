@@ -8,6 +8,7 @@ import {
 import {
   type AgentStartInput,
   type Clock,
+  type ContentLaunchOwner,
   canonicalJson,
   type EffectiveHarnessSnapshot,
   type McpChallenge,
@@ -20,6 +21,12 @@ import type { WorkspaceService } from '../files/service.ts';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import type { McpCredentials } from './mcp-credentials.ts';
 
+type McpInvocationInput = Pick<
+  AgentStartInput,
+  'runId' | 'executionId' | 'attemptNo' | 'sessionId'
+> & {
+  harness?: Pick<EffectiveHarnessSnapshot, 'policy' | 'projectTools' | 'allowedTools'>;
+};
 export interface ProbeResult {
   executionTrust?: RegisteredExecutionRecord;
   operationId: string;
@@ -318,70 +325,85 @@ export class McpService {
         : null;
     return cwd ? { cwd } : {};
   }
-  async checkTool(input: AgentStartInput, name: string, args: Record<string, unknown>) {
+  async checkTool(input: McpInvocationInput, name: string, args: Record<string, unknown>) {
     const selection = input.harness?.projectTools;
     if (input.harness?.policy !== 'trusted-native' || !selection?.mcpServerIds?.length)
       throw new Error('MCP server is not selected');
     const id =
       /^mcp__(.+?)__/.exec(name)?.[1] ??
       (typeof args.server === 'string' ? args.server : undefined);
-    const runtime = await this.files.runtimeMcp(input.runId, selection, {
-      serverId: id,
-      owner: this.owner(input, id ?? 'resources'),
-      useStarted: true,
-    });
-    const selected = runtime.servers.find(({ server }) => server.id === id)?.server;
+    const ids = id ? [id] : selection.mcpServerIds;
+    const servers = (
+      await Promise.all(
+        ids.map(async (serverId) => {
+          const owner =
+            this.connection(input, serverId)?.evidence.owner ?? this.owner(input, serverId);
+          return (
+            await this.files.runtimeMcp(input.runId, selection, {
+              serverId,
+              owner,
+              useStarted: true,
+            })
+          ).servers;
+        }),
+      )
+    ).flat();
+    const selected = servers.find((row) => row.server.id === id)?.server;
     if (selected?.transport === 'stdio' && selected.browser)
       assertBrowserCall(selected.browser, name.slice(`mcp__${id}__`.length), args);
     if (
       id
-        ? !runtime.servers.some(({ server }) => server.id === id)
+        ? !servers.some(({ server }) => server.id === id)
         : !['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'].includes(
             name,
           ) ||
-          (args.server !== undefined &&
-            !runtime.servers.some(({ server }) => server.id === args.server))
+          (args.server !== undefined && !servers.some(({ server }) => server.id === args.server))
     )
       throw new Error('MCP server is not selected');
-    const evidence = runtime.servers.find((row) => row.server.id === id)?.content;
+    const evidence = servers.find((row) => row.server.id === id)?.content;
     if (evidence)
       return { source: evidence.source, digest: evidence.digest, reviewRef: evidence.reviewRef };
   }
-  private recordId(input: AgentStartInput, id: string) {
-    return (
-      'mcp_' +
-      createHash('sha256')
-        .update(canonicalJson(this.owner(input, id)))
-        .digest('hex')
-    );
+  private connection(input: McpInvocationInput, id: string) {
+    if (!input.sessionId) return null;
+    const row = this.files.sharedConfig.decisions.db
+      .prepare<
+        [string, string, string, number, string],
+        { record_id: string; evidence_json: string }
+      >(
+        `SELECT record_id,evidence_json FROM registered_launch_records WHERE session_id=? AND json_extract(evidence_json,'$.owner.runId')=? AND json_extract(evidence_json,'$.owner.executionId')=? AND json_extract(evidence_json,'$.owner.attemptNo')=? AND json_extract(evidence_json,'$.commandId')=? AND record_id LIKE 'mcp_%' ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(input.sessionId, input.runId, input.executionId, input.attemptNo, id);
+    return row
+      ? { key: row.record_id, evidence: JSON.parse(row.evidence_json) as RegisteredExecutionRecord }
+      : null;
   }
-  private record(input: AgentStartInput, id: string, evidence: RegisteredExecutionRecord | null) {
+  private record(
+    input: McpInvocationInput,
+    id: string,
+    evidence: RegisteredExecutionRecord | null,
+    owner: ContentLaunchOwner,
+  ) {
     if (!input.sessionId || !evidence) return;
     const records = this.files.sharedConfig.decisions;
-    const key = this.recordId(input, id);
+    const key = 'mcp_' + createHash('sha256').update(canonicalJson(owner)).digest('hex');
     if (!records.db.prepare('SELECT 1 FROM registered_launch_records WHERE record_id=?').get(key))
       records.record(this.files.sharedConfig.sessionScope(input.sessionId), key, null, {
         ...evidence,
-        owner: this.owner(input, id),
+        owner,
         commandId: id,
       });
   }
-  dispatched(input: AgentStartInput, id: string, tool?: string) {
+  dispatched(input: McpInvocationInput, id: string, tool?: string) {
     if (!input.sessionId || !input.harness?.projectTools?.mcpServerIds?.includes(id)) return;
-    const records = this.files.sharedConfig.decisions,
-      key = this.recordId(input, id);
-    const stored = records.db
-      .prepare(
-        'SELECT evidence_json FROM registered_launch_records WHERE record_id=? AND session_id=?',
-      )
-      .pluck()
-      .get(key, input.sessionId) as string | undefined;
-    if (!stored) return;
-    records.started(key);
+    const records = this.files.sharedConfig.decisions;
+    const connection = this.connection(input, id);
+    if (!connection) return;
+    records.started(connection.key);
     if (!tool) return;
     const name = `mcp__${id}__${tool}`;
     if (!input.harness.allowedTools.includes(name)) return;
-    const evidence: RegisteredExecutionRecord = JSON.parse(stored);
+    const evidence = connection.evidence;
     records.record(
       this.files.sharedConfig.sessionScope(input.sessionId),
       'mcp_call_' + records.id(),
@@ -389,36 +411,44 @@ export class McpService {
       { ...evidence, commandId: name, launchedCommand: [id, tool] },
     );
   }
-  private owner(input: AgentStartInput, serverId: string) {
+  private owner(input: McpInvocationInput, serverId: string, connectionId?: string) {
     return {
       runId: input.runId,
       executionId: input.executionId,
       attemptNo: input.attemptNo,
-      effectId: 'mcp_' + createHash('sha256').update(serverId).digest('hex'),
+      effectId: 'mcp_' + (connectionId ?? createHash('sha256').update(serverId).digest('hex')),
     };
   }
-  async authorization(input: AgentStartInput, id: string, challenge?: McpChallenge) {
+  async authorization(input: McpInvocationInput, id: string, challenge?: McpChallenge) {
     const selection = input.harness?.projectTools;
     if (input.harness?.policy !== 'trusted-native' || !selection?.mcpServerIds?.includes(id))
       throw new Error('MCP server is not selected');
+    const selectedServer = this.files.projectTools
+      .get(selection.projectId, selection.revision)
+      ?.mcpServers?.find((server) => server.id === id);
+    const owner = this.owner(
+      input,
+      id,
+      selectedServer?.transport === 'stdio' ? this.files.sharedConfig.decisions.id() : undefined,
+    );
     const runtime = await this.files.waitContent(() =>
       this.files.runtimeMcp(input.runId, selection, {
         serverId: id,
-        owner: this.owner(input, id),
+        owner,
         consume: true,
       }),
     );
     const selected = runtime.servers.find(({ server }) => server.id === id);
     if (!selected) throw new Error('MCP server is not selected');
-    this.record(input, id, selected.content);
+    this.record(input, id, selected.content, owner);
     if (selected.server.transport === 'stdio') return;
     return this.credentials.authorization(
       selection.projectId,
       selected.server,
       async () => {
-        const current = (await this.files.runtimeMcp(input.runId, selection)).servers.find(
-          ({ server }) => server.id === id,
-        );
+        const current = (
+          await this.files.runtimeMcp(input.runId, selection, { serverId: id })
+        ).servers.find(({ server }) => server.id === id);
         if (!current || current.fingerprint !== selected.fingerprint)
           throw new Error('MCP trust changed');
       },
