@@ -54,6 +54,7 @@ import {
   RunCanvas,
   type RunFlowCheck,
   RunFlowDecisions,
+  RunPermission,
   RunReason,
   RunResults,
   SettingsPatchPanel,
@@ -1551,6 +1552,7 @@ function RunFacts({
   const tr = useTranslations('Run');
   const format = useFormatter();
   const projection = useRunDisplay(session, (s) => s.projection);
+  const events = useRunDisplay(session, (s) => s.events);
   const savedTeam = useSavedTeam(definition.sourceTeam?.corralId ?? projection?.corralId);
   const labelOf = useAgentName(definition);
   if (!projection) return null;
@@ -1672,6 +1674,7 @@ function RunFacts({
         <span>{t('stats.toolCalls', { count: calls.length })}</span>
         <span>{t('stats.modelRequests', { count: requests.length })}</span>
       </p>
+      <RunPermission events={events} className="text-foreground" />
       <MetaLine items={progress} />
       <MetaLine items={facts} />
     </div>

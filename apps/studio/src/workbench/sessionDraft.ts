@@ -2,7 +2,6 @@ import {
   HarnessBindingRef,
   type ImageAttachment,
   ImageAttachments,
-  PermissionMode,
   RoleSkillRef,
   type TextAttachment,
   textAttachmentKey,
@@ -29,7 +28,6 @@ export interface ComposerDraft {
   skill?: ComposerSkill;
   meetingMentions?: string[];
   harness?: HarnessBindingRef;
-  permissionMode?: PermissionMode;
   images?: ImageAttachment[];
   taskScope?: 'review_only';
   verificationScope?: 'release';
@@ -117,9 +115,6 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
       ...(HarnessBindingRef.safeParse(value.harness).success
         ? { harness: HarnessBindingRef.parse(value.harness) }
         : {}),
-      ...(PermissionMode.safeParse(value.permissionMode).success
-        ? { permissionMode: PermissionMode.parse(value.permissionMode) }
-        : {}),
       ...(value.images !== undefined
         ? { images: ImageAttachments.safeParse(value.images).data ?? [] }
         : {}),
@@ -154,7 +149,6 @@ export function serializeComposerDraft(draft: ComposerDraft): string | null {
     !draft.references.length &&
     !draft.attachments?.length &&
     !draft.images?.length &&
-    !draft.permissionMode &&
     !draft.skill &&
     !draft.harness &&
     !draft.taskScope &&

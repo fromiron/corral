@@ -44,6 +44,7 @@ import { sessionRunMode } from '../autoChoice.ts';
 import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
 import { ComposerSurface } from '../ComposerSurface.tsx';
+import { ConversationGrantsDialog } from '../ConversationGrants.tsx';
 import type { SendChoice, SendKeyRole } from '../composerIntent.ts';
 import {
   hasPin,
@@ -59,6 +60,7 @@ import {
   valueCommand,
   withoutMentions,
 } from '../composerMenu.ts';
+import { useConversationGrants, useConversationPermission } from '../conversationPermission.ts';
 import { useComposerSources } from '../conversationToolsData.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
@@ -364,6 +366,12 @@ function SessionComposer({
   const waitingOn = ended && active?.runId === ownActive?.runId ? null : active;
   const throughRunId = (ended ? ownActive?.runId : lastEnded?.runId) ?? null;
   const worktreeChosen = folder.access === 'direct' && folder.git && workPlace === 'worktree';
+  const permission = useConversationPermission(session.sessionId, {
+    plannedWorktree: Boolean(worktreeChosen),
+    simulated: services.mode === 'browser',
+  });
+  const grants = useConversationGrants(session.sessionId);
+  const [grantsOpen, setGrantsOpen] = useState(false);
   const admits = (sendIntent: SessionIntent) =>
     !going &&
     (sendIntent === 'next' || sendIntent === 'queue') &&
@@ -378,7 +386,7 @@ function SessionComposer({
     targetLabel: (id) => targetNames.current.get(id) ?? null,
     onEditRequest: () => setRefusal(null),
   });
-  const { text, permissionMode, setPermissionMode, attachments, setAttachments } = draft;
+  const { text, attachments, setAttachments } = draft;
   const { images, picked, setPicked, missing } = draft;
   const {
     situation,
@@ -502,6 +510,8 @@ function SessionComposer({
       if (!ready) return;
       if (readOnly) setWorkPlace('direct');
     }
+    const remembered = await permission.remembered();
+    if (!mounted.current) return;
     const outcome = await sendRequest(
       {
         ...startDeps,
@@ -520,7 +530,7 @@ function SessionComposer({
         references,
         attachments,
         images,
-        permissionMode,
+        permissionMode: how.intent === 'queue' ? (remembered ?? undefined) : undefined,
         ...(draft.skill
           ? { invokedSkill: { resourceHash: draft.skill.resourceHash, entry: draft.skill.entry } }
           : {}),
@@ -548,7 +558,6 @@ function SessionComposer({
     unavailable: (sendIntent, explicitQueue) =>
       Boolean(availableFor(sendIntent, explicitQueue).unavailable) || admits(sendIntent),
     steerTarget: () => steerTarget,
-    permissionMode: () => permissionMode,
     advisorConfirmed: async () => !advisorUnknown || (await recheckAdvisor()),
     refusalText: (kind) => tRefusal(kind),
     advisorUnconfirmed: tc('advisor.unconfirmedSend'),
@@ -1098,8 +1107,13 @@ function SessionComposer({
     modelOpen: autoModelOpen,
     onModelOpenChange: setAutoModelOpen,
     onAutoChange: (value: AutoModelChoice) => void updateAuto(value),
-    permissionMode,
-    onPermissionMode: setPermissionMode,
+    permission,
+    grantCount: grants.grants?.length ?? 0,
+    onPermissionOpen: () => {
+      permission.dismissFailure();
+      void grants.load();
+    },
+    ...(services.mode === 'browser' ? {} : { onOpenGrants: () => setGrantsOpen(true) }),
   };
   // The send target adapter: the join target, and what each key sends to it.
   const joinTarget: SendTarget = {
@@ -1273,7 +1287,7 @@ function SessionComposer({
               teamMode={teamMode}
               corrals={corrals}
               isAuto={isAuto}
-              policyChosen={permissionMode !== undefined}
+              policyChosen={permission.chosen}
               disabled={busy}
               open={teamOpen}
               onOpenChange={setTeamOpen}
@@ -1319,7 +1333,7 @@ function SessionComposer({
                 )}
                 profiles={profiles}
                 preferred={autoChoice.modelProfile}
-                permissionMode={permissionMode}
+                permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}
                 disabled={attachBusy}
               />
             ) : null}
@@ -1414,7 +1428,7 @@ function SessionComposer({
         runs={runs}
         liveUnavailable={liveUnavailable}
         reasoningBlocked={reasoningBlocked}
-        error={error}
+        error={error ?? (permission.failed ? tc('permissionMode.saveFailed') : null)}
         notice={notice}
       />
       {lowered ? (
@@ -1444,6 +1458,12 @@ function SessionComposer({
         autoModel={autoProfile?.label ?? autoChoice.modelProfile}
         sessionId={session.sessionId}
         serverMode={mode === 'server'}
+      />
+      <ConversationGrantsDialog
+        open={grantsOpen}
+        onOpenChange={setGrantsOpen}
+        store={grants}
+        runNumber={runNumber}
       />
       <StopRunDialog
         open={confirmStop && !conversationInoperable}

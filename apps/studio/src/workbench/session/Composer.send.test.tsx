@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { RestCorralRepository } from '@corral/client';
-import type { ImageAttachment, RunReference, TextAttachment } from '@corral/contracts';
+import type {
+  ImageAttachment,
+  PermissionMode,
+  RunReference,
+  TextAttachment,
+} from '@corral/contracts';
 import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
@@ -154,6 +159,7 @@ async function mount({
   workspaces = null,
   models = null,
   harnesses = null,
+  permission = null,
 }: {
   active?: RunSummary | null;
   executions?: Record<string, string>;
@@ -169,8 +175,20 @@ async function mount({
   /** The server's model settings; none unless a test reads them. */
   models?: Record<string, unknown> | null;
   harnesses?: Record<string, unknown> | null;
+  /** The mode the conversation remembers; none follows the default. */
+  permission?: PermissionMode | null;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (!String(path).includes('/permission-mode')) throw new TypeError('fetch failed');
+    return Response.json({
+      permissionMode: permission,
+      revision: 1,
+      effective: permission
+        ? { mode: permission, source: 'conversation' }
+        : { mode: 'auto', source: 'builtin' },
+    });
+  });
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -796,8 +814,11 @@ const lastEntry = (repository: { addSessionEntry: ReturnType<typeof vi.fn> }) =>
   repository.addSessionEntry.mock.calls.at(-1)?.[1] as Record<string, unknown> | undefined;
 
 describe('a queued request taken back to edit', () => {
-  it('during a run, goes again as a next request with its permission mode, never as a join', async () => {
-    const f = await mount({ queued: [saved] });
+  it('during a run, goes again as a next request with the mode the conversation remembers, never as a join', async () => {
+    const f = await mount({
+      queued: [{ ...saved, permissionMode: 'ask' }],
+      permission: 'accept_edits',
+    });
     const edit = f.container.querySelector<HTMLButtonElement>(
       `button[aria-label="${messages.Sessions.editQueuedMessage.replace('{text}', saved.text)}"]`,
     );
@@ -820,6 +841,26 @@ describe('a queued request taken back to edit', () => {
       permissionMode: 'accept_edits',
       start: { permissionMode: 'accept_edits', choice: { modelProfile: 'model-a' } },
     });
+  });
+});
+
+// features/permission-surface.md "권한 칩": the mode belongs to the conversation. A request that
+// starts now names none and the server resolves it; a request that waits keeps the choice made.
+describe('the conversation’s permission mode', () => {
+  it('is not named by a request that starts now: the server resolves it', async () => {
+    const f = await mount({ active: null, executions: {}, permission: 'ask' });
+    await f.type('Fix the login bug');
+    await f.press();
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(f.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
+  });
+
+  it('is not pinned on a queued request while the conversation follows the default', async () => {
+    const f = await mount({ executions: { exec_writer: 'succeeded' } });
+    await f.type('Write the summary after');
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', state: 'queued' });
+    expect(lastEntry(f.repository)?.permissionMode).toBeUndefined();
   });
 });
 
@@ -1906,7 +1947,7 @@ describe('what a next request carries', () => {
         attachments: [NOTE],
         images: [IMAGE],
       };
-      const f = await mount({ queued: [entry] });
+      const f = await mount({ queued: [entry], permission: 'accept_edits' });
       const edit = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
         (button) =>
           button.getAttribute('aria-label') ===
@@ -2327,7 +2368,6 @@ describe('a request taken back into the box', () => {
     const draft = readComposerDraft('session');
     expect(draft.attachments).toEqual([DRAFT_NOTE, NOTE]);
     expect(draft.images).toEqual([IMAGE]);
-    expect(draft.permissionMode).toBe('accept_edits');
   });
 
   it('taken back into a draft with images and references, each one stays once and goes out once', async () => {
@@ -2713,7 +2753,6 @@ describe('where the run works', () => {
     targetLabel: null,
     references: [],
     attachments: [createTextAttachment('notes.md', 'text/markdown', 'notes')],
-    permissionMode: 'accept_edits' as const,
   };
 
   it('a trusted Git repository works in a worktree by default: it is made before the run starts', async () => {
@@ -2778,7 +2817,6 @@ describe('where the run works', () => {
     expect(readComposerDraft('session')).toMatchObject({
       text: DRAFT.text,
       attachments: DRAFT.attachments,
-      permissionMode: 'accept_edits',
     });
     expect(banner(f.container)?.textContent).toContain(
       'the repository does not contain the requested commit',
@@ -2791,7 +2829,6 @@ describe('where the run works', () => {
     await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
     expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
       brief: DRAFT.text,
-      permissionMode: 'accept_edits',
       references: DRAFT.attachments,
     });
     expect(workspaces.createWorktree).toHaveBeenCalledOnce();
