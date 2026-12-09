@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
 import { type AnswerHost, AnswerHostContext } from '../src/components/answerHost.ts';
-import { SafeMarkdown } from '../src/components/SafeMarkdown.tsx';
+import { OpenMessageLinkContext, SafeMarkdown } from '../src/components/SafeMarkdown.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
@@ -22,6 +22,42 @@ const show = (text: string) =>
   ).container;
 
 describe('SafeMarkdown', () => {
+  it('offers only desktop conversation web links the built-in action and preserves their primary link', async () => {
+    const open = vi.fn();
+    const external = 'https://docs.example.test/guide';
+    const body = `[Guide](${external}) [Contact](mailto:person@example.test) [Session](${window.location.origin}/sessions/example)`;
+    const tree = (desktop: boolean) => (
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <OpenMessageLinkContext.Provider value={desktop ? open : undefined}>
+          <SafeMarkdown text={body} />
+        </OpenMessageLinkContext.Provider>
+      </IntlProvider>
+    );
+    const view = render(tree(false));
+    const guide = () => view.getByRole('link', { name: 'Guide' });
+    expect(guide().getAttribute('target')).toBe('_blank');
+    fireEvent.contextMenu(guide());
+    expect(view.queryByRole('menu')).toBeNull();
+    view.rerender(tree(true));
+    for (const name of ['Contact', 'Session']) {
+      fireEvent.contextMenu(view.getByRole('link', { name }));
+      expect(view.queryByRole('menu')).toBeNull();
+    }
+    expect(guide().getAttribute('href')).toBe(external);
+    expect(guide().getAttribute('target')).toBe('_blank');
+    fireEvent.contextMenu(guide());
+    const rows = await view.findAllByRole('menuitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      messages.Browser.openBuiltIn.repeat(2),
+      messages.Browser.copyLink.repeat(2),
+    ]);
+    expect(open).not.toHaveBeenCalled();
+    const builtIn = rows[0];
+    if (!builtIn) throw new Error('Missing link action');
+    fireEvent.click(builtIn);
+    expect(open).toHaveBeenCalledWith(external);
+  });
+
   it.each(['<!DOCTYPE html>\n<html lang="en">', '  <html>'])(
     'keeps an HTML document readable as source without executing it (%s)',
     (opening) => {
