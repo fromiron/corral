@@ -309,7 +309,7 @@ export class ConversationDrafts {
       }
     }
     try {
-      return this.images.put(childId, ref.name, Buffer.from(image.data, 'base64'));
+      return this.images.put(childId, ref.name, Buffer.from(image.data, 'base64'), ref);
     } catch (error) {
       if (error instanceof ImageRefusal) {
         if (error.code === 'SCHEMA_INVALID') return null;

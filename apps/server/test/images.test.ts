@@ -43,3 +43,34 @@ it('image bytes are normalized, immutable and scoped to the owning session', () 
     db.close();
   }
 });
+
+it('preserves the version identity and exact PNG bytes of an already recorded branch input', () => {
+  const db = openDatabase(':memory:');
+  try {
+    db.prepare(
+      "INSERT INTO work_sessions (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json) VALUES ('child','default',NULL,'Branch','',0,1,'x','x',NULL,'[]')",
+    ).run();
+    const images = new ImageStore(db, new FakeClock());
+    const pixel = new PNG({ width: 1, height: 1 });
+    pixel.data = Buffer.from([32, 64, 128, 255]);
+    const bytes = PNG.sync.write(pixel, { deflateLevel: 0 });
+    const ref = {
+      kind: 'image_attachment' as const,
+      imageId: 'version_recorded',
+      name: 'result.png',
+      mime: 'image/png' as const,
+      width: 1,
+      height: 1,
+      bytes: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+    expect(images.put('child', ref.name, bytes, ref)).toEqual(ref);
+    expect(images.read('child', ref)?.data).toBe(bytes.toString('base64'));
+    expect(() =>
+      images.put('child', ref.name, bytes, { ...ref, sha256: '0'.repeat(64) }),
+    ).toThrow();
+    expect(images.read('unrelated', ref)).toBeNull();
+  } finally {
+    db.close();
+  }
+});
