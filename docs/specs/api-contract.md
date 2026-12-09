@@ -404,6 +404,14 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 보관된 실행은 원래 권한의 값과 출처를 시작 이벤트 및 스냅샷에 함께 갖는다. 명시한 값은 `request`, 생략한 값은 `legacy/builtin`이다. 당시 실행 자체에 기록한 근거로 모든 허용을 복원할 수 있는 Run만 보존한다. 나머지 Run과 이에 종속된 기록은 목록과 대화 기록에서 제외되며 대화와 다른 Run은 계속 열 수 있다. 다른 Run이 같은 입력 첨부를 사용한 경우는 보존한다. 부분 비교의 두 Run은 원래 비교 요청에서 확인한 방식과 출처를 함께 사용한다. 권한 근거 형식이 폐기된 개인 아카이브를 가져오면 HTTP 422 `ARCHIVE_FORMAT_RETIRED`를 반환한다.
 
+### 대기 항목을 실행 중인 시도에 보내기
+
+`POST /api/v1/runs/:runId/commands`의 `steer_queued_entry`는 `schemaVersion`, `commandId`, `runId`, `payload: {entryId, expectedEntryRevision, targetExecutionId, attemptNo}`를 받는다. `expectedEntryRevision`은 `queueSteeringOffer(entry).entryRevision`이 돌려준 항목의 내용 식별자다. `reason: null`인 기다리는 항목과 같은 대화의 살아 있는 현재 시도를 함께 선택한다. 조향할 수 없는 관찰 역할, 끝난 시도와 취소 중인 대상에는 보내지 않는다. 모델·팀의 시작 선택은 보존하고, 이미지·참조·새 실행 전용 범위·예약된 작업은 분리해서 보내지 않는다.
+
+서버는 항목 확보·`directive.accepted`·`status: accepted` 영수증을 함께 확정한 뒤 어댑터에 알린다. 영수증의 `queuedSteering`은 `{sessionId,entryId,entryRevision,executionId,attemptNo,directiveId}`다. 같은 Run에서 같은 명령 ID·본문은 전달 뒤에도 원래 영수증을 반환하고 다른 본문은 `IDEMPOTENCY_CONFLICT`다. 접수 이벤트의 `queueEntry`가 항목과 시도를 지시 ID에 연결한다. `directive.dispatched`의 모델 호출 ID와 `executionEpoch`는 전달을 확정한다. `directive.undelivered`는 미전달 또는 전달 여부 미확인과 그 까닭을 기록한다. 대화 항목의 `steering`에도 같은 명령·지시·실행·시도와 `accepted`, `delivered`, `not_delivered`, `delivery_unknown` 가운데 현재 상태가 남는다. 되돌린 항목은 새 ID로 뒤나 앞으로 복사하지 않는다.
+
+거절은 계약의 `error.code`와 `error.reason`으로 구별한다. 없는 항목·대상은 `TARGET_NOT_FOUND`, 끝난 Run·닫힌 시도는 `TARGET_TERMINAL`, 낡은 판·시도·이미 확보된 항목은 `REVISION_CONFLICT`, 조향할 수 없는 내용이나 대상은 `CAPABILITY_DENIED`, 길이 또는 첨부 한도는 `LIMIT_REACHED`다. 거절로 항목이나 대상이 바뀌지 않는다. 접수 뒤 미전달은 `target_cancelled`, `target_finished`, `target_failed`, `host_restarted`, `adapter_refused`로 구분한다.
+
 ### 도구 승인의 범위
 
 - 새 `approval.requested.tool`과 대기 승인 조회의 `tool`은 `allowScopes: ['once'] | ['once','conversation']`을 싣는다. 비밀 값은 전용 응답으로만 결정한다. 과거 이벤트에서 이 표시가 없으면 대화 허용을 제공하지 않는다.
