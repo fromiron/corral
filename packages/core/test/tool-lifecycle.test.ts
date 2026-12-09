@@ -97,12 +97,15 @@ it('preserves a safe refusal code in tool history but does not expose generic ba
     const result = await s.pending();
     expect(result.ok).toBe(false);
     const call = Object.values(s.coordinator.getSnapshot(s.runId).projection.toolCalls)[0];
-    if (response === 'missing')
-      expect(call).toMatchObject({
-        errorCode: 'TARGET_NOT_FOUND',
-        reason: 'the folder is unavailable',
-      });
-    else expect(call?.reason).toBe('external tool failed');
+    const missing = response === 'missing';
+    const code = missing ? 'TARGET_NOT_FOUND' : 'CAPABILITY_DENIED';
+    expect(call).toMatchObject({
+      errorCode: code,
+      reason: missing ? 'tool_target_changed' : 'tool_failed',
+    });
+    expect(result).toMatchObject({
+      error: { code, message: missing ? 'the folder is unavailable' : 'external tool failed' },
+    });
     s.finish.open();
     await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');
   }

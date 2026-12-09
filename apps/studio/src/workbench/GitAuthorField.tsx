@@ -122,7 +122,7 @@ export function GitAuthorField({
             />
             {model.draft && model.known && !model.asked ? (
               <Button type="button" variant="ghost" disabled={disabled} onClick={model.revert}>
-                {t('revert')}
+                {t('keep')}
               </Button>
             ) : null}
           </>

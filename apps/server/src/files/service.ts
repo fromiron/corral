@@ -124,6 +124,7 @@ import {
   rankFuzzy,
   type SessionFiles,
   type ToolCancellation,
+  ToolExecutionError,
   ToolRefusal,
   ToolTerminationUnconfirmed,
 } from '@corral/core';
@@ -6392,6 +6393,8 @@ export class WorkspaceService implements FileTools {
               plan.operationId,
             );
           releaseFolder(true);
+          if (authorizeDispatch)
+            throw new ToolExecutionError('tool_capacity', 'RESOURCE_CAPACITY', error.message);
           return report;
         }
         const finish = async (report: CommandReport) => {
@@ -6783,11 +6786,11 @@ export class WorkspaceService implements FileTools {
     void started.completion.then((report) => {
       this.workbenchOperations.finish(
         input.operationId,
-        report.state === 'uncertain'
-          ? 'uncertain'
-          : report.state === 'completed'
+        report.state === 'completed'
+          ? report.exitCode === 0
             ? 'succeeded'
-            : report.state,
+            : 'failed'
+          : report.state,
         { ...base, pid, exitCode: report.exitCode, cleanupConfirmed: report.cleanupConfirmed },
       );
     });
@@ -8626,7 +8629,11 @@ export class WorkspaceService implements FileTools {
           if (bytes.length > MAX_TEXT)
             throw new ToolRefusal('LIMIT_REACHED', 'files are at most 1 MiB');
           if (sha256(bytes) !== before)
-            throw new ToolRefusal('CAPABILITY_DENIED', `${args.path} changed since it was read`);
+            throw new ToolExecutionError(
+              'tool_target_changed',
+              'CAPABILITY_DENIED',
+              `${args.path} changed since it was read`,
+            );
           const text = decodeText(bytes, true);
           if (text === null) throw new ToolRefusal('CAPABILITY_DENIED', 'edit requires UTF-8 text');
           if (cancellation.aborted)
@@ -8988,8 +8995,9 @@ export class WorkspaceService implements FileTools {
         } catch {
           /* A planned row becomes uncertain on recovery. */
         }
-        if (error instanceof ToolRefusal) throw error;
-        throw new ToolRefusal(
+        if (error instanceof ToolRefusal || error instanceof ToolExecutionError) throw error;
+        throw new ToolExecutionError(
+          'tool_failed',
           'CAPABILITY_DENIED',
           applied ? `the change to ${rel} could not be recorded` : `could not write ${rel}`,
         );
@@ -9025,8 +9033,12 @@ export class WorkspaceService implements FileTools {
         } catch {
           /* Recovered as uncertain. */
         }
-        if (error instanceof ToolRefusal) throw error;
-        throw new ToolRefusal('CAPABILITY_DENIED', `could not confirm deletion of ${rel}`);
+        if (error instanceof ToolRefusal || error instanceof ToolExecutionError) throw error;
+        throw new ToolExecutionError(
+          'tool_failed',
+          'CAPABILITY_DENIED',
+          `could not confirm deletion of ${rel}`,
+        );
       }
       reads.delete(rel);
       return { path: rel, deleted: true };
@@ -9062,8 +9074,12 @@ export class WorkspaceService implements FileTools {
       } catch {
         /* Recovered as uncertain. */
       }
-      if (error instanceof ToolRefusal) throw error;
-      throw new ToolRefusal('CAPABILITY_DENIED', `could not confirm movement of ${from}`);
+      if (error instanceof ToolRefusal || error instanceof ToolExecutionError) throw error;
+      throw new ToolExecutionError(
+        'tool_failed',
+        'CAPABILITY_DENIED',
+        `could not confirm movement of ${from}`,
+      );
     }
     reads.delete(from);
     reads.set(to, before);

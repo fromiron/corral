@@ -263,15 +263,14 @@ export function SessionChangesPanel({
   const tb = useTranslations('ProofBrief');
   const { workspaces } = useServices();
   const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
-  const prBranch = copy.pr?.branch ?? copy.branch;
-  const defaultBranchRead =
-    !copy.pr || !prBranch
-      ? null
-      : copy.pr.kind === 'hidden' && copy.pr.reason === 'default_branch'
-        ? { branch: prBranch, isDefault: true }
-        : copy.pr.kind === 'open' || copy.pr.kind === 'none'
-          ? { branch: prBranch, isDefault: false }
-          : null;
+  const parentLink =
+    copy.merge?.branch && copy.merge.parentPaddock && copy.merge.commits ? (
+      <Link
+        to="/sessions/$sessionId"
+        params={{ sessionId: copy.merge.parentSessionId }}
+        search={{ panel: 'git', merge: copy.merge.branch }}
+      />
+    ) : null;
   const reviewing = reviewSearch !== undefined;
   const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
   if (reviewSearch && reviewSearch !== remembered) setRemembered(reviewSearch);
@@ -340,17 +339,8 @@ export function SessionChangesPanel({
               </span>
             </span>
           ) : null}
-          {copy.merge?.branch && copy.merge.parentPaddock && copy.merge.commits ? (
-            <Button
-              variant="secondary"
-              render={
-                <Link
-                  to="/sessions/$sessionId"
-                  params={{ sessionId: copy.merge.parentSessionId }}
-                  search={{ panel: 'git', merge: copy.merge.branch }}
-                />
-              }
-            >
+          {parentLink && shown !== 'git' ? (
+            <Button variant="secondary" render={parentLink}>
               {tg('mergeIntoParent')}
             </Button>
           ) : null}
@@ -496,7 +486,7 @@ export function SessionChangesPanel({
               onRefresh={() => copy.reread(true)}
               paddockFailureSaid={copy.gitFailure !== null}
               revealBranch={revealBranch}
-              {...(defaultBranchRead ? { defaultBranchRead } : {})}
+              {...(parentLink ? { parentLink } : {})}
               {...(mergeBranch ? { mergeBranch } : {})}
             />
           </div>

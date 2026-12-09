@@ -33,6 +33,7 @@ interface Props {
   onRunHooksChange(value: boolean): void;
   onCommand(command: GitSequenceInput): Promise<'author_required' | undefined>;
   preferredBranch?: string;
+  openReview?: boolean;
   said?: ReactNode;
 }
 type Review = {
@@ -64,6 +65,7 @@ function SequenceControls({
   onRunHooksChange,
   onCommand,
   preferredBranch,
+  openReview = false,
   said,
 }: Props) {
   const t = useTranslations('GitSequence');
@@ -142,6 +144,11 @@ function SequenceControls({
     setError('');
     setConfirmed(false);
   };
+  const [arrived, setArrived] = useState<string | undefined>(undefined);
+  if (openReview && preferredBranch !== arrived && selected === preferredBranch && matches) {
+    setArrived(preferredBranch);
+    if (branch?.name === preferredBranch) prepare('merge');
+  }
   const stale = review && review.snapshot !== snapshot;
   const held = blocked || !!stale || (review?.kind === 'abort' ? !confirmed : author.blocked);
   const execute = async () => {
@@ -180,8 +187,8 @@ function SequenceControls({
         }
       : review.kind === 'rebase'
         ? {
-            ends: [`${review.pick.name} ${shortHash(review.pick.oid)}`, `← ${here}`],
-            whole: `${review.pick.oid} ← ${head}`,
+            ends: [here, `→ ${review.pick.name} ${shortHash(review.pick.oid)}`],
+            whole: `${head} → ${review.pick.oid}`,
           }
         : review.kind === 'abort' && review.originalHead
           ? {

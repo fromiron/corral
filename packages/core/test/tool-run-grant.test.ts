@@ -759,6 +759,14 @@ describe('allow for this run', () => {
       expect((await pending).ok).toBe(true);
     }
     expect(runLsp).toHaveBeenCalledTimes(2);
+    const declined = await s.call(runId, writer, { name: 'lsp_query', args: query }, 'reject');
+    expect(
+      s
+        .events(runId)
+        .find(
+          (e) => e.type === 'tool.finished' && e.payload.toolCallId === declined.outcome.toolCallId,
+        )?.payload,
+    ).toMatchObject({ error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' });
     expect(s.runGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
@@ -1099,6 +1107,48 @@ describe('allow for this run on a command', () => {
     writer.settle({ outcome: 'cancelled' });
   });
 
+  it('keeps a timed out secret command report limited to status while recording the interruption', async () => {
+    const s = commandSetup();
+    const secretReport = {
+      operationId: 'secret_command',
+      state: 'failed' as const,
+      exitCode: null,
+      cleanupConfirmed: true,
+    };
+    s.runCommand.mockImplementation(async (_input, _plan, _approved, _cancel, environment) => {
+      environment?.take();
+      environment?.injected();
+      environment?.onTimeout?.();
+      return secretReport;
+    });
+    const runId = s.start();
+    const writer = await s.next(0);
+    const { approval, outcome } = await s.ask(
+      runId,
+      writer,
+      command({ requiredSecretEnvVars: ['API_TOKEN'] }),
+    );
+    const request = approval.secretRequest!;
+    await s.coordinator.submitSecretResponse(runId, {
+      commandId: 'answer_timeout',
+      requestId: request.requestId,
+      expectedRevision: request.revision,
+      decision: 'provide',
+      values: { API_TOKEN: 'private-value' },
+    });
+    const result = await outcome;
+    expect(result).toEqual({ ok: true, toolCallId: result.toolCallId, result: secretReport });
+    const end = s
+      .events(runId)
+      .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === result.toolCallId);
+    if (end?.type !== 'tool.finished' || !end.payload.resultRef)
+      throw new Error('missing secret command result');
+    expect(end.payload).toMatchObject({ error: 'tool_timeout', errorCode: 'TARGET_TERMINAL' });
+    expect(JSON.parse(s.store.getArtifactText(runId, end.payload.resultRef) ?? 'null')).toEqual(
+      secretReport,
+    );
+    writer.settle({ outcome: 'cancelled' });
+  });
   it.each(['cancel', 'restart'] as const)(
     'discards accepted but unconsumed values on %s',
     async (change) => {
@@ -1527,7 +1577,7 @@ describe('allow for this run on a command', () => {
         .find(
           (event) => event.type === 'tool.finished' && event.payload.toolCallId === auth.toolCallId,
         )?.payload,
-    ).toMatchObject({ error: null });
+    ).toMatchObject({ error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL' });
     expect(s.approvals(runId)).toHaveLength(1);
     writer.settle({ outcome: 'cancelled' });
   });

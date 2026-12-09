@@ -19,9 +19,11 @@ import {
 import { keepInput, keptInput } from '@corral/react';
 import {
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogTitle,
+  focusRing,
   fontWeights,
   Input,
   Select,
@@ -29,7 +31,7 @@ import {
   Textarea,
 } from '@corral/react/components';
 import { Check, GitBranch, Minus, Plus } from '@corral/react/icons';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { FileDiff } from '../pages/changes/ReviewPage.tsx';
 import { useServices } from '../services.tsx';
@@ -71,7 +73,7 @@ type Pending = {
 };
 type Said = { area: Area } & (
   | { failed: string; detail?: string }
-  | { done: string; values?: Record<string, string>; hash?: string | null }
+  | { done: string; values?: Record<string, string>; place?: { key: string; ref: string } }
 );
 type Outcome = 'author_required' | undefined;
 const AREAS: Partial<Record<Pending['kind'], Area>> = {
@@ -121,33 +123,33 @@ const PUSH_FAILURE_KEYS: Partial<Record<GitWriteFailure, string>> = {
   non_fast_forward: 'pushRejected',
 };
 const pushedKey = (sessionId: string) => `git-pushed:${sessionId}`;
+const defaultPushKey = (sessionId: string) => `git-push-default:${sessionId}`;
 
-function finished(pending: Pending, head: string | null | undefined, commit?: string): Said | null {
+function finished(pending: Pending, head: string | null | undefined): Said | null {
   const { remote = '', branch = '', from, active } = pending.subject ?? {};
   const area = areaOf(pending);
   const sequence = active === 'rebase' ? 'Rebase' : 'Merge';
   switch (pending.kind) {
     case 'commit':
-      return { area, done: 'done.commit', hash: commit ?? head };
+      return { area, done: 'done.commit' };
     case 'push':
-      return { area, done: 'done.push', values: { to: `${remote}/${branch}` }, hash: from };
+      return { area, done: 'done.push', place: { key: 'to', ref: `${remote}/${branch}` } };
     case 'fetch':
-      return { area, done: 'done.fetch', values: { remote } };
+      return { area, done: 'done.fetch', place: { key: 'remote', ref: remote } };
     case 'pull':
-      return { area, done: 'done.pull', values: { remote }, hash: head };
+      return { area, done: 'done.pull', place: { key: 'remote', ref: remote } };
     case 'merge':
       return {
         area,
         done: head && head === from ? 'done.mergeNoop' : 'done.merge',
         values: { branch },
-        hash: head,
       };
     case 'rebase':
-      return { area, done: 'done.rebase', values: { branch }, hash: head };
+      return { area, done: 'done.rebase', values: { branch } };
     case 'continue':
-      return { area, done: `done.continue${sequence}`, hash: head };
+      return { area, done: `done.continue${sequence}` };
     case 'abort':
-      return { area, done: `done.abort${sequence}`, hash: head };
+      return { area, done: `done.abort${sequence}` };
     default:
       return null;
   }
@@ -173,7 +175,7 @@ export function GitPanel({
   revealBranch = 0,
   onRefresh,
   paddockFailureSaid = false,
-  defaultBranchRead,
+  parentLink,
 }: {
   sessionId: string;
   projectId: string;
@@ -181,7 +183,7 @@ export function GitPanel({
   revealBranch?: number;
   onRefresh?: () => void;
   paddockFailureSaid?: boolean;
-  defaultBranchRead?: { branch: string; isDefault: boolean };
+  parentLink?: ReactElement;
 }) {
   const t = useTranslations('Git');
   const { workspaces, workspaceId, mode } = useServices();
@@ -355,7 +357,7 @@ export function GitPanel({
             head: pending.subject.from ?? null,
           });
         if (MOVES_HEAD.has(pending.kind)) window.dispatchEvent(new Event(WORKSPACE_CHANGED));
-        say(finished(pending, applied?.head, applied?.commit));
+        say(finished(pending, applied?.head));
       } else if (result?.kind === 'error') {
         if (
           receipt.state !== 'cancelled' &&
@@ -587,45 +589,34 @@ export function GitPanel({
   // The pane re-reads Git after each change; the section stays as the person left it.
   const [branchOpen, setBranchOpen] = useState(Boolean(mergeBranch));
   const [mergeSeen, setMergeSeen] = useState(mergeBranch);
+  const [arrival, setArrival] = useState<{ branch: string; under: GitStatus | null } | null>(
+    mergeBranch ? { branch: mergeBranch, under: null } : null,
+  );
   if (mergeBranch !== mergeSeen) {
     setMergeSeen(mergeBranch);
+    setArrival(mergeBranch ? { branch: mergeBranch, under: null } : null);
     if (mergeBranch) setBranchOpen(true);
   }
+  if (arrival && !arrival.under && status && sequence) setArrival({ ...arrival, under: status });
   const [revealSeen, setRevealSeen] = useState(0);
-  const [summaryFocus, setSummaryFocus] = useState<{ token: number; bodyOnly: boolean }>({
-    token: 0,
-    bodyOnly: false,
-  });
+  const [summaryFocus, setSummaryFocus] = useState(0);
   if (revealBranch !== revealSeen) {
     setRevealSeen(revealBranch);
     if (revealBranch) {
       setBranchOpen(true);
-      setSummaryFocus((previous) => ({ token: previous.token + 1, bodyOnly: false }));
+      setSummaryFocus((previous) => previous + 1);
     }
   }
   const remote =
     status?.head.upstream?.name.split('/')[0] ??
     (status?.remotes?.includes('origin') ? 'origin' : status?.remotes?.[0]);
-  const eligibleKey = status ? `${sessionId}:${source}` : null;
   const eligible = Boolean(status?.rewrittenPush?.eligible && remote === 'origin');
-  const [eligibleSeen, setEligibleSeen] = useState<{ key: string; eligible: boolean } | null>(null);
-  if (eligibleKey && (eligibleSeen?.key !== eligibleKey || eligibleSeen.eligible !== eligible)) {
-    setEligibleSeen({ key: eligibleKey, eligible });
-    if (eligible && eligibleSeen?.key === eligibleKey) {
-      setBranchOpen(true);
-      setSummaryFocus((previous) => ({ token: previous.token + 1, bodyOnly: true }));
-    }
-  }
   const summaryFocused = useRef(0);
   const focusSummary = useCallback(
     (node: HTMLElement | null) => {
-      if (!node || !summaryFocus.token || summaryFocused.current === summaryFocus.token) return;
-      summaryFocused.current = summaryFocus.token;
-      if (summaryFocus.bodyOnly) {
-        if (!document.activeElement || document.activeElement === document.body) node.focus();
-      } else if (!typingElsewhere()) {
-        node.focus();
-      }
+      if (!node || !summaryFocus || summaryFocused.current === summaryFocus) return;
+      summaryFocused.current = summaryFocus;
+      if (!typingElsewhere()) node.focus();
     },
     [summaryFocus],
   );
@@ -651,8 +642,7 @@ export function GitPanel({
     )
       return;
     const { kind: _kind, ...target } = status.target;
-    const area: Area =
-      input.kind === 'push' && input.lease ? 'remote' : (AREAS[input.kind] ?? 'changes');
+    const area: Area = AREAS[input.kind] ?? 'changes';
     if (
       canonicalJson(input.target) !== canonicalJson(target) ||
       input.expect.head !== status.head.oid ||
@@ -755,18 +745,24 @@ export function GitPanel({
     if (!said) return null;
     const place = FOLDED.has(said.area) && !branchOpen ? 'changes' : said.area;
     if (place !== area) return null;
-    if ('done' in said)
+    if ('done' in said) {
+      const elsewhere =
+        said.place && ![upstream?.name, upstream?.name.split('/')[0]].includes(said.place.ref)
+          ? said.place
+          : null;
       return (
         <p role="status" className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-caption">
           <Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />
-          <span className="min-w-0 break-words">{t(said.done, said.values)}</span>
-          {said.hash ? (
-            <code className="text-muted-foreground" title={said.hash}>
-              {shortHash(said.hash)}
-            </code>
-          ) : null}
+          <span className="min-w-0 break-words">
+            {elsewhere
+              ? t(`${said.done}${elsewhere.key === 'to' ? 'To' : 'From'}`, {
+                  [elsewhere.key]: elsewhere.ref,
+                })
+              : t(said.done, said.values)}
+          </span>
         </p>
       );
+    }
     const cancelled = said.failed === 'writeCancelled';
     return (
       <div
@@ -777,7 +773,16 @@ export function GitPanel({
         {said.detail && said.failed !== 'stateChanged' ? (
           <details className="text-muted-foreground">
             <summary className="cursor-pointer">{t('gitOutput')}</summary>
-            <code className="select-text whitespace-pre-wrap break-words">{said.detail}</code>
+            <pre
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling output is reached by keyboard
+              tabIndex={0}
+              className={cn(
+                'm-0 mt-1 max-h-40 select-text overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted px-3 py-2 font-mono text-foreground',
+                focusRing,
+              )}
+            >
+              {said.detail}
+            </pre>
           </details>
         ) : null}
       </div>
@@ -797,64 +802,96 @@ export function GitPanel({
         onCommand={(command) => execute(command, true)}
         said={notice('sequence')}
         {...(mergeBranch ? { preferredBranch: mergeBranch } : {})}
+        openReview={Boolean(arrival && arrival.branch === mergeBranch && arrival.under === status)}
       />
     ) : null;
   const head = status?.head;
   const pushed = keptInput<{ branch: string; head: string | null }>(pushedKey(sessionId));
+  const pushRemote = status?.pushRemotes?.find((row) => row.remote === remote);
+  const diverged = Boolean(upstream?.ahead && upstream.behind);
+  const sendable =
+    writable && remote && head?.branch && !head.detached && !head.unborn && !sequence?.sequence
+      ? { remote, branch: head.branch }
+      : null;
+  const unmoved =
+    (pushed?.branch === head?.branch && pushed?.head === head?.oid) ||
+    (copied?.sessionId === sessionId && copied.base === head?.oid);
+  const firstCount = upstream ? null : (pushRemote?.firstPushCommitCount ?? null);
   const push =
-    !writable ||
-    !remote ||
-    !head?.branch ||
-    head.detached ||
-    head.unborn ||
-    sequence?.sequence ||
-    eligible
+    !sendable || eligible
       ? null
-      : upstream && upstreamBranch === head.branch
+      : upstream && upstreamBranch === sendable.branch
         ? upstream.ahead === 0
           ? null
-          : { remote, branch: head.branch, count: upstream.ahead, behind: upstream.behind ?? 0 }
-        : (pushed?.branch === head.branch && pushed.head === head.oid) ||
-            (copied?.sessionId === sessionId && copied.base === head.oid)
+          : { ...sendable, count: upstream.ahead, behind: upstream.behind ?? 0 }
+        : firstCount === 0 || (firstCount === null && unmoved)
           ? null
-          : { remote, branch: head.branch, count: null, behind: 0, publish: true };
-  const pushing = busy?.kind === 'push' && areaOf(busy) === 'action';
+          : { ...sendable, count: firstCount, behind: 0, publish: true };
+  const rewrite = sendable && eligible && status?.rewrittenPush ? status.rewrittenPush : null;
+  const pushing = busy?.kind === 'push';
   const sendPush = (value: { remote: string; branch: string }) =>
     void change({ kind: 'push', remote: value.remote, branch: value.branch, runHooks });
+  const reasonId = `${id}-held`;
+  const heldBy = push?.behind || unconfirmed || (busy && !pushing) ? reasonId : undefined;
+  const cancelPush =
+    pushing && busy ? (
+      <Button
+        type="button"
+        variant="tertiary"
+        onClick={() => void workspaces?.cancelGitOperation?.(sessionId, busy.operationId)}
+      >
+        {t('cancel')}
+      </Button>
+    ) : null;
   const pushControl = (variant: 'primary' | 'tertiary') =>
-    push ? (
+    rewrite && sendable ? (
+      <>
+        <Button
+          type="button"
+          variant={variant}
+          tone="warning"
+          disabled={stopped}
+          aria-describedby={heldBy}
+          onClick={() => setRewriting({ ...rewrite, ...sendable })}
+        >
+          {pushing ? t('pushing') : t('pushRewritten')}
+        </Button>
+        {cancelPush}
+      </>
+    ) : push ? (
       <>
         <Button
           type="button"
           variant={variant}
           disabled={stopped || push.behind > 0}
+          aria-describedby={heldBy}
           onClick={() => {
-            const isDefault =
-              defaultBranchRead?.branch === push.branch
-                ? defaultBranchRead.isDefault
-                : push.branch === 'main' || push.branch === 'master';
-            if (isDefault) setAsking({ ...push, head: head?.oid ?? null });
+            if (pushRemote?.defaultBranch === push.branch && !keptInput(defaultPushKey(sessionId)))
+              setAsking({
+                ...push,
+                count: 'publish' in push ? null : push.count,
+                head: head?.oid ?? null,
+              });
             else sendPush(push);
           }}
         >
           {pushing
             ? t('pushing')
-            : 'publish' in push
-              ? t('publish', { remote: push.remote })
-              : push.count === null
-                ? t('push')
-                : t('pushCount', { count: push.count })}
+            : push.count !== null
+              ? t('pushCount', { count: push.count })
+              : 'publish' in push
+                ? t('publish', { remote: push.remote })
+                : t('push')}
         </Button>
-        {pushing && busy ? (
-          <Button
-            type="button"
-            variant="tertiary"
-            onClick={() => void workspaces?.cancelGitOperation?.(sessionId, busy.operationId)}
-          >
-            {t('cancel')}
-          </Button>
-        ) : null}
+        {cancelPush}
       </>
+    ) : null;
+  const toParent = source === 'session' ? parentLink : undefined;
+  const mergeControl = (variant: 'primary' | 'tertiary') =>
+    toParent ? (
+      <Button variant={variant} render={toParent}>
+        {t('mergeIntoParent')}
+      </Button>
     ) : null;
   const hooksSwitch = (
     <Switch
@@ -909,10 +946,13 @@ export function GitPanel({
               </span>
             ) : null}
             {upstream ? (
-              <span className="break-all font-mono text-muted-foreground">
-                <span aria-hidden="true">→ </span>
-                <span className="sr-only">{t('upstream')}: </span>
-                {upstream.name}
+              <span className="break-all font-mono text-muted-foreground" title={upstream.name}>
+                <span className="sr-only">
+                  {t('upstream')}: {upstream.name}
+                </span>
+                <span aria-hidden="true">
+                  {`→ ${upstreamBranch === status.head.branch ? upstream.name.split('/')[0] : upstream.name}`}
+                </span>
               </span>
             ) : (
               <span className="text-muted-foreground">{t('noUpstream')}</span>
@@ -933,9 +973,11 @@ export function GitPanel({
               </span>
             ) : null}
           </div>
-          {writable ? (
+          {writable || toParent ? (
             <div className="flex min-w-0 flex-col gap-2 empty:hidden">
-              {sequence?.sequence ? (
+              {!writable ? (
+                <div className="flex">{mergeControl('primary')}</div>
+              ) : sequence?.sequence ? (
                 sequenceControls
               ) : staged.length ? (
                 <form
@@ -976,24 +1018,29 @@ export function GitPanel({
                         {t('cancel')}
                       </Button>
                     ) : null}
-                    {pushControl('tertiary')}
+                    {mergeControl('tertiary') ?? pushControl('tertiary')}
                     {hooksSwitch}
                   </div>
                 </form>
-              ) : push ? (
+              ) : toParent || push || rewrite ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  {pushControl('primary')}
+                  {mergeControl('primary')}
+                  {pushControl(toParent ? 'tertiary' : 'primary')}
                   {!runHooks || (said && 'failed' in said && said.failed === 'hookFailedPush')
                     ? hooksSwitch
                     : null}
                 </div>
               ) : null}
               {push && push.behind > 0 ? (
-                <p className="text-caption text-muted-foreground">
+                <p id={reasonId} className="text-caption text-muted-foreground">
                   {t('pushDiverged', { count: push.behind })}
                 </p>
+              ) : heldBy && !unconfirmed ? (
+                <span id={reasonId} className="sr-only">
+                  {t('changing')}
+                </span>
               ) : null}
-              {notice('action')}
+              {writable ? notice('action') : null}
             </div>
           ) : null}
           {writable ? (
@@ -1055,37 +1102,21 @@ export function GitPanel({
                     >
                       {t('fetch')}
                     </Button>
-                    <Button
-                      variant="tertiary"
-                      disabled={!status.head.branch || stopped}
-                      onClick={() =>
-                        void change({
-                          kind: 'pull',
-                          remote,
-                          branch: upstreamBranch || (status.head.branch ?? ''),
-                        })
-                      }
-                    >
-                      {t('pull')}
-                    </Button>
-                    {status.rewrittenPush?.eligible && remote === 'origin' && status.head.branch ? (
+                    {diverged ? null : (
                       <Button
                         variant="tertiary"
-                        tone="warning"
-                        disabled={stopped}
+                        disabled={!status.head.branch || stopped}
                         onClick={() =>
-                          status.rewrittenPush &&
-                          status.head.branch &&
-                          setRewriting({
-                            ...status.rewrittenPush,
+                          void change({
+                            kind: 'pull',
                             remote,
-                            branch: status.head.branch,
+                            branch: upstreamBranch || (status.head.branch ?? ''),
                           })
                         }
                       >
-                        {t('pushRewritten')}
+                        {t('pull')}
                       </Button>
-                    ) : null}
+                    )}
                   </div>
                 ) : null}
                 {notice('remote')}
@@ -1106,7 +1137,7 @@ export function GitPanel({
               role="status"
               className="flex flex-wrap items-center gap-2 text-caption text-warning"
             >
-              <span>{t('unconfirmed')}</span>
+              <span id={push?.behind ? undefined : reasonId}>{t('unconfirmed')}</span>
               <Button
                 variant="tertiary"
                 disabled={Boolean(busy)}
@@ -1305,6 +1336,7 @@ export function GitPanel({
         onKeep={() => setAsking(null)}
         onConfirm={(value) => {
           setAsking(null);
+          keepInput(defaultPushKey(sessionId), true);
           sendPush(value);
         }}
       />
