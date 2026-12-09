@@ -68,7 +68,7 @@ const open: PullRequestView = {
 };
 
 function Harness() {
-  const view = useWorkView('s1', true, '');
+  const view = useWorkView('s1', '');
   return view ? <WorkEntry sessionId="s1" view={view} /> : null;
 }
 
@@ -345,4 +345,38 @@ it('has no chip without a copy on a branch, and the branch alone when GitHub is 
   expect(f.chip()?.textContent).toBe('corral/fix-abc123');
   await f.reveal();
   expect(document.body.textContent).toContain('PullRequests.ghMissing');
+});
+
+it('shows staged shipping in the conversation work-chip popover without running it on open', async () => {
+  const target = {
+    kind: 'session',
+    hostId: 'host',
+    projectId: 'project',
+    bindingId: 'binding',
+    sessionId: 's1',
+    copyGeneration: 1,
+  };
+  const change = vi.fn();
+  const gitStatus = vi.fn(async () => ({
+    target,
+    head: { branch: unopened.branch, oid: PR_HEAD, upstream: null },
+    indexHash: 'd'.repeat(64),
+    remotes: ['origin'],
+    pushRemotes: [{ remote: 'origin', defaultBranch: 'main', firstPushCommitCount: 1 }],
+    entries: [{ kind: 'ordinary', path: 'to-ship.ts', indexStatus: 'M', worktreeStatus: '.' }],
+  }));
+  const f = await render(unopened, {
+    gitStatus,
+    gitChange: change,
+    gitShipProgress: vi.fn(),
+    projectGitAuthor: async () => ({
+      source: 'git',
+      author: { name: 'Pat', email: 'pat@example.test' },
+    }),
+  });
+  expect(gitStatus).not.toHaveBeenCalled();
+  await f.reveal();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('to-ship.ts'));
+  expect(f.button('Git.ship.commitPushPr')).toBeDefined();
+  expect(change).not.toHaveBeenCalled();
 });

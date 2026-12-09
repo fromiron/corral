@@ -5539,6 +5539,54 @@
     "issueSource": "Issue"
   },
   "Git": {
+    "rebaseOnto": "Rebase onto {branch}",
+    "ship": {
+      "commitPushPr": "Commit, push and open PR",
+      "commitPush": "Commit and push",
+      "selectFiles": "Select files to commit",
+      "commit": "Commit",
+      "push": "Push",
+      "pr": "Open PR",
+      "progress": "Ship progress",
+      "skipped": "Skipped",
+      "pending": "Pending",
+      "running": "In progress",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "uncertain": "Unconfirmed",
+      "succeeded": "Done",
+      "retryPr": "Retry opening PR",
+      "checkPr": "Check PR",
+      "checkStatus": "Check status",
+      "error": {
+        "changed": "The branch or staged files changed.",
+        "message": "Enter a commit message.",
+        "author": "Enter the Git author.",
+        "failed": "This step failed.",
+        "remote": "Could not read the pull request.",
+        "unknown": "The result is unconfirmed."
+      }
+    },
+    "history": {
+      "source": "Comparison source",
+      "working": "Working changes",
+      "commits": "Commits",
+      "compareBranch": "Compare branch",
+      "whitespace": "Ignore whitespace",
+      "wrap": "Wrap lines",
+      "more": "Show more",
+      "noCommits": "No commits",
+      "changed": "The comparison changed.",
+      "missing": "The comparison is unavailable.",
+      "failed": "Could not read the comparison.",
+      "partial": "Patch truncated",
+      "recentLimit": "Showing the latest 100 commits."
+    },
+    "retry": "Retry",
+    "baseMissing": "That branch is no longer available. Choose another base branch.",
+    "baseBranch": "Base branch",
+    "originalHead": "Original HEAD",
+    "moreBranches": "More branches",
     "title": "Git",
     "source": "Repository source",
     "sessionSource": "Worktree",
@@ -7606,6 +7654,30 @@
     }
   },
   "PullRequests": {
+    "settlement": {
+      "mergePr": "Merge PR",
+      "merge": "Merge",
+      "confirmMerge": "Merge PR #{number}?",
+      "mergeCommit": "Merge commit",
+      "headAtMerge": "Head at merge",
+      "deleteBranch": "Delete remote branch",
+      "confirmDelete": "Delete remote branch?",
+      "delete": "Delete",
+      "deleted": "Remote branch deleted",
+      "copy": "Copy PR link",
+      "check": "Check result",
+      "sending": "Sending…",
+      "error": {
+        "changed": "The reviewed PR changed.",
+        "notPushed": "This Worktree has no confirmed push for that PR head.",
+        "notMergeable": "GitHub cannot merge this PR.",
+        "checks": "The PR checks have not all passed.",
+        "child": "An open PR uses this branch as its base.",
+        "keep": "This branch cannot be deleted.",
+        "failed": "The request failed.",
+        "unknown": "The result is unconfirmed."
+      }
+    },
     "terminalLogin": "Sign in from the terminal",
     "number": "PR #{number}",
     "state": {
