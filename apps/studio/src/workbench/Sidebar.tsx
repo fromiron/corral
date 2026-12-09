@@ -713,7 +713,7 @@ export const Sidebar = memo(function Sidebar({
               </span>
             </Button>
           ) : null}
-          <Tooltip content={tw('collapseSidebar')} shortcut={shortcutLabel('view.sidebar')}>
+          <Tooltip escapeThrough content={tw('collapseSidebar')} shortcut={shortcutLabel('view.sidebar')}>
             <Button
               variant="ghost"
               size="icon-compact"
@@ -769,7 +769,7 @@ export const Sidebar = memo(function Sidebar({
               <SidebarMenuItem>
                 {newShortcut ? (
                   // The row already says what it does; its tooltip adds only the shortcut.
-                  <Tooltip content={null} shortcut={newShortcut}>
+                  <Tooltip escapeThrough content={null} shortcut={newShortcut}>
                     {newConversation}
                   </Tooltip>
                 ) : (
@@ -804,7 +804,7 @@ export const Sidebar = memo(function Sidebar({
           </SidebarGroup>
           <SidebarGroup {...projectActions.drop}>
             <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
-            <Tooltip content={shell('newProject')}>
+            <Tooltip escapeThrough content={shell('newProject')}>
               <SidebarGroupAction
                 aria-label={shell('newProject')}
                 render={<Link to="/projects" hash="new-project" />}
@@ -923,7 +923,7 @@ export const Sidebar = memo(function Sidebar({
                           open={openMenu === projectMenu}
                           onOpenChange={(open) => setOpenMenu(open ? projectMenu : null)}
                         >
-                          <Tooltip content={shell('projectActions', { name })}>
+                          <Tooltip escapeThrough content={shell('projectActions', { name })}>
                             <MenuTrigger
                               render={
                                 <SidebarMenuAction
@@ -939,7 +939,7 @@ export const Sidebar = memo(function Sidebar({
                             {projectItems(project.projectId)}
                           </MenuPopup>
                         </Menu>
-                        <Tooltip content={t('toggleProject', { name })}>
+                        <Tooltip escapeThrough content={t('toggleProject', { name })}>
                           <SidebarMenuAction
                             aria-label={t('toggleProject', { name })}
                             aria-expanded={!folded}
@@ -1114,7 +1114,7 @@ export const Sidebar = memo(function Sidebar({
                                   setOpenMenu(open ? session.sessionId : null)
                                 }
                               >
-                                <Tooltip content={t('sessionActions', { title: session.title })}>
+                                <Tooltip escapeThrough content={t('sessionActions', { title: session.title })}>
                                   <MenuTrigger
                                     render={
                                       <SidebarMenuAction
