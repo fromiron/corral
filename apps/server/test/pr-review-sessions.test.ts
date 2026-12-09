@@ -411,6 +411,48 @@ it.each(['pr-only', 'collision'])(
   },
 );
 
+it('a message branch requires its own repository content review even when the project trusted identical inputs', async () => {
+  const f = await fixture(false, undefined, undefined, [sourceCheck]);
+  await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
+  writeChecks(f.original, [sourceCheck]);
+  f.git('add', '-f', '.corral/checks.json');
+  f.git('commit', '-qm', 'checked project input');
+  const project = await f.automation.sharedConfig('default');
+  await f.automation.trustSharedConfig('default', project.diskHash!);
+  const made = await f.sessions.createSession({ projectId: 'default', title: 'Message origin' });
+  assert(made.ok);
+  const parent = made.session.sessionId;
+  await f.api.createWorktree(parent);
+  const allowed = await f.api.verify(parent, sourceCheck.id);
+  expect((await f.files.waitVerification(allowed.verificationId)).verdict).toBe('pass');
+  const source = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'normal_source',
+    mode: 'mock',
+    sessionId: parent,
+    definition: linearCorral(['writer']),
+  });
+  assert(source.runId);
+  await vi.waitFor(
+    () =>
+      expect(f.server.coordinator.getSnapshot(source.runId!).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  const opened = await f.request('sessions/' + parent + '/branch-drafts', {
+    commandId: 'from_work',
+    anchor: { kind: 'request', runId: source.runId },
+  });
+  expect(opened.status).toBe(201);
+  const child = opened.body.sessionId;
+  await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
+    code: 'REPOSITORY_TRUST_REQUIRED',
+  });
+  const own = await f.automation.reviewSharedConfig(child);
+  await f.automation.trustReviewSharedConfig(child, own.diskHash!);
+  const verified = await f.api.verify(child, sourceCheck.id);
+  expect((await f.files.waitVerification(verified.verificationId)).verdict).toBe('pass');
+});
+
 it('a message branch of a reviewed PR has its own content decision after its parent is deleted', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);
   const parent = (await f.create()).body.session.sessionId;

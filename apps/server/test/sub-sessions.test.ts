@@ -1679,6 +1679,30 @@ describe('conversation branch drafts', () => {
     expect(readFileSync(join(s.original, 'a.txt'), 'utf8')).toBe('Changed after opening');
   });
 
+  it('returns an editable request when a referenced result was already deleted, with the missing input identified', async () => {
+    const s = await fixture();
+    const peer = await s.repository.createSession({
+      projectId: 'default',
+      title: 'Reference source',
+    });
+    assert(peer.ok);
+    const other = s.start('other_turn', peer.session.sessionId, 'Reference text'),
+      version = await s.finish(other);
+    const ref = { kind: 'result' as const, runId: other, artifactVersionId: version };
+    const run = s.start('linked_request', s.parent, 'Edit this text', [ref]);
+    await s.finish(run);
+    const state = await s.repository.getSession(peer.session.sessionId);
+    assert(state);
+    await s.repository.deleteSession(peer.session.sessionId, { expectedRevision: state.revision });
+    const open = await s.draft(s.parent, 'unavailable_input', { kind: 'request', runId: run });
+    expect(open.status).toBe(201);
+    expect((await open.json()).composer).toEqual({
+      text: 'Edit this text',
+      references: [],
+      unavailableReferences: [ref],
+    });
+  });
+
   it('includes exactly the anchored final answer and supports independent siblings and nested cuts', async () => {
     const s = await fixture();
     const first = s.start('first', s.parent, 'First'),
@@ -1736,12 +1760,114 @@ describe('conversation branch drafts', () => {
     ).toBe(404);
   });
 
+  it('resumes a disconnected open with its reserved child and file tree after the parent changes', async () => {
+    const s = await fixture(),
+      release = new Gate(),
+      reserved = new Gate();
+    const prepare = WorkspaceService.prototype.prepareDraftCopy;
+    let childId = '';
+    const held = vi
+      .spyOn(WorkspaceService.prototype, 'prepareDraftCopy')
+      .mockImplementation(async function (this: WorkspaceService, ...args) {
+        childId = args[0];
+        reserved.open();
+        await release.wait();
+        return prepare.apply(this, args);
+      });
+    try {
+      const run = s.start('before_open', s.parent, 'Source');
+      await s.finish(run);
+      const anchor = { kind: 'request', runId: run },
+        commandId = 'lost_open';
+      writeFileSync(join(s.original, 'at-open'), 'reserved');
+      const abort = new AbortController();
+      const incoming = s.call(s.server.url + '/api/v1/sessions/' + s.parent + '/branch-drafts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commandId, anchor }),
+        signal: abort.signal,
+      });
+      const disconnected = expect(incoming).rejects.toMatchObject({ name: 'AbortError' });
+      await reserved.wait();
+      abort.abort();
+      await disconnected;
+      expect((await s.get('/sessions/' + childId + '/branch-draft')).status).toBe(409);
+      const premature = s.server.coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'too_early',
+        mode: 'mock',
+        sessionId: childId,
+        definition: linearCorral(['writer']),
+      });
+      expect(premature.receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
+      const changed = await s.draft(s.parent, commandId, {
+        kind: 'answer',
+        runId: run,
+        artifactVersionId: 'other_result',
+      });
+      expect((await changed.json()).error.code).toBe('IDEMPOTENCY_CONFLICT');
+      writeFileSync(join(s.original, 'at-open'), 'after disconnect');
+      const retry = s.draft(s.parent, commandId, anchor);
+      release.open();
+      const response = await retry;
+      expect(response.status).toBe(200);
+      expect((await response.json()).sessionId).toBe(childId);
+      expect(readFileSync(join(s.copy(childId), 'at-open'), 'utf8')).toBe('reserved');
+      expect(s.server.coordinator.listRuns()).toHaveLength(1);
+    } finally {
+      release.open();
+      held.mockRestore();
+    }
+  });
+
+  it('opens a fileless draft and refuses a trusted non-Git direct folder without sharing it', async () => {
+    const s = await fixture();
+    const project = await s.repository.createProject({ name: 'Text only' });
+    assert(project.ok);
+    const parent = await s.repository.createSession({
+      projectId: project.project.projectId,
+      title: 'No folder',
+    });
+    assert(parent.ok);
+    const id = parent.session.sessionId,
+      run = s.start('plain', id, 'Work without files');
+    await s.finish(run);
+    const anchor = { kind: 'request', runId: run };
+    const bare = await s.draft(id, 'fileless', anchor);
+    expect(bare.status).toBe(201);
+    expect((await bare.json()).files).toEqual({
+      kind: 'current',
+      source: 'none',
+      head: null,
+      tree: null,
+    });
+    const folder = join(s.root, 'non-git');
+    mkdirSync(folder);
+    await s.workspaces.bind(project.project.projectId, folder);
+    const untrusted = await s.draft(id, 'untrusted', anchor);
+    expect((await untrusted.json()).error.code).toBe('REPOSITORY_TRUST_REQUIRED');
+    await s.workspaces.configure(project.project.projectId, { trusted: true });
+    const denied = await s.draft(id, 'no_independent_copy', anchor);
+    expect((await denied.json()).error.code).toBe('CAPABILITY_DENIED');
+    expect(await s.repository.listSessions(project.project.projectId)).toHaveLength(2);
+  });
+
   it('rejects the active writer and a missing or wrong checkpoint without creating a child', async () => {
     const hold = new Gate();
     const s = await fixture(hold);
     try {
       await s.workspaces.createWorktree(s.parent);
-      const run = s.start('waiting', s.parent, 'Hold'),
+      const started = await s.post('/runs/auto', {
+        schemaVersion: '0.1',
+        sessionId: s.parent,
+        commandId: 'waiting',
+        brief: 'Hold',
+        team: 'none',
+        choice: { modelProfile: 'model-a' },
+        mode: 'mock',
+      });
+      expect(started.status).toBe(201);
+      const run = (await started.json()).runId,
         anchor = { kind: 'request', runId: run };
       const blocked = await s.draft(s.parent, 'while_active', anchor);
       expect(blocked.status).toBe(409);
