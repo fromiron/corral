@@ -306,3 +306,110 @@ describe('the run session', () => {
     session.getState().dispose();
   });
 });
+
+// features/permission-surface.md "대화 동안 허용", "직접 모드".
+describe('a decision for the conversation', () => {
+  it.each(['en', 'ko'] as const)('says so in its result line (%s)', async (locale) => {
+    const messages = locale === 'ko' ? ko : en;
+    const { container } = show(
+      {
+        appr_conversation: approval('appr_conversation', 'approved', 'artv_0007', 'conversation'),
+        appr_next: approval('appr_next', 'pending', 'artv_0009'),
+      },
+      locale,
+    );
+    await vi.waitFor(() =>
+      expect(screen.getByTestId('approved-appr_conversation').textContent).toBe(
+        messages.Approvals.doneToolConversation.replace(
+          '{call}',
+          `${messages.Turn.tool.run_command} · npm test`,
+        ),
+      ),
+    );
+    expect(visibleText(container)).not.toMatch(RAW_ID);
+  });
+
+  it('a waiting card it covered leaves without a result line of its own', async () => {
+    const covered = {
+      ...approval('appr_covered', 'approved', 'artv_0010'),
+      reason: 'allowed_for_conversation' as const,
+    };
+    show({
+      appr_conversation: approval('appr_conversation', 'approved', 'artv_0007', 'conversation'),
+      appr_covered: covered as ReturnType<typeof approval>,
+      appr_next: approval('appr_next', 'pending', 'artv_0009'),
+    });
+    await vi.waitFor(() => expect(screen.getByTestId('approved-appr_conversation')).toBeVisible());
+    expect(screen.queryByTestId('approved-appr_covered')).toBeNull();
+  });
+
+  it.each([
+    ['STALE_CONTROL_REVISION', 'The run changed in the meantime'],
+    ['APPROVAL_STALE', 'already closed'],
+    ['LIMIT_REACHED', 'in a moment'],
+  ] as const)(
+    'a refused decision (%s) says what to do next, not the server’s sentence',
+    async (code, words) => {
+      show(
+        { approval_tool: approval('approval_tool', 'pending', 'tool_body') },
+        'en',
+        vi.fn(
+          async () =>
+            ({ status: 'rejected', error: { code, message: 'raw server sentence' } }) as Receipt,
+        ),
+      );
+      const button = screen.getByRole('button', { name: 'Allow for this conversation' });
+      await vi.waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      const refusal = await screen.findByRole('alert');
+      expect(refusal.textContent).toContain(words);
+      expect(refusal.textContent).not.toContain('raw server sentence');
+    },
+  );
+});
+
+describe('a call that has no restore point', () => {
+  it.each([
+    ['en', 'git_unavailable'],
+    ['ko', 'git_unavailable'],
+    ['en', 'capture_limit'],
+    ['ko', 'capture_limit'],
+  ] as const)(
+    'says in one line what cannot be promised and is allowed once only (%s, %s)',
+    async (locale, why) => {
+      const messages = locale === 'ko' ? ko : en;
+      const pending = approval('approval_tool', 'pending', 'tool_body');
+      show(
+        {
+          approval_tool: {
+            ...pending,
+            tool: { ...pending.tool, allowScopes: ['once'], restorePointUnavailable: why },
+          } as never,
+        },
+        locale,
+      );
+      const card = screen.getByTestId('approval-approval_tool');
+      await vi.waitFor(() =>
+        expect(
+          within(card).getByRole('button', { name: messages.Approvals.approveTool }),
+        ).toBeEnabled(),
+      );
+      expect(card.querySelectorAll('[data-no-restore-point]')).toHaveLength(1);
+      expect(card.textContent).toContain(messages.Approvals.noRestorePoint[why]);
+      expect(
+        [...card.querySelectorAll<HTMLElement>('[data-approval-action]')].map(
+          (button) => button.dataset.approvalAction,
+        ),
+      ).toEqual(['decline', 'primary']);
+    },
+  );
+
+  it('an ordinary call says nothing about restore points', async () => {
+    show({ approval_tool: approval('approval_tool', 'pending', 'tool_body') });
+    const card = screen.getByTestId('approval-approval_tool');
+    await vi.waitFor(() =>
+      expect(within(card).getByRole('button', { name: 'Allow once' })).toBeEnabled(),
+    );
+    expect(card.querySelector('[data-no-restore-point]')).toBeNull();
+  });
+});

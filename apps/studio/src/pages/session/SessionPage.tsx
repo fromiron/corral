@@ -6,6 +6,7 @@ import {
   type AnswerHost,
   AnswerHostContext,
   Button,
+  RunNumberContext,
   SidePanelFrame,
   type TabsClosableHandle,
   Tooltip,
@@ -298,6 +299,10 @@ function WorkSessionPage() {
   // The conversation's runs, oldest first, once a listing asked since entering it answered; kept
   // while later listings (asked for another run) are on their way.
   const runIdsKey = runs.map((run) => run.runId).join(',');
+  const runNumber = useMemo(() => {
+    const ids = runIdsKey.split(',');
+    return (runId: string) => ids.indexOf(runId) + 1 || null;
+  }, [runIdsKey]);
   const [latched, setLatched] = useState<{ sessionId: string; ids: string[] } | null>(null);
   useEffect(() => {
     if (!listed) return;
@@ -1472,6 +1477,7 @@ function WorkSessionPage() {
         }}
       >
         <SessionContexts
+          runNumber={runNumber}
           answerHost={answerHost}
           composerAnnotate={composerAnnotate}
           livePreviews={livePreviews}
@@ -1676,22 +1682,28 @@ function RunTab({
 }
 
 function SessionContexts({
+  runNumber,
   answerHost,
   composerAnnotate,
   livePreviews,
   children,
 }: {
+  runNumber: (runId: string) => number | null;
   answerHost: AnswerHost;
   composerAnnotate: ComposerAnnotateRegistry;
   livePreviews: LivePreviews | null;
   children: ReactNode;
 }) {
   return (
-    <AnswerHostContext.Provider value={answerHost}>
-      <ComposerAnnotateContext.Provider value={composerAnnotate}>
-        <LivePreviewsContext.Provider value={livePreviews}>{children}</LivePreviewsContext.Provider>
-      </ComposerAnnotateContext.Provider>
-    </AnswerHostContext.Provider>
+    <RunNumberContext.Provider value={runNumber}>
+      <AnswerHostContext.Provider value={answerHost}>
+        <ComposerAnnotateContext.Provider value={composerAnnotate}>
+          <LivePreviewsContext.Provider value={livePreviews}>
+            {children}
+          </LivePreviewsContext.Provider>
+        </ComposerAnnotateContext.Provider>
+      </AnswerHostContext.Provider>
+    </RunNumberContext.Provider>
   );
 }
 
