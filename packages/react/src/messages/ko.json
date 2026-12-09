@@ -1570,6 +1570,7 @@
       "failed": "도구가 일을 끝내지 못했습니다.",
       "inputRefused": "이 검색·문서 요청은 받아들여지지 않아 보내지 않았습니다.",
       "inputFailed": "요청은 보냈지만 쓸 수 있는 응답을 받지 못했습니다.",
+      "checkCapacity": "검사를 돌릴 자리가 없어 시작하지 못했습니다.",
       "checkNotStarted": "검사를 시작하지 못했습니다.",
       "terminationUnconfirmed": "프로세스가 끝났는지 확인하지 못했습니다.",
       "other": "이 호출은 끝까지 실행되지 않았습니다."

@@ -1570,6 +1570,7 @@
       "failed": "The tool could not finish the work.",
       "inputRefused": "This search or document request was not accepted, so it was not sent.",
       "inputFailed": "The request went out, but no usable response came back.",
+      "checkCapacity": "There was no capacity free to run the check, so it did not start.",
       "checkNotStarted": "The check could not start.",
       "terminationUnconfirmed": "Corral could not confirm that the process ended.",
       "other": "This call did not run to the end."
