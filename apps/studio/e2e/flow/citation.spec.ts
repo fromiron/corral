@@ -817,7 +817,9 @@ test('the quote key binds in settings, and a browser’s Alt key is refused', as
   corral,
 }) => {
   await corral.open('/settings?section=shortcuts');
-  const row = page.getByRole('button', { name: /Quote the selected reply text/ });
+  const row = page.getByRole('button', {
+    name: /, change shortcut for Quote the selected reply text$/,
+  });
   await expect(row).toBeVisible();
   const stored = () => page.evaluate(() => localStorage.getItem('corral:shortcuts:v1:web'));
   // A key the browser keeps with Alt: refused, nothing saved.

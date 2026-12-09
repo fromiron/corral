@@ -50,7 +50,7 @@ export function SidebarConversationActions({
     if (settled && !retained) return null;
     const label = t(retained ? 'undoSettle' : 'settle');
     return (
-      <Tooltip content={label}>
+      <Tooltip escapeThrough content={label}>
         <SidebarMenuAction
           type="button"
           className={

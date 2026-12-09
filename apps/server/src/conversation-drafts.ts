@@ -156,7 +156,13 @@ export class ConversationDrafts {
     })();
     if (!source) return { request: null, answer: null };
     const { selected, inherited } = source;
-    this.files.draftFileSource(parentId);
+    try {
+      this.files.draftFileSource(parentId);
+    } catch (error) {
+      if (error instanceof ToolRefusal && error.code === 'REPOSITORY_TRUST_REQUIRED')
+        return { request: null, answer: null };
+      throw error;
+    }
     const point = async (anchor: BranchMessageAnchor) => ({
       anchor,
       checkpoint: inherited ? null : await this.files.draftCheckpoint(parentId, anchor),

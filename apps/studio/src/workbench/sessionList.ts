@@ -70,8 +70,13 @@ export interface LivePresence {
   unheld?: boolean;
 }
 
-const startsNext = (session: WorkSession) =>
-  session.autoStart && session.entries.some((entry) => entry.state === 'queued');
+const startsNext = (session: WorkSession, listed: ReadonlySet<string>) =>
+  session.autoStart &&
+  session.entries.some(
+    (entry) =>
+      entry.state === 'queued' ||
+      (entry.state === 'started' && entry.runId !== null && !listed.has(entry.runId)),
+  );
 
 /** `sessionPresences` with each state's run, which the exit grace keys its holds by. */
 export function sessionLiveStates(
@@ -80,6 +85,7 @@ export function sessionLiveStates(
   followed?: FollowedRuns,
 ): Map<string, LivePresence> {
   const latest = latestRunsBySession(runs);
+  const listed = new Set(runs.map((run) => run.runId));
   return new Map(
     sessions.map((session) => {
       const run = latest.get(session.sessionId);
@@ -88,7 +94,7 @@ export function sessionLiveStates(
         {
           presence: presenceOf(session, run, false, followed),
           runId: run?.runId ?? null,
-          unheld: Boolean(run && followed?.has(run.runId) && !startsNext(session)),
+          unheld: Boolean(run && followed?.has(run.runId) && !startsNext(session, listed)),
         },
       ];
     }),

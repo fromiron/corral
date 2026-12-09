@@ -186,7 +186,9 @@ test('the meta line says what became of each message and moves nothing', async (
   await first.reached;
   await waitForStill(page);
   const items = page.locator('[data-chat-item]');
-  const message = (text: string) => items.filter({ hasText: text });
+  // The item whose own message says it: a run row's log may also quote an instruction.
+  const message = (text: string) =>
+    items.filter({ has: page.locator('p').getByText(text, { exact: true }) });
   const status = (text: string) => message(text).getByTestId('entry-status').first();
 
   // A join with a text file: waiting, then read.
@@ -430,7 +432,7 @@ test('a page opened again while the run goes follows the instruction to its end'
   await box.press('Enter');
   const status = page
     .locator('[data-chat-item]')
-    .filter({ hasText: 'Run the tests too' })
+    .filter({ has: page.locator('p').getByText('Run the tests too', { exact: true }) })
     .getByTestId('entry-status')
     .first();
   await expect(status).toHaveText(/^Waiting to join/);

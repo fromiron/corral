@@ -1175,7 +1175,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
               // still, the chip clips its own marks at its edge rather than draw them over the
               // next control.
               toolbar === 'single' &&
-                'flex-nowrap items-end sm:items-center [&_[data-slot=model-picker-name]]:truncate [&_[data-slot=model-picker-trigger]]:min-w-0 [&_[data-slot=model-picker-trigger]]:overflow-x-clip [&_[data-slot=model-picker]]:min-w-0',
+                'flex-nowrap items-end sm:items-center sm:[&_[data-slot=model-picker-name]]:truncate sm:[&_[data-slot=model-picker-trigger]]:min-w-0 sm:[&_[data-slot=model-picker-trigger]]:overflow-x-clip sm:[&_[data-slot=model-picker]]:min-w-0',
               // Compact scales every button in the row (slots are
               // consumer-authored) down to 24px. The model chip keeps 24px as its least
               // height: a name it cannot fit takes another line instead of being cut.

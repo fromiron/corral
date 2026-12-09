@@ -182,6 +182,29 @@ test('the tail gap is measured from the last block the tail selector names', asy
   expect(result.maxContainerShiftPx).toBe(0);
 });
 
+test('the last block’s bottom margin is its own room, as its padding would be', async ({
+  page: tab,
+}) => {
+  await tab.setContent(page);
+  await tab.evaluate(() => {
+    const last = [...document.querySelectorAll('[data-chat-item]')].at(-1) as HTMLElement;
+    last.style.paddingBottom = '16px';
+  });
+  const probe = createProbe(tab, { tailSelector: '[data-chat-item], [data-pending-tray]' });
+  await probe.start('tray');
+  await tab.evaluate(() => {
+    const last = [...document.querySelectorAll('[data-chat-item]')].at(-1) as HTMLElement;
+    last.style.paddingBottom = '0';
+    const tray = document.createElement('div');
+    tray.setAttribute('data-pending-tray', '');
+    tray.style.height = '0';
+    tray.style.marginBottom = '16px';
+    last.after(tray);
+  });
+  const result = await probe.stop();
+  expect(result.maxTailGapChangePx).toBe(0);
+});
+
 /** A page whose `moving` element shifts by 4px every 50ms, for `forMs` (or for good). */
 function movingPage(moving: string, forMs?: number) {
   // The item is tall enough that a moving part stays inside it and moves nothing else.

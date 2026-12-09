@@ -1900,6 +1900,10 @@ describe('conversation branch drafts', () => {
     const folder = join(s.root, 'non-git');
     mkdirSync(folder);
     await s.workspaces.bind(project.project.projectId, folder);
+    expect(await s.points(id, run)).toEqual({
+      status: 200,
+      body: { request: null, answer: null },
+    });
     const untrusted = await s.draft(id, 'untrusted', anchor);
     expect((await untrusted.json()).error.code).toBe('REPOSITORY_TRUST_REQUIRED');
     await s.workspaces.configure(project.project.projectId, { trusted: true });

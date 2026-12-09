@@ -125,7 +125,7 @@ async function startRun(page: Page, definition: CorralDefinition, workingCopy = 
   return started.runId as string;
 }
 
-test('parallel branches meet at a Join, and a router that cannot choose asks the person', async ({
+test('parallel branches meet at a Join, and a router that cannot choose ends its branch', async ({
   page,
   corral,
 }) => {
@@ -176,28 +176,31 @@ test('parallel branches meet at a Join, and a router that cannot choose asks the
   const runId = await startRun(page, definition);
   await page.goto(`${corral.server.url}/runs/${runId}`);
 
-  // The simulated router's pick is not a route id, so the person chooses among the routes.
+  // The simulated router's pick is not a route id: its branch ends as router_unresolved and the
+  // run fails without asking the person (team-graph.md "고를 수 없을 때").
   // Beside the conversation the run's tab says its state, in its mark and its description.
-  await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute(
-    'aria-description',
-    'Waiting for you',
-    {
-      timeout: 15_000,
-    },
+  await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-description', 'Failed', {
+    timeout: 15_000,
+  });
+  await expect(page.getByTestId('run-end-reason')).toHaveText(
+    'The router could not pick the next route, so that branch ended.',
   );
-  const card = (await needsYou(page))
-    .locator('[data-testid^="approval-"]')
-    .filter({ hasText: 'Choose a route' });
-  await expect(card).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Fix first', exact: true })).toBeVisible();
-  await card.getByRole('button', { name: 'Ship it', exact: true }).click();
-  await expect(lastRunSucceeded(page)).toBeVisible();
 
   const projection = corral.server.coordinator.getSnapshot(runId).projection;
   const ran = Object.values(projection.executions).map((execution) => execution.nodeId);
   expect(ran).toEqual(expect.arrayContaining(['plan', 'left', 'right', 'pick']));
-  const [branch] = branchesOf(corral.server.coordinator, runId, 'pick');
-  expect(branch).toMatchObject({ mode: 'router', reasonCode: 'human_route' });
+  expect(Object.values(projection.approvals)).toEqual([]);
+  expect(branchesOf(corral.server.coordinator, runId, 'pick')).toEqual([]);
+  expect(
+    Object.values(projection.workflowDefaults ?? {}).filter((path) => path.nodeId === 'pick'),
+  ).toEqual([
+    expect.objectContaining({
+      site: 'router',
+      action: 'stop_branch',
+      reasonCode: 'router_unresolved',
+      connectedRouteIds: ['ship', 'fix'],
+    }),
+  ]);
   expect(corral.errors).toEqual([]);
 });
 
@@ -233,6 +236,9 @@ test('a check Decision runs a registered check in the working copy, and a Loop t
       },
       'PUT',
     );
+    // The check runs a repository file: its content is reviewed once (repo-config.md).
+    const review = await call(page, '/projects/default/shared-config', undefined, 'GET');
+    await call(page, '/projects/default/shared-config/trust', { expectedHash: review.diskHash });
     const definition = {
       schemaVersion: '0.1',
       id: 'checked_loop',
@@ -273,35 +279,19 @@ test('a check Decision runs a registered check in the working copy, and a Loop t
     const runId = await startRun(page, definition, true);
     await page.goto(`${corral.server.url}/runs/${runId}`);
 
-    // A check command not run before needs the person's approval; the Loop then stops changing,
-    // and with no exhausted path the run fails without asking.
+    // The reviewed content covers each launch of the check, so nothing asks the person; the Loop
+    // then stops changing, and with no exhausted path the run fails without asking.
     // The run's state as its tab's description says it beside the conversation.
     const status = panelTabNamed(page, 'Run #1');
-    // Each launch is answered in the conversation's needed-now tray.
-    const check = page
-      .locator('[data-pending-tray]')
-      .getByRole('button', { name: 'Run this check once', exact: true });
-    for (let step = 0; step < 4; step++) {
-      await expect(status).toHaveAttribute('aria-description', /Waiting for you|Failed/, {
-        timeout: 15_000,
-      });
-      // Answered once, the conversation stays in front with its tray: the next launch waits there.
-      if ((await status.getAttribute('aria-description')) === 'Failed') break;
-      await needsYou(page);
-      await check.first().click();
-      await expect(status).not.toHaveAttribute('aria-description', 'Waiting for you');
-    }
-    await expect(status).toHaveAttribute('aria-description', 'Failed');
+    await expect(status).toHaveAttribute('aria-description', 'Failed', { timeout: 30_000 });
     await expect(page.getByTestId('run-end-reason')).toHaveText(
       'Rounds ran out of rounds: it kept producing the same result',
     );
 
     const { projection } = corral.server.coordinator.getSnapshot(runId);
     expect(projection.statusReason).toBe('loop_exhausted: rounds stalled');
-    // The only approvals were the check launches; none asked about the Loop.
-    expect(new Set(Object.values(projection.approvals).map((a) => a.kind))).toEqual(
-      new Set(['user_action']),
-    );
+    // Nothing asked: not the check launches, not the Loop.
+    expect(Object.values(projection.approvals)).toEqual([]);
     const verdicts = branchesOf(corral.server.coordinator, runId, 'types');
     expect(verdicts.length).toBe(2);
     for (const verdict of verdicts)

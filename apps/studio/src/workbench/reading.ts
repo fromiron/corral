@@ -69,10 +69,11 @@ export function useReading<T>(
   version: string,
   load: () => Promise<T>,
   pollWhile?: (value: T) => boolean,
+  initial?: T,
 ): Read<T> {
   const key = `${subject}\n${version}`;
   const select = (previous?: T) => ({ key, subject, ...observeReading(load, previous, pollWhile) });
-  const [held, setHeld] = useState(() => select());
+  const [held, setHeld] = useState(() => select(initial));
   let current = held;
   if (held.key !== key) {
     const before = held.read();

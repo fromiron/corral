@@ -1091,7 +1091,7 @@ test.describe('cancel recovery', () => {
         await expect(tool).not.toContainText('This step failed.');
         await expect(tool.locator('details')).not.toHaveAttribute('open');
         await tool.getByText('Diagnostics', { exact: true }).click();
-        await expect(tool.locator('details code')).toHaveText('scope cancelled');
+        await expect(tool.locator('details code')).toHaveText('TARGET_TERMINAL: tool_cancelled');
       }
       const waiting = Object.values(
         corral.server.coordinator.getSnapshot(target.runId).projection.toolCalls,

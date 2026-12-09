@@ -142,7 +142,9 @@ for (const variant of VARIANTS)
     const box = requestBox(page);
     await expect(box).toBeFocused();
     const items = page.locator('[data-chat-item]');
-    const message = (text: string) => items.filter({ hasText: text });
+    // The item whose own message says it: a run row's log may also quote an instruction.
+    const message = (text: string) =>
+      items.filter({ has: page.locator('p').getByText(text, { exact: true }) });
     const status = (text: string) => message(text).getByTestId('entry-status').first();
 
     // The request starts a run, whose first response is held.

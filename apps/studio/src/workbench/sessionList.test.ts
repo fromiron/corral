@@ -48,6 +48,19 @@ it('takes the state of a run a view on screen follows over the list’s, and its
     entries: [{ state: 'queued' }],
   } as unknown as WorkSession;
   expect(state(new Map([[listed.runId, done]]), queued)).toMatchObject({ unheld: false });
+  // Started by Corral, its run not listed yet: still the request about to start.
+  const starting = {
+    ...queued,
+    entries: [
+      { state: 'started', runId: listed.runId },
+      { state: 'started', runId: 'open:next' },
+    ],
+  } as unknown as WorkSession;
+  expect(state(new Map([[listed.runId, done]]), starting)).toMatchObject({ unheld: false });
+  const listedAll = { ...queued, entries: [{ state: 'started', runId: listed.runId }] };
+  expect(state(new Map([[listed.runId, done]]), listedAll as unknown as WorkSession)).toMatchObject(
+    { unheld: true },
+  );
 });
 
 it('lists a session that contains only an imported transcript as ready', () => {

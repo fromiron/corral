@@ -36,12 +36,14 @@ test('renders safe code, copies exact text, and edits a collapsed request as a n
   await timeline.getByRole('button', { name: 'Show full message', exact: true }).click();
   await expect(timeline).toContainText('END-OF-REQUEST');
   const runs = corral.server.coordinator.listRuns();
-  const editRequest = timeline.getByRole('button', { name: 'Edit as new request', exact: true });
+  const original = page.url();
+  const editRequest = timeline.getByRole('button', { name: 'Edit in a branch', exact: true });
   await editRequest.hover({ force: true });
   await editRequest.click();
+  await expect(page).not.toHaveURL(original);
   await expect(requestBox(page)).toHaveValue(request);
   expect(corral.server.coordinator.listRuns()).toEqual(runs);
-  await page.reload();
+  await page.goto(original);
   await expect(page.getByTestId('chat-result').locator('pre code')).toHaveText(source);
   expect(corral.errors).toEqual([]);
 });

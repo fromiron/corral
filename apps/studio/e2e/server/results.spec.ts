@@ -89,9 +89,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   ).toBeVisible();
   await expect(step.locator('details')).not.toHaveAttribute('open');
   await step.getByText('Diagnostics', { exact: true }).click();
-  await expect(step.locator('details code')).toHaveText(
-    'TARGET_NOT_FOUND: the folder is unavailable',
-  );
+  await expect(step.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // The run record keeps the same reasons on the execution that failed.
   await openPanelTab(page, 'Runs');
   await page
@@ -112,7 +110,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   ).toBeVisible();
   await expect(failure.locator('details')).not.toHaveAttribute('open');
   await failure.getByText('Diagnostics', { exact: true }).click();
-  await expect(failure.locator('code')).toHaveText('TARGET_NOT_FOUND: the folder is unavailable');
+  await expect(failure.locator('code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // Run info stands at the end of the view row, which the execution's detail takes the place of
   // in a record narrower than detail and views side by side: the detail is closed first.
   await page.getByRole('button', { name: 'Close details', exact: true }).click();

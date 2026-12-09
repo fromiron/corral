@@ -14,8 +14,8 @@ import { expect, test } from './harness.ts';
 const picker = (page: Page) =>
   page.getByRole('combobox', { name: 'Permissions in this conversation', exact: true });
 
-async function choose(page: Page, name: string) {
-  await picker(page).click();
+async function choose(page: Page, name: string, field = picker(page)) {
+  await field.click();
   await page
     .getByRole('option')
     .filter({ has: page.getByText(name, { exact: true }) })
@@ -71,7 +71,11 @@ test('the editor starts the saved revision with its selected permission mode', a
   await corral.open('/');
   await saveTemplateCopy(page);
   const pane = await openTestRun(page);
-  await choose(page, 'Accept edits & checks');
+  await choose(
+    page,
+    'Accept edits & checks',
+    pane.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
+  );
   await pane.getByRole('button', { name: 'Start mock test', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
   const run = corral.server.coordinator.listRuns()[0]!;
