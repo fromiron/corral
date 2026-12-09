@@ -54,8 +54,14 @@ import {
   type RoleSkillRef,
   WorkTool,
 } from '@corral/contracts';
-import { type Db, SqliteHarnessStore, SqliteProjectToolStore } from '@corral/storage-sqlite';
+import {
+  type Db,
+  hasReviewOrigin,
+  SqliteHarnessStore,
+  SqliteProjectToolStore,
+} from '@corral/storage-sqlite';
 import builtinManifest from '../../resources/builtin/manifest.json' with { type: 'json' };
+import { SharedConfig } from '../repo-config/service.ts';
 import { managedHookSource } from './managed-hook.ts';
 import type { McpService } from './mcp-service.ts';
 import { inspectPackageManifest } from './package-manifest.ts';
@@ -577,6 +583,10 @@ export class HarnessService {
       },
       {
         operationId,
+        saved: (saved) => {
+          const server = saved.mcpServers?.at(-1);
+          if (server) this.mcp!.files.registerPersonalMcp(projectId, server);
+        },
         input: {
           projectId,
           expectedRevision,
@@ -1234,6 +1244,7 @@ export class HarnessService {
     runOverride?: HarnessBindingRef,
     role?: HarnessPreviewRole,
     library = true,
+    sessionId?: string,
   ) {
     const layers: {
       scope: 'personal' | 'project' | 'role' | 'run';
@@ -1248,7 +1259,7 @@ export class HarnessService {
       profile: role && !role.harness ? this.minimalProfile() : this.profile(binding),
     });
     if (runOverride) layers.push({ scope: 'run', profile: this.profile(runOverride) });
-    return this.compose(layers, binding, projectId, role, library);
+    return this.compose(layers, binding, projectId, role, library, sessionId);
   }
 
   private minimalProfile() {
@@ -1305,6 +1316,13 @@ export class HarnessService {
    * The session project's latest check configuration with exactly `checkIds` selected, for a
    * run's check Decisions (docs/specs/features/team-graph.md, "check 실행").
    */
+  private checkConfig(projectId: string, sessionId?: string) {
+    const config = this.projectTools.latest(projectId);
+    if (!sessionId || !hasReviewOrigin(this.db, sessionId)) return config;
+    const shared = new SharedConfig(this.db, this.projectTools);
+    return shared.effectiveConfig(shared.sessionScope(sessionId), config);
+  }
+
   projectChecks(
     sessionId: string,
     checkIds: string[],
@@ -1313,7 +1331,7 @@ export class HarnessService {
       .prepare('SELECT project_id FROM work_sessions WHERE id = ?')
       .get(sessionId) as { project_id: string } | undefined;
     if (!session) throw new Error('the work session does not exist');
-    const config = this.projectTools.latest(session.project_id);
+    const config = this.checkConfig(session.project_id, sessionId);
     if (!config || checkIds.some((id) => !config.checks.some((check) => check.id === id)))
       throw new Error('selected project tool is not registered');
     return {
@@ -1370,6 +1388,7 @@ export class HarnessService {
       options?.runOverride,
       role,
       !sealed && options?.library !== false,
+      options?.sessionId,
     ).snapshot;
   }
 
@@ -1389,6 +1408,7 @@ export class HarnessService {
     projectId?: string,
     role?: HarnessPreviewRole,
     library = false,
+    sessionId?: string,
   ) {
     const last = layers.at(-1)?.profile;
     if (!last) throw new Error('harness profile is missing');
@@ -1410,7 +1430,7 @@ export class HarnessService {
     const config =
       projectId &&
       (checkIds.length || lspServerIds.length || mcpServerIds.length || role?.mcpTools?.length)
-        ? this.projectTools.latest(projectId)
+        ? this.checkConfig(projectId, sessionId)
         : null;
     const enabledServer = (server: RegisteredMcpServer) =>
       server.enabled !== false &&

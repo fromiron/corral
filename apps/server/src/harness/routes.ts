@@ -19,6 +19,7 @@ import {
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
+import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import type { HarnessService } from './service.ts';
 
 const revision = z.int().min(0);
@@ -82,6 +83,17 @@ async function action(reply: FastifyReply, work: () => unknown) {
   try {
     return await work();
   } catch (error) {
+    if (error instanceof ContentReviewRequired)
+      return reply
+        .code(403)
+        .send({
+          error: {
+            code: error.code,
+            message: error.message,
+            recovery: { kind: 'review_repository_trust' },
+            ...(error.launch ? { reviewRef: error.launch.reviewRef } : {}),
+          },
+        });
     const message = error instanceof Error ? error.message : '';
     const refusal = configurationRefusals.get(message);
     if (refusal) return reply.code(403).send({ error: { ...refusal, message } });

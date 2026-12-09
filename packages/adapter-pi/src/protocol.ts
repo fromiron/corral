@@ -395,6 +395,7 @@ export type StartFrame = z.infer<typeof StartFrame>;
 
 /** Private IPC configuration. Never persisted in run events or exports. */
 export const SdkResources = z.strictObject({
+  recordMcpDispatch: z.literal(true).optional(),
   cwd: z.string().min(1).optional(),
   mcp: z
     .array(z.strictObject({ server: RegisteredMcpServer, fingerprint: ContentHash }))
@@ -449,6 +450,16 @@ export const SdkStartFrame = StartFrame.extend({
 });
 export type SdkStartFrame = z.infer<typeof SdkStartFrame>;
 export const SdkWorkerFrame = z.union([
+  z.strictObject({
+    type: z.literal('mcp_dispatched'),
+    ...sdkHead,
+    requestId: RequestId,
+    serverId: Identifier,
+    tool: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,120}$/)
+      .optional(),
+  }),
   z.strictObject({
     type: z.literal('mcp_authorization'),
     ...sdkHead,

@@ -13700,7 +13700,9 @@ export class Coordinator {
         const modeCheck = tool.modeLease && proposal.name === 'run_check';
         const pinnedTrust =
           plan.trusted &&
-          (!modeCheck || run.snapshot.trustedCheckFingerprints?.includes(plan.fingerprint));
+          (!!plan.contentReview ||
+            !modeCheck ||
+            run.snapshot.trustedCheckFingerprints?.includes(plan.fingerprint));
         if (!pinnedTrust || tool.askCheckPlan) {
           approvalGrant = await this.requestToolApproval(run, input, tool, plan, cancellation);
           if (!approvalGrant) {

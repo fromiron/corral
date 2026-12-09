@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -15,7 +15,7 @@ import type { Db } from '@corral/storage-sqlite';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
 import { lastPrReviewObservation, remoteReviewDrift } from '../pull-requests/review-sessions.ts';
-import { requireReviewConfig } from '../repo-config/review-tree.ts';
+import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import { browserCapture } from './browser.ts';
 import { metricRecords, reportMetrics } from './metrics.ts';
@@ -243,10 +243,13 @@ export class ProofBriefService {
     projectId: string,
     scenarioId: string,
     signal?: AbortSignal,
+    operationId = 'capture_' + randomUUID(),
   ): Promise<VisualCompareBlock> {
     const { files, db, directory, clock, timers } = this.deps;
-    const authorized = requireReviewConfig(db, sessionId);
-    const config = files.projectTools.latest(projectId);
+    const scope = await files.contentScope(sessionId);
+    const authorized = files.sharedConfig.requireReview(scope);
+    const base = files.projectTools.latest(projectId);
+    const config = files.sharedConfig.effectiveConfig(scope, base);
     const scenario = config?.visualScenarios?.find((s) => s.scenarioId === scenarioId);
     const service = config?.previewServices?.find((s) => s.id === scenario?.serviceCommandId);
     if (!scenario || !service) return unavailable('scenario_not_configured');
@@ -260,15 +263,17 @@ export class ProofBriefService {
       const authorizeLaunch = () => {
         if (
           !files.sessionTrusted(sessionId) ||
-          files.projectTools.latest(projectId)?.revision !== config?.revision
+          files.projectTools.latest(projectId)?.revision !== base?.revision
         )
           throw new CaptureFailure('source_drift');
         if (!authorized) return;
-        let latest: ReturnType<typeof requireReviewConfig>;
+        let latest: ReturnType<typeof files.sharedConfig.requireReview>;
         try {
-          latest = requireReviewConfig(db, sessionId);
+          latest = files.sharedConfig.requireReview(
+            files.sharedConfig.sessionScope(sessionId, scope.reviewTree),
+          );
         } catch (error) {
-          if (error instanceof WorkspaceError) throw new CaptureFailure('source_drift');
+          if (error instanceof Error) throw new CaptureFailure('source_drift');
           throw error;
         }
         if (
@@ -280,6 +285,48 @@ export class ProofBriefService {
         )
           throw new CaptureFailure('source_drift');
       };
+      const scenarioContent = (
+        tree: string,
+        directory = scope.root,
+        fromTree = false,
+        consume = false,
+        side: 'base' | 'head' = 'head',
+      ) =>
+        files.sharedConfig.execution(
+          scope,
+          'scenario',
+          scenarioId,
+          { scenario, service },
+          service.command,
+          {
+            tree,
+            owner: { operationId, side },
+            consume,
+            launchRoot: directory,
+            cwd: service.cwd,
+            sideTree: tree,
+            readTree: fromTree,
+          },
+        );
+      if (trees.baseTree && trees.headTree) {
+        authorizeLaunch();
+        let pending: ContentReviewRequired | undefined;
+        for (const side of ['base', 'head'] as const) {
+          try {
+            scenarioContent(
+              side === 'base' ? trees.baseTree : trees.headTree,
+              scope.root,
+              true,
+              false,
+              side,
+            );
+          } catch (e) {
+            if (!(e instanceof ContentReviewRequired)) throw e;
+            pending ??= e;
+          }
+        }
+        if (pending) throw pending;
+      }
       const current = async () => {
         const next = await this.trees(sessionId).catch(() => null);
         authorizeLaunch();
@@ -306,8 +353,30 @@ export class ProofBriefService {
             throw new CaptureFailure('cleanup_unconfirmed');
           return result.ok;
         },
-        capture: (input) =>
-          browserCapture(service, executable, timers, authorizeLaunch, signal)(input),
+        capture: (input) => {
+          const evidence = scenarioContent(input.tree, input.directory, false, false, input.side);
+          const recordId = 'capture_' + randomUUID();
+          if (evidence)
+            files.sharedConfig.decisions.record(scope, recordId, null, {
+              ...evidence,
+              tree: input.tree,
+              commandId: scenarioId,
+            });
+          const check = () => {
+            authorizeLaunch();
+            if (
+              scenarioContent(input.tree, input.directory, false, true, input.side)?.reviewRef !==
+              evidence?.reviewRef
+            )
+              throw new CaptureFailure('source_drift');
+          };
+          return browserCapture(service, executable, timers, check, signal, () => {
+            if (evidence)
+              db.prepare(
+                "UPDATE registered_launch_records SET evidence_json=json_set(evidence_json,'$.launchedCommand',json_extract(evidence_json,'$.reviewedCommand')) WHERE record_id=?",
+              ).run(recordId);
+          })(input);
+        },
       });
       if (
         signal?.aborted &&
@@ -346,6 +415,9 @@ export class ProofBriefService {
         throw error;
       }
       return result.block;
+    } catch (error) {
+      if (error instanceof CaptureFailure) return unavailable(error.reason);
+      throw error;
     } finally {
       this.active.delete(sessionId);
     }

@@ -207,9 +207,8 @@ import { PrReadError, PrReviewSessions } from './pull-requests/review-sessions.t
 import { type Ancestor, PullRequestService } from './pull-requests/service.ts';
 import { PullRequestWatcher } from './pull-requests/watch.ts';
 import { drainRejectedBody } from './rejected-body.ts';
-import { reviewConfig } from './repo-config/review-tree.ts';
+import { ContentReviewRequired } from './repo-config/decisions.ts';
 import { FeatureError, missing, registerSharedConfig } from './repo-config/routes.ts';
-import { SharedConfig } from './repo-config/service.ts';
 import { onceResourceCleanup } from './resource-cleanup.ts';
 import { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 import { InputError } from './safe-http.ts';
@@ -1322,7 +1321,7 @@ async function createCorralServer(
     }
   });
 
-  const sharedConfig = new SharedConfig(db, files.projectTools);
+  const sharedConfig = files.sharedConfig;
   registerSharedConfig(app, sharedConfig, (id) => {
     const row = db
       .prepare(
@@ -2801,6 +2800,24 @@ async function createCorralServer(
         undefined,
         error.kind,
       );
+    if (error instanceof FeatureError)
+      return reply.code(error.status).send({ error: { code: error.code, message: error.message } });
+    if (error instanceof ContentReviewRequired)
+      return reply.code(403).send({
+        error: {
+          code: error.code,
+          message: error.message,
+          recovery: { kind: 'review_repository_trust' },
+          ...(error.launch
+            ? {
+                reviewRef: error.launch.reviewRef,
+                ...('operationId' in error.launch.owner
+                  ? { operationId: error.launch.owner.operationId }
+                  : {}),
+              }
+            : {}),
+        },
+      });
     if (error instanceof WorkspaceError) return fail(reply, error.code, error.message);
     if (error instanceof ToolRefusal) return fail(reply, error.code, error.message, error.owner);
     // Git's message can name local paths; only the step is reported.
@@ -3650,7 +3667,11 @@ async function createCorralServer(
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/proof-brief/capture',
     async (request, reply) => {
-      const body = parse(z.strictObject({ scenarioId: Identifier }), request, reply);
+      const body = parse(
+        z.strictObject({ scenarioId: Identifier, operationId: Identifier.optional() }),
+        request,
+        reply,
+      );
       if (!body) return reply;
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
@@ -3658,14 +3679,12 @@ async function createCorralServer(
       const cancel = () => controller.abort();
       reply.raw.once('close', cancel);
       try {
-        const launch = sharedConfig.scenarioLaunch(session.projectId, body.scenarioId);
-        if (launch && !launch.trusted)
-          return fail(reply, 'CAPABILITY_DENIED', 'Trust this scenario launch before capture');
         return await proofBriefs.capture(
           session.sessionId,
           session.projectId,
           body.scenarioId,
           controller.signal,
+          body.operationId,
         );
       } catch (error) {
         return workspaceFail(reply, error);
@@ -3698,12 +3717,21 @@ async function createCorralServer(
     }
   });
   app.post<SessionParams>('/api/v1/sessions/:sessionId/verifications', async (request, reply) => {
-    const body = parse(z.strictObject({ commandId: Identifier }), request, reply);
+    const body = parse(
+      z.strictObject({ commandId: Identifier, operationId: Identifier.optional() }),
+      request,
+      reply,
+    );
     if (!body) return reply;
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     try {
-      const id = await files.verify(session.sessionId, session.projectId, body.commandId);
+      const id = await files.verify(
+        session.sessionId,
+        session.projectId,
+        body.commandId,
+        body.operationId,
+      );
       return reply.code(202).send({ verificationId: id });
     } catch (error) {
       return workspaceFail(reply, error);
@@ -4011,21 +4039,14 @@ async function createCorralServer(
   );
   app.get<SessionParams>(
     '/api/v1/sessions/:sessionId/shared-config',
-    guarded(
-      async (request, reply) =>
-        reviewConfig(db, request.params.sessionId) ??
-        fail(reply, 'TARGET_NOT_FOUND', 'No pinned review configuration'),
-    ),
+    guarded(async (request) => files.sessionReview(request.params.sessionId)),
   );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/shared-config/trust',
     guarded(async (request, reply) => {
       const input = parse(TrustSharedConfig, request, reply);
       if (!input) return reply;
-      return (
-        reviewConfig(db, request.params.sessionId, input.expectedHash) ??
-        fail(reply, 'TARGET_NOT_FOUND', 'No pinned review configuration')
-      );
+      return files.sessionReview(request.params.sessionId, input);
     }),
   );
   app.post('/api/v1/sessions', async (request, reply) => {

@@ -219,12 +219,18 @@ export function createCorralMcpTransport(
       if (startRequested || closeRequested)
         throw new Error('MCP transport is already started or closed');
       startRequested = true;
-      await authorization(server.id);
       if (closeRequested) throw new Error('MCP transport is closed');
       reservation = await acquireHostProcessGroup();
       if (closeRequested) {
         releaseCapacity();
         throw new Error('MCP transport is closed');
+      }
+      try {
+        await authorization(server.id);
+        if (closeRequested) throw new Error('MCP transport is closed');
+      } catch (error) {
+        releaseCapacity();
+        throw error;
       }
       const starting = start();
       try {

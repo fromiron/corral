@@ -1179,6 +1179,8 @@ describe('file broker', () => {
         },
       ],
     });
+    const scope = s.service.sharedConfig.sessionScope('session_1');
+    s.service.sharedConfig.trustScope(scope, s.service.sharedConfig.view(scope).diskHash!);
     const input = {
       runId: 'run_1',
       executionId: 'exec_1',
@@ -1527,13 +1529,17 @@ describe('file broker', () => {
   });
   it('LSP results are relative, pinned and do not create agent write evidence for returned locations', async () => {
     const s = await lspSetup('other_file');
+    const scope = s.service.sharedConfig.sessionScope('session_1');
     const plan = await s.service.planLsp(s.input, s.cancellation);
     const grant = vi.fn();
-    await expect(s.service.runLsp(s.input, plan, null, s.cancellation, grant)).rejects.toThrow(
-      /approval|trust/,
-    );
+    s.service.sharedConfig.revokeScope(scope);
+    await expect(
+      s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation, grant),
+    ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
     expect(grant).not.toHaveBeenCalled();
-    const result = await s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation, grant);
+    s.service.sharedConfig.trustScope(scope, s.service.sharedConfig.view(scope).diskHash!);
+    const current = await s.service.planLsp(s.input, s.cancellation);
+    const result = await s.service.runLsp(s.input, current, null, s.cancellation, grant);
     expect(grant).toHaveBeenCalledOnce();
     expect(result).toMatchObject({
       serverId: 'fixture',

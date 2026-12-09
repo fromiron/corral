@@ -84,8 +84,7 @@ it('binds browser OAuth to reviewed settings and allows logout after trust revoc
     const serverId = created.body.mcpServers[0].id;
     const path = `/harness/projects/default/mcp-servers/${serverId}`;
     const { fingerprint } = (await call(`${path}/launch`)).body;
-    expect((await call(`${path}/auth`, { action: 'sign_in', fingerprint })).status).toBe(400);
-    await call(`${path}/trust`, { fingerprint, trusted: true }, 'PUT');
+    expect((await call(`${path}/launch`)).body.trustedAt).toEqual(expect.any(String));
     const started = await call(`${path}/auth`, { action: 'sign_in', fingerprint });
     expect(started.status, JSON.stringify(started.body)).toBe(200);
     await fetch(started.body.url);

@@ -30,6 +30,9 @@ export const CheckPlan = z
     fingerprint: ContentHash,
     tree: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
     trusted: z.boolean(),
+    contentReview: z
+      .strictObject({ source: z.literal('repository'), digest: ContentHash, reviewRef: Identifier })
+      .optional(),
   })
   .refine(
     (plan) =>

@@ -1122,7 +1122,7 @@ it.each(['before comparison', 'between sides', 'during shell resolution'])(
     });
     const launch = vi.fn(async () => {
       if (stage === 'between sides')
-        f.db.prepare('DELETE FROM pr_review_config_approvals WHERE session_id=?').run(id);
+        f.files.sharedConfig.revokeScope(f.files.sharedConfig.sessionScope(id));
       return [];
     });
     const spawn = vi.spyOn(owned, 'spawnOwnedProcess').mockImplementation(() => {

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { migrate, MIGRATIONS, openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
+import { MIGRATIONS, migrate, openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterAll, afterEach, expect, test } from 'vitest';
 import { inspectConfig } from '../src/repo-config/inspect.ts';
@@ -27,7 +27,7 @@ test('unknown files stay opaque and links and escaping cwd are individually reje
   expect(view.notLoaded).toEqual([{ path: 'unknown' }]);
   expect(view.commands.map((c) => c.id)).toEqual(['ok']);
 });
-test('inspect does not load, disk drift cannot upgrade a pin or grant execution', () => {
+test('inspection does not import and disk drift cannot upgrade an approved execution version', () => {
   mkdirSync(folder);
   const write = (binary: string) =>
     writeFileSync(
@@ -43,7 +43,7 @@ test('inspect does not load, disk drift cannot upgrade a pin or grant execution'
     const hash = config.status(project, root).diskHash!;
     expect(tools.latest(project)).toBeNull();
     config.trust(project, root, hash);
-    expect(config.status(project, root).commands[0]?.trusted).toBe(false);
+    expect(config.status(project, root).commands[0]?.trusted).toBe(true);
     write('date');
     expect(config.status(project, root).state).toBe('changed');
     expect(() => config.trust(project, root, hash)).toThrow(/changed/i);
@@ -51,14 +51,14 @@ test('inspect does not load, disk drift cannot upgrade a pin or grant execution'
     config.trust(project, root, config.status(project, root).diskHash!);
     expect(
       db
-        .prepare('SELECT count(*) FROM shared_config_trust WHERE project_id=?')
+        .prepare('SELECT count(*) FROM execution_review_versions WHERE scope_key=?')
         .pluck()
-        .get(project),
+        .get(config.projectScope(project, root)!.key),
     ).toBe(2);
     expect(() =>
       db
-        .prepare("UPDATE shared_config_trust SET snapshot_json='{}' WHERE project_id=?")
-        .run(project),
+        .prepare("UPDATE execution_review_versions SET snapshot_json='{}' WHERE scope_key=?")
+        .run(config.projectScope(project, root)!.key),
     ).toThrow(/immutable/i);
     config.revoke(project);
     expect(tools.latest(project)?.checks).toEqual([]);
@@ -90,7 +90,7 @@ test('oversized definitions stay invalid and a tree beyond the file limit cannot
   for (let i = 0; i < 200; i++) writeFileSync(join(folder, 'crews', i + '.json'), '{}');
   expect(inspectConfig(root)).toMatchObject({ state: 'unreadable', diskHash: null });
 });
-test('a shared scenario requires reviewed launch and refuses a changed capture at the same revision', () => {
+test('a reviewed scenario launches and refuses a changed capture at the same revision', () => {
   mkdirSync(folder);
   const db = openDatabase(':memory:');
   try {
@@ -114,19 +114,19 @@ test('a shared scenario requires reviewed launch and refuses a changed capture a
     const write = (data: typeof scenario) =>
       writeFileSync(join(folder, 'scenarios.json'), JSON.stringify([data]));
     write(scenario);
-    service.trust('default', root, inspectConfig(root).diskHash!);
+    service.trust('default', root, service.status('default', root).diskHash!);
     const launch = service.scenarioLaunch('default', 'login')!;
-    expect(launch.trusted).toBe(false);
+    expect(launch.trusted).toBe(true);
     expect(service.trustScenario('default', 'login', launch.target.fingerprint, true).trusted).toBe(
       true,
     );
     write({ ...scenario, route: '/changed' });
-    expect(() => service.trust('default', root, inspectConfig(root).diskHash!)).toThrow(
+    expect(() => service.trust('default', root, service.status('default', root).diskHash!)).toThrow(
       /revision/i,
     );
     write({ ...scenario, route: '/changed', revision: 2 });
-    service.trust('default', root, inspectConfig(root).diskHash!);
-    expect(service.scenarioLaunch('default', 'login')?.trusted).toBe(false);
+    service.trust('default', root, service.status('default', root).diskHash!);
+    expect(service.scenarioLaunch('default', 'login')?.trusted).toBe(true);
     expect(() =>
       service.trustScenario('default', 'login', launch.target.fingerprint, true),
     ).toThrow();

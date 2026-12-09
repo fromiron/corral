@@ -1131,6 +1131,15 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                       return reply.token;
                     },
                     deps.workerLeaseDirectory,
+                    start.resources.recordMcpDispatch
+                      ? async (serverId, tool) => {
+                          await call({
+                            type: 'mcp_dispatched',
+                            serverId,
+                            ...(tool ? { tool } : {}),
+                          });
+                        }
+                      : undefined,
                   ),
                 },
               ]

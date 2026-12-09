@@ -69,6 +69,7 @@ export function createLiveModels(): LiveModels {
             registry.modelBroker(input.model, input),
           ),
         harness: (input) => harnesses.runtimeResources(input),
+        mcpDispatched: (input, id, tool) => harnesses.mcp?.dispatched(input, id, tool),
         cancelGraceMs: 9_000,
         credentials: (model) => registry.credentials(model),
         endpoint: (model) => registry.endpointOf(model),

@@ -1,0 +1,221 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { basename, isAbsolute, relative, resolve } from 'node:path';
+import { canonicalJson } from '@corral/contracts';
+import { redactPortableText } from '@corral/core';
+import { readBytes, scopedPath } from './paths.ts';
+
+export const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+export const hashValue = (value: unknown) => digest(canonicalJson(value));
+export type DisplayCommand = string | string[];
+export interface EntryContent {
+  id: string;
+  kind: 'check' | 'scenario' | 'setup' | 'mcp' | 'lsp';
+  digest: string;
+  command: DisplayCommand;
+  inputs: Record<string, { hash: string; text?: string }>;
+  dynamic: boolean;
+  valid: boolean;
+}
+export function directoryIdentity(root: string) {
+  const real = realpathSync(root);
+  const stat = statSync(real);
+  return hashValue([real, stat.dev, stat.ino]);
+}
+
+const interpreters =
+  /^(?:node|bash|sh|dash|zsh|pwsh|powershell|python[\d.]*|ruby|perl|deno|bun)(?:\.exe)?$/i;
+const managers = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+function shellCommands(text: string): string[][] | null {
+  const token =
+    /([ \t\r]+)|(\n|&&|\|\||[;|&])|((?:[^\s'"\\;&|]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+)/gy;
+  const commands: string[][] = [];
+  let words: string[] = [];
+  while (token.lastIndex < text.length) {
+    const match = token.exec(text);
+    if (!match) return null;
+    if (match[1]) continue;
+    if (match[2]) {
+      if (words.length) commands.push(words);
+      words = [];
+      continue;
+    }
+    const raw = match[3]!;
+    const word = raw.replace(
+      /'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/g,
+      (_m, single, double, escaped) => single ?? double ?? escaped,
+    );
+    words.push(word);
+  }
+  if (words.length) commands.push(words);
+  return commands;
+}
+
+export function executionContent(
+  root: string,
+  kind: EntryContent['kind'],
+  id: string,
+  definition: unknown,
+  command: DisplayCommand,
+  cwd = '.',
+  read?: (path: string) => Buffer | null,
+): EntryContent {
+  const inputs: EntryContent['inputs'] = {};
+  let dynamic = false,
+    valid = true;
+  const bytesAt = (path: string) => {
+    if (read) return read(path);
+    const full = scopedPath(root, path);
+    const info = lstatSync(full, { throwIfNoEntry: false });
+    return !info ? null : readBytes(full);
+  };
+  const entry = (name: string) => {
+    if (!name || name === '-' || name.includes('\0') || /[$%`*?{}<>]/.test(name)) {
+      dynamic = true;
+      return;
+    }
+    const path = relative(root, resolve(root, cwd, name)).replaceAll('\\', '/');
+    if (
+      !path ||
+      path.startsWith('../') ||
+      isAbsolute(path) ||
+      /^(?:\.git|\.corral)(?:\/|$)/i.test(path)
+    ) {
+      valid = false;
+      return;
+    }
+    const bytes = bytesAt(path);
+    if (!bytes) {
+      valid = false;
+      return;
+    }
+    const text = bytes.toString('utf8');
+    inputs[path] = {
+      hash: digest(bytes),
+      ...(!text.includes('\0') && Buffer.from(text).equals(bytes)
+        ? { text: redactPortableText(text) }
+        : {}),
+    };
+  };
+  const inspectShell = (text: string, depth: number) => {
+    if (depth > 4 || /\$\(|`|<<|<\(|>\(/.test(text)) {
+      dynamic = true;
+      return;
+    }
+    const commands = shellCommands(text);
+    if (!commands) {
+      dynamic = true;
+      return;
+    }
+    for (const words of commands) {
+      while (words.length && /^(?:do|then|if|while|until|else|!|[A-Za-z_]\w*=.*)$/.test(words[0]!))
+        words.shift();
+      if (words.length) inspectArgv(words, depth + 1);
+    }
+  };
+  const inspectArgv = (argv: string[], depth: number) => {
+    const file = argv[0];
+    if (!file) return;
+    if (depth > 5 || /[$%`*?{}()]/.test(file)) {
+      dynamic = true;
+      return;
+    }
+    const bin = basename(file).replace(/\.(cmd|exe)$/i, '');
+    if (file.includes('/') || file.includes('\\')) {
+      if (!isAbsolute(file) || !relative(root, file).startsWith('..')) entry(file);
+    }
+    const args = argv.slice(1);
+    if (bin === 'env' || bin === 'exec' || bin === 'command') {
+      const at = args.findIndex((a) => !a.startsWith('-') && !/^\w+=/.test(a));
+      if (at < 0) dynamic = true;
+      else inspectArgv(args.slice(at), depth + 1);
+      return;
+    }
+    if (bin === 'source' || bin === '.') {
+      entry(args[0] ?? '');
+      return;
+    }
+    if (managers.has(bin) && (bin !== 'bun' || ['run', 'install', 'ci'].includes(args[0] ?? ''))) {
+      const path = relative(root, resolve(root, cwd, 'package.json')).replaceAll('\\', '/');
+      const bytes = bytesAt(path);
+      if (!bytes) {
+        if (args[0] !== 'install' && args[0] !== 'ci') dynamic = true;
+        return;
+      }
+      const scripts: Record<string, string> = JSON.parse(bytes.toString()).scripts ?? {};
+      const task = args[0] === 'run' ? args[1] : args[0];
+      const keys =
+        task === 'ci' || task === 'install'
+          ? ['preinstall', 'install', 'postinstall', 'prepare']
+          : task
+            ? ['pre' + task, task, 'post' + task]
+            : [];
+      if (
+        !keys.length ||
+        (!['ci', 'install'].includes(task ?? '') && typeof scripts[task!] !== 'string')
+      ) {
+        dynamic = true;
+        return;
+      }
+      for (const key of keys)
+        if (typeof scripts[key] === 'string') {
+          const text = scripts[key]!;
+          inputs[path + '#scripts.' + key] = { hash: digest(text), text: redactPortableText(text) };
+          inspectShell(text, depth + 1);
+        }
+      return;
+    }
+    if (
+      /^(?:eval|xargs|find|npx|tsx|ts-node|cd|pushd|make|gmake|cargo|uv|corepack|sudo|nohup|timeout|powershell|pwsh|cmd|for|case)$/.test(
+        bin,
+      )
+    ) {
+      dynamic = true;
+      return;
+    }
+    if (!interpreters.test(bin)) return;
+    if (
+      ['sh', 'bash', 'dash', 'zsh'].includes(bin) &&
+      args.some((a) => a.startsWith('-') && a.includes('c'))
+    ) {
+      const at = args.findIndex((a) => a.startsWith('-') && a.includes('c'));
+      inspectShell(args[at + 1] ?? '', depth + 1);
+      return;
+    }
+    if (['-e', '-p', '--eval', '--print', '-c', '--version', '-v'].includes(args[0] ?? '')) return;
+    if (
+      args.some(
+        (a) =>
+          a.startsWith('-') &&
+          !['--', '--no-warnings', '--experimental-strip-types', '--noprofile', '-File'].includes(
+            a,
+          ),
+      )
+    ) {
+      dynamic = true;
+      return;
+    }
+    const script = args.find((a) => !a.startsWith('-'));
+    if (script) entry(script);
+    else dynamic = true;
+  };
+  try {
+    if (typeof command === 'string') inspectShell(command, 0);
+    else inspectArgv(command, 0);
+  } catch {
+    valid = false;
+  }
+  const files = Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, v.hash]));
+  return {
+    kind,
+    id,
+    command:
+      typeof command === 'string'
+        ? redactPortableText(command)
+        : command.map((x) => redactPortableText(x)),
+    inputs,
+    dynamic,
+    valid,
+    digest: hashValue({ kind, id, definition, files, dynamic, valid }),
+  };
+}
