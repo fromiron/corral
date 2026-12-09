@@ -362,7 +362,7 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
               : null;
         const wanted = group.request;
         if (
-          pr?.url.toLowerCase() ===
+          pr && pr.url.toLowerCase() ===
             ('https://github.com/' + wanted.repository + '/pull/' + pr.number).toLowerCase() &&
           pr.headSha === wanted.head.commit &&
           pr.headRefName === wanted.head.branch &&
