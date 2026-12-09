@@ -24,8 +24,6 @@ export function demoConversationSignals(
   const facts: (RunCompletionFact & { at: string })[] = [];
   let tail = emptyCompletionBoundary;
   const positions = new Map<string, number>();
-  const list = repository.listSessions.bind(repository),
-    get = repository.getSession.bind(repository);
   let mode: RunNotificationMode = 'off',
     revision = 0,
     since = emptyCompletionBoundary;
@@ -54,15 +52,20 @@ export function demoConversationSignals(
     };
   }
   const withRead = (session: WorkSession) => ({ ...session, readState: read(session.sessionId) });
-  repository.listSessions = async (projectId) => {
-    const [sessions] = await Promise.all([list(projectId), observe()]);
-    return sessions.map(withRead);
-  };
-  repository.getSession = async (id) => {
-    const [session] = await Promise.all([get(id), observe()]);
-    return session && withRead(session);
-  };
   return {
+    sessionReads: {
+      async listSessions(projectId: string) {
+        const sessions = await repository.listSessions(projectId);
+        if (sessions.length) await observe();
+        return sessions.map(withRead);
+      },
+      async getSession(id: string) {
+        const session = await repository.getSession(id);
+        if (!session) return null;
+        await observe();
+        return withRead(session);
+      },
+    },
     async sessionSidebar(projectId?: string) {
       const all = await repository.listProjects();
       if (projectId && !all.some((p) => p.projectId === projectId))
@@ -71,7 +74,7 @@ export function demoConversationSignals(
         (p) => !p.archivedAt && (!projectId || p.projectId === projectId),
       );
       const [sessions] = await Promise.all([
-        Promise.all(projects.map((p) => list(p.projectId))),
+        Promise.all(projects.map((p) => repository.listSessions(p.projectId))),
         observe(),
       ]);
       return sessions
@@ -84,7 +87,7 @@ export function demoConversationSignals(
         }));
     },
     async markSessionOpened(id: string, throughRunId: string | null) {
-      const session = await get(id);
+      const session = await repository.getSession(id);
       if (!session) throw new ApiError(404, 'TARGET_NOT_FOUND', 'Conversation not found');
       await observe();
       const through = throughRunId ? positions.get(throughRunId) : 0;
@@ -126,7 +129,7 @@ export function demoConversationSignals(
       );
       const visible = await Promise.all(
         fresh.map(async ({ at: _at, ...fact }) => {
-          const session = await get(fact.sessionId);
+          const session = await repository.getSession(fact.sessionId);
           return session && !session.archivedAt && active.has(session.projectId) ? [fact] : [];
         }),
       );

@@ -22,6 +22,7 @@ import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
 import type { ConversationPermission } from '../../conversationPermission.ts';
+import { GitBranchPicker } from '../../GitBranchPicker.tsx';
 import { PermissionChip } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 import { FolderAccessNotice, type FolderState } from '../../WorkFolderNotice.tsx';
@@ -204,6 +205,7 @@ export function WorkFolderEntry({
   folder,
   place,
   placeDisabled,
+  baseChoice,
   onPlace,
   onAction,
   onWorkFolder,
@@ -211,6 +213,7 @@ export function WorkFolderEntry({
   folder: FolderState;
   place: WorkPlace;
   placeDisabled: boolean;
+  baseChoice?: { projectId: string; ref: string; onChange(ref: string): void } | undefined;
   onPlace: (value: WorkPlace) => void;
   onAction: (() => void) | undefined;
   onWorkFolder: (() => void) | undefined;
@@ -218,13 +221,25 @@ export function WorkFolderEntry({
   const td = useTranslations('Desktop');
   if (folder.access === 'direct')
     return (
-      <WorkPlaceChoice
-        value={place}
-        git={folder.git}
-        setup={folder.setup}
-        disabled={placeDisabled}
-        onChange={onPlace}
-      />
+      <>
+        <WorkPlaceChoice
+          value={place}
+          git={folder.git}
+          setup={folder.setup}
+          disabled={placeDisabled}
+          onChange={onPlace}
+        />
+        {folder.git && place === 'worktree' && baseChoice ? (
+          <GitBranchPicker
+            key={baseChoice.projectId}
+            scope={{ kind: 'project', id: baseChoice.projectId }}
+            value={baseChoice.ref}
+            onChange={baseChoice.onChange}
+            original
+            disabled={placeDisabled}
+          />
+        ) : null}
+      </>
     );
   if (folder.access !== 'unknown')
     return <FolderAccessNotice access={folder.access} onAction={onAction} />;

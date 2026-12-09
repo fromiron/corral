@@ -9,6 +9,7 @@ import {
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
+import { createFromBranch, unavailableBase } from '../../gitBrowseData.ts';
 import { SetupOutput } from '../../PaddockSetupStatus.tsx';
 import { readWorkspaceAgain } from '../../workspaceEvents.ts';
 
@@ -19,12 +20,13 @@ export type AdmissionStep = { kind: 'making' } | { kind: 'setup'; setup: Paddock
 export type AdmissionEnd =
   | { kind: 'ready' }
   | { kind: 'gone' }
-  | { kind: 'unmade'; message: string }
+  | { kind: 'unmade'; message: string; baseMissing?: true }
   | { kind: 'unset'; setup: PaddockSetup | null; message: string | null };
 
 export interface AdmissionDeps {
   workspaces: Pick<WorkspacesApi, 'worktree' | 'createWorktree' | 'setup' | 'startSetup'>;
   sessionId: string;
+  baseRef?: string | undefined;
   retrySetup: boolean;
   newOperationId: () => string;
   wait: (ms: number) => Promise<void>;
@@ -47,7 +49,7 @@ export async function admitWorktree(deps: AdmissionDeps): Promise<AdmissionEnd> 
     if (!usable(copy)) {
       deps.onStep({ kind: 'making' });
       try {
-        copy = await workspaces.createWorktree(sessionId);
+        copy = await createFromBranch(workspaces, sessionId, deps.baseRef);
         deps.onMade(copy);
       } catch (failure) {
         copy = await workspaces.worktree(sessionId).catch(() => null);
@@ -55,7 +57,11 @@ export async function admitWorktree(deps: AdmissionDeps): Promise<AdmissionEnd> 
       }
     }
   } catch (failure) {
-    return { kind: 'unmade', message: messageOf(failure) };
+    return {
+      kind: 'unmade',
+      message: messageOf(failure),
+      ...(unavailableBase(deps.baseRef, failure) ? { baseMissing: true as const } : {}),
+    };
   }
   const generation = copy.copyGeneration;
   let setup = copy.setup;
@@ -103,8 +109,10 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
   const { workspaces } = useServices();
   const tc = useTranslations('Composer');
   const tf = useTranslations('Files');
+  const tg = useTranslations('Git');
   const [state, setState] = useState<{
     sessionId: string;
+    baseRef?: string;
     step: AdmissionStep | null;
     failure: AdmissionFailure | null;
     output: Output | null;
@@ -148,6 +156,7 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
     const end = await admitWorktree({
       workspaces,
       sessionId,
+      baseRef: own?.baseRef,
       retrySetup,
       newOperationId,
       wait,
@@ -170,7 +179,9 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
     }
     const line =
       end.kind === 'unmade'
-        ? tc('workPlace.createFailed', { message: end.message })
+        ? end.baseMissing
+          ? tg('baseMissing')
+          : tc('workPlace.createFailed', { message: end.message })
         : end.message !== null
           ? `${tc('workPlace.setupFailed', { reason: 'other', code: '' })} ${end.message}`
           : end.setup
@@ -234,6 +245,8 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
         : null;
 
   return {
+    baseRef: own?.baseRef ?? '',
+    chooseBase: (baseRef: string) => patch({ baseRef, failure: null }),
     busy: Boolean(own?.step),
     failure: own?.failure ?? null,
     line,

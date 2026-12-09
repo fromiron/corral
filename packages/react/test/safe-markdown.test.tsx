@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -60,6 +60,9 @@ describe('SafeMarkdown', () => {
     guide().focus();
     await keyboard.keyboard('{Shift>}{F10}{/Shift}');
     await view.findByRole('menu');
+    await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'), {
+      timeout: 10000,
+    });
     await keyboard.keyboard('{Enter}');
     expect(open).toHaveBeenCalledTimes(2);
   });

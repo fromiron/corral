@@ -7,6 +7,7 @@ import {
   type GitDiff,
   type GitDiffRequest,
   type GitOperation,
+  type GitRefTip,
   type GitSequenceState,
   type GitStatus,
   type GitStatusEntry,
@@ -39,8 +40,11 @@ import { shortHash } from './automation.ts';
 import { documentStore } from './documents/store.ts';
 import { GitAuthorField, type GitAuthorRead, useGitAuthor } from './GitAuthorField.tsx';
 import { GitConflicts } from './GitConflicts.tsx';
+import { GitHistoryBrowser, type HistoryMode } from './GitHistoryBrowser.tsx';
 import { GitHunks } from './GitHunks.tsx';
 import { GitSequence } from './GitSequence.tsx';
+import { branchLabel } from './gitBrowseData.ts';
+import { type PushAsk, PushDefaultDialog } from './PushDefaultDialog.tsx';
 import { useProjectGitAuthor } from './useProjectGitAuthor.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
@@ -71,8 +75,9 @@ type Pending = {
     active?: 'merge' | 'rebase';
   };
 };
+type RebaseOffer = { target: WorkspaceTarget; tip: GitRefTip };
 type Said = { area: Area } & (
-  | { failed: string; detail?: string }
+  | { failed: string; detail?: string; rebase?: RebaseOffer }
   | { done: string; values?: Record<string, string>; place?: { key: string; ref: string } }
 );
 type Outcome = 'author_required' | undefined;
@@ -202,6 +207,7 @@ export function GitPanel({
   const [unlinked, setUnlinked] = useState(false);
   const [busy, setBusy] = useState<Pending | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<Pending | null>(null);
+  const [remoteReview, setRemoteReview] = useState<RebaseOffer | null>(null);
   const [told, setTold] = useState<{ sessionId: string; value: Said } | null>(null);
   const said = told?.sessionId === sessionId ? told.value : null;
   const say = useCallback(
@@ -281,7 +287,12 @@ export function GitPanel({
     };
   }, [workspaces, workspaceId, mode, sessionId, revision]);
   const settle = useCallback(
-    (receipt: GitOperation | GitAdvancedOperation, pending: Pending, sent?: GitAuthor): Outcome => {
+    (
+      receipt: GitOperation | GitAdvancedOperation,
+      pending: Pending,
+      sent?: GitAuthor,
+      submitted = false,
+    ): Outcome => {
       if (context.current.workspaces !== workspaces || context.current.sessionId !== sessionId)
         return;
       const area = areaOf(pending);
@@ -368,6 +379,14 @@ export function GitPanel({
           return 'author_required';
         }
         const reason = result.reason === 'author_missing' ? undefined : result.reason;
+        const rebase =
+          pending.kind === 'pull' &&
+          receipt.state === 'failed' &&
+          reason === 'non_fast_forward' &&
+          result.rebaseTarget
+            ? { target: receipt.target, tip: result.rebaseTarget }
+            : undefined;
+        if (submitted && rebase) setRemoteReview(rebase);
         say(
           receipt.state === 'cancelled'
             ? { area, failed: 'writeCancelled' }
@@ -377,6 +396,7 @@ export function GitPanel({
                   failed:
                     (pending.kind === 'push' && PUSH_FAILURE_KEYS[reason]) || FAILURE_KEYS[reason],
                   detail: result.message,
+                  ...(rebase ? { rebase } : {}),
                 }
               : result.code === 'REVISION_CONFLICT'
                 ? { area, failed: 'stateChanged' }
@@ -583,6 +603,9 @@ export function GitPanel({
     status?.target.kind === 'session' &&
     Boolean(workspaces?.gitChange);
   const staged = status?.entries.filter((entry) => belongs(entry, 'staged')) ?? [];
+  const [history, setHistory] = useState<HistoryMode>('working');
+  const historyAvailable = Boolean(workspaces?.gitCommits && workspaces?.gitComparison);
+  const working = !historyAvailable || history === 'working';
   const [branchName, setBranchName] = useState('');
   const [rewriting, setRewriting] = useState<Rewriting | null>(null);
   const [asking, setAsking] = useState<PushAsk | null>(null);
@@ -692,7 +715,7 @@ export function GitPanel({
                 command as Exclude<GitAdvancedCommand, { kind: 'stage_hunks' | 'unstage_hunks' }>,
               ))
         : await workspaces.gitChange(sessionId, command as GitWriteCommand);
-      return settle(receipt, pending, 'author' in command ? command.author : undefined);
+      return settle(receipt, pending, 'author' in command ? command.author : undefined, true);
     } catch (error) {
       if (context.current.workspaces !== workspaces || context.current.sessionId !== sessionId)
         return;
@@ -770,6 +793,17 @@ export function GitPanel({
         className={`flex min-w-0 flex-col gap-1 text-caption ${cancelled ? 'text-muted-foreground' : 'text-danger'}`}
       >
         <span>{t(said.failed)}</span>
+        {said.rebase &&
+        status?.target.kind === 'session' &&
+        status.target.copyGeneration === said.rebase.target.copyGeneration ? (
+          <Button
+            variant="tertiary"
+            className="self-start"
+            onClick={() => setRemoteReview(said.rebase ?? null)}
+          >
+            {t('rebaseOnto', { branch: branchLabel(said.rebase.tip.ref) })}
+          </Button>
+        ) : null}
         {said.detail && said.failed !== 'stateChanged' ? (
           <details className="text-muted-foreground">
             <summary className="cursor-pointer">{t('gitOutput')}</summary>
@@ -801,6 +835,14 @@ export function GitPanel({
         author={author}
         onCommand={(command) => execute(command, true)}
         said={notice('sequence')}
+        {...(remoteReview && canonicalJson(remoteReview.target) === canonicalJson(sequence.target)
+          ? { remoteTip: remoteReview.tip }
+          : {})}
+        onRemoteClose={() => setRemoteReview(null)}
+        onRemoteRefresh={(tip) => {
+          setRemoteReview({ target: sequence.target, tip });
+          setRevision((value) => value + 1);
+        }}
         {...(mergeBranch ? { preferredBranch: mergeBranch } : {})}
         openReview={Boolean(arrival && arrival.branch === mergeBranch && arrival.under === status)}
       />
@@ -1178,86 +1220,99 @@ export function GitPanel({
             </div>
           ) : null}
           {notice('changes')}
-          {!status.entries.length ? (
+          {historyAvailable && query ? (
+            <GitHistoryBrowser
+              key={JSON.stringify(query.scope)}
+              scope={query.scope}
+              mode={history}
+              onMode={setHistory}
+            />
+          ) : null}
+          {working && !status.entries.length ? (
             <p className="text-caption text-muted-foreground">{t('noChanges')}</p>
           ) : null}
-          {sides.map((side) => {
-            const entries = status.entries.filter((entry) => belongs(entry, side));
-            return (
-              <section key={side} aria-labelledby={`${id}-${side}`} className="flex flex-col gap-1">
-                <div className="flex items-center justify-between gap-2">
-                  <h3
-                    id={`${id}-${side}`}
-                    className="text-caption"
-                    style={{ fontVariationSettings: fontWeights.semibold }}
-                  >
-                    {t(side)} · {entries.length}
-                  </h3>
-                  {writable && entries.length > 1 ? (
-                    <Button
-                      variant="ghost"
-                      disabled={Boolean(busy || unconfirmed)}
-                      onClick={() =>
-                        void change({
-                          kind: side === 'staged' ? 'unstage' : 'stage',
-                          paths: entries.map((entry) => entry.path),
-                        })
-                      }
+          {working &&
+            sides.map((side) => {
+              const entries = status.entries.filter((entry) => belongs(entry, side));
+              return (
+                <section
+                  key={side}
+                  aria-labelledby={`${id}-${side}`}
+                  className="flex flex-col gap-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3
+                      id={`${id}-${side}`}
+                      className="text-caption"
+                      style={{ fontVariationSettings: fontWeights.semibold }}
                     >
-                      {t(side === 'staged' ? 'unstageAll' : 'stageAll')}
-                    </Button>
-                  ) : null}
-                </div>
-                <ul className="flex flex-col gap-0.5">
-                  {entries.map((entry) => (
-                    <li key={entry.path} className="flex items-start gap-1">
+                      {t(side)} · {entries.length}
+                    </h3>
+                    {writable && entries.length > 1 ? (
                       <Button
-                        variant={
-                          selected?.side === side && selected.path === entry.path
-                            ? 'secondary'
-                            : 'ghost'
+                        variant="ghost"
+                        disabled={Boolean(busy || unconfirmed)}
+                        onClick={() =>
+                          void change({
+                            kind: side === 'staged' ? 'unstage' : 'stage',
+                            paths: entries.map((entry) => entry.path),
+                          })
                         }
-                        data-git-side={side}
-                        data-path={entry.path}
-                        aria-pressed={selected?.side === side && selected.path === entry.path}
-                        onClick={() => setSelection({ query, side, path: entry.path })}
-                        className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-x-2 whitespace-normal py-1.5 text-left"
                       >
-                        <span className="whitespace-pre-wrap break-all font-mono">
-                          {entry.originalPath ? `${entry.originalPath} → ` : ''}
-                          {entry.path}
-                        </span>
-                        <span className="text-muted-foreground">
-                          {side === 'staged' ? entry.indexStatus : entry.worktreeStatus}
-                          {entry.submodule ? ` · ${t('submodule')}` : ''}
-                        </span>
+                        {t(side === 'staged' ? 'unstageAll' : 'stageAll')}
                       </Button>
-                      {writable ? (
+                    ) : null}
+                  </div>
+                  <ul className="flex flex-col gap-0.5">
+                    {entries.map((entry) => (
+                      <li key={entry.path} className="flex items-start gap-1">
                         <Button
-                          size="icon"
-                          variant="ghost"
-                          aria-label={t(side === 'staged' ? 'unstage' : 'stage', {
-                            path: entry.path,
-                          })}
-                          title={t(side === 'staged' ? 'unstage' : 'stage', { path: entry.path })}
-                          disabled={Boolean(busy || unconfirmed)}
-                          onClick={() =>
-                            void change({
-                              kind: side === 'staged' ? 'unstage' : 'stage',
-                              paths: [entry.path],
-                            })
+                          variant={
+                            selected?.side === side && selected.path === entry.path
+                              ? 'secondary'
+                              : 'ghost'
                           }
+                          data-git-side={side}
+                          data-path={entry.path}
+                          aria-pressed={selected?.side === side && selected.path === entry.path}
+                          onClick={() => setSelection({ query, side, path: entry.path })}
+                          className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-x-2 whitespace-normal py-1.5 text-left"
                         >
-                          {side === 'staged' ? <Minus /> : <Plus />}
+                          <span className="whitespace-pre-wrap break-all font-mono">
+                            {entry.originalPath ? `${entry.originalPath} → ` : ''}
+                            {entry.path}
+                          </span>
+                          <span className="text-muted-foreground">
+                            {side === 'staged' ? entry.indexStatus : entry.worktreeStatus}
+                            {entry.submodule ? ` · ${t('submodule')}` : ''}
+                          </span>
                         </Button>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
-          {conflicts.length ? (
+                        {writable ? (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label={t(side === 'staged' ? 'unstage' : 'stage', {
+                              path: entry.path,
+                            })}
+                            title={t(side === 'staged' ? 'unstage' : 'stage', { path: entry.path })}
+                            disabled={Boolean(busy || unconfirmed)}
+                            onClick={() =>
+                              void change({
+                                kind: side === 'staged' ? 'unstage' : 'stage',
+                                paths: [entry.path],
+                              })
+                            }
+                          >
+                            {side === 'staged' ? <Minus /> : <Plus />}
+                          </Button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          {working && conflicts.length ? (
             <section aria-labelledby={`${id}-conflicts`} className="flex flex-col gap-1">
               <h3
                 id={`${id}-conflicts`}
@@ -1294,7 +1349,7 @@ export function GitPanel({
               )}
             </section>
           ) : null}
-          {selected ? (
+          {working && selected ? (
             <section
               aria-label={t(`comparison.${selected.side}`)}
               className="flex min-w-0 flex-col gap-2"
@@ -1354,60 +1409,6 @@ export function GitPanel({
         }}
       />
     </section>
-  );
-}
-
-type PushAsk = { remote: string; branch: string; count: number | null; head: string | null };
-
-function PushDefaultDialog({
-  value,
-  onKeep,
-  onConfirm,
-}: {
-  value: PushAsk | null;
-  onKeep(): void;
-  onConfirm(value: PushAsk): void;
-}) {
-  const t = useTranslations('Git');
-  const keep = useRef<HTMLButtonElement>(null);
-  const last = useRef(value);
-  if (value) last.current = value;
-  const shown = last.current;
-  const to = shown ? `${shown.remote}/${shown.branch}` : '';
-  return (
-    <Dialog open={value !== null} onOpenChange={(open) => !open && onKeep()}>
-      <DialogContent
-        initialFocus={keep}
-        showCloseButton={false}
-        className="flex flex-col gap-4 p-6"
-      >
-        <DialogTitle>{shown ? t('pushDefault.title', { to }) : null}</DialogTitle>
-        {shown ? (
-          <div className="flex flex-col gap-2">
-            <code
-              className="block rounded-lg bg-muted px-3 py-2 font-mono text-caption break-all"
-              title={shown.head ?? undefined}
-            >
-              {`${to} `}
-              <span className="inline-block whitespace-nowrap">{`← ${shortHash(shown.head)}`}</span>
-            </code>
-            <p className="text-body">
-              {shown.count === null
-                ? t('pushDefault.unknown')
-                : t('pushDefault.count', { count: shown.count })}
-            </p>
-          </div>
-        ) : null}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button ref={keep} variant="secondary" onClick={onKeep}>
-            {t('pushDefault.keep')}
-          </Button>
-          <Button tone="warning" onClick={() => value && onConfirm(value)}>
-            {t('push')}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }
 

@@ -2786,6 +2786,34 @@ describe('where the run works', () => {
     expect(order).toEqual(['worktree', 'run']);
   });
 
+  it('creates the composer Worktree from the chosen tracking branch on send', async () => {
+    const ref = 'refs/remotes/origin/release';
+    const workspaces = {
+      worktree: vi.fn(async () => null),
+      gitRefs: vi.fn(async () => ({
+        refs: [{ ref, commit: 'a'.repeat(40) }],
+        nextOffset: null,
+        truncated: false,
+      })),
+      createWorktree: vi.fn(async () => copy()),
+    };
+    const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
+    const picker = f.container.querySelector<HTMLButtonElement>('[aria-label="Base branch"]');
+    expect(picker?.textContent).toContain('Original HEAD');
+    await act(async () => picker?.click());
+    const choice = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (row) => row.textContent === 'origin/release',
+      );
+    await vi.waitFor(() => expect(choice()).toBeDefined());
+    await act(async () => choice()?.click());
+    await f.type('Use the release branch');
+    await f.press();
+    await vi.waitFor(() =>
+      expect(workspaces.createWorktree).toHaveBeenCalledWith('session', { baseRef: ref }),
+    );
+  });
+
   it('a folder that is not a Git repository works in the source folder, which says what commands can do there, its worktree choice off with why', async () => {
     const workspaces = { worktree: vi.fn(async () => null), createWorktree: vi.fn() };
     const f = await mount({
