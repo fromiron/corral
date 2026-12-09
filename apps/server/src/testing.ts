@@ -217,6 +217,9 @@ export function fakeOpenAI(
     agents: (registry, harnesses) =>
       new PiAgentAdapter({
         harness: (input) => harnesses.runtimeResources(input),
+        hookInvoked: (input, hash, entry, event) =>
+          harnesses.hookInvoked(input, hash, entry, event),
+        mcpDispatched: (input, id, tool) => harnesses.mcp?.dispatched(input, id, tool),
         spawnSdk: () => {
           const { host, worker } = memoryChannelPair();
           mkdirSync(configDir, { recursive: true });

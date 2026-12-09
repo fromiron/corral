@@ -147,6 +147,23 @@ it('records image permission after validating the pinned profile and before the 
   const s = await start('mock');
   const image = (prompt: string) =>
     s.host.invokeTool({ name: 'generate_image', args: { profileId: profile.profileId, prompt } });
+  const outside = await s.host.invokeTool({
+    name: 'generate_image',
+    args: {
+      profileId: profile.profileId,
+      prompt: 'private fixture',
+      references: ['artifact_private_ref'],
+    },
+  });
+  expect(outside).toMatchObject({
+    ok: false,
+    error: { message: 'image reference is outside this execution' },
+  });
+  expect(
+    s
+      .events()
+      .filter((e) => e.type === 'tool.blocked' && e.payload.toolCallId === outside.toolCallId),
+  ).toMatchObject([{ payload: { reason: 'tool_refused', errorCode: 'CAPABILITY_DENIED' } }]);
   const original = binding;
   for (const changed of [
     { ...original, profile: { ...profile, modelId: 'different' } },
@@ -163,11 +180,17 @@ it('records image permission after validating the pinned profile and before the 
   expect((await image('Return a pixel')).ok).toBe(true);
   status = 503;
   const failed = await image('Provider unavailable');
-  expect(failed.ok).toBe(false);
+  expect(failed).toMatchObject({
+    ok: false,
+    error: {
+      code: 'CAPABILITY_DENIED',
+      message: 'image generation outcome unknown; no automatic retry',
+    },
+  });
   expect(
     s.events().find((e) => e.type === 'tool.finished' && e.payload.toolCallId === failed.toolCallId)
       ?.payload,
-  ).toMatchObject({ error: 'image generation outcome unknown' });
+  ).toMatchObject({ error: 'tool_failed', errorCode: 'CAPABILITY_DENIED' });
   expect(atProvider).toEqual([1, 2]);
   expect(s.grants().map((e) => e.payload.target.tool)).toEqual([
     'generate_image',
@@ -348,6 +371,14 @@ it.each([
     else s.clock.advance(tool === 'generate_image' ? profile.timeoutMs : 30000);
     finish.open();
     const outcome = await call;
+    if (tool === 'generate_image')
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: expect.stringContaining(stop === 'cancellation' ? 'cancelled' : 'timed out'),
+        },
+      });
     expect(outcome.ok).toBe(false);
     expect(atEffect).toEqual([1]);
     expect(s.grants()).toHaveLength(1);
@@ -364,9 +395,8 @@ it.each([
         .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId);
       expect(terminal.map((e) => e.payload)).toMatchObject([
         {
-          error: expect.stringMatching(
-            stop === 'cancellation' ? /cancelled/ : /timed out|input_timeout/,
-          ),
+          error: stop === 'cancellation' ? 'tool_cancelled' : 'tool_timeout',
+          errorCode: 'CAPABILITY_DENIED',
         },
       ]);
     }

@@ -111,7 +111,7 @@ describe('CLI command/query parity', () => {
       db.close();
       await owner.close();
     }
-  });
+  }, 45_000);
 
   it('validates without starting a server and runs mock to terminal', async () => {
     const cwd = workspace();

@@ -367,4 +367,4 @@ CLI의 현재 명령·옵션은 [구현](../../packages/cli/src/index.ts)과 [ex
 
 ### 리소스 관리 확장
 
-설정에서 스킬·Hook·MCP 추가·편집·선택·제거/복구를 제공한다. 실행 자산은 불변이며 설치·신뢰·선택·적용을 분리한다.
+설정에서 스킬·Hook·MCP를 추가·편집·선택·제거·복구한다. 사람이 직접 더한 MCP 연결은 저장할 때, 개인 Hook은 설치할 때 그 판을 신뢰한다. 역할은 자기 정책이 허용하고 선택한 도구만 받는다([하네스 계약](harness-contract.md#역할의-mcp-도구-선택)). 저장소가 공급한 명령은 [실행 내용의 검토와 기록](features/repo-config.md#execution-content-and-scope)을 따른다.

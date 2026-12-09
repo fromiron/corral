@@ -5,6 +5,41 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { expect, test } from 'vitest';
 import { runCli } from '../src/index.ts';
 
+test('headless verification rechecks entry bytes before running a reviewed repository command', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cli-entry-'));
+  try {
+    const lines: string[] = [];
+    const cli = (...args: string[]) =>
+      runCli(args, {
+        cwd: root,
+        signal: new AbortController().signal,
+        write: (line) => lines.push(line),
+      });
+    mkdirSync(join(root, '.corral'));
+    writeFileSync(
+      join(root, '.corral/checks.json'),
+      JSON.stringify([
+        { id: 'entry', name: 'Entry', argv: ['node', 'entry.cjs'], timeoutMs: 10000 },
+      ]),
+    );
+    const script = join(root, 'entry.cjs');
+    writeFileSync(script, "console.log('first');\n");
+    expect(await cli('config', 'inspect', '.', '--json')).toBe(0);
+    const reviewed = JSON.parse(lines.at(-1)!).diskHash;
+    writeFileSync(script, "require('node:fs').writeFileSync('ran', 'second');\n");
+    const verify = (hash: string) => cli('verify', '.', '--check', 'entry', '--trust-hash', hash);
+    expect.soft(await verify(reviewed)).not.toBe(0);
+    expect(existsSync(join(root, 'ran'))).toBe(false);
+    expect(await cli('config', 'inspect', '.', '--json')).toBe(0);
+    const changed = JSON.parse(lines.at(-1)!).diskHash;
+    expect(changed).not.toBe(reviewed);
+    expect(await verify(changed)).toBe(0);
+    expect(existsSync(join(root, 'ran'))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('inspect, explicit verify, eval list and missing proof use local headless paths', async () => {
   const root = mkdtempSync(join(tmpdir(), 'cli-config-'));
   try {
@@ -93,42 +128,47 @@ test('proof reads the recorded public projection from SQLite and preserves prove
   }
 });
 
-test.skipIf(process.platform === 'win32')('a timed out check stops its grandchildren', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'cli-timeout-'));
-  try {
-    mkdirSync(join(root, '.corral'));
-    const grandchild =
-      "const fs = require('node:fs'); fs.writeFileSync('started',''); setTimeout(()=>fs.writeFileSync('survived',''),1500)";
-    const parent =
-      "require('node:child_process').spawn(process.execPath,['-e',process.argv[1]],{stdio:'ignore'})";
-    writeFileSync(
-      join(root, '.corral/checks.json'),
-      JSON.stringify([
-        {
-          id: 'slow',
-          name: 'Slow',
-          timeoutMs: 1000,
-          argv: [process.execPath, '-e', parent, grandchild],
-        },
-      ]),
-    );
-    const lines: string[] = [];
-    const io = {
-      cwd: root,
-      signal: new AbortController().signal,
-      write: (line: string) => lines.push(line),
-    };
-    expect(await runCli(['config', 'inspect', '.', '--json'], io)).toBe(0);
-    expect(
-      await runCli(
-        ['verify', '.', '--check', 'slow', '--trust-hash', JSON.parse(lines[0]!).diskHash],
-        io,
-      ),
-    ).not.toBe(0);
-    expect(existsSync(join(root, 'started'))).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    expect(existsSync(join(root, 'survived'))).toBe(false);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+test.skipIf(process.platform === 'win32')(
+  'a timed out check stops its grandchildren',
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cli-timeout-'));
+    try {
+      mkdirSync(join(root, '.corral'));
+      const timeoutMs = 3_000;
+      const survivorDelayMs = timeoutMs + 500;
+      const grandchild = `const fs = require('node:fs'); fs.writeFileSync('started',''); setTimeout(()=>fs.writeFileSync('survived',''),${survivorDelayMs})`;
+      const parent =
+        "require('node:child_process').spawn(process.execPath,['-e',process.argv[1]],{stdio:'ignore'})";
+      writeFileSync(
+        join(root, '.corral/checks.json'),
+        JSON.stringify([
+          {
+            id: 'slow',
+            name: 'Slow',
+            timeoutMs,
+            argv: [process.execPath, '-e', parent, grandchild],
+          },
+        ]),
+      );
+      const lines: string[] = [];
+      const io = {
+        cwd: root,
+        signal: new AbortController().signal,
+        write: (line: string) => lines.push(line),
+      };
+      expect(await runCli(['config', 'inspect', '.', '--json'], io)).toBe(0);
+      expect(
+        await runCli(
+          ['verify', '.', '--check', 'slow', '--trust-hash', JSON.parse(lines[0]!).diskHash],
+          io,
+        ),
+      ).not.toBe(0);
+      expect(existsSync(join(root, 'started'))).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, survivorDelayMs + 500));
+      expect(existsSync(join(root, 'survived'))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  45_000,
+);

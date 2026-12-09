@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { Gate } from '@corral/testkit';
 
 /** Local PKCE/rotation fixture; never contacts an account or issues a real credential. */
-export async function oauthFixture() {
+export async function oauthFixture({ requireBearer = true } = {}) {
   let origin = '';
   let challenge = '';
   let redirectUri = '';
@@ -41,7 +41,7 @@ export async function oauthFixture() {
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = Buffer.concat(chunks).toString();
     if (url.pathname === '/mcp') {
-      if (request.headers.authorization !== `Bearer fixture-access-${refreshes}`) {
+      if (requireBearer && request.headers.authorization !== `Bearer fixture-access-${refreshes}`) {
         response.setHeader('www-authenticate', 'Bearer error="invalid_token"');
         return json({ error: 'unauthorized' }, 401);
       }

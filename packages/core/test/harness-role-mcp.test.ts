@@ -389,7 +389,9 @@ describe('role MCP selection at run start', () => {
     );
     if (terminationMode === 'normal') {
       expect(settled).toMatchObject([{ payload: { outcome: 'cancelled' } }]);
-      expect(finished).toMatchObject([{ payload: { resultRef: null, error: 'cancelled' } }]);
+      expect(finished).toMatchObject([
+        { payload: { resultRef: null, error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL' } },
+      ]);
     } else {
       expect(settled).toMatchObject([{ payload: { outcome: 'unknown' } }]);
       expect(finished).toEqual([]);

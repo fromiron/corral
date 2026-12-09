@@ -63,7 +63,21 @@ it.each([false, true])(
       expect(JSON.stringify(store.readEvents(input.runId, 0))).not.toContain(
         'Private implementation',
       );
-      expect(await update({ expectedRevision: 0, items: steps })).toMatchObject({ ok: false });
+      const stale = await update({ expectedRevision: 0, items: steps });
+      expect(stale).toMatchObject({
+        ok: false,
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: 'plan revision, criteria or execution changed',
+        },
+      });
+      expect(
+        store
+          .readEvents(input.runId, 0)
+          .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === stale.toolCallId),
+      ).toMatchObject([
+        { payload: { error: 'tool_target_changed', errorCode: 'CAPABILITY_DENIED' } },
+      ]);
       if (!team)
         expect(await update({ expectedRevision: 1, scope: 'team', items: steps })).toMatchObject({
           ok: false,

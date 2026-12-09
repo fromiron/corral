@@ -198,6 +198,7 @@ import {
   type HarnessPublish,
   type HarnessResource,
   type HarnessResourceView,
+  Identifier,
   LibraryAgent,
   type LspProposal,
   type LspProposalSummary,
@@ -306,12 +307,22 @@ export class ApiError extends Error {
   readonly retryAfterMs?: number;
   readonly owner?: CommandError['owner'];
   readonly reason?: string;
+  readonly recovery?: CommandError['recovery'];
+  readonly reviewRef?: string;
+  readonly operationId?: string;
 
   constructor(
     status: number,
     code: ApiErrorCode,
     message: string,
-    options: { retryAfterMs?: number; owner?: CommandError['owner']; reason?: string } = {},
+    options: {
+      retryAfterMs?: number;
+      owner?: CommandError['owner'];
+      reason?: string;
+      recovery?: CommandError['recovery'];
+      reviewRef?: string;
+      operationId?: string;
+    } = {},
   ) {
     super(message);
     this.status = status;
@@ -319,6 +330,9 @@ export class ApiError extends Error {
     this.retryAfterMs = options.retryAfterMs;
     this.owner = options.owner;
     this.reason = options.reason;
+    this.recovery = options.recovery;
+    this.reviewRef = options.reviewRef;
+    this.operationId = options.operationId;
   }
 }
 
@@ -473,9 +487,25 @@ function retryAfterMs(response: Response): number | undefined {
 async function apiError(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as {
-      error?: { code?: ApiErrorCode; message?: string; owner?: unknown; reason?: unknown };
+      error?: {
+        code?: ApiErrorCode;
+        message?: string;
+        owner?: unknown;
+        reason?: unknown;
+        recovery?: unknown;
+        reviewRef?: unknown;
+        operationId?: unknown;
+      };
       receipt?: {
-        error?: { code?: ErrorCode; message?: string; owner?: unknown; reason?: unknown };
+        error?: {
+          code?: ErrorCode;
+          message?: string;
+          owner?: unknown;
+          reason?: unknown;
+          recovery?: unknown;
+          reviewRef?: unknown;
+          operationId?: unknown;
+        };
       };
     };
     const error = body.error ?? body.receipt?.error;
@@ -485,6 +515,9 @@ async function apiError(response: Response): Promise<ApiError> {
       error?.message ?? response.statusText,
       {
         retryAfterMs: retryAfterMs(response),
+        recovery: CommandError.shape.recovery.safeParse(error?.recovery).data,
+        reviewRef: Identifier.safeParse(error?.reviewRef).data,
+        operationId: Identifier.safeParse(error?.operationId).data,
         owner: CommandError.shape.owner.safeParse(error?.owner).data,
         reason: typeof error?.reason === 'string' ? error.reason : undefined,
       },
@@ -1955,6 +1988,7 @@ export class ModelsApi {
 export type { HarnessPreview, RoleHarnessPreview } from '@corral/contracts';
 
 export interface McpProbeResult {
+  executionTrust?: import('@corral/contracts').RegisteredExecutionRecord;
   operationId: string;
   configRevision: number;
   fingerprint: string;
@@ -2102,10 +2136,11 @@ export class HarnessApi {
     operationId: string,
     draft: McpServerDraft,
     serverId?: string,
+    expectedHash?: string,
   ): Promise<ProjectToolConfigRevision> {
     return this.http.json(`/harness/projects/${encodeURIComponent(projectId)}/mcp`, {
       method: 'POST',
-      body: JSON.stringify({ expectedRevision, operationId, draft, serverId }),
+      body: JSON.stringify({ expectedRevision, operationId, draft, serverId, expectedHash }),
     });
   }
   removeMcp(
@@ -2554,6 +2589,7 @@ export interface FileListView {
 }
 
 export interface VerificationResultView {
+  executionTrust?: import('@corral/contracts').RegisteredExecutionRecord;
   verificationId: string;
   commandId: string;
   name: string;
@@ -2631,16 +2667,49 @@ export class ProjectAutomationApi {
   ): Promise<{ session: import('@corral/core').StoredWorkSession; copyGeneration: number }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/pr-review/refresh`, 'POST', input);
   }
-  reviewSharedConfig(sessionId: string): Promise<import('@corral/contracts').SharedConfigStatus> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config`);
+  reviewSharedConfig(
+    sessionId: string,
+    armId?: string,
+  ): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/shared-config${armId ? `?armId=${encodeURIComponent(armId)}` : ''}`,
+    );
+  }
+  registeredExecutions(runId: string): Promise<{
+    executions: NonNullable<import('@corral/contracts').SharedConfigStatus['executions']>;
+  }> {
+    return this.send(`/runs/${encodeURIComponent(runId)}/registered-executions`);
+  }
+  previewSharedRegistration(
+    projectId: string,
+    candidate: import('@corral/contracts').SharedRegistrationPreview,
+  ): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config`, 'POST', candidate);
+  }
+  revokeReviewSharedConfig(
+    sessionId: string,
+    armId?: string,
+  ): Promise<import('@corral/contracts').SharedConfigStatus> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/shared-config/revoke${armId ? `?armId=${encodeURIComponent(armId)}` : ''}`,
+      'POST',
+      {},
+    );
   }
   trustReviewSharedConfig(
     sessionId: string,
     expectedHash: string,
+    launch?: { reviewRef: string; decision?: 'approve' | 'reject' },
+    armId?: string,
   ): Promise<import('@corral/contracts').SharedConfigStatus> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/shared-config/trust`, 'POST', {
-      expectedHash,
-    });
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/shared-config/trust${armId ? `?armId=${encodeURIComponent(armId)}` : ''}`,
+      'POST',
+      {
+        expectedHash,
+        ...launch,
+      },
+    );
   }
   prImages(
     projectId: string,
@@ -2808,9 +2877,11 @@ export class WorkspacesApi {
   captureProofBrief(
     sessionId: string,
     scenarioId: string,
+    operationId?: string,
   ): Promise<import('@corral/contracts').VisualCompareBlock> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
       scenarioId,
+      operationId,
     });
   }
   proofCaptureImageUrl(sessionId: string, captureId: string): string {
@@ -3249,6 +3320,7 @@ export class WorkspacesApi {
       verifyCommands?: VerifyCommand[];
       setupCommand?: string | null;
       setupRevision?: number;
+      expectedHash?: string;
     },
   ): Promise<WorkspaceBindingView> {
     const p = encodeURIComponent(projectId);
@@ -3501,9 +3573,14 @@ export class WorkspacesApi {
       {},
     );
   }
-  verify(sessionId: string, commandId: string): Promise<{ verificationId: string }> {
+  verify(
+    sessionId: string,
+    commandId: string,
+    operationId?: string,
+  ): Promise<{ verificationId: string }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/verifications`, 'POST', {
       commandId,
+      operationId,
     });
   }
   fileOperations(sessionId: string): Promise<FileOperationView[]> {
