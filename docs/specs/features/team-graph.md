@@ -407,14 +407,11 @@ Scenario: router가 모델로 route를 고른다
   When 실행한다
   Then ship으로 가고 workflow.branch_selected에 model_route와 그 제출이 근거로 남는다
 
-Scenario: router가 고르지 못하면 사람이 고른다
-  Given router R의 선택 실행이 route id가 아닌 글을 제출한다
-  When 실행한다
-  Then 연결된 route를 보이는 route 승인을 요청한다
-  When 사용자가 fix를 골라 승인한다
-  Then fix로 가고 human_route가 남는다
-  When 다른 Run에서 사용자가 같은 승인을 거절한다
-  Then 그 Run은 취소된다
+Scenario: router가 경로를 결정하지 못한다
+  Given router R의 선택 실행이 선언된 route id를 제출하지 못한다
+  When 해당 회차가 여전히 진행 중이다
+  Then 선택지와 근거가 기록되고 그 분기는 router_unresolved로 끝난다
+  And 어떤 route의 실행도 시작되지 않는다
 
 Scenario: check가 검사 결과로 갈래를 고른다
   Given 세션 프로젝트에 등록된 검사 types와 tests를 고르는 check Decision이 있다
@@ -423,13 +420,10 @@ Scenario: check가 검사 결과로 갈래를 고른다
   When 다른 Run에서 두 검사가 모두 pass로 끝난다
   Then pass로 간다
 
-Scenario: 판정이 없으면 다시 돌릴지 묻는다
-  Given check Decision의 검사가 오류로 끝난다
-  Then check 승인을 요청하고 pass나 fail로 가지 않는다
-  When 사용자가 승인하고 다시 돈 검사가 pass로 끝난다
-  Then 같은 Task의 둘째 시도가 pass로 간다
-  When 다른 Run에서 사용자가 거절한다
-  Then 그 Run은 취소된다
+Scenario: 판정이 없는 검사는 결과와 함께 끝난다
+  Given check Decision의 검사가 오류로 끝나고 신뢰할 수 있는 실패 판정도 없다
+  Then 그 분기는 check_unverified로 끝나고 확인한 보고서와 tree가 남는다
+  And 같은 검사를 자동 재실행하거나 pass 또는 fail로 가지 않는다
 
 Scenario: 검사를 실행할 수 없으면 시작하지 않는다
   Given 세션 없이 시작하거나, Paddock이 없는 세션에서 시작하거나, 세션 프로젝트에 등록되지 않은 검사를 고른 check Decision
