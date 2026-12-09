@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 
 import { ApiError } from '@corral/client';
-import type { PullRequestView, PullRequestWakeEvent } from '@corral/contracts';
+import type {
+  PullRequestCommentWatch,
+  PullRequestView,
+  PullRequestWakeEvent,
+  SetPullRequestWatch,
+} from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -1367,4 +1372,150 @@ it('opens the pinned merge confirmation and copies the PR link from the session 
   await act(async () => merge?.click());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(target.head.branch);
   expect(changed).not.toHaveBeenCalled();
+});
+
+const watchSetting = (extra: Partial<PullRequestCommentWatch> = {}): PullRequestCommentWatch => ({
+  enabled: false,
+  number: 12,
+  stopReason: null,
+  events: [],
+  ...extra,
+});
+const currentWatch = (node: Element | null | undefined) =>
+  node?.querySelector<HTMLButtonElement>('[role="switch"]');
+
+it('shows the confirmed comment watch at the PR, locks pending changes and resumes after a stop', async () => {
+  let value = watchSetting({ stopReason: 'comment_limit' });
+  const load = Promise.withResolvers<PullRequestCommentWatch>();
+  const save = Promise.withResolvers<PullRequestCommentWatch>();
+  const pullRequestWatch = vi.fn(async () => value).mockReturnValueOnce(load.promise);
+  const setPullRequestWatch = vi.fn((_session: string, _body: SetPullRequestWatch) => save.promise);
+  const f = await render(open, { pullRequestWatch, setPullRequestWatch });
+  const control = () => currentWatch(f.row());
+  expect(control()?.disabled).toBe(true);
+  expect(setPullRequestWatch).not.toHaveBeenCalled();
+  await act(async () => load.resolve(value));
+  expect(control()?.getAttribute('aria-checked')).toBe('false');
+  expect(f.row()?.textContent?.split('PullRequests.commentWatch.stop.comment_limit')).toHaveLength(
+    2,
+  );
+  await act(async () => control()?.click());
+  expect(control()?.disabled).toBe(true);
+  expect(control()?.getAttribute('aria-checked')).toBe('false');
+  await act(async () => control()?.click());
+  expect(setPullRequestWatch.mock.calls).toEqual([['s1', { enabled: true, number: 12 }]]);
+  value = watchSetting({ enabled: true });
+  await act(async () => save.resolve(value));
+  await settle();
+  expect(control()?.getAttribute('aria-checked')).toBe('true');
+  expect(f.row()?.textContent).not.toContain('PullRequests.commentWatch.stop.');
+  value = watchSetting({ stopReason: 'read_failure_limit' });
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await settle();
+  expect(control()?.getAttribute('aria-checked')).toBe('false');
+  expect(f.row()?.textContent).toContain('PullRequests.commentWatch.stop.read_failure_limit');
+  expect(setPullRequestWatch).toHaveBeenCalledTimes(1);
+});
+
+it('never attaches a different PR’s recorded stop reason to the current or historical row', async () => {
+  const at = '2026-12-07T11:00:00.000Z';
+  const ended = watchSetting({
+    number: null,
+    stopReason: 'pr_closed',
+    events: [{ kind: 'stopped', number: 11, headSha: PR_HEAD, at, reason: 'pr_closed' }],
+  });
+  const api = { pullRequestWatch: async () => ended, setPullRequestWatch: vi.fn() };
+  const f = await render(open, api);
+  expect(currentWatch(f.row())?.disabled).toBe(false);
+  expect(f.row()?.textContent).not.toContain('PullRequests.commentWatch.stop.');
+  const previous = { ...open.pr, state: 'merged' as const };
+  const closed = {
+    kind: 'none' as const,
+    branch: open.branch,
+    base: 'main',
+    previous,
+    action: null,
+    ...seen,
+  };
+  const other = await render(closed, api);
+  expect(currentWatch(other.row())).toBeNull();
+  expect(other.row()?.textContent).not.toContain('PullRequests.commentWatch.stop.');
+  const matching = await render(closed, {
+    ...api,
+    pullRequestWatch: async () =>
+      watchSetting({
+        ...ended,
+        events: [{ kind: 'stopped', number: 12, headSha: PR_HEAD, at, reason: 'pr_closed' }],
+      }),
+  });
+  expect(matching.row()?.textContent).toContain('PullRequests.commentWatch.stop.merged');
+  expect(currentWatch(matching.row())).toBeNull();
+});
+
+it('rereads a failed watch setting without repeating the write', async () => {
+  let value = watchSetting({ enabled: true });
+  const pullRequestWatch = vi.fn(async () => value).mockRejectedValueOnce(new Error('read failed'));
+  const setPullRequestWatch = vi.fn(async () => {
+    throw new Error('reply lost');
+  });
+  const f = await render(open, { pullRequestWatch, setPullRequestWatch });
+  expect(f.row()?.textContent).toContain('PullRequests.commentWatch.readFailed');
+  await act(async () => f.button('PullRequests.retry')?.click());
+  await settle();
+  expect(currentWatch(f.row())?.getAttribute('aria-checked')).toBe('true');
+  await act(async () => currentWatch(f.row())?.click());
+  expect(f.row()?.textContent).toContain('PullRequests.commentWatch.writeFailed');
+  expect(setPullRequestWatch.mock.calls).toEqual([['s1', { number: 12, enabled: false }]]);
+  value = watchSetting();
+  await act(async () => f.button('PullRequests.retry')?.click());
+  await settle();
+  expect(currentWatch(f.row())?.getAttribute('aria-checked')).toBe('false');
+  expect(f.row()?.textContent).not.toContain('PullRequests.commentWatch.writeFailed');
+  expect(setPullRequestWatch).toHaveBeenCalledTimes(1);
+});
+
+it('shows an archived stop without a switch and leaves signed-out and review sessions to their existing controls', async () => {
+  const read = vi.fn(async () =>
+    watchSetting({
+      number: null,
+      stopReason: 'session_archived',
+      events: [
+        {
+          kind: 'stopped',
+          number: 12,
+          headSha: PR_HEAD,
+          at: seen.observedAt,
+          reason: 'session_archived',
+        },
+      ],
+    }),
+  );
+  const api = { pullRequestWatch: read, setPullRequestWatch: vi.fn() };
+  const archived = await render(open, api, { session: { archivedAt: seen.observedAt } });
+  expect(archived.row()?.textContent).toContain('PullRequests.commentWatch.stop.session_archived');
+  expect(currentWatch(archived.row())).toBeNull();
+  const review = await render(open, api, reviewSession);
+  const signedOut = await render({ kind: 'gh_signed_out' }, api);
+  expect(currentWatch(review.row())).toBeNull();
+  expect(signedOut.row()?.textContent).toBe('PullRequests.ghSignedOut(gh auth login)');
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('rereads the displayed PR when a watch change is refused for a replaced PR', async () => {
+  let activePr = open;
+  const different = { ...open, pr: { ...open.pr, number: 13 } };
+  const setPullRequestWatch = vi.fn(async () => {
+    activePr = different;
+    throw new ApiError(409, 'REVISION_CONFLICT', 'REVISION_CONFLICT');
+  });
+  const f = await render(open, {
+    pullRequest: async () => activePr,
+    pullRequestWatch: async () => watchSetting({ number: activePr.pr.number }),
+    setPullRequestWatch,
+  });
+  await act(async () => currentWatch(f.row())?.click());
+  await settle();
+  expect(f.row()?.textContent).toContain('PullRequests.number(13)');
+  expect(currentWatch(f.row())?.getAttribute('aria-checked')).toBe('false');
+  expect(setPullRequestWatch.mock.calls).toEqual([['s1', { number: 12, enabled: true }]]);
 });
