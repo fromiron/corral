@@ -28,6 +28,12 @@ import {
 } from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
+import {
+  RecoveryResponse,
+  RecoverySettings,
+  ResumeInterruptedWork,
+  SetRecoverySettings,
+} from './run-recovery.ts';
 import { WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 
@@ -38,6 +44,22 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
+  'resume-interrupted-work.schema.json': [
+    ResumeInterruptedWork,
+    'urn:corral:resume-interrupted-work:1',
+    'ResumeInterruptedWork',
+  ],
+  'run-recovery.schema.json': [RecoveryResponse, 'urn:corral:run-recovery:1', 'RecoveryResponse'],
+  'recovery-settings.schema.json': [
+    RecoverySettings,
+    'urn:corral:recovery-settings:1',
+    'RecoverySettings',
+  ],
+  'set-recovery-settings.schema.json': [
+    SetRecoverySettings,
+    'urn:corral:set-recovery-settings:1',
+    'SetRecoverySettings',
+  ],
   'schedule.schema.json': [Schedule, 'urn:corral:schedule:1', 'Schedule'],
   'schedule-draft.schema.json': [ScheduleDraft, 'urn:corral:schedule-draft:1', 'ScheduleDraft'],
   'scheduled-occurrence.schema.json': [

@@ -93,6 +93,13 @@ export class ConversationGoals {
   active() {
     return this.store.active();
   }
+  followRecovery(sessionId: string, sourceRunId: string, successorRunId: string) {
+    const goal = this.store.get(sessionId);
+    if (goal?.head.phase !== 'working' || goal.head.currentRunId !== sourceRunId) return;
+    goal.head.currentRunId = successorRunId;
+    goal.revision++;
+    this.store.put(goal);
+  }
   view(sessionId: string) {
     const value = this.store.get(sessionId);
     return {

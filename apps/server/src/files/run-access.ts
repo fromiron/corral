@@ -39,8 +39,22 @@ export class RunAccessStore {
     return this.access.ownersAt(key);
   }
 
-  acquire(runId: string, sessionId: string, path: string, writer: boolean, copyGeneration: number) {
-    this.access.acquire({ kind: 'run', id: runId }, sessionId, path, writer, copyGeneration);
+  acquire(
+    runId: string,
+    sessionId: string,
+    path: string,
+    writer: boolean,
+    copyGeneration: number,
+    predecessorRunId?: string,
+  ) {
+    this.access.acquire(
+      { kind: 'run', id: runId },
+      sessionId,
+      path,
+      writer,
+      copyGeneration,
+      predecessorRunId,
+    );
   }
 
   pin(runId: string, tree: string) {

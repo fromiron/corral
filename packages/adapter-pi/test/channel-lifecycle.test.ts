@@ -32,7 +32,7 @@ it('an error with a live PID waits for OS cleanup confirmation before returning 
   child.emit('exit', null);
   child.emit('exit', null);
   await expect.poll(() => exit.mock.calls.length).toBe(1);
-  expect(exit).toHaveBeenCalledWith(null, true);
+  expect(exit).toHaveBeenCalledExactlyOnceWith(null, true, 'host_slot_lost');
   expect(hasOwnedProcessReservations()).toBe(false);
 });
 
