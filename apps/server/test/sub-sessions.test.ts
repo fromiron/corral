@@ -149,7 +149,8 @@ it('opens, lists and scrolls the remaining conversation after retiring an unatte
   const root = mkdtempSync(join(tmpdir(), 'corral-history-0069-'));
   mkdirSync(join(root, '.corral'));
   const seed = prePermissionDatabase(join(root, '.corral', 'corral.db'));
-  const { sessionId, omitted, attested, retired } = await seedHistoricalConversation(seed);
+  const { sessionId, omitted, attested, retired, independent, derived } =
+    await seedHistoricalConversation(seed);
   seed.close();
   const token = 'history-layout-fixture-0123456789abcdef';
   const server = await startCorralServer({
@@ -187,9 +188,9 @@ it('opens, lists and scrolls the remaining conversation after retiring an unatte
     'attested',
   ]);
   expect((await transport.listRuns()).map((r) => r.runId).sort()).toEqual(
-    [omitted, attested].sort(),
+    [omitted, attested, independent].sort(),
   );
-  for (const run of [omitted, attested]) {
+  for (const run of [omitted, attested, independent]) {
     const last = (await transport.getSnapshot(run)).projection.lastSeq;
     const seen: RunEvent[] = [];
     await new Promise<void>((resolve, reject) => {
@@ -206,6 +207,10 @@ it('opens, lists and scrolls the remaining conversation after retiring an unatte
     });
     expect(seen.map((e) => e.runSeq)).toEqual(Array.from({ length: last }, (_, i) => i + 1));
   }
+  expect((await transport.listRuns()).some((r) => r.runId === derived)).toBe(false);
+  expect(await new WorkspacesApi(options).exportRunArchive(independent)).toMatchObject({
+    visibility: 'public',
+  });
   const api = async (path: string) => options.fetch(`${server.url}/api/v1${path}`);
   const inbox = await api('/projects/default/inbox');
   expect(inbox.status).toBe(200);
@@ -216,17 +221,30 @@ it('opens, lists and scrolls the remaining conversation after retiring an unatte
     body: JSON.stringify({ privateTranscript: true }),
   });
   const archive = await privateExport.json();
+  const importArchive = (body: unknown) =>
+    options.fetch(`${server.url}/api/v1/history/import`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const broken = structuredClone(archive);
+  delete broken.events[0].payload.permissionModeSource;
+  const malformed = await importArchive(broken);
+  expect(malformed.status).toBe(400);
+  expect(await malformed.json()).toMatchObject({ error: { code: 'SCHEMA_INVALID' } });
   delete archive.snapshot.permissionMode;
   delete archive.snapshot.permissionModeSource;
   delete archive.events[0].payload.permissionMode;
   delete archive.events[0].payload.permissionModeSource;
-  const imported = await options.fetch(`${server.url}/api/v1/history/import`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(archive),
-  });
-  expect(imported.status).toBe(422);
-  expect(await imported.json()).toMatchObject({ error: { code: 'ARCHIVE_FORMAT_RETIRED' } });
+  for (const mode of [undefined, 'accept_edits']) {
+    if (mode) {
+      archive.snapshot.permissionMode = mode;
+      archive.events[0].payload.permissionMode = mode;
+    }
+    const imported = await importArchive(archive);
+    expect(imported.status).toBe(422);
+    expect(await imported.json()).toMatchObject({ error: { code: 'ARCHIVE_FORMAT_RETIRED' } });
+  }
 });
 
 it('only links a delegated attempt owned by the parent and reads its exact origin back', async () => {
@@ -409,14 +427,21 @@ it.each([undefined, 'ask', 'accept_edits'] as const)(
       expect(retry.find((side) => side.sessionId === admitted[0]!.sessionId)?.runId).toBe(
         admitted[0]!.runId,
       );
-      for (const side of retry)
-        expect(s.server.coordinator.getRunSnapshot(side.runId!)?.permissionMode).toBe(
-          permissionMode ?? 'ask',
-        );
-      const outstanding = retry.find((side) => side.runId !== admitted[0]!.runId)!;
-      expect(s.server.coordinator.getRunSnapshot(outstanding.runId!)?.permissionModeSource).toBe(
-        permissionMode ? 'request' : 'builtin',
-      );
+      for (const side of retry) {
+        const expected = {
+          permissionMode: permissionMode ?? 'ask',
+          permissionModeSource: permissionMode ? 'request' : 'builtin',
+        };
+        expect(s.server.coordinator.getRunSnapshot(side.runId!)).toMatchObject(expected);
+        const stored = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+        try {
+          expect(
+            new SqliteRunStore(stored).readEvents(side.runId!, 0, 1)[0]?.payload,
+          ).toMatchObject(expected);
+        } finally {
+          stored.close();
+        }
+      }
     } finally {
       prepare.mockRestore();
     }

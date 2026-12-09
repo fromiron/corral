@@ -34,12 +34,19 @@ const oldGrant = z.union([
 type StoredEvent = { seq: number; type: string; event_json: string };
 
 function comparisonDefaults(db: Db) {
+  const byRun = new Map<string, ResolvedPermissionMode>();
   const children = db.prepare<
     [string, string],
-    { side: number; profile: string; snapshot: string | null; text: string | null }
+    {
+      side: number;
+      profile: string;
+      runId: string | null;
+      snapshot: string | null;
+      text: string | null;
+    }
   >(`SELECT
     json_extract(s.comparison_origin_json,'$.side') side,
-    json_extract(s.comparison_origin_json,'$.modelProfile') profile, r.snapshot_json snapshot,
+    json_extract(s.comparison_origin_json,'$.modelProfile') profile, r.id runId, r.snapshot_json snapshot,
     (SELECT json_extract(value,'$.text') FROM json_each(s.entries_json) WHERE json_extract(value,'$.commandId')=sc.command_id LIMIT 1) text
     FROM work_sessions s JOIN sub_session_commands sc ON sc.session_id=s.id
     LEFT JOIN commands c ON c.scope='*' AND c.command_id=sc.command_id
@@ -71,7 +78,9 @@ function comparisonDefaults(db: Db) {
       }
     }
     update.run(canonicalJson(permission), row.command_id);
+    for (const side of sides) if (side.runId) byRun.set(side.runId, permission);
   }
+  return byRun;
 }
 
 function restoreGrant(
@@ -275,7 +284,7 @@ function restoreGrant(
 }
 
 export function cutOverPermissions(db: Db) {
-  comparisonDefaults(db);
+  const comparisons = comparisonDefaults(db);
   const triggers = db
     .prepare<[], { name: string; sql: string }>(
       "SELECT name,sql FROM sqlite_master WHERE name IN ('run_events_no_update','run_events_no_delete','conversation_turns_no_delete','model_attempt_events_no_delete')",
@@ -302,11 +311,13 @@ export function cutOverPermissions(db: Db) {
     )
     .all()) {
     const recorded = ResolvedPermissionMode.safeParse({ mode: row.mode, source: row.source });
-    const permission: ResolvedPermissionMode = recorded.success
-      ? recorded.data
-      : row.mode
-        ? { mode: row.mode, source: 'request' }
-        : { mode: 'legacy', source: 'builtin' };
+    const permission: ResolvedPermissionMode =
+      comparisons.get(row.id) ??
+      (recorded.success
+        ? recorded.data
+        : row.mode
+          ? { mode: row.mode, source: 'request' }
+          : { mode: 'legacy', source: 'builtin' });
     if (withGrants.get(row.id)) {
       const history = events.all(row.id);
       const evidence = history
@@ -377,7 +388,7 @@ function retireRuns(db: Db, runs: string[]) {
     for (const [kind, select] of [
       [
         'artifact',
-        `SELECT artifact_version_id id FROM artifact_texts WHERE ${matchesRun} UNION SELECT version_id FROM generated_media WHERE ${matchesRun} UNION SELECT json_extract(event_json,'$.payload.artifactVersionId') FROM run_events WHERE ${matchesRun} AND type='artifact.version_created'`,
+        `SELECT version_id id FROM generated_media WHERE ${matchesRun} AND json_extract(owner_json,'$.runId')=run_id UNION SELECT json_extract(event_json,'$.payload.artifactVersionId') FROM run_events WHERE ${matchesRun} AND type='artifact.version_created'`,
       ],
       [
         'checkpoint',

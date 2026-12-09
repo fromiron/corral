@@ -83,20 +83,31 @@ describe('record archives', () => {
     expect(() => openRunArchive({ ...archive, events: badEvents })).toThrow(/question/);
   });
 
-  it('reports a retired private archive permission format with its contract code', async () => {
-    const { store, runId } = await recordedRun();
-    const archive = exportRunArchive(store, runId, { privateTranscript: true });
-    if (archive.visibility !== 'private') throw new Error('expected private archive');
-    const { permissionMode: _mode, permissionModeSource: _source, ...snapshot } = archive.snapshot;
-    const events = archive.events.map((event) => {
-      if (event.type !== 'run.started') return event;
-      const { permissionMode: _mode, permissionModeSource: _source, ...payload } = event.payload;
-      return { ...event, payload };
-    });
-    expect(() => openRunArchive({ ...archive, snapshot, events })).toThrowError(
-      expect.objectContaining({ code: 'ARCHIVE_FORMAT_RETIRED' }),
-    );
-  });
+  it.each([undefined, 'accept_edits'] as const)(
+    'reports the retirement code for a private archive with historical mode %s',
+    async (mode) => {
+      const { store, runId } = await recordedRun();
+      const archive = exportRunArchive(store, runId, { privateTranscript: true });
+      if (archive.visibility !== 'private') throw new Error('expected private archive');
+      const {
+        permissionMode: _mode,
+        permissionModeSource: _source,
+        ...snapshot
+      } = archive.snapshot;
+      const events = archive.events.map((event) => {
+        if (event.type !== 'run.started') return event;
+        const { permissionMode: _mode, permissionModeSource: _source, ...payload } = event.payload;
+        return { ...event, payload: { ...payload, ...(mode ? { permissionMode: mode } : {}) } };
+      });
+      expect(() =>
+        openRunArchive({
+          ...archive,
+          snapshot: { ...snapshot, ...(mode ? { permissionMode: mode } : {}) },
+          events,
+        }),
+      ).toThrowError(expect.objectContaining({ code: 'ARCHIVE_FORMAT_RETIRED' }));
+    },
+  );
 
   it('reopens private history without a runtime or reissuing effects', async () => {
     const { store, runId, projection } = await recordedRun();

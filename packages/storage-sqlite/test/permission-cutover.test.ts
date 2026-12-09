@@ -7,16 +7,44 @@ import { prePermissionDatabase, seedHistoricalConversation } from './pre-permiss
 it('upgrades runs with fully attested grants and retires unprovable grants and their dependents from the same conversation', async () => {
   const db = prePermissionDatabase(':memory:');
   try {
-    const { repository, store, omitted, attested, retired, sessionId } =
-      await seedHistoricalConversation(db);
+    const {
+      repository,
+      store,
+      omitted,
+      attested,
+      retired,
+      independent,
+      derived,
+      image,
+      sessionId,
+    } = await seedHistoricalConversation(db);
     expect(db.pragma('user_version', { simple: true })).toBe(68);
+    for (const id of [retired, independent]) {
+      expect(store.getRun(id)?.snapshot.definition.input.images).toContainEqual(image);
+      expect(
+        store
+          .readEvents(id, 0)
+          .some(
+            (e) =>
+              e.type === 'model.request_prepared' &&
+              JSON.stringify(e.payload).includes(image.imageId),
+          ),
+      ).toBe(true);
+    }
+    expect(store.readEvents(derived, 0)[0]?.payload).toMatchObject({
+      startedFrom: { runId: retired },
+    });
     migrate(db);
+    expect(store.getRun(derived)).toBeNull();
+    expect(
+      openRunArchive(exportRunArchive(store, independent, { privateTranscript: true })).visibility,
+    ).toBe('private');
     expect(
       store
         .listRuns()
         .map((run) => run.runId)
         .sort(),
-    ).toEqual([omitted, attested].sort());
+    ).toEqual([omitted, attested, independent].sort());
     const opened = await repository.getSession(sessionId);
     expect(opened?.entries.map((e) => e.text)).toEqual(['omitted', 'attested']);
     expect(opened?.delegationOrigin).toBeNull();

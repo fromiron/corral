@@ -221,16 +221,20 @@ export class RetiredArchiveFormat extends Error {
   }
 }
 
+const retiredMode = PermissionMode.exclude(['legacy']).optional();
 const retiredHeader = z.object({
   format: z.literal('corral-history'),
   visibility: z.literal('private'),
-  snapshot: z.object({ permissionModeSource: z.undefined().optional() }),
+  snapshot: z.object({
+    permissionMode: retiredMode,
+    permissionModeSource: z.undefined().optional(),
+  }),
   events: z.array(z.unknown()).min(1),
 });
 const retiredStart = z.object({
   type: z.literal('run.started'),
   payload: z.object({
-    permissionMode: z.undefined().optional(),
+    permissionMode: retiredMode,
     permissionModeSource: z.undefined().optional(),
   }),
 });

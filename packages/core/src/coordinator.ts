@@ -374,6 +374,7 @@ export interface ExternalTools {
       executionId: string;
     },
     cancellation: ToolCancellation,
+    authorizeDispatch: () => void,
   ): Promise<Record<string, unknown>>;
 }
 
@@ -504,7 +505,27 @@ export interface FileTools {
   ): Promise<Record<string, unknown>>;
 }
 
-/** A refusal a tool backend explains to the agent (no local paths in the message). */
+const toolExecutionReasons = [
+  'input_refused',
+  'input_response_failed',
+  'input_cancelled',
+  'input_timeout',
+  'check_not_started',
+  'check_capacity',
+] as const;
+
+export class ToolExecutionError extends Error {
+  readonly reason: (typeof toolExecutionReasons)[number];
+  readonly code?: CommandError['code'];
+  constructor(reason: (typeof toolExecutionReasons)[number], code?: CommandError['code']) {
+    super(reason);
+    if (!toolExecutionReasons.includes(reason))
+      throw new TypeError('invalid tool execution reason');
+    this.reason = reason;
+    this.code = code;
+  }
+}
+
 export class ToolRefusal extends Error {
   readonly code: CommandError['code'];
   readonly owner?: CommandError['owner'];
@@ -564,7 +585,8 @@ export interface CoordinatorDeps {
       args: GenerateImageArgs,
       profile: ImageGenerationProfile,
       cancellation: ToolCancellation,
-      referenceImages?: ImageInput[],
+      referenceImages: ImageInput[],
+      authorizeDispatch: () => void,
     ): Promise<ImageGenerationResult>;
   };
   branchReservationHash?: (commandId: string) => string | undefined;
@@ -10923,6 +10945,8 @@ export class Coordinator {
           'preview_app',
           'preview_action',
           'generate_image',
+          'search',
+          'read_document',
         ].includes(call.proposal.name);
       const planning: EventDraft[] = [
         {
@@ -13142,10 +13166,6 @@ export class Coordinator {
       acquired = true;
       if (cancellation.aborted || !tool.stillAuthorized?.()) throw new Error('image scope ended');
       const artifactVersionId = this.ids.next('artifact_version');
-      this.commit(run, [
-        tool.grant({ kind: 'image_profile', id: profile.profileId, name: profile.profileId }),
-      ]);
-      dispatched = true;
       const result = await backend.generate(
         {
           runId: run.runId,
@@ -13158,6 +13178,14 @@ export class Coordinator {
         profile,
         cancellation,
         referenceImages,
+        () => {
+          if (cancellation.aborted || !tool.stillAuthorized?.())
+            throw new ToolRefusal('TARGET_TERMINAL', 'image dispatch is no longer authorized');
+          this.commit(run, [
+            tool.grant({ kind: 'image_profile', id: profile.profileId, name: profile.profileId }),
+          ]);
+          dispatched = true;
+        },
       );
       if (
         typeof result.costUsd === 'number' &&
@@ -13222,6 +13250,18 @@ export class Coordinator {
             { type: 'usage.recorded', executionId: input.executionId, payload: record },
           ]);
       }
+      const interruption = timedOut
+        ? 'image generation timed out'
+        : cancellation.aborted
+          ? 'image generation cancelled'
+          : null;
+      const message = interruption
+        ? knownNotStarted
+          ? interruption
+          : interruption + ', provider outcome unknown'
+        : knownNotStarted
+          ? 'image generation unavailable'
+          : 'image generation outcome unknown';
       if (run.projection.effects[tool.effectId]?.status === 'admitted')
         this.commit(run, [
           {
@@ -13231,9 +13271,7 @@ export class Coordinator {
               executionId: input.executionId,
               toolCallId: tool.toolCallId,
               resultRef: null,
-              error: knownNotStarted
-                ? 'image generation unavailable'
-                : 'image generation outcome unknown',
+              error: message,
             },
           },
           {
@@ -13243,9 +13281,9 @@ export class Coordinator {
           },
         ]);
       return refuse(
-        knownNotStarted
-          ? 'image generation unavailable'
-          : 'image generation outcome unknown; no automatic retry',
+        !knownNotStarted && !interruption
+          ? 'image generation outcome unknown; no automatic retry'
+          : message,
       );
     } finally {
       cancelTimer();
@@ -13704,6 +13742,7 @@ export class Coordinator {
             executionId,
           },
           cancellation,
+          () => authorize({ kind: 'execution', id: executionId }),
         );
       }
       if (
@@ -13843,9 +13882,14 @@ export class Coordinator {
         },
       };
     } catch (error) {
-      // A file backend's refusal (conflict, path policy) is told to the agent as it is.
-      const refusal = error instanceof ToolRefusal ? error : null;
-      const message = refusal?.message ?? 'external tool failed';
+      const refusal =
+        error instanceof ToolRefusal || error instanceof ToolExecutionError ? error : null;
+      const message =
+        error instanceof ToolExecutionError
+          ? timedOut && error.reason === 'input_cancelled'
+            ? 'input_timeout'
+            : error.reason
+          : (refusal?.message ?? 'external tool failed');
       if (error instanceof ToolTerminationUnconfirmed) {
         if (run.projection.effects[tool.effectId]?.status === 'admitted')
           this.commit(run, [

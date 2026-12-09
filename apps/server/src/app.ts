@@ -811,8 +811,8 @@ async function createCorralServer(
         return image.success ? image.data : null;
       },
       resolve: (id) => imageProfiles.resolve(id)?.profile ?? null,
-      generate: (owner, args, profile, cancellation, referenceImages) =>
-        imageGeneration.generate(owner, args, cancellation, profile, referenceImages),
+      generate: (owner, args, profile, cancellation, references, dispatch) =>
+        imageGeneration.generate(owner, args, cancellation, profile, references, dispatch),
     },
     branchReservationHash: branchReservationHash(db),
     runtimeRecovery: {

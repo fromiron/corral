@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import { type Clock, canonicalJson, WebSourceEvidence } from '@corral/contracts';
+import { ToolExecutionError } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { z } from 'zod';
 import {
@@ -143,10 +144,22 @@ export class InputRegistry {
         .run(row.id, row.kind, row.title, row.mime_type, row.text, row.url);
     })();
   }
+  private dispatchNetwork(beforeFirstRequest?: () => void): Network {
+    if (!beforeFirstRequest) return this.network;
+    return {
+      resolve: (host) => this.network.resolve(host),
+      request: (...args) => {
+        beforeFirstRequest?.();
+        beforeFirstRequest = undefined;
+        return this.network.request(...args);
+      },
+    };
+  }
   async read(
     input: unknown,
     mode: 'mock' | 'live',
     signal = AbortSignal.timeout(30_000),
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown>> {
     const ref = parse(ReadInput, input);
     const id = 'documentId' in ref ? ref.documentId : ref.sourceId;
@@ -157,6 +170,7 @@ export class InputRegistry {
     signal.throwIfAborted();
     if (row.kind === 'document') {
       const source = this.sourceEvidence(id)?.metadata;
+      authorizeDispatch?.();
       return {
         documentId: id,
         title: row.title,
@@ -166,7 +180,11 @@ export class InputRegistry {
       };
     }
     if (mode !== 'live') throw new InputError('mock runs read imported documents only');
-    const loaded = await readHttps(row.url ?? '', { network: this.network, signal, html: true });
+    const loaded = await readHttps(row.url ?? '', {
+      network: this.dispatchNetwork(authorizeDispatch),
+      signal,
+      html: true,
+    });
     const extracted =
       loaded.mimeType === 'text/html' ? await extractHtml(loaded.text, signal) : null;
     signal.throwIfAborted();
@@ -231,6 +249,7 @@ export class InputRegistry {
     input: unknown,
     mode: 'mock' | 'live',
     signal = AbortSignal.timeout(30_000),
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown>> {
     const { query, provider, limit } = parse(SearchInput, input);
     signal.throwIfAborted();
@@ -255,24 +274,33 @@ export class InputRegistry {
           title: row.title,
           snippet: row.text.slice(0, 500),
         }));
+      signal.throwIfAborted();
+      authorizeDispatch?.();
       return { provider, results };
     }
-    const config = this.liveSearch;
-    if (mode !== 'live' || !config?.enabled)
-      throw new InputError('Brave search requires explicit live search opt-in');
-    const key = config.apiKey();
-    if (!key) throw new InputError('Brave search is not configured');
-    if (this.searched >= config.maxRequests)
-      throw new InputError('live search request limit reached');
-    this.searched++;
+    const credentials = () => {
+      const config = this.liveSearch;
+      if (mode !== 'live' || !config?.enabled)
+        throw new InputError('Brave search requires explicit live search opt-in');
+      const key = config.apiKey();
+      if (!key) throw new InputError('Brave search is not configured');
+      if (this.searched >= config.maxRequests)
+        throw new InputError('live search request limit reached');
+      return key;
+    };
+    const headers = { accept: 'application/json', 'x-subscription-token': credentials() };
     const url = new URL('https://api.search.brave.com/res/v1/web/search');
     url.searchParams.set('q', query);
     url.searchParams.set('count', String(limit));
     const response = await readHttps(url.href, {
-      network: this.network,
+      network: this.dispatchNetwork(() => {
+        headers['x-subscription-token'] = credentials();
+        authorizeDispatch?.();
+        this.searched++;
+      }),
       signal,
       json: true,
-      headers: { accept: 'application/json', 'x-subscription-token': key },
+      headers,
     });
     let json: unknown;
     try {
@@ -321,15 +349,32 @@ export class InputRegistry {
       mode: 'mock' | 'live';
     },
     cancellation: { readonly aborted: boolean; onCancel(fn: () => void): () => void },
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown>> {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
     const off = cancellation.onCancel(() => controller.abort());
     if (cancellation.aborted) controller.abort();
+    let dispatched = false;
+    const dispatch = () => {
+      signal.throwIfAborted();
+      authorizeDispatch?.();
+      dispatched = true;
+      signal.throwIfAborted();
+    };
     try {
       return input.name === 'search'
-        ? await this.search(input.args, input.mode, signal)
-        : await this.read(input.args, input.mode, signal);
+        ? await this.search(input.args, input.mode, signal, dispatch)
+        : await this.read(input.args, input.mode, signal, dispatch);
+    } catch (error) {
+      if (signal.aborted)
+        throw new ToolExecutionError(
+          cancellation.aborted ? 'input_cancelled' : 'input_timeout',
+          'TARGET_TERMINAL',
+        );
+      if (error instanceof InputError)
+        throw new ToolExecutionError(dispatched ? 'input_response_failed' : 'input_refused');
+      throw error;
     } finally {
       off();
     }
