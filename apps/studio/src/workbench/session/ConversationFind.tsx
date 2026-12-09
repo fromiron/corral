@@ -1,3 +1,4 @@
+import type { RunSummary, WorkSession } from '@corral/core';
 import { Button, Input, Tooltip } from '@corral/react/components';
 import { ChevronDown, X } from '@corral/react/icons';
 import { useCallback, useRef, useState } from 'react';
@@ -5,17 +6,42 @@ import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useRegisterCommands } from '../../commandRegistry.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
+import { loadedConversationReplies } from '../useCorralChat.ts';
 import { conversationFinder, type FindRow } from './conversationFind.ts';
+import { inConversation } from './entryMeta.ts';
 
 type Finder = ReturnType<typeof conversationFinder>;
 
 export function ConversationFind({
-  sessionId,
-  rows,
+  session,
+  loose,
+  runOnly,
+  revision,
 }: {
-  sessionId: string;
-  rows: () => FindRow[];
+  session: Pick<WorkSession, 'entries' | 'sessionId'>;
+  loose: readonly RunSummary[];
+  runOnly: ReadonlySet<string>;
+  revision: string;
 }) {
+  const sessionId = session.sessionId;
+  const rows = (): FindRow[] => {
+    const seen = new Set<string>();
+    const entries = session.entries.filter(inConversation).map((entry) => {
+      const replies =
+        entry.runId && !seen.has(entry.runId)
+          ? loadedConversationReplies(entry.runId, revision)
+          : [];
+      if (entry.runId) seen.add(entry.runId);
+      return { id: entry.entryId, request: runOnly.has(entry.entryId) ? '' : entry.text, replies };
+    });
+    return [
+      ...entries,
+      ...loose.map(({ runId }) => ({
+        id: runId,
+        replies: loadedConversationReplies(runId, revision),
+      })),
+    ];
+  };
   const t = useTranslations('Shortcuts');
   const cmd = useTranslations('Commands');
   const anchor = useRef<HTMLSpanElement>(null);

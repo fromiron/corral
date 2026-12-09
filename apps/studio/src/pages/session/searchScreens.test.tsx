@@ -165,6 +165,10 @@ it('finds loaded conversation words locally, wraps and leaves the composer draft
     assert(bar);
     expect(bar.textContent).toContain('1/2');
     await act(async () => {
+      shortcut(input);
+    });
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+    await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(bar.textContent).toContain('2/2');
@@ -183,8 +187,13 @@ it('offers neither session search command on a bare project overview', async () 
   const world = await createShellWorld({ server: true });
   const shell = await mountShell(world, [`/projects/${world.projectId}`]);
   try {
-    expect(registeredCommands().some((c) => c.id === 'search:project-contents')).toBe(false);
+    expect(
+      registeredCommands().filter((c) =>
+        ['search:project-contents', 'search:conversation'].includes(c.id),
+      ),
+    ).toHaveLength(0);
     expect(shortcut(document.body, true).defaultPrevented).toBe(false);
+    expect(shortcut(document.body).defaultPrevented).toBe(false);
   } finally {
     await shell.unmount();
   }
@@ -311,6 +320,26 @@ it('opens a direct-folder match at its line with the current read-only bytes', a
     });
     expect(source).toHaveBeenCalledWith({ kind: 'project', id: world.projectId }, 'notes.md');
     expect(copy).not.toHaveBeenCalled();
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('leaves Mod+F with a text field in the Files panel', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const shell = await mountShell(world, [`/sessions/${world.sessionId}?panel=files`]);
+  try {
+    const input = () =>
+      document.querySelector<HTMLInputElement>(`input[aria-label="${m.Desktop.filterFiles}"]`);
+    await vi.waitFor(() => expect(input()).toBeInstanceOf(HTMLInputElement), { timeout: 10_000 });
+    const field = input();
+    assert(field);
+    await act(async () => {
+      field.focus();
+      expect(shortcut(field).defaultPrevented).toBe(false);
+    });
+    expect(document.activeElement).toBe(field);
+    expect(document.querySelector('[data-conversation-find]')).toBeNull();
   } finally {
     await shell.unmount();
   }

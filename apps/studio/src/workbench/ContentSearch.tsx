@@ -377,44 +377,49 @@ export function ContentSearch({
           {t('truncated')}
         </p>
       ) : null}
-      {!source && edits?.previewFileEdits && result?.matches.length ? (
+      {!source &&
+      edits &&
+      ((result?.matches.length && edits.previewFileEdits) ||
+        (!targetLabel && edits.fileEditProposals)) ? (
         <details className="fill-group p-2">
           <summary className="cursor-pointer text-caption">{t('replace')}</summary>
-          <div className="mt-2 flex flex-col gap-2">
-            <label htmlFor={replacementId} className="flex flex-col gap-1 text-caption">
-              {te('replacement')}
-              <Input
-                id={replacementId}
-                aria-label={te('replacement')}
-                value={replacement}
-                onChange={(event) => {
-                  setReplacement(event.target.value);
-                  ++epoch.current;
-                  request.current?.abort();
-                  setPhase('idle');
-                  setProposal(null);
-                }}
-              />
-            </label>
-            <p className="text-caption text-muted-foreground">{te('savedOnly')}</p>
-            <Button
-              variant="tertiary"
-              disabled={result.truncated || phase === 'preparing'}
-              onClick={() => void previewReplace()}
-            >
-              {te('previewReplace')}
-            </Button>
-          </div>
+          {result?.matches.length && edits.previewFileEdits ? (
+            <div className="mt-2 flex flex-col gap-2">
+              <label htmlFor={replacementId} className="flex flex-col gap-1 text-caption">
+                {te('replacement')}
+                <Input
+                  id={replacementId}
+                  aria-label={te('replacement')}
+                  value={replacement}
+                  onChange={(event) => {
+                    setReplacement(event.target.value);
+                    ++epoch.current;
+                    request.current?.abort();
+                    setPhase('idle');
+                    setProposal(null);
+                  }}
+                />
+              </label>
+              <p className="text-caption text-muted-foreground">{te('savedOnly')}</p>
+              <Button
+                variant="tertiary"
+                disabled={result.truncated || phase === 'preparing'}
+                onClick={() => void previewReplace()}
+              >
+                {te('previewReplace')}
+              </Button>
+            </div>
+          ) : null}
+          {edits.fileEditProposals ? (
+            <EditProposals
+              api={edits}
+              owner={owner}
+              target={target}
+              proposal={proposal}
+              onConsumed={() => setProposal(null)}
+            />
+          ) : null}
         </details>
-      ) : null}
-      {!source && edits?.fileEditProposals ? (
-        <EditProposals
-          api={edits}
-          owner={owner}
-          target={target}
-          proposal={proposal}
-          onConsumed={() => setProposal(null)}
-        />
       ) : null}
       {result ? (
         <div
