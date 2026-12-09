@@ -1,4 +1,5 @@
 import type { CheckpointRestore, CheckpointRestorePlan, FileCheckpoint } from '@corral/contracts';
+import { useFailureText } from '@corral/react';
 import {
   type AgentCheckpoint,
   AgentCheckpoints,
@@ -15,6 +16,7 @@ import { unchangedCheckpoints } from './fileReviewPresentation.ts';
 
 const kindLabels: Partial<Record<FileCheckpoint['kind'], string>> = {
   before_run: 'Before Run',
+  before_request: 'Before request',
   after_run: 'After Run',
   runtime: 'Runtime boundary',
   hunk_proposal: 'Selected hunk proposal',
@@ -23,6 +25,7 @@ const kindLabels: Partial<Record<FileCheckpoint['kind'], string>> = {
 export function CheckpointPanel({ sessionId }: { sessionId: string }) {
   const { workspaces, mode, repository } = useServices();
   const t = useTranslations('Checkpoints');
+  const failureText = useFailureText();
   const format = useFormatter();
   const [requests, setRequests] = useState<Record<string, string>>({});
   const id = useId();
@@ -67,7 +70,7 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
       await work();
       await reload();
     } catch (failure) {
-      if (mounted.current) setError(failure instanceof Error ? failure.message : t('loadFailed'));
+      if (mounted.current) setError(failureText(failure, t('loadFailed')));
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -93,8 +96,13 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
           operationId: `restore_${crypto.randomUUID().replaceAll('-', '')}`,
         });
     });
+  const beforeRestores = new Set(restores.map((restore) => restore.beforeCheckpointId));
   const title = (item: FileCheckpoint) =>
-    item.kind === 'manual' ? item.label : t(`kind.${item.kind}`);
+    item.kind === 'manual'
+      ? item.label
+      : t(
+          `kind.${item.kind === 'before_restore' && beforeRestores.has(item.checkpointId) ? 'before_checkpoint_restore' : item.kind}`,
+        );
   // The kit lane runs oldest first, one lane per target; the API answers newest first.
   const lanes = (['working_copy', 'original'] as const)
     .map((target) => ({
@@ -199,8 +207,7 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
               className="border-l border-border pl-2"
             >
               <p>
-                {item.kind === 'manual' ? item.label : t(`kind.${item.kind}`)} ·{' '}
-                {t(item.target === 'original' ? 'original' : 'workingCopy')} ·{' '}
+                {title(item)} · {t(item.target === 'original' ? 'original' : 'workingCopy')} ·{' '}
                 {t(`state.${item.state}`)} · <code>{item.tree?.slice(0, 8)}</code>
               </p>
               <p className="text-muted-foreground">
@@ -212,7 +219,10 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
                 </time>
                 {item.runId ? ` · ${requests[item.runId] ?? t('requestUnavailable')}` : ''}
               </p>
-              {item.kind !== 'manual' && item.label && item.label !== kindLabels[item.kind] ? (
+              {item.kind !== 'manual' &&
+              item.kind !== 'before_restore' &&
+              item.label &&
+              item.label !== kindLabels[item.kind] ? (
                 <p className="text-muted-foreground">{item.label}</p>
               ) : null}
               {unchanged.has(item.checkpointId) ? (

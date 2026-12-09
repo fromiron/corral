@@ -165,7 +165,7 @@
     "notFound": "This page does not exist.",
     "notFoundCorral": "This Crew does not exist here.",
     "backToCorrals": "Back to project",
-    "error": "Something went wrong: {message}",
+    "pageFailed": "This screen could not be opened.",
     "tooManyRequests": "Too many requests at once. Try again in a moment.",
     "sessionMissing": "Connect to the local server. If it restarted, the previous connection has expired. Open its current start link from the terminal, or reopen the workspace in the desktop app. Unsent requests are not sent automatically.",
     "navModels": "Models",
@@ -1557,6 +1557,25 @@
       "usedTools": "{count, plural, one {Used # tool} other {Used # tools}}",
       "failedCount": "{count} failed"
     },
+    "toolReason": {
+      "policy": "The tool policy blocked this call.",
+      "declined": "Approval was declined, so it did not run.",
+      "mode": "This run's mode cannot use this tool.",
+      "trust": "The trust this call needs could not be confirmed, so it did not run.",
+      "workingCopy": "This tool works only in a conversation with a worktree.",
+      "arguments": "The arguments the agent sent do not fit this tool.",
+      "refused": "The call was outside what is allowed, so it did not run.",
+      "targetChanged": "The target changed or went away in the meantime, so it did not run.",
+      "capacity": "Something else was using what this call needs, so it did not start.",
+      "cancelled": "It was cancelled before it finished.",
+      "timeout": "It did not finish in time.",
+      "failed": "The tool could not finish the work.",
+      "inputRefused": "This search or document request was not accepted, so it was not sent.",
+      "inputFailed": "The request went out, but no usable response came back.",
+      "checkNotStarted": "The check could not start.",
+      "terminationUnconfirmed": "Corral could not confirm that the process ended.",
+      "other": "This call did not run to the end."
+    },
     "retiredBody": "Response body is no longer retained."
   },
   "Events": {
@@ -1707,7 +1726,10 @@
     "prReviewNotGithub": "This project's {remote} remote is not a GitHub repository, so its PRs cannot be opened here. Set {remote} to the GitHub repository, then try again.",
     "prReviewUntrusted": "This project is not trusted yet. Trust it in the project settings, then open the PR again.",
     "prReviewNoFolder": "No folder is linked to this project. Link one, then open the PR again.",
-    "prReviewFailed": "Could not open PR #{number} for review: {message}"
+    "prReviewFailed": "Could not open PR #{number} for review.",
+    "prReviewGhMissing": "GitHub CLI (gh) is not installed, so PR #{number} could not be read. Install gh, then open it again.",
+    "prReviewGhSignedOut": "You are signed out of GitHub, so PR #{number} could not be read. Run {command} in a terminal, then open it again.",
+    "prReviewReadFailed": "Could not read PR #{number} from GitHub. Open it again in a moment."
   },
   "QuickOpen": {
     "title": "Quick open",
@@ -1724,6 +1746,11 @@
     "editHint": "Select a shortcut and press a new key combination. Esc cancels.",
     "capture": "Press shortcut…",
     "reset": "Reset shortcuts",
+    "resetConfirm": {
+      "title": "{count, plural, one {Reset # changed shortcut} other {Reset # changed shortcuts}} to the default?",
+      "keep": "Keep them",
+      "reset": "Reset"
+    },
     "reserved": "Use Ctrl (Command on Mac) with a letter or punctuation. Editing, browser and system shortcuts are reserved.",
     "conflict": "Another command uses this shortcut. Choose a different combination.",
     "saveFailed": "The shortcut could not be saved on this device.",
@@ -3259,7 +3286,6 @@
     "closeOptions": "Close request options",
     "activeOptions": "Selected request options",
     "executionOptions": "How to work",
-    "appliesSession": "Saved for this conversation; later requests use it too",
     "appliesNext": "Next request only",
     "scopeOptions": "Scope",
     "addToRequest": "Add to the request",
@@ -3560,7 +3586,6 @@
     "unregisteredCheck": "Unregistered check: {id}",
     "noProjectChecks": "No checks are registered for this project.",
     "projectChecks": "Registered checks",
-    "manageChecks": "Register commands in Folders & tools",
     "checkTrustHint": "Review the exact command before trusting its launch. It runs native code on this computer. A changed executable, script or lockfile requires another approval.",
     "reviewCheck": "Review launch for {name}",
     "trustCheck": "Trust this launch",
@@ -4281,6 +4306,8 @@
       "before_run": "Before Run",
       "after_run": "After Run",
       "before_restore": "Before restore",
+      "before_checkpoint_restore": "Before checkpoint restore",
+      "before_request": "Before request",
       "hunk_proposal": "Selected change proposal",
       "runtime": "Runtime boundary"
     },
@@ -5566,6 +5593,7 @@
     "output": "Output of {script}",
     "empty": "No package scripts",
     "noCopy": "This conversation has no worktree.",
+    "failedWithCode": "Failed · exit code {code}",
     "state": {
       "running": "Running",
       "succeeded": "Exited",
@@ -5856,7 +5884,12 @@
       "finding": "Review finding",
       "fork": "Fork definition"
     },
-    "pendingCount": "{count, plural, one {# edit proposal to review} other {# edit proposals to review}}"
+    "pendingCount": "{count, plural, one {# edit proposal to review} other {# edit proposals to review}}",
+    "titles": {
+      "replace": "Replace “{query}”",
+      "inverse": "Undo: {title}",
+      "inverseAlone": "Undo an applied change"
+    }
   },
   "GitConflicts": {
     "title": "Resolve a conflict",
@@ -6617,6 +6650,55 @@
       "CANCELLED": "Send the message again when you are ready."
     }
   },
+  "Errors": {
+    "invalid": "Corral could not accept a value that was sent. Check it and try again.",
+    "archiveRetired": "This archive uses a retired format and cannot be imported.",
+    "graph": "The crew's setup has a problem, so it did not start. Open the crew to check it.",
+    "denied": "That is not allowed here.",
+    "trust": "Trust this folder first, then set up its tools.",
+    "mcpPolicy": "MCP servers work only in a Harness with the Trusted native extensions policy.",
+    "gitAuthor": "There is no Git author to commit as. Enter a name and email.",
+    "prRead": "Could not read pull requests from GitHub.",
+    "ghMissing": "GitHub CLI (gh) is not installed, so GitHub could not be read.",
+    "ghSignedOut": "You are signed out of GitHub. Run {command} in a terminal.",
+    "gitMissing": "Git was not found. Install Git or check the server's PATH.",
+    "cloneAuth": "The repository refused access. Check your credentials, SSH key and access.",
+    "cloneNotFound": "No repository was found at that address.",
+    "cloneNetwork": "Could not reach the remote. Check the network and try again.",
+    "cloneExists": "That folder already exists. Enter a new folder path.",
+    "cloneUnwritable": "A folder cannot be created there. Check permissions and free space, or choose another place.",
+    "cloneCancelled": "The clone was cancelled.",
+    "cloneTimeout": "The clone did not finish in time.",
+    "cloneFailed": "The clone did not finish.",
+    "changed": "It changed in the meantime. Check where it stands now, then try again.",
+    "duplicate": "The same request is already in with different content, so this one was not taken.",
+    "unsupported": "That cannot be done here.",
+    "notFound": "It could not be found. It may have been deleted or moved.",
+    "ended": "It has already ended, so this did not apply.",
+    "busy": "Something else is using this worktree. Try again when it is done.",
+    "terminalActive": "A terminal is using this worktree. Stop it, then try again.",
+    "terminalUnconfirmed": "Corral could not confirm that the terminal ended, so it is holding the worktree.",
+    "capacity": "There is no free slot to run this right now. Try again shortly.",
+    "criteria": "Completion criteria cannot change while a run is going. Change them with a new request.",
+    "restart": "This task cannot be restarted.",
+    "limit": "It is over a limit, so it was not taken.",
+    "rate": "Too many requests at once. Try again shortly.",
+    "storage": "Corral could not read or write its records. Try again shortly.",
+    "session": "This window's connection has expired. Open the current start link, or reopen the workspace in the desktop app.",
+    "origin": "Corral did not accept a request from this window. Reload the page, then try again.",
+    "policy": "Policy does not allow this.",
+    "model": "No model is connected for this. Connect one in Settings › Models.",
+    "outcomeUnknown": "No response came back, so it is unknown whether the request arrived.",
+    "sharedConfig": "The repository shares this setting, so it cannot be changed here.",
+    "worktree": "This works only in a conversation with a worktree.",
+    "unreachable": "Could not reach the Corral server. Try again shortly.",
+    "other": "That did not go through. Try again.",
+    "actions": {
+      "openFolderSettings": "Open Folders & tools",
+      "changePolicy": "Change the policy",
+      "openHarness": "Open Harness"
+    }
+  },
   "RunIdentity": {
     "unnamed": "Run",
     "number": "Run #{number}",
@@ -7143,6 +7225,12 @@
     "loadFailed": "Could not load clone operations.",
     "startFailed": "Could not start clone.",
     "cancelFailed": "Cancellation failed.",
+    "state": {
+      "receiving": "Receiving",
+      "checkingOut": "Checking out files",
+      "completed": "Cloned",
+      "interrupted": "The server restarted, so this clone was cut short."
+    },
     "cleanupFailed": "Cleanup failed."
   },
   "ModelSelect": {

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import korean from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { CheckpointPanel } from './CheckpointPanel.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
@@ -71,6 +72,65 @@ it('shows checkpoint timestamps and source requests without merging identical tr
     expect([...container.querySelectorAll('time')].map((time) => time.dateTime)).toEqual(
       checkpoints.map((item) => item.createdAt),
     );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('names a checkpoint saved before a restore in the app language, not by the server label', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const saved = (checkpointId: string, kind: string, label: string, hour: number) => ({
+    checkpointId,
+    kind,
+    label,
+    target: 'working_copy',
+    state: 'ready',
+    tree: `${hour}`.repeat(40),
+    createdAt: `2026-10-27T0${hour}:00:00Z`,
+    pinned: false,
+  });
+  fixture.services = {
+    mode: 'server',
+    workspaces: {
+      checkpoints: async () => ({
+        checkpoints: [
+          saved('kept', 'before_restore', 'Before checkpoint restore', 3),
+          saved('merged', 'before_restore', 'Before whole-file integration', 2),
+          saved('asked', 'before_request', 'Before request', 1),
+        ],
+        restores: [
+          {
+            operationId: 'restore_1',
+            checkpointId: 'asked',
+            beforeCheckpointId: 'kept',
+            from: 'a'.repeat(40),
+            to: 'b'.repeat(40),
+            state: 'applied',
+            createdAt: '2026-10-27T03:00:00Z',
+          },
+        ],
+      }),
+    },
+    repository: { getSession: async () => ({ entries: [] }) },
+  };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="ko" messages={korean} timeZone="UTC">
+          <CheckpointPanel sessionId="session" />
+        </IntlProvider>,
+      ),
+    );
+    const rows = [...container.querySelectorAll('[data-testid="checkpoint-row"]')].map(
+      (row) => row.textContent ?? '',
+    );
+    expect(rows[0]).toContain('체크포인트 복구 전');
+    expect(rows[1]).toContain('복구 전');
+    expect(rows[1]).not.toContain('체크포인트 복구 전');
+    expect(rows[2]).toContain('요청 전');
+    expect(container.textContent).not.toMatch(/Before|Checkpoints\./);
   } finally {
     await act(async () => root.unmount());
   }

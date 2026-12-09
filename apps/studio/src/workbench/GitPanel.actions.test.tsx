@@ -403,18 +403,24 @@ it('asks before pushing to the remote’s default branch, keeps by default, send
   expect(gitChange).toHaveBeenCalledTimes(2);
 });
 
-it('asks a first push to the default branch without a count: the commits the remote lacks are not the commits that branch gains', async () => {
-  const view = await mount({
+it('asks a first push to the default branch with the count the button shows, and without one only when Git status has none', async () => {
+  const first = (firstPushCommitCount: number | null) => ({
     gitStatus: vi.fn(async () => ({
       ...status({ branch: 'develop', upstream: null }),
-      pushRemotes: [{ remote: 'origin', defaultBranch: 'develop', firstPushCommitCount: 1 }],
+      pushRemotes: [{ remote: 'origin', defaultBranch: 'develop', firstPushCommitCount }],
     })),
     gitChange: vi.fn(),
   });
-  await view.press(t('pushCount', { count: 1 }));
+  const counted = await mount(first(1));
+  await counted.press(t('pushCount', { count: 1 }));
   expect(openDialog()?.textContent).toContain(t('pushDefault.title', { to: 'origin/develop' }));
+  expect(openDialog()?.textContent).toContain(t('pushDefault.count', { count: 1 }));
+  expect(openDialog()?.textContent).not.toContain(t('pushDefault.unknown'));
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+
+  const unknown = await mount(first(null));
+  await unknown.press(t('publish', { remote: 'origin' }));
   expect(openDialog()?.textContent).toContain(t('pushDefault.unknown'));
-  expect(openDialog()?.textContent).not.toContain(t('pushDefault.count', { count: 1 }));
 });
 
 it('never guesses the default branch from a name: main is asked only when Git status names it the remote’s default', async () => {

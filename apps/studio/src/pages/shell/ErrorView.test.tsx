@@ -45,13 +45,12 @@ it('says a refusal for too many requests in its own words, not the server’s', 
   );
 });
 
-it('keeps the server’s reason for any other failure', async () => {
-  expect(await show(new ApiError(500, 'UNKNOWN', 'disk is full'))).toBe(
-    messages.Studio.error.replace('{message}', 'disk is full'),
-  );
+it('says any other failure in its own words too, never the server’s or a proxy’s', async () => {
+  expect(await show(new ApiError(500, 'UNKNOWN', 'disk is full'))).toBe(messages.Studio.pageFailed);
   expect(await show(new ApiError(409, 'LIMIT_REACHED', 'the queue is full'))).toBe(
-    messages.Studio.error.replace('{message}', 'the queue is full'),
+    messages.Errors.limit,
   );
+  expect(await show(new ApiError(502, 'UNKNOWN', 'Bad Gateway'))).toBe(messages.Errors.unreachable);
 });
 
 it('says an unreachable server in the page’s words alone', async () => {
