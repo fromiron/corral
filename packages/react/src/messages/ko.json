@@ -5407,6 +5407,33 @@
   },
   "Git": {
     "rebaseOnto": "{branch} 위로 리베이스",
+    "ship": {
+      "commitPushPr": "커밋하고 올려 PR 열기",
+      "commitPush": "커밋하고 올리기",
+      "selectFiles": "커밋할 파일 선택",
+      "commit": "커밋",
+      "push": "올리기",
+      "pr": "PR 열기",
+      "progress": "내보내기 진행 상태",
+      "skipped": "건너뜀",
+      "pending": "대기",
+      "running": "진행 중",
+      "failed": "실패",
+      "cancelled": "취소됨",
+      "uncertain": "미확정",
+      "succeeded": "완료",
+      "retryPr": "PR 열기 다시 시도",
+      "checkPr": "PR 확인",
+      "checkStatus": "상태 확인",
+      "error": {
+        "changed": "브랜치 또는 스테이지된 파일이 바뀌었습니다.",
+        "message": "커밋 메시지를 입력하세요.",
+        "author": "Git 작성자를 입력하세요.",
+        "failed": "이 단계를 마치지 못했습니다.",
+        "remote": "PR을 읽지 못했습니다.",
+        "unknown": "결과를 확인하지 못했습니다."
+      }
+    },
     "history": {
       "source": "비교 대상",
       "working": "작업 변경",

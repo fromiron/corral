@@ -1,0 +1,301 @@
+// @vitest-environment jsdom
+import { ApiError } from '@corral/client';
+import type {
+  GitShipProgress,
+  GitShipStep,
+  GitStatus,
+  GitWriteCommand,
+  OpenPullRequest,
+  PullRequestView,
+} from '@corral/contracts';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { ShipChanges } from './ShipChanges.tsx';
+
+const f = vi.hoisted(() => ({ services: {} as object }));
+vi.mock('../services.tsx', () => ({ useServices: () => f.services }));
+vi.mock('@tanstack/react-router', () => ({ Link: () => null, useNavigate: () => () => {} }));
+vi.mock('../router.tsx', () => ({ reviewRoute: {} }));
+Element.prototype.getAnimations ??= () => [];
+const roots: ReturnType<typeof createRoot>[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await act(async () => root.unmount());
+  sessionStorage.clear();
+  document.body.innerHTML = '';
+  vi.unstubAllGlobals();
+});
+const A = 'a'.repeat(40),
+  B = 'b'.repeat(40),
+  I = 'c'.repeat(64);
+const target = {
+  hostId: 'test-host',
+  projectId: 'project',
+  bindingId: 'folder',
+  sessionId: 'session',
+  copyGeneration: 3,
+};
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => b.textContent === label || b.getAttribute('aria-label') === label,
+  );
+async function click(label: string) {
+  await vi.waitFor(() => expect(button(label)).toBeDefined());
+  await act(async () => button(label)?.click());
+}
+
+async function setup(branch = 'feature', unknown = false) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  let head = A,
+    fail = true,
+    remoteOpened = false;
+  const progress: GitShipProgress = { commit: null, push: null, pr: null };
+  const step = (
+    operationId: string,
+    state: GitShipStep['state'],
+    oid: string | null,
+    extra: Partial<GitShipStep> = {},
+  ): GitShipStep => ({
+    operationId,
+    state,
+    head: oid,
+    copyGeneration: 3,
+    number: null,
+    url: null,
+    code: null,
+    reason: null,
+    ...extra,
+  });
+  const pr = {
+    number: 17,
+    url: 'https://github.com/acme/widget/pull/17',
+    title: 'Ship',
+    state: 'open',
+    isDraft: false,
+    headSha: B,
+    headRefName: branch,
+    baseRefName: 'main',
+  };
+  const view = () =>
+    (branch === 'main'
+      ? { kind: 'hidden', reason: 'default_branch', branch }
+      : remoteOpened
+        ? { kind: 'open', branch, base: 'main', pr, head }
+        : {
+            kind: 'none',
+            branch,
+            base: 'main',
+            action: 'open',
+            previous: null,
+            head,
+          }) as PullRequestView;
+  const gitStatus = vi.fn(
+    async (): Promise<GitStatus> => ({
+      target: { kind: 'session', ...target },
+      head: { oid: head, branch, detached: false, unborn: false, shallow: false, upstream: null },
+      indexHash: I,
+      filtersDisabled: false,
+      truncated: false,
+      remotes: ['origin'],
+      pushRemotes: [{ remote: 'origin', defaultBranch: 'main', firstPushCommitCount: 1 }],
+      entries:
+        head === A
+          ? [
+              {
+                kind: 'ordinary',
+                path: 'kept.ts',
+                indexStatus: 'M',
+                worktreeStatus: '.',
+                submodule: false,
+              },
+              {
+                kind: 'untracked',
+                path: 'private.txt',
+                indexStatus: '?',
+                worktreeStatus: '?',
+                submodule: false,
+              },
+            ]
+          : [],
+    }),
+  );
+  const gitChange = vi.fn(async (_id: string, c: GitWriteCommand) => {
+    if (c.kind === 'commit') {
+      head = B;
+      progress.commit = step(c.operationId, 'succeeded', head);
+    } else if (c.kind === 'push') progress.push = step(c.operationId, 'succeeded', head);
+    return {
+      state: 'succeeded',
+      kind: 'git.' + c.kind,
+      operationId: c.operationId,
+      target,
+      result: { kind: 'applied', head, commit: head },
+    };
+  });
+  const draft = vi.fn(async () => ({
+    title: 'Ship',
+    body: 'Generated body',
+    head: { branch, commit: B },
+    base: 'main',
+    mergeBase: A,
+    repository: 'acme/widget',
+    proofImages: { consentFingerprint: 'must-not-send' },
+  }));
+  const open = vi.fn(async (_id: string, request: OpenPullRequest) => {
+    if (fail) {
+      progress.pr = step(request.operationId, unknown ? 'uncertain' : 'failed', null, {
+        code: unknown ? 'REQUEST_OUTCOME_UNKNOWN' : 'POLICY_ERROR',
+      });
+      throw new ApiError(
+        unknown ? 409 : 403,
+        unknown ? 'REQUEST_OUTCOME_UNKNOWN' : 'POLICY_ERROR',
+        'private provider message',
+      );
+    }
+    remoteOpened = true;
+    progress.pr = step(request.operationId, 'succeeded', B, { number: pr.number, url: pr.url });
+    return { pr };
+  });
+  const proposal = vi.fn(async (_id: string, request: object) => ({
+    ...request,
+    message: 'Generated commit',
+  }));
+  const read = vi.fn(async () => structuredClone(progress));
+  const destination = vi.fn(async () => ({ ok: true }));
+  f.services = {
+    workspaceId: target.hostId,
+    mode: 'server',
+    workspaces: {
+      gitStatus,
+      gitChange,
+      gitShipProgress: read,
+      checkPullRequestPush: destination,
+      pullRequestDraft: draft,
+      openPullRequest: open,
+      pullRequest: async () => view(),
+      projectGitAuthor: async () => ({
+        source: 'git',
+        author: { name: 'Pat', email: 'pat@example.test' },
+      }),
+      proposeCommitMessage: proposal,
+    },
+  };
+  const mount = async () => {
+    const node = document.createElement('div');
+    document.body.append(node);
+    const root = createRoot(node);
+    roots.push(root);
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages}>
+          <ShipChanges sessionId="session" view={view()} />
+        </IntlProvider>,
+      ),
+    );
+  };
+  await mount();
+  return {
+    gitChange,
+    open,
+    read,
+    proposal,
+    destination,
+    draft,
+    progress,
+    recover: () => {
+      fail = false;
+    },
+    observe: () => {
+      remoteOpened = true;
+    },
+    remount: async () => {
+      await act(async () => roots.pop()?.unmount());
+      await mount();
+    },
+  };
+}
+
+it('shows the staged set, restores receipts on reopen and retries only the original PR request without publishing images', async () => {
+  const f = await setup();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('kept.ts'));
+  expect(document.body.textContent).not.toContain('private.txt');
+  await click('Commit, push and open PR');
+  expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit', 'push']);
+  expect(f.gitChange.mock.calls[0]?.[1]).toMatchObject({
+    expect: { head: A, indexHash: I },
+    staged: ['kept.ts'],
+    message: 'Generated commit',
+  });
+  expect(f.open.mock.calls[0]?.[1]).not.toHaveProperty('proofImages');
+  const req = f.open.mock.calls[0]?.[1];
+  await f.remount();
+  expect(document.body.textContent).toContain(B.slice(0, 7));
+  f.recover();
+  await click('Retry opening PR');
+  expect(f.open.mock.calls[1]?.[1]).toEqual(req);
+  expect(f.gitChange).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('a[href="https://github.com/acme/widget/pull/17"]')).not.toBeNull();
+});
+
+it('asks once before pushing the default branch and records the skipped PR step', async () => {
+  const f = await setup('main');
+  await click('Commit and push');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('origin/main');
+  expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit']);
+  const push = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+    (b) => b.textContent === 'Push',
+  );
+  expect(push).toBeDefined();
+  await act(async () => push?.click());
+  expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit', 'push']);
+  expect(document.body.textContent).toContain('Skipped');
+  expect(f.open).not.toHaveBeenCalled();
+});
+
+it('checks the remote PR on an unknown result without resending it', async () => {
+  const f = await setup('feature', true);
+  await click('Commit, push and open PR');
+  f.observe();
+  await click('Check PR');
+  expect(f.open).toHaveBeenCalledOnce();
+  expect(document.querySelector('a[href="https://github.com/acme/widget/pull/17"]')).not.toBeNull();
+});
+
+it('uses the existing PR after pushing and leaves the commit message editable if generation fails', async () => {
+  const f = await setup();
+  f.observe();
+  await f.remount();
+  f.proposal.mockRejectedValueOnce(new ApiError(503, 'MODEL_UNAVAILABLE', 'private detail'));
+  await click('Commit and push');
+  expect(f.gitChange).not.toHaveBeenCalled();
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Commit message"]');
+  expect(input?.disabled).toBe(false);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      'Hand written',
+    );
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('Commit and push');
+  expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit', 'push']);
+  expect(f.gitChange.mock.calls[0]?.[1]).toMatchObject({ message: 'Hand written' });
+  expect(f.open).not.toHaveBeenCalled();
+  expect(f.draft).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain('Skipped');
+});
+
+it('keeps the commit and sends no push when the existing PR destination check refuses the reviewed repository', async () => {
+  const f = await setup();
+  f.destination.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'repository changed'));
+  await click('Commit, push and open PR');
+  expect(f.gitChange.mock.calls.map(([, c]) => c.kind)).toEqual(['commit']);
+  expect(f.open).not.toHaveBeenCalled();
+});
