@@ -33,6 +33,7 @@ import {
   ResumeInterruptedWork,
   SetRecoverySettings,
 } from './run-recovery.ts';
+import { WholeCopyApply } from './run-result.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -128,6 +129,11 @@ const SOURCES = {
     ReviewDecisionRequest,
     'urn:corral:review-decision-request:1',
     'ReviewDecisionRequest',
+  ],
+  'whole-copy-apply.schema.json': [
+    WholeCopyApply,
+    'urn:corral:whole-copy-apply:1',
+    'WholeCopyApply',
   ],
   'visual-scenario.schema.json': [
     VisualScenarioConfig,

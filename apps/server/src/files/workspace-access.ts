@@ -15,6 +15,8 @@ export interface WorkspaceAccess {
   tree: string | null;
 }
 
+const exclusiveId = (id: string) => id.startsWith('@integration/') || id.startsWith('@run-end/');
+
 type Holder = NonNullable<CommandError['owner']>;
 
 const draftCaptures = new Map<string, Holder>();
@@ -33,12 +35,19 @@ export class WorkspaceAccessStore {
   }
 
   userWriteBlocker(key: string, owners = this.ownersAt(key)) {
+    const exclusive = owners.find((a) => a.owner_kind === 'user' && exclusiveId(a.owner_id));
+    if (exclusive) return exclusive;
     return owners.find((access) =>
       this.shares ? access.state === 'uncertain' : access.writer === 1,
     );
   }
 
   recover() {
+    this.db
+      .prepare(
+        "DELETE FROM workspace_access WHERE owner_kind='user' AND substr(owner_id,1,9)='@run-end/'",
+      )
+      .run();
     this.db.prepare("UPDATE workspace_access SET state='uncertain' WHERE state='active'").run();
   }
 
@@ -152,6 +161,14 @@ export class WorkspaceAccessStore {
               VALUES(?,?,?,?,?,?,'active',?)`)
             .run(owner.kind, owner.id, sessionId, key, copyGeneration, Number(writer), tree);
         };
+        const exclusive = owner.kind === 'user' && exclusiveId(owner.id);
+        const reserved = owners.find((a) =>
+          exclusive
+            ? a.writer === 1 || a.state === 'uncertain'
+            : a.owner_kind === 'user' && exclusiveId(a.owner_id),
+        );
+        if (reserved)
+          throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', this.holder(reserved));
         if (this.shares) {
           const unsettled = owners.find((access) => access.state === 'uncertain');
           if (unsettled) {

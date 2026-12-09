@@ -8,6 +8,8 @@ import {
   type ReviewDecisionRequest,
 } from '@corral/contracts';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
+import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
 // Review comments, decisions, applying to the linked folder and reverting. Comments and
@@ -53,7 +55,7 @@ export interface PlanFile {
 export interface IntegrationView {
   integrationId: string;
   decisionId: string;
-  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed';
+  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
 }
@@ -128,7 +130,7 @@ d AS (
   FROM review_decisions WHERE session_id IN (SELECT id FROM s)
 ),
 i AS (
-  SELECT session_id, state,
+  SELECT session_id, COALESCE((SELECT r.state FROM run_integrations r WHERE r.id=integrations.id),state) AS state,
     ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS n
   FROM integrations WHERE session_id IN (SELECT id FROM s)
 ),
@@ -193,11 +195,13 @@ export class ReviewService {
     this.db
       .prepare(
         `UPDATE integration_files SET outcome = 'uncertain',
-           detail = 'the server stopped while applying this file' WHERE outcome = 'planned'`,
+           detail = 'the server stopped while applying this file' WHERE outcome = 'planned' AND integration_id NOT IN (SELECT id FROM run_integrations)`,
       )
       .run();
     this.db
-      .prepare(`UPDATE integrations SET state = 'partial', updated_at = ? WHERE state = 'applying'`)
+      .prepare(
+        `UPDATE integrations SET state = 'partial', updated_at = ? WHERE state = 'applying' AND id NOT IN (SELECT id FROM run_integrations)`,
+      )
       .run(now(this.clock));
   }
 
@@ -420,6 +424,10 @@ export class ReviewService {
       .prepare('SELECT * FROM review_decisions WHERE id = ? AND session_id = ?')
       .get(decisionId, sessionId) as Record<string, string> | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such decision');
+    if (
+      this.db.prepare('SELECT 1 FROM run_integration_decisions WHERE decision_id=?').get(decisionId)
+    )
+      throw new ResultRefusal('REVISION_CONFLICT', 'scope_mismatch');
     if (row.decision !== 'approved')
       throw new WorkspaceError('CAPABILITY_DENIED', 'only approved changes are applied');
     return row;
@@ -429,6 +437,7 @@ export class ReviewService {
 
   /** What applying would do, file by file, judged against the folder as it is now. */
   async plan(sessionId: string, decisionId: string): Promise<PlanFile[]> {
+    this.files.assertOriginalIntegration(sessionId);
     const copy = this.copy(sessionId);
     const decision = this.decision(sessionId, decisionId);
     // The whole session's change: from the copy's starting point to the approved tree.
@@ -472,7 +481,8 @@ export class ReviewService {
   }
 
   async integrate(sessionId: string, decisionId: string): Promise<IntegrationView> {
-    this.files.assertReviewWritable(sessionId);
+    this.files.assertOriginalIntegration(sessionId);
+    this.decision(sessionId, decisionId);
     return this.files.withOriginalCheckpoint(
       sessionId,
       'Before whole-file integration',
@@ -519,10 +529,8 @@ export class ReviewService {
             );
             continue;
           }
-          // Recorded before the folder is touched, so a stop leaves an uncertain file, not a lost one.
           record.run(id, file.path, file.action, expected, after, 'planned', null);
           try {
-            // The folder may have changed since the plan: check again right before writing.
             const state = await originalState(copy.root, file.path);
             const current =
               state.kind === 'file' ? state.hash : state.kind === 'absent' ? null : 'other';
@@ -533,7 +541,6 @@ export class ReviewService {
             const full = join(copy.root, file.path);
             if (file.action === 'delete') await unlink(full);
             else await writeAtomically(full, target as Buffer);
-            settle.run('applied', null, id, file.path);
           } catch (error) {
             settle.run(
               'failed',
@@ -541,7 +548,23 @@ export class ReviewService {
               id,
               file.path,
             );
+            continue;
           }
+          const { image } = await observeOriginal(copy.root, file.path);
+          this.db.transaction(() => {
+            settle.run('applied', null, id, file.path);
+            if (image.kind !== 'unsupported' && image.hash === after)
+              recordIntegrationBaseline(
+                this.db,
+                id,
+                sessionId,
+                copy.copyGeneration,
+                this.files.folderIdentity(copy.root),
+                file.path,
+                image,
+                'apply',
+              );
+          })();
         }
         const outcomes = this.integrationFiles(id).map((f) => f.outcome);
         const state = outcomes.every((o) => o === 'applied' || o === 'skipped')
@@ -579,15 +602,25 @@ export class ReviewService {
       | Record<string, string>
       | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such integration');
+    const combined = this.db
+      .prepare<[string], { state: IntegrationView['state'] }>(
+        'SELECT state FROM run_integrations WHERE id=?',
+      )
+      .get(id);
     return {
       integrationId: id,
       decisionId: String(row.decision_id),
-      state: row.state as IntegrationView['state'],
+      state: combined?.state ?? (row.state as IntegrationView['state']),
       createdAt: String(row.created_at),
       files: this.integrationFiles(id).map(({ path, action, outcome, detail }) => ({
         path,
         action,
-        outcome,
+        outcome:
+          combined && outcome === 'planned'
+            ? combined.state === 'applying'
+              ? 'pending'
+              : 'unattempted'
+            : outcome,
         detail,
       })),
     };
@@ -630,7 +663,6 @@ export class ReviewService {
           const full = join(copy.root, file.path);
           if (base) await writeAtomically(full, base);
           else await unlink(full);
-          settle.run('reverted', null, integrationId, file.path);
         } catch (error) {
           settle.run(
             'failed',
@@ -638,7 +670,23 @@ export class ReviewService {
             integrationId,
             file.path,
           );
+          continue;
         }
+        const { image } = await observeOriginal(copy.root, file.path);
+        this.db.transaction(() => {
+          settle.run('reverted', null, integrationId, file.path);
+          if (image.kind !== 'unsupported' && image.hash === file.expected_hash)
+            recordIntegrationBaseline(
+              this.db,
+              integrationId,
+              sessionId,
+              copy.copyGeneration,
+              this.files.folderIdentity(copy.root),
+              file.path,
+              image,
+              'revert',
+            );
+        })();
       }
       const outcomes = this.integrationFiles(integrationId).map((f) => f.outcome);
       if (outcomes.some((o) => o === 'reverted'))
