@@ -50,4 +50,3 @@ while kill -0 "$cli" 2>/dev/null; do
   wait "$cli" || status=$?
 done
 exit "$status"
-

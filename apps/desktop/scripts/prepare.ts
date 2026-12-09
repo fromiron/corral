@@ -270,5 +270,5 @@ writeFileSync(
   ),
 );
 console.log(
-  `Prepared ${target.platform} ${target.arch} runtime: Node ${NODE_VERSION}, SQLite, both Pi workers, local AI assets and helper, PTY runtime and Studio; ${inventory.files} physical files, zero links.`,
+  `Prepared ${target.platform} ${target.arch} runtime: Node ${NODE_VERSION}, SQLite, both Pi workers, local AI assets and helper, PTY runtime, Studio and the corral CLI; ${inventory.files} physical files, zero links.`,
 );
