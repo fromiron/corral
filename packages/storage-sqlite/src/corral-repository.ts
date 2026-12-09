@@ -116,12 +116,12 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
       ),
       remove: db.prepare('DELETE FROM corrals WHERE id = ?'),
       projects: db.prepare(
-        `SELECT id, name, description, revision, created_at, updated_at, archived_at
-         FROM projects`,
+        `SELECT id, name, description, revision, created_at, updated_at, archived_at,pinned_at
+         FROM projects WHERE deleted_at IS NULL`,
       ),
       project: db.prepare(
-        `SELECT id, name, description, revision, created_at, updated_at, archived_at
-         FROM projects WHERE id = ?`,
+        `SELECT id, name, description, revision, created_at, updated_at, archived_at,pinned_at
+         FROM projects WHERE id = ? AND deleted_at IS NULL`,
       ),
       upsertProject: db.prepare(
         `INSERT INTO projects (id, name, description, revision, created_at, updated_at,
@@ -562,6 +562,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
 }
 
 interface ProjectRow {
+  pinned_at: string | null;
   id: string;
   name: string;
   description: string;
@@ -634,6 +635,7 @@ function sessionFromRow(row: SessionRow): StoredWorkSession {
 function projectFromRow(row: ProjectRow): ProjectSummary {
   return {
     projectId: row.id,
+    pinnedAt: row.pinned_at,
     name: row.name,
     description: row.description,
     revision: row.revision,

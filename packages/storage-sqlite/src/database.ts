@@ -1262,6 +1262,15 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       }),
   },
   {
+    name: '0080_project_lifecycle',
+    sql: `CREATE TABLE IF NOT EXISTS project_lifecycle_events(
+      command_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
+      request TEXT NOT NULL CHECK(json_valid(request)),event TEXT NOT NULL CHECK(json_valid(event)),recorded_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS project_lifecycle_by_project ON project_lifecycle_events(project_id,recorded_at);`,
+    data: (db) => addColumns(db, 'projects', { pinned_at: 'TEXT', deleted_at: 'TEXT' }),
+  },
+  {
     name: '0081_conversation_read_signals',
     sql: `CREATE TABLE IF NOT EXISTS session_visits (
       session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,

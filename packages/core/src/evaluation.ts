@@ -85,6 +85,8 @@ export async function executeOnce(
     answers = [],
     auto,
     stopOnInput = false,
+    keepWaiting = false,
+    newCommandId = commandId,
     onStart,
     wallNow = Date.now,
     now = Date.now,
@@ -92,6 +94,8 @@ export async function executeOnce(
   }: {
     signal: EvaluationSignal;
     stopOnInput?: boolean;
+    keepWaiting?: boolean;
+    newCommandId?: () => string;
     /** An evaluation run keeps exactly the skills its definition fixes (`runSuite` sets it). */
     evaluation?: boolean;
     onStart?: (runId: string) => void;
@@ -107,7 +111,7 @@ export async function executeOnce(
   const started = now();
   const start = {
     schemaVersion: '0.1' as const,
-    commandId: commandId(),
+    commandId: newCommandId(),
     definition,
     mode,
     ...(sessionId ? { sessionId } : {}),
@@ -135,7 +139,7 @@ export async function executeOnce(
   const cancel = (reason: string) =>
     transport.sendCommand({
       schemaVersion: '0.1',
-      commandId: commandId(),
+      commandId: newCommandId(),
       runId,
       type: 'cancel',
       payload: { scope: { kind: 'run' }, reason },
@@ -247,7 +251,7 @@ export async function executeOnce(
         ) {
           const receipt = await transport.sendCommand({
             schemaVersion: '0.1',
-            commandId: commandId(),
+            commandId: newCommandId(),
             runId,
             type: 'answer_user',
             expectedControlRevision: projection.controlRevision,
@@ -272,8 +276,10 @@ export async function executeOnce(
         break;
       }
       needsUser = true;
-      await cancel('headless run needs a person: no automatic approval');
-      projection = await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
+      if (!keepWaiting) {
+        await cancel('headless run needs a person: no automatic approval');
+        projection = await waitForProjection(transport, runId, (p) => ENDED.has(p.status));
+      }
       break;
     }
     targetSeq = projection.lastSeq;

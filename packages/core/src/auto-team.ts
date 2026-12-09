@@ -613,6 +613,7 @@ export type RouteAnswer =
     };
 
 export interface AutoStart {
+  invokedSkill?: import('@corral/contracts').RoleSkillRef;
   goal?: import('@corral/contracts').ConversationGoalInput;
   harness?: HarnessBindingRef;
   permissionMode?: PermissionMode;
@@ -687,7 +688,11 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     request: StartRunRequest,
     signal?: S,
     models?: Record<string, ModelProfileSnapshot>,
-    options?: { flow?: true; goalWork?: GoalWork },
+    options?: {
+      flow?: true;
+      goalWork?: GoalWork;
+      invokedSkill?: import('@corral/contracts').RoleSkillRef;
+    },
   ): StartRunResult | Promise<StartRunResult>;
   /** The earlier start after checking its original request identity; null if never recorded. */
   previousStart?(
@@ -807,10 +812,15 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     context: AutoStartContext<S>,
     requestHash: string,
   ): Promise<AutoStartResult> => {
-    const startRun: AutoStarterDeps<S>['startRun'] = context.goalWork
-      ? (body, signal, models, options) =>
-          deps.startRun(body, signal, models, { ...options, goalWork: context.goalWork })
-      : deps.startRun;
+    const startRun: AutoStarterDeps<S>['startRun'] =
+      context.goalWork || request.invokedSkill
+        ? (body, signal, models, options) =>
+            deps.startRun(body, signal, models, {
+              ...options,
+              goalWork: context.goalWork,
+              invokedSkill: request.invokedSkill,
+            })
+        : deps.startRun;
     const signal = context.signal;
     if (signal?.aborted) throw cancelled();
     const criteria =
