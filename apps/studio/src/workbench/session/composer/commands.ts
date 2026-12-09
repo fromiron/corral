@@ -15,7 +15,7 @@ import {
 import type { AppCommand } from '../../../commandRegistry.ts';
 import type { StudioServices } from '../../../services.tsx';
 import { shortcutLabel } from '../../../shortcuts.ts';
-import { compactTarget } from '../../compactTarget.ts';
+import { compactRefusal, compactTarget } from '../../compactTarget.ts';
 import type { SendChoice } from '../../composerIntent.ts';
 import { parseContextWindow } from '../../contextWindowText.ts';
 import { withProfileWindow } from '../../profileWindow.ts';
@@ -75,14 +75,6 @@ export async function runCommand(
   deps.onChange();
 }
 
-const compactRefusals: Readonly<Record<string, string>> = {
-  compact_idle: 'compactNoExecution',
-  stale_attempt: 'compactChanged',
-  stale_revision: 'compactChanged',
-  compact_unavailable: 'compactUnsupported',
-  compact_pending: 'compactPending',
-};
-
 export async function compactContext(
   deps: Omit<RunCommandDeps, 'onChange' | 'onResult'> & {
     ownActive: RunSummary | null;
@@ -122,8 +114,7 @@ export async function compactContext(
       payload: { executionId: decision.executionId, attemptNo: decision.attemptNo },
     })
     .catch(() => null);
-  if (!receipt || receipt.error)
-    setError(tStatus(compactRefusals[receipt?.error?.reason ?? ''] ?? 'compactUnavailable'));
+  if (!receipt || receipt.error) setError(tStatus(compactRefusal(receipt?.error?.reason)));
 }
 
 export async function autoCompaction(
