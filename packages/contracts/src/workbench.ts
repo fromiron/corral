@@ -134,3 +134,58 @@ export interface WorktreeCandidate {
   status: 'reclaimable' | 'protected';
   reasons: WorktreeProtection[];
 }
+
+export const WorktreeCleanupRules = z.strictObject({
+  worktreeOnDelete: z.boolean(),
+  worktreeOnMerge: z.boolean(),
+  worktreeAfterDays: z.int().min(1).max(3650).nullable(),
+  worktreeSettledAfterDays: z.int().min(0).max(3650).nullable(),
+  worktreeUnchanged: z.boolean(),
+});
+export type WorktreeCleanupRules = z.infer<typeof WorktreeCleanupRules>;
+export const DEFAULT_WORKTREE_CLEANUP: WorktreeCleanupRules = {
+  worktreeOnDelete: false,
+  worktreeOnMerge: false,
+  worktreeAfterDays: null,
+  worktreeSettledAfterDays: null,
+  worktreeUnchanged: false,
+};
+export const WorktreeCleanupSettings = z.strictObject({
+  revision: z.string().min(1).max(100),
+  rules: WorktreeCleanupRules,
+});
+export type WorktreeCleanupSettings = z.infer<typeof WorktreeCleanupSettings>;
+export const ReclaimWorktree = z.strictObject({
+  commandId: Identifier,
+  copyGeneration: z.int().positive(),
+});
+export type ReclaimWorktree = z.infer<typeof ReclaimWorktree>;
+export type WorktreeCleanupRule =
+  | 'candidate'
+  | 'conversation_deleted'
+  | 'pr_merged'
+  | 'inactive'
+  | 'settled'
+  | 'unchanged';
+export type WorktreeCleanupReason =
+  | WorktreeProtection
+  | {
+      kind:
+        | 'not_due'
+        | 'not_settled'
+        | 'not_merged'
+        | 'new_commits'
+        | 'rule_disabled'
+        | 'remove_failed';
+    };
+export interface WorktreeCleanupReceipt {
+  commandId: string;
+  projectId: string;
+  sessionId: string;
+  copyGeneration: number;
+  recordedAt: string;
+  trigger: 'automatic' | 'manual';
+  rule: WorktreeCleanupRule | null;
+  outcome: 'removed' | 'kept';
+  reasons: WorktreeCleanupReason[];
+}

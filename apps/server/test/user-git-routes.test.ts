@@ -1243,21 +1243,38 @@ async function cleanupRules(s: CleanupFixture, rules: Partial<typeof off>) {
   const read = await s.request(settingsPath);
   expect(read.status).toBe(200);
   const current = await read.json();
-  const saved = await cleanupHttp(s, settingsPath, { revision: current.revision, rules: { ...off, ...rules } }, 'PUT');
+  const saved = await cleanupHttp(
+    s,
+    settingsPath,
+    { revision: current.revision, rules: { ...off, ...rules } },
+    'PUT',
+  );
   expect(saved.status).toBe(200);
   return saved.json();
 }
 function reclaim(s: CleanupFixture, copy: CleanupFixture['copies'][number], commandId: string) {
-  return cleanupHttp(s, '/api/v1/projects/default/worktree-candidates/' + copy.sessionId + '/remove', {
-    commandId, copyGeneration: copy.generation,
-  });
+  return cleanupHttp(
+    s,
+    '/api/v1/projects/default/worktree-candidates/' + copy.sessionId + '/remove',
+    {
+      commandId,
+      copyGeneration: copy.generation,
+    },
+  );
 }
-async function cleanupReceipt(s: CleanupFixture, sessionId: string, match: Record<string, unknown>) {
-  await vi.waitFor(async () => {
-    const read = await s.request(ledgerPath);
-    expect(read.status).toBe(200);
-    expect(await read.json()).toContainEqual(expect.objectContaining({ sessionId, ...match }));
-  }, { timeout: 15000 });
+async function cleanupReceipt(
+  s: CleanupFixture,
+  sessionId: string,
+  match: Record<string, unknown>,
+) {
+  await vi.waitFor(
+    async () => {
+      const read = await s.request(ledgerPath);
+      expect(read.status).toBe(200);
+      expect(await read.json()).toContainEqual(expect.objectContaining({ sessionId, ...match }));
+    },
+    { timeout: 15000 },
+  );
 }
 
 it('worktree cleanup defaults off, uses the settings revision and sweeps inactive copies on the timer', async () => {
@@ -1272,37 +1289,61 @@ it('worktree cleanup defaults off, uses the settings revision and sweeps inactiv
   expect(start.rules).toEqual(off);
   expect(await (await s.request(ledgerPath)).json()).toEqual([]);
   expect(existsSync(copy.path)).toBe(true);
-  await s.repository.addSessionEntry(copy.sessionId, { intent: 'next', state: 'started', text: 'Continue locally' });
+  await s.repository.addSessionEntry(copy.sessionId, {
+    intent: 'next',
+    state: 'started',
+    text: 'Continue locally',
+  });
   await cleanupRules(s, { worktreeAfterDays: 2 });
   await cleanupReceipt(s, copy.sessionId, { outcome: 'kept', reasons: [{ kind: 'not_due' }] });
-  expect((await cleanupHttp(s, settingsPath, { revision: start.revision, rules: off }, 'PUT')).status).toBe(409);
+  expect(
+    (await cleanupHttp(s, settingsPath, { revision: start.revision, rules: off }, 'PUT')).status,
+  ).toBe(409);
   clock.advance(3 * day);
-  await cleanupReceipt(s, copy.sessionId, { outcome: 'removed', trigger: 'automatic', rule: 'inactive' });
+  await cleanupReceipt(s, copy.sessionId, {
+    outcome: 'removed',
+    trigger: 'automatic',
+    rule: 'inactive',
+  });
   expect(existsSync(copy.path)).toBe(false);
   expect((await s.repository.getSession(copy.sessionId))?.title).toBe('Git A');
 }, 60000);
 
-it.each(['settled', 'unchanged'] as const)('worktree cleanup removes a %s copy and keeps its conversation and Git evidence', async (rule) => {
-  const clock = new FakeClock();
-  const s = await fixture({ clock });
-  const [copy, active] = s.copies;
-  assert(copy && active);
-  const session = await s.repository.getSession(copy.sessionId);
-  assert(session);
-  await s.workspaces.settleSession(copy.sessionId, { settled: true, expectedRevision: session.revision });
-  const head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
-  git(copy.path, 'update-ref', 'refs/corral/evidence/fixture', head);
-  git(copy.path, 'config', 'core.excludesFile', join(s.root, 'excludes'));
-  writeFileSync(join(s.root, 'excludes'), '.env\n');
-  writeFileSync(join(copy.path, '.env'), 'fixture\n');
-  clock.advance(3 * day);
-  await cleanupRules(s, rule === 'settled' ? { worktreeSettledAfterDays: 2 } : { worktreeUnchanged: true });
-  await cleanupReceipt(s, copy.sessionId, { outcome: 'removed', trigger: 'automatic', rule });
-  expect(existsSync(copy.path)).toBe(false);
-  expect(existsSync(active.path)).toBe(true);
-  expect(git(s.original, 'rev-parse', 'refs/corral/evidence/fixture').toString().trim()).toBe(head);
-  expect(await s.repository.getSession(copy.sessionId)).toMatchObject({ sessionId: copy.sessionId });
-}, 60000);
+it.each(['settled', 'unchanged'] as const)(
+  'worktree cleanup removes a %s copy and keeps its conversation and Git evidence',
+  async (rule) => {
+    const clock = new FakeClock();
+    const s = await fixture({ clock });
+    const [copy, active] = s.copies;
+    assert(copy && active);
+    const session = await s.repository.getSession(copy.sessionId);
+    assert(session);
+    await s.workspaces.settleSession(copy.sessionId, {
+      settled: true,
+      expectedRevision: session.revision,
+    });
+    const head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+    git(copy.path, 'update-ref', 'refs/corral/evidence/fixture', head);
+    git(copy.path, 'config', 'core.excludesFile', join(s.root, 'excludes'));
+    writeFileSync(join(s.root, 'excludes'), '.env\n');
+    writeFileSync(join(copy.path, '.env'), 'fixture\n');
+    clock.advance(3 * day);
+    await cleanupRules(
+      s,
+      rule === 'settled' ? { worktreeSettledAfterDays: 2 } : { worktreeUnchanged: true },
+    );
+    await cleanupReceipt(s, copy.sessionId, { outcome: 'removed', trigger: 'automatic', rule });
+    expect(existsSync(copy.path)).toBe(false);
+    expect(existsSync(active.path)).toBe(true);
+    expect(git(s.original, 'rev-parse', 'refs/corral/evidence/fixture').toString().trim()).toBe(
+      head,
+    );
+    expect(await s.repository.getSession(copy.sessionId)).toMatchObject({
+      sessionId: copy.sessionId,
+    });
+  },
+  60000,
+);
 
 it('worktree cleanup acts on the observed merged PR of the current generation', async () => {
   const s = await watchedMergeFixture();
@@ -1321,13 +1362,22 @@ it('worktree cleanup on deletion keeps a dirty conversation, then removes its cl
   const del = async () => {
     const session = await s.repository.getSession(copy.sessionId);
     assert(session);
-    return cleanupHttp(s, '/api/v1/sessions/' + copy.sessionId, { expectedRevision: session.revision }, 'DELETE');
+    return cleanupHttp(
+      s,
+      '/api/v1/sessions/' + copy.sessionId,
+      { expectedRevision: session.revision },
+      'DELETE',
+    );
   };
   expect((await del()).status).toBe(409);
   await cleanupRules(s, { worktreeOnDelete: true });
   writeFileSync(join(copy.path, 'mine'), 'untracked');
   expect((await del()).status).toBe(409);
-  await cleanupReceipt(s, copy.sessionId, { outcome: 'kept', rule: 'conversation_deleted', reasons: [expect.objectContaining({ kind: 'dirty', untracked: 1 })] });
+  await cleanupReceipt(s, copy.sessionId, {
+    outcome: 'kept',
+    rule: 'conversation_deleted',
+    reasons: [expect.objectContaining({ kind: 'dirty', untracked: 1 })],
+  });
   expect(existsSync(copy.path)).toBe(true);
   unlinkSync(join(copy.path, 'mine'));
   expect((await del()).status).toBe(204);
@@ -1340,27 +1390,58 @@ it('worktree cleanup candidate command replays one receipt and a stale generatio
   const s = await fixture({ clock: new FakeClock() });
   const [copy, other] = s.copies;
   assert(copy && other);
-  expect(await s.workspaces.worktreeCandidates('default')).toContainEqual(expect.objectContaining({ sessionId: copy.sessionId, status: 'reclaimable' }));
+  expect(await s.workspaces.worktreeCandidates('default')).toContainEqual(
+    expect.objectContaining({ sessionId: copy.sessionId, status: 'reclaimable' }),
+  );
   const first = await reclaim(s, copy, 'clean_once');
   expect(first.status).toBe(200);
   const receipt = await first.json();
-  expect(receipt).toMatchObject({ commandId: 'clean_once', copyGeneration: copy.generation, trigger: 'manual', rule: 'candidate', outcome: 'removed', reasons: [] });
+  expect(receipt).toMatchObject({
+    commandId: 'clean_once',
+    copyGeneration: copy.generation,
+    trigger: 'manual',
+    rule: 'candidate',
+    outcome: 'removed',
+    reasons: [],
+  });
   await s.workspaces.createWorktree(copy.sessionId);
   expect(await (await reclaim(s, copy, 'clean_once')).json()).toEqual(receipt);
   expect((await reclaim(s, copy, 'clean_stale')).status).toBe(409);
   expect((await reclaim(s, other, 'clean_once')).status).toBe(409);
   expect(existsSync(copy.path)).toBe(true);
-  expect((await (await s.request(ledgerPath)).json()).filter((entry: { commandId: string }) => entry.commandId === 'clean_once')).toEqual([receipt]);
+  expect(
+    (await (await s.request(ledgerPath)).json()).filter(
+      (entry: { commandId: string }) => entry.commandId === 'clean_once',
+    ),
+  ).toEqual([receipt]);
 }, 60000);
 
-it.each(['modified', 'untracked', 'running', 'awaiting_user', 'terminal', 'uncertain_write', 'draft_comment', 'retained_checkpoint', 'detached_head', 'read_failed', 'missing', 'active_reader', 'active_writer', 'uncertain_owner'] as const)(
-  'worktree cleanup rechecks and records %s added after the candidate list was read', async (protection) => {
+it.each([
+  'modified',
+  'untracked',
+  'running',
+  'awaiting_user',
+  'terminal',
+  'uncertain_write',
+  'draft_comment',
+  'retained_checkpoint',
+  'detached_head',
+  'read_failed',
+  'missing',
+  'active_reader',
+  'active_writer',
+  'uncertain_owner',
+] as const)(
+  'worktree cleanup rechecks and records %s added after the candidate list was read',
+  async (protection) => {
     const clock = new FakeClock();
     const s = await fixture({ clock });
     const [copy] = s.copies;
     assert(copy);
     const { path, sessionId, generation } = copy;
-    expect(await s.workspaces.worktreeCandidates('default')).toContainEqual(expect.objectContaining({ sessionId, status: 'reclaimable' }));
+    expect(await s.workspaces.worktreeCandidates('default')).toContainEqual(
+      expect.objectContaining({ sessionId, status: 'reclaimable' }),
+    );
     const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
     let reason: Record<string, unknown> = { kind: protection };
     try {
@@ -1368,40 +1449,66 @@ it.each(['modified', 'untracked', 'running', 'awaiting_user', 'terminal', 'uncer
         writeFileSync(join(path, protection === 'modified' ? 'a.txt' : 'mine.txt'), 'keep');
         reason = { kind: 'dirty', [protection === 'modified' ? 'unstaged' : 'untracked']: 1 };
       } else if (protection === 'running' || protection === 'awaiting_user') {
-        db.prepare("INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES('busy','team','hash','{}',?,0,'{}',?,?)").run(protection, clock.nowIso(), sessionId);
+        db.prepare(
+          "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES('busy','team','hash','{}',?,0,'{}',?,?)",
+        ).run(protection, clock.nowIso(), sessionId);
         reason = { kind: 'active_run' };
       } else if (protection === 'terminal') {
         const status = await s.status(copy.prefix);
         assert(status.target.kind === 'session');
         const { kind: _kind, ...target } = status.target;
-        const opened = await cleanupHttp(s, '/api/v1/sessions/' + sessionId + '/terminals', { operationId: 'busy_terminal', target, shellId: 'bash', cols: 80, rows: 24 });
+        const opened = await cleanupHttp(s, '/api/v1/sessions/' + sessionId + '/terminals', {
+          operationId: 'busy_terminal',
+          target,
+          shellId: 'bash',
+          cols: 80,
+          rows: 24,
+        });
         expect(opened.ok).toBe(true);
         reason = { kind: 'active_writer', operation: 'terminal' };
       } else if (protection === 'uncertain_write') {
-        db.prepare("INSERT INTO file_operations(id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at) VALUES('file',?,'r','e','t','write','a.txt','uncertain',?,?)").run(sessionId,clock.nowIso(),clock.nowIso());
+        db.prepare(
+          "INSERT INTO file_operations(id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at) VALUES('file',?,'r','e','t','write','a.txt','uncertain',?,?)",
+        ).run(sessionId, clock.nowIso(), clock.nowIso());
       } else if (protection === 'draft_comment') {
-        db.prepare("INSERT INTO review_comments(id,session_id,from_tree,to_tree,path,side,start_line,end_line,quote,body,state,created_at,updated_at) VALUES('draft',?,'from','to','a.txt','after',1,1,'','','draft',?,?)").run(sessionId,clock.nowIso(),clock.nowIso());
+        db.prepare(
+          "INSERT INTO review_comments(id,session_id,from_tree,to_tree,path,side,start_line,end_line,quote,body,state,created_at,updated_at) VALUES('draft',?,'from','to','a.txt','after',1,1,'','','draft',?,?)",
+        ).run(sessionId, clock.nowIso(), clock.nowIso());
       } else if (protection === 'retained_checkpoint') {
-        db.prepare("INSERT INTO file_checkpoints(id,session_id,kind,manifest_json,state,pinned,created_at) VALUES('cp',?,'manual','{}','ready',1,?)").run(sessionId,clock.nowIso());
+        db.prepare(
+          "INSERT INTO file_checkpoints(id,session_id,kind,manifest_json,state,pinned,created_at) VALUES('cp',?,'manual','{}','ready',1,?)",
+        ).run(sessionId, clock.nowIso());
       } else if (protection === 'detached_head') {
         git(path, 'switch', '-q', '--detach');
         git(path, 'commit', '--allow-empty', '-qm', 'only here');
       } else if (protection === 'read_failed') {
-        renameSync(join(path,'.git'), join(path,'.git-fixture'));
+        renameSync(join(path, '.git'), join(path, '.git-fixture'));
       } else if (protection === 'missing') {
         renameSync(path, path + '-fixture');
       } else {
-        db.prepare("INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','owner',?,?,?,?,?)").run(sessionId, path, generation, protection === 'active_reader' ? 0 : 1, protection === 'uncertain_owner' ? 'uncertain' : 'active');
+        db.prepare(
+          "INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','owner',?,?,?,?,?)",
+        ).run(
+          sessionId,
+          path,
+          generation,
+          protection === 'active_reader' ? 0 : 1,
+          protection === 'uncertain_owner' ? 'uncertain' : 'active',
+        );
       }
       const response = await reclaim(s, copy, 'claim_after_read');
       expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ outcome: 'kept', reasons: expect.arrayContaining([expect.objectContaining(reason)]) });
+      expect(await response.json()).toMatchObject({
+        outcome: 'kept',
+        reasons: expect.arrayContaining([expect.objectContaining(reason)]),
+      });
       await cleanupReceipt(s, sessionId, { outcome: 'kept', copyGeneration: generation });
       expect(existsSync(protection === 'missing' ? path + '-fixture' : path)).toBe(true);
     } finally {
       db.close();
     }
-  }, 60000,
+  },
+  60000,
 );
 
 it('worktree cleanup automatic idle rules keep edited and untracked files with the reason on record', async () => {
@@ -1413,9 +1520,70 @@ it('worktree cleanup automatic idle rules keep edited and untracked files with t
   writeFileSync(join(untracked.path, 'new.txt'), 'retained untracked');
   clock.advance(4 * day);
   await cleanupRules(s, { worktreeAfterDays: 2 });
-  for (const [copy, counts] of [[edited, { unstaged: 1 }], [untracked, { untracked: 1 }]] as const) {
-    await cleanupReceipt(s, copy.sessionId, { trigger: 'automatic', rule: 'inactive', outcome: 'kept', reasons: [expect.objectContaining({ kind: 'dirty', ...counts })] });
+  for (const [copy, counts] of [
+    [edited, { unstaged: 1 }],
+    [untracked, { untracked: 1 }],
+  ] as const) {
+    await cleanupReceipt(s, copy.sessionId, {
+      trigger: 'automatic',
+      rule: 'inactive',
+      outcome: 'kept',
+      reasons: [expect.objectContaining({ kind: 'dirty', ...counts })],
+    });
   }
   expect(readFileSync(join(edited.path, 'a.txt'), 'utf8')).toBe('retained edit');
   expect(readFileSync(join(untracked.path, 'new.txt'), 'utf8')).toBe('retained untracked');
+}, 60000);
+
+it('worktree cleanup checks the current remote default before removing a settled clean branch', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [copy] = s.copies;
+  assert(copy);
+  const remote = join(s.root, 'fixture-remote.git');
+  git(s.original, 'clone', '--bare', '--quiet', s.original, remote);
+  git(s.original, 'remote', 'add', 'origin', remote);
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Not on remote');
+  const session = await s.repository.getSession(copy.sessionId);
+  assert(session);
+  await s.workspaces.settleSession(copy.sessionId, {
+    settled: true,
+    expectedRevision: session.revision,
+  });
+  clock.advance(day);
+  await cleanupRules(s, { worktreeUnchanged: true });
+  await cleanupReceipt(s, copy.sessionId, { outcome: 'kept', reasons: [{ kind: 'new_commits' }] });
+  expect(existsSync(copy.path)).toBe(true);
+  const branch = git(s.original, 'symbolic-ref', 'HEAD').toString().trim();
+  git(remote, 'fetch', '-q', copy.path, 'HEAD:' + branch);
+  await cleanupRules(s, { worktreeUnchanged: true });
+  await cleanupReceipt(s, copy.sessionId, { rule: 'unchanged', outcome: 'removed' });
+}, 60000);
+
+it('worktree cleanup evaluates the child separately using its settled parent and keeps the retained starting checkpoint', async () => {
+  const clock = new FakeClock();
+  const s = await fixture({ clock });
+  const [parent] = s.copies;
+  assert(parent);
+  const { sessionId } = await s.workspaces.openSubSession(parent.sessionId, {
+    commandId: 'child_copy',
+    title: 'Child',
+  });
+  const session = await s.repository.getSession(parent.sessionId);
+  assert(session);
+  await s.workspaces.settleSession(parent.sessionId, {
+    settled: true,
+    expectedRevision: session.revision,
+  });
+  clock.advance(2 * day);
+  await cleanupRules(s, { worktreeSettledAfterDays: 1 });
+  await cleanupReceipt(s, sessionId, {
+    rule: 'settled',
+    outcome: 'kept',
+    reasons: expect.arrayContaining([expect.objectContaining({ kind: 'retained_checkpoint' })]),
+  });
+  expect(await s.repository.getSession(sessionId)).toMatchObject({
+    parentSessionId: parent.sessionId,
+  });
+  expect(await s.workspaces.worktree(sessionId)).toBeTruthy();
 }, 60000);

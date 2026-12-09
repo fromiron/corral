@@ -62,6 +62,7 @@ import {
   PullRequestPushCheck,
   QueuedMeetingMessage,
   type Receipt,
+  ReclaimWorktree,
   RefreshPrReviewSessionRequest,
   RestoreCheckpoint,
   ResumeRuntimeRequest,
@@ -84,6 +85,7 @@ import {
   TrustSharedConfig,
   WholeCopyApply,
   WorkspaceTarget,
+  WorktreeCleanupSettings,
 } from '@corral/contracts';
 import {
   asideDefinition,
@@ -255,6 +257,7 @@ import {
   writeModelContextWindow,
 } from './workspace.ts';
 import { acquireWorkspaceOwnership } from './workspace-ownership.ts';
+import { WorktreeCleanup } from './worktree-cleanup.ts';
 
 // The local server: REST commands and queries, SSE for committed events,
 // and Studio's static files, all on one loopback origin. The Coordinator is the only writer.
@@ -4206,6 +4209,48 @@ async function createCorralServer(
     },
   );
 
+  const cleanup = new WorktreeCleanup({
+    db,
+    files,
+    root: workspace.root,
+    clock,
+    timers: options.timers ?? systemTimers,
+    id: newFeatureId,
+  });
+  resources.defer(() => cleanup.close());
+  app.get('/api/v1/settings/worktree-cleanup', async () => cleanup.settings());
+  app.put('/api/v1/settings/worktree-cleanup', async (request, reply) => {
+    const input = parse(WorktreeCleanupSettings, request, reply);
+    if (!input) return reply;
+    try {
+      return cleanup.save(input);
+    } catch (error) {
+      return workspaceFail(reply, error);
+    }
+  });
+  app.get<ProjectParams>(
+    '/api/v1/projects/:projectId/worktree-cleanup/receipts',
+    async (request, reply) => {
+      if (!projectExists(request.params.projectId))
+        return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+      return reply
+        .header('cache-control', 'private, no-store')
+        .send(cleanup.receipts(request.params.projectId));
+    },
+  );
+  app.post<{ Params: { projectId: string; sessionId: string } }>(
+    '/api/v1/projects/:projectId/worktree-candidates/:sessionId/remove',
+    async (request, reply) => {
+      const body = parse(ReclaimWorktree, request, reply);
+      if (!body) return reply;
+      try {
+        return await cleanup.candidate(request.params.projectId, request.params.sessionId, body);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+
   // ── Work sessions ───────────────────────────────────────────────────
   const sessionReply = (reply: FastifyReply, result: SessionResult, created: boolean) => {
     if (result.ok) return reply.code(created ? 201 : 200).send(result);
@@ -4695,17 +4740,39 @@ async function createCorralServer(
     const live = coordinator
       .listRuns()
       .filter((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
-    if (preview.unfinishedRunIds.length || live.length)
+    const busy = preview.unfinishedRunIds.length || live.length;
+    const automatic =
+      preview.copyGeneration !== null &&
+      body.copyGeneration === undefined &&
+      cleanup.settings().rules.worktreeOnDelete;
+    if (busy && !automatic)
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     if (preview.copyGeneration !== null) {
-      if (body.copyGeneration !== preview.copyGeneration)
-        return fail(
-          reply,
-          'REVISION_CONFLICT',
-          'the working copy generation is not the one that was confirmed',
-        );
       try {
-        await files.removeWorktree(sessionId, body.copyGeneration);
+        if (automatic) {
+          const session = await corrals.getSession(sessionId);
+          if (!session) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
+          const receipt = await cleanup.onDelete(
+            { projectId: session.projectId, sessionId, copyGeneration: preview.copyGeneration },
+            body.expectedRevision,
+          );
+          if (receipt.outcome === 'kept')
+            return reply.code(409).send({
+              error: {
+                code: busy ? 'RUN_ALREADY_ACTIVE' : 'REVISION_CONFLICT',
+                message: 'The working copy is protected.',
+              },
+              cleanup: receipt,
+            });
+        } else {
+          if (body.copyGeneration !== preview.copyGeneration)
+            return fail(
+              reply,
+              'REVISION_CONFLICT',
+              'the working copy generation is not the one that was confirmed',
+            );
+          await files.removeWorktree(sessionId, body.copyGeneration);
+        }
       } catch (error) {
         return workspaceFail(reply, error);
       }
@@ -5356,6 +5423,7 @@ async function createCorralServer(
   });
 
   await app.listen({ host, port });
+  cleanup.start();
   const address = app.server.address();
   port = typeof address === 'object' && address ? address.port : port;
   const url = `http://127.0.0.1:${port}`;
