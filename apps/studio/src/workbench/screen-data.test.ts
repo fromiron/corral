@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useBranchDraft, useBranchPoints } from './branchData.ts';
 import { useWorktreeCleanupReceipts } from './cleanupData.ts';
+import { useCommitMessageProposal } from './commitMessageData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
 import { usePullRequestWatch, useSetPullRequestWatch } from './pullRequestWatchData.ts';
@@ -344,4 +345,34 @@ it('reads the PR watch without enabling it and preserves the PR number and bound
     'PUT',
     choice,
   ]);
+});
+
+it('proposes a commit message only on request and keeps its operation, staged index and abort signal', async () => {
+  fetch.mockImplementation(async (url) =>
+    String(url) === '/api/v1/session'
+      ? Response.json({ csrfToken: 'fixture' })
+      : Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 }),
+  );
+  const propose = await observe(() => useCommitMessageProposal('s/git'));
+  expect(fetch).not.toHaveBeenCalled();
+  const controller = new AbortController();
+  const request = {
+    operationId: 'proposal',
+    target: { projectId: 'p', sessionId: 's/git', bindingId: 'b', copyGeneration: 2, hostId: 'h' },
+    expect: { head: 'a'.repeat(40), indexHash: 'c'.repeat(64) },
+  };
+  for (let i = 0; i < 2; i++)
+    await expect(propose()(request, controller.signal)).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+  const posted = fetch.mock.calls
+    .filter(([, init]) => init?.method === 'POST')
+    .map(([url, init]) => [url, JSON.parse(String(init?.body)), init?.signal]);
+  expect(posted).toEqual(
+    Array.from({ length: 2 }, () => [
+      '/api/v1/sessions/s%2Fgit/worktree/git/commit-message-proposal',
+      request,
+      controller.signal,
+    ]),
+  );
 });
