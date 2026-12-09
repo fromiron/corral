@@ -50,6 +50,9 @@ export const KoreanWorktree: Story = {
     await expect(picker).toHaveTextContent('원본 HEAD');
     await userEvent.click(picker);
     await userEvent.click(await within(document.body).findByRole('option', { name: 'release' }));
+    await waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull(), {
+      timeout: 10_000,
+    });
     await userEvent.click(canvas.getByRole('button', { name: '워크트리 만들기' }));
     await expect(create).toHaveBeenCalledWith('release');
     const region = canvas.getByRole('region');
