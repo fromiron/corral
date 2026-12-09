@@ -4,6 +4,7 @@ import { pinDirectory, plainTarget, relativeTarget } from './file-broker.ts';
 import { type AcpAgent, classify, executable, record, registerAcpAgent } from './provider.ts';
 import type { ReviewResult } from './reviewer.ts';
 import {
+  AcpWorkerLost,
   type Connection,
   connect,
   initialize,
@@ -187,6 +188,7 @@ export async function acpWriter(
   const connection = peer;
   const settlement = (async (): Promise<WriterSettlement> => {
     let outcome: WriterSettlement['outcome'] = 'failed';
+    let workerLost = false;
     try {
       const turn = await connection.request(
         'session/prompt',
@@ -196,7 +198,8 @@ export async function acpWriter(
       binding.reportExternalTurn(usage(turn.usage));
       if (turn.stopReason === 'end_turn' && !cancelled) outcome = 'succeeded';
       if (cancelled || turn.stopReason === 'cancelled') outcome = 'cancelled';
-    } catch {
+    } catch (error) {
+      workerLost = error instanceof AcpWorkerLost;
       if (cancelled) outcome = 'cancelled';
     }
     const terminationMode = await teardown();
@@ -207,6 +210,9 @@ export async function acpWriter(
       outcome = 'failed';
     return {
       outcome: uncertain ? 'failed' : outcome,
+      ...(workerLost && !cancelled && terminationMode !== 'unconfirmed'
+        ? { interruption: { kind: 'adapter_worker_lost' as const } }
+        : {}),
       writeState: uncertain ? 'uncertain' : 'clean',
       ...(outcome === 'succeeded' && !uncertain && outputText && { outputText }),
       terminationMode,

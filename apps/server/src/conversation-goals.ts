@@ -29,6 +29,7 @@ interface GoalRunnerDeps {
   timers: Scheduler;
   ids: IdFactory;
   wake: (sessionId: string) => void;
+  recoveryPending: (runId: string) => boolean;
 }
 export class GoalRunner {
   private readonly running = new Map<string, AbortController>();
@@ -58,6 +59,7 @@ export class GoalRunner {
     if (goal?.head.phase !== 'working' || goal.head.currentRunId !== runId) return;
     const p = this.deps.coordinator.getSnapshot(runId).projection;
     if (!TERMINAL_RUN_STATUSES.has(p.status)) return;
+    if (p.status === 'interrupted' && this.deps.recoveryPending(runId)) return;
     if (p.status !== 'succeeded') {
       goals.finish(
         sessionId,

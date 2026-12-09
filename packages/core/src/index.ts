@@ -112,6 +112,7 @@ export * from './pull-request-watch.ts';
 export { fixedReasoning } from './reasoning.ts';
 export * from './redact.ts';
 export * from './repository/index.ts';
+export type { InterruptedWork, RestartContinuations } from './restart-continuation.ts';
 export { reviewCriteriaHash } from './review-recipe.ts';
 export * from './role-prompt.ts';
 export * from './run-plan.ts';

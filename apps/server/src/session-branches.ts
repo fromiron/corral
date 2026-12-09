@@ -18,6 +18,23 @@ export function branchReservationHash(db: Db) {
   return (commandId: string) => query.get(commandId) as string | undefined;
 }
 
+export function externalWorkerUnconfirmed(source: StoredRun, unconfirmed: readonly string[]) {
+  for (const id of unconfirmed) {
+    const execution = source.projection.executions[id];
+    const roleId = execution && source.projection.tasks[execution.taskId]?.roleId;
+    const role = source.snapshot.definition.roles.find((role) => role.id === roleId);
+    const target = source.snapshot.continuationTarget;
+    if (
+      !role ||
+      role.externalAgentId ||
+      source.projection.usage[id]?.kind === 'external_acp' ||
+      (target?.kind === 'external_acp' && target.nodeId === execution?.nodeId)
+    )
+      return true;
+  }
+  return false;
+}
+
 export async function recoverRequestWorkers(db: Db, directory: string) {
   await recoverSdkWorkers(directory);
   const priorRuns = new Set(db.prepare('SELECT id FROM runs').pluck().all() as string[]);
@@ -39,19 +56,7 @@ export async function recoverRequestWorkers(db: Db, directory: string) {
       held.get({ id: source.runId, session: source.sessionId })
     )
       return 'uncertain';
-    for (const id of unconfirmed) {
-      const execution = source.projection.executions[id];
-      const roleId = execution && source.projection.tasks[execution.taskId]?.roleId;
-      const role = source.snapshot.definition.roles.find((role) => role.id === roleId);
-      const target = source.snapshot.continuationTarget;
-      if (
-        !role ||
-        role.externalAgentId ||
-        source.projection.usage[id]?.kind === 'external_acp' ||
-        (target?.kind === 'external_acp' && target.nodeId === execution?.nodeId)
-      )
-        return 'uncertain';
-    }
+    if (externalWorkerUnconfirmed(source, unconfirmed)) return 'uncertain';
     return 'confirmed';
   };
 }
