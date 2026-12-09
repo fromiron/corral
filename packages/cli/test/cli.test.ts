@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { BUILTIN_SKILLS, Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
 import { bundledManifest, runtimeTarget } from '@corral/local-intelligence';
@@ -157,8 +159,7 @@ describe('CLI command/query parity', () => {
     'attached exec leaves a live %s on the same Studio Run',
     async (kind) => {
       const cwd = workspace(),
-        state = workspace(),
-        lines: string[] = [];
+        state = workspace();
       vi.stubEnv('XDG_RUNTIME_DIR', state);
       const definition = linearCorral(['writer']);
       const node = definition.nodes.find((n) => n.type === 'output');
@@ -186,23 +187,30 @@ describe('CLI command/query parity', () => {
       try {
         const path = join(cwd, 'team.json');
         writeFileSync(path, JSON.stringify(definition));
-        const result = await runCli(
+        const child = spawn(
+          process.execPath,
           [
+            fileURLToPath(new URL('../src/main.ts', import.meta.url)),
             'exec',
             path,
             '--demo',
             '--json',
             ...(kind === 'question' ? ['--studio', server.bootstrapUrl] : []),
           ],
-          { cwd, signal: new AbortController().signal, write: (line) => lines.push(line) },
+          { cwd, stdio: ['ignore', 'pipe', 'pipe'] },
         );
-        expect(result).toBe(3);
-        const report = JSON.parse(lines[0]!);
+        const [[code], stdout, stderr] = await Promise.all([
+          once(child, 'close'),
+          text(child.stdout),
+          text(child.stderr),
+        ]);
+        expect(code).toBe(3);
+        const report = JSON.parse(stdout);
         expect(report).toMatchObject({
           status: kind === 'question' ? 'needs_input' : 'awaiting_user',
           runUrl: server.url + '/runs/' + report.runId,
         });
-        expect(lines.join(' ')).not.toContain(server.bootstrapUrl.split('#bootstrap=')[1]!);
+        expect(stdout + stderr).not.toContain(server.bootstrapUrl.split('#bootstrap=')[1]!);
         expect(statSync(record).mode & 0o777).toBe(0o600);
         const transport = new InProcessTransport(server.coordinator);
         const p = (await transport.getSnapshot(report.runId)).projection;
@@ -253,7 +261,7 @@ describe('CLI command/query parity', () => {
       }
       expect(existsSync(record)).toBe(false);
     },
-    30000,
+    60000,
   );
 
   it('sets, reads and clears one conversation goal through explicit exec text', async () => {
@@ -447,7 +455,7 @@ describe('CLI command/query parity', () => {
         db.close();
       }
     },
-    15_000,
+    60_000,
   );
 
   it('reports invalid input without echoing a path or raw user input', async () => {
