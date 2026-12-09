@@ -2125,6 +2125,9 @@ describe('work folders and file changes', () => {
       });
     run('init', '-q', '-b', 'main');
     writeFileSync(join(dir, 'README.md'), 'hello\n');
+    writeFileSync(join(dir, 'exists.cjs'), "require('fs').statSync('notes/writer.md')");
+    writeFileSync(join(dir, 'fail.cjs'), 'process.exit(3)');
+    writeFileSync(join(dir, 'wait.cjs'), 'setInterval(()=>{},1000)');
     run('add', '.');
     run('commit', '-q', '-m', 'first');
     // Uncommitted work in the original stays out of the copy.
@@ -2250,12 +2253,25 @@ describe('work folders and file changes', () => {
         {
           id: 'ok',
           name: 'Exists',
-          argv: ['node', '-e', "require('fs').statSync('notes/writer.md')"],
+          argv: [process.execPath, 'exists.cjs'],
           timeoutMs: 20_000,
         },
-        { id: 'bad', name: 'Fails', argv: ['node', '-e', 'process.exit(3)'], timeoutMs: 20_000 },
+        {
+          id: 'bad',
+          name: 'Fails',
+          argv: [process.execPath, 'fail.cjs'],
+          timeoutMs: 20_000,
+        },
       ],
     });
+    const reviewChecks = async () => {
+      const review = await json('/projects/default/shared-config');
+      const receipt = await json('/projects/default/shared-config/trust', 'POST', {
+        expectedHash: review.body.diskHash,
+      });
+      expect(receipt.status).toBe(200);
+    };
+    await reviewChecks();
     await json(`/sessions/${sessionId}/verifications`, 'POST', { commandId: 'ok' });
     await json(`/sessions/${sessionId}/verifications`, 'POST', { commandId: 'bad' });
     let checks: { commandId: string; state: string; exitCode: number | null; stale: boolean }[] =
@@ -2289,11 +2305,12 @@ describe('work folders and file changes', () => {
         {
           id: 'wait',
           name: 'Wait',
-          argv: [process.execPath, '-e', 'setInterval(()=>{},1000)'],
+          argv: [process.execPath, 'wait.cjs'],
           timeoutMs: 10000,
         },
       ],
     });
+    await reviewChecks();
     const waiting = await json(`/sessions/${sessionId}/verifications`, 'POST', {
       commandId: 'wait',
     });
