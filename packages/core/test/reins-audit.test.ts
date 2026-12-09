@@ -426,6 +426,12 @@ describe('Reins integration counterexamples', () => {
       'Use the private follow-up',
       undefined,
     ].entries()) {
+      const text = 'Draft from attempt ' + previous.attemptNo;
+      const written = await required(s.hosts.get(previous.executionId)).invokeTool({
+        name: 'write_artifact',
+        args: { text },
+      });
+      if (!written.ok) throw new Error(written.error.message);
       const cancelled = s.send(
         'cancel',
         { scope: { kind: 'execution', executionId: previous.executionId }, reason: 'Stop' },
@@ -467,6 +473,14 @@ describe('Reins integration counterexamples', () => {
       );
       expect(active.attemptNo).toBe(index + 2);
       expect(active.assignment).toEqual(first.assignment);
+      expect(active.inputs.filter((input) => input.name === 'previous_attempt_result')).toEqual([
+        {
+          name: 'previous_attempt_result',
+          kind: 'explicit_version',
+          artifactVersionId: written.result.artifactVersionId,
+          text,
+        },
+      ]);
       expect(
         active.inputs
           .filter((input) => input.name === 'restart_instruction')
