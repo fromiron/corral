@@ -227,6 +227,8 @@ import { FeatureError, missing, registerSharedConfig } from './repo-config/route
 import { onceResourceCleanup } from './resource-cleanup.ts';
 import { RandomIdFactory, systemClock, systemTimers } from './runtime.ts';
 import { InputError } from './safe-http.ts';
+import { registerScheduleRoutes } from './schedules/routes.ts';
+import { ScheduleRuntime } from './schedules/runtime.ts';
 import {
   assertLoopback,
   boundaryFor,
@@ -2373,19 +2375,22 @@ async function createCorralServer(
     prepareModels: (request, profiles) =>
       coordinator.prepareModels(profiles ?? [request.choice.modelProfile], request.mode),
     // file tools follow the session folder: a working copy, or a linked trusted folder.
-    fileTools: (request) =>
+    fileTools: (request, signal) =>
       request.sessionId
-        ? files.sessionFiles(request.sessionId)
+        ? (schedules.admission(signal)?.workspace ?? files.sessionFiles(request.sessionId))
         : { mode: 'none' as const, reason: 'unlinked' as const },
     corral: (corralId) => corrals.get(corralId),
     // a session turn in a trusted folder works in the built-in work style by default.
-    sessionHarness: (request) =>
-      request.sessionId && files.sessionTrusted(request.sessionId)
+    sessionHarness: (request, signal) =>
+      request.sessionId && (schedules.admission(signal) || files.sessionTrusted(request.sessionId))
         ? harnesses.sessionDefault()
         : null,
     startRun: async (request, signal, models, options) => {
       // Choosing can take 30 seconds; edits before the run belong to its starting tree.
-      const startTree = request.sessionId ? await files.currentTree(request.sessionId) : null;
+      const admission = schedules.admission(signal);
+      const startTree =
+        admission?.startTree ??
+        (request.sessionId ? await files.currentTree(request.sessionId) : null);
       if (signal?.aborted) throw new Error('the auto request was cancelled before a run started');
       if (
         handoffStarts.has(request.commandId) &&
@@ -2400,9 +2405,11 @@ async function createCorralServer(
           }),
         };
       const route = request.autoRoute;
-      const workspace = request.sessionId
-        ? files.sessionFiles(request.sessionId)
-        : { mode: 'none' as const, reason: 'unlinked' as const };
+      const workspace =
+        admission?.workspace ??
+        (request.sessionId
+          ? files.sessionFiles(request.sessionId)
+          : { mode: 'none' as const, reason: 'unlinked' as const });
       const outrider = route ? routeAdvisorOf(request.definition) : null;
       const rebuilt = route
         ? autoDefinition({
@@ -2421,20 +2428,23 @@ async function createCorralServer(
             ...(route.harness ? { harness: route.harness, commandTools: true } : {}),
           })
         : null;
-      const result = coordinator.startRun(
-        rebuilt
-          ? {
-              ...request,
-              definition: outrider ? withRouteAdvisor(rebuilt, outrider) : rebuilt,
-            }
-          : request,
-        models,
-        undefined,
-        {
-          ...(options?.flow ? flowHarness(request.sessionId, request.mode) : {}),
-          meetingHandoff: handoffStarts.get(request.commandId)?.meetingHandoff,
-        },
-      );
+      const launch = () =>
+        coordinator.startRun(
+          rebuilt
+            ? {
+                ...request,
+                definition: outrider ? withRouteAdvisor(rebuilt, outrider) : rebuilt,
+              }
+            : request,
+          models,
+          undefined,
+          {
+            ...(options?.flow ? flowHarness(request.sessionId, request.mode) : {}),
+            meetingHandoff: handoffStarts.get(request.commandId)?.meetingHandoff,
+            scheduledOccurrence: admission?.origin,
+          },
+        );
+      const result = admission ? admission.start(launch) : launch();
       if (result.runId && startTree && request.sessionId)
         await trackRunFiles(result.runId, request.sessionId, startTree);
       return result;
@@ -2469,6 +2479,26 @@ async function createCorralServer(
     string,
     { sessionId: string; controller: AbortController; work: Promise<AutoResult> }
   >();
+  const schedules: ScheduleRuntime = new ScheduleRuntime({
+    db,
+    corrals,
+    files,
+    coordinator,
+    now: () => clock.nowIso(),
+    id: () => ids.next('artifact').replace(/^art_/, 'schedule_'),
+    timers: options.timers ?? systemTimers,
+    busy: (sessionId) =>
+      activeSessionRun(sessionId) ||
+      !!files.setupHolder(sessionId) ||
+      [...autoRequests.values()].some((r) => r.sessionId === sessionId),
+    active: (runId) => {
+      const run = store.getRun(runId);
+      return !!run && !TERMINAL_RUN_STATUSES.has(run.projection.status);
+    },
+    startAuto: (request, context) => autoStarter.start(request, context),
+  });
+  registerScheduleRoutes(app, schedules.service);
+  resources.defer(() => schedules.service.close());
   resources.defer(() => {
     for (const pending of autoRequests.values()) pending.controller.abort();
   });
@@ -5399,8 +5429,10 @@ async function createCorralServer(
     return reply.header('cache-control', 'no-cache').type('text/html').send(studioPage);
   });
 
+  await schedules.service.recover();
   coordinator.resumeInterruptedWork();
   await app.listen({ host, port });
+  schedules.service.start();
   const address = app.server.address();
   port = typeof address === 'object' && address ? address.port : port;
   const url = `http://127.0.0.1:${port}`;
@@ -5428,6 +5460,7 @@ async function createCorralServer(
       )
         return false;
       // No await may separate the idle checks and the admission gate.
+      if (!schedules.service.pauseIfIdle()) return false;
       restartClosing = true;
       if (backupForUpdate) {
         try {
@@ -5454,6 +5487,7 @@ async function createCorralServer(
           );
         } catch (error) {
           restartClosing = false;
+          schedules.service.start();
           throw error;
         }
       }

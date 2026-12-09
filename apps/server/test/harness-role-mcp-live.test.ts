@@ -883,7 +883,7 @@ it('one-flow lets an explicit probe cancellation fence the add, including a late
   expect((await s.call('/harness/defaults/project/default')).revision).toBe(0);
 }, 60000);
 
-it('one-flow shows the same working-copy reason in direct-mode preview, receipt and attempted call, then works in a Paddock', async () => {
+it('one-flow makes the selected HTTP MCP callable from the direct folder and a Paddock', async () => {
   const s = await setup(['researcher'], 'personal');
   const {
     session: { sessionId },
@@ -894,17 +894,12 @@ it('one-flow shows the same working-copy reason in direct-mode preview, receipt 
     roles: [{ target: { kind: 'conversation_lead' }, allowTrustedNative: false }],
   };
   const preview = await s.call(addPath + '/preview', input);
-  expect(preview).toMatchObject({
-    usableIn: 'working_copy',
-    workspace: 'direct_folder',
-    workspaceReason: 'needs_working_copy',
-  });
+  expect(preview.workspace).toBe('direct_folder');
   const receipt = await s.call(addPath, { ...input, expectedState: preview.stateHash });
   const echo = 'mcp__' + receipt.serverId + '__echo';
-  expect(receipt).toMatchObject({
-    state: 'saved',
-    reason: 'needs_working_copy',
-    usableIn: 'working_copy',
+  expect.soft(receipt).toMatchObject({
+    state: 'usable',
+    workspace: 'direct_folder',
     roles: [{ grantedTools: expect.arrayContaining([echo]) }],
   });
   const talk = async (commandId: string) => {
@@ -926,79 +921,156 @@ it('one-flow shows the same working-copy reason in direct-mode preview, receipt 
     expect(done.status).toBe('succeeded');
     return lifecycle(events, echo);
   };
-  expect(await talk('direct_attempt')).toEqual(
+  const direct = await talk('direct_attempt');
+  expect.soft(direct).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        type: 'tool.blocked',
-        payload: expect.objectContaining({ reason: 'needs_working_copy' }),
+        type: 'tool.authorized',
+        payload: expect.objectContaining({
+          basis: expect.objectContaining({ kind: 'trust', mode: 'auto' }),
+        }),
+      }),
+      expect.objectContaining({
+        type: 'tool.finished',
+        payload: expect.objectContaining({ error: null }),
       }),
     ]),
   );
-  expect(s.fixture.mcpCalls).toBe(0);
+  expect.soft(s.fixture.mcpCalls).toBe(1);
+  s.fake.answerWith('That server is unavailable.', { mcpCall: { name: echo, args: {} } });
+  const other = await s.call('/runs', {
+    schemaVersion: '0.1',
+    commandId: 'unselected_direct',
+    corralId: s.corralId,
+    definitionRevision: 1,
+    sessionId,
+    mode: 'live',
+  });
+  const otherEvents: RunEvent[] = [];
+  cleanup.push(s.transport.subscribe(other.runId, 0, { onEvent: (e) => otherEvents.push(e) }));
+  await waitForProjection(s.transport, other.runId, (p) =>
+    ['succeeded', 'failed', 'cancelled'].includes(p.status),
+  );
+  expect(lifecycle(otherEvents, echo).map((e) => e.type)).toEqual([
+    'tool.requested',
+    'tool.blocked',
+  ]);
+  expect.soft(s.fixture.mcpCalls).toBe(1);
   await s.call('/sessions/' + sessionId + '/worktree', {});
   expect((await talk('copied_attempt')).map((e) => e.type)).toContain('tool.finished');
-  expect(s.fixture.mcpCalls).toBe(1);
+  expect(s.fixture.mcpCalls).toBe(2);
 }, 120000);
 
-it('one-flow obtains repository entry evidence from the reviewed working copy before granting its tools', async () => {
-  const s = await setup(['researcher'], 'personal');
-  writeFileSync(
-    join(s.source, 'inventory.cjs'),
-    stdioSource + "\nrequire('node:fs').writeFileSync('inventory-started','yes');",
-  );
-  execFileSync('git', ['-C', s.source, 'add', 'inventory.cjs']);
-  execFileSync('git', [
-    '-C',
-    s.source,
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=fixture@example.invalid',
-    'commit',
-    '-qm',
-    'fixture entry',
-  ]);
-  const {
-    session: { sessionId },
-  } = await s.call('/sessions', { projectId: 'default', title: 'Repository server' });
-  await s.call('/sessions/' + sessionId + '/worktree', {});
-  const base = addInput(s, 'repository_add');
-  const input = {
-    ...base,
-    sessionId,
-    draft: {
-      name: 'Repository server',
-      transport: 'stdio',
-      argv: [process.execPath, 'inventory.cjs'],
-      enabled: true,
-      exposure: 'direct',
-      timeoutMs: 20000,
-    },
-  };
-  const saved = await s.call(addPath, await prepareAdd(s, input));
-  expect(saved).toMatchObject({
-    state: 'saved',
-    reason: 'needs_content_review',
-    discovery: { state: 'not_run', dispatched: false },
-  });
-  const status = await s.call('/projects/default/shared-config');
-  await s.call('/projects/default/shared-config/trust', { expectedHash: status.diskHash });
-  const resumed = { ...input, commandId: 'reviewed_inventory', resumeOperationId: base.commandId };
-  const result = await s.call(addPath, await prepareAdd(s, resumed));
-  expect(result).toMatchObject({
-    state: 'usable',
-    serverId: saved.serverId,
-    discovery: {
-      dispatched: true,
-      contentEvidence: {
-        source: 'repository',
-        digest: status.entries['mcp:' + saved.serverId].digest,
+it.each(['working_copy', 'direct_folder'] as const)(
+  'one-flow starts reviewed repository stdio in the %s and records its content decision',
+  async (workspace) => {
+    const s = await setup(['researcher'], 'personal');
+    writeFileSync(
+      join(s.source, 'inventory.cjs'),
+      stdioSource.replace(
+        'const result = results[method];',
+        "if(method==='tools/call') require('node:fs').appendFileSync('mcp-calls','called\\n');\nconst result = results[method];",
+      ) + "\nrequire('node:fs').writeFileSync('inventory-started','yes');",
+    );
+    execFileSync('git', ['-C', s.source, 'add', 'inventory.cjs']);
+    execFileSync('git', [
+      '-C',
+      s.source,
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      'commit',
+      '-qm',
+      'fixture entry',
+    ]);
+    const {
+      session: { sessionId },
+    } = await s.call('/sessions', { projectId: 'default', title: 'Repository server' });
+    if (workspace === 'working_copy') await s.call('/sessions/' + sessionId + '/worktree', {});
+    const base = addInput(s, 'repository_add');
+    const input = {
+      ...base,
+      sessionId,
+      draft: {
+        name: 'Repository server',
+        transport: 'stdio',
+        argv: [process.execPath, 'inventory.cjs'],
+        enabled: true,
+        exposure: 'direct',
+        timeoutMs: 20000,
       },
-    },
-    registration: { source: 'personal', created: false },
-  });
-  expect(existsSync(join(s.source, 'inventory-started'))).toBe(false);
-}, 90000);
+    };
+    const saved = await s.call(addPath, await prepareAdd(s, input));
+    expect(saved).toMatchObject({
+      state: 'saved',
+      reason: 'needs_content_review',
+      discovery: { state: 'not_run', dispatched: false },
+    });
+    const status = await s.call('/projects/default/shared-config');
+    await s.call('/projects/default/shared-config/trust', { expectedHash: status.diskHash });
+    const resumed = {
+      ...input,
+      commandId: 'reviewed_inventory',
+      resumeOperationId: base.commandId,
+    };
+    const result = await s.call(addPath, await prepareAdd(s, resumed));
+    expect(result).toMatchObject({
+      state: 'usable',
+      serverId: saved.serverId,
+      discovery: {
+        dispatched: true,
+        contentEvidence: {
+          source: 'repository',
+          digest: status.entries['mcp:' + saved.serverId].digest,
+        },
+      },
+      registration: { source: 'personal', created: false },
+    });
+    expect(existsSync(join(s.source, 'inventory-started'))).toBe(workspace === 'direct_folder');
+    if (workspace === 'direct_folder') {
+      const name = 'mcp__' + result.serverId + '__echo';
+      s.fake.answerWith('Use the project tool.', { mcpCall: { name, args: {} } });
+      const run = await s.call('/runs', {
+        schemaVersion: '0.1',
+        commandId: 'direct_stdio',
+        corralId: s.corralId,
+        definitionRevision: 1,
+        sessionId,
+        mode: 'live',
+      });
+      const events: RunEvent[] = [];
+      cleanup.push(s.transport.subscribe(run.runId, 0, { onEvent: (e) => events.push(e) }));
+      const done = await waitForProjection(s.transport, run.runId, (p) =>
+        ['succeeded', 'failed', 'cancelled'].includes(p.status),
+      );
+      expect(done.status).toBe('succeeded');
+      expect(lifecycle(events, name)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'tool.authorized',
+            payload: expect.objectContaining({
+              basis: expect.any(Object),
+              contentEvidence: result.discovery.contentEvidence,
+            }),
+          }),
+        ]),
+      );
+      expect(existsSync(join(s.source, 'mcp-calls'))).toBe(true);
+      expect((await s.call('/runs/' + run.runId + '/registered-executions')).executions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            executionTrust: expect.objectContaining({
+              commandId: name,
+              launchedCommand: [result.serverId, 'echo'],
+            }),
+          }),
+        ]),
+      );
+    }
+  },
+  90000,
+);
 
 it.each(['isolated model', 'unconditional tool policy'] as const)(
   'one-flow reports a blocked role for an existing %s',

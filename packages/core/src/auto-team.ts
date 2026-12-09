@@ -697,7 +697,10 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
    * folder mode when the server can name it. The start context's boolean when absent.
    * No chooser runs, so the answer is read at start.
    */
-  fileTools?(request: AutoStart): boolean | SessionFiles | Promise<boolean | SessionFiles>;
+  fileTools?(
+    request: AutoStart,
+    signal?: S,
+  ): boolean | SessionFiles | Promise<boolean | SessionFiles>;
   /** a saved Corral whose roles the lead may call; null when it does not exist. */
   corral?(
     corralId: string,
@@ -712,6 +715,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
    */
   sessionHarness?(
     request: AutoStart,
+    signal?: S,
   ): HarnessBindingRef | null | undefined | Promise<HarnessBindingRef | null | undefined>;
   /** A refusal before any choice is asked for (busy, model not connected); null to go on. */
   precheck?(request: AutoStart): StartRunResult | null;
@@ -851,7 +855,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       };
     const models = prepared?.models;
     if (request.team !== undefined) {
-      const reported = deps.fileTools ? await deps.fileTools(request) : undefined;
+      const reported = deps.fileTools ? await deps.fileTools(request, signal) : undefined;
       const workspace = reported && typeof reported === 'object' ? reported : undefined;
       const fileTools = workspace
         ? workspace.mode !== 'none'
@@ -865,7 +869,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       const harness =
         request.harness ??
         (fileTools && request.mode === 'live'
-          ? ((await deps.sessionHarness?.(request)) ?? undefined)
+          ? ((await deps.sessionHarness?.(request, signal)) ?? undefined)
           : undefined);
       if (signal?.aborted) throw cancelled();
       const common = {

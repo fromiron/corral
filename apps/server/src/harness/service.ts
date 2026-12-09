@@ -1719,12 +1719,6 @@ export class HarnessService {
     const problems = new Map<string, RoleSkillProblem['entries'][number]['reason']>();
     const verified = new Map<string, HarnessResourceView>();
     const diagnostics: string[] = [];
-    if (
-      mcpServerIds.length &&
-      sessionId &&
-      this.mcp?.files.sessionFiles(sessionId).mode === 'direct'
-    )
-      diagnostics.push('needs_working_copy');
     if (disabledMcp) diagnostics.push('mcp_server_disabled');
     let needsExecutionPolicy = false;
     let mandatoryBytes = 0;
