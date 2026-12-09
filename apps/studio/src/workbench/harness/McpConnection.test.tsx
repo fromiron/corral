@@ -107,7 +107,10 @@ it('cancels the actual operation and never publishes a late success after explic
   expect(onProbe.mock.calls).toEqual([[null]]);
 });
 it('an added server signed out says so once and offers its sign-in again', async () => {
-  const oauth: RegisteredMcpServer = { ...server, auth: { kind: 'oauth', scopes: [] } };
+  const oauth: RegisteredMcpServer = {
+    ...server,
+    auth: { kind: 'oauth', credentialRef: 'issues', scope: '' },
+  };
   api.inspectMcpServer.mockResolvedValueOnce({ ...launch, server: oauth });
   api.mcpAuthStatus.mockResolvedValueOnce({ kind: 'oauth', state: 'missing' } as never);
   const host = document.createElement('div');
