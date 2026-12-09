@@ -9,6 +9,7 @@ import {
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
+import { createFromBranch } from '../../gitBrowseData.ts';
 import { SetupOutput } from '../../PaddockSetupStatus.tsx';
 import { readWorkspaceAgain } from '../../workspaceEvents.ts';
 
@@ -25,6 +26,7 @@ export type AdmissionEnd =
 export interface AdmissionDeps {
   workspaces: Pick<WorkspacesApi, 'worktree' | 'createWorktree' | 'setup' | 'startSetup'>;
   sessionId: string;
+  baseRef?: string | undefined;
   retrySetup: boolean;
   newOperationId: () => string;
   wait: (ms: number) => Promise<void>;
@@ -47,7 +49,7 @@ export async function admitWorktree(deps: AdmissionDeps): Promise<AdmissionEnd> 
     if (!usable(copy)) {
       deps.onStep({ kind: 'making' });
       try {
-        copy = await workspaces.createWorktree(sessionId);
+        copy = await createFromBranch(workspaces, sessionId, deps.baseRef);
         deps.onMade(copy);
       } catch (failure) {
         copy = await workspaces.worktree(sessionId).catch(() => null);
@@ -105,6 +107,7 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
   const tf = useTranslations('Files');
   const [state, setState] = useState<{
     sessionId: string;
+    baseRef?: string;
     step: AdmissionStep | null;
     failure: AdmissionFailure | null;
     output: Output | null;
@@ -148,6 +151,7 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
     const end = await admitWorktree({
       workspaces,
       sessionId,
+      baseRef: own?.baseRef,
       retrySetup,
       newOperationId,
       wait,
@@ -234,6 +238,8 @@ export function useWorktreeAdmission(sessionId: string, mounted: { current: bool
         : null;
 
   return {
+    baseRef: own?.baseRef ?? '',
+    chooseBase: (baseRef: string) => patch({ baseRef, failure: null }),
     busy: Boolean(own?.step),
     failure: own?.failure ?? null,
     line,

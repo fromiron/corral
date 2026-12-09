@@ -5406,6 +5406,10 @@
     "issueSource": "이슈"
   },
   "Git": {
+    "retry": "다시 시도",
+    "baseBranch": "기준 브랜치",
+    "originalHead": "원본 HEAD",
+    "moreBranches": "브랜치 더 보기",
     "title": "Git",
     "source": "저장소 위치",
     "sessionSource": "워크트리",

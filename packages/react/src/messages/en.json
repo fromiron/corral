@@ -5406,6 +5406,10 @@
     "issueSource": "Issue"
   },
   "Git": {
+    "retry": "Retry",
+    "baseBranch": "Base branch",
+    "originalHead": "Original HEAD",
+    "moreBranches": "More branches",
     "title": "Git",
     "source": "Repository source",
     "sessionSource": "Worktree",

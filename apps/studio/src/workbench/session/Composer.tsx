@@ -1246,6 +1246,11 @@ function SessionComposer({
           folder={folder}
           place={going ? 'direct' : workPlace}
           placeDisabled={busy || Boolean(going)}
+          baseChoice={{
+            projectId: session.projectId,
+            ref: admission.baseRef,
+            onChange: admission.chooseBase,
+          }}
           onPlace={(value) => {
             setWorkPlace(value);
             admission.clear();

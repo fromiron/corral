@@ -8,12 +8,20 @@ import { WORKSPACE_CHANGED, WorkingCopyPanel } from './FilesViews.tsx';
 
 const fixture = vi.hoisted(() => ({
   copy: null as unknown,
+  refs: vi.fn(async (_scope: unknown, _offset: number) => ({
+    refs: [] as { ref: string; commit: string }[],
+    nextOffset: null as number | null,
+    truncated: false,
+  })),
+  create: vi.fn(async (_id: string, _options?: { baseRef?: string }) => null),
   binding: { trusted: true, isGit: true, status: { head: 'main', changed: 0 } } as unknown,
 }));
 vi.mock('../services.tsx', () => {
   const workspaces = {
     binding: async () => fixture.binding,
     worktree: async () => fixture.copy,
+    gitRefs: fixture.refs,
+    createWorktree: fixture.create,
   };
   return { useServices: () => ({ workspaces }) };
 });
@@ -60,7 +68,10 @@ it('without a copy, the panel is the shared empty view with the one next step in
     // The step sits inside the dashed empty state, not after it.
     const frame = empty?.querySelector('[data-slot="empty-state"]');
     expect(frame?.className).toContain('border-dashed');
-    const make = frame?.lastElementChild;
+    const picker = frame?.querySelector('[aria-label="Base branch"]');
+    const controls = frame?.lastElementChild;
+    expect(controls?.contains(picker ?? null)).toBe(true);
+    const make = controls?.lastElementChild;
     expect(make?.tagName).toBe('BUTTON');
     expect(make?.textContent).toBe('Make a worktree from main');
   } finally {
@@ -188,3 +199,78 @@ it.each([true, false])(
     }
   },
 );
+
+it('keeps Original HEAD usable when branches fail, pages on demand, and creates from the selected ref', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const animation = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations');
+  Object.defineProperty(Element.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  });
+  fixture.copy = null;
+  const ref = 'refs/heads/release';
+  fixture.refs
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({
+      refs: [{ ref: 'refs/heads/main', commit: 'a'.repeat(40) }],
+      nextOffset: 1,
+      truncated: false,
+    })
+    .mockResolvedValue({
+      refs: [{ ref, commit: 'b'.repeat(40) }],
+      nextOffset: null,
+      truncated: false,
+    });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <WorkingCopyPanel sessionId="session" projectId="project" />
+        </IntlProvider>,
+      ),
+    );
+    const picker = () => container.querySelector<HTMLButtonElement>('[aria-label="Base branch"]');
+    const row = (label: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"],button')].find(
+        (x) => x.textContent === label,
+      );
+    const pick = async (label: string) => {
+      if (picker()?.getAttribute('aria-expanded') !== 'true')
+        await act(async () => picker()?.click());
+      await vi.waitFor(() => expect(row(label)).toBeDefined());
+      await act(async () => row(label)?.click());
+    };
+    expect(picker()?.textContent).toContain('Original HEAD');
+    await pick('Retry');
+    await pick('More branches');
+    await pick('release');
+    await act(async () => row(messages.Commands.makeCopy)?.click());
+    await vi.waitFor(() =>
+      expect(fixture.create).toHaveBeenCalledWith('session', { baseRef: ref }),
+    );
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+    if (animation) Object.defineProperty(Element.prototype, 'getAnimations', animation);
+    else Reflect.deleteProperty(Element.prototype, 'getAnimations');
+    fixture.refs.mockReset();
+    fixture.create.mockClear();
+  }
+});
