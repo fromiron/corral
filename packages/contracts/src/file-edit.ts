@@ -21,7 +21,8 @@ export const ProposedTextFile = z.strictObject({
   afterHash: ContentHash,
 });
 export type ProposedTextFile = z.infer<typeof ProposedTextFile>;
-export const FileEditPreview = ContentSearch.omit({ queryId: true }).extend({
+export const FileEditPreview = ContentSearch.pick({ query: true, caseSensitive: true }).extend({
+  target: WorkspaceTarget,
   kind: z.literal('replace'),
   requestId: Identifier,
   replacement: z.string().max(1024 * 1024),

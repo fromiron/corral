@@ -77,6 +77,8 @@ export const APP_PAGE_SHORTCUTS: readonly PageChord[] = [
   { id: 'session.jump', key: 'Digit', mod: true },
   { id: 'session.previous', key: '[', mod: true, shift: true },
   { id: 'session.next', key: ']', mod: true, shift: true },
+  { id: 'search.contents', key: 'f', mod: true, shift: true },
+  { id: 'search.conversation', key: 'f', mod: true },
   { id: 'view.sidebar', key: 'b', mod: true },
   { id: 'view.panel', key: 'b', mod: true, alt: true },
   { id: 'view.dock', key: 'j', mod: true },
@@ -171,6 +173,7 @@ export function pageKey(
       return { action: 'zoom', zoom: 'reset' };
   }
   for (const chord of chords) {
+    if (chord.id === 'search.conversation') continue;
     if (!chord.mod || Boolean(chord.alt) !== input.alt || Boolean(chord.shift) !== input.shift)
       continue;
     if (chord.key === 'Digit') {

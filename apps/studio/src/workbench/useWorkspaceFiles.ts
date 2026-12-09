@@ -1,4 +1,9 @@
-import type { FileBrowseScope, FileListView, WorktreeView } from '@corral/client';
+import type {
+  FileBrowseScope,
+  FileListView,
+  WorkspaceBindingView,
+  WorktreeView,
+} from '@corral/client';
 import { useEffect, useState } from 'react';
 import { WORKSPACE_CHANGED } from '../pages/FilesViews.tsx';
 import { useServices } from '../services.tsx';
@@ -13,7 +18,7 @@ export function useWorkspaceFiles(
   projectId: string,
   sessionId: string,
   source?: 'project' | 'session',
-  enabled = true,
+  readList = true,
 ) {
   const { workspaces } = useServices();
   const [tick, refresh] = useState(0);
@@ -22,6 +27,7 @@ export function useWorkspaceFiles(
     list: FileListView;
     hasCopy: boolean;
     copy: WorktreeView | null;
+    binding: WorkspaceBindingView | null;
     loading: boolean;
     error: FilesReadFailure | null;
   }>({
@@ -29,6 +35,7 @@ export function useWorkspaceFiles(
     list: { files: [], truncated: false },
     hasCopy: false,
     copy: null,
+    binding: null,
     loading: false,
     error: null,
   });
@@ -39,7 +46,7 @@ export function useWorkspaceFiles(
   }, []);
   useEffect(() => {
     void tick;
-    if (!workspaces || !enabled) return;
+    if (!workspaces) return;
     let live = true;
     setState((s) => ({ ...s, loading: true, error: null }));
     let reading: FilesReadFailure['what'] = 'folder';
@@ -64,8 +71,9 @@ export function useWorkspaceFiles(
           : binding
             ? { kind, id: projectId }
             : null;
-      const list = scope ? await workspaces.listFiles(scope) : { files: [], truncated: false };
-      if (live) setState({ scope, list, hasCopy, copy, loading: false, error: null });
+      const list =
+        scope && readList ? await workspaces.listFiles(scope) : { files: [], truncated: false };
+      if (live) setState({ scope, list, hasCopy, copy, binding, loading: false, error: null });
     })().catch((error: unknown) => {
       if (live)
         setState((s) => ({
@@ -79,6 +87,6 @@ export function useWorkspaceFiles(
     return () => {
       live = false;
     };
-  }, [workspaces, projectId, sessionId, source, tick, enabled]);
+  }, [workspaces, projectId, sessionId, source, tick, readList]);
   return { ...state, refresh: () => refresh((v) => v + 1) };
 }

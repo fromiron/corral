@@ -187,6 +187,15 @@ export function CommandLayer({
       }
       const hit = shortcutFor(event);
       if (typing(event) && !(hit && passesTyping(hit.id, event.target as Element | null))) return;
+      if (hit?.id === 'search.conversation') {
+        const target = event.target;
+        if (
+          !(target instanceof Element) ||
+          (target !== document.body &&
+            !target.closest('[data-chat-view], [data-conversation-find]'))
+        )
+          return;
+      }
       if (hit?.id === 'palette') {
         event.preventDefault();
         if (palette) close();
@@ -917,6 +926,8 @@ const LABEL: Record<ShortcutId, string> = {
   'view.sidebar': 'viewSidebar',
   'view.panel': 'viewPanel',
   'view.dock': 'viewDock',
+  'search.contents': 'findProject',
+  'search.conversation': 'findConversation',
   'composer.focus': 'composerFocus',
   settings: 'settings',
   'nav.back': 'navBack',
@@ -983,6 +994,8 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   };
   const { sendKey } = usePreferences();
   const sessionIds = new Set([
+    'search.contents',
+    'search.conversation',
     'session.new',
     'session.jump',
     'session.previous',

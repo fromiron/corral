@@ -1,6 +1,6 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection, type StoredConversationTurn } from '@corral/core';
-import { createRunSession, type RunSessionState } from '@corral/react';
+import { createRunSession, type RunSessionState, runResults } from '@corral/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { useServices } from '../services.tsx';
@@ -262,6 +262,21 @@ function withoutBodies(view: ViewData): ViewData {
       Object.entries(view.streams).filter(([id]) => !projection?.modelCalls[id]?.responseRef),
     ),
   };
+}
+
+export function loadedConversationReplies(runId: string, revision: string) {
+  const kept = runViews.get(runId);
+  if (!kept) return [];
+  if (kept.turn?.runId === runId && kept.turn.answer) return [kept.turn.answer];
+  const { projection, artifactTexts } = kept.view;
+  if (!projection || kept.revision !== revision) return [];
+  return runResults(projection).final.flatMap((result) => {
+    const id = result.artifactVersionId;
+    const text = artifactTexts[id];
+    return !result.media && !projection.reviews[id] && canReadArtifactBody(projection, id) && text
+      ? [text]
+      : [];
+  });
 }
 
 function keepRunView(

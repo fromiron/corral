@@ -1764,6 +1764,8 @@
     "openFailed": "{path}을(를) 열지 못했습니다."
   },
   "Shortcuts": {
+    "findProject": "프로젝트 내용 검색",
+    "findConversation": "대화 안에서 찾기",
     "unbind": "해제",
     "unbindNamed": "{command} 해제",
     "unbound": "미지정",
@@ -6090,6 +6092,9 @@
     "fullSearch": "잘리지 않은 검색 결과를 확인한 뒤 교체하세요."
   },
   "ContentSearch": {
+    "sourceUnreadable": "원본 폴더를 읽지 못했습니다",
+    "worktreeUnreadable": "워크트리를 읽지 못했습니다",
+    "replace": "모두 바꾸기",
     "mode": "검색 방식",
     "names": "이름",
     "contents": "내용",

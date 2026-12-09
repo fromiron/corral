@@ -27,6 +27,7 @@ import type { SessionSearch } from '../panels/routes.ts';
 import { ReplySelection, runRow } from '../ReplySelection.tsx';
 import { useFolderAccess } from '../WorkFolderNotice.tsx';
 import { Composer } from './Composer.tsx';
+import { ConversationFind } from './ConversationFind.tsx';
 import { unseenAnswerRun } from './entryLanding.ts';
 import { inConversation, placeEntries, type SteerRecord } from './entryMeta.ts';
 import { PendingTray } from './PendingTray.tsx';
@@ -419,6 +420,13 @@ export function WorkTab({
           </section>
         </ChatView>
       </DelegationConversation.Provider>
+      <ConversationFind
+        key={session.sessionId}
+        session={session}
+        loose={loose}
+        runOnly={placement.runOnly}
+        revision={artifactMetadataVersion}
+      />
     </AdviceArrival.Provider>
   );
 }
