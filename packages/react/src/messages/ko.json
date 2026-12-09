@@ -5219,6 +5219,7 @@
     "team": "크루"
   },
   "Browser": {
+    "copySelection": "복사",
     "openBuiltIn": "내장 브라우저에서 열기",
     "copyLink": "링크 복사",
     "findInPage": "페이지에서 찾기",

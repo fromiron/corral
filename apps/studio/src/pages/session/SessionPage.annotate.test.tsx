@@ -103,7 +103,7 @@ const modShiftD = { key: 'D', code: 'KeyD', ctrlKey: true, shiftKey: true };
 const contexts = (bridge: FakeBrowserBridge) =>
   bridge.callsTo('annotateContext') as [string, AnnotateContext][];
 
-it('주석 버튼은 주소 입력란과 ⋯ 사이에 있고, 페이지가 없는 탭에서는 쓸 수 없다', async () => {
+it('스크린샷 첨부 뒤에 주석 버튼과 ⋯이 있고, 페이지가 없는 탭에서는 쓸 수 없다', async () => {
   const bridge = createFakeBrowserBridge();
   const at = await world(bridge);
   remember(at.sessionId, [{ kind: 'browser', browserId: 'b_new' }], 'browser:b_new');
@@ -115,7 +115,7 @@ it('주석 버튼은 주소 입력란과 ⋯ 사이에 있고, 페이지가 없�
   const order = [...(head?.querySelectorAll<HTMLElement>('input, button') ?? [])].map((item) =>
     item.getAttribute('aria-label'),
   );
-  expect(order.slice(-3)).toEqual([B.address, B.annotate, B.more]);
+  expect(order.slice(-4)).toEqual([B.address, B.attachScreenshot, B.annotate, B.more]);
   expect(annotateButton()?.disabled).toBe(true);
 });
 

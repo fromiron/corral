@@ -33,7 +33,6 @@ import {
   type FormEvent,
   type ReactNode,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -43,7 +42,7 @@ import { useTranslations } from 'use-intl';
 import type { BrowserFailure, BrowserTabState } from '../../../../desktop/src/browser-bridge.ts';
 import { desktop } from '../../desktop.tsx';
 import { shortcutFor, shortcutLabel } from '../../shortcuts.ts';
-import { ComposerAnnotateContext, useAnnotating, useBrowserAnnotateContext } from './annotate.tsx';
+import { useAnnotating, useBrowserAnnotateContext, useScreenshotComposer } from './annotate.tsx';
 import { BlockedLine, DownloadLines, PermissionLines } from './BrowserLines.tsx';
 import { ClearDataDialog, SitePermissionsDialog } from './BrowserMenuDialogs.tsx';
 import {
@@ -98,7 +97,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const annotate = useBrowserAnnotateContext();
   const annotating = useAnnotating(tab.browserId);
   const page = useBrowserPage(tab.browserId);
-  const composer = useContext(ComposerAnnotateContext);
+  const { registry: composer, port: screenshotPort } = useScreenshotComposer();
   const captureRequest = useRef(0);
   const [screenshot, setScreenshot] = useState<'idle' | 'pending' | 'done' | 'failed'>('idle');
   const takingScreenshot = useRef(false);
@@ -204,7 +203,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         // The DOM handles Tab between the head and its action rows. Only the last button
         // before the native page needs to pass focus across the view boundary.
         const actions = element.querySelectorAll<HTMLButtonElement>(
-          '[data-browser-find] button:enabled, [data-browser-line="permission"] button:enabled, [data-browser-line="download"] button:enabled',
+          '[data-browser-find] button:enabled, [data-slot="preview-control"] button:enabled, [data-browser-line="permission"] button:enabled, [data-browser-line="download"] button:enabled',
         );
         if (event.target === (actions.item(actions.length - 1) ?? more.current)) {
           event.preventDefault();
@@ -212,7 +211,6 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         }
         return;
       }
-      if (!canInteract) return;
       if (
         (isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
         !event.altKey &&
@@ -222,9 +220,10 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
       ) {
         event.preventDefault();
         event.stopPropagation();
-        if (live) tabs?.pages.openFind(tabId);
+        if (live && canInteract) tabs?.pages.openFind(tabId);
         return;
       }
+      if (!canInteract) return;
       // The annotation mode's shortcut is heard only here, in its tab (browser-annotate.md 켜고
       // 끄기); a page's press comes back from the desktop with its tab.
       if (shortcutFor(event)?.id === 'browser.annotate') {
@@ -424,7 +423,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
               !live ||
               page.loading ||
               !canInteract ||
-              !composer ||
+              !screenshotPort?.attachScreenshot ||
               screenshot === 'pending'
             }
             onClick={attachScreenshot}
@@ -514,8 +513,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         ) : null}
       </div>
       {find && live && canInteract ? (
-        <div
-          role="search"
+        <search
           data-browser-find=""
           className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1"
           onKeyDown={(event) => {
@@ -576,7 +574,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
               <X />
             </Button>
           </Tooltip>
-        </div>
+        </search>
       ) : null}
       {control && control.phase !== 'closed' ? (
         <div

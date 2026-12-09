@@ -384,13 +384,19 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
       projectId,
       openMessageLink: (address) => {
         if (!visit.visiting()) return;
+        const previous = latest.current.state;
         const result = latest.current.dispatch({
           type: 'open',
           target: { panel: 'browser' },
           from: 'way',
         });
         const tab = result.state.tabs.find((item) => tabKey(item) === result.state.selected);
-        if (tab?.kind !== 'browser' || tab.lease) return;
+        if (
+          tab?.kind !== 'browser' ||
+          tab.lease ||
+          previous.tabs.some((item) => tabKey(item) === result.state.selected)
+        )
+          return;
         const id = tab.browserId;
         pages.focusPage(id);
         const reject = () => {

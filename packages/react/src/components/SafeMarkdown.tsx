@@ -6,6 +6,7 @@ import {
   Suspense,
   useContext,
   useMemo,
+  useState,
 } from 'react';
 import Markdown, { type Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -71,10 +72,16 @@ function MessageLinkMenu({
   open: (href: string) => void;
 }) {
   const t = useTranslations('Browser');
+  const [selection, setSelection] = useState('');
   return (
-    <ContextMenu>
+    <ContextMenu
+      onOpenChange={(shown) => {
+        if (!shown) setSelection('');
+      }}
+    >
       <ContextMenuTrigger
         render={anchor}
+        onContextMenu={() => setSelection(document.getSelection()?.toString() ?? '')}
         onKeyDown={(event) => {
           if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
           event.preventDefault();
@@ -93,6 +100,15 @@ function MessageLinkMenu({
         }}
       />
       <ContextMenuPopup>
+        {selection ? (
+          <MenuItem
+            onClick={() => {
+              void navigator.clipboard?.writeText(selection).catch(() => {});
+            }}
+          >
+            {t('copySelection')}
+          </MenuItem>
+        ) : null}
         <MenuItem onClick={() => open(url)}>{t('openBuiltIn')}</MenuItem>
         <MenuItem
           onClick={() => {

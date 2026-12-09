@@ -175,7 +175,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     },
     agents: new ScriptedAgentAdapter({
       turns: 1,
-      ...(options.replyText ? {reply: () => options.replyText ?? ''} : {}),
+      ...(options.replyText ? { reply: () => options.replyText ?? '' } : {}),
       beforeReply: (_turn, input) => (holds(input.nodeId) ? replies.wait() : Promise.resolve()),
     }),
   });

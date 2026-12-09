@@ -5219,6 +5219,7 @@
     "team": "Crew"
   },
   "Browser": {
+    "copySelection": "Copy",
     "openBuiltIn": "Open in built-in browser",
     "copyLink": "Copy link",
     "findInPage": "Find in page",
