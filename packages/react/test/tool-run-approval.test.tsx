@@ -137,7 +137,7 @@ describe('a tool permission card', () => {
     expect(visibleText(container)).not.toMatch(RAW_ID);
   });
 
-  it('the run-wide decision waits for the verified call like the main one', async () => {
+  it('the conversation decision waits for the verified call like the main one', async () => {
     const session = sessionStore({
       projection: projectionWith({
         status: 'awaiting_user',
@@ -206,7 +206,7 @@ describe('a tool permission card', () => {
     ['ko', 'run_command', 'toolConversationCommand'],
     ['ko', 'write_file', 'toolConversation'],
   ] as const)(
-    'the run-wide decision says how far it reaches for this kind of call (%s, %s)',
+    'the conversation decision says how far it reaches for this kind of call (%s, %s)',
     async (locale, name, key) => {
       const messages = locale === 'ko' ? ko : en;
       // A command is matched by its launch, so it reaches past file changes; another tool's call

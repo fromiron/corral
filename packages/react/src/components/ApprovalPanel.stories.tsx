@@ -145,10 +145,6 @@ export const ButtonsOnly: Story = {
 
 const allowed = fn();
 
-/**
- * A tool call: Allow once is the main decision, Allow for this conversation sits beside it, and the rules
- * of later runs are a way out of the card.
- */
 export const ToolPermission: Story = {
   args: {
     session: store([toolApproval], allowed),

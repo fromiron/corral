@@ -611,7 +611,7 @@ describe('allow for this conversation', () => {
   });
 
   it.each(['conversation', 'once'] as const)(
-    'a rejection with scope %s: run is SCHEMA_INVALID and leaves the approval open; once is a plain rejection',
+    'a rejection with scope %s rejects conversation scope and accepts once',
     async (scope) => {
       const s = setup();
       const runId = s.start();
@@ -1237,8 +1237,6 @@ describe('allow for this conversation on a command', () => {
     const writer = await s.next(0);
     const first = await s.call(runId, writer, command(), 'conversation');
     expect(first.outcome.ok).toBe(true);
-    // The request carries the call's exact fingerprint, which the body proves, and the launch
-    // key a grant for the run is matched by.
     const asked = s.approvals(runId)[0]!.payload.tool!;
     const body = JSON.parse(s.store.getArtifactText(runId, asked.bodyRef)!);
     expect(validToolPermissionPlan(body)).toBe(true);
@@ -1338,7 +1336,6 @@ describe('allow for this conversation on a command', () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
-    // A command allowed for the run: a file write still asks, and the other way round.
     expect((await s.call(runId, writer, command(), 'conversation')).newApprovals).toBe(1);
     expect((await s.call(runId, writer, write('notes.md'), 'conversation')).newApprovals).toBe(1);
     // Each grant covers its own call only.
