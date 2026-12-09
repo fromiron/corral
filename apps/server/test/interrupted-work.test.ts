@@ -9,8 +9,6 @@ import {
   type AgentSettlement,
   type AgentStartInput,
   canonicalJson,
-  type RuntimeCheckpointRecord,
-  type TerminalView,
 } from '@corral/contracts';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { collaborationCorral, FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
@@ -23,32 +21,16 @@ const closes: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close();
 });
-function workspace(goal?: GoalPort) {
+function workspace() {
   const root = mkdtempSync(join(tmpdir(), 'corral-interruption-'));
   closes.push(() => rmSync(root, { recursive: true, force: true }));
-  return { root, clock: new FakeClock(), boots: 0, goal };
+  return { root, clock: new FakeClock(), boots: 0 };
 }
 type Machine = ReturnType<typeof workspace>;
-type GoalOwner = {
-  kind: 'goal';
-  sessionId: string;
-  goalId: string;
-  roundNo: number;
-  interruptedRunId: string;
-  ownerAttemptNo: number;
-  expectedGoalRevision: number;
-};
-type GoalPort = {
-  current(sourceRunId: string): GoalOwner | null;
-  replace(
-    tx: ReturnType<typeof openDatabase>,
-    owner: GoalOwner,
-    successorRunId: string,
-    claimId: string,
-  ): void;
-};
 type Attempt = { input: AgentStartInput; host: AgentHost; settle(result: AgentSettlement): void };
 type RecoveryJob = { sourceRunId: string; run(): Promise<void> };
+const continuePrompt =
+  'Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.';
 const privateText = 'Private saved turn from the interrupted attempt.';
 const hash = (data: unknown) => createHash('sha256').update(canonicalJson(data)).digest('hex');
 const wait = { timeout: 10_000 };
@@ -90,7 +72,6 @@ async function boot(machine: Machine) {
     ids: new SequentialIdFactory(`boot${generation}_`),
     live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES, agents: () => agents },
     agents,
-    ...(machine.goal ? { recoveryOwners: { goal: machine.goal } } : {}),
     recoveryJobs: { dispatch: (job: RecoveryJob) => jobs.push(job) },
   };
   const server = await startCorralServer(options);
@@ -181,10 +162,11 @@ async function boot(machine: Machine) {
   };
 }
 type Host = Awaited<ReturnType<typeof boot>>;
-async function reboot(before: Host) {
+async function reboot(before: Host, afterCut?: () => Promise<void>) {
   const dbFile = join(before.machine.root, 'workspace', '.corral', 'corral.db');
   const image = join(before.machine.root, `cut-${before.machine.boots}.sqlite`);
   before.db.prepare('VACUUM INTO ?').run(image);
+  await afterCut?.();
   await before.close();
   copyFileSync(image, dbFile);
   before.machine.clock.advance(1000);
@@ -229,38 +211,12 @@ async function decision(after: Host, id: string, fields: Record<string, unknown>
   expect(JSON.stringify([rows, view.body])).not.toContain(privateText);
   return view.body.recovery;
 }
-async function refused(
-  after: Host,
-  sessionId: string,
-  id: string,
-  reason: string,
-  nextAction: string,
-) {
+async function refused(after: Host, sessionId: string, id: string, reason: string) {
   await after.drain();
   expect(after.runs(sessionId).some((r) => r.runId === id)).toBe(true);
   expect(after.attempts).toHaveLength(0);
-  return decision(after, id, { status: 'refused', reason, nextAction });
+  return decision(after, id, { status: 'refused', reason });
 }
-async function manual(
-  after: Host,
-  sourceId: string,
-  point: RuntimeCheckpointRecord,
-  commandId: string,
-) {
-  const listed = await after.send('GET', `/runs/${sourceId}/runtime-checkpoints`);
-  expect(listed.status).toBe(200);
-  const cp = (listed.body as { checkpointId: string; sourceSeq: number }[]).find(
-    (item) => item.checkpointId === point.checkpointId,
-  );
-  expect(cp).toBeDefined();
-  return {
-    checkpointId: point.checkpointId,
-    manifestHash: point.manifestHash,
-    commandId,
-    expectedSourceSeq: cp!.sourceSeq,
-  };
-}
-
 it('continues from the held private checkpoint and keeps the source and successor linked', async () => {
   const { before, sessionId, original, sourceId, point } = await source();
   const storedContext = before.store.getArtifactText(sourceId, point.contextRef);
@@ -297,19 +253,19 @@ it('continues from the held private checkpoint and keeps the source and successo
     permissionMode: frozen.permissionMode,
     permissionModeSource: frozen.permissionModeSource,
   });
-  expect(next?.input.inputs.map((i) => i.text)).toEqual(original.input.inputs.map((i) => i.text));
-  const recorded = await decision(after, sourceId, {
+  expect(
+    next?.input.inputs.filter((i) => i.name !== 'continuation_note').map((i) => i.text),
+  ).toEqual(original.input.inputs.map((i) => i.text));
+  expect(next?.input.inputs.find((i) => i.name === 'continuation_note')?.text).toBe(continuePrompt);
+  await decision(after, sourceId, {
     status: 'continued',
     trigger: 'server_restart',
     mode: 'checkpoint',
     successorRunId: next!.input.runId,
-    nextAction: 'open_successor',
   });
   expect(after.records(next!.input.runId, 'run.started')).toMatchObject([
     {
       recoveryOf: {
-        interruptionId: recorded.interruptionId,
-        claimId: recorded.claimId,
         sourceRunId: sourceId,
         mode: 'checkpoint',
       },
@@ -371,25 +327,6 @@ it.each(['provider_stream_cut', 'adapter_worker_lost', 'host_slot_lost'] as cons
   },
 );
 
-it('gives manual and automatic recovery the same receipt after a lost HTTP response', async () => {
-  const { before, sessionId, sourceId, point } = await source();
-  const after = await reboot(before);
-  const route = `/runs/${sourceId}/resume-runtime`;
-  const body = await manual(after, sourceId, point, 'manual_resume');
-  const [reply] = await Promise.all([after.send('POST', route, body), after.drain()]);
-  expect(reply.body.runId, 'the existing manual checkpoint enters the shared claim').toBeTruthy();
-  const replay = await after.send('POST', route, body);
-  expect(replay.body).toEqual(reply.body);
-  const again = await after.send('POST', route, { ...body, commandId: 'other_tab' });
-  expect(again.body.runId).toBe(reply.body.runId);
-  expect(again.body.receipt).toEqual(reply.body.receipt);
-  const changed = await after.send('POST', route, { ...body, manifestHash: '0'.repeat(64) });
-  expect(changed.body.receipt.error.code).toBe('IDEMPOTENCY_CONFLICT');
-  expect(after.runs(sessionId)).toHaveLength(2);
-  expect(after.attempts).toHaveLength(1);
-  await decision(after, sourceId, { status: 'continued', successorRunId: reply.body.runId });
-});
-
 it('two boots before dispatch consume the same reservation just once', async () => {
   const { before, sessionId, sourceId } = await source();
   const first = await reboot(before);
@@ -401,26 +338,25 @@ it('two boots before dispatch consume the same reservation just once', async () 
   expect(second.runs(sessionId), 'same source once across both boots').toHaveLength(2);
   expect(firstView.body.recovery).toMatchObject({
     status: 'pending',
-    interruptionId: expect.any(String),
+    sourceRunId: sourceId,
   });
-  expect(secondView.body.recovery.interruptionId).toBe(firstView.body.recovery.interruptionId);
+  expect(secondView.body).toEqual(firstView.body);
   expect(second.attempts).toHaveLength(1);
   for (const job of deliveries) await job.run();
   expect(second.runs(sessionId)).toHaveLength(2);
   await decision(second, sourceId, {
     status: 'continued',
-    interruptionId: firstView.body.recovery.interruptionId,
+    successorRunId: second.attempts[0]?.input.runId,
   });
 });
 
-it.each([1000, 300_000])(
-  'admits three consecutive successors and waits for a new request after another cut (%i ms)',
-  async (interval) => {
+it.each([300_000, 300_001])(
+  'counts the three linked successors within the five-minute window (oldest age %i ms)',
+  async (age) => {
     const initial = await source();
     let current = initial.before;
     let sourceId = initial.sourceId;
     for (let n = 1; n <= 3; n++) {
-      current.machine.clock.advance(interval - 1000);
       current = await reboot(current);
       await current.drain();
       expect(current.attempts, `recovery ${n} of three`).toHaveLength(1);
@@ -432,9 +368,16 @@ it.each([1000, 300_000])(
       sourceId = attempt.input.runId;
       await checkpoint(attempt);
     }
+    current.machine.clock.advance(age - 3000);
     current = await reboot(current);
-    await refused(current, initial.sessionId, sourceId, 'recovery_limit', 'new_request');
-    expect(current.runs(initial.sessionId)).toHaveLength(4);
+    if (age === 300_000) {
+      await refused(current, initial.sessionId, sourceId, 'recovery_limit');
+      expect(current.runs(initial.sessionId)).toHaveLength(4);
+    } else {
+      await current.drain();
+      expect(current.runs(initial.sessionId)).toHaveLength(5);
+      await decision(current, sourceId, { status: 'continued' });
+    }
   },
 );
 
@@ -545,7 +488,7 @@ it.each(['approval', 'answer', 'secret'] as const)(
       await vi.waitFor(() => expect(before.records(sourceId, eventType)).toHaveLength(1), wait);
     }
     const after = await reboot(before);
-    await refused(after, id, sourceId, 'waiting_for_person', 'open_wait');
+    await refused(after, id, sourceId, 'waiting_for_person');
     expect(after.runs(id)).toHaveLength(1);
     expect(after.records(sourceId, 'user_input.answered')).toEqual([]);
     expect(after.records(sourceId, 'secret.injected')).toEqual([]);
@@ -599,59 +542,6 @@ it('wakes the parent with confirmed stopped children without dispatching them ag
   });
 });
 
-it('refuses a dispatched model effect with unknown settlement and never issues it twice', async () => {
-  const { before, sessionId, original, sourceId } = await source();
-  const call = await original.host.prepareModelRequest();
-  await original.host.modelRequestDispatched!(call.modelCallId);
-  const after = await reboot(before);
-  const effect = Object.values(after.store.getRun(sourceId)!.projection.effects).find(
-    (e) => e.modelCallId === call.modelCallId,
-  );
-  expect(effect).toMatchObject({ outcome: 'unknown' });
-  await refused(after, sessionId, sourceId, 'effect_unconfirmed', 'verify_effect');
-  expect(after.runs(sessionId)).toHaveLength(1);
-});
-
-it.each(['worktree', 'direct'] as const)(
-  'refuses a new %s write between startup and admission',
-  async (mode) => {
-    const before = await boot(workspace());
-    const root = await repository(before);
-    const id = await before.session();
-    if (mode === 'worktree')
-      expect((await before.send('POST', `/sessions/${id}/worktree`, {})).status).toBe(201);
-    const definition = linearCorral(['writer']);
-    definition.roles[0]!.allowedWorkTools.push('read_file');
-    const original = await before.start(id, definition);
-    const after = await reboot(before);
-    if (mode === 'direct') {
-      writeFileSync(join(root, 'note.txt'), 'saved outside Corral\n');
-    } else {
-      const path = `/sessions/${id}/worktree`;
-      for (const [i, text] of ['changed\n', 'original\n'].entries()) {
-        const doc = await after.send('GET', path + '/document?path=note.txt');
-        expect(doc.status).toBe(200);
-        const saved = await after.send('POST', path + '/documents', {
-          kind: 'save',
-          operationId: `save_${i}`,
-          target: doc.body.target,
-          path: 'note.txt',
-          text,
-          editVersion: i + 1,
-          baseHash: doc.body.version.sha256,
-        });
-        expect(saved.body.state).toBe('succeeded');
-      }
-      expect((await after.send('GET', path + '/document?path=note.txt')).body.content.text).toBe(
-        'original\n',
-      );
-    }
-    await refused(after, id, original.input.runId, 'target_written', 'inspect_changes');
-    if (mode === 'direct')
-      expect(readFileSync(join(root, 'note.txt'), 'utf8')).toBe('saved outside Corral\n');
-  },
-);
-
 it.each(['settled', 'archived'] as const)(
   'does not revive a %s conversation when startup appends its interruption',
   async (state) => {
@@ -670,7 +560,7 @@ it.each(['settled', 'archived'] as const)(
           });
     expect(changed.status).toBe(200);
     const after = await reboot(before);
-    await refused(after, sessionId, sourceId, `conversation_${state}`, 'open_conversation');
+    await refused(after, sessionId, sourceId, `conversation_${state}`);
     const current = (await after.send('GET', `/sessions/${sessionId}`)).body;
     if (state === 'settled') expect(current.triage.settled).toBe(true);
     else expect(current.archivedAt).toBeTruthy();
@@ -690,7 +580,7 @@ it('persists the workspace opt-out across a boot and does not start old work whe
   });
   expect(off.status).toBe(200);
   const after = await reboot(before);
-  await refused(after, sessionId, sourceId, 'disabled', 'review_settings');
+  await refused(after, sessionId, sourceId, 'disabled');
   expect((await after.send('GET', '/settings/recovery')).body).toEqual(off.body);
   const on = await after.send('PUT', '/settings/recovery', {
     expectedRevision: off.body.revision,
@@ -701,20 +591,27 @@ it('persists the workspace opt-out across a boot and does not start old work whe
   expect(after.runs(sessionId)).toHaveLength(1);
 });
 
-it('starts fresh in a verified direct folder, with a new restore point and the original request', async () => {
+it('starts fresh after a direct-folder edit, with current permissions, a new restore point and the original request', async () => {
   const before = await boot(workspace());
   const root = await repository(before);
   const id = await before.session();
   const definition = linearCorral(['writer', 'reviewer']);
   const original = await before.start(id, definition);
+  const changed = await before.send('POST', `/sessions/${id}/permission-mode`, {
+    permissionMode: 'ask',
+    expectedRevision: 0,
+  });
+  expect(changed.status).toBe(200);
   const after = await reboot(before);
+  writeFileSync(join(root, 'note.txt'), 'edited after restart\n');
   await after.drain();
   expect(after.attempts, 'one fresh continuation for the crew').toHaveLength(1);
   const next = after.attempts[0]!.input;
   expect(next.resumeContext).toBeUndefined();
+  expect(after.store.getRun(next.runId)?.snapshot.permissionMode).toBe('ask');
   expect(next.inputs.map((input) => input.text)).toContain(definition.input.brief);
-  expect(next.inputs.find((input) => input.name === 'continuation_note')?.text).toMatch(
-    /confirm|확인/iu,
+  expect(next.inputs.find((input) => input.name === 'continuation_note')?.text).toBe(
+    continuePrompt,
   );
   const points = (await after.send('GET', `/sessions/${id}/checkpoints`)).body.checkpoints;
   expect(points).toContainEqual(
@@ -725,7 +622,7 @@ it('starts fresh in a verified direct folder, with a new restore point and the o
       state: 'ready',
     }),
   );
-  expect(readFileSync(join(root, 'note.txt'), 'utf8')).toBe('original\n');
+  expect(readFileSync(join(root, 'note.txt'), 'utf8')).toBe('edited after restart\n');
   expect(after.records(next.runId, 'tool.started')).toEqual([]);
   await decision(after, original.input.runId, {
     status: 'continued',
@@ -748,272 +645,101 @@ it('does not interpret a diagnostic string as a recoverable transport loss', asy
   expect(view.body).toEqual({ recovery: null });
 });
 
-it('lets a goal-owned round and a manual resume consume the same claim and round allowance', async () => {
-  const before = await boot(workspace());
-  const id = await before.session();
-  const def = linearCorral(['writer'], 'goal_recovery');
-  const team = await before.send('POST', '/corrals', { definition: def });
-  expect(team.status).toBe(201);
-  const start = await before.send('POST', '/runs/auto', {
-    schemaVersion: '0.1',
-    commandId: 'goal_start',
-    sessionId: id,
-    brief: def.input.brief,
-    choice: { modelProfile: 'model-a' },
-    mode: 'live',
-    team: { corralId: team.body.record.corralId, flow: true },
-    goal: { criteria: def.input.criteria, expectedGoalRevision: 0 },
-  });
-  expect(start.body, 'the goal owner admitted its first round').toMatchObject({
-    runId: expect.any(String),
-    receipt: { status: 'applied' },
-  });
-  const first = start.body.runId;
-  await vi.waitFor(() => expect(before.attempts).toHaveLength(1), wait);
-  const { point } = await checkpoint(before.attempts[0]!);
-  const owner = (await before.send('GET', `/sessions/${id}`)).body.goal;
-  const after = await reboot(before);
-  const request = await manual(after, first, point, 'goal_manual');
-  const [result] = await Promise.all([
-    after.send('POST', `/runs/${first}/resume-runtime`, request),
-    after.drain(),
-  ]);
-  expect(result.body.runId).toBeTruthy();
-  const recorded = await decision(after, first, {
-    status: 'continued',
-    successorRunId: result.body.runId,
-  });
-  const current = (await after.send('GET', `/sessions/${id}`)).body.goal;
-  expect(current).toMatchObject({
-    goalId: owner.goalId,
-    roundNo: owner.roundNo,
-    currentRunId: recorded.successorRunId,
-  });
-  const history = (await after.send('GET', `/sessions/${id}/goals/${owner.goalId}`)).body;
-  expect(
-    history.events.filter((e: { type: string }) => e.type === 'goal.round_resumed'),
-  ).toMatchObject([
-    {
-      payload: {
-        roundNo: owner.roundNo,
-        fromRunId: first,
-        runId: recorded.successorRunId,
-        claimId: recorded.claimId,
-        recoveriesUsed: 1,
-      },
-    },
-  ]);
-  expect(
-    history.events.filter((e: { type: string }) => e.type === 'goal.judgement_requested'),
-  ).toEqual([]);
-  expect(after.attempts).toHaveLength(1);
-  expect(after.runs(id)).toHaveLength(2);
-});
-
-it('ignores a pre-restart model completion delivered to the new owner', async () => {
-  const { before, sessionId, sourceId, modelCallId } = await source();
-  const after = await reboot(before);
-  await after.drain();
-  expect(after.attempts, 'a new attempt is present for stale delivery').toHaveLength(1);
-  const [next] = after.attempts;
-  const nextId = next!.input.runId;
-  const read = () => after.store.getRun(nextId)!.projection;
-  const snapshot = read();
-  const observation = {
-    kind: 'model_completed',
-    modelCallId,
-    text: 'Old worker output',
-    usage: { inputTokens: 10, outputTokens: 30 },
-  } as const;
-  await next!.host.observe(observation).catch(() => {});
-  expect(read().usage).toEqual(snapshot.usage);
-  expect(read().artifacts).toEqual(snapshot.artifacts);
-  expect(after.records(nextId, 'model.finished')).not.toContainEqual(
-    expect.objectContaining({ modelCallId }),
-  );
-  expect(after.runs(sessionId)).toHaveLength(2);
-  await decision(after, sourceId, { status: 'continued', successorRunId: nextId });
-});
-
-it('refuses a direct folder when its writable scope exceeds the recoverable file evidence', async () => {
+it('continues after an in-flight command and leaves its output in the target exactly once', async () => {
   const before = await boot(workspace());
   const root = await repository(before);
   const id = await before.session();
-  writeFileSync(join(root, 'large.bin'), Buffer.alloc(9 * 1024 * 1024, 1));
-  const def = linearCorral(['writer', 'reviewer']);
-  def.roles[0]!.allowedWorkTools.push('read_file', 'run_command');
-  const old = await before.start(id, def);
-  const after = await reboot(before);
-  await refused(after, id, old.input.runId, 'target_unverified', 'inspect_changes');
-  expect(after.runs(id)).toHaveLength(1);
-});
-
-it('uses the common Coordinator claim when the goal owner and the checkpoint endpoint race', async () => {
-  let owner: GoalOwner | null = null;
-  const port: GoalPort = {
-    current: (sourceRunId) => (owner?.interruptedRunId === sourceRunId ? owner : null),
-    replace(tx, expected, successor, claimId) {
-      expect(expected).toEqual(owner);
-      const change = tx
-        .prepare(
-          'UPDATE fixture_round SET run=?, claim=?, revision=revision+1 WHERE run=? AND revision=?',
-        )
-        .run(successor, claimId, expected.interruptedRunId, expected.expectedGoalRevision);
-      expect(change.changes, 'one goal owner swap at its expected revision').toBe(1);
+  const harness = await before.send('PUT', '/harness/profiles/cut_commands', {
+    expectedRevision: 0,
+    profile: {
+      name: 'Cut command',
+      policy: 'trusted-native',
+      allowedTools: ['run_command', 'write_artifact', 'submit_result'],
+      resources: [],
+      startupCommands: [],
     },
-  };
-  const { before, sessionId, sourceId, point } = await source(workspace(port));
-  const goal: GoalOwner = {
-    kind: 'goal',
-    sessionId,
-    goalId: 'goal_fixture',
-    roundNo: 2,
-    interruptedRunId: sourceId,
-    ownerAttemptNo: 1,
-    expectedGoalRevision: 4,
-  };
-  owner = goal;
-  before.db.exec(
-    'CREATE TABLE fixture_round (run TEXT NOT NULL, claim TEXT, revision INTEGER NOT NULL)',
-  );
-  before.db
-    .prepare('INSERT INTO fixture_round VALUES (?, NULL, ?)')
-    .run(sourceId, goal.expectedGoalRevision);
-  const after = await reboot(before);
-  const body = await manual(after, sourceId, point, 'manual_round');
-  const coordinator = after.server.coordinator as typeof after.server.coordinator & {
-    claimInterruptedRun(input: {
-      sourceRunId: string;
-      ownerAttemptNo: number;
-      expectedSourceSeq: number;
-      origin: 'goal';
-      commandId: string;
-      owner: GoalOwner;
-    }): Promise<{ runId: string; receipt: { claimId: string } }>;
-  };
-  expect(
-    typeof coordinator.claimInterruptedRun,
-    'goals enter the shared Coordinator command path',
-  ).toBe('function');
-  const claim = () =>
-    coordinator.claimInterruptedRun({
-      sourceRunId: sourceId,
-      ownerAttemptNo: goal.ownerAttemptNo,
-      expectedSourceSeq: body.expectedSourceSeq,
-      origin: 'goal',
-      commandId: 'goal_reservation',
-      owner: goal,
-    });
-  const [automatic, manualResult] = await Promise.all([
-    claim(),
-    after.send('POST', `/runs/${sourceId}/resume-runtime`, body),
-    after.drain(),
-  ]);
-  expect(automatic.runId).toBeTruthy();
-  expect(manualResult.body).toMatchObject({ runId: automatic.runId, receipt: automatic.receipt });
-  expect(await claim()).toEqual(automatic);
-  expect(after.db.prepare('SELECT * FROM fixture_round').get()).toEqual({
-    run: automatic.runId,
-    claim: automatic.receipt.claimId,
-    revision: 5,
   });
+  expect(harness.status).toBe(200);
+  const started = await before.send('POST', '/runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'command_at_cut',
+    sessionId: id,
+    brief: 'Record the result.',
+    harness: { profileId: 'cut_commands', revision: 1 },
+    mode: 'live',
+    choice: { modelProfile: 'model-a' },
+    permissionMode: 'auto',
+  });
+  expect(started.body.runId).toBeTruthy();
+  await vi.waitFor(() => expect(before.attempts).toHaveLength(1), wait);
+  const sourceId = started.body.runId;
+  const call = before.attempts[0]!.host.invokeTool({
+    name: 'run_command',
+    args: {
+      command:
+        "node -e \"const fs=require('node:fs'); fs.appendFileSync('result.txt','1'); const timer=setInterval(()=>{if(fs.existsSync('release'))clearInterval(timer)},25);setTimeout(()=>clearInterval(timer),10000).unref()\"",
+    },
+  });
+  await Promise.race([
+    vi.waitFor(() => expect(readFileSync(join(root, 'result.txt'), 'utf8')).toBe('1'), wait),
+    call.then((result) => {
+      throw new Error(`command settled before the cut: ${JSON.stringify(result)}`);
+    }),
+  ]);
+  const after = await reboot(before, async () => {
+    writeFileSync(join(root, 'release'), '');
+    expect((await call).ok).toBe(true);
+  });
+  await after.drain();
+  expect(after.attempts).toHaveLength(1);
+  expect(after.attempts[0]?.input.inputs.find((i) => i.name === 'continuation_note')?.text).toBe(
+    continuePrompt,
+  );
+  expect(readFileSync(join(root, 'result.txt'), 'utf8')).toBe('1');
   await decision(after, sourceId, {
     status: 'continued',
-    claimId: automatic.receipt.claimId,
-    successorRunId: automatic.runId,
+    successorRunId: after.attempts[0]!.input.runId,
   });
-  expect(after.runs(sessionId)).toHaveLength(2);
 });
 
-it('refuses fresh continuation when the new permission setting widens a tool the source had to ask about', async () => {
-  const before = await boot(workspace());
-  await repository(before);
-  const id = await before.session();
-  const path = `/sessions/${id}/permission-mode`;
-  const ask = await before.send('POST', path, { permissionMode: 'ask', expectedRevision: 0 });
-  expect(ask.status).toBe(200);
-  const def = linearCorral(['writer', 'editor']);
-  def.roles[0]!.allowedWorkTools.push('run_command');
-  const old = await before.start(id, def);
-  expect(before.store.getRun(old.input.runId)?.snapshot.permissionMode).toBe('ask');
-  const current = await before.send('POST', path, {
-    permissionMode: 'auto',
-    expectedRevision: ask.body.revision,
-  });
-  expect(current.body.permissionMode).toBe('auto');
+it('gives a newer conversation request precedence over the interrupted one', async () => {
+  const { before, sessionId, sourceId } = await source();
   const after = await reboot(before);
-  await refused(after, id, old.input.runId, 'permission_changed', 'review_admission');
+  const newer = await after.send('POST', '/runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'new_request',
+    sessionId,
+    brief: 'A newer request',
+    team: 'none',
+    choice: { modelProfile: 'model-a' },
+    mode: 'live',
+  });
+  expect(newer.body.runId).toBeTruthy();
+  await after.drain();
+  expect(after.runs(sessionId)).toHaveLength(2);
+  await decision(after, sourceId, { status: 'refused', reason: 'superseded' });
 });
 
-it.each(['uncertain_write', 'uncertain_terminal'] as const)(
-  'keeps the existing %s evidence and refuses admission without a second inbox item',
-  async (kind) => {
-    const before = await boot(workspace());
-    await repository(before);
-    const id = await before.session();
-    expect((await before.send('POST', `/sessions/${id}/worktree`, {})).status).toBe(201);
-    const old = await before.start(id);
-    const now = before.machine.clock.nowIso();
-    if (kind === 'uncertain_write') {
-      before.db
-        .prepare(`INSERT INTO file_operations
-      (id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at)
-      VALUES ('write_at_cut',?,?,?,'call_at_cut','write','note.txt','uncertain',?,?)`)
-        .run(id, old.input.runId, old.input.executionId, now, now);
-    } else {
-      const doc = await before.send('GET', `/sessions/${id}/worktree/document?path=note.txt`);
-      expect(doc.status).toBe(200);
-      const op = 'terminal_at_cut';
-      const terminal = {
-        terminalId: op,
-        target: doc.body.target,
-        generation: 'terminal_1',
-        shellId: 'sh',
-        state: 'uncertain',
-        initialCols: 80,
-        initialRows: 24,
-        cols: 80,
-        rows: 24,
-        lastSequence: 0,
-        replayAvailable: false,
-        controllerGeneration: 0,
-        controller: null,
-        exitCode: null,
-        error: null,
-      } satisfies Omit<TerminalView, 'foreground'>;
-      before.db
-        .prepare(`INSERT INTO workbench_operations
-      (operation_id,request_hash,target_json,kind,state,result_json,created_at,updated_at)
-      VALUES (?,?,?,'terminal','uncertain',?,?,?)`)
-        .run(
-          op,
-          hash(op),
-          JSON.stringify(doc.body.target),
-          JSON.stringify({ kind: 'terminal', terminal }),
-          now,
-          now,
-        );
-      before.db
-        .prepare(`INSERT INTO workspace_access
-      (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state)
-      SELECT 'user',?,session_id,worktree_path,copy_generation,1,'uncertain' FROM session_worktrees WHERE session_id=?`)
-        .run(op, id);
-    }
-    const pending = async (s: Host) =>
-      (await s.send('GET', '/projects/default/inbox')).body as {
-        sessionId: string;
-        kind: string;
-      }[];
-    const original = (await pending(before)).filter((i) => i.sessionId === id);
-    expect(original).toContainEqual(expect.objectContaining({ kind }));
-    const after = await reboot(before);
-    await after.drain();
-    expect((await pending(after)).filter((i) => i.sessionId === id)).toEqual(original);
-    expect(after.attempts).toHaveLength(0);
-    await decision(after, old.input.runId, {
-      status: 'refused',
-      reason: 'effect_unconfirmed',
-      nextAction: 'verify_effect',
-    });
-  },
-);
+it('honors an explicit stop committed before the worker stopped', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const receipt = before.server.coordinator.submit({
+    schemaVersion: '0.1',
+    commandId: 'stop',
+    runId: sourceId,
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'Stop here' },
+  });
+  expect(receipt.status).toBe('accepted');
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'stop_requested');
+});
+
+it('reports a missing direct folder without choosing a different target', async () => {
+  const before = await boot(workspace());
+  const root = await repository(before);
+  const id = await before.session();
+  const source = await before.start(id);
+  const after = await reboot(before);
+  rmSync(root, { recursive: true });
+  await refused(after, id, source.input.runId, 'target_gone');
+});
