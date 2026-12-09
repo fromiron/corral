@@ -397,7 +397,6 @@ it('carries what left Needs you: proposals waiting and the conversation’s revi
   expect(line(container)?.textContent).toBe(
     [
       'Workbench.changeCount{"count":2}+42 −7',
-      'Sessions.notChecked',
       'RunResult.proposals{"count":1}',
       'RunResult.manualFailed{"name":"e2e"}',
       'RunResult.reviewApply.partial',

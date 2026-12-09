@@ -52,6 +52,7 @@ import {
   triggerAt,
   valueCommand,
 } from './composerMenu.ts';
+import { useSkillDescription } from './harness/skillDescription.ts';
 import { type Preferences, sendKeyRole } from './preferences.ts';
 
 const ICON: Record<MentionKind | PinItem['kind'], LucideIcon> = {
@@ -136,6 +137,7 @@ export function ComposerInput({
   menus?: boolean;
 }) {
   const t = useTranslations('Composer');
+  const describeSkill = useSkillDescription();
   const format = useFormatter();
   const listId = useId();
   const [caret, setCaret] = useState(value.length);
@@ -151,11 +153,15 @@ export function ComposerInput({
     failure?: string;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [offGitHub, setOffGitHub] = useState<ComposerSources | null>(null);
   // An IME composition owns every key until it ends, whether or not a key says so itself.
   const composing = useRef(false);
   const found: Trigger | null =
     !menus || !focused || dismissed === value ? null : triggerAt(value, caret);
-  const trigger = found?.kind === 'github_number' && !onPin ? null : found;
+  const trigger =
+    found?.kind === 'github_number' && (!onPin || (sources && offGitHub === sources))
+      ? null
+      : found;
   const query = trigger?.query ?? null;
   const kind = trigger?.kind ?? null;
   const readQuery = kind === 'slash' ? '' : query;
@@ -174,15 +180,18 @@ export function ComposerInput({
       () =>
         void load().then(
           (found) => live && setRead({ kind, query, ...found }),
-          (error: unknown) =>
-            live &&
+          (error: unknown) => {
+            if (!live) return;
+            const why = error instanceof ApiError ? (error.reason ?? 'failed') : 'failed';
+            if (kind === 'github_number' && why === 'not_github' && sources) setOffGitHub(sources);
             setRead({
               kind,
               query,
               ...(kind === 'mention'
                 ? { mentions: { items: [], unread: SOURCES } }
-                : { failure: error instanceof ApiError ? (error.reason ?? 'failed') : 'failed' }),
-            }),
+                : { failure: why }),
+            });
+          },
         ),
       query ? 80 : 0,
     );
@@ -403,7 +412,11 @@ export function ComposerInput({
                           ? row.command.hint
                           : row.command.title
                         : row.kind === 'skill'
-                          ? undefined
+                          ? describeSkill(
+                              row.item.resourceHash,
+                              row.item.entry,
+                              row.item.description ?? '',
+                            )
                           : row.kind === 'pin'
                             ? row.item.githubKind
                               ? t(`gitHubKind.${row.item.githubKind}`)

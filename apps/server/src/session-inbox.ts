@@ -25,6 +25,8 @@ const stoppedWork = `
   UNION ALL
   SELECT s.id, 'queued', NULL, NULL, NULL, json_extract(e.value,'$.createdAt'), e.key
   FROM listed s, json_each(s.entries_json) e WHERE json_extract(e.value,'$.state')='queued'
+    AND (s.auto_start=0 OR NOT EXISTS (SELECT 1 FROM runs q WHERE q.session_id=s.id
+      AND q.status NOT IN ('succeeded','failed','cancelled','interrupted')))
   UNION ALL
   SELECT f.session_id, 'uncertain_write', NULL, CAST(count(*) AS TEXT), NULL, max(f.updated_at), 0
   FROM file_operations f JOIN listed s ON s.id=f.session_id
@@ -33,7 +35,7 @@ const stoppedWork = `
 
 export function inboxQuery(terminalsOnly = false) {
   return `WITH listed AS (
-    SELECT s.id,s.project_id,s.title,s.entries_json FROM ${publishedWorkSessions} s
+    SELECT s.id,s.project_id,s.title,s.entries_json,s.auto_start FROM ${publishedWorkSessions} s
     JOIN projects p ON p.id=s.project_id AND p.archived_at IS NULL
     WHERE s.archived_at IS NULL AND (@sessionId IS NULL OR s.id=@sessionId)
       AND (@projectId IS NULL OR s.project_id=@projectId)

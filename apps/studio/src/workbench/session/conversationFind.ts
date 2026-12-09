@@ -128,19 +128,32 @@ export function conversationFinder(
   sessionId: string,
   rows: () => readonly FindRow[],
   publish: (current: number, total: number) => void,
+  bar: HTMLElement | null = null,
 ) {
   let query = '';
   let index = 0;
   let hits: Hit[] = [];
   let waiting = false;
+  const covered = () =>
+    bar
+      ? Math.max(0, bar.getBoundingClientRect().bottom - timeline.getBoundingClientRect().top) + 8
+      : 0;
+  const inline = { padding: timeline.style.paddingTop, scroll: timeline.style.scrollPaddingTop };
+  const inset = covered();
+  if (inset > (parseFloat(getComputedStyle(timeline).paddingTop) || 0)) {
+    timeline.style.paddingTop = `${inset}px`;
+    timeline.style.scrollPaddingTop = `${inset}px`;
+  }
   const reveal = (hit: Hit) => {
     if (hit.range) {
       const rect = hit.range.getBoundingClientRect?.();
       const bounds = timeline.getBoundingClientRect();
+      const hidden = covered();
+      const top = bounds.top + hidden;
       const bottom =
         bounds.bottom - (parseFloat(getComputedStyle(timeline).scrollPaddingBottom) || 0);
-      if (rect && (rect.top < bounds.top || rect.bottom > bottom))
-        timeline.scrollTop += rect.top - bounds.top - timeline.clientHeight / 3;
+      if (rect && (rect.top < top || rect.bottom > bottom))
+        timeline.scrollTop += rect.top - bounds.top - Math.max(timeline.clientHeight / 3, hidden);
       waiting = false;
     } else if (hit.folded) {
       waiting = true;
@@ -189,6 +202,8 @@ export function conversationFinder(
     dispose() {
       observer.disconnect();
       paint([], 0);
+      timeline.style.paddingTop = inline.padding;
+      timeline.style.scrollPaddingTop = inline.scroll;
     },
   };
 }

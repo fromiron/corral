@@ -122,6 +122,88 @@ describe('preview cards', () => {
   });
 });
 
+function Many({ initial, disabled = false }: { initial: string[]; disabled?: boolean }) {
+  const [value, setValue] = useState(initial);
+  return (
+    <>
+      <PreviewCardGroup
+        multiple
+        aria-label="Rules"
+        value={value}
+        onValueChange={setValue}
+        disabled={disabled}
+      >
+        <PreviewCardGrid>
+          {VALUES.map((each, index) => (
+            <PreviewCard
+              key={each}
+              value={each}
+              index={index}
+              label={each[0]?.toUpperCase() + each.slice(1)}
+              preview={<span />}
+            />
+          ))}
+        </PreviewCardGrid>
+      </PreviewCardGroup>
+      <button type="button">After</button>
+    </>
+  );
+}
+
+const box = (name: string) => screen.getByRole('checkbox', { name });
+const ticked = () =>
+  screen
+    .getAllByRole('checkbox')
+    .filter((each) => each.getAttribute('aria-checked') === 'true')
+    .map((each) => each.getAttribute('aria-label'));
+
+describe('preview cards that each turn on and off', () => {
+  it('are a group of checkboxes, each its own tab stop, each chosen one ringed with a check', async () => {
+    const user = userEvent.setup();
+    render(<Many initial={['noon', 'dusk']} />);
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(screen.getByRole('group', { name: 'Rules' })).toBeInTheDocument();
+    expect(ticked()).toEqual(['Noon', 'Dusk']);
+    const rings = [...document.querySelectorAll('[data-preview-card-ring]')];
+    expect(rings).toHaveLength(2);
+    expect(rings.every((each) => each.querySelector('svg'))).toBe(true);
+    await user.tab();
+    expect(box('Dawn')).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(box('Dawn')).toHaveFocus();
+    expect(ticked()).toEqual(['Noon', 'Dusk']);
+    await user.tab();
+    expect(box('Noon')).toHaveFocus();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole('button', { name: 'After' })).toHaveFocus();
+  });
+
+  it('turn on and off with Space and a press, leaving the others as they were', async () => {
+    const user = userEvent.setup();
+    render(<Many initial={['noon']} />);
+    box('Dawn').focus();
+    await user.keyboard(' ');
+    expect(ticked()).toEqual(['Dawn', 'Noon']);
+    await user.click(box('Noon'));
+    expect(ticked()).toEqual(['Dawn']);
+    await user.click(box('Dawn'));
+    expect(ticked()).toEqual([]);
+    expect(document.querySelector('[data-preview-card-ring]')).toBeNull();
+  });
+
+  it('change nothing while the group is disabled', async () => {
+    const user = userEvent.setup();
+    render(<Many initial={['noon']} disabled />);
+    expect(box('Dawn')).toHaveAttribute('aria-disabled', 'true');
+    await user.click(box('Dawn'));
+    box('Noon').focus();
+    await user.keyboard(' ');
+    expect(ticked()).toEqual(['Noon']);
+  });
+});
+
 describe('the selection ring', () => {
   // jsdom has no layout: each card's picture is 160 × 100, 200px after the one before it.
   const props = ['offsetLeft', 'offsetTop', 'offsetWidth', 'offsetHeight', 'offsetParent'] as const;

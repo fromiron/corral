@@ -147,6 +147,9 @@ function button(label: string, scope: ParentNode = document) {
     (b) => b.getAttribute('aria-label') === label || b.textContent?.trim() === label,
   );
 }
+function card(label: string, scope: ParentNode = document) {
+  return scope.querySelector<HTMLElement>(`[role="checkbox"][aria-label="${label}"]`);
+}
 async function click(el: HTMLElement | undefined | null) {
   expect(el).toBeTruthy();
   await act(async () => el?.click());
@@ -157,23 +160,24 @@ const modal = () => document.querySelector<HTMLElement>('[role="alertdialog"],[r
 it('saves independent cleanup cards in General, starting off and enabling seven days without touching other rules', async () => {
   const view = await mount(<SettingsPage section="general" />);
   const scope = view.querySelector('[aria-label="Automatic worktree cleanup"]') ?? view;
-  const card = button('When a conversation is deleted', scope);
-  expect(card?.getAttribute('aria-pressed')).toBe('false');
-  await click(card);
-  await click(button('After inactivity', scope));
+  expect(scope.querySelector('[role="group"]')).not.toBeNull();
+  const deleted = card('When a conversation is deleted', scope);
+  expect(deleted?.getAttribute('aria-checked')).toBe('false');
+  await click(deleted);
+  await click(card('After inactivity', scope));
   expect(writes).toEqual([
     { ...DEFAULT_WORKTREE_CLEANUP, worktreeOnDelete: true },
     { ...DEFAULT_WORKTREE_CLEANUP, worktreeOnDelete: true, worktreeAfterDays: 7 },
   ]);
-  expect(button('When a conversation is deleted', view)?.getAttribute('aria-pressed')).toBe('true');
-  await click(button('After inactivity', view));
+  expect(card('When a conversation is deleted', view)?.getAttribute('aria-checked')).toBe('true');
+  await click(card('After inactivity', view));
   expect(rules.worktreeAfterDays).toBeNull();
   refuseSave = true;
   rules = { ...rules, worktreeOnMerge: true };
   revision++;
-  await click(button('When unchanged', view));
+  await click(card('When unchanged', view));
   expect(view.textContent).toContain('Settings changed. Choose again.');
-  expect(button('When its PR is merged', view)?.getAttribute('aria-pressed')).toBe('true');
+  expect(card('When its PR is merged', view)?.getAttribute('aria-checked')).toBe('true');
 });
 it('confirms one visible generation, retries a lost response with the same command, and shows its recorded outcome', async () => {
   const view = await list();
@@ -219,7 +223,7 @@ it.each([
     const view = await mount(<SettingsPage section="general" />);
     const label = `${name} duration`;
     expect(button(label, view)).toBeUndefined();
-    await click(button(name, view));
+    await click(card(name, view));
     expect(rules[rule]).toBe(7);
     const choose = async (option: string) => {
       await click(button(label, view));
@@ -250,7 +254,7 @@ it.each([
     expect(writes).toHaveLength(2);
     await click(button('Apply', view));
     expect(rules[rule]).toBe(days);
-    await click(button(name, view));
+    await click(card(name, view));
     expect(button(label, view)).toBeUndefined();
   },
 );

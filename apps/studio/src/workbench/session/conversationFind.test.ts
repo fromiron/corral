@@ -59,3 +59,53 @@ it('marks consecutive text nodes, follows a streaming reply, and reveals an alre
   }
   expect(highlights.size).toBe(0);
 });
+
+it('keeps the timeline clear of the find bar and scrolls a match out from under it', () => {
+  const host = document.createElement('div');
+  const timeline = document.createElement('div');
+  const bar = document.createElement('search');
+  host.append(timeline, bar);
+  document.body.append(host);
+  timeline.innerHTML =
+    '<div data-chat-item="a"><article><div><p class="whitespace-pre-wrap">notes</p></div></article></div>';
+  const box = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+  timeline.getBoundingClientRect = () => box(0, 600);
+  bar.getBoundingClientRect = () => box(8, 48);
+  Object.defineProperty(timeline, 'clientHeight', { value: 600 });
+  let scrolled = 300;
+  Object.defineProperty(timeline, 'scrollTop', {
+    get: () => scrolled,
+    set: (value: number) => {
+      scrolled = value;
+    },
+  });
+  vi.stubGlobal('CSS', { highlights: new Map() });
+  vi.stubGlobal(
+    'Highlight',
+    class extends Set<Range> {
+      constructor(...ranges: Range[]) {
+        super(ranges);
+      }
+    },
+  );
+  const original = Range.prototype.getBoundingClientRect;
+  Range.prototype.getBoundingClientRect = () => box(20, 36);
+  const finder = conversationFinder(
+    timeline,
+    'session',
+    () => [{ id: 'a', request: 'notes', replies: [] }],
+    vi.fn(),
+    bar,
+  );
+  try {
+    expect(timeline.style.paddingTop).toBe('56px');
+    expect(timeline.style.scrollPaddingTop).toBe('56px');
+    finder.find('notes');
+    expect(scrolled).toBeLessThan(300);
+  } finally {
+    finder.dispose();
+    Range.prototype.getBoundingClientRect = original;
+  }
+  expect(timeline.style.paddingTop).toBe('');
+  expect(timeline.style.scrollPaddingTop).toBe('');
+});

@@ -34,7 +34,12 @@ export function useComposerSources(sessionId: string) {
                     const catalog = await loadSkillCatalog(harnesses);
                     return catalog.entries
                       .filter((entry) => usableSkill(entry, catalog))
-                      .map(({ name, resourceHash, entry }) => ({ name, resourceHash, entry }));
+                      .map(({ name, resourceHash, entry, description }) => ({
+                        name,
+                        resourceHash,
+                        entry,
+                        description,
+                      }));
                   },
                 }
               : {}),

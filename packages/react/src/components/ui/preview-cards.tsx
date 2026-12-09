@@ -40,12 +40,14 @@ import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 const RING_OUTSET = 4;
 
 interface GroupContextValue {
-  value: string;
+  multiple: boolean;
+  disabled: boolean;
+  isChosen: (value: string) => boolean;
   select: (value: string) => void;
   registerMedia: (index: number, element: HTMLElement | null) => void;
   /** The chosen card reports its index; the ring reads it. */
   setChosen: (index: number | null) => void;
-  hasChoice: (value: string) => boolean;
+  noneChosen: boolean;
 }
 
 const GroupContext = createContext<GroupContextValue | null>(null);
@@ -59,16 +61,29 @@ function useGroup() {
   return group;
 }
 
-interface PreviewCardGroupProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChange'> {
-  value: string;
-  onValueChange: (value: string) => void;
-  /** Every option's value, so the group knows whether one is chosen (the first
-   *  card takes the tab stop when none is). */
-  values: readonly string[];
+type PreviewCardGroupProps = Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'defaultValue'> & {
   children: ReactNode;
-}
+  disabled?: boolean;
+} & (
+    | {
+        multiple?: false;
+        value: string;
+        onValueChange: (value: string) => void;
+        /** Every option's value, so the group knows whether one is chosen (the first
+         *  card takes the tab stop when none is). */
+        values: readonly string[];
+      }
+    | {
+        multiple: true;
+        value: readonly string[];
+        onValueChange: (value: string[]) => void;
+        values?: never;
+      }
+  );
 
 function PreviewCardGroup({
+  multiple = false,
+  disabled = false,
   value,
   onValueChange,
   values,
@@ -84,16 +99,33 @@ function PreviewCardGroup({
   const shape = useShape();
   const surface = useSurface();
   const known = useMemo(() => new Set(values), [values]);
-  const hasChoice = useCallback((each: string) => known.has(each), [known]);
+  const noneChosen = typeof value === 'string' && !known.has(value);
+  const isChosen = useCallback(
+    (each: string) => (typeof value === 'string' ? value === each : value.includes(each)),
+    [value],
+  );
+  const select = useCallback(
+    (each: string) => {
+      if (disabled) return;
+      if (typeof value === 'string') (onValueChange as (next: string) => void)(each);
+      else
+        (onValueChange as (next: string[]) => void)(
+          value.includes(each) ? value.filter((one) => one !== each) : [...value, each],
+        );
+    },
+    [disabled, value, onValueChange],
+  );
   const context = useMemo<GroupContextValue>(
     () => ({
-      value,
-      select: onValueChange,
+      multiple,
+      disabled,
+      isChosen,
+      select,
       registerMedia: media.registerItem,
       setChosen,
-      hasChoice,
+      noneChosen,
     }),
-    [value, onValueChange, media.registerItem, hasChoice],
+    [multiple, disabled, isChosen, select, media.registerItem, noneChosen],
   );
   const rect = chosen === null ? null : (media.itemRects[chosen] ?? null);
 
@@ -122,9 +154,10 @@ function PreviewCardGroup({
 
   return (
     <GroupContext.Provider value={context}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: The role is group or radiogroup by mode; only the radiogroup's arrow keys act. */}
       <div
         ref={ref}
-        role="radiogroup"
+        role={multiple ? 'group' : 'radiogroup'}
         {...props}
         onKeyDown={onKeyDown}
         className={cn('relative flex min-w-0 flex-col', className)}
@@ -152,7 +185,7 @@ function PreviewCardGroup({
               // The ring of the surface the cards sit on keeps the badge apart from the picture.
               style={{ boxShadow: `0 0 0 2px var(--surface-${surface})` }}
             >
-              <DrawnCheck key={value} size={12} strokeWidth={3} />
+              <DrawnCheck key={String(value)} size={12} strokeWidth={3} />
             </span>
           </motion.div>
         ) : null}
@@ -241,17 +274,19 @@ function PreviewCard({
   const card = useRef<HTMLDivElement>(null);
   const media = useRef<HTMLDivElement>(null);
   const shape = useShape();
-  const chosen = group.value === value;
+  const reduce = useReducedMotion() ?? false;
+  const surface = useSurface();
+  const chosen = group.isChosen(value);
   useRegisterFluidHoverItem(registerHover, index, card);
   useRegisterFluidHoverItem(group.registerMedia, index, media);
-  const { setChosen } = group;
+  const { setChosen, multiple } = group;
   useLayoutEffect(() => {
-    if (!chosen) return;
+    if (!chosen || multiple) return;
     setChosen(index);
     return () => setChosen(null);
-  }, [chosen, index, setChosen]);
+  }, [chosen, multiple, index, setChosen]);
   // Roving tab stop: the chosen card, else the first.
-  const tabbable = chosen || (index === 0 && !group.hasChoice(group.value));
+  const tabbable = multiple || chosen || (index === 0 && group.noneChosen);
 
   return (
     <div
@@ -260,39 +295,62 @@ function PreviewCard({
       {...props}
       className={cn('group/preview relative z-10 min-w-0', className)}
     >
-      {/* biome-ignore lint/a11y/useSemanticElements: A native radio cannot hold the picture; the card owns the checked state and the group the keys. */}
+      {/* biome-ignore lint/a11y/useSemanticElements lint/a11y/useAriaPropsSupportedByRole lint/a11y/noStaticElementInteractions: A native radio or checkbox cannot hold the picture; the role is radio or checkbox by mode, the card owns the checked state and the group the keys. */}
       <div
-        role="radio"
+        role={multiple ? 'checkbox' : 'radio'}
         aria-checked={chosen}
         aria-label={label}
+        aria-disabled={group.disabled || undefined}
         tabIndex={tabbable ? 0 : -1}
-        data-preview-card-radio
+        data-preview-card-radio={multiple ? undefined : ''}
         data-value={value}
         onClick={() => group.select(value)}
         onKeyDown={(event) => {
           // preventDefault keeps Space from scrolling the page.
-          if (event.key === ' ' || event.key === 'Enter') {
+          if (event.key === ' ' || (event.key === 'Enter' && !multiple)) {
             event.preventDefault();
             group.select(value);
           }
         }}
         className={cn(
-          'flex min-w-0 cursor-pointer flex-col gap-1.5 p-1',
+          'flex min-w-0 cursor-pointer flex-col gap-1.5 p-1 aria-disabled:cursor-not-allowed',
           shape.container,
           focusRing,
         )}
       >
-        <div
-          ref={media}
-          data-preview-card-media
-          className={cn('relative aspect-[16/10] w-full overflow-hidden', shape.bg)}
-        >
-          {preview}
-          {/* A hairline in the page's border role keeps a picture as pale as the page apart. */}
-          <span
-            aria-hidden
-            className={cn('pointer-events-none absolute inset-0 border border-border', shape.bg)}
-          />
+        <div className="relative">
+          <div
+            ref={media}
+            data-preview-card-media
+            className={cn('relative aspect-[16/10] w-full overflow-hidden', shape.bg)}
+          >
+            {preview}
+            {/* A hairline in the page's border role keeps a picture as pale as the page apart. */}
+            <span
+              aria-hidden
+              className={cn('pointer-events-none absolute inset-0 border border-border', shape.bg)}
+            />
+          </div>
+          {multiple && chosen ? (
+            <motion.span
+              aria-hidden
+              data-preview-card-ring
+              className={cn(
+                'pointer-events-none absolute -inset-1 z-20 border-2 border-emphasis',
+                shape.container,
+              )}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={reduce ? { duration: 0 } : spring.moderate}
+            >
+              <span
+                className="absolute -top-2 -right-2 flex size-5 items-center justify-center rounded-full bg-emphasis text-background"
+                style={{ boxShadow: `0 0 0 2px var(--surface-${surface})` }}
+              >
+                <DrawnCheck size={12} strokeWidth={3} />
+              </span>
+            </motion.span>
+          ) : null}
         </div>
         <span className={cn('flex min-h-7 items-center', action ? 'pr-8' : null)}>
           <CardName chosen={chosen}>{label}</CardName>

@@ -57,6 +57,7 @@ export function RunApply({
   held,
   runNumber,
   unread = false,
+  listed,
   className,
 }: {
   sessionId: string;
@@ -65,6 +66,7 @@ export function RunApply({
   held: boolean;
   runNumber?: RunNumber | undefined;
   unread?: boolean;
+  listed?: readonly string[] | undefined;
   className?: string;
 }) {
   const t = useTranslations('RunResult');
@@ -179,6 +181,7 @@ export function RunApply({
           disabled={busy || plan.state !== 'ready'}
           held={held}
           runNumber={runNumber}
+          listed={listed}
           onApply={() => void send(applyCommand(value, newCommandId()))}
         />
       ) : gone && GONE.has(gone) ? (
@@ -286,6 +289,7 @@ function Plan({
   disabled,
   held,
   runNumber,
+  listed,
   onApply,
 }: {
   view: PlanView;
@@ -293,12 +297,18 @@ function Plan({
   disabled: boolean;
   held: boolean;
   runNumber: RunNumber | undefined;
+  listed: readonly string[] | undefined;
   onApply: () => void;
 }) {
   const t = useTranslations('RunResult');
   const [ownOpen, setOwnOpen] = useState(false);
   const ownId = useId();
   const exceptions = [...view.conflicts, ...view.foreign];
+  const echoes =
+    !exceptions.length &&
+    listed !== undefined &&
+    listed.length === view.own.length &&
+    view.own.every((file) => listed.includes(file.path));
   if (!view.applying && !view.conflicts.length)
     return bare ? (
       <p data-testid="apply-nothing" className="m-0 text-muted-foreground">
@@ -319,7 +329,7 @@ function Plan({
           ))}
         </ul>
       ) : null}
-      {view.own.length ? (
+      {view.own.length && !echoes ? (
         <div className="flex min-w-0 flex-col">
           <button
             type="button"

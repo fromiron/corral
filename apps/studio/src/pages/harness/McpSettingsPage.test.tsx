@@ -421,13 +421,15 @@ it('sends a named server and qualified project role, with the strict policy chan
     JSON.stringify({ mcpServers: { Docs: { command: 'docs-mcp', args: ['--local', 'a b'] } } }),
   );
   const d = document.querySelector<HTMLElement>('[role=dialog]')!;
-  await pressNamed('Research team · Writer', d);
-  const row = [...d.querySelectorAll('button[aria-pressed=true]')].find((b) =>
-    b.textContent?.includes('Research team'),
-  );
-  expect(row?.textContent).toContain(
-    messages.Harness.strict + ' → ' + messages.Harness['trusted-native'],
-  );
+  const box = (name: string) =>
+    d.querySelector<HTMLElement>(`[role="group"] [role="checkbox"][aria-label="${name}"]`);
+  expect(box('Research team · Writer')?.getAttribute('aria-checked')).toBe('false');
+  await act(async () => box('Research team · Writer')?.click());
+  const row = box('Research team · Writer');
+  expect(row?.getAttribute('aria-checked')).toBe('true');
+  expect(
+    document.getElementById(row?.getAttribute('aria-describedby') ?? '')?.textContent,
+  ).toContain(messages.Harness.strict + ' → ' + messages.Harness['trusted-native']);
   expect(d.textContent).not.toContain('Other project');
   await pressNamed('Add', d);
   expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({
@@ -449,8 +451,8 @@ it('saves with zero roles and requires a new submit when a preview revision conf
     'https://docs.example/mcp',
   );
   const d = document.querySelector<HTMLElement>('[role=dialog]')!;
-  const selected = d.querySelector<HTMLButtonElement>('[aria-pressed=true]');
-  expect(selected?.textContent).toContain(messages.CliImport.role.assistant);
+  const selected = d.querySelector<HTMLElement>('[role="checkbox"][aria-checked="true"]');
+  expect(selected?.getAttribute('aria-label')).toBe(messages.CliImport.role.assistant);
   await act(async () => selected?.click());
   api.addProjectMcp.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'moved'));
   await pressNamed('Save only', d);

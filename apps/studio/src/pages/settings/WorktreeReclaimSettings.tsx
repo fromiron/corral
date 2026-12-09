@@ -288,8 +288,7 @@ function Candidates({
                     </Badge>
                   </div>
                   <p className="break-words text-caption text-muted-foreground">
-                    {candidate.branch ?? old('branchUnavailable')} ·{' '}
-                    {t('generation', { n: candidate.copyGeneration })}
+                    {candidate.branch ?? old('branchUnavailable')}
                   </p>
                   <Reasons reasons={kept?.reasons ?? candidate.reasons} />
                 </div>

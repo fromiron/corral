@@ -725,7 +725,7 @@
     "verdict": {
       "pass": "마지막 검토: 통과",
       "revise": "마지막 검토: 수정 요청",
-      "inconclusive": "마지막 검토: 판단 보류",
+      "inconclusive": "마지막 검토: 판단 불가",
       "none": "아직 검토 없음"
     },
     "checks": "검사: 새로 실패 {newlyFailing} · 고쳐짐 {fixed} · 그대로 {unchanged}",
@@ -3097,7 +3097,7 @@
     "stop": "중지",
     "stopLabel": "목표 중지",
     "clearLabel": "목표 지우기",
-    "refused": "목표가 받아들이지 못했습니다. 다시 해 보세요.",
+    "refused": "목표를 바꾸지 못했습니다. 다시 시도하세요.",
     "none": "목표가 없습니다",
     "command": "목표 정하기",
     "newRequestOnly": "목표는 새 요청으로 시작합니다. 실행이 끝난 뒤에 보내세요."
@@ -6358,8 +6358,9 @@
     "searching": "검색 중…",
     "cancelled": "검색을 취소했습니다.",
     "empty": "일치하는 내용이 없습니다.",
-    "summary": "{scanned}개 파일에서 {matches}개 일치 · {skipped}개 파일 제외",
-    "truncated": "검색 한도에 도달했습니다. 검색어를 좁혀주세요.",
+    "summary": "{scanned}개 파일에서 {matches}개 일치",
+    "skipped": " · {skipped}개 파일 제외",
+    "truncated": "검색 한도에 도달했습니다. 검색어를 좁혀 주세요.",
     "stale": "파일이나 워크트리가 바뀌었습니다. 다시 검색한 뒤 결과로 이동하세요.",
     "draft": "이 파일에 미저장 초안이 있습니다. 저장하거나 버린 뒤 검색 결과로 이동하세요.",
     "unavailable": "검색을 완료하지 못했습니다.",
@@ -7284,7 +7285,7 @@
       "reject": "거절",
       "yes": "충족",
       "no": "미충족",
-      "inconclusive": "판단 보류"
+      "inconclusive": "판단 불가"
     },
     "question": {
       "review_verdict": "검토 결과가 진행을 뒷받침합니까?",
@@ -7308,8 +7309,8 @@
       "review_verdict": "기록된 검토 판단",
       "review_checks_failed": "검사 결과 수정 필요",
       "criteria_changed": "검토 기준 변경",
-      "inconclusive_review_approval": "판단 보류 후 승인",
-      "review_recheck_once": "판단 보류 후 한 회차 더",
+      "inconclusive_review_approval": "판단 불가 뒤 승인",
+      "review_recheck_once": "판단 불가 뒤 한 회차 더",
       "criteria_recheck_once": "검토 기준 변경 후 한 회차 더",
       "external_policy": "외부 분기 정책",
       "model_route": "라우터가 고른 길",
@@ -7328,7 +7329,7 @@
     "verdict": {
       "pass": "통과",
       "fail": "실패",
-      "inconclusive": "판단 보류",
+      "inconclusive": "판단 불가",
       "not_evaluated": "평가 전"
     }
   },
@@ -8669,7 +8670,6 @@
     "lostResponse": "제거 결과를 확인하지 못했습니다. 다시 시도해 확인하세요.",
     "stale": "워크트리가 바뀌었습니다. 새 워크트리를 확인한 후 제거하세요.",
     "removeFailed": "워크트리를 제거하지 못했습니다.",
-    "generation": "{n, number}세대",
     "outcomeFor": "{outcome} · {conversation}",
     "conversation": "대화 {id}",
     "readHistoryFailed": "정리 기록을 읽지 못했습니다.",

@@ -163,6 +163,11 @@ export function RunResult({
                 held={held}
                 runNumber={runNumber}
                 unread={bundle.changes.kind === 'unavailable'}
+                listed={
+                  bundle.changes.kind === 'unavailable'
+                    ? undefined
+                    : bundle.changes.files.map((file) => file.path)
+                }
                 className="border-border not-first:border-t not-first:pt-3"
               />
             ) : bundle.source === 'pr_review' ? (

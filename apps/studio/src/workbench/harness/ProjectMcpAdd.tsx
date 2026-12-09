@@ -5,9 +5,16 @@ import type {
   ProjectMcpAddRequest,
   RegisteredMcpServer,
 } from '@corral/contracts';
-import { Button, Dialog, DialogContent, DialogTitle, Input } from '@corral/react/components';
-import { Check } from '@corral/react/icons';
-import { useRef, useState } from 'react';
+import {
+  Button,
+  CheckboxGroup,
+  CheckboxItem,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  Input,
+} from '@corral/react/components';
+import { useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useProjectMcpAdd } from '../mcpAddData.ts';
@@ -93,6 +100,7 @@ export function ProjectMcpAdd({
       pending.current?.request.roles.map((row) => row.target) ??
       resume?.receipt.roles.map((row) => row.target) ?? [assistant],
   );
+  const rolesId = useId();
   const [reviewRef, setReviewRef] = useState<string | null>(null);
   const [id, setId] = useState(() => pending.current?.request.commandId ?? operationId());
   const [busy, setBusy] = useState(false);
@@ -233,44 +241,60 @@ export function ProjectMcpAdd({
               {t(parsed.problem)}
             </p>
           ) : null}
-          <fieldset className="flex flex-wrap items-start gap-1" disabled={busy || retry}>
-            <legend className="mb-1 text-caption text-muted-foreground">{c('teamUseRoles')}</legend>
-            {choices.map((choice) => {
-              const key = roleKey(choice.target),
-                selected = targets.some((target) => roleKey(target) === key);
-              const row = preview.value?.roles.find((item) => roleKey(item.target) === key);
-              return (
-                <Button
-                  type="button"
-                  key={key}
-                  variant="ghost"
-                  size="compact"
-                  aria-pressed={selected}
-                  className="h-auto min-h-7 max-w-full flex-wrap justify-start whitespace-normal text-start aria-pressed:bg-accent"
-                  onClick={() => {
-                    setTargets(
-                      selected
-                        ? targets.filter((target) => roleKey(target) !== key)
-                        : [...targets, choice.target],
-                    );
-                    changed();
-                  }}
-                >
-                  {selected ? <Check /> : null}
-                  {choice.label}
-                  {row?.reason ? (
-                    <span className="text-caption text-muted-foreground">
-                      {t('block.' + row.reason)}
-                    </span>
-                  ) : row && row.policyBefore !== row.policyAfter ? (
-                    <span className="text-caption">
-                      {h(row.policyBefore)} → {h(row.policyAfter)}
-                    </span>
-                  ) : null}
-                </Button>
-              );
-            })}
-          </fieldset>
+          <div className="flex min-w-0 flex-col gap-1">
+            <span id={rolesId} className="text-caption text-muted-foreground">
+              {c('teamUseRoles')}
+            </span>
+            <CheckboxGroup
+              aria-labelledby={rolesId}
+              className="w-full"
+              checkedIndices={
+                new Set(
+                  choices.flatMap((choice, index) =>
+                    targets.some((target) => roleKey(target) === roleKey(choice.target))
+                      ? [index]
+                      : [],
+                  ),
+                )
+              }
+            >
+              {choices.map((choice, index) => {
+                const key = roleKey(choice.target),
+                  selected = targets.some((target) => roleKey(target) === key);
+                const row = preview.value?.roles.find((item) => roleKey(item.target) === key);
+                const lineId = `${rolesId}-${index}`;
+                const line = row?.reason ? (
+                  <p id={lineId} className="break-words pl-9 text-caption text-muted-foreground">
+                    {t('block.' + row.reason)}
+                  </p>
+                ) : row && row.policyBefore !== row.policyAfter ? (
+                  <p id={lineId} className="break-words pl-9 text-caption">
+                    {h(row.policyBefore)} → {h(row.policyAfter)}
+                  </p>
+                ) : null;
+                return (
+                  <div key={key} className="relative min-w-0">
+                    <CheckboxItem
+                      index={index}
+                      label={choice.label}
+                      checked={selected}
+                      disabled={busy || retry}
+                      aria-describedby={line ? lineId : undefined}
+                      onToggle={() => {
+                        setTargets(
+                          selected
+                            ? targets.filter((target) => roleKey(target) !== key)
+                            : [...targets, choice.target],
+                        );
+                        changed();
+                      }}
+                    />
+                    {line}
+                  </div>
+                );
+              })}
+            </CheckboxGroup>
+          </div>
           {roles.failed ? (
             <p role="alert" className="text-caption text-danger">
               {t('rolesFailed')}
