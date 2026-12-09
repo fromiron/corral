@@ -886,3 +886,13 @@ export const dispatchInPage = (
     },
     [type, init] as const,
   );
+
+export async function askBeforeTools(page: Page) {
+  const chip = page.getByRole('combobox', { name: 'Permissions in this conversation', exact: true });
+  await chip.click();
+  await page
+    .getByRole('option')
+    .filter({ has: page.getByText('Ask', { exact: true }) })
+    .click();
+  await expect(chip).toContainText('Ask');
+}

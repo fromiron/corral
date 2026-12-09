@@ -15,7 +15,7 @@ import type { Page } from '@playwright/test';
 //   viewport — rect on screen (following, while scrolled up, pass ≤ 1px).
 //   maxContainerShiftPx / maxViewportShiftPx: the largest of both axes over all tracked
 //   elements; null when nothing was tracked.
-// - maxTailGapChangePx: max − min of (composer top − bottom of the current last item, looked up
+// - maxTailGapChangePx: max − min of (composer top − the current last item's margin edge, looked up
 //   again every frame) (following, at the end, pass ≤ 1px). `tailSelector` may name the
 //   timeline's other blocks that can end it (a needed-now tray after the last item).
 // - maxInputBottomChangePx: max − min of the input box's bottom edge on screen (the input line,
@@ -241,7 +241,9 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
           if (last && composer)
             widen(
               state.tail,
-              composer.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
+              composer.getBoundingClientRect().top -
+                last.getBoundingClientRect().bottom -
+                Number.parseFloat(getComputedStyle(last).marginBottom),
             );
           const input = document.querySelector(config.inputSelector);
           if (input) widen(state.input, input.getBoundingClientRect().bottom);
