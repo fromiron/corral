@@ -1943,7 +1943,7 @@ it('opens the redacted diagnostic summary as an editable new conversation draft'
   await press(start());
   await until(() => Boolean(draft()?.startsWith('Corral diagnostics')));
   expect(mounted.router.state.location.pathname).not.toBe(`/sessions/${world.sessionId}`);
-  expect(draft()).toContain('Browser demo'.toLowerCase());
+  expect(draft()).toContain('Server: Browser demo');
   expect(draft()).not.toMatch(/demo:\/\/|\/home\/|token|secret/i);
   await typeDraft('Review these diagnostics before sending.');
   expect(draft()).toBe('Review these diagnostics before sending.');

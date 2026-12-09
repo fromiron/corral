@@ -8,7 +8,7 @@ import type {
 import { profileReady } from './modelReadiness.ts';
 
 // Settings › Diagnostics: what each part of Corral is doing, why, and where to fix it. The page and
-// the copied summary read the same rows; the summary prints only their codes and counts.
+// the copied summary read the same rows; the summary keeps to fixed sentences, counts and codes.
 
 /** Why path search runs on the built-in engine although FFF was wanted. */
 export type PathEngineFallback = NonNullable<PathEngineStatus['reason']>;
@@ -227,31 +227,13 @@ export function shownDiagnosticRows(report: DiagnosticsReport): DiagnosticRow[] 
   );
 }
 
-const LABELS: Record<DiagnosticId, string> = {
-  models: 'model connection',
-  server: 'runtime',
-  folder: 'project source folder',
-  pathEngine: 'file path engine',
-  localAi: 'local AI',
-};
-/** Stands where a local path would be; the summary never names one. */
-export const LOCAL_PATH = '<local path>';
-
-const STATUS: Record<string, string> = {
-  serverOnly: 'available with the local server',
-  loading: 'checking',
-  failed: 'could not check',
-  noModel: 'no model connected',
-  simulated: 'simulated agents only',
-  browser: 'browser demo',
-  noProject: 'no project selected',
-  unbound: 'not linked',
-  trusted: `linked ${LOCAL_PATH} · trusted`,
-  untrusted: `linked ${LOCAL_PATH} · not trusted`,
-  missing: `linked ${LOCAL_PATH} · missing`,
-  builtIn: 'built-in',
-  fff: 'FFF',
-};
+/** The screen's words for a summary line: fixed sentences for a row, never a server value. */
+export interface SummaryWords {
+  title: string;
+  label: (id: DiagnosticId) => string;
+  status: (row: DiagnosticRow) => string;
+  providers: (counts: NonNullable<DiagnosticRow['counts']>) => string;
+}
 
 function causeCode(cause: DiagnosticCause): string {
   switch (cause.kind) {
@@ -265,28 +247,15 @@ function causeCode(cause: DiagnosticCause): string {
 }
 
 /**
- * Plain text to paste into a report. It is built only from the rows' codes and counts and a
- * checked version, so keys, tokens, sign-in links, bootstrap fragments, local paths, server error
- * text and message bodies never reach it.
+ * Plain text to paste into a report, in the screen's language. Each line is a row's fixed
+ * sentences, its counts and its cause codes, so keys, tokens, sign-in links, bootstrap fragments,
+ * local paths, server error text and message bodies never reach it.
  */
-export function diagnosticsSummary(report: DiagnosticsReport): string {
-  const version = displayVersion(report.runtime.version);
+export function diagnosticsSummary(report: DiagnosticsReport, words: SummaryWords): string {
   const lines = diagnosticRows(report).map((row) => {
-    let status: string;
-    if (row.id === 'server')
-      status =
-        row.status === 'server'
-          ? `local server${version === 'development' ? ' · development build' : version ? ` · version ${version}` : ''}`
-          : 'browser demo';
-    else if (row.id === 'localAi' && row.status in LOCAL_AI_TONE)
-      status = row.status === 'missing' ? 'not installed' : row.status;
-    else if (row.status === 'connected' && row.counts)
-      status = `connected · ${row.counts.ready}/${row.counts.total} models ready`;
-    else status = STATUS[row.status] ?? 'unknown';
-    if (row.counts)
-      status += ` · ${row.counts.signedIn}/${row.counts.providers} providers signed in`;
+    const parts = [words.status(row), ...(row.counts ? [words.providers(row.counts)] : [])];
     const causes = row.causes.map(causeCode);
-    return `${LABELS[row.id]}: ${status}${causes.length ? ` · ${causes.join(', ')}` : ''}`;
+    return `${words.label(row.id)}: ${parts.join(' · ')}${causes.length ? ` · ${causes.join(', ')}` : ''}`;
   });
-  return ['Corral diagnostics', ...lines].join('\n');
+  return [words.title, ...lines].join('\n');
 }

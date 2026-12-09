@@ -6,7 +6,6 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import {
-  applyRevert,
   bundleCheck,
   planFile,
   resultBundle,
@@ -273,9 +272,7 @@ it('does not call an apply that was reverted applied', async () => {
       ],
     }),
   );
-  workspaces.runIntegrationRevert.mockResolvedValue(
-    applyRevert('reverted', [{ path: 'src/app.ts', outcome: 'reverted', reason: null }]),
-  );
+  // The summary takes the revert from the result itself, whatever its receipt read says.
   const { container } = await mount(workspaces);
   expect(container.querySelector('[data-testid="run-result-applied"]')?.textContent).toBe(
     'RunResult.state.revert_reverted',

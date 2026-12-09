@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { HarnessApi } from '@corral/client';
 import type { HarnessProfileRevision, HarnessResourceView } from '@corral/contracts';
+import { BUILTIN_SKILLS } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -348,4 +349,40 @@ it('names each skill once, under one legend, with its description as the checkbo
   expect(described?.textContent).toBe(writingPack.skills[0]?.description);
   expect(described?.classList.contains('line-clamp-2')).toBe(true);
   expect(described?.classList.contains('text-muted-foreground')).toBe(true);
+});
+
+it("describes a built-in skill in the screen's words, and any other skill, a changed copy included, as written", async () => {
+  const builtin = BUILTIN_SKILLS.find((skill) => skill.name === 'doc-writing');
+  if (!builtin) throw new Error('doc-writing is bundled');
+  const pack = (hash: string, name: string) =>
+    ({
+      hash,
+      name,
+      version: '1.0.0',
+      trustedAt: '2026-01-01T00:00:00.000Z',
+      skills: [
+        { entry: builtin.entry, name: builtin.name, description: builtin.description },
+        { entry: 'skills/notes/SKILL.md', name: 'notes', description: 'Keeps my notes.' },
+      ],
+      extensions: [],
+    }) as unknown as HarnessResourceView;
+  api({
+    profiles: [revision('Existing')],
+    resources: [pack(builtin.resourceHash, 'coding'), pack('hash_changed', 'my-coding')],
+  });
+  const container = await show();
+  await openHarness(container, 'Existing');
+  const descriptions = [...container.querySelectorAll('[role="checkbox"][aria-describedby]')].map(
+    (checkbox) =>
+      document.getElementById(checkbox.getAttribute('aria-describedby') ?? '')?.textContent,
+  );
+  expect(descriptions).toEqual([
+    messages.BuiltinSkills['doc-writing'],
+    'Keeps my notes.',
+    builtin.description,
+    'Keeps my notes.',
+  ]);
+  expect(Object.keys(messages.BuiltinSkills).sort()).toEqual(
+    BUILTIN_SKILLS.map((skill) => skill.name).sort(),
+  );
 });

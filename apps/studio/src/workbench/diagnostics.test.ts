@@ -5,8 +5,18 @@ import {
   diagnosticRows,
   diagnosticsSummary,
   displayVersion,
+  type SummaryWords,
   shownDiagnosticRows,
 } from './diagnostics.ts';
+
+/** Words that print each row's own codes, so a test sees exactly what the summary is handed. */
+const words: SummaryWords = {
+  title: 'Diagnostics',
+  label: (id) => id,
+  status: (row) => row.status,
+  providers: ({ signedIn, providers }) => `${signedIn}/${providers} signed in`,
+};
+const summaryOf = (report: DiagnosticsReport) => diagnosticsSummary(report, words);
 
 const provider = (patch: Partial<ProviderAuthView> = {}): ProviderAuthView => ({
   providerId: 'openai',
@@ -113,27 +123,24 @@ const leaky: DiagnosticsReport = {
 
 describe('diagnostics summary', () => {
   it('never carries a key, token, bootstrap fragment, local path or message body', () => {
-    const summary = diagnosticsSummary(leaky);
+    const summary = summaryOf(leaky);
     for (const secret of secrets) expect(summary).not.toContain(secret);
-    // Where a path belongs, the summary says one exists without naming it.
-    expect(summary).toContain('<local path>');
   });
 
   it('still says what state each part is in', () => {
-    const summary = diagnosticsSummary(leaky);
-    expect(summary).toContain('runtime: local server');
-    expect(summary).toContain('model connection: connected');
-    expect(summary).toContain('authentication');
-    expect(summary).toContain('project source folder: linked');
-    expect(summary).toContain('trusted');
-    expect(summary).toContain('file path engine: built-in');
-    expect(summary).toContain('local AI: error');
+    expect(summaryOf(leaky).split('\n')).toEqual([
+      'Diagnostics',
+      'models: connected · 1/2 signed in · endpoint fetch authentication',
+      'server: server',
+      'folder: trusted',
+      'pathEngine: builtIn',
+      'localAi: error · localAiError',
+    ]);
   });
 
-  it('keeps a Windows path and a development build out as well', () => {
-    const summary = diagnosticsSummary({
+  it('keeps a Windows path out as well', () => {
+    const summary = summaryOf({
       ...leaky,
-      runtime: { mode: 'server', version: '0.0.0', live: true },
       folder: {
         state: 'bound',
         path: 'C:\\Users\\someone\\merger',
@@ -144,21 +151,13 @@ describe('diagnostics summary', () => {
     });
     expect(summary).not.toContain('C:\\');
     expect(summary).not.toContain('merger');
-    expect(summary).toContain('development build');
-    expect(summary).toContain('missing');
+    expect(summary).toContain('folder: missing · folderMissing');
   });
 
   it('names only the release number when the version carries a suffix', () => {
-    for (const version of ['1.4.0+sk-live-1234567890abcdef', '1.4.0-ghp_abc']) {
-      const summary = diagnosticsSummary({
-        ...leaky,
-        runtime: { mode: 'server', version, live: true },
-      });
-      expect(summary).toContain('version 1.4.0');
-      for (const secret of ['sk-live', '1234567890abcdef', 'ghp_', '1.4.0+', '1.4.0-'])
-        expect(summary).not.toContain(secret);
+    for (const version of ['1.4.0+sk-live-1234567890abcdef', '1.4.0-ghp_abc'])
       expect(displayVersion(version)).toBe('1.4.0');
-    }
+    expect(displayVersion('0.0.0')).toBe('development');
   });
 
   it('says a part needs the local server in the browser demo', () => {
@@ -169,13 +168,10 @@ describe('diagnostics summary', () => {
       pathEngine: { state: 'loaded', status: { engine: 'builtIn' } },
       localAi: { state: 'server-only' },
     };
-    const summary = diagnosticsSummary(report);
-    expect(summary).toContain('runtime: browser demo');
-    expect(summary).toContain('model connection: available with the local server');
-    expect(summary).toContain('local AI: available with the local server');
-    const rows = diagnosticRows(report);
-    expect(rows.find((row) => row.id === 'models')?.status).toBe('serverOnly');
-    expect(rows.find((row) => row.id === 'localAi')?.status).toBe('serverOnly');
+    const summary = summaryOf(report);
+    expect(summary).toContain('server: browser');
+    expect(summary).toContain('models: serverOnly');
+    expect(summary).toContain('localAi: serverOnly');
   });
 });
 
@@ -272,9 +268,9 @@ describe('diagnostic rows', () => {
       ],
     });
     // The summary keeps to codes: the category, never a provider's name or address.
-    const summary = diagnosticsSummary(report([...fine, ...failed]));
+    const summary = summaryOf(report([...fine, ...failed]));
     expect(summary).toContain(
-      'model connection: connected · 1/1 models ready · 5/5 providers signed in · endpoint fetch authentication, endpoint fetch connection',
+      'models: connected · 5/5 signed in · endpoint fetch authentication, endpoint fetch connection',
     );
     for (const name of ['refused', 'offline', '.test']) expect(summary).not.toContain(name);
   });
@@ -343,12 +339,12 @@ describe('diagnostic rows', () => {
       'folder',
       'localAi',
     ]);
-    const summary = diagnosticsSummary(
+    const summary = summaryOf(
       report({ state: 'loaded', status: { engine: 'builtIn', reason: 'loadFailed' } }),
     );
-    expect(summary).toContain('file path engine: built-in · fallback loadFailed');
-    expect(diagnosticsSummary(report({ state: 'loaded', status: { engine: 'fff' } }))).toContain(
-      'file path engine: FFF',
+    expect(summary).toContain('pathEngine: builtIn · fallback loadFailed');
+    expect(summaryOf(report({ state: 'loaded', status: { engine: 'fff' } }))).toContain(
+      'pathEngine: fff',
     );
   });
 });

@@ -158,7 +158,7 @@ const row = (name: string) =>
   );
 
 it('has no head row: the ⋯ button comes first, then the screen, and there is no stop or state line', async () => {
-  const container = await mount(fakeStore(view()));
+  const container = await mount(fakeStore(view(), { controlling: true }));
   const focusable = [...container.querySelectorAll<HTMLElement>('button, textarea')];
   expect(focusable[0]).toBe(more(container));
   expect(focusable[1]?.getAttribute('aria-label')).toBe('terminal input');
@@ -194,6 +194,25 @@ it('offers take over in ⋯ when another view holds input, as one line with no e
   expect(row(T.takeover)).not.toBeNull();
   expect(row(T.takeover)?.querySelector('[data-slot="menu-item-description"]')).toBeNull();
   expect(row(T.takeover)?.hasAttribute('aria-describedby')).toBe(false);
+});
+
+it('says “Read only” beside ⋯ while this view does not hold input, and pressing it takes input', async () => {
+  const free = fakeStore(view());
+  const container = await mount(free);
+  const mark = () => container.querySelector<HTMLElement>('[data-terminal-read-only]');
+  expect(mark()?.textContent).toBe(T.readOnlyMark);
+  const focusable = [...container.querySelectorAll<HTMLElement>('button, textarea')];
+  expect(focusable.slice(0, 2)).toEqual([mark(), more(container)]);
+  await press(mark());
+  expect(free.claim).toHaveBeenCalledWith('terminal', false);
+  const held = fakeStore(
+    view({ controller: { attachmentId: 'another', generation: 1, acceptedSequence: 0 } }),
+  );
+  const other = await mount(held);
+  await press(other.querySelector('[data-terminal-read-only]'));
+  expect(held.claim).toHaveBeenCalledWith('terminal', true);
+  const own = await mount(fakeStore(view(), { controlling: true }));
+  expect(own.querySelector('[data-terminal-read-only]')).toBeNull();
 });
 
 it('names the move to the bottom dock in the panel', async () => {

@@ -1,6 +1,7 @@
 import type { PaddockSetup, ParentMerge } from '@corral/client';
 import type { PullRequestView, TextAttachment } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
+import { useFailureText } from '@corral/react';
 import {
   Button,
   Menu,
@@ -37,14 +38,18 @@ export type ChangesView = 'brief' | 'review' | 'git' | 'checkpoints' | 'checks';
 interface CopyState {
   /** `unknown` until the first read; `none` when the session has no working copy. */
   state: 'unknown' | 'none' | 'ready' | 'failed';
-  failure?: string;
+  failure?: Failed;
   /** The copy's current branch; null while unknown, detached or without a copy. */
   branch: string | null;
   merge: ParentMerge | null;
   pr: PullRequestView | null;
   setup: PaddockSetup | null;
-  gitFailure: string | null;
-  mergeFailure: string | null;
+  gitFailure: Failed | null;
+  mergeFailure: Failed | null;
+}
+
+interface Failed {
+  cause: unknown;
 }
 
 const NOTHING_READ = {
@@ -56,7 +61,7 @@ const NOTHING_READ = {
   mergeFailure: null,
 } as const;
 
-const failureText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+const failureOf = (cause: unknown): Failed => ({ cause });
 
 /** Whether the session has a working copy, the branch it is on, and its merge into a parent. */
 function useCopy(
@@ -98,18 +103,18 @@ function useCopy(
       try {
         copy = await workspaces.worktree(sessionId);
       } catch (cause) {
-        return { state: 'failed', failure: failureText(cause), ...NOTHING_READ };
+        return { state: 'failed', failure: failureOf(cause), ...NOTHING_READ };
       }
       if (!copy || copy.missing) return { state: 'none', ...NOTHING_READ };
       const [status, merge, pr] = await Promise.all([
         workspaces.gitStatus({ kind: 'session', id: sessionId }).then(
           (value) => ({ value, failure: null }),
-          (cause: unknown) => ({ value: null, failure: failureText(cause) }),
+          (cause: unknown) => ({ value: null, failure: failureOf(cause) }),
         ),
         parentSessionId
           ? workspaces.parentMerge(sessionId).then(
               (value) => ({ value, failure: null }),
-              (cause: unknown) => ({ value: null, failure: failureText(cause) }),
+              (cause: unknown) => ({ value: null, failure: failureOf(cause) }),
             )
           : { value: null, failure: null },
         (async () => workspaces.pullRequest(sessionId, remote))().catch(
@@ -261,6 +266,7 @@ export function SessionChangesPanel({
   const tk = useTranslations('Checks');
   const tf = useTranslations('Files');
   const tb = useTranslations('ProofBrief');
+  const failureText = useFailureText();
   const { workspaces } = useServices();
   const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
   const parentLink =
@@ -295,6 +301,7 @@ export function SessionChangesPanel({
   const [visited, setVisited] = useState<ReadonlySet<ChangesView>>(() => new Set([shown]));
   if (!visited.has(shown)) setVisited(new Set([...visited, shown]));
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
+  const [linkCopy, setLinkCopy] = useState<'copied' | 'failed' | null>(null);
   const [revealBranch, setRevealBranch] = useState(0);
   const [refreshTick, setRefreshTick] = useState(0);
   const [sourcePoints, setSourcePoints] = useState<boolean | null>(null);
@@ -372,23 +379,35 @@ export function SessionChangesPanel({
               </MenuItem>
               <MenuItem
                 disabled={!ready}
-                onClick={() =>
-                  void navigator.clipboard
-                    ?.writeText(
-                      new URL(
-                        `/review/${encodeURIComponent(session.sessionId)}`,
-                        window.location.href,
-                      ).href,
-                    )
-                    .catch(() => {})
-                }
+                onClick={() => {
+                  setLinkCopy(null);
+                  const link = new URL(
+                    `/review/${encodeURIComponent(session.sessionId)}`,
+                    window.location.href,
+                  ).href;
+                  void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
+                    () => setLinkCopy('copied'),
+                    () => setLinkCopy('failed'),
+                  );
+                }}
               >
                 {tb('copyLink')}
               </MenuItem>
             </MenuPopup>
           </Menu>
+          <span role="status" className="sr-only">
+            {linkCopy === 'copied' ? tb('linkCopied') : ''}
+          </span>
         </div>
       </div>
+      {linkCopy === 'failed' ? (
+        <p
+          role="alert"
+          className="m-0 shrink-0 border-b border-border px-3 py-2 text-caption text-destructive"
+        >
+          {tb('copyLinkFailed')}
+        </p>
+      ) : null}
       {setupWord(copy.setup) || (session.reviewPrOrigin && ready) ? (
         <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2 empty:hidden">
           {setupWord(copy.setup) ? (
@@ -424,7 +443,7 @@ export function SessionChangesPanel({
       {failed ? (
         <div className="flex shrink-0 flex-col items-start gap-2 p-3">
           <p role="alert" className="m-0 text-body text-destructive">
-            {tf('copyReadFailed', { message: copy.failure ?? '' })}
+            {tf('copyReadFailed', { message: copy.failure ? failureText(copy.failure.cause) : '' })}
           </p>
           <Button variant="tertiary" onClick={readWorkspaceAgain}>
             {tf('retry')}
@@ -435,10 +454,14 @@ export function SessionChangesPanel({
         <div className="flex shrink-0 flex-col items-start gap-2 p-3">
           <div role="alert" className="flex flex-col gap-1 text-body text-destructive">
             {copy.gitFailure !== null ? (
-              <p className="m-0">{tf('gitReadFailed', { message: copy.gitFailure })}</p>
+              <p className="m-0">
+                {tf('gitReadFailed', { message: failureText(copy.gitFailure.cause) })}
+              </p>
             ) : null}
             {copy.mergeFailure !== null ? (
-              <p className="m-0">{tf('mergeReadFailed', { message: copy.mergeFailure })}</p>
+              <p className="m-0">
+                {tf('mergeReadFailed', { message: failureText(copy.mergeFailure.cause) })}
+              </p>
             ) : null}
           </div>
           <Button variant="tertiary" onClick={readWorkspaceAgain}>

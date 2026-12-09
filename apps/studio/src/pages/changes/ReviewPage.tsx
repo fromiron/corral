@@ -4,7 +4,11 @@ import type {
   FileOperationView,
   ReviewCommentView,
 } from '@corral/client';
-import { TERMINAL_RUN_STATUSES, type TextAttachment } from '@corral/contracts';
+import {
+  type CheckpointRestore,
+  TERMINAL_RUN_STATUSES,
+  type TextAttachment,
+} from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { Button, cn, EmptyView, fontWeights, Select } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
@@ -222,6 +226,11 @@ export function ReviewContent({
   const groups = changeGroups(changes, foldedFile);
   const first = groups?.[0]?.files[0] ?? listed.find((f) => !foldedFile(f)) ?? listed[0];
   const selected = search.file ?? first?.path ?? null;
+  const [hunkSaid, setHunkSaid] = useState<{
+    path: string;
+    state: CheckpointRestore['state'];
+  } | null>(null);
+  if (hunkSaid && hunkSaid.path !== selected) setHunkSaid(null);
   const choose = (file: string) => onSearch({ file });
   const [jump, setJump] = useState<ComparisonJump | null>(null);
   const setScope = (value: string) => {
@@ -564,6 +573,8 @@ export function ReviewContent({
                     to={changes.to}
                     path={selected}
                     active={active}
+                    said={hunkSaid?.path === selected ? hunkSaid.state : null}
+                    onResult={(state) => setHunkSaid(state ? { path: selected, state } : null)}
                     onApplied={() => setVersion((value) => value + 1)}
                     onAttach={onAttach}
                   />

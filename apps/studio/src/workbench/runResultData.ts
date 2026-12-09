@@ -14,9 +14,13 @@ export function useRunResultBundle(
   );
 }
 
-export function useWholeCopyPlan(sessionId: string, runId: string, revision: string | number = 0) {
+export function useWholeCopyPlan(
+  sessionId: string,
+  runId: string | undefined,
+  revision: string | number = 0,
+) {
   const { workspaces } = useServices();
-  return useWorkspaceReading(['integration-plan', sessionId, runId], revision, () =>
+  return useWorkspaceReading(['integration-plan', sessionId, runId ?? ''], revision, () =>
     serverResult(workspaces?.wholeCopyPlan?.(sessionId, runId)),
   );
 }
@@ -38,13 +42,24 @@ export function useRunIntegration(
 export function useRunIntegrationRevert(
   sessionId: string,
   operationId: string,
+  asked: boolean,
   revision: string | number = 0,
 ) {
   const { workspaces } = useServices();
   return useWorkspaceReading(
-    ['integration-revert', sessionId, operationId],
+    ['integration-revert', sessionId, operationId, asked ? 'asked' : ''],
     revision,
-    () => serverResult(workspaces?.runIntegrationRevert?.(sessionId, operationId)),
-    (receipt) => receipt.state === 'reverting',
+    () =>
+      asked
+        ? serverResult(workspaces?.runIntegrationRevert?.(sessionId, operationId))
+        : Promise.resolve(null),
+    (receipt) => receipt?.state === 'reverting',
+  );
+}
+
+export function useSessionIntegrations(sessionId: string, revision: string | number = 0) {
+  const { workspaces } = useServices();
+  return useWorkspaceReading(['session-integrations', sessionId], revision, () =>
+    serverResult(workspaces?.integrations(sessionId)),
   );
 }

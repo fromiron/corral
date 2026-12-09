@@ -63,6 +63,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
   const [side, setSide] = useState<'ours' | 'theirs' | 'current'>('current');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const [reread, setReread] = useState(false);
   const epoch = useRef(0);
   useEffect(
     () => () => {
@@ -103,6 +104,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
     setValue(null);
     setSide('current');
     setError('');
+    setReread(false);
     setBusy(true);
     try {
       const result = await read(selected);
@@ -149,11 +151,17 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
     const revision = ++epoch.current;
     setBusy(true);
     setError('');
+    setReread(false);
     try {
       protect();
       const fresh = await read(path);
       if (revision !== epoch.current) return;
-      if (fresh.currentHash !== value.currentHash || fresh.unsupported) throw new Error(t('stale'));
+      if (fresh.unsupported) throw new Error(t('stale'));
+      if (fresh.currentHash !== value.currentHash) {
+        setValue(fresh);
+        setReread(true);
+        return;
+      }
       protect();
       await onStage({
         kind: 'stage',
@@ -233,6 +241,11 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
                 </p>
               ) : null}
             </>
+          ) : null}
+          {reread ? (
+            <p role="status" className="text-caption text-warning">
+              {t('reread')}
+            </p>
           ) : null}
           {error ? (
             <p role="alert" className="text-caption text-danger">

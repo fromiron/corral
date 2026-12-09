@@ -74,6 +74,11 @@ it('gathers check and task locations, marks stale ones and opens the exact line'
       </IntlProvider>,
     ),
   );
+  // Opened in the Changes tab's place, the view names itself where it is seen.
+  const panel = container.querySelector('[data-testid="problems-panel"]');
+  const heading = panel?.querySelector('h2');
+  expect(heading?.textContent).toBe(messages.Problems.title);
+  expect(panel?.getAttribute('aria-labelledby')).toBe(heading?.id);
   expect(container.textContent).toContain('Typecheck');
   expect(container.textContent).toContain(messages.Problems.stale);
   expect(container.textContent).toContain('test');

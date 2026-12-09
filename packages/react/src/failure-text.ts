@@ -47,6 +47,7 @@ const BY_REASON = {
   read_failed: 'prRead',
   terminal_active: 'terminalActive',
   terminal_cleanup_unconfirmed: 'terminalUnconfirmed',
+  server_required: 'serverRequired',
 } as const;
 
 const BY_RESULT = {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
 import type { WorkSession } from '@corral/core';
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -152,6 +153,17 @@ it('a failed setup shows with Run again; a succeeded one shows nothing', async (
   expect(statusText(quiet)).not.toContain('Files.setupFailed');
 });
 
+it('says a read only the local server can make in the screen’s words', async () => {
+  const container = await render('succeeded', async () => {
+    throw new ApiError(501, 'COMMAND_NOT_SUPPORTED', 'Git inspection requires the local server.', {
+      reason: 'server_required',
+    });
+  });
+  const alert = container.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain('Errors.serverRequired');
+  expect(alert?.textContent).not.toContain('Git inspection');
+});
+
 it('a worktree that cannot be read says why with Try again, and offers no new worktree', async () => {
   let offline = true;
   const container = await render('succeeded', async () => {
@@ -159,7 +171,9 @@ it('a worktree that cannot be read says why with Try again, and offers no new wo
     return null;
   });
   const alert = container.querySelector('[role="alert"]');
-  expect(alert?.textContent).toContain('Files.copyReadFailed(offline)');
+  // Said in the screen's own words, never the thrown text.
+  expect(alert?.textContent).toContain('Files.copyReadFailed(Errors.other');
+  expect(alert?.textContent).not.toContain('offline');
   offline = false;
   const retry = [...container.querySelectorAll('button')].find(
     (node) => node.textContent === 'Files.retry',

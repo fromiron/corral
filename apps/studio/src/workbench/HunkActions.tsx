@@ -41,7 +41,9 @@ export function HunkActions({
   to,
   path,
   active,
+  said = null,
   onApplied,
+  onResult,
   onAttach,
 }: {
   sessionId: string;
@@ -50,7 +52,9 @@ export function HunkActions({
   to: string;
   path: string;
   active: boolean;
+  said?: CheckpointRestore['state'] | null;
   onApplied(): void;
+  onResult?(state: CheckpointRestore['state'] | null): void;
   onAttach?(attachment: TextAttachment, capture: AttachmentCapture): void | Promise<void>;
 }) {
   const { workspaces, mode, workspaceId } = useServices();
@@ -104,6 +108,7 @@ export function HunkActions({
       if (mounted.current) {
         setPlan({ ...value, operationId: `restore_${crypto.randomUUID().replaceAll('-', '')}` });
         setResult(null);
+        onResult?.(null);
       }
     });
   return (
@@ -256,6 +261,7 @@ export function HunkActions({
                   manifestHash: plan.manifestHash,
                   expectedTree: plan.expectedTree,
                 });
+                onResult?.(applied.state);
                 if (mounted.current) {
                   setResult(applied);
                   if (applied.state === 'applied') onApplied();
@@ -267,9 +273,9 @@ export function HunkActions({
           </Button>
         </div>
       ) : null}
-      {result ? (
+      {(result?.state ?? said) ? (
         <p role="status" className="m-0">
-          {t(`state.${result.state}`)}
+          {t(`state.${result?.state ?? said}`)}
         </p>
       ) : null}
       {attached ? (

@@ -40,6 +40,7 @@ import {
 } from '../../workbench/harness/HarnessRefusal.tsx';
 import { PermissionPolicyEditor } from '../../workbench/harness/PermissionPolicyEditor.tsx';
 import { updateResourceSelection } from '../../workbench/harness/selection.ts';
+import { useSkillDescription } from '../../workbench/harness/skillDescription.ts';
 import { operationId, profileInput } from '../../workbench/harness/Target.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import {
@@ -169,6 +170,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
   const t = useTranslations('Harness'),
     r = useTranslations('Resources');
   const projectsText = useTranslations('Projects');
+  const describe = useSkillDescription();
   const navigation = useSettingsNavigation();
   const { harnesses: api } = useServices();
   const [resources, setResources] = useState<HarnessResourceView[]>([]);
@@ -860,7 +862,11 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                                             id={descriptionId}
                                             className="line-clamp-2 text-caption text-muted-foreground"
                                           >
-                                            {skill.description}
+                                            {describe(
+                                              resource.hash,
+                                              skill.entry,
+                                              skill.description,
+                                            )}
                                           </p>
                                         ) : null}
                                         {entries.find(

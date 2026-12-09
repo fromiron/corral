@@ -179,6 +179,13 @@ export function DiagnosticsSettingsPage() {
         return report.localAi.state === 'loaded' ? report.localAi.view.error : null;
     }
   };
+  const summary = () =>
+    diagnosticsSummary(report, {
+      title: t('summaryTitle'),
+      label: (id) => t(`rows.${id}`),
+      status,
+      providers: (counts) => t('summaryProviders', counts),
+    });
   const retry = () => {
     setCheck((count) => count + 1);
     void modelSettings.refresh().catch(() => {});
@@ -186,7 +193,7 @@ export function DiagnosticsSettingsPage() {
   };
   const copySummary = async () => {
     try {
-      await navigator.clipboard.writeText(diagnosticsSummary(report));
+      await navigator.clipboard.writeText(summary());
       setCopy('copied');
     } catch {
       setCopy('failed');
@@ -194,7 +201,7 @@ export function DiagnosticsSettingsPage() {
   };
   const startDraft = async () => {
     const origin = router.state.location.href;
-    const text = diagnosticsSummary(report);
+    const text = summary();
     setDraft('creating');
     try {
       const result = await repository.createSession({

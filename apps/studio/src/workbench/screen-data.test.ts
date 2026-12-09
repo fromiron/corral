@@ -73,7 +73,7 @@ it('reads the distinct revert receipt, retains its bounded refusal and refreshes
   fetch.mockResolvedValueOnce(
     Response.json({ error: { code: 'REVISION_CONFLICT', message: 'private' } }, { status: 409 }),
   );
-  const result = await observe(() => useRunIntegrationRevert('session/one', 'op/1'));
+  const result = await observe(() => useRunIntegrationRevert('session/one', 'op/1', true));
   expect(result()).toMatchObject({ state: 'failed', error: { code: 'REVISION_CONFLICT' } });
   expect(fetch.mock.calls[0]?.[0]).toBe(
     '/api/v1/sessions/session%2Fone/integrations/op%2F1/revert',
@@ -82,6 +82,12 @@ it('reads the distinct revert receipt, retains its bounded refusal and refreshes
   fetch.mockResolvedValueOnce(Response.json(receipt));
   await act(async () => readWorkspaceAgain());
   expect(result()).toEqual({ state: 'ready', value: receipt });
+});
+
+it('asks for no revert receipt of an apply known to have none', async () => {
+  const result = await observe(() => useRunIntegrationRevert('session/one', 'op/1', false));
+  expect(result()).toEqual({ state: 'ready', value: null });
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it('reads the requested goal history and sends the same revision and command on a repeated stop', async () => {

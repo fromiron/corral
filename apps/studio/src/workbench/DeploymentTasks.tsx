@@ -12,6 +12,7 @@ import { useTranslations } from 'use-intl';
 import type { WorkspacesClient } from '../demo/workspaces-client.ts';
 import { useServices } from '../services.tsx';
 import { type DocumentBuffer, documentStore } from './documents/store.ts';
+import { useReading } from './reading.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 const sameTarget = (a: WorkspaceTarget, b: WorkspaceTarget) =>
@@ -91,10 +92,24 @@ function Tasks({
   const [profileId, setProfile] = useState('');
   const [plan, setPlan] = useState<DeploymentPlan | null>(null);
   const [allowDirty, setAllowDirty] = useState(false);
-  const [receipt, setReceipt] = useState<DeploymentView | null>(null);
+  const [held, setReceipt] = useState<DeploymentView | null>(null);
   const [attempt, setAttempt] = useState<{ operationId: string; target: WorkspaceTarget } | null>(
     null,
   );
+  const watched = useReading(
+    JSON.stringify(['deployment', sessionId, attempt?.operationId ?? '']),
+    '',
+    () => (attempt ? api.deployment(sessionId, attempt.operationId) : Promise.resolve(null)),
+    (value) => value !== null && value.phase !== 'settled',
+  ).value;
+  const receipt =
+    watched &&
+    attempt &&
+    watched.operationId === attempt.operationId &&
+    sameTarget(watched.target, attempt.target) &&
+    (!held || held.operationId !== watched.operationId || watched.updatedAt > held.updatedAt)
+      ? watched
+      : held;
   const [busy, setBusy] = useState(false);
   const pending = useRef<typeof context | null>(null);
   const [error, setError] = useState('');

@@ -42,6 +42,7 @@ function terminal(): TerminalView {
 function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
   let current = terminal();
   let handler: (message: TerminalStreamMessage) => void | Promise<void> = () => {};
+  let broken: (error: unknown) => void = () => {};
   const callbacks: (() => void)[] = [];
   const write = vi.fn((_data: string, callback: () => void) => callbacks.push(callback));
   const resize = vi.fn();
@@ -119,6 +120,7 @@ function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
     stop: vi.fn(async () => ({ ...current, state: 'exited' as const })),
     subscribe: vi.fn((_session, _id, _cursor, handlers) => {
       handler = handlers.onEvent;
+      broken = handlers.onError;
       return vi.fn();
     }),
   } satisfies TerminalClient;
@@ -144,6 +146,7 @@ function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
     resize,
     container,
     emit: (event: TerminalStreamMessage) => handler(event),
+    breakStream: (error: unknown) => broken(error),
     setCurrent: (value: TerminalView) => {
       current = value;
     },
@@ -657,5 +660,44 @@ it('preserves an unconfirmed GitHub login terminal creation without resubmitting
     expect(f.store.getState().sessions.session?.pendingCreate?.operationId).toBe('new_terminal');
   } finally {
     f.store.dispose();
+  }
+});
+
+it('resumes a broken stream by itself after 10 s, when back online or focused, from the last applied output', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', new EventTarget());
+  try {
+    const f = setup();
+    await f.store.refresh('session');
+    await f.store.mount('terminal', f.container, 'Terminal');
+    const writing = f.emit({ type: 'output', generation: 'process', sequence: 1, data: 'ok' });
+    await Promise.resolve();
+    f.callbacks.shift()?.();
+    await writing;
+    const cursors = () => f.client.subscribe.mock.calls.map((call) => call[2]);
+    expect(cursors()).toEqual([{ generation: 'process', after: 0 }]);
+    f.breakStream(new Error('lost'));
+    expect(f.store.getState().terminals.terminal?.connection).toBe('disconnected');
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(cursors()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cursors().at(-1)).toEqual({ generation: 'process', after: 1 });
+    f.breakStream(new Error('lost again'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cursors()).toHaveLength(3);
+    f.breakStream(new Error('lost once more'));
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cursors()).toHaveLength(4);
+    // The timers of the breaks the person's return already answered start nothing more.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(cursors()).toHaveLength(4);
+    expect(f.runtime.dispose).not.toHaveBeenCalled();
+    expect(f.client.input).not.toHaveBeenCalled();
+    f.store.dispose();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });
