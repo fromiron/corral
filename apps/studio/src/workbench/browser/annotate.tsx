@@ -64,6 +64,7 @@ const IDLE_COMPOSER: ComposerAnnotateState = {
 /** The composer's side, published by the mounted composer of the conversation. */
 export interface ComposerAnnotatePort {
   state(): ComposerAnnotateState;
+  attachScreenshot?(file: File): Promise<boolean>;
   /** Sends a note at once through the composer's send path, under the note's own command. */
   sendNote(request: NoteSendRequest): Promise<AnnotateOutcome>;
   /** The note closed: its kept command goes. */
@@ -110,6 +111,7 @@ export function usePublishComposerAnnotate(port: ComposerAnnotatePort, key: stri
     if (!registry) return;
     registry.set({
       state: () => latest.current.state(),
+      attachScreenshot: async (file) => Boolean(await latest.current.attachScreenshot?.(file)),
       sendNote: (request) => latest.current.sendNote(request),
       forgetNote: (noteId) => latest.current.forgetNote(noteId),
       addNote: (request) => latest.current.addNote(request),
@@ -191,6 +193,16 @@ export function useBrowserAnnotateContext(): BrowserAnnotate | null {
 
 const noSubscribe = () => () => {};
 const off = () => false;
+
+export function useScreenshotComposer() {
+  const registry = useContext(ComposerAnnotateContext);
+  const port = useSyncExternalStore(
+    registry?.subscribe ?? noSubscribe,
+    () => registry?.get() ?? null,
+    () => null,
+  );
+  return { registry, port };
+}
 
 /** Whether the tab is in the annotation mode now. */
 export function useAnnotating(tabId: string): boolean {

@@ -5263,6 +5263,15 @@
     "team": "Crew"
   },
   "Browser": {
+    "copySelection": "Copy",
+    "openBuiltIn": "Open in built-in browser",
+    "copyLink": "Copy link",
+    "findInPage": "Find in page",
+    "previousMatch": "Previous match",
+    "nextMatch": "Next match",
+    "closeFind": "Close find",
+    "attachScreenshot": "Attach screenshot",
+    "screenshotFailed": "Couldn't capture the page",
     "annotate": "Annotate",
     "annotateOn": "Annotate on",
     "annotateOff": "Annotate off",
