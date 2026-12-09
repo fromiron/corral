@@ -30,6 +30,8 @@ Core and SDK share DSH-based density estimates, usage anchors, balanced tool bou
 
 Judge evidence is projected against an aggregate model-context budget, preserving task/criteria/check verdicts and readable anonymous packet references. Excerpts do not prove omitted evidence; the judge can request source ranges. Required state that cannot fit produces an explicit preparation failure.
 
+A [conversation goal](features/conversation-goal.md) uses the host model slot and physical attempt ledger for one tool-less assessment per completed work round. Its five-minute timeout includes slot wait.
+
 ## Continuation and accounting
 
 A session follow-up names the newest ended run it continues. The Coordinator copies that session's ended turns from its own records, in start order: each recorded request (without start-point text), and the final text result or the ended status. Meeting answers and unfinished runs are not turns. The copy stays within the artifact cap: oldest turns go first, and the count of omitted turns is recorded. The copy is stored as the run's `session_conversation` record with provenance and a hash in `run.started`. Scheduled agents that receive the brief get it as text-only user/assistant messages; delegated, question, resumed, branched and meeting contexts do not. Explicit start points, explain runs and review-page feedback keep their start-point text.

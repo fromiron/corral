@@ -35,6 +35,7 @@ import {
   advisorRoleIds,
 } from './advisor/tools.ts';
 import { canonicalJson } from './canonical-json.ts';
+import type { GoalWork } from './conversation-goal.ts';
 import type { StartRunResult } from './coordinator.ts';
 import { sha256Hex } from './definition-hash.ts';
 import { piModelProfiles } from './model-profiles.ts';
@@ -612,6 +613,7 @@ export type RouteAnswer =
     };
 
 export interface AutoStart {
+  goal?: import('@corral/contracts').ConversationGoalInput;
   harness?: HarnessBindingRef;
   permissionMode?: PermissionMode;
   taskScope?: RunInput['taskScope'];
@@ -655,6 +657,7 @@ const cancelled = () => new Error('the auto request was cancelled before a run s
 /** What the server knows when it admits a request; none of it is part of the request identity. */
 export interface AutoStartContext<S extends AutoSignal = AutoSignal> {
   fileTools: boolean;
+  goalWork?: GoalWork;
   signal?: S;
   preparedModels?: Record<string, ModelProfileSnapshot>;
   /**
@@ -684,7 +687,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     request: StartRunRequest,
     signal?: S,
     models?: Record<string, ModelProfileSnapshot>,
-    options?: { flow: true },
+    options?: { flow?: true; goalWork?: GoalWork },
   ): StartRunResult | Promise<StartRunResult>;
   /** The earlier start after checking its original request identity; null if never recorded. */
   previousStart?(
@@ -804,6 +807,10 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     context: AutoStartContext<S>,
     requestHash: string,
   ): Promise<AutoStartResult> => {
+    const startRun: AutoStarterDeps<S>['startRun'] = context.goalWork
+      ? (body, signal, models, options) =>
+          deps.startRun(body, signal, models, { ...options, goalWork: context.goalWork })
+      : deps.startRun;
     const signal = context.signal;
     if (signal?.aborted) throw cancelled();
     const criteria =
@@ -812,7 +819,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       const corral = (await deps.corral?.(request.team.corralId)) ?? null;
       if (signal?.aborted) throw cancelled();
       if (!corral) return missingCorral(request);
-      const result = await deps.startRun(
+      const result = await startRun(
         {
           schemaVersion: '0.1',
           commandId: request.commandId,
@@ -933,7 +940,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
           };
         teamModels = again?.models;
       }
-      const result = await deps.startRun(
+      const result = await startRun(
         {
           schemaVersion: '0.1',
           commandId: request.commandId,
@@ -995,7 +1002,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       ...(request.harness ? { commandTools: true } : {}),
     });
     const definition = outrider ? withRouteAdvisor(template, outrider) : template;
-    const result = await deps.startRun(
+    const result = await startRun(
       {
         schemaVersion: '0.1',
         commandId: request.commandId,
