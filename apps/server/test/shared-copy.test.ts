@@ -7,7 +7,13 @@ import { join } from 'node:path';
 import type { AgentAdapter, ToolOutcome } from '@corral/contracts';
 import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import {
+  FakeClock,
+  Gate,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isolatedChecksAvailable } from '../src/files/check-isolation.ts';
 import * as git from '../src/files/git.ts';
@@ -79,7 +85,7 @@ async function setup(shares: boolean, io?: MutationIo) {
         id: 'check',
         name: 'Check',
         timeoutMs: 30000,
-        argv: [process.execPath, '-e', "console.log(require('fs').readFileSync('a.txt','utf8'))"],
+        argv: ['git', 'show', 'HEAD:a.txt'],
       },
     ],
   });
@@ -288,25 +294,71 @@ describe('a local host shares the Paddock', () => {
 
   it('a read-only run started while an agent writes reads its own snapshot of the copy at its start', async () => {
     const s = await setup(true);
-    s.run('writer');
-    s.service.acquireRun('writer', 's1', true);
-    await s.service.prepareRun('writer');
-    s.run('reader_before');
-    s.service.acquireRun('reader_before', 's1', false);
-    await s.service.prepareRun('reader_before');
-    expect(await s.service.changeDocument('s1', s.save('between_readers'))).toMatchObject({
-      state: 'succeeded',
+    const gates = new Map<string, { started: Gate; finish: Gate }>();
+    const coordinator = new Coordinator({
+      clock: s.clock,
+      timers: s.clock,
+      ids: new SequentialIdFactory(),
+      store: new SqliteRunStore(s.db),
+      files: s.service,
+      agents: new ScriptedAgentAdapter({
+        turns: 1,
+        collaborate: false,
+        appendNotes: false,
+        script: async (input) => {
+          const gate = gates.get(input.nodeId)!;
+          gate.started.open();
+          await gate.finish.wait();
+          return null;
+        },
+      }),
     });
-    s.run('reader_after');
-    s.service.acquireRun('reader_after', 's1', false);
-    await s.service.prepareRun('reader_after');
-    expect((await s.service.readPreviewSnapshot('reader_before', 'a.txt'))?.toString()).toBe(
-      'one\n',
-    );
-    // Not the writer's start tree: the copy as the person's save left it.
-    expect((await s.service.readPreviewSnapshot('reader_after', 'a.txt'))?.toString()).toBe(
-      'two\n',
-    );
+    const transport = new InProcessTransport(coordinator);
+    const ids: string[] = [];
+    const start = async (node: string, write = false) => {
+      const gate = { started: new Gate(), finish: new Gate() };
+      gates.set(node, gate);
+      const definition = linearCorral([node]);
+      definition.roles[0]!.allowedWorkTools.push(write ? 'write_file' : 'read_file');
+      const { runId, receipt } = await transport.startRun({
+        schemaVersion: '0.1',
+        commandId: 'start_' + node,
+        sessionId: 's1',
+        definition,
+        mode: 'mock',
+      });
+      if (!runId) throw new Error(receipt.error?.code);
+      ids.push(runId);
+      await gate.started.wait();
+      return runId;
+    };
+    try {
+      await start('writer', true);
+      const reader = await start('reader_before');
+      expect(await s.service.changeDocument('s1', s.save('between_readers'))).toMatchObject({
+        state: 'succeeded',
+      });
+      const later = await start('reader_after');
+      expect((await s.service.readPreviewSnapshot(reader, 'a.txt'))?.toString()).toBe('one\n');
+      expect((await s.service.readPreviewSnapshot(later, 'a.txt'))?.toString()).toBe('two\n');
+      gates.get('reader_before')!.finish.open();
+      await waitForProjection(transport, reader, (p) => p.status === 'succeeded');
+      const observed = await s.service.runEndEvidence.readRunEndEvidence({
+        sessionId: 's1',
+        runId: reader,
+      });
+      expect(observed.baseTree).toMatch(/^[a-f0-9]{40,64}$/);
+      expect(observed.endTree).toBe(observed.baseTree);
+    } finally {
+      for (const gate of gates.values()) gate.finish.open();
+      await Promise.all(
+        ids.map((id) =>
+          waitForProjection(transport, id, (p) =>
+            ['succeeded', 'failed', 'cancelled'].includes(p.status),
+          ),
+        ),
+      );
+    }
   });
 
   it('restore is unsafe only while an agent writes, not while a task runs', async () => {
@@ -1319,3 +1371,39 @@ it.each([
     }
   },
 );
+
+it('five terminals on a shared host leave one person hold beside the writing Run', async () => {
+  const s = await setup(true);
+  const shells = [];
+  for (const id of ['first', 'second', 'third', 'fourth', 'fifth']) {
+    const shell = await s.service.terminals.create('s1', {
+      target: s.target,
+      operationId: id,
+      shellId: 'bash',
+      cols: 80,
+      rows: 24,
+    });
+    await vi.waitFor(() => expect(s.service.terminals.get('s1', id).state).toBe('running'), {
+      timeout: 20000,
+    });
+    shells.push(shell);
+  }
+  s.run('writer');
+  s.service.acquireRun('writer', 's1', true);
+  const owners = async () => (await s.service.removalPlan('s1')).owners;
+  expect(await owners()).toEqual([
+    expect.objectContaining({ id: 'writer', kind: 'run' }),
+    expect.objectContaining({ id: 'first', operation: 'terminal' }),
+  ]);
+  for (const shell of shells.slice().reverse()) {
+    await s.service.terminals.stop('s1', shell.terminalId, {
+      target: s.target,
+      generation: shell.generation,
+    });
+    expect((await owners()).filter((o) => o.operation === 'terminal')).toHaveLength(
+      shell.terminalId === 'first' ? 0 : 1,
+    );
+  }
+  expect(await owners()).toEqual([expect.objectContaining({ id: 'writer', kind: 'run' })]);
+  s.service.releaseRun('writer', true);
+}, 90000);

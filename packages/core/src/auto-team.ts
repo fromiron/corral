@@ -35,6 +35,7 @@ import {
   advisorRoleIds,
 } from './advisor/tools.ts';
 import { canonicalJson } from './canonical-json.ts';
+import type { GoalWork } from './conversation-goal.ts';
 import type { StartRunResult } from './coordinator.ts';
 import { sha256Hex } from './definition-hash.ts';
 import { piModelProfiles } from './model-profiles.ts';
@@ -612,6 +613,7 @@ export type RouteAnswer =
     };
 
 export interface AutoStart {
+  goal?: import('@corral/contracts').ConversationGoalInput;
   harness?: HarnessBindingRef;
   permissionMode?: PermissionMode;
   taskScope?: RunInput['taskScope'];
@@ -655,6 +657,7 @@ const cancelled = () => new Error('the auto request was cancelled before a run s
 /** What the server knows when it admits a request; none of it is part of the request identity. */
 export interface AutoStartContext<S extends AutoSignal = AutoSignal> {
   fileTools: boolean;
+  goalWork?: GoalWork;
   signal?: S;
   preparedModels?: Record<string, ModelProfileSnapshot>;
   /**
@@ -684,7 +687,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     request: StartRunRequest,
     signal?: S,
     models?: Record<string, ModelProfileSnapshot>,
-    options?: { flow: true },
+    options?: { flow?: true; goalWork?: GoalWork },
   ): StartRunResult | Promise<StartRunResult>;
   /** The earlier start after checking its original request identity; null if never recorded. */
   previousStart?(
@@ -697,7 +700,10 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
    * folder mode when the server can name it. The start context's boolean when absent.
    * No chooser runs, so the answer is read at start.
    */
-  fileTools?(request: AutoStart): boolean | SessionFiles | Promise<boolean | SessionFiles>;
+  fileTools?(
+    request: AutoStart,
+    signal?: S,
+  ): boolean | SessionFiles | Promise<boolean | SessionFiles>;
   /** a saved Corral whose roles the lead may call; null when it does not exist. */
   corral?(
     corralId: string,
@@ -712,6 +718,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
    */
   sessionHarness?(
     request: AutoStart,
+    signal?: S,
   ): HarnessBindingRef | null | undefined | Promise<HarnessBindingRef | null | undefined>;
   /** A refusal before any choice is asked for (busy, model not connected); null to go on. */
   precheck?(request: AutoStart): StartRunResult | null;
@@ -800,6 +807,10 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
     context: AutoStartContext<S>,
     requestHash: string,
   ): Promise<AutoStartResult> => {
+    const startRun: AutoStarterDeps<S>['startRun'] = context.goalWork
+      ? (body, signal, models, options) =>
+          deps.startRun(body, signal, models, { ...options, goalWork: context.goalWork })
+      : deps.startRun;
     const signal = context.signal;
     if (signal?.aborted) throw cancelled();
     const criteria =
@@ -808,7 +819,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       const corral = (await deps.corral?.(request.team.corralId)) ?? null;
       if (signal?.aborted) throw cancelled();
       if (!corral) return missingCorral(request);
-      const result = await deps.startRun(
+      const result = await startRun(
         {
           schemaVersion: '0.1',
           commandId: request.commandId,
@@ -851,7 +862,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       };
     const models = prepared?.models;
     if (request.team !== undefined) {
-      const reported = deps.fileTools ? await deps.fileTools(request) : undefined;
+      const reported = deps.fileTools ? await deps.fileTools(request, signal) : undefined;
       const workspace = reported && typeof reported === 'object' ? reported : undefined;
       const fileTools = workspace
         ? workspace.mode !== 'none'
@@ -865,7 +876,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       const harness =
         request.harness ??
         (fileTools && request.mode === 'live'
-          ? ((await deps.sessionHarness?.(request)) ?? undefined)
+          ? ((await deps.sessionHarness?.(request, signal)) ?? undefined)
           : undefined);
       if (signal?.aborted) throw cancelled();
       const common = {
@@ -904,7 +915,10 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         !models?.[lead.modelProfile]?.workerIsolation
       ) {
         const selected = deps.projectLead?.(request.sessionId, lead);
-        if (selected) Object.assign(lead, selected);
+        if (selected) {
+          if (sourceTeam) sourceTeam.inheritedHarness = lead.harness;
+          Object.assign(lead, selected);
+        }
       }
       const definition = context.sessionAdvisor
         ? withSessionAdvisor(conversation, context.sessionAdvisor)
@@ -926,7 +940,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
           };
         teamModels = again?.models;
       }
-      const result = await deps.startRun(
+      const result = await startRun(
         {
           schemaVersion: '0.1',
           commandId: request.commandId,
@@ -988,7 +1002,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       ...(request.harness ? { commandTools: true } : {}),
     });
     const definition = outrider ? withRouteAdvisor(template, outrider) : template;
-    const result = await deps.startRun(
+    const result = await startRun(
       {
         schemaVersion: '0.1',
         commandId: request.commandId,

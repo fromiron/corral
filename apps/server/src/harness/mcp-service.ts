@@ -131,7 +131,7 @@ export class McpService {
             this.probeOptions.store.packageManagement(current.server.sourcePackageHash).status !==
               'enabled') ||
           current.fingerprint !== input.fingerprint ||
-          current.copyIdentity !== context.copyIdentity ||
+          current.workspaceIdentity !== context.workspaceIdentity ||
           current.cwd !== context.cwd
         )
           throw new Error('MCP launch requires current fingerprint trust');
@@ -302,6 +302,7 @@ export class McpService {
     id: string,
     verify: () => Promise<void>,
     dispatched: () => void,
+    cwd?: string,
   ): Promise<McpProbeTool[]> {
     this.checkAddCancellation(id);
     if (this.cleanupFailed)
@@ -314,6 +315,7 @@ export class McpService {
       await verify();
       const tools = await (this.probeOptions.runProbe ?? probeMcp)({
         server,
+        cwd,
         leaseDirectory: this.probeOptions.leaseDirectory,
         signal: controller.signal,
         dispatched,
@@ -391,7 +393,6 @@ export class McpService {
   ): Promise<Pick<SdkResources, 'cwd' | 'mcp'>> {
     const selection = harness.projectTools;
     if (selection?.mcpServerIds?.length) {
-      if (harness.diagnostics.includes('needs_working_copy')) return {};
       if (harness.policy !== 'trusted-native')
         throw new Error('MCP requires trusted-native policy');
       const runtime = await this.files.runtimeMcp(runId, selection, { prepare: true });
@@ -451,13 +452,17 @@ export class McpService {
     const row = this.files.sharedConfig.decisions.db
       .prepare<
         [string, string, string, number, string],
-        { record_id: string; evidence_json: string }
+        { record_id: string; scope_key: string; evidence_json: string }
       >(
-        `SELECT record_id,evidence_json FROM registered_launch_records WHERE session_id=? AND json_extract(evidence_json,'$.owner.runId')=? AND json_extract(evidence_json,'$.owner.executionId')=? AND json_extract(evidence_json,'$.owner.attemptNo')=? AND json_extract(evidence_json,'$.commandId')=? AND record_id LIKE 'mcp_%' ORDER BY rowid DESC LIMIT 1`,
+        `SELECT record_id,scope_key,evidence_json FROM registered_launch_records WHERE session_id=? AND json_extract(evidence_json,'$.owner.runId')=? AND json_extract(evidence_json,'$.owner.executionId')=? AND json_extract(evidence_json,'$.owner.attemptNo')=? AND json_extract(evidence_json,'$.commandId')=? AND record_id LIKE 'mcp_%' ORDER BY rowid DESC LIMIT 1`,
       )
       .get(input.sessionId, input.runId, input.executionId, input.attemptNo, id);
     return row
-      ? { key: row.record_id, evidence: JSON.parse(row.evidence_json) as RegisteredExecutionRecord }
+      ? {
+          key: row.record_id,
+          scopeKey: row.scope_key,
+          evidence: JSON.parse(row.evidence_json) as RegisteredExecutionRecord,
+        }
       : null;
   }
   private record(
@@ -465,12 +470,13 @@ export class McpService {
     id: string,
     evidence: RegisteredExecutionRecord | null,
     owner: ContentLaunchOwner,
+    scopeKey: string,
   ) {
     if (!input.sessionId || !evidence) return;
     const records = this.files.sharedConfig.decisions;
     const key = 'mcp_' + createHash('sha256').update(canonicalJson(owner)).digest('hex');
     if (!records.db.prepare('SELECT 1 FROM registered_launch_records WHERE record_id=?').get(key))
-      records.record(this.files.sharedConfig.sessionScope(input.sessionId), key, null, {
+      records.record({ sessionId: input.sessionId, key: scopeKey }, key, null, {
         ...evidence,
         owner,
         commandId: id,
@@ -487,7 +493,7 @@ export class McpService {
     if (!input.harness.allowedTools.includes(name)) return;
     const evidence = connection.evidence;
     records.record(
-      this.files.sharedConfig.sessionScope(input.sessionId),
+      { sessionId: input.sessionId, key: connection.scopeKey },
       'mcp_call_' + records.id(),
       null,
       { ...evidence, commandId: name, launchedCommand: [id, tool] },
@@ -522,7 +528,7 @@ export class McpService {
     );
     const selected = runtime.servers.find(({ server }) => server.id === id);
     if (!selected) throw new Error('MCP server is not selected');
-    this.record(input, id, selected.content, owner);
+    this.record(input, id, selected.content, owner, runtime.scopeKey);
     if (selected.server.transport === 'stdio') return;
     return this.credentials.authorization(
       selection.projectId,

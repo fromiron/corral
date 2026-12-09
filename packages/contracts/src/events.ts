@@ -29,7 +29,9 @@ import { QueuedDirectiveSource } from './queue-steering.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
+import { RecoveryDecision, RecoveryOf } from './run-recovery.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
+import { ScheduledRunOrigin } from './schedules.ts';
 import { SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
@@ -115,6 +117,7 @@ export const RunStarted = event(
     inputHash: Sha256Hex,
     mode: z.enum(['mock', 'live']),
     modelProfiles: z.array(ModelProfileSnapshot),
+    recoveryOf: RecoveryOf.optional(),
     resumedFrom: ResumedFrom.optional(),
     branchedFrom: BranchedFrom.optional(),
     limits: RunLimits,
@@ -146,6 +149,7 @@ export const RunStarted = event(
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
     meetingHandoff: MeetingHandoffOrigin.optional(),
+    scheduledOccurrence: ScheduledRunOrigin.optional(),
     aside: z.literal(true).optional(),
   }),
 );
@@ -170,6 +174,7 @@ export const RunStateChanged = event(
     ]),
   }),
 );
+export const RunRecoveryDecided = event('run.recovery_decided', RecoveryDecision);
 export const RunInterrupted = event(
   'run.interrupted',
   z.strictObject({ previousStatus: RunStatus, backendSessionId: Identifier }),
@@ -731,6 +736,14 @@ export const DirectiveAttached = event(
     modelCallId: Identifier,
   }),
 );
+export const DirectiveRequeued = event(
+  'directive.requeued',
+  z.strictObject({
+    directiveId: Identifier,
+    modelCallId: Identifier,
+    interruptDirectiveId: Identifier,
+  }),
+);
 export const DirectiveDispatched = event(
   'directive.dispatched',
   z.strictObject({
@@ -951,7 +964,6 @@ export const ToolBlockedReason = z.enum([
   'approval_declined',
   'mode_restricted',
   'trust_required',
-  'needs_working_copy',
   'invalid_arguments',
 ]);
 export type ToolBlockedReason = z.infer<typeof ToolBlockedReason>;
@@ -1215,6 +1227,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   RunStarted,
   RunStateChanged,
   RunInterrupted,
+  RunRecoveryDecided,
   ExecutionCreated,
   ExecutionStateChanged,
   ExecutionSettled,
@@ -1241,6 +1254,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   BreakpointsChanged,
   DirectiveAccepted,
   DirectiveAttached,
+  DirectiveRequeued,
   DirectiveDispatched,
   DirectiveUndelivered,
   AdviceAdmitted,

@@ -9,6 +9,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -49,6 +50,7 @@ import {
   seedHistoricalConversation,
 } from '../../../packages/storage-sqlite/test/pre-permission-database.ts';
 import { WorkspaceService } from '../src/files/service.ts';
+import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
 import { startCorralServer } from '../src/index.ts';
 import * as owned from '../src/processes/owned-process.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
@@ -73,8 +75,18 @@ async function setup(
   agents: ConstructorParameters<typeof ScriptedAgentAdapter>[0] = { turns: 1 },
   live = false,
   clock?: FakeClock,
+  workspaceAlias = false,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-sub-session-http-'));
+  if (workspaceAlias) {
+    const physical = join(root, 'workspace-data');
+    mkdirSync(physical);
+    symlinkSync(
+      physical,
+      join(root, 'workspace'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+  }
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
   writeFileSync(join(original, '.gitignore'), '.env\n');
@@ -146,6 +158,11 @@ async function setup(
     original,
     get server() {
       return server;
+    },
+    async restart() {
+      await server.close();
+      server = await start();
+      login = await signIn();
     },
     async reopenDraftStorage() {
       await server.close();
@@ -1533,7 +1550,7 @@ it.each(['valid', 'stale', 'capacity'] as const)(
 );
 
 describe('conversation branch drafts', () => {
-  async function fixture(hold?: Gate) {
+  async function fixture(hold?: Gate, workspaceAlias = false) {
     const inputs: AgentStartInput[] = [];
     const clock = new FakeClock();
     const s = await setup(
@@ -1550,6 +1567,7 @@ describe('conversation branch drafts', () => {
       },
       true,
       clock,
+      workspaceAlias,
     );
     const start = (
       id: string,
@@ -1826,7 +1844,10 @@ describe('conversation branch drafts', () => {
       await reserved.wait();
       abort.abort();
       await disconnected;
-      expect((await s.get('/sessions/' + childId + '/branch-draft')).status).toBe(409);
+      expect(await s.get('/sessions/' + childId + '/branch-draft')).toMatchObject({
+        status: 404,
+        body: { error: { code: 'TARGET_NOT_FOUND' } },
+      });
       const premature = s.server.coordinator.startRun({
         schemaVersion: '0.1',
         commandId: 'too_early',
@@ -1963,4 +1984,256 @@ describe('conversation branch drafts', () => {
       hold.open();
     }
   });
+
+  it('refuses a linked Git root that lost its metadata before writing a tree or reserving a child', async () => {
+    const s = await fixture();
+    const run = s.start('root_anchor', s.parent, 'Settled anchor');
+    await s.finish(run);
+    git(s.root, 'init', '-q');
+    writeFileSync(join(s.root, 'outer.txt'), 'Outer project');
+    git(s.root, 'add', 'outer.txt');
+    git(s.root, 'commit', '-qm', 'outer repo');
+    renameSync(join(s.original, '.git'), join(s.root, 'former-git-dir'));
+    const marker = 'isolated nested root marker';
+    writeFileSync(join(s.original, 'nested.txt'), marker);
+    const hash = git(s.root, 'hash-object', join(s.original, 'nested.txt'));
+    const opened = await s.draft(s.parent, 'nested_root', { kind: 'request', runId: run });
+    expect([opened.status, (await opened.json()).error?.code]).toEqual([409, 'REVISION_CONFLICT']);
+    expect(existsSync(join(s.root, '.git', 'objects', hash.slice(0, 2), hash.slice(2)))).toBe(
+      false,
+    );
+    expect(await s.repository.listSessions('default')).toHaveLength(1);
+  });
+
+  it.each([false, true])(
+    'omits private runtime files before writing Git objects but carries eligible workspace-root files (workspace alias %s)',
+    async (alias) => {
+      const s = await fixture(undefined, alias);
+      const run = s.start('workspace_anchor', s.parent, 'Settled workspace anchor');
+      await s.finish(run);
+      const folder = join(s.root, 'workspace');
+      git(folder, 'init', '-q');
+      writeFileSync(join(folder, 'project.txt'), 'Committed project file');
+      const tracked = join(folder, '.corral', 'tracked-fixture');
+      writeFileSync(tracked, 'old tracked fixture');
+      git(folder, 'add', '-f', 'project.txt', '.corral/tracked-fixture');
+      git(folder, 'commit', '-qm', 'project');
+      expect(
+        (await s.call(s.server.url + '/api/v1/projects/default/workspace', { method: 'DELETE' }))
+          .ok,
+      ).toBe(true);
+      await s.workspaces.bind('default', folder);
+      await s.workspaces.configure('default', { trusted: true });
+      const marker = join(folder, '.corral', 'private-fixture');
+      writeFileSync(marker, 'private marker unique to the capture test');
+      writeFileSync(join(folder, 'eligible.txt'), 'new project file');
+      const hash = git(folder, 'hash-object', marker);
+      writeFileSync(tracked, 'private tracked edits');
+      const updated = git(folder, 'hash-object', tracked);
+      const trackedBlob = join(folder, '.git', 'objects', updated.slice(0, 2), updated.slice(2));
+      const blob = join(folder, '.git', 'objects', hash.slice(0, 2), hash.slice(2));
+      assert(!existsSync(blob));
+      const response = await s.draft(s.parent, 'workspace_root', { kind: 'request', runId: run });
+      const child = await response.json();
+      expect(
+        existsSync(blob),
+        'the private fixture blob must never enter the object database',
+      ).toBe(false);
+      expect(existsSync(trackedBlob)).toBe(false);
+      expect(response.status).toBe(201);
+      expect(git(folder, 'ls-tree', '-r', '--name-only', child.files.tree).split('\n')).toEqual([
+        'eligible.txt',
+        'project.txt',
+      ]);
+      expect(readFileSync(join(s.copy(child.sessionId), 'eligible.txt'), 'utf8')).toBe(
+        'new project file',
+      );
+    },
+  );
+
+  it('reopens a registered but unseeded draft in the same workspace without exposing it to reads, edits or starts', async () => {
+    const s = await fixture();
+    const run = s.start('restart_anchor', s.parent, 'Settled before restart');
+    await s.finish(run);
+    writeFileSync(join(s.original, 'a.txt'), 'frozen before interruption');
+    const anchor = { kind: 'request', runId: run };
+    const create = WorkspaceService.prototype.createWorktree;
+    let child = '';
+    const interrupted = vi
+      .spyOn(WorkspaceService.prototype, 'createWorktree')
+      .mockImplementationOnce(async function (this: WorkspaceService, ...args) {
+        await create.apply(this, args);
+        child = args[0];
+        throw new Error('fixture stopped after worktree registration');
+      });
+    try {
+      expect((await s.draft(s.parent, 'interrupted_copy', anchor)).ok).toBe(false);
+      assert(child);
+      expect(existsSync(s.copy(child))).toBe(true);
+      expect(
+        (await s.repository.listSessions('default')).map((row) => row.sessionId),
+      ).not.toContain(child);
+      for (const url of [
+        '/sessions/' + child,
+        '/sessions/' + child + '/worktree',
+        '/sessions/' + child + '/branch-draft',
+      ]) {
+        const read = await s.get(url);
+        expect([read.status, read.body.error?.code]).toEqual([404, 'TARGET_NOT_FOUND']);
+      }
+      const edit = await s.post('/sessions/' + child + '/entries', {
+        intent: 'queue',
+        state: 'queued',
+        text: 'premature edit',
+      });
+      expect([edit.status, (await edit.json()).error?.code]).toEqual([404, 'TARGET_NOT_FOUND']);
+      const start = await s.post('/runs/auto', {
+        schemaVersion: '0.1',
+        commandId: 'premature_start',
+        sessionId: child,
+        brief: 'Premature work',
+        team: 'none',
+        mode: 'mock',
+        choice: { modelProfile: 'model-a' },
+      });
+      const attempted = await start.json();
+      expect([start.status, (attempted.error ?? attempted.receipt?.error)?.code]).toEqual([
+        404,
+        'TARGET_NOT_FOUND',
+      ]);
+    } finally {
+      interrupted.mockRestore();
+    }
+    await s.restart();
+    writeFileSync(join(s.original, 'a.txt'), 'parent edited after opening');
+    const [one, two] = await Promise.all([
+      s.draft(s.parent, 'interrupted_copy', anchor),
+      s.draft(s.parent, 'interrupted_copy', anchor),
+    ]);
+    expect([one.status, two.status]).toEqual([200, 200]);
+    expect(await one.json()).toMatchObject({ sessionId: child });
+    expect(await two.json()).toMatchObject({ sessionId: child });
+    expect(readFileSync(join(s.copy(child), 'a.txt'), 'utf8')).toBe('frozen before interruption');
+    writeFileSync(join(s.copy(child), 'a.txt'), 'after publication');
+    expect((await s.draft(s.parent, 'interrupted_copy', anchor)).status).toBe(200);
+    expect(readFileSync(join(s.copy(child), 'a.txt'), 'utf8')).toBe('after publication');
+    const deletion = await s.get('/sessions/' + child + '/deletion');
+    const deleted = await s.call(s.server.url + '/api/v1/sessions/' + child, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        expectedRevision: deletion.body.revision,
+        copyGeneration: deletion.body.workingCopy.copyGeneration,
+      }),
+    });
+    expect(deleted.status).toBe(204);
+    expect((await s.draft(s.parent, 'interrupted_copy', anchor)).status).toBe(404);
+  }, 60_000);
+
+  it.each(['direct', 'copy'] as const)(
+    'refuses a different durable writer on the %s folder before reserving a current-files draft',
+    async (mode) => {
+      const s = await fixture();
+      if (mode === 'copy') await s.workspaces.createWorktree(s.parent);
+      const initial = await s.post('/runs/auto', {
+        schemaVersion: '0.1',
+        sessionId: s.parent,
+        commandId: 'writer_anchor',
+        brief: 'Settled before a different writer',
+        team: 'none',
+        choice: { modelProfile: 'model-a' },
+        mode: 'mock',
+      });
+      expect(initial.status).toBe(201);
+      const run = (await initial.json()).runId;
+      const answer = await s.finish(run);
+      const anchor = { kind: 'answer', runId: run, artifactVersionId: answer };
+      const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+      const access = new WorkspaceAccessStore(db);
+      const owner = { kind: 'user' as const, id: 'later_service' };
+      const path = mode === 'direct' ? s.original : s.copy(s.parent);
+      const point =
+        mode === 'copy'
+          ? await vi.waitFor(
+              async () => {
+                const item = (await s.points(s.parent, run)).body.answer.checkpoint;
+                expect(item).toBeTruthy();
+                return item;
+              },
+              { timeout: 10000 },
+            )
+          : null;
+      try {
+        access.acquire(owner, s.parent, path, true, 1);
+        for (const state of ['active', 'uncertain']) {
+          if (state === 'uncertain') access.release(owner, false);
+          const command = 'busy_' + state;
+          const refusal = await s.draft(s.parent, command, anchor);
+          const body = await refusal.json();
+          expect([refusal.status, body.error]).toMatchObject([
+            409,
+            { code: 'RUN_ALREADY_ACTIVE', owner: { id: owner.id, sessionId: s.parent, state } },
+          ]);
+          expect(
+            db.prepare('SELECT 1 FROM conversation_branch_drafts WHERE command_id=?').get(command),
+          ).toBeUndefined();
+        }
+        if (point) {
+          const historical = await s.draft(s.parent, 'independent_checkpoint', anchor, {
+            kind: 'checkpoint',
+            checkpointId: point.checkpointId,
+            manifestHash: point.manifestHash,
+          });
+          expect(historical.status).toBe(201);
+          expect((await historical.json()).files.tree).toBe(point.tree);
+        }
+      } finally {
+        access.release(owner, true);
+        db.close();
+      }
+    },
+    60_000,
+  );
+  it('holds the folder against a writer arriving while a current-files capture is reading it', async () => {
+    const s = await fixture();
+    const run = s.start('observed_anchor', s.parent, 'Original');
+    await s.finish(run);
+    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const access = new WorkspaceAccessStore(db);
+    const writer = { kind: 'user' as const, id: 'arriving_during_capture' };
+    const entered = new Gate(),
+      release = new Gate();
+    const methods = WorkspaceService.prototype as unknown as {
+      snapshotTree(path: string, ...options: unknown[]): Promise<string>;
+    };
+    const snapshot = methods.snapshotTree;
+    const spy = vi.spyOn(methods, 'snapshotTree').mockImplementation(async function (
+      this: WorkspaceService,
+      path,
+      ...options
+    ) {
+      if (path === s.original) {
+        entered.open();
+        await release.wait();
+      }
+      return snapshot.call(this, path, ...options);
+    });
+    const opening = s.draft(s.parent, 'hold_source', { kind: 'request', runId: run });
+    try {
+      await entered.wait();
+      expect(() => access.acquire(writer, s.parent, s.original, true, 1)).toThrowError(
+        expect.objectContaining({
+          code: 'RUN_ALREADY_ACTIVE',
+          owner: expect.objectContaining({ operationKind: 'branch_draft', sessionId: s.parent }),
+        }),
+      );
+    } finally {
+      access.release(writer, true);
+      release.open();
+      spy.mockRestore();
+      db.close();
+      await opening;
+    }
+    expect((await opening).status).toBe(201);
+  }, 60_000);
 });

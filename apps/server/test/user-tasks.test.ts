@@ -167,9 +167,14 @@ it('lists scripts without running them, runs one on request, attests its port an
     },
   ]);
   const socket = await connection(s.port);
-  expect(
-    await s.service.attestCommandConnection('s1', 'task_serve', s.port, socket.localPort ?? 0),
-  ).toBe(true);
+  await vi.waitFor(
+    async () => {
+      expect(
+        await s.service.attestCommandConnection('s1', 'task_serve', s.port, socket.localPort ?? 0),
+      ).toBe(true);
+    },
+    { timeout: 10_000 },
+  );
 
   // Another process's port is not this task's.
   const otherPort = await freePort();
@@ -215,7 +220,7 @@ it('a check runs from its snapshot while a task holds the copy', async () => {
       {
         id: 'ok',
         name: 'OK',
-        argv: [process.execPath, '-e', 'console.log("ok")'],
+        argv: [process.execPath, '--version'],
         timeoutMs: 10000,
       },
     ],

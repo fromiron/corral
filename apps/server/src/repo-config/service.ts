@@ -67,7 +67,13 @@ export class SharedConfig {
     if (!b) this.knownScopes.set(projectId, scope);
     return scope;
   }
-  sessionScope(sessionId: string, tree?: string, actualRoot?: string, arm?: string): ContentScope {
+  sessionScope(
+    sessionId: string,
+    tree?: string,
+    actualRoot?: string,
+    arm?: string,
+    allowOriginal = false,
+  ): ContentScope {
     const row = this.db
       .prepare<
         [string],
@@ -86,9 +92,18 @@ export class SharedConfig {
         `SELECT s.project_id,EXISTS(SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=s.id) AS independent_review,s.review_pr_origin_json,w.binding_id,w.copy_generation,w.worktree_path,w.review_config_json,w.pinned_head_tree,w.base_tree FROM work_sessions s LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.removed_at IS NULL WHERE s.id=?`,
       )
       .get(sessionId);
-    if (!row?.worktree_path)
-      throw new ToolRefusal('CAPABILITY_DENIED', 'The review copy is unavailable');
+    if (!row) throw new ToolRefusal('CAPABILITY_DENIED', 'The review target is unavailable');
     const project = this.projectScope(row.project_id);
+    if (!row.worktree_path) {
+      if (
+        allowOriginal &&
+        project &&
+        !row.independent_review &&
+        !hasReviewOrigin(this.db, sessionId)
+      )
+        return { ...project, sessionId, copyGeneration: 0 };
+      throw new ToolRefusal('CAPABILITY_DENIED', 'The review copy is unavailable');
+    }
     if (!project || project.bindingId !== row.binding_id)
       throw new ToolRefusal('CAPABILITY_DENIED', 'The review binding is unavailable');
     const reviewOrigin = hasReviewOrigin(this.db, sessionId);
@@ -114,6 +129,14 @@ export class SharedConfig {
         arm ?? null,
       ]),
     };
+  }
+  workspaceScope(projectId: string, sessionId?: string): ContentScope {
+    const scope = sessionId
+      ? this.sessionScope(sessionId, undefined, undefined, undefined, true)
+      : this.projectScope(projectId);
+    if (!scope || scope.projectId !== projectId)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'The trusted project folder is unavailable');
+    return scope;
   }
   mcpId(projectId: string, operationId: string) {
     return 'mcp_' + hashValue([projectId, operationId]).slice(0, 20);
@@ -220,6 +243,8 @@ export class SharedConfig {
     }
     for (const server of servers)
       if (server.transport === 'stdio') add('mcp', server.id, server, server.argv, false);
+    for (const service of config?.previewServices ?? [])
+      add('service', service.id, service, service.command, false, service.cwd);
     for (const lsp of config?.lspServers ?? []) add('lsp', lsp.id, lsp, lsp.argv, false);
     for (const check of config?.checks ?? [])
       if (
@@ -271,7 +296,9 @@ export class SharedConfig {
   view(scope: ContentScope) {
     const disk = this.inspect(scope);
     if (scope.sessionId) {
-      const pending = this.decisions.pending(scope.key);
+      const pending = this.decisions
+        .pending(scope.key)
+        .filter((request) => request.sessionId === scope.sessionId);
       disk.pendingLaunches = pending.filter((request) => {
         if (this.decisions.ownerCurrent(scope, request.owner)) return true;
         this.decisions.cancel(request.reviewRef);
@@ -402,6 +429,7 @@ export class SharedConfig {
   }
 
   trustScope(scope: ContentScope, expectedHash: string) {
+    if (scope.copyGeneration === 0) scope = this.workspaceScope(scope.projectId);
     this.db
       .transaction(() => {
         const disk = this.inspect(scope);
@@ -451,6 +479,7 @@ export class SharedConfig {
     return this.trustScope(scope, hash);
   }
   revokeScope(scope: ContentScope) {
+    if (scope.copyGeneration === 0) scope = this.workspaceScope(scope.projectId);
     this.db
       .transaction(() => {
         const pin = this.decisions.active(scope.key);
@@ -604,7 +633,13 @@ export class SharedConfig {
       readTree = false,
     } = options;
     if (scope.sessionId) {
-      const latest = this.sessionScope(scope.sessionId, scope.reviewTree, scope.root, scope.arm);
+      const latest = this.sessionScope(
+        scope.sessionId,
+        scope.reviewTree,
+        scope.root,
+        scope.arm,
+        scope.copyGeneration === 0,
+      );
       if (
         latest.key !== scope.key ||
         (scope.arm &&
@@ -634,7 +669,9 @@ export class SharedConfig {
     const binding = this.projectScope(scope.projectId) ?? scope;
     const source = this.decisions.source(binding, kind, id, definition);
     const originalInputs =
-      scope.sessionId && !scope.reviewOrigin ? this.view(binding).entries[key] : undefined;
+      scope.sessionId && scope.key !== binding.key && !scope.reviewOrigin
+        ? this.view(binding).entries[key]
+        : undefined;
     const repository =
       !!originalInputs ||
       !!current.entries[key] ||

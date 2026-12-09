@@ -3,6 +3,7 @@ import {
   ProfileContextOverrides,
   type RunLimits,
   SchemaVersion,
+  WorktreeCleanupRules,
 } from '@corral/contracts';
 import { z } from 'zod';
 
@@ -96,6 +97,7 @@ export type ModelContextWindow = z.infer<typeof ModelContextWindow>;
 
 export const WorkspaceConfig = z.strictObject({
   schemaVersion: SchemaVersion,
+  worktreeCleanup: WorktreeCleanupRules.optional(),
   hardCaps: z
     .strictObject(
       Object.fromEntries(

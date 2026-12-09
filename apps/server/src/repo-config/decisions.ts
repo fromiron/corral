@@ -9,7 +9,13 @@ import {
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { type RunProjection, redactPortableText, ToolRefusal } from '@corral/core';
+import {
+  type RegisteredDispatch,
+  RegisteredLaunchExpired,
+  type RunProjection,
+  redactPortableText,
+  ToolRefusal,
+} from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { changedInputs, type EntryContent, hashValue } from './content.ts';
 import type { ConfigInspection } from './inspect.ts';
@@ -137,9 +143,9 @@ export class ExecutionDecisions {
     const key = scope.key;
     this.db
       .prepare(
-        `INSERT INTO execution_review_scopes VALUES(?,?,1,?) ON CONFLICT(scope_key) DO UPDATE SET revision=revision+1,active_ref=excluded.active_ref`,
+        `INSERT INTO execution_review_scopes (scope_key,binding_id,revision,active_ref,session_id) VALUES(?,?,1,?,?) ON CONFLICT(scope_key) DO UPDATE SET revision=revision+1,active_ref=excluded.active_ref`,
       )
-      .run(key, scope.bindingId, ref);
+      .run(key, scope.bindingId, ref, scope.sessionId ?? null);
     this.db
       .prepare(
         "UPDATE execution_review_launches SET state='rejected' WHERE scope_key=? AND state IN ('pending','approved')",
@@ -349,6 +355,29 @@ export class ExecutionDecisions {
         'generation' in scope ? scope.generation : null,
       );
   }
+  private consume(ref: string) {
+    if (
+      !this.db
+        .prepare(
+          "UPDATE execution_review_launches SET state='consumed' WHERE review_ref=? AND state='approved'",
+        )
+        .run(ref).changes
+    )
+      throw new RegisteredLaunchExpired();
+  }
+  admit(evidence: RegisteredExecutionRecord | null, dispatch?: RegisteredDispatch) {
+    if (!evidence) return dispatch?.();
+    const { source, digest, reviewRef } = evidence;
+    const proof = { source, digest, reviewRef };
+    if (!reviewRef.startsWith('launch_')) return dispatch?.(proof);
+    if (!dispatch) return this.consume(reviewRef);
+    let spent = false;
+    dispatch(proof, () => {
+      this.consume(reviewRef);
+      spent = true;
+    });
+    if (!spent) throw new ToolRefusal('CAPABILITY_DENIED', 'The reviewed launch was not admitted.');
+  }
   once(
     scope: ContentScope,
     entry: EntryContent,
@@ -362,7 +391,9 @@ export class ExecutionDecisions {
     owner = contentOwner(owner);
     if (!this.ownerCurrent(scope, owner))
       throw new ToolRefusal('REVISION_CONFLICT', 'The reviewed attempt ended.');
-    const ownerKey = hashValue([scope.key, owner]);
+    const ownerKey = hashValue(
+      scope.copyGeneration === 0 ? [scope.key, scope.sessionId, owner] : [scope.key, owner],
+    );
     const existing = this.db
       .prepare<
         [string],
@@ -395,15 +426,7 @@ export class ExecutionDecisions {
       if (useStarted && existing.state !== 'consumed') throw new ContentReviewRequired();
       if (existing.state === 'pending')
         throw new ContentReviewRequired(JSON.parse(existing.launch_json));
-      if (
-        consume &&
-        !this.db
-          .prepare(
-            "UPDATE execution_review_launches SET state='consumed' WHERE review_ref=? AND state='approved'",
-          )
-          .run(existing.review_ref).changes
-      )
-        throw new ToolRefusal('REVISION_CONFLICT', 'The reviewed launch already finished.');
+      if (consume) this.consume(existing.review_ref);
       return existing.review_ref;
     }
     if (useStarted) throw new ContentReviewRequired();

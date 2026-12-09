@@ -118,6 +118,56 @@ export const PullRequestWakeEvent = z.strictObject({
 });
 export type PullRequestWakeEvent = z.infer<typeof PullRequestWakeEvent>;
 
+export const SetPullRequestWatch = z.strictObject({
+  enabled: z.boolean(),
+  number: z.int().positive(),
+});
+export type SetPullRequestWatch = z.infer<typeof SetPullRequestWatch>;
+export const PullRequestRemarkSource = z.strictObject({
+  kind: z.enum(['comment', 'review', 'review_comment']),
+  id: z.string().min(1),
+  author: z.string().nullable(),
+  url: z.url(),
+  change: z.enum(['new', 'edited']),
+  revisionAt: z.iso.datetime(),
+  included: z.boolean(),
+});
+export type PullRequestRemarkSource = z.infer<typeof PullRequestRemarkSource>;
+const commentStop = z.enum([
+  'comment_limit',
+  'read_failure_limit',
+  'pr_closed',
+  'pr_replaced',
+  'branch_changed',
+  'session_archived',
+]);
+const watchObservation = { at: z.iso.datetime(), number: z.int().positive(), headSha: CommitSha };
+export const PullRequestCommentEvent = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...watchObservation,
+    kind: z.literal('wake'),
+    sources: z.array(PullRequestRemarkSource),
+    entryId: Identifier,
+    runId: Identifier.nullable(),
+    readByRunId: Identifier.nullable(),
+  }),
+  z.strictObject({
+    ...watchObservation,
+    kind: z.literal('skipped'),
+    reason: z.literal('no_start'),
+    sources: z.array(PullRequestRemarkSource),
+  }),
+  z.strictObject({ ...watchObservation, kind: z.literal('stopped'), reason: commentStop }),
+]);
+export type PullRequestCommentEvent = z.infer<typeof PullRequestCommentEvent>;
+export const PullRequestCommentWatch = z.strictObject({
+  enabled: z.boolean(),
+  number: z.int().positive().nullable(),
+  stopReason: commentStop.nullable(),
+  events: z.array(PullRequestCommentEvent).max(50),
+});
+export type PullRequestCommentWatch = z.infer<typeof PullRequestCommentWatch>;
+
 export const PullRequestStackLayer = z.strictObject({
   branch: z.string().min(1),
   pr: z

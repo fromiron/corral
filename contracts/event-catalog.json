@@ -15,6 +15,11 @@
     "status": "payload_schema_to_implement"
   },
   {
+    "type": "run.recovery_decided",
+    "requiredContent": "sourceRunId,trigger,status 및 후속 실행 또는 거절 사유",
+    "status": "payload_schema_to_implement"
+  },
+  {
     "type": "execution.created",
     "requiredContent": "parentExecutionId,nodeId,taskId,attemptNo,depth,iterationId; optional candidateId",
     "status": "payload_schema_to_implement"
@@ -133,6 +138,11 @@
     "type": "directive.attached",
     "requiredContent": "contextSnapshotId,modelCallId",
     "status": "payload_schema_to_implement"
+  },
+  {
+    "type": "directive.requeued",
+    "requiredContent": "directiveId,modelCallId,interruptDirectiveId",
+    "status": "implemented"
   },
   {
     "type": "directive.dispatched",

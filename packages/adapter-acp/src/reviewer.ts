@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AcpConfigSetting, ExternalAgentConfig } from '@corral/contracts';
+import { AcpWorkerLost } from './transport.ts';
 
 export interface ReviewResult {
   inputTokens: number | null;
@@ -159,7 +160,11 @@ export async function runReview(options: Review) {
   );
   const pending = new Map<
     number,
-    { resolve: (value: Record<string, unknown>) => void; reject: (reason: Error) => void }
+    {
+      method: string;
+      resolve: (value: Record<string, unknown>) => void;
+      reject: (reason: Error) => void;
+    }
   >();
   let next = 0,
     sessionId = '',
@@ -167,14 +172,19 @@ export async function runReview(options: Review) {
     buffer = '',
     cancelled = false,
     force = false;
-  const fail = (message: string) => {
-    for (const item of pending.values()) item.reject(new Error(message));
+  const fail = (message: string, disconnected = false) => {
+    for (const item of pending.values())
+      item.reject(
+        disconnected && item.method === 'session/prompt'
+          ? new AcpWorkerLost(message)
+          : new Error(message),
+      );
     pending.clear();
   };
   const closed = new Promise<void>((resolve) => {
     child.once('error', () => fail('ACP worker unavailable'));
     child.once('close', () => {
-      fail('ACP worker closed');
+      fail('ACP worker closed', true);
       resolve();
     });
   });
@@ -188,7 +198,7 @@ export async function runReview(options: Review) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     fail('ACP worker stopped');
   };
-  child.stdin.on('error', () => fail('ACP input closed'));
+  child.stdin.on('error', () => fail('ACP input closed', true));
   const send = (message: object) => {
     if (child.stdin.writable)
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
@@ -196,7 +206,7 @@ export async function runReview(options: Review) {
   const request = (method: string, params: object) => {
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const id = ++next;
-      pending.set(id, { resolve, reject });
+      pending.set(id, { method, resolve, reject });
       send({ id, method, params });
     });
   };

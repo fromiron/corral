@@ -291,6 +291,8 @@ export function acceptsPreviewControl(
 }
 
 export interface RunProjection {
+  recoveryOf?: EventPayload<'run.started'>['recoveryOf'];
+  recovery?: EventPayload<'run.recovery_decided'>;
   /** When run.started and the terminal state change were recorded; null until then. */
   startedAt: string | null;
   endedAt: string | null;
@@ -300,6 +302,7 @@ export interface RunProjection {
   startedFrom: { runId: string; artifactVersionId: string } | null;
   /** The finished run and step this run forked from, with the results it copied; null otherwise. */
   meetingHandoff?: EventPayload<'run.started'>['meetingHandoff'];
+  scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
   providerHandoff?: EventPayload<'run.started'>['providerHandoff'];
   forkedFrom: NonNullable<EventPayload<'run.started'>['forkedFrom']> | null;
   branchedFrom: NonNullable<EventPayload<'run.started'>['branchedFrom']> | null;
@@ -483,14 +486,20 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         ),
       };
     }
+    case 'run.recovery_decided':
+      return { ...p, recovery: event.payload };
     case 'run.started':
       return {
         ...p,
+        ...(event.payload.recoveryOf ? { recoveryOf: event.payload.recoveryOf } : {}),
         corralId: event.payload.corralId,
         definitionHash: event.payload.definitionHash,
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
         ...(event.payload.meetingHandoff ? { meetingHandoff: event.payload.meetingHandoff } : {}),
+        ...(event.payload.scheduledOccurrence
+          ? { scheduledOccurrence: event.payload.scheduledOccurrence }
+          : {}),
         ...(event.payload.providerHandoff
           ? { providerHandoff: event.payload.providerHandoff }
           : {}),
@@ -668,6 +677,19 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         contextSnapshotId: event.payload.contextSnapshotId,
         modelCallId: event.payload.modelCallId,
       });
+    case 'directive.requeued': {
+      const directive = p.directives[event.payload.directiveId];
+      if (
+        directive?.status !== 'attached_to_request' ||
+        directive.modelCallId !== event.payload.modelCallId
+      )
+        return p;
+      return updateDirective(p, event.payload.directiveId, {
+        status: 'queued',
+        modelCallId: null,
+        contextSnapshotId: null,
+      });
+    }
     case 'directive.dispatched':
       return updateDirective(p, event.payload.directiveId, { status: 'delivered' });
     case 'directive.undelivered':

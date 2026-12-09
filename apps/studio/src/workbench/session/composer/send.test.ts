@@ -142,6 +142,72 @@ const input = (overrides: Partial<SendInput> = {}): SendInput => ({
 });
 
 describe('composer send paths', () => {
+  it('sends the typed goal on an explicit new request and keeps it out of replayable entry starts', async () => {
+    const h = harness({ session: { ...session, goalRevision: 7 } });
+    await sendRequest(h.deps, input({ body: '/goal Finish the report' }));
+    expect(h.startAuto.mock.calls[0]?.[0]).toMatchObject({
+      brief: 'Finish the report',
+      goal: { criteria: ['Finish the report'], expectedGoalRevision: 7 },
+    });
+    expect(h.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({
+      text: '/goal Finish the report',
+      start: expect.not.objectContaining({ goal: expect.anything() }),
+    });
+  });
+  it('keeps an attached quote and a queued goal-shaped message literal', async () => {
+    const attached = harness(),
+      queued = harness();
+    await sendRequest(attached.deps, input({ body: '/goal clear', attachments: [quote] }));
+    expect(attached.startAuto.mock.calls[0]?.[0]).toMatchObject({
+      brief: '/goal clear',
+      references: [quote],
+    });
+    expect(attached.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('goal');
+    await sendRequest(queued.deps, input({ body: '/goal clear', intent: 'queue' }));
+    expect(queued.startAuto).not.toHaveBeenCalled();
+    expect(queued.addSessionEntry.mock.calls[0]?.[1]).toMatchObject({
+      text: '/goal clear',
+      state: 'queued',
+    });
+  });
+  it('reads and clears the displayed goal without recording a request or starting work', async () => {
+    const h = harness();
+    const controlGoal = vi.fn().mockResolvedValue({});
+    h.deps.services.controlGoal = controlGoal;
+    const goal: NonNullable<WorkSession['goal']> = {
+      goalId: 'work',
+      criteria: ['Done'],
+      maxContinuations: 5,
+      roundNo: 1,
+      phase: 'working',
+      currentRunId: 'work',
+      latestResultRunId: null,
+      lastJudgement: null,
+      stopReason: null,
+      judge: { roleId: 'writer', modelProfile: 'model-a' },
+    };
+    h.getSession.mockResolvedValue({ ...session, goal, goalRevision: 3 });
+    await sendRequest(h.deps, input({ body: '/goal' }));
+    expect(h.getSession).toHaveBeenCalledWith('session');
+    expect(controlGoal).not.toHaveBeenCalled();
+    controlGoal.mockRejectedValueOnce(new TypeError('response lost'));
+    expect((await sendRequest(h.deps, input({ body: '/goal clear' }))).sent).toBe(false);
+    h.getSession.mockResolvedValue({
+      ...session,
+      goal: { ...goal, goalId: 'replacement' },
+      goalRevision: 5,
+    });
+    expect((await sendRequest(h.deps, input({ body: '/goal clear' }))).sent).toBe(true);
+    expect(controlGoal.mock.calls[1]).toEqual(controlGoal.mock.calls[0]);
+    expect(controlGoal).toHaveBeenCalledWith('session', {
+      type: 'clear_goal',
+      goalId: 'work',
+      expectedGoalRevision: 3,
+      commandId: 'cmd_fixed',
+    });
+    expect(h.startAuto).not.toHaveBeenCalled();
+    expect(h.addSessionEntry).not.toHaveBeenCalled();
+  });
   it('starts a new request through the auto start with the conversation so far', async () => {
     const h = harness();
     await sendRequest(h.deps, input());
