@@ -2367,23 +2367,41 @@ it('reads the removed generation of one session beyond the project receipt limit
   clock.advance(8 * day);
   await cleanupRules(s, { worktreeAfterDays: 7 });
   await cleanupReceipt(s, copy.sessionId, { outcome: 'removed', rule: 'inactive' });
-  const removed = (await (await s.request(ledgerPath)).json()).find((r: WorktreeCleanupReceipt) => r.sessionId === copy.sessionId);
+  const removed = (await (await s.request(ledgerPath)).json()).find(
+    (r: WorktreeCleanupReceipt) => r.sessionId === copy.sessionId,
+  );
   assert(removed);
-  const db = openDatabase(join(s.root,'workspace','.corral','corral.db'));
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
   try {
-    const add = db.prepare('INSERT INTO worktree_cleanup_receipts(command_id,project_id,session_id,copy_generation,receipt_json) VALUES(?,?,?,?,?)');
-    for(let n=0;n<101;n++) {
-      const record = {...removed,sessionId:other.sessionId,commandId:`later-${n}`,outcome:'kept',reasons:[{kind:'not_due'}]};
-      add.run(record.commandId,'default',other.sessionId,other.generation,JSON.stringify(record));
+    const add = db.prepare(
+      'INSERT INTO worktree_cleanup_receipts(command_id,project_id,session_id,copy_generation,receipt_json) VALUES(?,?,?,?,?)',
+    );
+    for (let n = 0; n < 101; n++) {
+      const record = {
+        ...removed,
+        sessionId: other.sessionId,
+        commandId: `later-${n}`,
+        outcome: 'kept',
+        reasons: [{ kind: 'not_due' }],
+      };
+      add.run(
+        record.commandId,
+        'default',
+        other.sessionId,
+        other.generation,
+        JSON.stringify(record),
+      );
     }
     expect(await (await s.request(ledgerPath)).json()).toHaveLength(100);
     expect(await (await s.request(own)).json()).toEqual([removed]);
-    expect(await (await s.request(ledgerPath+'?sessionId=never-created')).json()).toEqual([]);
+    expect(await (await s.request(ledgerPath + '?sessionId=never-created')).json()).toEqual([]);
     await cleanupRules(s, {});
-    const replacement=await s.workspaces.createWorktree(copy.sessionId);
+    const replacement = await s.workspaces.createWorktree(copy.sessionId);
     expect(replacement.copyGeneration).toBeGreaterThan(copy.generation);
     expect(await (await s.request(own)).json()).toEqual([]);
-    await s.workspaces.removeWorktree(copy.sessionId,replacement.copyGeneration);
+    await s.workspaces.removeWorktree(copy.sessionId, replacement.copyGeneration);
     expect(await (await s.request(own)).json()).toEqual([]);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 });

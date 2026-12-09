@@ -16,7 +16,7 @@ vi.mock('../services.tsx', () => {
     binding: async () => fixture.binding,
     worktree: async () => fixture.copy,
   };
-  return { useServices: () => ({ workspaces,mode:fixture.server?'server':'browser' }) };
+  return { useServices: () => ({ workspaces, mode: fixture.server ? 'server' : 'browser' }) };
 });
 vi.mock('../workbench/navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/' }) }),
@@ -191,15 +191,48 @@ it.each([true, false])(
 );
 
 it('reads the exact conversation removal receipt and names the automatic rule in the existing empty state', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);fixture.server=true;fixture.copy=null;
-  const fetch=vi.fn(async()=>Response.json([{projectId:'project',sessionId:'session',copyGeneration:2,commandId:'clean',outcome:'removed',trigger:'automatic',rule:'pr_merged',reasons:[],recordedAt:'2026-01-01T01:00:00Z'}]));
-  vi.stubGlobal('fetch',fetch);
-  const box=document.createElement('div');document.body.append(box);const root=createRoot(box);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.server = true;
+  fixture.copy = null;
+  const fetch = vi.fn(async (_input: RequestInfo | URL) =>
+    Response.json([
+      {
+        projectId: 'project',
+        sessionId: 'session',
+        copyGeneration: 2,
+        commandId: 'clean',
+        outcome: 'removed',
+        trigger: 'automatic',
+        rule: 'pr_merged',
+        reasons: [],
+        recordedAt: '2026-01-01T01:00:00Z',
+      },
+    ]),
+  );
+  vi.stubGlobal('fetch', fetch);
+  const box = document.createElement('div');
+  document.body.append(box);
+  const root = createRoot(box);
   try {
-    await act(async()=>root.render(<IntlProvider locale="en" messages={messages} timeZone="UTC"><WorkingCopyPanel projectId="project" sessionId="session"/></IntlProvider>));
-    expect(box.querySelector('[data-slot="empty-view"]')?.textContent).toContain('Worktree removed automatically · PR merged');
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <WorkingCopyPanel projectId="project" sessionId="session" />
+        </IntlProvider>,
+      ),
+    );
+    expect(box.querySelector('[data-slot="empty-view"]')?.textContent).toContain(
+      'Worktree removed automatically · PR merged',
+    );
     expect(box.textContent).not.toContain(messages.Files.noCopyTitle);
     expect(box.textContent).toContain('Make a worktree from main');
-    expect(fetch.mock.calls.map(call=>call[0])).toContain('/api/v1/projects/project/worktree-cleanup/receipts?sessionId=session');
-  } finally { fixture.server=false;await act(async()=>root.unmount());box.remove();vi.unstubAllGlobals(); }
+    expect(fetch.mock.calls.map((call) => call[0])).toContain(
+      '/api/v1/projects/project/worktree-cleanup/receipts?sessionId=session',
+    );
+  } finally {
+    fixture.server = false;
+    await act(async () => root.unmount());
+    box.remove();
+    vi.unstubAllGlobals();
+  }
 });

@@ -17,6 +17,7 @@ import { desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { shortHash } from '../workbench/automation.ts';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
+import { useWorktreeCleanupReceipts } from '../workbench/cleanupData.ts';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../workbench/SettingsLifecycle.tsx';
@@ -325,6 +326,30 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   );
 }
 
+function RemovedWorktreeView({
+  projectId,
+  sessionId,
+  view,
+}: {
+  projectId: string;
+  sessionId: string;
+  view: Parameters<typeof EmptyView>[0];
+}) {
+  const t = useTranslations('WorktreeCleanup');
+  const history = useWorktreeCleanupReceipts(projectId, 0, sessionId);
+  const receipt = history.value?.[0];
+  const title =
+    receipt?.projectId === projectId &&
+    receipt.sessionId === sessionId &&
+    receipt.trigger === 'automatic' &&
+    receipt.outcome === 'removed' &&
+    receipt.rule &&
+    receipt.rule !== 'candidate'
+      ? t('automaticRemoval', { rule: t(`rule.${receipt.rule}`) })
+      : view.title;
+  return <EmptyView {...view} title={title} />;
+}
+
 /** The session's working copy: make one, open the review, or remove it (session page). */
 export function WorkingCopyPanel({
   sessionId,
@@ -337,7 +362,7 @@ export function WorkingCopyPanel({
 }) {
   const t = useTranslations('Files');
   const tc = useTranslations('Commands');
-  const { workspaces } = useServices();
+  const { workspaces, mode } = useServices();
   const folder = useBinding(projectId);
   const { binding } = folder;
   const navigation = useSettingsNavigation();
@@ -360,7 +385,11 @@ export function WorkingCopyPanel({
     void reload();
     const changed = () => void reload();
     window.addEventListener(WORKSPACE_CHANGED, changed);
-    return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
+    window.addEventListener('focus', changed);
+    return () => {
+      window.removeEventListener(WORKSPACE_CHANGED, changed);
+      window.removeEventListener('focus', changed);
+    };
   }, [reload]);
   if (!workspaces) return null;
   const readFailed = copyFailed
@@ -417,15 +446,19 @@ export function WorkingCopyPanel({
                 onClick: () => void act(() => workspaces.createWorktree(sessionId)),
               },
             };
+    const view = {
+      title: t('noCopyTitle'),
+      titleAction: <TermHint term="paddock" firstLine />,
+      ...next,
+    };
     return (
       <section aria-label={t('copyHeading')} className="flex flex-col gap-2">
         {/* The pane's one place for the Worktree term (glossary.md): after the empty title. */}
-        <EmptyView
-          title={t('noCopyTitle')}
-          titleAction={<TermHint term="paddock" firstLine />}
-          text={next.text}
-          action={next.action}
-        />
+        {mode === 'server' ? (
+          <RemovedWorktreeView projectId={projectId} sessionId={sessionId} view={view} />
+        ) : (
+          <EmptyView {...view} />
+        )}
         {error ? (
           <p role="alert" className="m-0 text-center text-caption text-destructive">
             {error}

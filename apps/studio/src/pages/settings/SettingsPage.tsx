@@ -19,6 +19,7 @@ import { SettingsScroll } from './SettingsScroll.tsx';
 import { SharedConfigReview } from './SharedConfigReview.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 import { ThemeEditor, type ThemeEditorTarget } from './ThemeEditor.tsx';
+import { WorktreeCleanupRules } from './WorktreeCleanupRules.tsx';
 import { WorktreeReclaimSettings } from './WorktreeReclaimSettings.tsx';
 
 export { SettingsFormDialog, SharedConfigReview };
@@ -192,6 +193,7 @@ export function SettingsPage({
               </section>
             ) : null}
             <PermissionDefaults />
+            <WorktreeCleanupRules />
             <DesktopWorkspace />
           </div>
         ) : section === 'workspace' ? (

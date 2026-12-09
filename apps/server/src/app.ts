@@ -4511,14 +4511,16 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
-  app.get<ProjectParams>(
+  app.get<ProjectParams & { Querystring: { sessionId?: string } }>(
     '/api/v1/projects/:projectId/worktree-cleanup/receipts',
     async (request, reply) => {
       if (!projectExists(request.params.projectId))
         return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
+      if (request.query.sessionId !== undefined && typeof request.query.sessionId !== 'string')
+        return fail(reply, 'SCHEMA_INVALID', 'Invalid conversation');
       return reply
         .header('cache-control', 'private, no-store')
-        .send(cleanup.receipts(request.params.projectId));
+        .send(cleanup.receipts(request.params.projectId, request.query.sessionId));
     },
   );
   app.post<{ Params: { projectId: string; sessionId: string } }>(
