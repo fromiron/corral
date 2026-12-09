@@ -834,17 +834,22 @@ describe('session row presence', () => {
   // presence.md: a row with nothing to care for rests in the kit's resting colour once its last
   // run was seen here; every other row is lit, and one ended but unseen says Unread.
   it('rests a row with nothing to care for once its last run was seen here, and lights the rest', async () => {
-    const { writeSeenMemory } = await import('./panel/memory.ts');
     window.localStorage.clear();
     const ended = (sessionId: string, runId: string, status: RunSummary['status']) => ({
       ...run(sessionId, status, first),
       runId,
     });
-    writeSeenMemory(window.localStorage, 'session_0', { seenRun: 'run_0' });
-    // Entered here before run_1 ended: a record without that run.
-    writeSeenMemory(window.localStorage, 'session_1', { openedAt: first });
-    writeSeenMemory(window.localStorage, 'session_2', { seenRun: 'run_2' });
+    const readSessions = sessions.map((row, index) => ({
+      ...row,
+      readState: {
+        openedAt: index < 3 ? first : null,
+        seenRunId: index === 0 || index === 2 ? 'run_' + index : null,
+        latestRunId: [0, 1, 2, 5].includes(index) ? 'run_' + index : null,
+        unread: index === 1 || index === 5,
+      },
+    }));
     const container = await mount({
+      sessions: readSessions,
       runs: [
         ended('session_0', 'run_0', 'succeeded'),
         ended('session_1', 'run_1', 'succeeded'),
@@ -864,10 +869,9 @@ describe('session row presence', () => {
     expect(spokenName('session_1')).toContain(messages.Sessions.unread);
     expect(lit('session_2')).toBe(true);
     expect(lit('session_3')).toBe(true);
-    // No run at all, or never entered on this device: nothing to tell.
     expect(lit('session_4')).toBe(false);
-    expect(lit('session_5')).toBe(false);
-    expect(spokenName('session_5')).not.toContain(messages.Sessions.unread);
+    expect(lit('session_5')).toBe(true);
+    expect(spokenName('session_5')).toContain(messages.Sessions.unread);
     // Something in Needs you for it (a queued request, a failed check, a PR item): lit.
     await redraw({
       waiting: ['session_0'],

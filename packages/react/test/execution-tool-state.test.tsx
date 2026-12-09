@@ -161,7 +161,7 @@ it.each([
   },
 );
 
-it('says why a call ended in words: a known reason, an unknown code, and an old record as written', () => {
+it('says why a call ended in words, and never the recorded value: a known reason, an unknown code, an old record', () => {
   const { container } = render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <ExecutionToolGroup
@@ -181,8 +181,9 @@ it('says why a call ended in words: a known reason, an unknown code, and an old 
     messages.Permission.asking,
   );
   for (const row of screen.getAllByRole('button')) fireEvent.click(row);
-  expect(container).toHaveTextContent(messages.Permission.reason.unknown);
-  expect(container).toHaveTextContent('ENOENT: no such file');
+  expect(container).toHaveTextContent(messages.Transcript.toolReason.timeout);
+  expect(container).toHaveTextContent(messages.Transcript.toolReason.other);
+  expect(container).not.toHaveTextContent('ENOENT');
   expect(container).not.toHaveTextContent('tool_timeout');
   expect(container).not.toHaveTextContent('reason_of_a_later_version');
 });

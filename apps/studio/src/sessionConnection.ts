@@ -1,6 +1,9 @@
+import { useSyncExternalStore } from 'react';
 import { currentMessages } from './locale.tsx';
 
 export const SESSION_MISSING = 'corral:session-missing';
+
+let missing = false;
 
 /** Share authentication loss across service clients without discarding their drafts. */
 export const sessionFetch: typeof fetch = async (input, init) => {
@@ -8,9 +11,25 @@ export const sessionFetch: typeof fetch = async (input, init) => {
     if (failure instanceof DOMException && failure.name === 'AbortError') throw failure;
     throw new ServerUnreachable();
   });
-  if (response.status === 401) window.dispatchEvent(new Event(SESSION_MISSING));
+  if (response.status === 401) {
+    missing = true;
+    window.dispatchEvent(new Event(SESSION_MISSING));
+  }
   return response;
 };
+
+const watchMissing = (changed: () => void) => {
+  const expired = () => {
+    missing = true;
+    changed();
+  };
+  window.addEventListener(SESSION_MISSING, expired);
+  return () => window.removeEventListener(SESSION_MISSING, expired);
+};
+
+export function useSessionMissing() {
+  return useSyncExternalStore(watchMissing, () => missing);
+}
 
 export class ServerUnreachable extends Error {
   constructor() {

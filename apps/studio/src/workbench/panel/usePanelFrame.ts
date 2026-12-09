@@ -1,4 +1,4 @@
-import type { RunStatus } from '@corral/contracts';
+import type { RunStatus, SessionReadState } from '@corral/contracts';
 import { discardCancelConfirmation } from '@corral/react';
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -15,10 +15,8 @@ import {
   declineSelfOpen,
   deviceStorage,
   readPanelMemory,
-  readSeenMemory,
   type SeenMemory,
   writePanelMemory,
-  writeSeenMemory,
 } from './memory.ts';
 import {
   EMPTY_PANEL,
@@ -111,7 +109,8 @@ export interface PanelFrameInput {
    */
   onEnter?: (sessionId: string) => void;
   endedRun?: string | null;
-  now?: () => string;
+  readState?: SessionReadState;
+  markRead?(throughRunId: string | null): void;
 }
 
 export interface PanelFrame {
@@ -254,11 +253,8 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
         tabStates.current.clear();
         fronts.current = {};
         now.input.onEnter?.(now.sessionId);
-        const storage = deviceStorage();
-        setVisit({ sessionId: now.sessionId, seen: readSeenMemory(storage, now.sessionId) });
-        writeSeenMemory(storage, now.sessionId, {
-          openedAt: (now.input.now ?? (() => new Date().toISOString()))(),
-        });
+        const previous = now.input.readState;
+        setVisit({ sessionId: now.sessionId, seen: previous?.openedAt ? previous : null });
       } else note(now.search, before);
       const result = reducePanel(before, event, {
         ...now.ctx,
@@ -400,13 +396,14 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const corralKey = corralIds === null ? null : corralIds.join(',');
   const leaseKey = leaseIds === null ? null : leaseIds.join(',');
   const contextSeen = useRef<string | null>(null);
+  const markRead = input.markRead;
   useEffect(() => {
     const key = `${sessionId}|${room}|${folder}|${runKey}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
     if (!entered || room === null) {
       contextSeen.current = null;
       return;
     }
-    if (endedRun) writeSeenMemory(deviceStorage(), sessionId, { seenRun: endedRun });
+    if (endedRun) markRead?.(endedRun);
     if (contextSeen.current === null) {
       contextSeen.current = key;
       // A listing may have answered before the entry: let its clean-up run.
@@ -429,6 +426,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     browser,
     wide,
     endedRun,
+    markRead,
     dispatch,
   ]);
 

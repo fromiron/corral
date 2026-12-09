@@ -167,7 +167,7 @@
     "notFound": "없는 페이지입니다.",
     "notFoundCorral": "이 크루를 찾을 수 없습니다.",
     "backToCorrals": "프로젝트로 돌아가기",
-    "error": "문제가 생겼습니다: {message}",
+    "pageFailed": "이 화면을 열지 못했습니다.",
     "tooManyRequests": "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요.",
     "sessionMissing": "로컬 서버에 연결하세요. 서버가 재시작되면 이전 연결 인증이 만료됩니다. 터미널의 현재 시작 링크를 열거나 데스크톱 앱에서 작업 공간을 다시 여세요. 미전송 요청을 자동으로 보내지는 않습니다.",
     "navModels": "모델",
@@ -1562,6 +1562,20 @@
       "usedTools": "도구 {count}개 사용",
       "failedCount": "{count}개 실패"
     },
+    "toolReason": {
+      "arguments": "에이전트가 보낸 인자가 이 도구의 형식에 맞지 않았습니다.",
+      "refused": "허용된 범위를 벗어나 실행하지 않았습니다.",
+      "targetChanged": "대상이 그사이 바뀌었거나 사라져 실행하지 않았습니다.",
+      "capacity": "필요한 자리를 다른 작업이 쓰고 있어 시작하지 못했습니다.",
+      "cancelled": "끝나기 전에 취소되었습니다.",
+      "timeout": "기한 안에 끝나지 않았습니다.",
+      "failed": "도구가 일을 끝내지 못했습니다.",
+      "inputRefused": "이 검색·문서 요청은 받아들여지지 않아 보내지 않았습니다.",
+      "inputFailed": "요청은 보냈지만 쓸 수 있는 응답을 받지 못했습니다.",
+      "checkNotStarted": "검사를 시작하지 못했습니다.",
+      "terminationUnconfirmed": "프로세스가 끝났는지 확인하지 못했습니다.",
+      "other": "이 호출은 끝까지 실행되지 않았습니다."
+    },
     "retiredBody": "응답 본문은 더 이상 보관하지 않습니다."
   },
   "Events": {
@@ -1630,7 +1644,28 @@
     "corralDirectiveUndelivered": "Corral 알림이 전달되지 않음({status})",
     "toolAllowedConversation": "이 대화 동안 허용된 도구 호출",
     "toolAllowedRule": "규칙으로 허용된 도구 호출",
-    "toolAllowedTrust": "신뢰한 등록으로 허용된 도구 호출"
+    "toolAllowedTrust": "신뢰한 등록으로 허용된 도구 호출",
+    "defaultPath": {
+      "router": "라우터가 다음 길을 고르지 못해 그 갈래를 끝냈습니다.",
+      "joinApplied": "병렬 갈래의 변경을 워크트리에 합쳐 적용하고 이어 갔습니다.",
+      "joinConflict": "병렬 갈래의 변경이 서로 충돌해 적용하지 않고 그 합류를 끝냈습니다.",
+      "joinSeal": "병렬 갈래의 작업을 확정하지 못해 적용하지 않고 그 합류를 끝냈습니다.",
+      "joinApply": "병렬 갈래의 변경이 워크트리에 모두 적용됐는지 확인하지 못해 그 합류를 끝냈습니다.",
+      "check": "검사가 판정을 내지 못해 그 갈래를 끝냈습니다.",
+      "reviewRecheck": "검토가 결론을 내지 못해 한 회차를 더 진행했습니다.",
+      "reviewUnverified": "검토가 결론을 내지 못해 그 갈래를 끝냈습니다.",
+      "criteriaRecheck": "검토하는 동안 완료 기준이 바뀌어 새 기준으로 한 회차를 더 진행했습니다.",
+      "criteriaUnverified": "검토하는 동안 완료 기준이 바뀌어 그 갈래를 끝냈습니다.",
+      "childCancelled": "취소된 작업의 결과 없이 이어 갔습니다.",
+      "taskStopped": "꼭 필요한 작업이 취소되어 그 갈래를 끝냈습니다.",
+      "other": "묻지 않고 기본 길로 진행했습니다."
+    }
+  },
+  "DefaultPath": {
+    "label": "묻지 않고 정함",
+    "count": "{count, number}건",
+    "times": "{count, number}번",
+    "openRecord": "기록 보기"
   },
   "RunReasons": {
     "run_requested": "실행 시작을 요청함",
@@ -1712,7 +1747,10 @@
     "prReviewNotGithub": "이 프로젝트의 {remote}이 GitHub 저장소가 아니라 PR을 열 수 없습니다. {remote}을 GitHub 저장소로 바꾼 뒤 다시 시도하세요.",
     "prReviewUntrusted": "아직 신뢰하지 않은 프로젝트입니다. 프로젝트 설정에서 신뢰한 뒤 PR을 다시 여세요.",
     "prReviewNoFolder": "이 프로젝트에 연결된 폴더가 없습니다. 폴더를 연결한 뒤 PR을 다시 여세요.",
-    "prReviewFailed": "PR #{number} 검토를 열지 못했습니다: {message}"
+    "prReviewFailed": "PR #{number} 검토를 열지 못했습니다.",
+    "prReviewGhMissing": "GitHub CLI(gh)가 설치되어 있지 않아 PR #{number}를 읽지 못했습니다. gh를 설치한 뒤 다시 여세요.",
+    "prReviewGhSignedOut": "GitHub에 로그인되어 있지 않아 PR #{number}를 읽지 못했습니다. 터미널에서 {command}을 실행한 뒤 다시 여세요.",
+    "prReviewReadFailed": "GitHub에서 PR #{number}를 읽지 못했습니다. 잠시 뒤 다시 여세요."
   },
   "QuickOpen": {
     "title": "빠른 열기",
@@ -1732,6 +1770,11 @@
     "editHint": "단축키를 선택하고 새 키 조합을 누르세요. Esc로 취소합니다.",
     "capture": "단축키 입력…",
     "reset": "기본 단축키로 초기화",
+    "resetConfirm": {
+      "title": "바꾼 단축키 {count}개를 기본으로 되돌리시겠습니까?",
+      "keep": "그대로 두기",
+      "reset": "초기화"
+    },
     "reserved": "Ctrl(Mac은 Command)과 문자 또는 기호를 조합하세요. 편집·브라우저·시스템 단축키는 사용할 수 없습니다.",
     "conflict": "다른 명령에서 사용 중인 단축키입니다. 다른 조합을 선택하세요.",
     "saveFailed": "이 기기에 단축키를 저장하지 못했습니다.",
@@ -3292,7 +3335,6 @@
     "closeOptions": "요청 옵션 닫기",
     "activeOptions": "선택한 요청 옵션",
     "executionOptions": "진행 방식",
-    "appliesSession": "이 대화에 저장 · 이후 요청에도 적용",
     "appliesNext": "다음 요청에만 적용",
     "scopeOptions": "범위",
     "addToRequest": "요청에 추가",
@@ -3325,14 +3367,15 @@
       "setup": "준비 명령을 먼저 실행합니다",
       "lastTime": "지난번 {duration}",
       "needsRepo": "신뢰한 Git 저장소가 필요합니다.",
-      "direct": "읽기 전용",
+      "direct": "원본 폴더",
       "making": "워크트리 만드는 중…",
       "openOutput": "출력 보기",
       "tryAgain": "다시 시도",
-      "sendReadOnly": "읽기 전용으로 보내기",
       "createFailed": "워크트리를 만들지 못했습니다: {message}",
       "setupFailed": "{reason, select, command_failed {준비 명령이 실패했습니다(종료 코드 {code}).} command_timeout {준비 명령이 30분을 넘겼습니다.} stopped {준비를 멈췄습니다.} trust_revoked {신뢰를 꺼서 준비가 멈췄습니다.} launch_failed {준비 명령을 시작하지 못했습니다.} other {준비가 끝나지 않았습니다.}}",
-      "removeFailed": "워크트리를 지우지 못했습니다: {message}"
+      "removeFailed": "워크트리를 지우지 못했습니다: {message}",
+      "directHint": "프로젝트 원본 폴더에서 바로 일합니다. 파일 도구는 읽기만 하고, 명령은 폴더를 바꿀 수 있습니다.",
+      "sendDirect": "원본 폴더로 보내기"
     },
     "attachmentHash": "내용 해시 (SHA-256)",
     "sendAs": {
@@ -3594,7 +3637,6 @@
     "unregisteredCheck": "등록되지 않은 검사: {id}",
     "noProjectChecks": "이 프로젝트에는 등록한 검사가 없습니다.",
     "projectChecks": "등록 검사",
-    "manageChecks": "폴더 및 도구에서 명령 등록",
     "checkTrustHint": "실행할 명령을 확인한 뒤 신뢰하세요. 이 컴퓨터에서 네이티브 코드를 실행합니다. 실행 파일·스크립트·의존성 잠금 파일이 바뀌면 다시 승인을 받습니다.",
     "reviewCheck": "{name} 실행 검토",
     "trustCheck": "이 실행 신뢰",
@@ -4315,6 +4357,8 @@
       "before_run": "실행 전",
       "after_run": "실행 후",
       "before_restore": "복구 전",
+      "before_checkpoint_restore": "체크포인트 복구 전",
+      "before_request": "요청 전",
       "hunk_proposal": "선택 변경 제안",
       "runtime": "실행 경계"
     },
@@ -5606,6 +5650,7 @@
     "output": "{script} 출력",
     "empty": "패키지 스크립트 없음",
     "noCopy": "이 대화에는 워크트리가 없습니다.",
+    "failedWithCode": "실패 · 종료 코드 {code}",
     "state": {
       "running": "실행 중",
       "succeeded": "종료됨",
@@ -5896,7 +5941,12 @@
       "finding": "검토 지적",
       "fork": "갈라 나온 정의"
     },
-    "pendingCount": "검토할 변경 제안 {count, plural, other {#개}}"
+    "pendingCount": "검토할 변경 제안 {count, plural, other {#개}}",
+    "titles": {
+      "replace": "‘{query}’ 바꾸기",
+      "inverse": "되돌리기: {title}",
+      "inverseAlone": "적용한 변경 되돌리기"
+    }
   },
   "GitConflicts": {
     "title": "충돌 해결",
@@ -6655,6 +6705,54 @@
       "CANCELLED": "준비되면 메시지를 다시 보내세요."
     }
   },
+  "Errors": {
+    "invalid": "보낸 값 가운데 Corral이 받지 못하는 것이 있습니다. 값을 확인한 뒤 다시 시도하세요.",
+    "archiveRetired": "예전 형식의 보관 파일이라 가져올 수 없습니다.",
+    "graph": "크루의 구성에 문제가 있어 시작하지 않았습니다. 크루를 열어 확인하세요.",
+    "denied": "여기서는 허용되지 않은 일입니다.",
+    "trust": "이 폴더를 신뢰한 뒤에 도구를 설정할 수 있습니다.",
+    "mcpPolicy": "MCP 서버는 ‘신뢰한 네이티브 확장’ 정책의 하네스에서만 쓸 수 있습니다.",
+    "gitAuthor": "커밋에 쓸 Git 작성자가 없습니다. 이름과 이메일을 적으세요.",
+    "prRead": "GitHub에서 PR을 읽지 못했습니다.",
+    "ghMissing": "GitHub CLI(gh)가 설치되어 있지 않아 GitHub를 읽지 못했습니다.",
+    "ghSignedOut": "GitHub에 로그인되어 있지 않습니다. 터미널에서 {command}을 실행하세요.",
+    "gitMissing": "Git을 찾지 못했습니다. Git을 설치하거나 서버의 PATH를 확인하세요.",
+    "cloneAuth": "저장소가 접근을 거절했습니다. 로그인 정보, SSH 키, 접근 권한을 확인하세요.",
+    "cloneNotFound": "그 주소에서 저장소를 찾지 못했습니다.",
+    "cloneNetwork": "원격 저장소에 닿지 못했습니다. 네트워크를 확인한 뒤 다시 시도하세요.",
+    "cloneExists": "그 폴더가 이미 있습니다. 새 폴더 경로를 적으세요.",
+    "cloneUnwritable": "그 위치에 폴더를 만들 수 없습니다. 권한과 남은 공간을 확인하거나 다른 위치를 고르세요.",
+    "cloneCancelled": "복제를 취소했습니다.",
+    "cloneTimeout": "복제가 기한 안에 끝나지 않았습니다.",
+    "cloneFailed": "복제를 끝내지 못했습니다.",
+    "changed": "그사이 상태가 바뀌었습니다. 지금 상태를 확인한 뒤 다시 시도하세요.",
+    "duplicate": "같은 요청이 다른 내용으로 이미 들어가 있어 받지 않았습니다.",
+    "unsupported": "여기서는 할 수 없는 일입니다.",
+    "notFound": "대상을 찾지 못했습니다. 지워졌거나 옮겨졌을 수 있습니다.",
+    "ended": "이미 끝난 대상이라 적용하지 못했습니다.",
+    "busy": "다른 일이 이 워크트리를 쓰고 있습니다. 끝난 뒤 다시 시도하세요.",
+    "terminalActive": "터미널이 이 워크트리를 쓰고 있습니다. 터미널을 멈춘 뒤 다시 시도하세요.",
+    "terminalUnconfirmed": "터미널이 끝났는지 확인되지 않아 워크트리를 지키고 있습니다.",
+    "capacity": "지금은 동시에 돌릴 자리가 없습니다. 잠시 뒤 다시 시도하세요.",
+    "criteria": "완료 기준은 실행이 도는 동안 바꿀 수 없습니다. 새 요청과 함께 바꾸세요.",
+    "limit": "한도를 넘어 받지 않았습니다.",
+    "rate": "요청이 한꺼번에 너무 많았습니다. 잠시 뒤 다시 시도하세요.",
+    "storage": "Corral이 기록을 읽거나 쓰지 못했습니다. 잠시 뒤 다시 시도하세요.",
+    "session": "이 창의 연결이 만료되었습니다. 지금의 시작 링크를 열거나 데스크톱 앱에서 작업 공간을 다시 여세요.",
+    "origin": "이 창에서 보낸 요청을 Corral이 받지 않았습니다. 페이지를 새로 고친 뒤 다시 시도하세요.",
+    "policy": "정책이 이 일을 허용하지 않습니다.",
+    "model": "이 일에 쓸 모델이 연결되어 있지 않습니다. 설정 › 모델에서 연결하세요.",
+    "outcomeUnknown": "응답을 받지 못해 요청이 들어갔는지 알 수 없습니다.",
+    "sharedConfig": "저장소가 함께 쓰는 설정이라 여기서 바꿀 수 없습니다.",
+    "worktree": "워크트리가 있는 대화에서만 할 수 있습니다.",
+    "unreachable": "Corral 서버에 닿지 못했습니다. 잠시 뒤 다시 시도하세요.",
+    "other": "일을 끝내지 못했습니다. 다시 시도하세요.",
+    "actions": {
+      "openFolderSettings": "폴더 및 도구 열기",
+      "changePolicy": "정책 바꾸기",
+      "openHarness": "하네스 열기"
+    }
+  },
   "RunIdentity": {
     "unnamed": "실행",
     "number": "실행 #{number}",
@@ -6699,7 +6797,10 @@
       "review": "검토",
       "approval": "승인",
       "check": "검사",
-      "task": "작업"
+      "task": "작업",
+      "check_result": "검사 결과",
+      "criteria_before": "바뀌기 전 완료 기준",
+      "criteria_after": "바뀐 완료 기준"
     },
     "reason": {
       "required_tasks_completed": "필수 작업 완료",
@@ -6709,6 +6810,8 @@
       "review_checks_failed": "검사 결과 수정 필요",
       "criteria_changed": "검토 기준 변경",
       "inconclusive_review_approval": "판단 보류 후 승인",
+      "review_recheck_once": "판단 보류 후 한 회차 더",
+      "criteria_recheck_once": "검토 기준 변경 후 한 회차 더",
       "external_policy": "외부 분기 정책",
       "model_route": "라우터가 고른 길",
       "human_route": "사용자가 고른 길",
@@ -7181,6 +7284,12 @@
     "loadFailed": "복제 작업을 불러오지 못했습니다.",
     "startFailed": "복제를 시작하지 못했습니다.",
     "cancelFailed": "복제를 취소하지 못했습니다.",
+    "state": {
+      "receiving": "받는 중",
+      "checkingOut": "파일을 꺼내는 중",
+      "completed": "복제했습니다",
+      "interrupted": "서버가 다시 시작해 복제가 끊겼습니다."
+    },
     "cleanupFailed": "미완료 폴더를 정리하지 못했습니다."
   },
   "ModelSelect": {
