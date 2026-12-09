@@ -22,8 +22,12 @@ export const GitRefPageQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export type GitRefPageQuery = z.infer<typeof GitRefPageQuery>;
+export interface GitRefTip {
+  ref: string;
+  commit: string;
+}
 export interface GitRefPage {
-  refs: { ref: string; commit: string }[];
+  refs: GitRefTip[];
   nextOffset: number | null;
   truncated: boolean;
 }
@@ -212,7 +216,13 @@ export type GitWriteResult = (
       signed?: boolean;
       hooksRan?: boolean;
     }
-  | { kind: 'error'; code: ErrorCode; message: string; reason?: GitWriteFailure }
+  | {
+      kind: 'error';
+      code: ErrorCode;
+      message: string;
+      reason?: GitWriteFailure;
+      rebaseTarget?: GitRefTip;
+    }
 ) & { intent: GitWriteIntent };
 export interface GitOperation extends WorkbenchOperation {
   kind: `git.${GitWriteCommand['kind']}`;

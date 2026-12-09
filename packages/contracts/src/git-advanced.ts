@@ -4,10 +4,12 @@ import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import {
   GitAuthor,
+  GitBranchRef,
   GitDiffRequest,
   type GitFileSide,
   GitOid,
   type GitOperationAuthor,
+  type GitRefTip,
 } from './user-git.ts';
 import { type WorkbenchOperation, WorkspaceTarget } from './workbench.ts';
 
@@ -57,6 +59,7 @@ export interface GitSequenceState {
   conflicts: string[];
   ownerOperationId: string | null;
   localBranches: { name: string; oid: string }[];
+  upstream?: GitRefTip;
 }
 export const GitConflictRequest = z.strictObject({
   target: WorkspaceTarget,
@@ -91,14 +94,25 @@ const Branch = z
   .min(1)
   .max(250)
   .regex(/^[^-\s][^\s]*$/);
+const branchStart = SequenceBase.extend({
+  branch: Branch,
+  branchCommit: GitOid,
+  runHooks: z.boolean(),
+  author: GitAuthor.optional(),
+});
 export const GitSequenceCommand = z.discriminatedUnion('kind', [
-  SequenceBase.extend({
-    kind: z.enum(['merge', 'rebase']),
-    branch: Branch,
-    branchCommit: GitOid,
-    runHooks: z.boolean(),
-    author: GitAuthor.optional(),
-  }),
+  branchStart.extend({ kind: z.literal('merge') }),
+  branchStart
+    .extend({
+      kind: z.literal('rebase'),
+      branch: z.string().min(1).max(1024),
+      branchSource: z.literal('remote_tracking').optional(),
+    })
+    .refine((c) =>
+      c.branchSource
+        ? c.branch.startsWith('refs/remotes/') && GitBranchRef.safeParse(c.branch).success
+        : Branch.safeParse(c.branch).success,
+    ),
   SequenceBase.extend({
     kind: z.literal('continue'),
     runHooks: z.boolean(),

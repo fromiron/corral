@@ -1460,3 +1460,85 @@ it('lists branch candidates and pins a new copy and its apply baseline to the se
     db.close();
   }
 });
+
+it.each([false, true])(
+  'rebases a divergent pull onto its fetched tracking commit, including conflict resolution (%s)',
+  async (conflicts) => {
+    const f = await fixture({ clock: new FakeClock() }, true);
+    const copy = f.copies[0]!,
+      remote = join(f.root, 'remote.git');
+    git(f.original, 'init', '--bare', '-q', remote);
+    git(f.original, 'remote', 'add', 'origin', remote);
+    git(f.original, 'push', '-q', 'origin', 'HEAD:refs/heads/release');
+    const branch = git(copy.path, 'branch', '--show-current').toString().trim();
+    git(copy.path, 'branch', '--set-upstream-to', 'origin/release', branch);
+    git(copy.path, 'branch', 'origin/release', 'HEAD');
+    writeFileSync(join(f.original, conflicts ? 'a.txt' : 'remote.txt'), 'upstream\n');
+    git(f.original, 'add', '.');
+    git(f.original, 'commit', '-qm', 'Remote');
+    git(f.original, 'push', '-q', 'origin', 'HEAD:refs/heads/release');
+    const upstream = git(f.original, 'rev-parse', 'HEAD').toString().trim();
+    writeFileSync(join(copy.path, 'a.txt'), 'local\n');
+    git(copy.path, 'add', '.');
+    git(copy.path, 'commit', '-qm', 'Local');
+    const before = await f.workspaces.gitSequence(copy.sessionId);
+    const cmd = {
+      kind: 'pull' as const,
+      operationId: 'ff_pull',
+      target: before.target,
+      expect: { head: before.head, indexHash: before.indexHash },
+      remote: 'origin',
+      branch: 'release',
+    };
+    const pull = await f.workspaces.gitChange(copy.sessionId, cmd);
+    const ref = 'refs/remotes/origin/release';
+    expect
+      .soft(pull)
+      .toMatchObject({
+        state: 'failed',
+        result: { reason: 'non_fast_forward', rebaseTarget: { ref, commit: upstream } },
+      });
+    const sequence = await f.workspaces.gitSequence(copy.sessionId);
+    expect.soft(sequence).toMatchObject({ upstream: { ref, commit: upstream } });
+    const start = {
+      ...sequenceBasis(sequence, 'rebase_remote'),
+      kind: 'rebase' as const,
+      branchSource: 'remote_tracking' as const,
+      branch: ref,
+      branchCommit: upstream,
+      runHooks: false,
+      author: supplied,
+    };
+    const stale = await f.workspaces.changeGitSequence(copy.sessionId, {
+      ...start,
+      operationId: 'stale_remote',
+      branchCommit: before.head!,
+    });
+    expect(stale).toMatchObject({
+      state: 'failed',
+      result: { error: { code: 'REVISION_CONFLICT' } },
+    });
+    const out = await f.workspaces.changeGitSequence(copy.sessionId, start);
+    expect(out).toMatchObject({
+      state: 'succeeded',
+      result: { kind: conflicts ? 'conflicted' : 'applied' },
+    });
+    if (conflicts) {
+      writeFileSync(join(copy.path, 'a.txt'), 'resolved\n');
+      git(copy.path, 'add', 'a.txt');
+      const stopped = await f.workspaces.gitSequence(copy.sessionId);
+      const end = await f.workspaces.changeGitSequence(copy.sessionId, {
+        ...sequenceBasis(stopped, 'finish_remote'),
+        kind: 'continue',
+        runHooks: false,
+      });
+      expect(end).toMatchObject({
+        state: 'succeeded',
+        result: { kind: 'applied', sequence: null },
+      });
+    }
+    expect(git(copy.path, 'rev-parse', 'HEAD^').toString().trim()).toBe(upstream);
+    expect(await f.workspaces.gitChange(copy.sessionId, cmd)).toEqual(pull);
+    expect(await f.workspaces.changeGitSequence(copy.sessionId, start)).toEqual(out);
+  },
+);

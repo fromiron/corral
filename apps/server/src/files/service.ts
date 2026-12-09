@@ -220,7 +220,7 @@ import {
   rebaseStart,
   rewrittenPush,
 } from './user-git-lease.ts';
-import { readGitRefs, resolveGitBranch } from './user-git-refs.ts';
+import { fetchedRebaseTarget, readGitRefs, resolveGitBranch } from './user-git-refs.ts';
 import {
   planGitSequence,
   readGitConflict,
@@ -5145,6 +5145,13 @@ export class WorkspaceService implements FileTools {
             (current.sequence?.identity ?? null) !== command.sequenceIdentity
           )
             throw new ToolRefusal('REVISION_CONFLICT', 'Git changed while preparing the operation');
+          if (
+            command.kind === 'rebase' &&
+            command.branchSource === 'remote_tracking' &&
+            (await resolveGitBranch(root, command.branch).catch(() => null)) !==
+              command.branchCommit
+          )
+            throw new ToolRefusal('REVISION_CONFLICT', 'tracking_ref_changed');
           if (command.kind === 'rebase' && current.head)
             result.rebaseStart = await rebaseStart(root, current.head, command.branchCommit);
           if (command.kind === 'merge') setCommitReflogAction(planned.plan, requestHash);
@@ -5873,6 +5880,17 @@ export class WorkspaceService implements FileTools {
                   ? 'cancelled'
                   : 'failed'
                 : 'uncertain';
+        }
+        if (
+          command.kind === 'pull' &&
+          state === 'failed' &&
+          result.kind === 'error' &&
+          result.reason === 'non_fast_forward'
+        ) {
+          const target = await fetchedRebaseTarget(root, command.remote, command.branch).catch(
+            () => undefined,
+          );
+          if (target) result.rebaseTarget = target;
         }
         try {
           this.workbenchOperations.finish(command.operationId, state, result, {
