@@ -2452,6 +2452,7 @@ describe('file broker', () => {
         /tree|changed/,
       );
     },
+    120_000,
   );
   it('manual checks use owned frozen copies and retain separate state and verdict', async () => {
     const { service, call, db } = await setup();

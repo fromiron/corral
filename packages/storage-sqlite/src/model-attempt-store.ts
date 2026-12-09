@@ -31,6 +31,13 @@ export class SqliteModelAttemptStore implements ModelAttemptStore {
   put(raw: ModelAttempt) {
     const next = ModelAttempt.parse(raw);
     this.db.transaction(() => {
+      const owner = next.intent.owner;
+      if (
+        owner.kind === 'draft' &&
+        owner.sessionId &&
+        !this.db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(owner.sessionId)
+      )
+        return;
       const previous = this.get(next.attemptId);
       if (
         previous &&

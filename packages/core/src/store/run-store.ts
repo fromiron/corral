@@ -6,6 +6,7 @@ import type {
   ConversationTurn,
   CorralDefinition,
   EffectiveHarnessSnapshot,
+  ImageAttachment,
   ImageGenerationProfile,
   MeetingHandoffOrigin,
   MeetingRunOrigin,
@@ -17,6 +18,7 @@ import type {
   Receipt,
   ResumedFrom,
   RunEvent,
+  RunReference,
   RunStatus,
 } from '@corral/contracts';
 import type { RunProjection } from '../projection.ts';
@@ -63,6 +65,7 @@ export interface RunSnapshot {
   /** where this Run's copied session turns came from; the text is its own record. */
   conversation?: ContinuedConversation;
   authoredRequest?: string;
+  requestReferences?: RunReference[];
   continuationTarget?: ProviderContinuationTarget;
   providerHandoff?: ProviderHandoffMetadata;
   startedAt: string;
@@ -106,6 +109,19 @@ export interface RunSummary {
 
 export interface StoredConversationTurn extends ConversationTurn {
   artifactVersionId: string | null;
+}
+
+export interface DraftConversationContext {
+  turns: StoredConversationTurn[];
+  results: {
+    runId: string;
+    artifactVersionId: string;
+    name: string;
+    version: number;
+    text: string;
+    image?: ImageAttachment;
+  }[];
+  runReferences: { runId: string; status: RunStatus }[];
 }
 
 export interface ConversationGrantKey {
