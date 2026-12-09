@@ -63,7 +63,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | ID | 항목 | 주체 | 고칠 명세 | 의존 | 상태 |
 |---|---|---|---|---|---|
 | M1-1 | 사람을 부른 횟수 재기(신뢰한 워크트리 / 원본 폴더 직접 / 새 프로젝트) | 작업자 P | (테스트 지표) | 없음 | 병합됨 |
-| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 재확인: 다시 짜기. 받은 지적(재확인 2·3의 Hashline·8의 출처·9·11) 고치는 중 |
+| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 재확인에서 받은 지적(2·3의 Hashline·8의 출처·9·11)과 이미지·검색 중개 고침, 병합됨(`6e8cd1a7d`), 다음 재확인 중 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 병합됨, 리뷰 중 |
 | M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 재확인 끝: 남은 지적 7은 받지 않음(아래 리뷰 기록) |
@@ -194,7 +194,10 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 근거의 뜻: 근거는 "허락됐다"는 기록이다. 허락과 대상의 유효성을 정하는 확인(정책, 신뢰, 실행 지문, 비밀 재검증, 쓰기 lease, 고정된 계획, 살아 있는 대상) 뒤, 효과 앞에 남는다. 용량 부족, 실행과 겹친 취소, spawn 실패 같은 운영상의 거절은 근거 뒤에 올 수 있고 그 호출의 종료 이벤트가 말한다. 뒤에 권한을 다시 쓰는 기능은 근거의 종류에 기대고, 효과가 일어났는지에 기대지 않는다.
 - 대상의 이름: `target.name`은 같은 호출의 `tool.requested`가 드러낸 인자에서만 온다. 가려진 대상은 이름이 없고, 가려진 프로젝트 도구·이미지 프로필의 ID는 `target_<sha256>`이다.
 - 옛 기록: 0069 단계가 한 번에 정리한다. 모든 근거를 그 Run의 기록으로 증명할 수 있는 Run은 남는다(옛 명시 모드는 출처 `request`, 값 없음은 `legacy`/`builtin`). 하나라도 증명할 수 없으면 그 Run과 딸린 것을 지운다. 지워진 요청과 기록은 대화에서 사라지고 대화는 그대로 열린다. 옛 비교는 받아들여진 쪽과 원래 요청 해시로 값을 정하고, 근거가 없으면 `ask`/`builtin`이다.
-- 옛 보관 파일: `POST /api/v1/history/import`가 HTTP 422 `ARCHIVE_FORMAT_RETIRED`로 거절한다.
+- 옛 기록의 딸린 것: 물러나는 Run이 만든 산출물 버전을 쓴 Run과, 그 Run에서 갈라진 Run(포크, 다시 실행, 이어가기)만 함께 물러난다. 같은 첨부를 입력으로 썼을 뿐인 Run은 남는다. 남은 옛 비교의 양쪽은 같은 모드와 출처를 싣는다.
+- 중개의 순서(이미지, 검색, 문서): 이미지 생성은 참조·프로필·끝점·자격 증명을 확인한 뒤 제공자에 보내기 직전에 근거를 남긴다. 로컬 문서는 내용을 넘기기 전에, 원격 읽기와 검색은 검증된 첫 HTTP 요청 전에 한 번 남긴다(리디렉션은 같은 근거 아래에서 대상만 다시 확인). 근거를 남기지 못하면 요청도 검색 할당량 소비도 없다. Hashline의 "아직 안 본 줄" 응답도 원문을 넘기기 전에 근거를 남긴다.
+- 종료 이벤트의 까닭: `tool.finished.error`는 정해진 값만 싣는다. `input_refused`(입력 확인이나 허락에서 거절), `input_response_failed`(허락됐으나 쓸 수 있는 응답을 받지 못함), `input_cancelled`, `input_timeout`, `check_not_started`(검사가 시작되지 못함), `check_capacity`(호스트 용량, `errorCode`는 `RESOURCE_CAPACITY`). 예외 문장과 요청 내용은 싣지 않는다. 시작하지 못한 검사는 실패로 끝나고, 돌아서 실패 판정을 낸 검사는 성공으로 끝나며 판정이 `fail`이다. 화면은 이 둘을 다르게 말한다.
+- 옛 보관 파일: `POST /api/v1/history/import`가 HTTP 422 `ARCHIVE_FORMAT_RETIRED`로 거절한다(옛 시작 이벤트에 모드가 적혀 있든 없든). 형식이 틀린 지금의 보관 파일은 400 `SCHEMA_INVALID`.
 - 설정 훅의 거절: `usePermissionSetting`은 `ApiError`(`.code`, `.status`)로 거절한다. 낡은 저장은 현재 값을 다시 읽은 뒤 원래 오류로 거절한다.
 
 ## 4. UX 재량 기록
