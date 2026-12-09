@@ -15,10 +15,10 @@ import {
   type SimpleStreamOptions,
 } from '@earendil-works/pi-ai';
 import { z } from 'zod';
-import type { Channel } from './channel.ts';
+import type { Channel, ModelTransportStatus } from './channel.ts';
+import { modelDispatch } from './model-dispatch.ts';
 import { providerFailure } from './ported/dsh/retry.ts';
 import { reasoningRequest, requestOutputCap } from './reasoning.ts';
-import { providerRequestFence } from './request-fence.ts';
 
 const LIMIT = 16 * 1024 * 1024;
 const id = z
@@ -73,6 +73,7 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
   } | null = null;
   let stopped = false;
   let lastSequence = 0;
+  let reportHandoff: ((id: string, status: ModelTransportStatus) => Promise<void>) | undefined;
   let outbox = Promise.resolve();
   const handlers: ((frame: unknown) => void)[] = [];
   const stop = () => {
@@ -174,8 +175,15 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
           delivery = sendOut(value);
         });
       };
+      const handoff = (status: ModelTransportStatus) =>
+        reportHandoff?.(allowed.modelCallId, status);
+      const transport = modelDispatch(
+        options.model,
+        request.abort.signal,
+        () => handoff('started'),
+        handoff,
+      );
       try {
-        const fence = providerRequestFence(options.model, undefined, request.abort.signal);
         // No worker-provided URL, headers, key, output limit or provider-specific options.
         const resolved = reasoningRequest(
           options.model,
@@ -188,28 +196,28 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
             sessionId: allowed.sessionId,
             cacheRetention: allowed.cacheRetention,
             maxRetries: 0,
-            ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
+            ...transport.options,
             signal: request.abort.signal,
             onResponse: async (received) => {
               response = { status: received.status, headers: new Headers(received.headers) };
-              await notifyResponse(received.status);
+              await Promise.all([transport.started(), notifyResponse(received.status)]);
             },
-            onPayload: async (payload) => {
-              if (request.abort.signal.aborted || stopped) throw new Error('cancelled');
-              const accepted = await new Promise<boolean>((resolve) => {
-                if (!active || active.id !== request.id) {
-                  resolve(false);
-                  return;
-                }
-                active.payload = resolve;
-                send({ type: 'payload', payload });
-              });
-              if (!accepted || request.abort.signal.aborted || stopped)
-                throw new Error('provider payload refused');
-              payloadApproved = true;
-              fence?.approve(payload, (status) => notifyResponse(status));
-              return payload;
-            },
+            onPayload: (payload) =>
+              transport.validate(async () => {
+                if (request.abort.signal.aborted || stopped) throw new Error('cancelled');
+                const accepted = await new Promise<boolean>((resolve) => {
+                  if (!active || active.id !== request.id) {
+                    resolve(false);
+                    return;
+                  }
+                  active.payload = resolve;
+                  send({ type: 'payload', payload });
+                });
+                if (!accepted || request.abort.signal.aborted || stopped)
+                  throw new Error('provider payload refused');
+                payloadApproved = true;
+                return payload;
+              }, notifyResponse),
           },
           allowed.reasoning,
         );
@@ -222,6 +230,7 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
         let terminal: AssistantMessageEvent | undefined;
         try {
           for await (const event of stream) {
+            await transport.event(event);
             if (event.type !== 'done' && event.type !== 'error') responseStarted = true;
             // Provider exceptions can include authentication headers; never pass diagnostic bodies.
             const safeEvent =
@@ -252,6 +261,7 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
         send({ type: 'end' });
         await delivery;
       } catch (error) {
+        await transport.failure();
         if (active === request) active = null;
         send({ type: 'failed', failure: providerFailure(error, response) });
       } finally {
@@ -260,6 +270,9 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
     })();
   });
   return {
+    onModelTransport: (handler) => {
+      reportHandoff = handler;
+    },
     send: (raw) => {
       const frame = raw as { type?: string };
       if (frame.type === 'permit') {

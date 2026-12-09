@@ -68,6 +68,7 @@ async function boot(root: string, turns = 1) {
   const interrupted: string[] = [];
   const agents: AgentAdapter = {
     async start(input, host) {
+      let cancelled = false;
       const handle = await scripted.start(input, {
         ...host,
         modelRequestDispatched: async (id) => {
@@ -76,6 +77,7 @@ async function boot(root: string, turns = 1) {
             beforeDispatch = undefined;
             pause.entered.open();
             await pause.resume.wait();
+            if (cancelled) throw new Error('provider connection closed without a handoff report');
             if (pause.refuse) {
               await host.modelRequestNotDispatched?.(id, 'adapter_refused');
               throw new Error('fixture refused provider payload');
@@ -86,6 +88,10 @@ async function boot(root: string, turns = 1) {
       });
       return {
         ...handle,
+        cancel: (reason) => {
+          cancelled = true;
+          return handle.cancel(reason);
+        },
         interrupt: (d) => {
           if (refuseInterrupt) throw new Error('private adapter detail');
           interrupted.push(d.directiveId);
@@ -1107,8 +1113,10 @@ async function steerQueueFixture(turns = 2, autoStart = false) {
     dispatchCount(directiveId: string) {
       const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
       try {
-        return new SqliteRunStore(db).readEvents(runId, 0).filter(e =>
-          e.type === 'directive.dispatched' && e.payload.directiveId === directiveId).length;
+        return new SqliteRunStore(db)
+          .readEvents(runId, 0)
+          .filter((e) => e.type === 'directive.dispatched' && e.payload.directiveId === directiveId)
+          .length;
       } finally {
         db.close();
       }
@@ -1360,10 +1368,14 @@ it('restores the original queue position when the provider confirms a pre-transp
   expect(waiting?.steering?.status).toBe('accepted');
   const id = receipt.queuedSteering.directiveId;
   expect(final.directives[id]?.status).toBe('not_delivered');
-  expect((await s.repository.getSession(s.sessionId))?.entries.filter(e => e.state === 'queued')
-    .map(e => e.entryId)).toEqual([earlier.entryId, selected.entryId, later.entryId]);
+  expect(
+    (await s.repository.getSession(s.sessionId))?.entries
+      .filter((e) => e.state === 'queued')
+      .map((e) => e.entryId),
+  ).toEqual([earlier.entryId, selected.entryId, later.entryId]);
   expect((await s.entryOf(s.sessionId, selected.entryId))?.steering).toMatchObject({
-    status: 'not_delivered', reason: 'adapter_refused',
+    status: 'not_delivered',
+    reason: 'adapter_refused',
   });
   expect(s.dispatchCount(id)).toBe(0);
   expect((await s.sendNow(command)).body).toEqual(receipt);

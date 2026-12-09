@@ -397,8 +397,8 @@ describe('a target that ends before it reads the directive', () => {
     await writer.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
     await writer.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
     expect(s.directive('unsent')?.status).toBe('not_delivered');
-    expect(s.events().filter(e => e.type === 'directive.undelivered')).toHaveLength(1);
-    expect(s.events().filter(e => e.type === 'directive.dispatched')).toHaveLength(0);
+    expect(s.events().filter((e) => e.type === 'directive.undelivered')).toHaveLength(1);
+    expect(s.events().filter((e) => e.type === 'directive.dispatched')).toHaveLength(0);
   });
 
   it('a directive on a request whose start was never seen is delivery_unknown when the target ends', async () => {

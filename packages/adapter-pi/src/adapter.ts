@@ -183,6 +183,15 @@ class WorkerExecution {
         { cause: error },
       );
     }
+    this.channel.onModelTransport?.((id, status) => {
+      const recorded = this.queue.then(async () => {
+        if (this.state === 'done' || this.pendingSettlement) return;
+        if (status === 'started') await this.host.modelRequestDispatched?.(id);
+        else await this.host.modelRequestNotDispatched?.(id, status);
+      });
+      this.queue = recorded.catch(() => this.violation());
+      return recorded;
+    });
     this.channel.onFrame((raw) => {
       this.queue = this.queue.then(() => this.receive(raw)).catch(() => this.violation());
     });
@@ -639,10 +648,15 @@ class WorkerExecution {
         }
         return;
       }
+      case 'request_not_dispatched':
+        if (!this.channel.onModelTransport)
+          await this.host.modelRequestNotDispatched?.(frame.modelCallId, frame.reason);
+        return;
       case 'request_dispatched':
         if (this.resources && !('requestId' in frame)) return this.violation();
         try {
-          await this.host.modelRequestDispatched?.(frame.modelCallId);
+          if (!this.channel.onModelTransport)
+            await this.host.modelRequestDispatched?.(frame.modelCallId);
           if ('requestId' in frame) this.send({ type: 'ack', requestId: frame.requestId });
         } catch (error) {
           if ('requestId' in frame)

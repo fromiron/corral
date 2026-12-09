@@ -1,10 +1,11 @@
+import { Gate } from '@corral/testkit';
 import {
   createAssistantMessageEventStream,
   createFauxCore,
   fauxAssistantMessage,
   normalizeContext,
 } from '@earendil-works/pi-ai';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { memoryChannelPair } from '../src/channel.ts';
 import { modelBridgeChannel, workerModelBridge } from '../src/model-bridge.ts';
 import { LEGACY_PROTOCOL_VERSION } from '../src/protocol.ts';
@@ -86,6 +87,54 @@ it('the host keeps credentials and permit limits, refuses changed payloads and r
   worker.send({ bridge: 'model', type: 'request', id: 'stream_3', context: { messages: [] } });
   await exited;
   expect(calls).toHaveLength(2);
+});
+
+it('the host records the validated HTTP handoff before a response or worker acknowledgment', async () => {
+  const pair = memoryChannelPair();
+  const model = {
+    ...createFauxCore({}).getModel(),
+    api: 'openai-completions',
+    baseUrl: 'https://fixture.invalid',
+  };
+  const order: string[] = [];
+  const response = new Gate();
+  const fakeFetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    order.push('fetch');
+    await response.wait();
+    return new Response('{}');
+  });
+  try {
+    const channel = modelBridgeChannel(pair.host, {
+      model,
+      streamFn: async (_model, _context, options) => {
+        const payload = { model: model.id };
+        await options?.onPayload?.(payload, model);
+        await options?.fetch?.(`${model.baseUrl}/chat/completions`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        const stream = createAssistantMessageEventStream();
+        const message = fauxAssistantMessage('answer');
+        stream.push({ type: 'done', reason: 'stop', message });
+        return stream;
+      },
+    });
+    channel.onModelTransport?.(async (id, status) => {
+      order.push(`${id}/${status}`);
+    });
+    const bridge = workerModelBridge(pair.worker);
+    channel.send({ type: 'permit', modelCallId: 'call_1', apiKey: null, maxOutputTokens: 16 });
+    await Promise.resolve();
+    const stream = bridge.streamFn(model, normalizeContext({ messages: [] }), {});
+    await vi.waitFor(() => expect(fakeFetch).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(order).toEqual(['fetch', 'call_1/started']));
+    response.open();
+    expect((await stream.result()).stopReason).toBe('stop');
+    expect(order).toEqual(['fetch', 'call_1/started']);
+  } finally {
+    response.open();
+    fakeFetch.mockRestore();
+  }
 });
 
 it('ignores a late onResponse after per-stream cancel so the next permit still runs', async () => {

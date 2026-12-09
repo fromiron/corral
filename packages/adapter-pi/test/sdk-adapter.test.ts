@@ -1911,16 +1911,7 @@ describe('SDK worker through the product adapter (H2)', () => {
       const evidence: string[] = [];
       const dispatches: string[] = [];
       const run = runtime(
-        [async (context, options, _state, model) => {
-          await options?.onPayload?.(
-            { system: getCurrentSystemPrompt(context.messages), messages: context.messages },
-            model,
-          );
-          if (options?.signal?.aborted) throw new Error('fixture cancelled');
-          dispatches.push('local send');
-          await options?.onResponse?.({ status: 200, headers: {} }, model);
-          return fauxAssistantMessage('Done.');
-        }],
+        [],
         '',
         {
           recordProviderPayload: async () => {
@@ -1928,8 +1919,40 @@ describe('SDK worker through the product adapter (H2)', () => {
             await release.wait();
             if (decision === 'refused') throw new Error('fixture rejected payload');
           },
-          modelRequestDispatched: async (id) => { evidence.push(id); },
-          modelRequestNotDispatched: async (id, reason) => { evidence.push(`${id}/${reason}`); },
+          modelRequestDispatched: async (id) => {
+            evidence.push(id);
+          },
+          modelRequestNotDispatched: async (id, reason) => {
+            evidence.push(`${id}/${reason}`);
+          },
+        },
+        undefined,
+        undefined,
+        [],
+        {},
+        () => async (model, context, options) => {
+          const stream = createAssistantMessageEventStream();
+          const answer = fauxAssistantMessage('Done.');
+          stream.push({ type: 'start', partial: answer });
+          void (async () => {
+            try {
+              await options?.onPayload?.(
+                {
+                  system: getCurrentSystemPrompt(context.messages),
+                  messages: context.messages,
+                },
+                model,
+              );
+              if (options?.signal?.aborted) throw new Error('fixture cancelled');
+              dispatches.push('local send');
+              await options?.onResponse?.({ status: 200, headers: {} }, model);
+              stream.push({ type: 'done', reason: 'stop', message: answer });
+            } catch {
+              const error = { ...answer, stopReason: 'error' as const };
+              stream.push({ type: 'error', reason: 'error', error });
+            }
+          })();
+          return stream;
         },
       );
       const handle = await run.adapter.start(run.input, run.host);
@@ -1940,8 +1963,13 @@ describe('SDK worker through the product adapter (H2)', () => {
       await handle.waitForSettlement();
       expect(whilePreparing).toEqual([]);
       expect(dispatches).toEqual(decision === 'accepted' ? ['local send'] : []);
-      expect(evidence).toEqual([decision === 'accepted' ? 'call_1' :
-        decision === 'cancelled' ? 'call_1/target_cancelled' : 'call_1/adapter_refused']);
+      expect(evidence).toEqual([
+        decision === 'accepted'
+          ? 'call_1'
+          : decision === 'cancelled'
+            ? 'call_1/target_cancelled'
+            : 'call_1/adapter_refused',
+      ]);
     },
   );
 
@@ -2395,6 +2423,7 @@ it.each(['sdk', 'core'] as const)(
     const pinned = createTextAttachment('pinned.md', 'text/markdown', 'pinned body');
     const sent: unknown[] = [];
     let dispatches = 0;
+    const handoffs: number[] = [];
     let handle: AgentHandle | undefined;
     const faux = createFauxCore({});
     const model = faux.getModel();
@@ -2426,6 +2455,9 @@ it.each(['sdk', 'core'] as const)(
       return stream;
     };
     const run = runtime([], '', {
+      modelRequestDispatched: async () => {
+        handoffs.push(dispatches);
+      },
       recordProviderPayload: async () => {},
       recordSentAttachments: async (record) => {
         sent.push(record);
@@ -2490,6 +2522,7 @@ it.each(['sdk', 'core'] as const)(
     handle = await adapter.start(start, run.host);
     await handle.waitForSettlement();
     expect(dispatches).toBe(1);
+    expect(handoffs).toEqual([1]);
     expect(sent).toEqual([
       { modelCallId: 'call_1', attachments: [{ sha256: pinned.sha256, bytes: pinned.bytes }] },
     ]);

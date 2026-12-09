@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
+import { Gate } from '@corral/testkit';
 import { normalizeContext } from '@earendil-works/pi-ai';
 import { streamSimple as codexStream } from '@earendil-works/pi-ai/api/openai-codex-responses';
 import { builtinModels } from '@earendil-works/pi-ai/providers/all';
@@ -69,19 +70,29 @@ it('accepts a compressed Request body and retains its original bytes and one-sen
 
 it('records one local transport start after wire validation while the HTTP response is still pending', async () => {
   const order: string[] = [];
-  const response = Promise.withResolvers<Response>();
-  const fence = providerRequestFence(model, async () => {
-    order.push('fetch');
-    return response.promise;
-  }, undefined, async () => { order.push('started'); });
+  const response = new Gate();
+  const fence = providerRequestFence(
+    model,
+    async () => {
+      order.push('fetch');
+      await response.wait();
+      return new Response('{}');
+    },
+    undefined,
+    async () => {
+      order.push('started');
+    },
+  );
   assert(fence);
   fence.approve(payload);
-  await expect(fence.fetch(url, init({ ...payload, reasoning: { effort: 'off' } }))).rejects.toThrow('payload');
+  await expect(
+    fence.fetch(url, init({ ...payload, reasoning: { effort: 'off' } })),
+  ).rejects.toThrow('payload');
   expect(order).toEqual([]);
   const pending = fence.fetch(url, init());
   await Promise.resolve();
   const atHandoff = [...order];
-  response.resolve(new Response('{}'));
+  response.open();
   await pending;
   await expect(fence.fetch(url, init())).rejects.toThrow('permit');
   expect(atHandoff).toEqual(['fetch', 'started']);

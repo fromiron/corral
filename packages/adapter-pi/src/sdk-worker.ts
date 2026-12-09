@@ -55,6 +55,7 @@ import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import { extensionUi } from './extension-ui.ts';
 import { lockResources } from './locked-resources.ts';
 import { mcpExtension } from './mcp.ts';
+import { modelDispatch } from './model-dispatch.ts';
 import {
   ContextMeter,
   pruneToolResults,
@@ -74,7 +75,6 @@ import {
   requestOutputCap,
   verifyReasoningWire,
 } from './reasoning.ts';
-import { providerRequestFence } from './request-fence.ts';
 import {
   assertAnswerAttachmentPayload,
   assertImagePayload,
@@ -445,6 +445,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         requests = requests.then(async () => {
           let modelCallId: string | undefined;
           let observed = false;
+          let dispatch: ReturnType<typeof modelDispatch> | undefined;
           let unfencedSent: Promise<void> | null = null;
           // The one judgement of how this attempt ended: the record and what follows share it.
           const report = (answer: AssistantMessage, text = textOf(answer)) => {
@@ -582,11 +583,19 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             modelCallId = permit.modelCallId;
             attempts.modelCallId = modelCallId;
             if (requestPurpose === 'compaction') compactionCalls?.push(modelCallId);
-            await ack({ type: 'request_dispatched', modelCallId });
-            if (cancelled || options?.signal?.aborted) throw new Error('cancelled before dispatch');
+            const delivery = modelDispatch(
+              model,
+              options?.signal,
+              () => ack({ type: 'request_dispatched', modelCallId }),
+              (reason) => send({ type: 'request_not_dispatched', modelCallId, reason }),
+            );
+            dispatch = delivery;
+            if (cancelled || options?.signal?.aborted) {
+              await delivery.unsent('target_cancelled');
+              throw new Error('cancelled before dispatch');
+            }
             const chosen = reasoningRequest(model, options, permit.reasoning);
             const outputCap = requestOutputCap(chosen.model, permit.maxOutputTokens);
-            const fence = providerRequestFence(model, undefined, options?.signal);
             let recordUnfencedSent: (() => Promise<void>) | null = null;
             const flushUnfencedSent = async () => {
               if (!unfencedSent) {
@@ -602,74 +611,76 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             const stream = await deps.streamFn(chosen.model, requestContext, {
               ...chosen.options,
               maxRetries: 0,
-              ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
+              ...delivery.options,
               apiKey: start.model.endpoint?.keyless ? undefined : (permit.apiKey ?? undefined),
               maxTokens: outputCap,
               onResponse: async (response, responseModel) => {
-                const flushed = flushUnfencedSent();
+                const flushed = Promise.all([delivery.started(), flushUnfencedSent()]);
                 await options?.onResponse?.(response, responseModel);
                 await flushed;
               },
-              onPayload: async (payload, payloadModel) => {
-                const updated = await options?.onPayload?.(payload, payloadModel);
-                const actual = structuredClone(updated ?? payload);
-                const json = cleanJson(actual);
-                const serialized = canonicalJson(json);
-                assertProtectedPayload(actual, protectedSections, serialized);
-                if (requestPurpose === 'turn' || requestPurpose === 'retry')
-                  assertImagePayload(actual, start.images);
-                assertAnswerAttachmentPayload(
-                  model.api === 'bedrock-converse-stream' ? actual : json,
-                  requiredAnswers,
-                  model.api,
-                );
-                const wire = verifyReasoningWire(
-                  model,
-                  actual,
-                  permit.reasoning,
-                  outputCap,
-                  start.model.auth,
-                );
-                const contextUsage = reconcileContextUsage(
-                  measuredContext.usage,
-                  measuredContext.probes,
-                  serialized,
-                );
-                for (const skill of mandatory)
-                  if (!serialized.includes(JSON.stringify(skill.content).slice(1, -1)))
-                    throw new Error('mandatory skill removed from provider payload');
-                await ack({
-                  type: 'request_record',
-                  modelCallId,
-                  payloadHash: createHash('sha256').update(serialized).digest('hex'),
-                  payloadBytes: Buffer.byteLength(serialized),
-                  skills: [...skillBodies.values()]
-                    .filter((skill) => serialized.includes(JSON.stringify(skill.text).slice(1, -1)))
-                    .map((skill) => ({
-                      name: skill.name,
-                      resourceHash: skill.resourceHash,
-                      bodyHash: createHash('sha256').update(skill.text).digest('hex'),
-                      bytes: Buffer.byteLength(skill.text),
-                    })),
-                  ...(wire ? { reasoning: wire } : {}),
-                  contextUsage,
-                });
-                if (cancelled || options?.signal?.aborted)
-                  throw new Error('cancelled before HTTP dispatch');
-                const attachments = attachmentEvidence(
-                  [
-                    ...start.inputs.map((input) => input.text),
-                    ...[...directives.values()].map((directive) => directive.text),
-                  ],
-                  serialized,
-                );
-                const recordSent = attachments
-                  ? () => ack({ type: 'request_attachments', modelCallId, attachments })
-                  : null;
-                recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
-                fence?.approve(actual, () => flushUnfencedSent());
-                return actual;
-              },
+              onPayload: (payload, payloadModel) =>
+                delivery.validate(async () => {
+                  const updated = await options?.onPayload?.(payload, payloadModel);
+                  const actual = structuredClone(updated ?? payload);
+                  const json = cleanJson(actual);
+                  const serialized = canonicalJson(json);
+                  assertProtectedPayload(actual, protectedSections, serialized);
+                  if (requestPurpose === 'turn' || requestPurpose === 'retry')
+                    assertImagePayload(actual, start.images);
+                  assertAnswerAttachmentPayload(
+                    model.api === 'bedrock-converse-stream' ? actual : json,
+                    requiredAnswers,
+                    model.api,
+                  );
+                  const wire = verifyReasoningWire(
+                    model,
+                    actual,
+                    permit.reasoning,
+                    outputCap,
+                    start.model.auth,
+                  );
+                  const contextUsage = reconcileContextUsage(
+                    measuredContext.usage,
+                    measuredContext.probes,
+                    serialized,
+                  );
+                  for (const skill of mandatory)
+                    if (!serialized.includes(JSON.stringify(skill.content).slice(1, -1)))
+                      throw new Error('mandatory skill removed from provider payload');
+                  await ack({
+                    type: 'request_record',
+                    modelCallId,
+                    payloadHash: createHash('sha256').update(serialized).digest('hex'),
+                    payloadBytes: Buffer.byteLength(serialized),
+                    skills: [...skillBodies.values()]
+                      .filter((skill) =>
+                        serialized.includes(JSON.stringify(skill.text).slice(1, -1)),
+                      )
+                      .map((skill) => ({
+                        name: skill.name,
+                        resourceHash: skill.resourceHash,
+                        bodyHash: createHash('sha256').update(skill.text).digest('hex'),
+                        bytes: Buffer.byteLength(skill.text),
+                      })),
+                    ...(wire ? { reasoning: wire } : {}),
+                    contextUsage,
+                  });
+                  if (cancelled || options?.signal?.aborted)
+                    throw new Error('cancelled before HTTP dispatch');
+                  const attachments = attachmentEvidence(
+                    [
+                      ...start.inputs.map((input) => input.text),
+                      ...[...directives.values()].map((directive) => directive.text),
+                    ],
+                    serialized,
+                  );
+                  const recordSent = attachments
+                    ? () => ack({ type: 'request_attachments', modelCallId, attachments })
+                    : null;
+                  recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
+                  return actual;
+                }, flushUnfencedSent),
             });
             let chunkIndex = 0;
             // A summary is internal: its text is never shown as the conversation's.
@@ -678,6 +689,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 send({ type: 'stream', modelCallId, chunkIndex: chunkIndex++, text: delta });
             });
             for await (const event of stream) {
+              await delivery.event(event);
               if (event.type !== 'error') await flushUnfencedSent();
               else if (unfencedSent) await unfencedSent;
               if (event.type === 'done' || event.type === 'error') {
@@ -703,6 +715,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             }
             out.end(proxyMessage(answer));
           } catch {
+            await dispatch?.failure().catch(() => undefined);
             if (unfencedSent) await unfencedSent;
             const answer = failedMessage(
               cancelled || options?.signal?.aborted ? 'aborted' : 'error',
