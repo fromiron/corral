@@ -1318,7 +1318,7 @@ it('merges only the observed checked session push and leaves branch deletion to 
   const status = await f.status(copy.prefix);
   assert(status.target.kind === 'session');
   const { kind: _kind, ...workspace } = status.target;
-  git(copy.path, 'push', remote, 'HEAD:refs/heads/' + branch);
+  git(copy.path, 'push', '-q', remote, 'HEAD:refs/heads/' + branch);
   const noOp = await f.workspaces.gitChange(copy.sessionId, {
     operationId: 'noop_push',
     kind: 'push',
@@ -1492,12 +1492,10 @@ it.each([false, true])(
     };
     const pull = await f.workspaces.gitChange(copy.sessionId, cmd);
     const ref = 'refs/remotes/origin/release';
-    expect
-      .soft(pull)
-      .toMatchObject({
-        state: 'failed',
-        result: { reason: 'non_fast_forward', rebaseTarget: { ref, commit: upstream } },
-      });
+    expect.soft(pull).toMatchObject({
+      state: 'failed',
+      result: { reason: 'non_fast_forward', rebaseTarget: { ref, commit: upstream } },
+    });
     const sequence = await f.workspaces.gitSequence(copy.sessionId);
     expect.soft(sequence).toMatchObject({ upstream: { ref, commit: upstream } });
     const start = {
@@ -1542,3 +1540,112 @@ it.each([false, true])(
     expect(await f.workspaces.changeGitSequence(copy.sessionId, start)).toEqual(out);
   },
 );
+
+it('pages pinned commits and compares the first parent or a selected ref with a literal path and whitespace mode', async () => {
+  const f = await fixture({ clock: new FakeClock() }, true);
+  const copy = f.copies[0]!;
+  const read = async (
+    endpoint: string,
+    params: Record<string, string> = {},
+    prefix = copy.prefix,
+  ) => {
+    const res = await f.request(prefix + '/' + endpoint + '?' + new URLSearchParams(params));
+    return { status: res.status, body: await res.json() };
+  };
+  const base = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  git(copy.path, 'branch', 'comparison-base', base);
+  writeFileSync(join(copy.path, 'a.txt'), '  base\n');
+  writeFileSync(join(copy.path, '[feature].txt'), 'feature\n');
+  git(copy.path, 'add', '.');
+  git(copy.path, 'commit', '-qm', 'Feature');
+  const head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  const commits = await read('commits', { limit: '1' });
+  expect(commits).toMatchObject({
+    status: 200,
+    body: { head, commits: [{ sha: head, subject: 'Feature' }], nextOffset: 1 },
+  });
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'New after page one');
+  expect(await read('commits', { head, offset: '1', limit: '1' })).toMatchObject({
+    body: { commits: [{ sha: base }], nextOffset: null },
+  });
+  const localBranch = git(copy.path, 'branch', '--show-current').toString().trim();
+  git(copy.path, 'switch', '-qc', 'incoming', base);
+  writeFileSync(join(copy.path, 'incoming.txt'), 'incoming\n');
+  git(copy.path, 'add', 'incoming.txt');
+  git(copy.path, 'commit', '-qm', 'Incoming');
+  git(copy.path, 'switch', '-q', localBranch);
+  git(copy.path, 'merge', '--no-ff', '-qm', 'Merge incoming', 'incoming');
+  const merge = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  expect((await read('comparison', { commit: merge })).body.files).toMatchObject([
+    { path: 'incoming.txt', status: 'added' },
+  ]);
+  const byCommit = { commit: head };
+  const full = await read('comparison', byCommit);
+  expect(full.body.files.map((file: { path: string }) => file.path).sort()).toEqual([
+    '[feature].txt',
+    'a.txt',
+  ]);
+  const compact = await read('comparison', { ...byCommit, ignoreWhitespace: '1', limit: '1' });
+  expect(compact.body).toMatchObject({
+    kind: 'files',
+    files: [{ path: '[feature].txt', additions: 1 }],
+    nextOffset: null,
+  });
+  const patch = await read('comparison', {
+    ...byCommit,
+    path: '[feature].txt',
+    from: compact.body.from,
+    to: compact.body.to,
+  });
+  expect(patch.body).toMatchObject({
+    kind: 'patch',
+    patch: expect.stringContaining('+feature'),
+    truncated: false,
+  });
+  expect((await read('comparison', { commit: base }, f.prefix)).body.files).toMatchObject([
+    { path: 'a.txt', status: 'added' },
+  ]);
+  writeFileSync(join(copy.path, 'untracked.txt'), 'not committed');
+  const basis = { baseRef: 'refs/heads/incoming', ignoreWhitespace: '1' };
+  const staged = git(copy.path, 'write-tree').toString();
+  const branch = await read('comparison', { ...basis, limit: '1' });
+  expect(branch.body).toMatchObject({
+    kind: 'files',
+    files: [{ path: '[feature].txt' }],
+    nextOffset: 1,
+  });
+  expect(
+    (
+      await read('comparison', {
+        ...basis,
+        from: branch.body.from,
+        to: branch.body.to,
+        offset: '1',
+        limit: '1',
+      })
+    ).body.files,
+  ).toMatchObject([{ path: 'untracked.txt' }]);
+  writeFileSync(join(copy.path, 'untracked.txt'), 'later');
+  expect(
+    (
+      await read('comparison', {
+        ...basis,
+        from: branch.body.from,
+        to: branch.body.to,
+        path: 'untracked.txt',
+      })
+    ).status,
+  ).toBe(409);
+  expect(git(copy.path, 'write-tree').toString()).toBe(staged);
+  expect((await read('comparison', { baseRef: 'HEAD~1' })).status).toBe(400);
+  expect((await read('comparison', { ...byCommit, path: '../outside' })).status).not.toBe(200);
+  writeFileSync(join(copy.path, 'binary.bin'), Buffer.from([0, 1, 2]));
+  writeFileSync(join(copy.path, 'large.txt'), 'line\n'.repeat(90000));
+  expect((await read('comparison', { ...basis, path: 'binary.bin' })).body).toMatchObject({
+    kind: 'patch',
+    binary: true,
+  });
+  const large = await read('comparison', { ...basis, path: 'large.txt' });
+  expect(large.body.truncated).toBe(true);
+  expect(Buffer.byteLength(large.body.patch)).toBeLessThanOrEqual(256 * 1024);
+});

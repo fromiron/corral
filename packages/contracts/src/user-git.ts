@@ -31,6 +31,55 @@ export interface GitRefPage {
   nextOffset: number | null;
   truncated: boolean;
 }
+export const GitCommitPageQuery = z.strictObject({
+  head: GitOid.optional(),
+  offset: z.coerce.number().int().min(0).max(99).default(0),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type GitCommitPageQuery = z.infer<typeof GitCommitPageQuery>;
+export interface GitCommitPage {
+  head: string | null;
+  commits: { sha: string; subject: string; committedAt: string }[];
+  nextOffset: number | null;
+  truncated: boolean;
+}
+export const GitComparisonQuery = z
+  .strictObject({
+    commit: GitOid.optional(),
+    baseRef: GitBranchRef.optional(),
+    from: GitOid.optional(),
+    to: GitOid.optional(),
+    path: z.string().min(1).max(4096).optional(),
+    ignoreWhitespace: z.enum(['0', '1']).default('0'),
+    offset: z.coerce.number().int().min(0).max(2147483647).default(0),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .refine(
+    (q) =>
+      Number(!!q.commit) + Number(!!q.baseRef) === 1 &&
+      !!q.from === !!q.to &&
+      (!q.offset || (!!q.from && !q.path)),
+  );
+export type GitComparisonQuery = z.infer<typeof GitComparisonQuery>;
+export type GitComparisonInput = Omit<
+  z.input<typeof GitComparisonQuery>,
+  'ignoreWhitespace' | 'offset' | 'limit'
+> & {
+  ignoreWhitespace?: boolean;
+  offset?: number;
+  limit?: number;
+};
+export interface GitComparisonFile {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'type_changed';
+  additions: number | null;
+  deletions: number | null;
+  binary: boolean;
+}
+export type GitComparisonView = { from: string; to: string } & (
+  | { kind: 'files'; files: GitComparisonFile[]; nextOffset: number | null }
+  | { kind: 'patch'; path: string; patch: string; binary: boolean; truncated: boolean }
+);
 export const CreateSessionWorktree = z
   .strictObject({ baseRef: GitBranchRef.optional() })
   .default({});

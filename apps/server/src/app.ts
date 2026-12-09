@@ -32,6 +32,8 @@ import {
   type ErrorCode,
   type GitCommitMessageProposal,
   GitCommitMessageProposalRequest,
+  GitCommitPageQuery,
+  GitComparisonQuery,
   GitDiffRequest,
   GitRefPageQuery,
   GitWriteCommand,
@@ -3146,6 +3148,24 @@ async function createCorralServer(
     ['project', '/api/v1/projects/:id/workspace'],
     ['session', '/api/v1/sessions/:id/worktree'],
   ] as const) {
+    app.get<{ Params: { id: string } }>(`${base}/git/commits`, async (request, reply) => {
+      const q = GitCommitPageQuery.safeParse(request.query);
+      if (!q.success) return fail(reply, 'SCHEMA_INVALID', 'invalid_commit_page');
+      try {
+        return await files.gitCommits({ kind, id: request.params.id }, q.data);
+      } catch (e) {
+        return gitFail(reply, e);
+      }
+    });
+    app.get<{ Params: { id: string } }>(`${base}/git/comparison`, async (request, reply) => {
+      const q = GitComparisonQuery.safeParse(request.query);
+      if (!q.success) return fail(reply, 'SCHEMA_INVALID', 'invalid_comparison');
+      try {
+        return await files.gitComparison({ kind, id: request.params.id }, q.data);
+      } catch (e) {
+        return gitFail(reply, e);
+      }
+    });
     app.get<{ Params: { id: string } }>(`${base}/git/refs`, async (request, reply) => {
       const query = GitRefPageQuery.safeParse(request.query);
       if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid_ref_page');

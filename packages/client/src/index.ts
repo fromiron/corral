@@ -3066,6 +3066,25 @@ export class WorkspacesApi {
     const id = encodeURIComponent(scope.id);
     return scope.kind === 'project' ? `/projects/${id}/workspace` : `/sessions/${id}/worktree`;
   }
+  gitCommits?(
+    scope: FileBrowseScope,
+    input: Partial<import('@corral/contracts').GitCommitPageQuery> = {},
+  ): Promise<import('@corral/contracts').GitCommitPage> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(input))
+      if (value !== undefined) query.set(key, String(value));
+    return this.send(`${this.browsePath(scope)}/git/commits?${query}`);
+  }
+  gitComparison?(
+    scope: FileBrowseScope,
+    input: import('@corral/contracts').GitComparisonInput,
+  ): Promise<import('@corral/contracts').GitComparisonView> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(input))
+      if (value !== undefined)
+        query.set(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
+    return this.send(`${this.browsePath(scope)}/git/comparison?${query}`);
+  }
   gitRefs?(
     scope: FileBrowseScope,
     offset = 0,

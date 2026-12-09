@@ -68,6 +68,9 @@ import {
   type GitAdvancedOperation,
   GitAdvancedReconcile,
   type GitCommitMessageProposalRequest,
+  type GitCommitPageQuery,
+  type GitComparisonQuery,
+  type GitComparisonView,
   type GitConflict,
   GitConflictRequest,
   type GitDiff,
@@ -211,6 +214,7 @@ import {
 import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
 import { stagedCommitPrompt } from './user-git-commit-message.ts';
+import { comparisonPatch, comparisonTrees, gitCommits } from './user-git-history.ts';
 import { applyGitHunks, readGitHunks } from './user-git-hunks.ts';
 import {
   type LastCorralRebase,
@@ -4456,57 +4460,39 @@ export class WorkspaceService implements FileTools {
   }
 
   async recordedTreeChanges(
-    sessionId: string,
+    sessionId: string | null,
     runId: string | null,
     directory: string,
     from: string,
     to: string,
+    options: { ignoreWhitespace?: boolean; path?: string; maxBuffer?: number } = {},
   ) {
     const env = {
       GIT_NO_LAZY_FETCH: '1',
       GIT_NO_REPLACE_OBJECTS: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_LITERAL_PATHSPECS: '1',
     };
-    const raw = (
-      await git(
+    const args = [
+      'diff-tree',
+      '-r',
+      '-z',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-abbrev',
+      ...(options.ignoreWhitespace ? ['--ignore-all-space'] : []),
+    ];
+    const read = async (format: string) => {
+      const result = await git(
         directory,
-        [
-          'diff-tree',
-          '-r',
-          '-z',
-          '--no-renames',
-          '--no-ext-diff',
-          '--no-textconv',
-          '--no-abbrev',
-          '--raw',
-          from,
-          to,
-        ],
-        { env },
-      )
-    ).stdout
-      .toString('utf8')
-      .split('\0');
-    const numstat = (
-      await git(
-        directory,
-        [
-          'diff-tree',
-          '-r',
-          '-z',
-          '--no-renames',
-          '--no-ext-diff',
-          '--no-textconv',
-          '--no-abbrev',
-          '--numstat',
-          from,
-          to,
-        ],
-        { env },
-      )
-    ).stdout
-      .toString('utf8')
-      .split('\0');
+        [...args, format, from, to, '--', ...(options.path ? [options.path] : [])],
+        { env, maxBuffer: options.maxBuffer, allowTruncatedStdout: !!options.maxBuffer },
+      );
+      if (result.truncated) throw new ToolRefusal('LIMIT_REACHED', 'comparison_metadata_too_large');
+      return result.stdout.toString('utf8').split('\0');
+    };
+    const [raw, numstat] = await Promise.all([read('--raw'), read('--numstat')]);
     const counts = new Map<string, { add: number | null; del: number | null }>();
     for (const line of numstat) {
       const match = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(line);
@@ -4516,7 +4502,7 @@ export class WorkspaceService implements FileTools {
           del: match[2] === '-' ? null : Number(match[2]),
         });
     }
-    const managed = this.managedPaths(sessionId, runId);
+    const managed = sessionId ? this.managedPaths(sessionId, runId) : null;
     const files: FileChange[] = [];
     for (let i = 0; i < raw.length - 1; i += 2) {
       const meta = raw[i] as string;
@@ -4526,6 +4512,8 @@ export class WorkspaceService implements FileTools {
       if (!status || !path) continue;
       const blob = (sha: string | undefined) => (sha && !/^0+$/.test(sha) ? sha : null);
       const count = counts.get(path);
+      if (options.ignoreWhitespace && !count && status === 'M' && fields[0]?.slice(1) === fields[1])
+        continue;
       files.push({
         path,
         status:
@@ -4545,7 +4533,7 @@ export class WorkspaceService implements FileTools {
       });
     }
     for (const file of files) {
-      if (!managed.has(file.path)) continue;
+      if (!managed?.has(file.path)) continue;
       const expected = managed.get(file.path);
       let actual: string | null = null;
       if (file.afterBlob) {
@@ -4813,6 +4801,51 @@ export class WorkspaceService implements FileTools {
       await this.assertCommitMessageTarget(sessionId, request);
       return prompt;
     });
+  }
+
+  async gitCommits(scope: FileBrowseScope, input: GitCommitPageQuery) {
+    return gitCommits(await this.userGitRoot(scope), input);
+  }
+
+  async gitComparison(
+    scope: FileBrowseScope,
+    input: GitComparisonQuery,
+  ): Promise<GitComparisonView> {
+    const target = this.userGitTarget(scope);
+    const root = await this.userGitRoot(scope);
+    const path = input.path === undefined ? undefined : safeRelative(input.path);
+    const { from, to } = await comparisonTrees(root, input, () =>
+      this.lease(root, () => this.snapshotTree(root)),
+    );
+    const ignoreWhitespace = input.ignoreWhitespace === '1';
+    const files = await this.recordedTreeChanges(null, null, root, from, to, {
+      ignoreWhitespace,
+      path,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    this.userGitTarget(scope, target);
+    if (path !== undefined) {
+      const file = files.find((f) => f.path === path);
+      if (!file) throw new ToolRefusal('TARGET_NOT_FOUND', 'change_unavailable');
+      const patch = await comparisonPatch(root, from, to, path, ignoreWhitespace);
+      return { kind: 'patch', from, to, path, binary: file.binary, ...patch };
+    }
+    const end = input.offset + input.limit;
+    return {
+      kind: 'files',
+      from,
+      to,
+      files: files
+        .slice(input.offset, end)
+        .map(({ path, status, additions, deletions, binary }) => ({
+          path,
+          status,
+          additions,
+          deletions,
+          binary,
+        })),
+      nextOffset: files.length > end ? end : null,
+    };
   }
 
   async gitRefs(scope: FileBrowseScope, input: GitRefPageQuery) {
