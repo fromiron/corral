@@ -17,7 +17,8 @@
 ```text
 accepted → queued → attached_to_request → delivered
    │          │              │
-   │          │              ├─ 전송 전 거절·취소가 확인됨 → not_delivered
+   │          │              ├─ 미전송이 확인되고 새 끼어들기가 같은 시도를 잇는 경우 → queued
+   │          │              ├─ 이어 갈 끼어들기 없이 전송 전 거절·취소가 확인됨 → not_delivered
    │          │              └─ 전송 시작 여부를 확인할 수 없음 → delivery_unknown
    │          ├─ 요청 전 대상 취소 → not_delivered
    │          └─ 요청 전 대상 종료 → expired
@@ -32,7 +33,7 @@ accepted → queued → attached_to_request → delivered
 | `queued` | `attached_to_request` | 대상 실행의 다음 요청 snapshot 확정 | `directive.attached` |
 | `attached_to_request` | `delivered` | 해당 요청의 transport 시작 관측 | `directive.dispatched` |
 | `attached_to_request` | `queued` | 같은 실행 시도의 새 끼어들기가 이전 요청을 전송 전에 끊고 미전송이 확인됨. 원래 지시와 대기 항목의 접수를 유지해 다음 요청에 함께 싣는다 | `directive.requeued` |
-| `attached_to_request` | `not_delivered` | 해당 시도의 페이로드 검증 거절 또는 취소로 전송이 시작되지 않았음을 확인 | `directive.undelivered`(`adapter_refused` 또는 `target_cancelled`) |
+| `attached_to_request` | `not_delivered` | 해당 시도의 페이로드 검증 거절 또는 취소로 전송이 시작되지 않았고 이를 이어 갈 끼어들기가 없음 | `directive.undelivered`(`adapter_refused` 또는 `target_cancelled`) |
 | `attached_to_request` | `delivery_unknown` | 시작 여부를 확인하기 전 연결 단절 | `directive.undelivered`(reason) |
 | `queued` | `not_delivered` | 요청 전에 대상 또는 Run 취소 | `directive.undelivered`(reason) |
 | `queued` | `expired` | 요청 전에 대상이 종료 | `directive.undelivered`(reason) |
