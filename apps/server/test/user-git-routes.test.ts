@@ -1835,6 +1835,7 @@ it('resumes only PR creation after push succeeded and the server restarts, using
         .toString()
         .trim(),
     ).toBe(head);
+    expect(await second.closeIfIdle()).toBe(true);
   } finally {
     await second.close();
   }

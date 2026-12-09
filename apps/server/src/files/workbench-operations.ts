@@ -232,7 +232,9 @@ export class WorkbenchOperations {
     return Boolean(
       this.db
         .prepare(
-          "SELECT 1 FROM workbench_operations WHERE state IN ('running','uncertain') LIMIT 1",
+          `SELECT 1 FROM workbench_operations
+           WHERE state='running' OR (state='uncertain' AND kind NOT IN ('pr.open','pr.merge','pr.delete-branch'))
+           LIMIT 1`,
         )
         .get(),
     );
