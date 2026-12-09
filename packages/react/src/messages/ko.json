@@ -7453,6 +7453,30 @@
     }
   },
   "PullRequests": {
+    "settlement": {
+      "mergePr": "PR 병합",
+      "merge": "병합",
+      "confirmMerge": "PR #{number} 병합",
+      "merged": "병합됨",
+      "headAtMerge": "병합 당시 head",
+      "deleteBranch": "원격 브랜치 삭제",
+      "confirmDelete": "원격 브랜치를 삭제하시겠습니까?",
+      "delete": "삭제",
+      "deleted": "원격 브랜치 삭제됨",
+      "copy": "PR 링크 복사",
+      "check": "결과 확인",
+      "sending": "보내는 중…",
+      "error": {
+        "changed": "검토한 PR이 바뀌었습니다.",
+        "notPushed": "이 워크트리에서 해당 PR의 head를 올린 기록이 없습니다.",
+        "notMergeable": "GitHub에서 이 PR을 병합할 수 없습니다.",
+        "checks": "PR 검사가 아직 모두 통과하지 않았습니다.",
+        "child": "다른 열린 PR이 이 브랜치를 기준으로 씁니다.",
+        "keep": "이 브랜치를 삭제할 수 없습니다.",
+        "failed": "요청을 마치지 못했습니다.",
+        "unknown": "결과를 확인하지 못했습니다."
+      }
+    },
     "number": "PR #{number}",
     "state": {
       "open": "열림",

@@ -7453,6 +7453,30 @@
     }
   },
   "PullRequests": {
+    "settlement": {
+      "mergePr": "Merge PR",
+      "merge": "Merge",
+      "confirmMerge": "Merge PR #{number}?",
+      "merged": "Merged",
+      "headAtMerge": "Head at merge",
+      "deleteBranch": "Delete remote branch",
+      "confirmDelete": "Delete remote branch?",
+      "delete": "Delete",
+      "deleted": "Remote branch deleted",
+      "copy": "Copy PR link",
+      "check": "Check result",
+      "sending": "Sending…",
+      "error": {
+        "changed": "The reviewed PR changed.",
+        "notPushed": "This Worktree has no confirmed push for that PR head.",
+        "notMergeable": "GitHub cannot merge this PR.",
+        "checks": "The PR checks have not all passed.",
+        "child": "An open PR uses this branch as its base.",
+        "keep": "This branch cannot be deleted.",
+        "failed": "The request failed.",
+        "unknown": "The result is unconfirmed."
+      }
+    },
     "number": "PR #{number}",
     "state": {
       "open": "Open",
