@@ -1146,16 +1146,17 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   },
   {
     name: '0070_project_git_authors',
-    sql: `CREATE TABLE project_git_authors (
+    sql: `CREATE TABLE IF NOT EXISTS project_git_authors (
       project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
       latest_order INTEGER NOT NULL,
       saved_order INTEGER NOT NULL DEFAULT 0,
       name TEXT, email TEXT,
       CHECK ((saved_order=0 AND name IS NULL AND email IS NULL) OR
         (saved_order BETWEEN 1 AND latest_order AND name IS NOT NULL AND email IS NOT NULL))
-    ) STRICT;
-    ALTER TABLE workbench_operations ADD COLUMN git_author_order INTEGER;
-    CREATE TRIGGER order_project_git_author AFTER INSERT ON workbench_operations
+    ) STRICT;`,
+    data: (db) => {
+      addColumns(db, 'workbench_operations', { git_author_order: 'INTEGER' });
+      db.exec(`CREATE TRIGGER IF NOT EXISTS order_project_git_author AFTER INSERT ON workbench_operations
     WHEN NEW.kind IN ('git.commit', 'git.merge', 'git.rebase', 'git.continue')
     BEGIN
       INSERT INTO project_git_authors(project_id, latest_order)
@@ -1165,7 +1166,7 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
         SELECT latest_order FROM project_git_authors WHERE project_id=json_extract(NEW.target_json, '$.projectId')
       ) WHERE operation_id=NEW.operation_id;
     END;
-    CREATE TRIGGER remember_project_git_author AFTER UPDATE OF state ON workbench_operations
+    CREATE TRIGGER IF NOT EXISTS remember_project_git_author AFTER UPDATE OF state ON workbench_operations
     WHEN OLD.state IN ('running', 'uncertain') AND NEW.state='succeeded'
       AND NEW.kind IN ('git.commit', 'git.merge', 'git.rebase', 'git.continue')
       AND json_extract(NEW.result_json, '$.intent.author.source')='provided'
@@ -1174,7 +1175,8 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
         name=json_extract(NEW.result_json, '$.intent.author.name'),
         email=json_extract(NEW.result_json, '$.intent.author.email')
       WHERE project_id=json_extract(NEW.target_json, '$.projectId') AND saved_order<NEW.git_author_order;
-    END;`,
+    END;`);
+    },
   },
 ];
 

@@ -4577,25 +4577,20 @@ export class Coordinator {
         artifactVersionId: artifact.artifactVersionId,
         text: this.store.getArtifactText(run.runId, artifact.artifactVersionId) ?? '',
       }));
+    const inputs = [...original.inputs, ...results];
+    if (instruction !== undefined)
+      inputs.push({
+        name: 'restart_instruction',
+        kind: 'run_input',
+        artifactVersionId: null,
+        text: instruction,
+      });
     const prepared = this.prepareExecution(run, {
       ...spec,
       taskId,
       previousExecutionId,
       attemptNo: previous.attemptNo + 1,
-      ...(instruction === undefined
-        ? { inputs: [...original.inputs, ...results] }
-        : {
-            given: [
-              ...spec.given,
-              ...results,
-              {
-                name: 'restart_instruction',
-                kind: 'run_input' as const,
-                artifactVersionId: null,
-                text: instruction,
-              },
-            ],
-          }),
+      inputs,
     });
     for (const draft of prepared.drafts)
       if (draft.type === 'task.attempt_assigned')
@@ -7373,7 +7368,7 @@ export class Coordinator {
     // Some pinned Outputs have been inlined. Their strict decision-to-candidate mapping is
     // already on the run snapshot, and the decision binding identifies its actual reviewer.
     const requiredSources = new Set<string>();
-    if (role.outputContract === 'review' && run.snapshot.requiredReviewSources) {
+    if (!spec.inputs && role.outputContract === 'review' && run.snapshot.requiredReviewSources) {
       for (const decision of definition.nodes) {
         if (
           decision.type !== 'decision' ||
@@ -7536,6 +7531,7 @@ export class Coordinator {
       : undefined;
     const recipe = recipeLoop ? run.recipes.get(recipeLoop) : undefined;
     if (
+      !spec.inputs &&
       recipe &&
       !item &&
       (node.id === recipe.recipe.candidateNodeId || role.id === recipe.recipe.evaluatorRoleId)
@@ -13304,6 +13300,15 @@ export class Coordinator {
     let discardSecret = () => {};
     let timedOut = false;
     let launchDispatched = false;
+    const isInput = proposal.name === 'search' || proposal.name === 'read_document';
+    const inputFailure = (
+      interrupted: boolean,
+      reason?: ToolExecutionError['reason'],
+    ): ToolExecutionError['reason'] => {
+      if (timedOut || reason === 'input_timeout') return 'input_timeout';
+      if (interrupted || reason === 'input_cancelled') return 'input_cancelled';
+      return launchDispatched ? 'input_response_failed' : 'input_refused';
+    };
     const abort = () => {
       for (const listener of listeners) listener();
     };
@@ -13769,13 +13774,15 @@ export class Coordinator {
           result.cleanupConfirmed === true &&
           result.timedOut !== true &&
           !timedOut;
+        const lateError = isInput
+          ? inputFailure(true)
+          : timedOut || result.timedOut === true
+            ? 'tool timed out'
+            : 'scope cancelled';
         this.commit(run, [
           ...(cancelledProcess
             ? tool.closing(null, null, 'cancelled')
-            : tool.closing(
-                null,
-                timedOut || result.timedOut === true ? 'tool timed out' : 'scope cancelled',
-              )),
+            : tool.closing(null, lateError)),
           {
             type: 'observation.late',
             executionId,
@@ -13882,14 +13889,17 @@ export class Coordinator {
         },
       };
     } catch (error) {
-      const refusal =
-        error instanceof ToolRefusal || error instanceof ToolExecutionError ? error : null;
-      const message =
-        error instanceof ToolExecutionError
-          ? timedOut && error.reason === 'input_cancelled'
-            ? 'input_timeout'
-            : error.reason
-          : (refusal?.message ?? 'external tool failed');
+      const executionError = error instanceof ToolExecutionError ? error : null;
+      const refusal = error instanceof ToolRefusal ? error : executionError;
+      const message = executionError?.reason ?? refusal?.message ?? 'external tool failed';
+      let terminalReason = message;
+      if (isInput) terminalReason = inputFailure(cancellation.aborted, executionError?.reason);
+      else if (
+        proposal.name === 'run_check' &&
+        !launchDispatched &&
+        executionError?.reason !== 'check_capacity'
+      )
+        terminalReason = 'check_not_started';
       if (error instanceof ToolTerminationUnconfirmed) {
         if (run.projection.effects[tool.effectId]?.status === 'admitted')
           this.commit(run, [
@@ -13900,7 +13910,7 @@ export class Coordinator {
                 executionId,
                 toolCallId: tool.toolCallId,
                 resultRef: null,
-                error: message,
+                error: terminalReason,
               },
             },
             {
@@ -13923,11 +13933,15 @@ export class Coordinator {
         // No process call was dispatched: cancelling its approval cannot be an execution
         // failure. An explicit rejection or approval timeout still takes the failure path.
         this.commit(run, tool.closing(null, null, 'cancelled'));
-      } else this.commit(run, tool.closing(null, message, undefined, undefined, refusal?.code));
+      } else
+        this.commit(run, tool.closing(null, terminalReason, undefined, undefined, refusal?.code));
       return {
         ok: false,
         toolCallId: tool.toolCallId,
-        error: { code: refusal?.code ?? 'CAPABILITY_DENIED', message },
+        error: {
+          code: refusal?.code ?? 'CAPABILITY_DENIED',
+          message: executionError ? terminalReason : message,
+        },
       };
     } finally {
       cancelTimer();

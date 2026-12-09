@@ -52,6 +52,12 @@ export const RewrittenPush = GitPushLease.extend({
 });
 export type RewrittenPush = z.infer<typeof RewrittenPush>;
 
+export interface GitPushRemote {
+  remote: string;
+  defaultBranch: string | null;
+  firstPushCommitCount: number | null;
+}
+
 export interface GitStatus {
   rewrittenPush?: RewrittenPush | null;
   target: UserGitTarget;
@@ -62,6 +68,7 @@ export interface GitStatus {
   filtersDisabled: boolean;
   branches?: string[];
   remotes?: string[];
+  pushRemotes?: GitPushRemote[];
 }
 
 export type GitFileSide =

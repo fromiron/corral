@@ -211,6 +211,11 @@ it('observes unborn, detached and shallow branches without inventing upstream co
     ahead: 1,
     behind: 0,
   });
+  git(shallow, 'switch', '-qc', 'unpublished');
+  expect((await readUserGitStatus(shallow, { pushRemotes: true })).pushRemotes).toEqual([
+    { remote: 'origin', defaultBranch: 'main', firstPushCommitCount: null },
+  ]);
+  git(shallow, 'switch', '-q', 'main');
   git(shallow, 'update-ref', '-d', 'refs/remotes/origin/main');
   expect((await readUserGitStatus(shallow)).head.upstream).toEqual({
     name: 'origin/main',

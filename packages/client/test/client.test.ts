@@ -54,6 +54,32 @@ describe('HTTP boundaries and replay', () => {
     await repo.listSessions('p');
     expect(fetch).toHaveBeenCalledTimes(5);
   });
+  it('isolates pending navigation reads when clients replace the transport on the same options', async () => {
+    const gate = new Gate();
+    const transport = (session: string) =>
+      vi.fn<typeof globalThis.fetch>(async () => {
+        await gate.wait();
+        return Response.json([{ title: session }]);
+      });
+    const first = transport('First session');
+    const second = transport('Second session');
+    const options = { baseUrl: '', fetch: first };
+    const read = () => new RestCorralRepository(options).listSessions('p');
+    const original = read();
+    const sibling = read();
+    options.fetch = second;
+    const replacement = read();
+    const replacementSibling = read();
+    gate.open();
+    expect(await Promise.all([original, sibling, replacement, replacementSibling])).toEqual([
+      [{ title: 'First session' }],
+      [{ title: 'First session' }],
+      [{ title: 'Second session' }],
+      [{ title: 'Second session' }],
+    ]);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
   it('delivers independent HTTP errors and retries with a fresh read after settlement', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () =>
       Response.json({ error: { code: 'TARGET_NOT_FOUND', message: 'Missing' } }, { status: 404 }),
