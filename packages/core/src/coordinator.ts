@@ -10794,8 +10794,12 @@ export class Coordinator {
   ): AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
-    let lastCall: { modelCallId: string; contextSnapshotId: string; effectId: string } | null =
-      null;
+    let lastCall: {
+      modelCallId: string;
+      contextSnapshotId: string;
+      effectId: string;
+      preparedSeq: number;
+    } | null = null;
     let partialWriter: PartialOutputWriter | undefined;
     let harnessState: 'unloaded' | 'loaded' | 'simulated' | 'failed' = 'unloaded';
     let toolsRevision = 1;
@@ -12353,7 +12357,7 @@ export class Coordinator {
             )
             .flatMap((d) => (d ? [delivered(d, (id) => this.advisorName(run, id))] : []));
           const directiveIds = queued.map((d) => d.directiveId);
-          this.commit(run, [
+          const preparedEvents = this.commit(run, [
             ...(record
               ? [
                   {
@@ -12409,7 +12413,12 @@ export class Coordinator {
               },
             },
           ]);
-          lastCall = { modelCallId, contextSnapshotId, effectId };
+          lastCall = {
+            modelCallId,
+            contextSnapshotId,
+            effectId,
+            preparedSeq: preparedEvents.at(-1)!.runSeq,
+          };
           this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
           return {
             modelCallId,
@@ -12439,15 +12448,40 @@ export class Coordinator {
           TERMINAL_RUN_STATUSES.has(run.projection.status)
         )
           return;
+        const preparedSeq = lastCall.preparedSeq;
+        const interrupt =
+          !run.cancelRequested.has(executionId) &&
+          run.projection.directiveOrder
+            .map((id) => run.projection.directives[id])
+            .findLast(
+              (d) =>
+                d?.targetExecutionId === executionId &&
+                d.delivery === 'interrupt' &&
+                d.status === 'queued' &&
+                d.acceptedSeq > preparedSeq,
+            );
         const drafts: EventDraft[] = [];
         for (const directiveId of call.directiveIds) {
           const directive = run.projection.directives[directiveId];
-          if (directive?.status === 'attached_to_request' && directive.modelCallId === modelCallId)
-            drafts.push({
-              type: 'directive.undelivered',
-              executionId,
-              payload: { directiveId, status: 'not_delivered', reason },
-            });
+          if (directive?.status !== 'attached_to_request' || directive.modelCallId !== modelCallId)
+            continue;
+          drafts.push(
+            interrupt
+              ? {
+                  type: 'directive.requeued',
+                  executionId,
+                  payload: {
+                    directiveId,
+                    modelCallId,
+                    interruptDirectiveId: interrupt.directiveId,
+                  },
+                }
+              : {
+                  type: 'directive.undelivered',
+                  executionId,
+                  payload: { directiveId, status: 'not_delivered', reason },
+                },
+          );
         }
         if (drafts.length) this.commit(run, drafts);
       },
@@ -12481,7 +12515,11 @@ export class Coordinator {
           throw new Error('scope cancelled');
         }
         const drafts: EventDraft[] = call.directiveIds
-          .filter((id) => run.projection.directives[id]?.status === 'attached_to_request')
+          .filter(
+            (id) =>
+              run.projection.directives[id]?.status === 'attached_to_request' &&
+              run.projection.directives[id]?.modelCallId === modelCallId,
+          )
           .map((directiveId) => ({
             type: 'directive.dispatched',
             executionId,

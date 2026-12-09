@@ -1887,8 +1887,15 @@ it.each([
     });
     expect(final.modelCalls[calls[0]!]!.interrupted).toBe(true);
     expect(final.modelCalls[calls[1]!]!.directiveIds).toEqual(ids);
-    const successor = userTexts({ messages: seen[0] ?? [] });
-    for (const text of texts) expect(successor.filter((m) => m.includes(text))).toHaveLength(1);
+    const messages = userTexts({ messages: seen[0] ?? [] }).filter((text) =>
+      text.startsWith(prefixOf(worker)),
+    );
+    expect(messages).toEqual(
+      ids.map((id, i) => `${prefixOf(worker)}${id}):${worker === 'sdk' ? '\n' : ' '}${texts[i]}`),
+    );
+    expect(events.filter((e) => e.type === 'directive.requeued').map((e) => e.payload)).toEqual([
+      { directiveId: ids[0], modelCallId: calls[0], interruptDirectiveId: ids[1] },
+    ]);
     const delivered = events
       .filter((e) => e.type === 'directive.dispatched')
       .map((e) => [e.payload.directiveId, e.payload.modelCallId]);

@@ -666,6 +666,19 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         contextSnapshotId: event.payload.contextSnapshotId,
         modelCallId: event.payload.modelCallId,
       });
+    case 'directive.requeued': {
+      const directive = p.directives[event.payload.directiveId];
+      if (
+        directive?.status !== 'attached_to_request' ||
+        directive.modelCallId !== event.payload.modelCallId
+      )
+        return p;
+      return updateDirective(p, event.payload.directiveId, {
+        status: 'queued',
+        modelCallId: null,
+        contextSnapshotId: null,
+      });
+    }
     case 'directive.dispatched':
       return updateDirective(p, event.payload.directiveId, { status: 'delivered' });
     case 'directive.undelivered':
