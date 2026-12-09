@@ -300,6 +300,7 @@ it('reviews the one launch a check is held for, then runs that check again under
   await act(async () => buttonNamed('Checks.review')?.click());
   await act(async () => {});
   expect(document.body.textContent).toContain('node check.js');
+  expect(document.body.textContent).not.toContain('op_1');
   expect(document.body.textContent).toContain('SharedConfig.launch.check.title');
   expect(document.body.textContent).not.toContain('SharedConfig.dialog.title');
   expect(buttonNamed('SharedConfig.dialog.trust')).toBeUndefined();

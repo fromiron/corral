@@ -359,7 +359,7 @@ it('reviews only the returned launch reference and pinned tree, then resumes the
   const dialog = document.querySelector('[role=dialog]');
   expect(dialog?.textContent).toContain('reviewed-entry.js');
   expect(dialog?.textContent).toContain(pinnedTree);
-  expect(dialog?.textContent).toContain('pending-probe');
+  expect(dialog?.textContent).not.toContain('pending-probe');
   expect(dialog?.textContent).not.toContain('other program');
   expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();
   expect(dialog?.textContent).toContain(messages.SharedConfig.launch.mcp.title);

@@ -8615,7 +8615,7 @@
     "unsettle": "정리 해제",
     "failed": "대화의 정리 상태를 바꾸지 못했습니다.",
     "settledWithReason": "정리됨 · {reason}",
-    "resurfacedWithReason": "다시 활성화됨 · {reason} (정리 근거 · {settled})",
+    "resurfacedWithReason": "다시 활성화됨 · {reason}",
     "reason": {
       "manual": "직접 정리",
       "pr_merged": "풀 리퀘스트 병합",
@@ -8624,12 +8624,12 @@
     },
     "resurface": {
       "manual": "직접 정리 해제",
-      "activity": "새 대화 또는 실행 활동",
-      "approval": "새 승인 활동",
+      "activity": "새 요청 또는 실행",
+      "approval": "승인 요청 또는 결정",
       "question": "새 질문",
       "pr_attention": "풀 리퀘스트 확인 필요",
       "failure": "새 실패",
-      "uncertain_write": "쓰기 결과 확인 필요",
+      "uncertain_write": "결과를 모르는 파일 쓰기",
       "uncertain_terminal": "터미널 종료 확인 필요",
       "attention": "새 확인 필요 항목"
     }

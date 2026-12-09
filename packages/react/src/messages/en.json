@@ -8615,7 +8615,7 @@
     "unsettle": "Unsettle",
     "failed": "Could not update the conversation’s settled state.",
     "settledWithReason": "Settled · {reason}",
-    "resurfacedWithReason": "Active again · {reason} (settled · {settled})",
+    "resurfacedWithReason": "Active again · {reason}",
     "reason": {
       "manual": "your choice",
       "pr_merged": "pull request merged",
@@ -8624,13 +8624,13 @@
     },
     "resurface": {
       "manual": "unsettled by you",
-      "activity": "new conversation or Run activity",
-      "approval": "new approval activity",
+      "activity": "new request or run",
+      "approval": "approval asked or given",
       "question": "new question",
       "pr_attention": "pull request needs attention",
       "failure": "new failure",
-      "uncertain_write": "a write needs verification",
-      "uncertain_terminal": "a terminal needs verification",
+      "uncertain_write": "file write with unknown outcome",
+      "uncertain_terminal": "terminal exit needs checking",
       "attention": "new item in Needs you"
     }
   },

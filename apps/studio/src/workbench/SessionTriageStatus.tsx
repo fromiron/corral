@@ -10,13 +10,8 @@ export function SessionTriageStatus({
 }) {
   const t = useTranslations('SessionTriage');
   if (!triage?.reason) return null;
+  if (triage.resurfaced)
+    return t('resurfacedWithReason', { reason: t(`resurface.${triage.resurfaced.reason}`) });
   const reason = t(`reason.${triage.reason}`);
-  return triage.resurfaced
-    ? t('resurfacedWithReason', {
-        reason: t(`resurface.${triage.resurfaced.reason}`),
-        settled: reason,
-      })
-    : evidenceOnly
-      ? reason
-      : t('settledWithReason', { reason });
+  return evidenceOnly ? reason : t('settledWithReason', { reason });
 }
