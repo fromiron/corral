@@ -73,12 +73,27 @@ function database() {
   return db;
 }
 
-async function directFolder(shares = false) {
+async function directFolder(shares = false, git = false) {
   const root = temp();
   const outside = temp();
   writeFileSync(join(outside, 'secret.txt'), 'secret-bytes');
   writeFileSync(join(root, 'a.txt'), 'needle\n');
   writeFileSync(join(root, 'other.txt'), 'nope\n');
+  if (git) {
+    execFileSync('git', ['init', '-q', root]);
+    execFileSync('git', ['-C', root, 'add', 'a.txt', 'other.txt']);
+    execFileSync('git', [
+      '-C',
+      root,
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@e',
+      'commit',
+      '-qm',
+      'base',
+    ]);
+  }
   symlinkSync(outside, join(root, 'outside'));
   symlinkSync(join(outside, 'secret.txt'), join(root, 'linked.txt'));
   const db = database();
@@ -142,6 +157,183 @@ async function until(check: () => boolean) {
 }
 
 describe('direct folder file access', () => {
+  it.each(['Git', 'non-Git'] as const)(
+    'M2 prepares a restorable point before the first direct write in a %s folder',
+    async (kind) => {
+      const s = await directFolder(false, kind === 'Git');
+      const points = () =>
+        s.service
+          .checkpoints('session_2')
+          .filter(
+            (p) =>
+              p.runId === 'run_2' &&
+              p.target === 'original' &&
+              p.kind === 'before_run' &&
+              p.state === 'ready',
+          );
+      try {
+        s.service.acquireRun('run_2', 'session_2', true);
+        await s.service.prepareRun('run_2');
+        const observed: { before: string; ids: string[] }[] = [];
+        for (const value of ['first', 'second']) {
+          const input = command(
+            'run_2',
+            value,
+            `node -e "require('fs').writeFileSync('a.txt','${value}')"`,
+          );
+          const plan = await s.service.planCommand(input, live());
+          const report = await s.service.runCommand(input, plan, null, live(), undefined, () => {
+            observed.push({
+              before: readFileSync(join(s.root, 'a.txt'), 'utf8'),
+              ids: points().map((p) => p.checkpointId),
+            });
+          });
+          expect(report.exitCode).toBe(0);
+        }
+        expect(observed.map((item) => item.before)).toEqual(['needle\n', 'first']);
+        expect(observed[0]?.ids, 'ready original-folder checkpoint at first dispatch').toHaveLength(
+          1,
+        );
+        expect(observed[1]?.ids).toEqual(observed[0]?.ids);
+        s.service.releaseRun('run_2', true);
+        writeFileSync(join(s.root, 'other.txt'), 'independent edit');
+        const [point] = points();
+        if (!point?.manifestHash) throw new Error('missing checkpoint manifest');
+        const plan = await s.service.planCheckpointRestore(
+          'session_2',
+          point.checkpointId,
+          point.manifestHash,
+        );
+        expect(plan.files.map((file) => file.path)).toEqual(['a.txt']);
+        const restored = await s.service.restoreCheckpoint('session_2', {
+          operationId: 'restore_request',
+          checkpointId: point.checkpointId,
+          manifestHash: point.manifestHash,
+          expectedTree: plan.expectedTree,
+        });
+        expect(restored.state).toBe('applied');
+        expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('needle\n');
+        expect(readFileSync(join(s.root, 'other.txt'), 'utf8')).toBe('independent edit');
+        expect(readFileSync(join(s.outside, 'secret.txt'), 'utf8')).toBe('secret-bytes');
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it('M2 excludes an interleaved same-file edit while restoring the request’s other file', async () => {
+    const s = await directFolder();
+    try {
+      const execute = async (runId: string, id: string, line: string) => {
+        const input = command(runId, id, line);
+        const plan = await s.service.planCommand(input, live());
+        expect((await s.service.runCommand(input,plan,plan.fingerprint,live())).exitCode).toBe(0);
+      };
+      s.service.acquireRun('run_1','session_1',true);
+      s.service.acquireRun('run_2','session_2',true);
+      await execute('run_2','a1','echo A1 >> a.txt && echo A1 >> other.txt');
+      await execute('run_1','b1','echo B >> a.txt');
+      await execute('run_2','a2','echo A2 >> a.txt');
+      s.service.releaseRun('run_1',true);
+      s.service.releaseRun('run_2',true);
+      const [point] = s.service.checkpoints('session_2');
+      if (!point?.manifestHash) throw new Error('missing request restore point');
+      const plan = await s.service.planCheckpointRestore('session_2',point.checkpointId,point.manifestHash);
+      expect(plan.files.map(f=>f.path)).toEqual(['other.txt']);
+      expect(plan).toMatchObject({excludedPaths:[{path:'a.txt',reason:'ambiguous'}],excludedCounts:{ambiguous:1,unfinished:0}});
+      const restore = {operationId:'restore_a', checkpointId:point.checkpointId,manifestHash:point.manifestHash,expectedTree:plan.expectedTree};
+      const receipt = await s.service.restoreCheckpoint('session_2', restore);
+      expect(receipt.state).toBe('applied');
+      expect(await s.service.restoreCheckpoint('session_2',restore)).toEqual(receipt);
+      expect(readFileSync(join(s.root,'a.txt'),'utf8')).toBe('needle\nA1\nB\nA2\n');
+      expect(readFileSync(join(s.root,'other.txt'),'utf8')).toBe('nope\n');
+      const undo = s.service.checkpoints('session_2').find(p => p.checkpointId === receipt.beforeCheckpointId)!;
+      const back = await s.service.planCheckpointRestore('session_2',undo.checkpointId,undo.manifestHash!);
+      expect(back.files.map(f=>f.path)).toEqual(['other.txt']);
+    } finally { await s.service.dispose(); s.db.close(); }
+  });
+
+  it('M2 excludes the visible change of an unfinished direct service', async () => {
+    const s = await directFolder();
+    try {
+      s.service.acquireRun('run_2','session_2',true);
+      const input = command('run_2','service','echo pending > pending.txt && sleep 30');
+      const call = {...input,request:{...input.request,mode:'service' as const}};
+      const plan = await s.service.planCommand(call,live());
+      await s.service.runCommand(call,plan,null,live());
+      await until(()=>existsSync(join(s.root,'pending.txt')));
+      const [point] = s.service.checkpoints('session_2');
+      if (!point?.manifestHash) throw new Error('missing request restore point');
+      const restore = await s.service.planCheckpointRestore('session_2',point.checkpointId,point.manifestHash);
+      expect(restore).toMatchObject({files:[],excludedPaths:[{path:'pending.txt',reason:'unfinished'}],excludedCounts:{ambiguous:0,unfinished:1}});
+    } finally { await s.service.dispose(); s.db.close(); }
+  });
+
+  it('M2 refuses a direct restore when a person changed the verified postimage', async () => {
+    const s = await directFolder();
+    try {
+      s.service.acquireRun('run_2', 'session_2', true);
+      await s.service.prepareRun('run_2');
+      const call = command('run_2', 'one_write', 'echo by-command > a.txt');
+      const report = await s.service.runCommand(
+        call,
+        await s.service.planCommand(call, live()),
+        null,
+        live(),
+      );
+      expect(report.exitCode).toBe(0);
+      s.service.releaseRun('run_2', true);
+      const point = s.service
+        .checkpoints('session_2')
+        .find((p) => p.target === 'original' && p.runId === 'run_2' && p.kind === 'before_run');
+      if (!point?.manifestHash) throw new Error('missing request restore point');
+      const plan = await s.service.planCheckpointRestore(
+        'session_2',
+        point.checkpointId,
+        point.manifestHash,
+      );
+      writeFileSync(join(s.root, 'a.txt'), 'edited after the request');
+      await expect(
+        s.service.restoreCheckpoint('session_2', {
+          operationId: 'stale_restore',
+          checkpointId: point.checkpointId,
+          manifestHash: point.manifestHash,
+          expectedTree: plan.expectedTree,
+        }),
+      ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+      expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('edited after the request');
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('M2 refuses the first direct write if its restore point cannot commit', async () => {
+    const s = await directFolder();
+    try {
+      s.db.exec(
+        "CREATE TRIGGER refuse_point BEFORE INSERT ON file_checkpoints BEGIN SELECT RAISE(ABORT, 'unavailable'); END",
+      );
+      s.service.acquireRun('run_2', 'session_2', true);
+      let dispatched = false;
+      const launch = async () => {
+        await s.service.prepareRun('run_2');
+        const input = command('run_2', 'first_write', 'echo changed > a.txt');
+        const plan = await s.service.planCommand(input, live());
+        return s.service.runCommand(input, plan, null, live(), undefined, () => {
+          dispatched = true;
+        });
+      };
+      await expect(launch()).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+      expect(dispatched).toBe(false);
+      expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('needle\n');
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
   it('lists, reads and searches the linked folder and refuses paths that leave it', async () => {
     const s = await directFolder();
     try {

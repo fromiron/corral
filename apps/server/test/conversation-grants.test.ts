@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { staticToolDescriptors } from '@corral/adapter-pi';
@@ -46,7 +46,7 @@ afterEach(async () => {
 
 const line = 'echo conversation-fixture';
 const scopes = ['once', 'conversation'];
-async function fixture(harnessPolicy: 'strict' | 'trusted-native' = 'trusted-native') {
+async function fixture(harnessPolicy: 'strict' | 'trusted-native' = 'trusted-native', folder: 'worktree' | 'direct' = 'worktree') {
   const root = mkdtempSync(join(tmpdir(), 'corral-conversation-grants-'));
   cleanups.push(async () => rmSync(root, { recursive: true, force: true }));
   const original = join(root, 'original');
@@ -168,7 +168,7 @@ async function fixture(harnessPolicy: 'strict' | 'trusted-native' = 'trusted-nat
   const created = await repository.createSession({ projectId: 'default', title: 'Origin' });
   if (!created.ok) throw new Error(created.message);
   const sessionId = created.session.sessionId;
-  await workspaces.createWorktree(sessionId);
+  if (folder === 'worktree') await workspaces.createWorktree(sessionId);
   let profileRevision = 0;
   const profile = async (permissionPolicy?: ToolPermissionPolicy) => {
     await json('/harness/profiles/grant_fixture', 'PUT', {
@@ -1061,4 +1061,107 @@ it('reports grant lookup and revoke errors without exposing foreign approvals', 
   const address = s.path(s.sessionId) + '/other_run/other_approval';
   expect(await check(await s.http(address, 'DELETE', {}))).toEqual([400, 'SCHEMA_INVALID']);
   expect(await check(await s.http(address, 'DELETE'))).toEqual([404, 'TARGET_NOT_FOUND']);
+});
+
+it('M2 records a distinct restore point for several instructions delivered in one direct model request', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const first = await s.begin(runId, { command: 'echo first > result.txt' });
+  expect(first.card).toBeNull();
+  expect((await first.result).ok).toBe(true);
+  const turn = s.active.get(runId)!;
+  const command = {
+    schemaVersion: '0.1',
+    commandId: 'join_request',
+    runId,
+    type: 'steer',
+    payload: {
+      targetExecutionId: turn.input.executionId,
+      text: 'Update the result.',
+      delivery: 'next_request',
+    },
+  };
+  const directiveIds: string[] = [];
+  for (const commandId of ['join_request', 'join_again']) {
+    expect((await s.json('/runs/' + runId + '/commands', 'POST', { ...command, commandId })).status).toBe('queued');
+    const accepted = s.events(runId).find((e) => e.type === 'directive.accepted' && e.commandId === commandId);
+    if (accepted?.type !== 'directive.accepted') throw new Error('missing accepted request');
+    directiveIds.push(accepted.payload.directiveId);
+  }
+  const permit = await turn.host.prepareModelRequest({
+    purpose: 'turn',
+    directiveIds,
+    contextHash: 'a'.repeat(64),
+    contextBytes: 20,
+    sections: [],
+  });
+  await turn.host.modelRequestDispatched?.(permit.modelCallId);
+  await turn.host.observe({
+    kind: 'model_completed',
+    modelCallId: permit.modelCallId,
+    text: 'Proceed.',
+    usage: { inputTokens: 1, outputTokens: 1 },
+  });
+  const event = s
+    .events(runId)
+    .find((e) => e.type === 'directive.dispatched' && e.payload.directiveId === directiveIds[0]);
+  expect(event).toBeDefined();
+  const second = await s.begin(runId, { command: 'echo second > result.txt' });
+  expect(second.card).toBeNull();
+  expect((await second.result).ok).toBe(true);
+  await s.json('/runs/' + runId + '/commands', 'POST', command);
+  const list = await s.workspaces.checkpoints(s.sessionId);
+  const points = list.checkpoints.filter((c) => c.target === 'original' && c.runId === runId);
+  expect(points.map((c) => [c.kind, c.runSeq, c.state]).sort()).toEqual([
+    ['before_request', event!.runSeq, 'ready'],
+    ['before_run', 0, 'ready'],
+  ]);
+  expect(points.find(p => p.runSeq === event!.runSeq)).toMatchObject({
+    direct: { request: { modelCallId: permit.modelCallId, directiveIds } },
+  });
+  expect(new Set(points.map((c) => c.checkpointId)).size).toBe(2);
+});
+
+it('M2 asks once without a restore point even for a previously approved command', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const previous = await s.start();
+  await s.allow(previous);
+  await s.finish(previous);
+  writeFileSync(join(s.root, 'original', 'large.bin'), Buffer.alloc(8 * 1024 * 1024 + 1));
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const {card, result} = await s.begin(runId);
+  expect(card?.tool).toMatchObject({ allowScopes: ['once'], restorePointUnavailable: 'capture_limit' });
+  expect(s.grants(runId)).toEqual([]);
+  expect((await s.resolve(runId, card!, 'conversation')).error?.code).toBe('SCHEMA_INVALID');
+  expect((await s.resolve(runId, card!, 'once')).status).toBe('applied');
+  expect(await result).toMatchObject({ok:true});
+  expect(s.grants(runId).map(e => e.payload.basis.kind)).toEqual(['approval']);
+  const again = await s.begin(runId);
+  expect(again.card?.tool).toMatchObject({allowScopes:['once'], restorePointUnavailable:'capture_limit'});
+  writeFileSync(join(s.root,'original','changed.txt'),'new target');
+  await s.resolve(runId, again.card!, 'once');
+  expect(await again.result).toMatchObject({ok:false,error:{code:'REVISION_CONFLICT'}});
+  expect(s.grants(runId)).toHaveLength(1);
+});
+
+it('M2 keeps a cancelled direct call and its late model response out of the next request checkpoint', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const old = await s.start();
+  const turn = await vi.waitFor(() => { const active = s.active.get(old); expect(active).toBeDefined(); return active!; });
+  const permit = await turn.host.prepareModelRequest({purpose:'turn',directiveIds:[],contextHash:'a'.repeat(64),contextBytes:20,sections:[]});
+  await turn.host.modelRequestDispatched?.(permit.modelCallId);
+  const first = await s.begin(old,{command:'echo late > late.txt'});
+  expect(first.card).toBeTruthy();
+  s.cancel(old);
+  turn.release.open();
+  expect((await first.result).ok).toBe(false);
+  const next = await s.start(s.sessionId,{permissionMode:'auto'});
+  expect((await (await s.begin(next,{command:'echo current > current.txt'})).result).ok).toBe(true);
+  await turn.host.observe({kind:'model_completed',modelCallId:permit.modelCallId,text:'old response',usage:{inputTokens:1,outputTokens:1}});
+  expect(s.grants(old)).toEqual([]);
+  expect(existsSync(join(s.root,'original','late.txt'))).toBe(false);
+  const list = await s.workspaces.checkpoints(s.sessionId);
+  const points = list.checkpoints.filter(p => p.target === 'original');
+  expect(points.map(p=>p.runId)).toEqual([next]);
+  expect(readFileSync(join(s.root,'original','current.txt'),'utf8')).toMatch(/current/);
 });
