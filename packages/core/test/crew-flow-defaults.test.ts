@@ -1071,74 +1071,106 @@ describe('crew flow defaults', () => {
         .filter((e) => e.type === 'workflow.joined' || e.type === 'workflow.default_selected'),
     ).toEqual([]);
   });
-  it('lets an independent any arm finish after a scoped stop and takes no on the missing prerequisite', async () => {
-    const f = setup('required_task', 'scheduled', {
-      configure: (d) => {
-        const agent = d.nodes.find((n) => n.id === 'worker')!;
-        d.entryNodeId = 'origin';
-        d.nodes.push(
-          { ...agent, id: 'origin' },
-          { ...agent, id: 'peer' },
-          { ...agent, id: 'recover' },
-          { id: 'gather', type: 'join', label: 'First', policy: 'any' },
-          {
-            id: 'required',
-            type: 'decision',
-            mode: 'rule',
-            rule: 'required_tasks_submitted',
-            label: 'Submitted',
-            inputBindings: [{ kind: 'task_output', sourceNodeId: 'worker', name: 'result' }],
-          },
-        );
-        const output = d.nodes.find((n) => n.type === 'output')!;
-        output.inputBindings = [
-          { kind: 'task_output', sourceNodeId: 'recover', name: 'result', optional: true },
-          { kind: 'task_output', sourceNodeId: 'worker', name: 'original', optional: true },
-        ];
-        d.controlEdges = (
-          [
-            ['origin', 'out', 'worker'],
-            ['origin', 'out', 'peer'],
-            ['worker', 'out', 'gather'],
-            ['peer', 'out', 'gather'],
-            ['gather', 'out', 'required'],
-            ['required', 'yes', 'output'],
-            ['required', 'no', 'recover'],
-            ['recover', 'out', 'output'],
-          ] as const
-        ).map(([source, sourcePort, target], i) => ({
-          id: 'e' + i,
-          source,
-          sourcePort,
-          target,
-          targetPort: 'in',
-        }));
-      },
-    });
-    await f.ready();
-    f.trigger();
-    await waitForProjection(
-      f.transport,
-      f.runId,
-      (p) =>
-        Object.values(p.workflowDefaults ?? {}).some(
-          (d) => d.reasonCode === 'required_task_stopped',
-        ) || terminal(p.status),
-    );
-    f.peer.open();
-    const final = await f.settled();
-    expect(final.status).toBe('succeeded');
-    expect(
-      f
-        .events()
-        .filter((e) => e.type === 'workflow.branch_selected')
-        .map((e) => e.payload.selectedPort),
-    ).toEqual(['no']);
-    expect(
-      Object.values(final.tasks).find((t) => t.nodeId === 'worker')?.submittedArtifactVersionIds,
-    ).toEqual([]);
-    expect(final.nodeExecutions.recover).toHaveLength(1);
-  });
+  it.each(['authored_no', 'unwired_no', 'step_input', 'output_input'] as const)(
+    'finishes the viable arm and handles the cancelled prerequisite at %s',
+    async (mode) => {
+      const f = setup('required_task', 'scheduled', {
+        configure: (d) => {
+          const agent = d.nodes.find((n) => n.id === 'worker')!;
+          d.entryNodeId = 'origin';
+          d.nodes.push(
+            { ...agent, id: 'origin' },
+            { ...agent, id: 'peer' },
+            { ...agent, id: 'recover' },
+            { id: 'gather', type: 'join', label: 'First', policy: 'any' },
+            {
+              id: 'required',
+              type: 'decision',
+              mode: 'rule',
+              rule: 'required_tasks_submitted',
+              label: 'Submitted',
+              inputBindings: [{ kind: 'task_output', sourceNodeId: 'worker', name: 'result' }],
+            },
+          );
+          const output = d.nodes.find((n) => n.type === 'output')!;
+          output.inputBindings = [
+            { kind: 'task_output', sourceNodeId: 'recover', name: 'result', optional: true },
+            { kind: 'task_output', sourceNodeId: 'worker', name: 'original', optional: true },
+          ];
+          d.controlEdges = (
+            [
+              ['origin', 'out', 'worker'],
+              ['origin', 'out', 'peer'],
+              ['worker', 'out', 'gather'],
+              ['peer', 'out', 'gather'],
+              ['gather', 'out', 'required'],
+              ['required', 'yes', 'output'],
+              ['required', 'no', 'recover'],
+              ['recover', 'out', 'output'],
+            ] as const
+          ).map(([source, sourcePort, target], i) => ({
+            id: 'e' + i,
+            source,
+            sourcePort,
+            target,
+            targetPort: 'in',
+          }));
+          if (mode === 'unwired_no' || mode === 'output_input') {
+            d.nodes = d.nodes.filter((n) => n.id !== 'recover');
+            d.controlEdges = d.controlEdges.filter(
+              (e) => e.target !== 'recover' && e.source !== 'recover',
+            );
+            output.inputBindings = [{ kind: 'task_output', sourceNodeId: 'worker', name: 'work' }];
+          }
+          if (mode === 'step_input' || mode === 'output_input') {
+            d.nodes = d.nodes.filter((n) => n.id !== 'required');
+            d.controlEdges = d.controlEdges.filter((e) => e.source !== 'required');
+            d.controlEdges.find((e) => e.target === 'required')!.target =
+              mode === 'step_input' ? 'recover' : 'output';
+            const recover = d.nodes.find((n) => n.id === 'recover');
+            if (recover?.type === 'agent' && recover.invocation !== 'observer')
+              recover.inputBindings = [
+                { kind: 'task_output', sourceNodeId: 'worker', name: 'missing' },
+              ];
+          }
+        },
+      });
+      await f.ready();
+      f.trigger();
+      await waitForProjection(
+        f.transport,
+        f.runId,
+        (p) =>
+          Object.values(p.workflowDefaults ?? {}).some(
+            (d) => d.reasonCode === 'required_task_stopped',
+          ) || terminal(p.status),
+      );
+      f.peer.open();
+      const final = await f.settled();
+      expect(Object.values(final.tasks).find((t) => t.nodeId === 'peer')?.status).toBe('completed');
+      expect(
+        Object.values(final.tasks).find((t) => t.nodeId === 'worker')?.submittedArtifactVersionIds,
+      ).toEqual([]);
+      if (mode === 'authored_no') {
+        expect(final.status).toBe('succeeded');
+        expect(
+          f
+            .events()
+            .filter((e) => e.type === 'workflow.branch_selected')
+            .map((e) => e.payload.selectedPort),
+        ).toEqual(['no']);
+        expect(final.nodeExecutions.recover).toHaveLength(1);
+      } else {
+        expect(final).toMatchObject({ status: 'failed', statusReason: 'required_task_stopped' });
+        const selection = f.events().find((e) => e.type === 'workflow.default_selected');
+        expect(
+          f.events().find((e) => e.type === 'run.state_changed' && e.payload.to === 'failed')
+            ?.causedByEventIds,
+        ).toEqual([selection?.eventId]);
+        expect(final.output).toBeNull();
+      }
+    },
+  );
 
   it('a later successful Loop activation clears the earlier cancelled submission from the outgoing rule', async () => {
     const f = setup('required_task', 'scheduled', {

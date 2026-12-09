@@ -8130,14 +8130,14 @@ export class Coordinator {
           : [];
       });
       if (!resolved.length && !binding.optional) {
-        const last = run.projection.nodeExecutions[source]?.findLast(
-          (id) =>
-            !this.lostExecution(run, id) &&
-            (!iterationId ||
-              this.sameRound(run, run.projection.executions[id]?.iterationId ?? null, iterationId)),
-        );
-        const stopped = last ? run.confirmedStops.get(last) : undefined;
-        if (stopped) throw stopped;
+        if (binding.kind === 'task_output') {
+          const stopped = this.cancelledSubmission(
+            run,
+            source,
+            iterationId ? (at) => this.sameRound(run, at, iterationId) : undefined,
+          );
+          if (stopped) throw stopped;
+        }
         throw new Error(`input "${binding.name}" (${binding.kind}) has no submitted version`);
       }
       return resolved;
@@ -8256,6 +8256,16 @@ export class Coordinator {
         ?.lineage?.some((arm) => run.losingArms.has(arm.splitActivationId + ':' + arm.armIndex)) ??
       false
     );
+  }
+  private cancelledSubmission(
+    run: LiveRun,
+    nodeId: string,
+    within?: (round: string | null) => boolean,
+  ) {
+    const latest = run.projection.nodeExecutions[nodeId]?.findLast(
+      (id) => !within || within(run.projection.executions[id]?.iterationId ?? null),
+    );
+    return latest ? run.confirmedStops.get(latest) : undefined;
   }
   private submittedOutputOf(
     run: LiveRun,
@@ -8754,11 +8764,17 @@ export class Coordinator {
     await this.boundary(run);
     const output = run.snapshot.definition.nodes.find((n) => n.id === outputNodeId);
     if (output?.type !== 'output') throw new Error('plan references a missing output node');
-    const versions = output.inputBindings.flatMap((b) =>
-      b.kind === 'task_output'
-        ? this.submittedOutputOf(run, b.sourceNodeId ?? '', visible(b.sourceNodeId ?? ''))
-        : [],
-    );
+    const versions = output.inputBindings.flatMap((binding) => {
+      if (binding.kind !== 'task_output' || !binding.sourceNodeId) return [];
+      const source = binding.sourceNodeId;
+      const scope = visible(source);
+      const submitted = this.submittedOutputOf(run, source, scope);
+      if (!submitted.length && !binding.optional) {
+        const stopped = this.cancelledSubmission(run, source, scope);
+        if (stopped) throw stopped;
+      }
+      return submitted;
+    });
     if (versions.length === 0) throw new Error('output has no submitted version');
     const requiredCandidates = this.checkRequiredOutputReviews(
       run,
@@ -8899,21 +8915,22 @@ export class Coordinator {
         }
         return false;
       });
+      const scope = round ? (at: string | null) => this.sameRound(run, at, round) : undefined;
+      const missing = sources.filter(
+        (source) => !this.submittedOutputOf(run, source, scope).length,
+      );
       const unfinished =
-        required.some((t) => t.status !== 'completed' || !t.submittedArtifactVersionIds.length) ||
-        sources.some(
-          (source) =>
-            !this.submittedOutputOf(
-              run,
-              source,
-              round ? (at) => this.sameRound(run, at, round) : undefined,
-            ).length,
-        );
+        missing.length > 0 ||
+        required.some((t) => t.status !== 'completed' || !t.submittedArtifactVersionIds.length);
       const step = run.plan.steps[nodeId];
       if (unfinished && step?.kind === 'decision' && !step.branches.no?.length) {
-        const stopped = required.flatMap(
-          (task) => run.confirmedStops.get(this.latestTaskExecution(run, task.taskId) ?? '') ?? [],
-        )[0];
+        const stopped =
+          required
+            .map((t) => run.confirmedStops.get(this.latestTaskExecution(run, t.taskId) ?? ''))
+            .find((cause) => cause !== undefined) ??
+          missing
+            .map((source) => this.cancelledSubmission(run, source, scope))
+            .find((cause) => cause !== undefined);
         if (stopped) throw stopped;
       }
       return choice(
