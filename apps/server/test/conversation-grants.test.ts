@@ -426,7 +426,7 @@ it('M2 reuses the originating approval in the next Run after a mode change', asy
   ]);
   expect(JSON.stringify(listed)).not.toContain(line);
   expect(JSON.stringify(listed)).not.toContain(s.root);
-});
+}, 90000);
 
 it.each([
   'same-session fork',

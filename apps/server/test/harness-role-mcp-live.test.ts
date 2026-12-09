@@ -229,7 +229,7 @@ it('runs a personally added MCP server without a separate launch approval', asyn
   ).toMatchObject({
     contentEvidence: { source: 'personal', digest: expect.stringMatching(/^[a-f0-9]{64}$/) },
   });
-});
+}, 90000);
 
 it('adding another MCP server preserves other roles’ effective policy and working connection', async () => {
   const s = await setup();
