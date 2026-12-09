@@ -150,6 +150,7 @@ class WorkerExecution {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pendingSettlement: AgentSettlement | null = null;
   private transportExited = false;
+  private modelDispatched = false;
   private readonly uiRequests = new Map<string, AbortController>();
   private pendingCompaction: string | null = null;
   private readonly uiRequestIds = new Set<string>();
@@ -186,6 +187,7 @@ class WorkerExecution {
     this.channel.onModelTransport?.((id, status) => {
       const recorded = this.queue.then(async () => {
         if (this.state === 'done' || this.pendingSettlement) return;
+        this.modelDispatched = status === 'started';
         if (status === 'started') await this.host.modelRequestDispatched?.(id);
         else await this.host.modelRequestNotDispatched?.(id, status);
       });
@@ -195,7 +197,7 @@ class WorkerExecution {
     this.channel.onFrame((raw) => {
       this.queue = this.queue.then(() => this.receive(raw)).catch(() => this.violation());
     });
-    this.channel.onExit((code, cleanupConfirmed = true) => {
+    this.channel.onExit((code, cleanupConfirmed = true, loss) => {
       this.transportExited = true;
       // Drain already-received IPC before deciding whether the worker supplied a result.
       void this.queue.finally(() => {
@@ -208,7 +210,9 @@ class WorkerExecution {
               }
             : (this.pendingSettlement ?? {
                 outcome: 'failed',
-                interruption: { kind: code === null ? 'host_slot_lost' : 'adapter_worker_lost' },
+                ...(this.state === 'running'
+                  ? { interruption: { kind: loss ?? ('adapter_worker_lost' as const) } }
+                  : {}),
                 error: `the model worker stopped unexpectedly (${code === null ? 'killed' : `exit ${code}`})`,
               }),
         );
@@ -654,6 +658,7 @@ class WorkerExecution {
           await this.host.modelRequestNotDispatched?.(frame.modelCallId, frame.reason);
         return;
       case 'request_dispatched':
+        if (!this.channel.onModelTransport) this.modelDispatched = true;
         if (this.resources && !('requestId' in frame)) return this.violation();
         try {
           if (!this.channel.onModelTransport)
@@ -666,6 +671,7 @@ class WorkerExecution {
         }
         return;
       case 'prepare_request': {
+        this.modelDispatched = false;
         try {
           if (this.resources && !('purpose' in frame)) return this.violation();
           const permit = await this.host.prepareModelRequest(
@@ -799,6 +805,7 @@ class WorkerExecution {
         this.pendingSettlement = {
           outcome: frame.outcome,
           ...(frame.outcome === 'failed' &&
+          this.modelDispatched &&
           (failure.code === 'TRANSPORT' ||
             (failure.code === 'UNKNOWN' &&
               (failure.cause === 'connection_lost' || failure.cause === 'no_answer')))

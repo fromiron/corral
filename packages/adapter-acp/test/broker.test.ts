@@ -153,6 +153,7 @@ it('releases the lease after an agent exits with a confirmed host write', async 
   expect(await session.waitForSettlement()).toMatchObject({
     outcome: 'failed',
     writeState: 'clean',
+    interruption: { kind: 'adapter_worker_lost' },
   });
   expect(await readFile(join(root, 'result.txt'), 'utf8')).toBe('new text');
   expect(lease.release).toHaveBeenCalledOnce();
