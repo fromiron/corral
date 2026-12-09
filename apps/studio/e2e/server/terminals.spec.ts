@@ -483,13 +483,12 @@ test('a rapid keyboard burst survives a real HTTP 429 with ordered PTY input and
     await endByClosing(page, 'Terminal 1');
     await expect(indicator).toHaveCount(0);
     await corral.restart();
-    // After the restart the ended terminal holds nothing: the dock opens to its list, whose
-    // 터미널 row makes a new one (the toggle itself makes none).
+    // After the restart the ended terminal holds nothing, so opening the empty dock starts the
+    // default shell (features/session-panel.md 도크 열기).
     await corral.open(`/sessions/${sessionId}`);
     await openDock(page);
-    await expect(dockTab(page, 'Terminal 2')).toHaveCount(0);
-    await makeTerminalFromDock(page);
     await expect(dockTab(page, 'Terminal 2')).toHaveAccessibleDescription('Running');
+    await expect(dockTab(page, 'Terminal 2')).toHaveAttribute('aria-selected', 'true');
     await expect(bottomDock(page)).not.toContainText('Stop this terminal before creating another');
   } finally {
     rmSync(original, { recursive: true, force: true });
