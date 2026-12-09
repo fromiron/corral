@@ -1554,7 +1554,6 @@
       "declined": "승인이 거절되어 실행하지 않았습니다.",
       "mode": "이 실행 방식에서는 이 도구를 쓸 수 없습니다.",
       "trust": "필요한 신뢰를 확인하지 못해 실행하지 않았습니다.",
-      "workingCopy": "이 도구는 워크트리가 있는 대화에서만 쓸 수 있습니다.",
       "arguments": "에이전트가 보낸 인자가 이 도구의 형식에 맞지 않았습니다.",
       "refused": "허용된 범위를 벗어나 실행하지 않았습니다.",
       "targetChanged": "대상이 그사이 바뀌었거나 사라져 실행하지 않았습니다.",
@@ -1633,7 +1632,28 @@
     "adviceDirectiveUndelivered": "조언이 전달되지 않음({status})",
     "corralDirectiveAttached": "Corral 알림이 요청에 첨부됨",
     "corralDirectiveDispatched": "Corral 알림을 보냄",
-    "corralDirectiveUndelivered": "Corral 알림이 전달되지 않음({status})"
+    "corralDirectiveUndelivered": "Corral 알림이 전달되지 않음({status})",
+    "defaultPath": {
+      "router": "라우터가 다음 길을 고르지 못해 그 갈래를 끝냈습니다.",
+      "joinApplied": "병렬 갈래의 변경을 워크트리에 합쳐 적용하고 이어 갔습니다.",
+      "joinConflict": "병렬 갈래의 변경이 서로 충돌해 적용하지 않고 그 합류를 끝냈습니다.",
+      "joinSeal": "병렬 갈래의 작업을 확정하지 못해 적용하지 않고 그 합류를 끝냈습니다.",
+      "joinApply": "병렬 갈래의 변경이 워크트리에 모두 적용됐는지 확인하지 못해 그 합류를 끝냈습니다.",
+      "check": "검사가 판정을 내지 못해 그 갈래를 끝냈습니다.",
+      "reviewRecheck": "검토가 결론을 내지 못해 한 회차를 더 진행했습니다.",
+      "reviewUnverified": "검토가 결론을 내지 못해 그 갈래를 끝냈습니다.",
+      "criteriaRecheck": "검토하는 동안 완료 기준이 바뀌어 새 기준으로 한 회차를 더 진행했습니다.",
+      "criteriaUnverified": "검토하는 동안 완료 기준이 바뀌어 그 갈래를 끝냈습니다.",
+      "childCancelled": "취소된 작업의 결과 없이 이어 갔습니다.",
+      "taskStopped": "꼭 필요한 작업이 취소되어 그 갈래를 끝냈습니다.",
+      "other": "묻지 않고 기본 길로 진행했습니다."
+    }
+  },
+  "DefaultPath": {
+    "label": "묻지 않고 정함",
+    "count": "{count, number}건",
+    "times": "{count, number}번",
+    "openRecord": "기록 보기"
   },
   "RunReasons": {
     "run_requested": "실행 시작을 요청함",
@@ -6731,7 +6751,10 @@
       "review": "검토",
       "approval": "승인",
       "check": "검사",
-      "task": "작업"
+      "task": "작업",
+      "check_result": "검사 결과",
+      "criteria_before": "바뀌기 전 완료 기준",
+      "criteria_after": "바뀐 완료 기준"
     },
     "reason": {
       "required_tasks_completed": "필수 작업 완료",
@@ -6741,6 +6764,8 @@
       "review_checks_failed": "검사 결과 수정 필요",
       "criteria_changed": "검토 기준 변경",
       "inconclusive_review_approval": "판단 보류 후 승인",
+      "review_recheck_once": "판단 보류 후 한 회차 더",
+      "criteria_recheck_once": "검토 기준 변경 후 한 회차 더",
       "external_policy": "외부 분기 정책",
       "model_route": "라우터가 고른 길",
       "human_route": "사용자가 고른 길",

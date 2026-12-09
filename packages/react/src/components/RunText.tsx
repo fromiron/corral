@@ -1,5 +1,6 @@
 import type { ExecutionStatus, RunEvent } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
+import { defaultPathSentence, isDefaultPathReason } from '../run/default-path.ts';
 import type { RunFlowLoop } from '../run/flow.ts';
 import { executionWatching } from '../run/presence.ts';
 
@@ -88,6 +89,8 @@ export function describeEvent(
       return of('reviewRecorded', { verdict: str(p.verdict) });
     case 'review.stale':
       return of('reviewStale');
+    case 'workflow.default_selected':
+      return of(`defaultPath.${defaultPathSentence(str(p.reasonCode))}`);
     case 'loop.iteration_started':
       return of('roundStarted', { no: num(p.no), loop: nodeLabel(str(p.loopNodeId)) });
     case 'loop.iteration_finished':
@@ -247,6 +250,8 @@ export function RunReason({
 }) {
   const t = useTranslations('RunReasons');
   const recipe = useTranslations('Recipe');
+  const events = useTranslations('Events');
+  if (isDefaultPathReason(code)) return <>{events(`defaultPath.${defaultPathSentence(code)}`)}</>;
   // A run its review recipe stopped records `review_recipe:{reason}`; the recipe names it.
   const stop = /^review_recipe:([a-z_]+)$/.exec(code)?.[1];
   if (stop && recipe.has(`reasons.${stop}`)) return <>{recipe(`reasons.${stop}`)}</>;

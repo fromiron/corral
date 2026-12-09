@@ -5,7 +5,6 @@ const SENTENCES = {
   approval_declined: 'declined',
   mode_restricted: 'mode',
   trust_required: 'trust',
-  needs_working_copy: 'workingCopy',
   invalid_arguments: 'arguments',
   tool_refused: 'refused',
   tool_target_changed: 'targetChanged',

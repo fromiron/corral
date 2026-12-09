@@ -1554,7 +1554,6 @@
       "declined": "Approval was declined, so it did not run.",
       "mode": "This run's mode cannot use this tool.",
       "trust": "The trust this call needs could not be confirmed, so it did not run.",
-      "workingCopy": "This tool works only in a conversation with a worktree.",
       "arguments": "The arguments the agent sent do not fit this tool.",
       "refused": "The call was outside what is allowed, so it did not run.",
       "targetChanged": "The target changed or went away in the meantime, so it did not run.",
@@ -1633,7 +1632,28 @@
     "adviceDirectiveUndelivered": "Advice was not delivered ({status})",
     "corralDirectiveAttached": "Corral's note was attached to a request",
     "corralDirectiveDispatched": "Corral's note was sent",
-    "corralDirectiveUndelivered": "Corral's note was not delivered ({status})"
+    "corralDirectiveUndelivered": "Corral's note was not delivered ({status})",
+    "defaultPath": {
+      "router": "The router could not pick the next route, so that branch ended.",
+      "joinApplied": "The parallel branches' changes were merged into the worktree, and the run went on.",
+      "joinConflict": "The parallel branches' changes conflicted, so they were not applied and that join ended.",
+      "joinSeal": "The parallel branches' work could not be confirmed, so it was not applied and that join ended.",
+      "joinApply": "Corral could not confirm that the parallel branches' changes were all applied to the worktree, so that join ended.",
+      "check": "The check gave no verdict, so that branch ended.",
+      "reviewRecheck": "The review was inconclusive, so one more round ran.",
+      "reviewUnverified": "The review was inconclusive, so that branch ended.",
+      "criteriaRecheck": "The completion criteria changed during the review, so one more round ran against the new criteria.",
+      "criteriaUnverified": "The completion criteria changed during the review, so that branch ended.",
+      "childCancelled": "The run went on without the cancelled task's result.",
+      "taskStopped": "A required task was cancelled, so that branch ended.",
+      "other": "The flow took a default path without asking."
+    }
+  },
+  "DefaultPath": {
+    "label": "Decided without asking",
+    "count": "{count, plural, one {# decision} other {# decisions}}",
+    "times": "{count, plural, one {# time} other {# times}}",
+    "openRecord": "View record"
   },
   "RunReasons": {
     "run_requested": "The run was requested",
@@ -6731,7 +6751,10 @@
       "review": "Review",
       "approval": "Approval",
       "check": "Check",
-      "task": "Task"
+      "task": "Task",
+      "check_result": "Check result",
+      "criteria_before": "Completion criteria before the change",
+      "criteria_after": "Completion criteria after the change"
     },
     "reason": {
       "required_tasks_completed": "Required tasks completed",
@@ -6741,6 +6764,8 @@
       "review_checks_failed": "Review checks require revision",
       "criteria_changed": "Review criteria changed",
       "inconclusive_review_approval": "Approval after an inconclusive review",
+      "review_recheck_once": "One more round after an inconclusive review",
+      "criteria_recheck_once": "One more round after the review criteria changed",
       "external_policy": "External routing policy",
       "model_route": "Route chosen by the router",
       "human_route": "Route picked by you",

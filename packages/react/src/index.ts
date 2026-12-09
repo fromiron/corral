@@ -49,6 +49,7 @@ export {
   criteriaBoard,
   criteriaVersions,
 } from './run/criteria.ts';
+export { type DefaultPath, defaultPaths } from './run/default-path.ts';
 export { type RunDelegation, runDelegations } from './run/delegations.ts';
 export {
   awaitsPerson,
