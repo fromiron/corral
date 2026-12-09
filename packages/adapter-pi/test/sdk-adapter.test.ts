@@ -170,7 +170,11 @@ function runtime(
     ...overrides,
   });
   const credentials = vi.fn(async () => ACCESS_TOKEN);
+  const invokedHooks: { hash: string; entry: string; event: string }[] = [];
   const adapter = new PiAgentAdapter({
+    hookInvoked: (_input, hash, entry, event) => {
+      invokedHooks.push({ hash, entry, event });
+    },
     spawn: () => {
       throw new Error('SDK must not start the core worker');
     },
@@ -194,7 +198,9 @@ function runtime(
       return pair.host;
     },
     harness: async () => ({
-      extensions: [{ path, hash: resourceHash, source: 'extension:fixture@1.0.0' }],
+      extensions: [
+        { path, hash: resourceHash, source: 'extension:fixture@1.0.0', entry: 'fixture.ts' },
+      ],
       bundles: [{ root: directory, hash: resourceHash, files }],
       skills: skill
         ? [
@@ -216,6 +222,7 @@ function runtime(
     cancelGraceMs: 200,
   });
   return {
+    invokedHooks,
     adapter,
     host,
     calls,
@@ -1463,6 +1470,9 @@ describe('SDK worker through the product adapter (H2)', () => {
       outcome: 'failed',
     });
     expect(run.requests).toHaveLength(0);
+    expect(run.invokedHooks).toEqual([
+      { hash: run.input.harness!.resources[0]!.hash, entry: 'fixture.ts', event: 'session_start' },
+    ]);
     expect(run.reports).toContainEqual({
       ok: false,
       snapshotHash: hash,

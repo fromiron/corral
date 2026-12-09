@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { CANDIDATE_MIGRATION } from './candidate-migration.ts';
 import { COMMAND_MIGRATION } from './command-migration.ts';
 import { CORRAL_OPERATION_MIGRATION } from './corral-operation-migration.ts';
+import { EXECUTION_REVIEW_MIGRATION } from './execution-review-migration.ts';
 import { MEDIA_ARTIFACT_MIGRATION } from './media-migration.ts';
 import { PACKAGE_MIGRATION } from './package-migration.ts';
 import { cutOverPermissions } from './permission-cutover.ts';
@@ -1192,6 +1193,7 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     CREATE UNIQUE INDEX IF NOT EXISTS active_conversation_grant ON conversation_grants
       (session_id, fingerprint, policy_identity, target_identity) WHERE state='active';`,
   },
+  EXECUTION_REVIEW_MIGRATION,
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

@@ -26,6 +26,8 @@ export interface CaptureInput {
   preflight: () => Promise<boolean>;
   current: () => Promise<boolean>;
   capture: (input: {
+    tree: string;
+    side: 'base' | 'head';
     directory: string;
     home: string;
     port: number;
@@ -53,6 +55,7 @@ async function captureSide(
   scenario: VisualScenarioConfig,
   tree: string,
   port: number,
+  side: 'base' | 'head',
 ) {
   const env = await checkGitEnvironment(input.sourceDirectory);
   const commit = await disposableTreeCommit(input.sourceDirectory, tree, input.now(), env);
@@ -76,7 +79,7 @@ async function captureSide(
     added = true;
     if (input.signal?.aborted) throw new CaptureFailure('not_run');
     if (!(await input.current())) throw new CaptureFailure('source_drift');
-    return await input.capture({ directory, home, port, scenario });
+    return await input.capture({ directory, home, port, scenario, tree, side });
   } catch (error) {
     processClean = !(error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed');
     throw error;
@@ -104,9 +107,9 @@ export async function capturePair(
     try {
       second = await reservePort();
       await first.close();
-      base = await captureSide(input, scenario, input.baseTree, first.port);
+      base = await captureSide(input, scenario, input.baseTree, first.port, 'base');
       await second.close();
-      head = await captureSide(input, scenario, input.headTree, second.port);
+      head = await captureSide(input, scenario, input.headTree, second.port, 'head');
     } finally {
       await first.close();
       await second?.close();

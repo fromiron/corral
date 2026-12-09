@@ -102,6 +102,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     observe?: () => CandidateOutput,
     secret?: OneShotCommandEnvironment & { revalidate: () => Promise<void> },
     authorizeDispatch?: () => void,
+    prepareDispatch?: () => Promise<() => void>,
   ) {
     const key = JSON.stringify([input, Boolean(secret)]);
     const existing = this.operations.get(input.operationId);
@@ -143,6 +144,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       secret ? undefined : observe,
       secret,
       authorizeDispatch,
+      prepareDispatch,
     ).then(
       (report) => {
         operation.report = report;
@@ -236,6 +238,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     observe?: () => CandidateOutput,
     secret?: OneShotCommandEnvironment & { revalidate: () => Promise<void> },
     authorizeDispatch?: () => void,
+    prepareDispatch?: () => Promise<() => void>,
   ): Promise<OwnedCommandReport> {
     let candidates: CandidateOutput | undefined;
     const { input, output } = operation;
@@ -270,6 +273,10 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       home = await mkdtemp(join(tmpdir(), 'corral-command-'));
       off = cancellation.onCancel(operation.stop);
       if (secret) await secret.revalidate();
+      const check =
+        prepareDispatch && !cancelled && !cancellation.aborted
+          ? await prepareDispatch()
+          : undefined;
       if (!cancelled && !cancellation.aborted) {
         outcome = await new Promise((resolve) => {
           finish = resolve;
@@ -279,6 +286,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
             ...secret?.take(),
           };
           try {
+            check?.();
             authorizeDispatch?.();
           } catch (error) {
             if (error instanceof ToolRefusal) throw error;

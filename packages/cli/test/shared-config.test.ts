@@ -5,6 +5,41 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { expect, test } from 'vitest';
 import { runCli } from '../src/index.ts';
 
+test('headless verification rechecks entry bytes before running a reviewed repository command', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cli-entry-'));
+  try {
+    const lines: string[] = [];
+    const cli = (...args: string[]) =>
+      runCli(args, {
+        cwd: root,
+        signal: new AbortController().signal,
+        write: (line) => lines.push(line),
+      });
+    mkdirSync(join(root, '.corral'));
+    writeFileSync(
+      join(root, '.corral/checks.json'),
+      JSON.stringify([
+        { id: 'entry', name: 'Entry', argv: ['node', 'entry.cjs'], timeoutMs: 10000 },
+      ]),
+    );
+    const script = join(root, 'entry.cjs');
+    writeFileSync(script, "console.log('first');\n");
+    expect(await cli('config', 'inspect', '.', '--json')).toBe(0);
+    const reviewed = JSON.parse(lines.at(-1)!).diskHash;
+    writeFileSync(script, "require('node:fs').writeFileSync('ran', 'second');\n");
+    const verify = (hash: string) => cli('verify', '.', '--check', 'entry', '--trust-hash', hash);
+    expect.soft(await verify(reviewed)).not.toBe(0);
+    expect(existsSync(join(root, 'ran'))).toBe(false);
+    expect(await cli('config', 'inspect', '.', '--json')).toBe(0);
+    const changed = JSON.parse(lines.at(-1)!).diskHash;
+    expect(changed).not.toBe(reviewed);
+    expect(await verify(changed)).toBe(0);
+    expect(existsSync(join(root, 'ran'))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('inspect, explicit verify, eval list and missing proof use local headless paths', async () => {
   const root = mkdtempSync(join(tmpdir(), 'cli-config-'));
   try {

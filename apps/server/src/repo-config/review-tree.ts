@@ -1,10 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SharedConfigStatus } from '@corral/contracts';
-import type { Db } from '@corral/storage-sqlite';
 import { git } from '../files/git.ts';
-import { WorkspaceError } from '../files/service.ts';
 import { digest, inspectConfig } from './inspect.ts';
 import { fileLimit, scopedPath } from './paths.ts';
 
@@ -53,7 +52,7 @@ export async function inspectReviewTree(
       await writeFile(path, bytes, { flag: 'wx' });
     }
     const { files: _files, ...status } = inspectConfig(root);
-    status.diskHash = status.versionHash = digest(tree + ':' + status.diskHash);
+    status.diskHash = status.versionHash = digest(tree + ':' + JSON.stringify(_files));
     return status;
   } catch {
     return {
@@ -66,70 +65,23 @@ export async function inspectReviewTree(
   }
 }
 
-function readReviewConfig(db: Db, sessionId: string, expectedHash?: string) {
-  const row = db
-    .prepare<
-      [string],
-      { generation: number; tree: string | null; config: string | null; approved: string | null }
-    >(`
-    SELECT w.copy_generation AS generation, w.pinned_head_tree AS tree, w.review_config_json AS config, a.digest AS approved
-    FROM work_sessions s LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.removed_at IS NULL
-    LEFT JOIN pr_review_config_approvals a ON a.session_id=s.id AND a.tree=w.pinned_head_tree
-    WHERE s.id=? AND s.review_pr_origin_json IS NOT NULL`)
-    .get(sessionId);
-  if (!row) return null;
-  if (!row.tree || !row.config)
-    throw new WorkspaceError('CAPABILITY_DENIED', 'The review copy is unavailable');
-  const status: SharedConfigStatus = JSON.parse(row.config);
-  if (expectedHash !== undefined) {
-    if (status.state !== 'untrusted' || expectedHash !== status.diskHash)
-      throw new WorkspaceError(
-        'REVISION_CONFLICT',
-        'Inspect the current pinned configuration before approval',
-      );
-    db.prepare(
-      'INSERT OR REPLACE INTO pr_review_config_approvals(session_id,tree,digest) VALUES(?,?,?)',
-    ).run(sessionId, row.tree, expectedHash);
-  }
-  if (status.diskHash && (expectedHash ?? row.approved) === status.diskHash) {
-    status.state = 'trusted';
-    status.trustedHash = status.diskHash;
-    status.trustedItems = status.items;
-    status.diffAgainstTrusted = { added: [], modified: [], removed: [] };
-  }
-  return {
-    status,
-    authorization: {
-      sessionId,
-      copyGeneration: row.generation,
-      pinnedHeadTree: row.tree,
-      configDigest: status.diskHash,
-    },
-  };
-}
-
-export function reviewConfig(
-  db: Db,
-  sessionId: string,
-  expectedHash?: string,
-): SharedConfigStatus | null {
-  return readReviewConfig(db, sessionId, expectedHash)?.status ?? null;
-}
-
-export function requireReviewConfig(db: Db, sessionId: string) {
-  const review = readReviewConfig(db, sessionId);
+export function reviewTreeBytes(root: string, tree: string, path: string): Buffer | null {
   if (
-    review &&
-    ((review.status.state !== 'trusted' && review.status.state !== 'absent') ||
-      db
-        .prepare(
-          'SELECT 1 FROM pr_review_refresh_receipts WHERE session_id=? AND result_json IS NULL',
-        )
-        .get(sessionId))
+    !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree) ||
+    path.split('/').some((p) => !p || ['.', '..', '.git', '.corral'].includes(p))
   )
-    throw new WorkspaceError(
-      'CAPABILITY_DENIED',
-      'Inspect and trust the pinned PR shared configuration first',
-    );
-  return review?.authorization ?? null;
+    throw new Error('Invalid repository entry');
+  const run = (args: string[]) =>
+    execFileSync('git', ['--no-replace-objects', '--literal-pathspecs', '-C', root, ...args], {
+      maxBuffer: fileLimit + 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 6000,
+    });
+  const item = run(['ls-tree', '-z', tree, '--', path]).toString();
+  if (!item) return null;
+  const entry = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(item);
+  if (!entry?.[1]) throw new Error('Invalid repository entry');
+  const bytes = run(['cat-file', 'blob', entry[1]]);
+  if (bytes.length > fileLimit) throw new Error('Repository entry exceeds the review limit');
+  return bytes;
 }
