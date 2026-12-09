@@ -233,6 +233,39 @@ async function setup(opts: Options = {}) {
   };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
+function judgementCommand(input: JudgeInput, commandId: string, verdict: Verdict) {
+  const {
+    sessionId,
+    goalId,
+    goalRevision,
+    roundNo,
+    runId,
+    judgeExecutionId,
+    judgeAttemptNo,
+    criteriaVersionId,
+    evidenceHash,
+  } = input;
+  return {
+    type: 'record_goal_judgement' as const,
+    commandId,
+    sessionId,
+    goalId,
+    expectedGoalRevision: goalRevision,
+    roundNo,
+    runId,
+    judgeExecutionId,
+    judgeAttemptNo,
+    criteriaVersionId,
+    evidenceHash,
+    assessment: assessment(input, verdict).assessment,
+  };
+}
+function deliverJudgement(s: Setup, command: ReturnType<typeof judgementCommand>) {
+  const coordinator = s.server.coordinator as typeof s.server.coordinator & {
+    recordGoalJudgement(c: typeof command): Receipt | Promise<Receipt>;
+  };
+  return coordinator.recordGoalJudgement(command);
+}
 async function started(s: Setup, id: string, fields = {}) {
   const response = await s.work(id, brief, fields);
   expect(response.body).toMatchObject({
@@ -621,7 +654,7 @@ it('finishes a failed work round with no invented judge or additional request', 
   noPersonCalls(s, id);
 });
 
-it('uses the original judge deadline and ignores a late met judgement after timeout', async () => {
+it('keeps the judge deadline across restart and ignores a late met judgement after timeout', async () => {
   const hold = new Gate();
   const s = await setup({
     assess: async (input) => {
@@ -636,10 +669,29 @@ it('uses the original judge deadline and ignores a late met judgement after time
     await vi.waitFor(() => expect(s.assess).toHaveBeenCalledTimes(1));
     const [input, signal] = s.assess.mock.calls[0]!;
     expect(Date.parse(input.deadlineAt) - Date.parse(s.clock.nowIso())).toBe(60000);
-    s.clock.advance(59999);
-    expect((await s.read(id)).goal).toMatchObject({ active: true, phase: 'judging' });
-    s.clock.advance(1);
-    expect(await s.done(id)).toMatchObject({
+    expect(await s.records(id, goal.goalId, 'goal.judgement_requested')).toMatchObject([
+      {
+        roundNo: 1,
+        runId: input.runId,
+        criteriaVersionId: input.criteriaVersionId,
+        judgeExecutionId: input.judgeExecutionId,
+        judgeAttemptNo: input.judgeAttemptNo,
+        modelCallId: input.modelCallId,
+        evidence: input.evidence,
+        evidenceHash: input.evidenceHash,
+        deadlineAt: input.deadlineAt,
+      },
+    ]);
+    s.clock.advance(59000);
+    const recovered = await restartFrom(s, {});
+    recovered.clock.advance(999);
+    expect((await recovered.read(id)).goal).toMatchObject({
+      active: true,
+      phase: 'judging',
+      roundNo: 1,
+    });
+    recovered.clock.advance(1);
+    expect(await recovered.done(id)).toMatchObject({
       stopReason: 'judgement_unavailable',
       lastJudgement: {
         judgedBy: null,
@@ -649,11 +701,20 @@ it('uses the original judge deadline and ignores a late met judgement after time
     expect(signal.aborted).toBe(true);
     hold.open();
     await s.clock.turn();
-    expect(await s.records(id, goal.goalId, 'goal.round_finished')).toMatchObject([
-      { roundNo: 1, stopReason: 'judgement_unavailable' },
+    expect(
+      (await deliverJudgement(recovered, judgementCommand(input, 'delayed_judgement', 'met'))).error
+        ?.code,
+    ).toBe('TARGET_TERMINAL');
+    expect(await recovered.records(id, goal.goalId, 'goal.round_finished')).toMatchObject([
+      {
+        roundNo: 1,
+        stopReason: 'judgement_unavailable',
+        usage: { judge: { modelCallId: input.modelCallId } },
+      },
     ]);
-    expect(s.runs(id)).toHaveLength(1);
-    noPersonCalls(s, id);
+    expect(recovered.assess).not.toHaveBeenCalled();
+    expect(recovered.runs(id)).toHaveLength(1);
+    noPersonCalls(recovered, id);
   } finally {
     hold.open();
   }
@@ -781,22 +842,7 @@ it('consumes one reservation once and refuses a changed body, a foreign goal and
     'IDEMPOTENCY_CONFLICT',
   );
   expect(await refused(await s.session(), command)).toBe('TARGET_NOT_FOUND');
-  expect(
-    await refused(id, {
-      type: 'record_goal_judgement',
-      commandId: 'forged',
-      sessionId: id,
-      goalId: goal.goalId,
-      expectedGoalRevision: first!.goalRevision,
-      roundNo: 1,
-      runId: first!.runId,
-      criteriaVersionId: goal.criteriaVersionId,
-      judgeExecutionId: first!.judgeExecutionId,
-      judgeAttemptNo: first!.judgeAttemptNo,
-      evidenceHash: first!.evidenceHash,
-      assessment: assessment(first!, 'met').assessment,
-    }),
-  ).toBe('CAPABILITY_DENIED');
+  expect(await refused(id, judgementCommand(first!, 'forged', 'met'))).toBe('CAPABILITY_DENIED');
   expect(s.runs(id)).toHaveLength(2);
   expect(s.assess).toHaveBeenCalledTimes(2);
 });
@@ -1028,30 +1074,13 @@ it('recovers work into the same goal round and rejects a late first-round result
         work: { requests: 2, outputTokens: 4 + `Submitted result for ${resumed}`.length },
       },
     });
-    const judgement = {
-      type: 'record_goal_judgement',
-      commandId: firstFinish.commandId,
-      sessionId: id,
-      goalId: goal.goalId,
-      expectedGoalRevision: i.goalRevision,
-      roundNo: 1,
-      runId: resumed,
-      judgeExecutionId: i.judgeExecutionId,
-      judgeAttemptNo: i.judgeAttemptNo,
-      criteriaVersionId: i.criteriaVersionId,
-      evidenceHash: i.evidenceHash,
-      assessment: assessment(i, 'unmet').assessment,
-    };
-    const coordinator = after.server.coordinator as typeof after.server.coordinator & {
-      recordGoalJudgement(c: typeof judgement): Receipt | Promise<Receipt>;
-    };
-    expect(await coordinator.recordGoalJudgement(judgement)).toMatchObject({
+    const judgement = judgementCommand(i, firstFinish.commandId, 'unmet');
+    expect(await deliverJudgement(after, judgement)).toMatchObject({
       commandId: firstFinish.commandId,
       status: 'applied',
     });
     expect(
-      (await coordinator.recordGoalJudgement({ ...judgement, commandId: 'late_after_resume' }))
-        .error?.code,
+      (await deliverJudgement(after, { ...judgement, commandId: 'late_after_resume' })).error?.code,
     ).toBe('REVISION_CONFLICT');
     const duplicates = await Promise.all([
       after.commands(id, command),
