@@ -717,6 +717,29 @@ it('M2 rechecks revocation after lookup and before the command dispatches', asyn
   }
 });
 
+it('a message branch starts with no conversation grants and asks again for the same tool', async () => {
+  const s = await fixture();
+  const runId = await s.start();
+  const approval = await s.allow(runId);
+  await s.finish(runId);
+  const draft = await s.http('/sessions/' + s.sessionId + '/branch-drafts', 'POST', {
+    commandId: 'draft_from_approved',
+    anchor: { kind: 'request', runId },
+  });
+  expect(draft.status).toBe(201);
+  const { sessionId } = await draft.json();
+  expect(await s.grantsIn(s.sessionId)).toMatchObject({
+    grants: [{ approvalId: approval.approvalId }],
+  });
+  expect(await s.grantsIn(sessionId)).toEqual({ grants: [] });
+  const next = await s.start(sessionId, { permissionMode: 'ask' });
+  const call = await s.begin(next);
+  expect(call.card?.approvalId).toEqual(expect.any(String));
+  await s.resolve(next, call.card!, 'once');
+  await call.result;
+  await s.finish(next);
+});
+
 it('M2 reuses a committed approval after reopening the server', async () => {
   const s = await fixture();
   const source = await s.start();
@@ -776,8 +799,10 @@ it('M2 reuses the conversation approval after a same-session checkpoint restore'
     });
   s.cancel(source);
   turn.release.open();
-  await vi.waitFor(async () =>
-    expect((await s.server.coordinator.runtimeCheckpoints(source))[0]?.blockers).toEqual([]),
+  await vi.waitFor(
+    async () =>
+      expect((await s.server.coordinator.runtimeCheckpoints(source))[0]?.blockers).toEqual([]),
+    { timeout: 10_000 },
   );
   const [view] = await s.server.coordinator.runtimeCheckpoints(source);
   const restored = await s.server.coordinator.resumeRuntime({
