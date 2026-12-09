@@ -916,11 +916,6 @@ it('carries an interrupt that was never read the same way', async () => {
   expect(accepted?.type === 'directive.accepted' && accepted.payload.delivery).toBe('interrupt');
   const directiveId = accepted?.type === 'directive.accepted' ? accepted.payload.directiveId : '';
   expect(s.interrupted).toEqual([directiveId]);
-  const competing = await s.sendNow({ ...body, commandId: 'another_sender' });
-  expect(competing.body.error).toMatchObject({
-    code: 'REVISION_CONFLICT',
-    reason: 'entry_claimed',
-  });
   s.gate.open();
   const done = await s.ended(s.first.runId);
   expect(done.directives[directiveId]?.status).toBe('expired');
@@ -1140,6 +1135,11 @@ it('claims a selected queue entry once, returns the original receipt after deliv
   expect(two.body).toEqual(one.body);
   const directiveId = one.body.queuedSteering.directiveId;
   expect(s.interrupted).toEqual([directiveId]);
+  const competing = await s.sendNow({ ...body, commandId: 'another_sender' });
+  expect(competing.body.error).toMatchObject({
+    code: 'REVISION_CONFLICT',
+    reason: 'entry_claimed',
+  });
   expect(await s.entryOf(s.sessionId, selected.entryId)).toMatchObject({
     state: 'sent',
     steering: { status: 'accepted', directiveId },
