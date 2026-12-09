@@ -43,6 +43,7 @@ import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
 import { HarnessService } from '../src/harness/service.ts';
 import * as ownedProcesses from '../src/processes/owned-process.ts';
 import { SharedConfig } from '../src/repo-config/service.ts';
+import { readInbox } from '../src/session-inbox.ts';
 import { stdioProgram } from './fixtures/stdio-mcp.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
@@ -1861,20 +1862,19 @@ describe('file broker', () => {
       }
     },
   );
-  it('surfaces pending language-server proposals in the session inbox until reviewed', async () => {
+  it('keeps a pending language-server proposal on its originating Run without a person-call', async () => {
     const s = await proposalSetup();
-    const review = new ReviewService({ db: s.db, clock: new FakeClock(), files: s.service });
-    const sessions = [{ sessionId: 'session_1', title: 'Proposal session', entries: [] }];
-    expect(review.inbox(sessions, [])).toContainEqual({
-      kind: 'lsp_proposal',
-      sessionId: 'session_1',
-      sessionTitle: 'Proposal session',
-      runId: null,
-      detail: '1',
-    });
-    s.service.dismissLspProposal('session_1', s.proposal.proposalId, s.proposal.hash);
-    expect(review.inbox(sessions, []).some((item) => item.kind === 'lsp_proposal')).toBe(false);
-    s.db.close();
+    try {
+      expect(s.service.lspProposals('session_1')).toMatchObject([
+        { proposalId: s.proposal.proposalId, runId: 'run_1', state: 'pending' },
+      ]);
+      expect(readInbox(s.db, { sessionId: 'session_1' })).toEqual([]);
+      s.service.dismissLspProposal('session_1', s.proposal.proposalId, s.proposal.hash);
+      expect(s.service.lspProposals('session_1')).toMatchObject([{ state: 'dismissed' }]);
+      expect(readInbox(s.db, { sessionId: 'session_1' })).toEqual([]);
+    } finally {
+      s.db.close();
+    }
   });
   it('persists a pinned proposal, waits for explicit idle-session apply and never writes twice', async () => {
     const s = await proposalSetup();
@@ -2952,7 +2952,6 @@ describe('review, applying and reverting', () => {
     expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('one\n');
     expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('edited\n');
 
-    // Decisions go stale when the copy changes; unreviewed writes show in the inbox.
     await call('write_file', { path: 'd.txt', text: 'dee\n' });
     expect(await review.latestDecision('session_1')).toEqual({
       decision: 'approved',
@@ -2963,42 +2962,14 @@ describe('review, applying and reverting', () => {
       decision: 'approved',
       stale: true,
     });
-    const inbox = review.inbox(
-      [{ sessionId: 'session_1', title: 't', entries: [{ state: 'queued', text: 'next' }] }],
-      [{ runId: 'run_1', status: 'awaiting_user', sessionId: 'session_1' }],
+    db.prepare("UPDATE runs SET status='awaiting_user' WHERE id='run_1'").run();
+    db.prepare("UPDATE work_sessions SET entries_json=? WHERE id='session_1'").run(
+      JSON.stringify([{ state: 'queued', text: 'next' }]),
     );
-    expect(inbox.map((i) => i.kind).sort()).toEqual([
+    expect(readInbox(db, { sessionId: 'session_1' }).map((i) => i.kind)).toEqual([
       'decision',
-      'integration',
       'queued',
-      'unreviewed',
     ]);
-    db.prepare(
-      "UPDATE runs SET projection_json = json_object('statusReason','review_recipe:attempt_limit') WHERE id = 'run_1'",
-    ).run();
-    expect(
-      review.inbox(
-        [{ sessionId: 'session_1', title: 't', entries: [] }],
-        [{ runId: 'run_1', status: 'failed', sessionId: 'session_1' }],
-      ),
-    ).toContainEqual({
-      kind: 'recipe_stopped',
-      sessionId: 'session_1',
-      sessionTitle: 't',
-      runId: 'run_1',
-      detail: 'attempt_limit',
-    });
-    expect(
-      review
-        .inbox(
-          [{ sessionId: 'session_1', title: 't', entries: [] }],
-          [
-            { runId: 'newer', status: 'succeeded', sessionId: 'session_1' },
-            { runId: 'run_1', status: 'failed', sessionId: 'session_1' },
-          ],
-        )
-        .some((item) => item.kind === 'recipe_stopped'),
-    ).toBe(false);
   });
 });
 

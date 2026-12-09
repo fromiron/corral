@@ -1,4 +1,4 @@
-import type { PullRequestWakeEvent, Scheduler } from '@corral/contracts';
+import type { PullRequestWakeEvent, Scheduler, SessionResultReview } from '@corral/contracts';
 import type { NewSessionEntry, SessionResult, WorkSession } from '@corral/core';
 import {
   evaluatePullRequestWatch,
@@ -10,7 +10,7 @@ import {
   redactCredentialsAndPaths,
   type WatchedCheck,
 } from '@corral/core';
-import { type Db, recordSessionTriageActivity } from '@corral/storage-sqlite';
+import type { Db } from '@corral/storage-sqlite';
 import { attachRemarks, CommentWatches } from './comment-watch.ts';
 import type { CommentRead } from './remarks.ts';
 
@@ -64,7 +64,20 @@ export interface WatchedPr {
   reviews?: unknown[];
 }
 
-export type PullRequestNeed = 'review' | 'remarks' | 'wakes_stopped' | 'no_start';
+export function readWatchedPullRequest(
+  db: Db,
+  sessionId: string,
+): SessionResultReview['pullRequest'] {
+  return (
+    db
+      .prepare<[string], NonNullable<SessionResultReview['pullRequest']>>(`
+    SELECT w.number, w.head_sha AS headSha, w.url, w.needs AS reason
+    FROM pull_request_watches w JOIN work_sessions s ON s.id=w.session_id
+    WHERE w.session_id=? AND w.ended_at IS NULL AND s.review_pr_origin_json IS NULL
+  `)
+      .get(sessionId) ?? null
+  );
+}
 
 export interface PullRequestWatchContext {
   branch: string;
@@ -359,28 +372,6 @@ export class PullRequestWatcher {
       .run(sessionId);
   }
 
-  inboxItems(sessions: readonly WorkSession[]) {
-    const titles = new Map(
-      sessions
-        .filter((session) => !session.reviewPrOrigin)
-        .map((session) => [session.sessionId, session.title]),
-    );
-    const rows = this.deps.db
-      .prepare(
-        'SELECT session_id, number, needs FROM pull_request_watches WHERE needs IS NOT NULL AND ended_at IS NULL',
-      )
-      .all() as { session_id: string; number: number; needs: PullRequestNeed }[];
-    return rows
-      .filter((row) => titles.has(row.session_id))
-      .map((row) => ({
-        kind: 'pull_request' as const,
-        sessionId: row.session_id,
-        sessionTitle: titles.get(row.session_id) ?? '',
-        runId: null,
-        detail: `#${row.number} ${row.needs}`,
-      }));
-  }
-
   watched(sessionId: string): { branch: string; number: number } | null {
     const row = this.row(sessionId);
     return row && !row.ended_at ? { branch: row.branch, number: row.number } : null;
@@ -646,12 +637,6 @@ export class PullRequestWatcher {
         !sameCopy(current, context)
       )
         return;
-      const newAttention =
-        needs !== null &&
-        (needs !== current.needs ||
-          (review !== null && review !== current.review) ||
-          remarks > current.remarks_now ||
-          evaluatePullRequestWatch(watchState(current), observation).changes.length > 0);
       this.deps.db
         .prepare(
           `UPDATE pull_request_watches SET url=?, base=?, associated_head_sha=?, head_sha=?, failed_checks_json=?, conflicting=?,
@@ -671,8 +656,6 @@ export class PullRequestWatcher {
           needs,
           row.session_id,
         );
-      if (newAttention || (pendingEntry && pendingEntry !== current.pending_entry))
-        recordSessionTriageActivity(this.deps.db, row.session_id, 'pr_attention', this.deps.now());
     })();
   }
 

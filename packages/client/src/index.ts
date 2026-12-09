@@ -57,6 +57,7 @@ import type {
   MeetingRoundRequest,
   MeetingView,
   MeetingWithdrawDecisionRequest,
+  NeedsYouItem,
   OpenPullRequest,
   ProfileContextOverrides,
   ProfileContextPolicy,
@@ -357,7 +358,7 @@ const navigationReads = new WeakMap<
   WeakMap<typeof fetch, Map<string, NavigationRead>>
 >();
 const navigationPath =
-  /^\/(?:projects|corrals|runs|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
+  /^\/(?:projects|corrals|runs|inbox|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
 
 function callerError(failure: unknown) {
   if (failure instanceof DOMException) return new DOMException(failure.message, failure.name);
@@ -4044,7 +4045,9 @@ export class WorkspacesApi {
   inbox(projectId: string): Promise<InboxItemView[]> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/inbox`);
   }
-  /** The person opened this execution row; its unread advice leaves the inbox (inbox.md). */
+  allInbox?(): Promise<NeedsYouItem[]> {
+    return this.send('/inbox');
+  }
   async executionOpened(runId: string, executionId: string): Promise<void> {
     await this.send(
       `/runs/${encodeURIComponent(runId)}/executions/${encodeURIComponent(executionId)}/opened`,
@@ -4097,12 +4100,10 @@ export interface IntegrationResultView {
   files: { path: string; action: string; outcome: string; detail: string | null }[];
 }
 
-export interface InboxItemView {
+export interface InboxItemView extends Omit<NeedsYouItem, 'kind' | 'projectId'> {
+  projectId?: string;
   kind:
-    | 'decision'
-    | 'queued'
-    | 'uncertain_write'
-    | 'uncertain_terminal'
+    | NeedsYouItem['kind']
     | 'integration'
     | 'check_failed'
     | 'unreviewed'
@@ -4110,15 +4111,7 @@ export interface InboxItemView {
     | 'lsp_proposal'
     | 'advice'
     | 'pull_request';
-  sessionId: string;
-  sessionTitle: string;
-  runId: string | null;
-  detail: string | null;
-  /** Present only for an uncertain terminal's read-only recovery link. */
-  terminalId?: string;
-  /** `advice` only: the execution row the advice was for, which the item opens. */
   executionId?: string;
-  /** `advice` only; `detail` is the advice's first line. */
   severity?: import('@corral/contracts').AdviceSeverity;
 }
 

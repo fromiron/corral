@@ -3,7 +3,7 @@ import type { Db } from './database.ts';
 export function recordSessionTriageActivity(
   db: Db,
   sessionId: string,
-  reason: 'failure' | 'pr_attention',
+  reason: 'failure',
   at: string,
 ) {
   db.prepare(`

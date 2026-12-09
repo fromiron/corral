@@ -559,6 +559,7 @@ describe('local security boundary', () => {
         '/sessions?projectId=default',
         session,
         '/projects/default/inbox',
+        '/inbox',
         '/sessions/triage',
         '/terminals/attention',
       ];

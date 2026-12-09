@@ -6,6 +6,7 @@ import type {
   SessionTriageView,
 } from '@corral/contracts';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { inboxQuery, readInbox } from './session-inbox.ts';
 
 type ObservationKind = Exclude<SessionSettleReason, 'manual' | 'proof_approved'>;
 type Activity = { at: string; reason: SessionResurfaceReason };
@@ -32,18 +33,11 @@ interface SessionRow {
 export class SessionTriage {
   private readonly db: Db;
   private readonly clock: Clock;
-  private readonly hasInboxItems: (id: string) => boolean;
   private readonly verifyMerge?: VerifyMerge;
 
-  constructor(
-    db: Db,
-    clock: Clock,
-    hasInboxItems: (id: string) => boolean = () => false,
-    verifyMerge?: VerifyMerge,
-  ) {
+  constructor(db: Db, clock: Clock, verifyMerge?: VerifyMerge) {
     this.db = db;
     this.clock = clock;
-    this.hasInboxItems = hasInboxItems;
     this.verifyMerge = verifyMerge;
   }
 
@@ -119,72 +113,46 @@ export class SessionTriage {
     return this.db
       .prepare(`
       WITH observed(at, reason) AS (
-        SELECT json_extract(e.event_json,'$.recordedAt') AS at,
-          CASE
-            WHEN e.type IN ('user_input.requested','extension.ui_requested') THEN 'question'
+        SELECT json_extract(e.event_json,'$.recordedAt'),
+          CASE WHEN e.type IN ('user_input.requested','extension.ui_requested') THEN 'question'
             WHEN e.type IN ('approval.requested','approval.resolved') THEN 'approval'
-            WHEN e.type='run.interrupted' OR
-              (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to')='failed')
-              THEN 'failure'
-            WHEN e.type='advice.admitted' OR
-              (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to')='awaiting_user')
-              THEN 'attention'
-            ELSE 'activity'
-          END AS reason
+            WHEN e.type='run.interrupted' OR json_extract(e.event_json,'$.payload.to')='failed' THEN 'failure'
+            ELSE 'attention' END
         FROM runs r JOIN run_events e ON e.run_id=r.id
-        WHERE r.session_id=@id AND json_extract(e.event_json,'$.recordedAt')>@after
+        WHERE r.session_id=@id AND json_extract(e.event_json,'$.recordedAt')>@after AND (
+          e.type IN ('user_input.requested','extension.ui_requested','approval.requested','approval.resolved','run.interrupted')
+          OR (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to') IN ('awaiting_user','paused','failed')
+            AND coalesce(json_extract(e.event_json,'$.payload.reasonCode'),'') NOT GLOB 'review_recipe:*'))
           AND NOT EXISTS (SELECT 1 FROM run_interruptions i WHERE i.source_run_id=r.id
             AND json_extract(i.details_json,'$.reason')='conversation_settled'
             AND e.seq>json_extract(i.details_json,'$.sourceSeq'))
         UNION ALL SELECT started_at, 'activity' FROM runs WHERE session_id=@id
-        UNION ALL SELECT json_extract(entry.value,'$.createdAt'),
-          CASE WHEN json_extract(entry.value,'$.pullRequest.number') IS NULL
-            THEN 'activity' ELSE 'pr_attention' END
+        UNION ALL SELECT json_extract(entry.value,'$.createdAt'), 'activity'
           FROM work_sessions s, json_each(s.entries_json) entry WHERE s.id=@id
+          AND (json_extract(entry.value,'$.pullRequest.number') IS NULL OR json_extract(entry.value,'$.state')='queued')
         UNION ALL SELECT json_extract(round.value,'$.createdAt'), 'activity'
           FROM work_sessions s, json_each(s.meeting_json,'$.rounds') round WHERE s.id=@id
-        UNION ALL SELECT updated_at, CASE state WHEN 'uncertain' THEN 'uncertain_write' ELSE 'failure' END
-          FROM file_operations WHERE session_id=@id AND state IN ('uncertain', 'failed')
-        UNION ALL SELECT f.updated_at, 'attention' FROM file_operations f
-          JOIN session_worktrees w ON w.session_id=f.session_id AND w.removed_at IS NULL
-          WHERE f.session_id=@id AND f.state='applied' AND f.created_at>coalesce(w.reviewed_at,'')
-        UNION ALL SELECT op.updated_at, 'uncertain_terminal' FROM workbench_operations op
-          JOIN workspace_access a ON a.owner_kind='user' AND a.owner_id=op.operation_id
-          JOIN session_worktrees w ON w.session_id=a.session_id AND w.copy_generation=a.copy_generation
-          WHERE a.session_id=@id AND w.removed_at IS NULL AND a.state='uncertain'
-            AND op.kind='terminal' AND op.state='uncertain'
-        UNION ALL SELECT ended_at, 'failure' FROM verifications
-          WHERE session_id=@id AND state IN ('failed', 'error')
-        UNION ALL SELECT updated_at, 'failure' FROM integrations
-          WHERE session_id=@id AND state IN ('partial','conflict','failed')
-        UNION ALL SELECT created_at, 'attention' FROM lsp_proposals
-          WHERE session_id=@id AND state='pending'
+        UNION ALL SELECT at, kind FROM (${inboxQuery()})
+          WHERE kind IN ('uncertain_write','uncertain_terminal')
         UNION ALL SELECT created_at, CASE decision WHEN 'approved' THEN 'approval' ELSE 'attention' END
           FROM review_decisions WHERE session_id=@id
       )
       SELECT at, reason FROM (
         SELECT at, reason FROM observed WHERE at>@after
         UNION ALL SELECT recorded_at, reason FROM session_triage_activity
-          WHERE session_id=@id AND (recorded_at>@after OR sequence>@sequence)
+          WHERE session_id=@id AND reason='failure' AND (recorded_at>@after OR sequence>@sequence)
       ) ORDER BY at DESC, reason='activity', reason LIMIT 1
     `)
-      .get({ id, after, sequence }) as Activity | undefined;
+      .get({ id, after, sequence, sessionId: id, projectId: null }) as Activity | undefined;
   }
 
   private outstanding(id: string): boolean {
-    return (
-      Boolean(
-        this.db
-          .prepare(`
-      SELECT 1 WHERE EXISTS (
-        SELECT 1 FROM runs WHERE session_id=@id AND status NOT IN ('succeeded','failed','cancelled','interrupted')
-      ) OR EXISTS (
-        SELECT 1 FROM workspace_access WHERE session_id=@id AND state='uncertain'
-      )
+    const active = this.db
+      .prepare(`
+      SELECT 1 FROM runs WHERE session_id=? AND status NOT IN ('succeeded','failed','cancelled','interrupted') LIMIT 1
     `)
-          .get({ id }),
-      ) || this.hasInboxItems(id)
-    );
+      .get(id);
+    return Boolean(active) || readInbox(this.db, { sessionId: id }).length > 0;
   }
 
   private save(
