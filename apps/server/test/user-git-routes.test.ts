@@ -436,17 +436,19 @@ it('keeps the previous project author when a running rebase is cancelled', async
   expect(await f.read()).toEqual(gitAuthorView('remembered'));
 });
 
-function deferWithFailedVerification(db: Db, sessionId: string, clock: FakeClock) {
-  db.prepare(`INSERT INTO verifications
-    (id,session_id,command_id,command_json,tree,timed_out,output_tail,state,started_at,ended_at)
-    VALUES ('blocking_check',?,'check','{"name":"Lint"}','tree',0,'','failed',?,?)`).run(
+function deferWithUnconfirmedWrite(db: Db, sessionId: string, clock: FakeClock) {
+  db.prepare(`INSERT INTO file_operations
+    (id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at)
+    VALUES ('blocking_write',?,'run','exec','call','write','file','uncertain',?,?)`).run(
     sessionId,
     clock.nowIso(),
     clock.nowIso(),
   );
   clock.advance(1000);
   return () =>
-    db.prepare("UPDATE verifications SET state='passed' WHERE id='blocking_check'").run();
+    db
+      .prepare("UPDATE file_operations SET state='applied',updated_at=? WHERE id='blocking_write'")
+      .run(clock.nowIso());
 }
 
 async function watchedMergeFixture() {
@@ -507,7 +509,7 @@ it.each(['with a PR refresh', 'without a Git or PR refresh'])(
       "SELECT copy_generation FROM session_triage_observations WHERE session_id=? AND kind='pr_merged'",
     );
     try {
-      const pass = deferWithFailedVerification(db, sessionId, s.clock);
+      const confirmWrite = deferWithUnconfirmedWrite(db, sessionId, s.clock);
       const merged = s.result('MERGED');
       s.setRemote(async () => merged);
       await s.read();
@@ -515,7 +517,7 @@ it.each(['with a PR refresh', 'without a Git or PR refresh'])(
       expect(await s.triage()).toBeUndefined();
       git(path, 'commit', '--allow-empty', '-qm', 'Work after the PR merged');
       if (refresh === 'with a PR refresh') await s.read();
-      pass();
+      confirmWrite();
       if (refresh === 'without a Git or PR refresh')
         expect(await s.workspaces.sessionTriage()).toEqual([]);
       expect(await s.triage()).toBeUndefined();
@@ -530,12 +532,12 @@ it('waits for a clean worktree before using a deferred PR merge of its HEAD', as
   const s = await watchedMergeFixture();
   const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
   try {
-    const pass = deferWithFailedVerification(db, s.copy.sessionId, s.clock);
+    const confirmWrite = deferWithUnconfirmedWrite(db, s.copy.sessionId, s.clock);
     s.setRemote(async () => s.result('MERGED'));
     await s.read();
     const uncommitted = join(s.copy.path, 'uncommitted.txt');
     writeFileSync(uncommitted, 'Still in progress');
-    pass();
+    confirmWrite();
     expect(await s.triage()).toBeUndefined();
     unlinkSync(uncommitted);
     expect(await s.triage()).toMatchObject({ settled: true, reason: 'pr_merged' });
@@ -559,7 +561,7 @@ it('invalidates deferred parent merge evidence when the same child is one commit
     "SELECT copy_generation FROM session_triage_observations WHERE session_id=? AND kind='parent_merged'",
   );
   try {
-    const pass = deferWithFailedVerification(db, sessionId, clock);
+    const confirmWrite = deferWithUnconfirmedWrite(db, sessionId, clock);
     git(child, 'commit', '--allow-empty', '-qm', 'Merged child work');
     git(
       parent.path,
@@ -572,7 +574,7 @@ it('invalidates deferred parent merge evidence when the same child is one commit
     expect((await s.repository.getSession(sessionId))?.triage).toBeUndefined();
     git(child, 'commit', '--allow-empty', '-qm', 'New child work');
     expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 1 });
-    pass();
+    confirmWrite();
     expect((await s.repository.getSession(sessionId))?.triage).toBeUndefined();
     expect(evidence.get(sessionId)).toBeUndefined();
   } finally {
@@ -595,7 +597,7 @@ it('discards deferred parent merge evidence when the parent switches away from t
     "SELECT observed_at FROM session_triage_observations WHERE session_id=? AND kind='parent_merged'",
   );
   try {
-    const pass = deferWithFailedVerification(db, sessionId, clock);
+    const confirmWrite = deferWithUnconfirmedWrite(db, sessionId, clock);
     const parentBefore = git(parent.path, 'rev-parse', 'HEAD').toString().trim();
     git(child, 'commit', '--allow-empty', '-qm', 'Child commit');
     const childBranch = git(child, 'branch', '--show-current').toString().trim();
@@ -617,7 +619,7 @@ it('discards deferred parent merge evidence when the parent switches away from t
     });
     expect(added.ok).toBe(true);
     clock.advance(1000);
-    pass();
+    confirmWrite();
     clock.advance(1000);
     git(parent.path, 'merge', '--ff-only', childBranch);
     expect(await s.workspaces.parentMerge(sessionId)).toMatchObject({ commits: 0 });
