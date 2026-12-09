@@ -2147,6 +2147,7 @@ export class Coordinator {
     flow?: {
       sessionHarness?: HarnessBindingRef | null;
       meetingHandoff?: RunSnapshot['meetingHandoff'];
+      scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
     },
   ): StartRunResult {
     return this.startRunWithRecovery(
@@ -2157,6 +2158,7 @@ export class Coordinator {
       forkBranch,
       flow?.sessionHarness ?? undefined,
       flow?.meetingHandoff,
+      flow?.scheduledOccurrence,
     );
   }
 
@@ -2227,6 +2229,7 @@ export class Coordinator {
     forkBranch?: ForkBranch,
     sessionHarness?: HarnessBindingRef,
     handoff?: RunSnapshot['meetingHandoff'],
+    scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'],
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -3209,6 +3212,7 @@ export class Coordinator {
           ...(snapshot.providerHandoff ? { providerHandoff: snapshot.providerHandoff } : {}),
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
+          ...(scheduledOccurrence ? { scheduledOccurrence } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
           ...(snapshot.aside ? { aside: true as const } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),

@@ -7,6 +7,7 @@ import type {
   Schedule,
   ScheduleDraft,
   ScheduledOccurrence,
+  ScheduledRunOrigin,
   Scheduler,
   ScheduleTarget,
 } from '@corral/contracts';
@@ -37,6 +38,7 @@ import {
 import { ScheduleStore } from './store.ts';
 
 type Admission = {
+  origin: ScheduledRunOrigin;
   workspace: SessionFiles;
   startTree: string | null;
   start: (launch: () => StartRunResult) => StartRunResult;
@@ -240,14 +242,24 @@ export class ScheduleRuntime {
     if (initial.problem || !initial.target) throw refusal(initial.errorCode ?? 'CAPABILITY_DENIED');
     const target = initial.target,
       sessionId = sessionFor(s, o);
+    const fresh = s.destination.kind === 'new';
+    const existing = fresh ? null : corrals.session(sessionId);
+    const choice = existing?.auto ?? s.request.choice;
     const unavailable = coordinator.startRefusal(
-      s.request.choice.modelProfile,
+      choice.modelProfile,
       s.request.mode,
-      s.request.choice.reasoning,
+      choice.reasoning,
       s.request.references?.some((r) => r.kind === 'image_attachment'),
     );
-    if (unavailable) throw new ScheduleRefusal('model_unavailable', 'blocked', unavailable.code);
-    const fresh = s.destination.kind === 'new';
+    if (unavailable) {
+      if (
+        unavailable.code === 'RUN_ALREADY_ACTIVE' ||
+        unavailable.code === 'RESOURCE_CAPACITY' ||
+        unavailable.code === 'STORAGE_UNAVAILABLE'
+      )
+        throw refusal(unavailable.code);
+      throw new ScheduleRefusal('model_unavailable', 'blocked', unavailable.code);
+    }
     const prepared =
       fresh && target === 'worktree'
         ? await files
@@ -255,19 +267,21 @@ export class ScheduleRuntime {
               this.store.rememberCopy(o.id, copy),
             )
             .catch((error: unknown) => {
-              if (error instanceof ContentReviewRequired) throw refusal(error.code);
               if (signal.aborted) throw error;
+              const current = this.inspect(s);
+              if (current.problem)
+                throw new ScheduleRefusal(current.problem, 'blocked', current.errorCode);
+              if (error instanceof ContentReviewRequired) throw refusal(error.code);
+              if (error instanceof WorkspaceError)
+                throw new ScheduleRefusal('folder_unavailable', 'blocked', error.code);
               throw new ScheduleRefusal(
                 'setup_failed',
                 'blocked',
-                error instanceof ToolRefusal || error instanceof WorkspaceError
-                  ? error.code
-                  : 'CAPABILITY_DENIED',
+                error instanceof ToolRefusal ? error.code : 'CAPABILITY_DENIED',
               );
             })
         : null;
     admit();
-    const existing = fresh ? null : corrals.session(sessionId);
     const throughRunId = existing ? conversationRun(coordinator.listRuns(), sessionId) : null;
     const start = (launch: () => StartRunResult) =>
       db
@@ -277,14 +291,13 @@ export class ScheduleRuntime {
           if (current.identity !== initial.identity || current.target !== target)
             throw new ScheduleRefusal('folder_unavailable', 'blocked', 'REVISION_CONFLICT');
           if (fresh) {
-            const created = corrals.saveSession(
-              planSessionCreate(
-                { projectId: s.projectId, title: s.title },
-                { now: o.firedAt, sessionId },
-              ),
+            const created = planSessionCreate(
+              { projectId: s.projectId, title: s.title },
+              { now: o.firedAt, sessionId },
             );
             if (!created.ok)
               throw new ScheduleRefusal('session_unavailable', 'blocked', 'SCHEMA_INVALID');
+            corrals.saveSession({ ok: true, session: { ...created.session, auto: choice } });
             if (prepared) files.publishScheduledCopy(prepared.copy);
           }
           const entry = planSessionEntry(
@@ -302,6 +315,7 @@ export class ScheduleRuntime {
         })
         .immediate();
     this.admissions.set(signal, {
+      origin: { occurrenceId: o.id, dueAt: o.dueAt },
       workspace: { mode: target === 'worktree' ? 'copy' : 'direct' },
       startTree: prepared?.startTree ?? null,
       start,
@@ -310,6 +324,7 @@ export class ScheduleRuntime {
       const result = await startAuto(
         {
           ...s.request,
+          choice,
           commandId: o.commandId,
           sessionId,
           team: existing?.corralId ? { corralId: existing.corralId } : 'none',

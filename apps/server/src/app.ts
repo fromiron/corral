@@ -2404,6 +2404,7 @@ async function createCorralServer(
           {
             ...(options?.flow ? flowHarness(request.sessionId, request.mode) : {}),
             meetingHandoff: handoffStarts.get(request.commandId)?.meetingHandoff,
+            scheduledOccurrence: admission?.origin,
           },
         );
       const result = admission ? admission.start(launch) : launch();

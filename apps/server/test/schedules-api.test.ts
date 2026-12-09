@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspacesApi } from '@corral/client';
 import { InProcessTransport, waitForProjection } from '@corral/core';
-import { openDatabase } from '@corral/storage-sqlite';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -225,6 +225,43 @@ it('publishes fresh worktrees only for accepted runs and records the current pol
   ]);
 }, 60_000);
 
+it('continues with the fixed conversation’s current model and gives new conversations their chosen model', async () => {
+  const s = await setup();
+  const created = await s.ok('/schedules', 'POST', {
+    ...base,
+    destination: { kind: 'new', target: 'direct' },
+  });
+  const fresh = await s.ok('/schedules/' + created.id + '/run', 'POST', {
+    expectedRevision: 1,
+    commandId: 'fresh_model',
+  });
+  await s.finish(fresh.runId);
+  const initial = await s.ok('/sessions/' + fresh.sessionId);
+  const actual: string[][] = [];
+  const fixed = await s.ok('/schedules', 'POST', {
+    ...base,
+    destination: { kind: 'existing', sessionId: fresh.sessionId },
+  });
+  for (const [i, modelProfile] of ['model-a', 'model-b'].entries()) {
+    const current = await s.ok('/sessions/' + fresh.sessionId);
+    await s.ok('/sessions/' + fresh.sessionId, 'PATCH', {
+      auto: { modelProfile },
+      expectedRevision: current.revision,
+    });
+    const next = await s.ok('/schedules/' + fixed.id + '/run', 'POST', {
+      expectedRevision: 1,
+      commandId: 'current_model_' + i,
+    });
+    expect(next).toMatchObject({ outcome: 'started', sessionId: fresh.sessionId });
+    await s.finish(next.runId);
+    actual.push(Object.keys(s.server.coordinator.getRunSnapshot(next.runId)!.models));
+  }
+  expect({ initial: initial.auto?.modelProfile ?? null, actual }).toEqual({
+    initial: 'simulated',
+    actual: [['model-a'], ['model-b']],
+  });
+}, 60_000);
+
 it('an untrusted folder, unreviewed setup and unavailable model produce no fresh conversation, pending approval or inbox row', async () => {
   const s = await setup(),
     sc = await s.ok('/schedules', 'POST', base),
@@ -270,6 +307,30 @@ it('an untrusted folder, unreviewed setup and unavailable model produce no fresh
   expect(existsSync(join(s.original, 'ran-setup'))).toBe(false);
 }, 60_000);
 
+it('keeps an archived project occurrence in schedule history without creating a conversation', async () => {
+  const s = await setup();
+  const { project } = await s.ok('/projects', 'POST', { name: 'Archive this scheduled target' });
+  const schedule = await s.ok('/schedules', 'POST', { ...base, projectId: project.projectId });
+  await s.ok('/projects/' + project.projectId, 'PATCH', {
+    expectedRevision: project.revision,
+    archived: true,
+  });
+  const result = await s.ok('/schedules/' + schedule.id + '/run', 'POST', {
+    expectedRevision: 1,
+    commandId: 'archive_fire',
+  });
+  expect(result).toMatchObject({
+    outcome: 'blocked',
+    reason: 'project_missing',
+    errorCode: 'TARGET_NOT_FOUND',
+    sessionId: null,
+    runId: null,
+    target: null,
+  });
+  expect((await s.ok('/schedules/' + schedule.id + '/occurrences')).occurrences).toEqual([result]);
+  expect(s.server.coordinator.listRuns()).toEqual([]);
+});
+
 it('fires on the injected clock, runs the reviewed setup in its copy and keeps a changed setup out of the next Run', async () => {
   const s = await setup();
   await s.files.configure('default', { setupRevision: 0, setupCommand: 'node setup.cjs' });
@@ -279,16 +340,32 @@ it('fires on the injected clock, runs the reviewed setup in its copy and keeps a
   await review();
   const sc = await s.ok('/schedules', 'POST', base);
   const path = '/schedules/' + sc.id;
-  s.clock.advance(60_000);
+  const dueAt = sc.nextAt;
+  s.clock.advance(65_000);
   await s.received.wait();
   const [first] = (await s.ok(path + '/occurrences')).occurrences;
   expect(first).toMatchObject({
     manual: false,
     outcome: 'started',
-    dueAt: s.clock.nowIso(),
+    dueAt,
     firedAt: s.clock.nowIso(),
   });
   await s.finish(first.runId);
+  const origin = { occurrenceId: first.id, dueAt };
+  const db = openDatabase(join(s.root, 'state', '.corral', 'corral.db'));
+  try {
+    const [started] = new SqliteRunStore(db).readEvents(first.runId, 0, 1);
+    expect(started).toMatchObject({
+      type: 'run.started',
+      payload: { scheduledOccurrence: origin },
+    });
+  } finally {
+    db.close();
+  }
+  expect(s.server.coordinator.getSnapshot(first.runId).projection.scheduledOccurrence).toEqual(
+    origin,
+  );
+
   const worktrees = () =>
     execFileSync('git', ['-C', s.original, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
       .split('\n')
