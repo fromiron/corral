@@ -181,6 +181,7 @@ async function mount({
     return Response.json({
       permissionMode: permission,
       revision: 1,
+      default: { mode: 'auto', source: 'builtin' },
       effective: permission
         ? { mode: permission, source: 'conversation' }
         : { mode: 'auto', source: 'builtin' },

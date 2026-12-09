@@ -1,4 +1,9 @@
-import { type RunEvent, type RunStatus, ToolGrantTarget } from '@corral/contracts';
+import {
+  ConversationGrant,
+  type RunEvent,
+  type RunStatus,
+  ToolGrantTarget,
+} from '@corral/contracts';
 import {
   applyEvent,
   emptyProjection,
@@ -12,6 +17,10 @@ import {
   type StoredRun,
 } from '@corral/core';
 import type { Db } from './database.ts';
+
+const StoredTarget = ToolGrantTarget.extend({
+  summary: ConversationGrant.shape.summary.optional(),
+});
 
 /** RunStore over SQLite. Every method runs inside the caller's transaction. */
 export class SqliteRunStore implements RunStore {
@@ -116,10 +125,10 @@ export class SqliteRunStore implements RunStore {
         target_identity AS targetIdentity, fingerprint, target_json AS targetJson, granted_at AS grantedAt
       FROM conversation_grants WHERE session_id=? AND state='active' ${fingerprint ? 'AND fingerprint=?' : ''}`)
       .all(...(fingerprint ? [sessionId, fingerprint] : [sessionId]));
-    return rows.map(({ targetJson, ...row }) => ({
-      ...row,
-      target: ToolGrantTarget.parse(JSON.parse(targetJson)),
-    }));
+    return rows.map(({ targetJson, ...row }) => {
+      const { summary, ...target } = StoredTarget.parse(JSON.parse(targetJson));
+      return { ...row, target, ...(summary ? { summary } : {}) };
+    });
   }
 
   putConversationGrant(grant: StoredConversationGrant) {
@@ -136,7 +145,7 @@ export class SqliteRunStore implements RunStore {
         grant.policyIdentity,
         grant.targetIdentity,
         grant.fingerprint,
-        JSON.stringify(grant.target),
+        JSON.stringify({ ...grant.target, summary: grant.summary }),
         grant.grantedAt,
       );
   }

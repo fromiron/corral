@@ -881,6 +881,7 @@ export const ToolAllowed = event(
 export const ToolRuleMatch = z.strictObject({
   policyIndex: z.int().nonnegative(),
   ruleIndex: z.int().nonnegative(),
+  displayText: z.string().min(1).max(200).optional(),
 });
 export type ToolRuleMatch = z.infer<typeof ToolRuleMatch>;
 export const ToolGrantTarget = z.strictObject({
@@ -904,6 +905,7 @@ export const ConversationGrant = z.strictObject({
   approvalId: Identifier,
   fingerprint: ContentHash,
   target: ToolGrantTarget,
+  summary: z.string().min(1).max(200),
   grantedAt: z.iso.datetime(),
 });
 export type ConversationGrant = z.infer<typeof ConversationGrant>;

@@ -1,3 +1,6 @@
+import { RunEvent } from '@corral/contracts';
+import { applyEvent, emptyProjection } from '@corral/core';
+import { buildTranscript, executionToolEntries } from '@corral/react';
 import { describe, expect, it } from 'vitest';
 import {
   actionCopy,
@@ -6,11 +9,13 @@ import {
   activityLine,
   agentActivity,
   changesPresentation,
+  effectAttention,
   fileChangeCount,
   fileChangeSignals,
   planBodyStatus,
   presentContext,
   presentsLastRun,
+  runToolRows,
   selectPresentedPlan,
   toolRows,
   visibleWidgets,
@@ -748,4 +753,55 @@ it('counts only finished file writes as changes', () => {
       { name: 'read_file', phase: 'finished' },
     ]),
   ).toBe(2);
+});
+
+it('shows a declined planned command as blocked in the turn head and log without a composer failure', () => {
+  const call = { executionId: 'writer', toolCallId: 'call' };
+  const events = [
+    [
+      'execution.created',
+      {
+        executionId: 'writer',
+        parentExecutionId: null,
+        nodeId: 'writer',
+        taskId: 'task',
+        attemptNo: 1,
+        depth: 0,
+        iterationId: null,
+        modelProfile: 'model',
+      },
+    ],
+    ['tool.requested', { ...call, name: 'run_command', validatedArgs: {} }],
+    [
+      'effect.admitted',
+      { effectId: 'effect', kind: 'tool', scope: 'writer', epoch: 1, modelCallId: null },
+    ],
+    ['tool.started', { ...call, effectId: 'effect' }],
+    ['tool.blocked', { ...call, reason: 'approval_declined', errorCode: 'CAPABILITY_DENIED' }],
+    ['effect.settled', { effectId: 'effect', outcome: 'cancelled' }],
+  ].map(([type, payload], i) =>
+    RunEvent.parse({
+      schemaVersion: '0.1',
+      eventId: 'event_' + i,
+      runId: 'run',
+      executionId: 'writer',
+      runSeq: i + 1,
+      recordedAt: '2026-06-01T00:00:00.000Z',
+      actor: { kind: 'runtime', id: 'runtime' },
+      causedByEventIds: [],
+      type,
+      payload,
+    }),
+  );
+  const p = events.reduce(applyEvent, emptyProjection('run'));
+  expect.soft(runToolRows(p)).toEqual([{ id: 'call', name: 'run_command', tone: 'blocked' }]);
+  expect
+    .soft(executionToolEntries(events).get('writer')?.[0])
+    .toMatchObject({ status: 'blocked', detail: 'approval_declined' });
+  expect
+    .soft(buildTranscript(events, p, {}, 'writer').find((e) => e.kind === 'tool'))
+    .toMatchObject({ status: 'blocked', detail: 'approval_declined' });
+  expect(
+    actionRequired({ pendingApprovals: 0, pendingQuestions: 0, ...effectAttention(p) }),
+  ).toMatchObject({ visible: false, hasFailure: false });
 });

@@ -133,7 +133,10 @@ export interface ConversationGrantKey {
   targetIdentity: string;
 }
 
-export interface StoredConversationGrant extends ConversationGrant, ConversationGrantKey {
+export interface StoredConversationGrant
+  extends Omit<ConversationGrant, 'summary'>,
+    ConversationGrantKey {
+  summary?: string;
   originEventId: string;
   roleId: string;
 }

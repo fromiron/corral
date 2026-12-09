@@ -55,8 +55,16 @@ it('resolves each scope at admission, protects stored choices and serves the sam
     db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id=?").run(sessionId);
     await effective('legacy', 'builtin');
     db.prepare('UPDATE work_sessions SET review_pr_origin_json=NULL WHERE id=?').run(sessionId);
-    expect(await get(personal)).toEqual({ revision: 0, permissionMode: null });
-    expect((await post(personal, 'ask', 0)).json()).toEqual({ revision: 1, permissionMode: 'ask' });
+    expect(await get(personal)).toEqual({
+      revision: 0,
+      permissionMode: null,
+      inherited: { mode: 'auto', source: 'builtin' },
+    });
+    expect((await post(personal, 'ask', 0)).json()).toEqual({
+      revision: 1,
+      permissionMode: 'ask',
+      inherited: { mode: 'auto', source: 'builtin' },
+    });
     await effective('ask', 'personal');
     expect((await post(project, 'accept_edits', 0)).statusCode).toBe(200);
     await effective('accept_edits', 'project');
@@ -75,6 +83,7 @@ it('resolves each scope at admission, protects stored choices and serves the sam
       revision: 1,
       permissionMode: 'legacy',
       effective: { mode: 'legacy', source: 'conversation' },
+      default: { mode: 'accept_edits', source: 'project' },
     });
     const definition = linearCorral(['writer']);
     const request = {
@@ -92,6 +101,10 @@ it('resolves each scope at admission, protects stored choices and serves the sam
       permissionModeSource: 'request',
     });
     await effective('legacy', 'conversation');
+    expect((await get(session)).default).toEqual({ mode: 'accept_edits', source: 'project' });
+    workspace = 'none';
+    expect((await get(session)).default).toEqual({ mode: 'legacy', source: 'builtin' });
+    workspace = 'copy';
     expect((await post(session, null, 1)).statusCode).toBe(200);
     await effective('accept_edits', 'project');
     expect((await post(session, 'auto', 1)).statusCode).toBe(409);

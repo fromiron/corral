@@ -123,23 +123,38 @@ it('reads each permission scope and sends the displayed revision when saving a c
       ? Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
       : Response.json(
           c.path.includes('/sessions/')
-            ? { permissionMode: null, revision: 5, effective: { mode: 'auto', source: 'project' } }
+            ? {
+                permissionMode: null,
+                revision: 5,
+                effective: { mode: 'auto', source: 'project' },
+                default: { mode: 'auto', source: 'project' },
+              }
             : c.path.includes('/projects/')
               ? {
                   permissionMode: null,
                   revision: 3,
                   inherited: { mode: 'auto', source: 'personal' },
                 }
-              : { permissionMode: null, revision: 2 },
+              : {
+                  permissionMode: null,
+                  revision: 2,
+                  inherited: { mode: 'auto', source: 'builtin' },
+                },
         ),
   );
   const api = new PermissionSettingsApi(options);
-  await api.forScope({ kind: 'personal' }).read();
+  expect((await api.forScope({ kind: 'personal' }).read()).inherited).toEqual({
+    mode: 'auto',
+    source: 'builtin',
+  });
   expect(await api.forScope({ kind: 'project', projectId: 'project/1' }).read()).toMatchObject({
     inherited: { source: 'personal' },
   });
   const conversation = api.forScope({ kind: 'conversation', sessionId: 's/a', target: 'worktree' });
-  expect(await conversation.read()).toMatchObject({ effective: { source: 'project' } });
+  expect(await conversation.read()).toMatchObject({
+    effective: { source: 'project' },
+    default: { mode: 'auto', source: 'project' },
+  });
   await expect(
     conversation.save({ expectedRevision: 5, permissionMode: null }),
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });

@@ -130,6 +130,7 @@ function ToolLine({
               onAutoChange={setChoice}
               permission={{
                 sessionId: 'session',
+                default: { mode: 'auto', source: 'builtin' },
                 effective: { mode: policy ?? 'auto', source: policy ? 'conversation' : 'builtin' },
                 mode: policy ?? 'auto',
                 chosen: policy !== undefined,
