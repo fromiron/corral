@@ -6,6 +6,7 @@ import type {
   GitDiffRequest,
   GitFileSide,
   GitHead,
+  GitPushRemote,
   GitStatus,
   GitStatusEntry,
 } from '@corral/contracts';
@@ -37,7 +38,6 @@ const oid = (value: string) => (/^0+$/.test(value) ? null : value);
 const conflict = () =>
   new ToolRefusal('REVISION_CONFLICT', 'Git HEAD or index changed; refresh the Git view');
 
-/** Fixed porcelain fields precede a verbatim path, which can contain spaces and newlines. */
 function fields(record: string, count: number) {
   const values: string[] = [];
   let start = 0;
@@ -94,7 +94,6 @@ function parseStatus(bytes: Buffer) {
         behind = Number(match[2]);
       }
     } else if (record.startsWith('# ')) {
-      // Porcelain v2 permits new headers without changing the record format.
     } else if (record.startsWith('? ')) {
       entries.push({
         value: {
@@ -146,7 +145,6 @@ async function environment(root: string): Promise<Environment> {
 }
 
 async function indexHash(root: string, env: Environment) {
-  // Semantic entries exclude refresh timestamps and extensions from Git's binary index.
   const { stdout } = await git(root, ['ls-files', '--stage', '-z'], { env });
   return createHash('sha256').update(stdout).digest('hex');
 }
@@ -166,28 +164,85 @@ async function status(root: string, env: Environment) {
 
 const filtersDisabled = (env: Environment) => Number(env.GIT_CONFIG_COUNT) > 0;
 
-export async function readUserGitStatus(root: string): Promise<Omit<GitStatus, 'target'>> {
+async function localGitText(root: string, args: string[], env: Environment, input?: Buffer) {
+  try {
+    return (await git(root, args, { env, input })).stdout.toString('utf8').trimEnd();
+  } catch (error) {
+    if (error instanceof GitError) return null;
+    throw error;
+  }
+}
+
+async function readPushRemotes(root: string, env: Environment, remotes: string[], head: GitHead) {
+  const result: GitPushRemote[] = [];
+  if (!remotes.length) return result;
+  const countFrom = head.branch && !head.upstream && !head.shallow ? head.oid : null;
+  const patterns = countFrom
+    ? ['refs/remotes/']
+    : remotes.map((remote) => `refs/remotes/${remote}/HEAD`);
+  const listing = await localGitText(
+    root,
+    ['for-each-ref', '--format=%(refname)%09%(objectname)%09%(symref)', ...patterns],
+    env,
+  );
+  const refs =
+    listing?.split('\n').map((row) => {
+      const [name = '', oid, target] = row.split('\t');
+      return { name, oid, target };
+    }) ?? [];
+  for (const remote of remotes) {
+    const prefix = `refs/remotes/${remote}/`;
+    const remoteHead = `${prefix}HEAD`;
+    const tracking = refs.filter(({ name }) => name.startsWith(prefix));
+    const symref = tracking.find(({ name }) => name === remoteHead)?.target;
+    const defaultBranch = symref?.startsWith(prefix) ? symref.slice(prefix.length) : null;
+    const excludes = tracking.flatMap(({ name, oid }) =>
+      name !== remoteHead && oid ? [`^${oid}`] : [],
+    );
+    const count =
+      countFrom && excludes.length
+        ? await localGitText(
+            root,
+            ['--no-replace-objects', 'rev-list', '--count', '--stdin'],
+            env,
+            Buffer.from(`${[countFrom, ...excludes].join('\n')}\n`),
+          )
+        : null;
+    result.push({ remote, defaultBranch, firstPushCommitCount: count ? Number(count) : null });
+  }
+  return result;
+}
+
+export async function readUserGitStatus(
+  root: string,
+  options: { pushRemotes?: boolean } = {},
+): Promise<Omit<GitStatus, 'target'>> {
   const env = await environment(root);
   const hash = await indexHash(root, env);
   const [observed, shallow] = await Promise.all([
     status(root, env),
     gitText(root, ['rev-parse', '--is-shallow-repository'], env),
   ]);
-  const [branches, remotes] = await Promise.all([
+  const [branches, remoteList] = await Promise.all([
     gitText(root, ['for-each-ref', '--count=200', '--format=%(refname:short)', 'refs/heads'], env),
-    gitText(root, ['remote'], env),
+    localGitText(root, ['remote'], env),
   ]);
+  const lines = (text: string) => text.split('\n').filter(Boolean);
+  const head = { ...observed.head, shallow: shallow === 'true' };
+  const remotes = remoteList === null ? null : lines(remoteList);
+  const pushRemotes =
+    options.pushRemotes && remotes ? await readPushRemotes(root, env, remotes, head) : undefined;
   const [lastHead, lastIndex] = await Promise.all([headOid(root, env), indexHash(root, env)]);
   if (lastHead !== observed.head.oid || lastIndex !== hash) throw conflict();
-  const lines = (text: string) => text.split('\n').filter(Boolean);
   return {
-    head: { ...observed.head, shallow: shallow === 'true' },
+    head,
     indexHash: hash,
     entries: observed.entries.slice(0, MAX_ENTRIES).map((entry) => entry.value),
     truncated: observed.entries.length > MAX_ENTRIES,
     filtersDisabled: filtersDisabled(env),
     branches: lines(branches),
-    remotes: lines(remotes),
+    ...(remotes && { remotes }),
+    ...(pushRemotes && { pushRemotes }),
   };
 }
 
