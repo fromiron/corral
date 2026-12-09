@@ -792,7 +792,14 @@ export class WorkspaceService implements FileTools {
       options.newLspProposalId ?? (() => `lsp_${randomUUID().replaceAll('-', '')}`);
     this.edit = options.edit ?? ((request, cancellation) => editText(request, { cancellation }));
     this.worktreeRoot = resolve(options.worktreeRoot);
-    this.forbidden = [...options.forbidden, this.worktreeRoot].map((p) => resolve(p));
+    this.forbidden = [
+      ...new Set(
+        [...options.forbidden, this.worktreeRoot].flatMap((p) => {
+          const path = resolve(p);
+          return existsSync(path) ? [path, realpathSync.native(path)] : [path];
+        }),
+      ),
+    ];
     this.previewCandidates = new PreviewCandidates(
       (sessionId) => this.worktree(sessionId)?.copy_generation,
       () => this.clock.nowIso(),
@@ -3482,10 +3489,16 @@ export class WorkspaceService implements FileTools {
     return sha256(Buffer.from(`${truncated ? 'truncated' : 'complete'}\n${parts.join('\n')}`));
   }
 
-  private async draftGitEnvironment(path: string) {
-    const ceiling = { GIT_CEILING_DIRECTORIES: dirname(path), GIT_NO_REPLACE_OBJECTS: '1' };
+  private async draftGitEnvironment(path: string, original?: string) {
+    const expected = original ? canonicalEditorWorktree(this.worktreeRoot, path) : path;
+    if (!expected) throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+    const ceiling = { GIT_CEILING_DIRECTORIES: dirname(expected), GIT_NO_REPLACE_OBJECTS: '1' };
     const root = await gitText(path, ['rev-parse', '--show-toplevel'], ceiling).catch(() => null);
-    if (!root || (await realpath(root).catch(() => null)) !== path)
+    if (
+      !root ||
+      (await realpath(root).catch(() => null)) !== expected ||
+      (original && !(await registeredEditorWorktree(expected, original)))
+    )
       throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
     return { ...(await checkGitEnvironment(path)), ...ceiling };
   }
@@ -8874,6 +8887,14 @@ export class WorkspaceService implements FileTools {
       };
     const { binding, parent, path } = source;
     return this.lease(path, async () => {
+      const current = this.draftFileSource(sessionId);
+      if (
+        !current ||
+        current.binding.id !== binding.id ||
+        current.path !== path ||
+        current.parent?.copy_generation !== parent?.copy_generation
+      )
+        throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
       if (choice?.kind === 'checkpoint') {
         const recorded = this.checkpoints(sessionId).find(
           (item) => item.checkpointId === choice.checkpointId,
@@ -8892,7 +8913,7 @@ export class WorkspaceService implements FileTools {
           files: { ...choice, source: 'copy', head: parent.base_commit, tree: point.tree },
         };
       }
-      const env = await this.draftGitEnvironment(path);
+      const env = await this.draftGitEnvironment(path, parent ? binding.root_path : undefined);
       return this.workspaceAccess.captureDraft(accessKey(path), sessionId, commandId, async () => {
         const excluded = this.forbidden
           .map((dir) => relative(path, dir))
@@ -8952,7 +8973,7 @@ export class WorkspaceService implements FileTools {
       });
       const row = this.worktree(sessionId)!;
       await this.lease(row.worktree_path, async () => {
-        const env = await this.draftGitEnvironment(row.worktree_path);
+        const env = await this.draftGitEnvironment(row.worktree_path, binding.root_path);
         await git(
           row.worktree_path,
           ['-c', 'submodule.recurse=false', 'read-tree', '--reset', '-u', origin.tree],
@@ -8970,11 +8991,12 @@ export class WorkspaceService implements FileTools {
           pinned: true,
         });
         this.db.transaction(() => {
-          this.db
+          const baseline = this.db
             .prepare(
-              'UPDATE session_worktrees SET base_tree=? WHERE session_id=? AND copy_generation=?',
+              'UPDATE session_worktrees SET base_tree=? WHERE session_id=? AND binding_id=? AND copy_generation=? AND removed_at IS NULL',
             )
-            .run(tree, sessionId, row.copy_generation);
+            .run(tree, sessionId, binding.id, row.copy_generation);
+          if (!baseline.changes) throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
           if (
             !this.db
               .prepare(

@@ -63,9 +63,18 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
     this.newCorralId = options.newCorralId;
     this.newProjectId =
       options.newProjectId ?? (() => `project_${globalThis.crypto.randomUUID().slice(0, 8)}`);
-    const hasImportedSessions = !!db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_cli_sessions'")
-      .get();
+    const tables = new Set(
+      db
+        .prepare<[], string>(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('imported_cli_sessions','conversation_branch_drafts')",
+        )
+        .pluck()
+        .all(),
+    );
+    const hasImportedSessions = tables.has('imported_cli_sessions');
+    const sessionRows = tables.has('conversation_branch_drafts')
+      ? publishedWorkSessions
+      : 'work_sessions';
     const reviewOrigin = db
       .prepare(
         "SELECT 1 FROM pragma_table_info('work_sessions') WHERE name='review_pr_origin_json'",
@@ -128,10 +137,10 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
            auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
            ${reviewOrigin} AS review_pr_origin_json, ${importOrigin} AS import_json
-           FROM ${publishedWorkSessions} AS work_sessions WHERE project_id = ?`,
+           FROM ${sessionRows} AS work_sessions WHERE project_id = ?`,
       ),
       sessionTitles: db.prepare(
-        `SELECT id, title, archived_at, meeting_json IS NOT NULL AS meeting FROM ${publishedWorkSessions} AS work_sessions
+        `SELECT id, title, archived_at, meeting_json IS NOT NULL AS meeting FROM ${sessionRows} AS work_sessions
            WHERE project_id = ? ORDER BY pinned DESC, updated_at DESC, id ASC`,
       ),
       session: db.prepare(
@@ -139,7 +148,7 @@ export class SqliteCorralRepository implements CorralRepository, DefinitionSourc
            updated_at, archived_at, entries_json, auto_json, auto_title, meeting_json, criteria_json,
            auto_start, advisor_json, parent_session_id, delegation_origin_json, comparison_origin_json, triage_json,
            ${reviewOrigin} AS review_pr_origin_json, ${importOrigin} AS import_json
-           FROM ${publishedWorkSessions} AS work_sessions WHERE id = ?`,
+           FROM ${sessionRows} AS work_sessions WHERE id = ?`,
       ),
       upsertSession: db.prepare(
         `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,

@@ -617,6 +617,11 @@ it('opens and replays PR drafts and descendants with zero Git filter invocations
       expectedRevision: deletion.body.revision,
       copyGeneration: 1,
     });
+    expect(await f.request(`sessions/${child}/branch-draft`)).toMatchObject({
+      status: 200,
+      body: opened.body,
+    });
+    expect(await f.files.currentTree(child)).toBe(opened.body.files.tree);
     expect(await branch(parent, 'review_selection')).toMatchObject({
       status: 200,
       body: opened.body,
@@ -628,6 +633,7 @@ it('opens and replays PR drafts and descendants with zero Git filter invocations
     const nested = derived.body.sessionId;
     expect(bytes(join(folder(nested), 'a'))).toBe('descendant selection');
     expect(bytes(join(folder(nested), 'b'))).toBe('descendant protocol');
+    expect(await f.files.currentTree(nested)).toBe(derived.body.files.tree);
     expect(derived.body.files.tree).not.toBe(opened.body.files.tree);
     expect(await branch(child, 'descendant_selection')).toMatchObject({
       status: 200,

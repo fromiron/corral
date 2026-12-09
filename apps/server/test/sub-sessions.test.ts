@@ -9,6 +9,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -74,8 +75,18 @@ async function setup(
   agents: ConstructorParameters<typeof ScriptedAgentAdapter>[0] = { turns: 1 },
   live = false,
   clock?: FakeClock,
+  workspaceAlias = false,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-sub-session-http-'));
+  if (workspaceAlias) {
+    const physical = join(root, 'workspace-data');
+    mkdirSync(physical);
+    symlinkSync(
+      physical,
+      join(root, 'workspace'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+  }
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', original]);
   writeFileSync(join(original, '.gitignore'), '.env\n');
@@ -1539,7 +1550,7 @@ it.each(['valid', 'stale', 'capacity'] as const)(
 );
 
 describe('conversation branch drafts', () => {
-  async function fixture(hold?: Gate) {
+  async function fixture(hold?: Gate, workspaceAlias = false) {
     const inputs: AgentStartInput[] = [];
     const clock = new FakeClock();
     const s = await setup(
@@ -1556,6 +1567,7 @@ describe('conversation branch drafts', () => {
       },
       true,
       clock,
+      workspaceAlias,
     );
     const start = (
       id: string,
@@ -1832,7 +1844,10 @@ describe('conversation branch drafts', () => {
       await reserved.wait();
       abort.abort();
       await disconnected;
-      expect((await s.get('/sessions/' + childId + '/branch-draft')).status).toBe(409);
+      expect(await s.get('/sessions/' + childId + '/branch-draft')).toMatchObject({
+        status: 404,
+        body: { error: { code: 'TARGET_NOT_FOUND' } },
+      });
       const premature = s.server.coordinator.startRun({
         schemaVersion: '0.1',
         commandId: 'too_early',
@@ -1990,46 +2005,51 @@ describe('conversation branch drafts', () => {
     expect(await s.repository.listSessions('default')).toHaveLength(1);
   });
 
-  it('omits private runtime files before writing Git objects but carries eligible workspace-root files', async () => {
-    const s = await fixture();
-    const run = s.start('workspace_anchor', s.parent, 'Settled workspace anchor');
-    await s.finish(run);
-    const folder = join(s.root, 'workspace');
-    git(folder, 'init', '-q');
-    writeFileSync(join(folder, 'project.txt'), 'Committed project file');
-    const tracked = join(folder, '.corral', 'tracked-fixture');
-    writeFileSync(tracked, 'old tracked fixture');
-    git(folder, 'add', '-f', 'project.txt', '.corral/tracked-fixture');
-    git(folder, 'commit', '-qm', 'project');
-    expect(
-      (await s.call(s.server.url + '/api/v1/projects/default/workspace', { method: 'DELETE' })).ok,
-    ).toBe(true);
-    await s.workspaces.bind('default', folder);
-    await s.workspaces.configure('default', { trusted: true });
-    const marker = join(folder, '.corral', 'private-fixture');
-    writeFileSync(marker, 'private marker unique to the capture test');
-    writeFileSync(join(folder, 'eligible.txt'), 'new project file');
-    const hash = git(folder, 'hash-object', marker);
-    writeFileSync(tracked, 'private tracked edits');
-    const updated = git(folder, 'hash-object', tracked);
-    const trackedBlob = join(folder, '.git', 'objects', updated.slice(0, 2), updated.slice(2));
-    const blob = join(folder, '.git', 'objects', hash.slice(0, 2), hash.slice(2));
-    assert(!existsSync(blob));
-    const response = await s.draft(s.parent, 'workspace_root', { kind: 'request', runId: run });
-    const child = await response.json();
-    expect(existsSync(blob), 'the private fixture blob must never enter the object database').toBe(
-      false,
-    );
-    expect(existsSync(trackedBlob)).toBe(false);
-    expect(response.status).toBe(201);
-    expect(git(folder, 'ls-tree', '-r', '--name-only', child.files.tree).split('\n')).toEqual([
-      'eligible.txt',
-      'project.txt',
-    ]);
-    expect(readFileSync(join(s.copy(child.sessionId), 'eligible.txt'), 'utf8')).toBe(
-      'new project file',
-    );
-  });
+  it.each([false, true])(
+    'omits private runtime files before writing Git objects but carries eligible workspace-root files (workspace alias %s)',
+    async (alias) => {
+      const s = await fixture(undefined, alias);
+      const run = s.start('workspace_anchor', s.parent, 'Settled workspace anchor');
+      await s.finish(run);
+      const folder = join(s.root, 'workspace');
+      git(folder, 'init', '-q');
+      writeFileSync(join(folder, 'project.txt'), 'Committed project file');
+      const tracked = join(folder, '.corral', 'tracked-fixture');
+      writeFileSync(tracked, 'old tracked fixture');
+      git(folder, 'add', '-f', 'project.txt', '.corral/tracked-fixture');
+      git(folder, 'commit', '-qm', 'project');
+      expect(
+        (await s.call(s.server.url + '/api/v1/projects/default/workspace', { method: 'DELETE' }))
+          .ok,
+      ).toBe(true);
+      await s.workspaces.bind('default', folder);
+      await s.workspaces.configure('default', { trusted: true });
+      const marker = join(folder, '.corral', 'private-fixture');
+      writeFileSync(marker, 'private marker unique to the capture test');
+      writeFileSync(join(folder, 'eligible.txt'), 'new project file');
+      const hash = git(folder, 'hash-object', marker);
+      writeFileSync(tracked, 'private tracked edits');
+      const updated = git(folder, 'hash-object', tracked);
+      const trackedBlob = join(folder, '.git', 'objects', updated.slice(0, 2), updated.slice(2));
+      const blob = join(folder, '.git', 'objects', hash.slice(0, 2), hash.slice(2));
+      assert(!existsSync(blob));
+      const response = await s.draft(s.parent, 'workspace_root', { kind: 'request', runId: run });
+      const child = await response.json();
+      expect(
+        existsSync(blob),
+        'the private fixture blob must never enter the object database',
+      ).toBe(false);
+      expect(existsSync(trackedBlob)).toBe(false);
+      expect(response.status).toBe(201);
+      expect(git(folder, 'ls-tree', '-r', '--name-only', child.files.tree).split('\n')).toEqual([
+        'eligible.txt',
+        'project.txt',
+      ]);
+      expect(readFileSync(join(s.copy(child.sessionId), 'eligible.txt'), 'utf8')).toBe(
+        'new project file',
+      );
+    },
+  );
 
   it('reopens a registered but unseeded draft in the same workspace without exposing it to reads, edits or starts', async () => {
     const s = await fixture();
