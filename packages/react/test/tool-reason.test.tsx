@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ExecutionToolGroup } from '../src/components/ExecutionTranscript.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
-import { toolReasonSentence } from '../src/run/tool-reason.ts';
+import { isPermissionReason, toolReasonSentence } from '../src/run/tool-reason.ts';
 
 const RECORDED = [...new Set([...ToolBlockedReason.options, ...ToolFinishedReason.options])];
 const CATALOGS = { en, ko } as const;
@@ -13,9 +13,11 @@ const CATALOGS = { en, ko } as const;
 describe('the reason a tool call was blocked or did not finish', () => {
   it.each(RECORDED)('%s has a sentence in both languages', (reason) => {
     const sentence = toolReasonSentence(reason);
-    expect(sentence).not.toBe('other');
+    if (!isPermissionReason(reason)) expect(sentence).not.toBe('other');
     for (const catalog of Object.values(CATALOGS)) {
-      const text = (catalog.Transcript.toolReason as Record<string, string>)[sentence];
+      const text = isPermissionReason(reason)
+        ? (catalog.Permission.reason as Record<string, string>)[reason]
+        : (catalog.Transcript.toolReason as Record<string, string>)[sentence];
       expect(text).toBeTruthy();
       expect(text).not.toContain(reason);
     }
@@ -50,10 +52,12 @@ describe('the reason a tool call was blocked or did not finish', () => {
           />
         </IntlProvider>,
       );
-      const sentence = (catalog.Transcript.toolReason as Record<string, string>)[
-        toolReasonSentence(detail)
-      ] as string;
-      expect(screen.getByText(sentence)).toBeInTheDocument();
+      const sentence = (
+        isPermissionReason(detail)
+          ? (catalog.Permission.reason as Record<string, string>)[detail]
+          : (catalog.Transcript.toolReason as Record<string, string>)[toolReasonSentence(detail)]
+      ) as string;
+      expect(screen.getAllByText(sentence, { exact: false }).length).toBeGreaterThan(0);
       expect(screen.queryByText(detail, { exact: false })).toBeNull();
     },
   );

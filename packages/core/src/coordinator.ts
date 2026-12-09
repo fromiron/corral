@@ -101,6 +101,7 @@ import {
   ROLE_SKILLS_MINIMAL_BINDING,
   RoleHarnessResolutionError,
   RoleMcpToolProblemReason,
+  type RoleSkillRef,
   RunCommand,
   RunEvent,
   type RunEventType,
@@ -2282,6 +2283,7 @@ export class Coordinator {
       meetingHandoff?: RunSnapshot['meetingHandoff'];
       scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
       goalWork?: GoalWork;
+      invokedSkill?: RoleSkillRef;
     },
   ): StartRunResult {
     return this.startRunWithRecovery(raw, {
@@ -2291,6 +2293,7 @@ export class Coordinator {
       handoff: flow?.meetingHandoff,
       scheduledOccurrence: flow?.scheduledOccurrence,
       goalWork: flow?.goalWork,
+      invokedSkill: flow?.invokedSkill,
     });
   }
 
@@ -2365,6 +2368,7 @@ export class Coordinator {
       continuation,
       scheduledOccurrence,
       goalWork,
+      invokedSkill,
     }: {
       recovery?: ReturnType<Coordinator['loadRuntimeCheckpoint']> & { requestHash: string };
       branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string };
@@ -2374,6 +2378,7 @@ export class Coordinator {
       handoff?: RunSnapshot['meetingHandoff'];
       scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
       goalWork?: GoalWork;
+      invokedSkill?: RoleSkillRef;
       continuation?: { work: InterruptedWork; mode: RecoveryOf['mode']; source: StoredRun };
     },
   ): StartRunResult {
@@ -2946,6 +2951,14 @@ export class Coordinator {
         )
           role.harness = { ...sessionHarness };
     }
+    invokedSkill ??= continuation?.source.snapshot.invokedSkill;
+    const skillNode = invokedSkill
+      ? planned.definition.nodes.find(
+          (node) => node.type === 'agent' && node.invocation === 'scheduled',
+        )
+      : undefined;
+    const skillRole = skillNode?.type === 'agent' ? skillNode.roleId : undefined;
+    let invocation: RunSnapshot['invokedSkill'];
     const outsideProjectMcp = advisorRoleIds(planned.definition);
     for (const node of planned.definition.nodes)
       if (node.type === 'agent' && sharedOutriderNodeIds?.includes(node.id))
@@ -2967,6 +2980,18 @@ export class Coordinator {
           request.sessionId,
         );
         if (projectRole) Object.assign(role, projectRole);
+      }
+      if (invokedSkill && role.id === skillRole) {
+        if (role.externalAgentId)
+          return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
+        const skills = role.skills ?? [];
+        if (
+          !skills.some(
+            (ref) =>
+              ref.resourceHash === invokedSkill.resourceHash && ref.entry === invokedSkill.entry,
+          )
+        )
+          role.skills = [...skills, invokedSkill];
       }
       if (!needsHarness(role)) continue;
       // With no resolver (the browser demo), a mock run treats a skills-only role as having none.
@@ -3028,6 +3053,16 @@ export class Coordinator {
             message:
               'Linux isolation requires a content-only strict harness; native tools are unavailable',
           });
+        if (invokedSkill && role.id === skillRole && skillNode) {
+          const selected = snapshot.resources.find(
+            (r) =>
+              r.kind === 'skill' &&
+              r.hash === invokedSkill.resourceHash &&
+              r.entry === invokedSkill.entry,
+          );
+          if (selected?.skillName)
+            invocation = { ...invokedSkill, name: selected.skillName, nodeId: skillNode.id };
+        }
         harnesses[role.id] = snapshot;
       } catch (error) {
         const problem = error instanceof RoleHarnessResolutionError ? error.mcpProblem : undefined;
@@ -3226,10 +3261,13 @@ export class Coordinator {
         ? branch.source.snapshot.meetingHandoff
         : undefined) ??
       handoff;
+    if (invokedSkill && !invocation)
+      return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
     const snapshot: RunSnapshot = {
       ...(continuation
         ? { recoveryOf: { sourceRunId: continuation.work.sourceRunId, mode: continuation.mode } }
         : {}),
+      ...(invocation ? { invokedSkill: invocation } : {}),
       ...(meetingHandoff ? { meetingHandoff } : {}),
       ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
@@ -4296,16 +4334,23 @@ export class Coordinator {
 
   private compactContext(command: CompactContextCommand, payloadHash: string): Receipt {
     const run = this.live.get(command.runId);
-    const refuse = (code: CommandError['code'], message: string) =>
-      this.refuseControl(command, payloadHash, { code, message });
+    const refuse = (
+      code: CommandError['code'],
+      reason:
+        | 'compact_idle'
+        | 'stale_revision'
+        | 'stale_attempt'
+        | 'compact_unavailable'
+        | 'compact_pending',
+    ) => this.refuseControl(command, payloadHash, { code, reason, message: code });
     if (
       !run ||
       TERMINAL_RUN_STATUSES.has(run.projection.status) ||
       run.projection.status === 'cancelling'
     )
-      return refuse('TARGET_TERMINAL', 'the run has ended or is cancelling');
+      return refuse('TARGET_TERMINAL', 'compact_idle');
     if (command.expectedControlRevision !== run.projection.controlRevision)
-      return refuse('STALE_CONTROL_REVISION', 'control revision changed');
+      return refuse('STALE_CONTROL_REVISION', 'stale_revision');
     const execution = run.projection.executions[command.payload.executionId];
     if (
       !execution ||
@@ -4313,10 +4358,10 @@ export class Coordinator {
       TERMINAL_EXECUTION_STATUSES.has(execution.status) ||
       run.cancelRequested.has(execution.executionId)
     )
-      return refuse('TARGET_TERMINAL', 'execution attempt is no longer current');
+      return refuse('TARGET_TERMINAL', 'stale_attempt');
     const handle = run.handles.get(execution.executionId);
     if (run.snapshot.mode !== 'live' || !handle?.requestCompaction)
-      return refuse('CAPABILITY_DENIED', 'manual compaction requires a live managed runtime');
+      return refuse('CAPABILITY_DENIED', 'compact_unavailable');
     if (
       Object.values(run.projection.compactions ?? {}).some(
         (item) =>
@@ -4325,7 +4370,7 @@ export class Coordinator {
           ['queued', 'started'].includes(item.phase),
       )
     )
-      return refuse('CAPABILITY_DENIED', 'compaction is already pending');
+      return refuse('CAPABILITY_DENIED', 'compact_pending');
     const receipt = this.controlReceipt(
       run,
       command,
@@ -8251,6 +8296,18 @@ export class Coordinator {
     if (run.continuationInputs && spec.assignment.kind === 'scheduled' && !advisor) {
       input.inputs.push(...run.continuationInputs);
       delete run.continuationInputs;
+    }
+    const invocation = run.snapshot.invokedSkill;
+    if (invocation?.nodeId === spec.nodeId) {
+      input.inputs = [
+        {
+          name: 'brief',
+          kind: 'run_input',
+          artifactVersionId: null,
+          text: '/skill:' + invocation.name,
+        },
+        ...input.inputs,
+      ];
     }
     if (requiredSources.size) {
       const { iterationId } = spec;

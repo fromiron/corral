@@ -1,15 +1,17 @@
 import {
   ApiError,
-  type PermissionSettingScope,
   PermissionSettingsApi,
   type PermissionSettingView,
+  type PermissionSettingScope as ServerScope,
 } from '@corral/client';
-import type { PermissionMode } from '@corral/contracts';
+import type { PermissionMode, SessionPermissionSetting } from '@corral/contracts';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { sessionFetch } from '../sessionConnection.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
-export type { PermissionSettingScope } from '@corral/client';
+export type PermissionSettingScope =
+  | Exclude<ServerScope, { kind: 'conversation' }>
+  | (Extract<ServerScope, { kind: 'conversation' }> & { simulated?: true });
 
 const changed = 'corral:permission-settings-changed';
 
@@ -87,13 +89,55 @@ function observe<S extends PermissionSettingScope>(
   };
 }
 
+const simulatedChoices = new Map<string, PermissionMode | null>();
+
+function simulate(sessionId: string) {
+  const listeners = new Set<() => void>();
+  const view = (revision: number): SessionPermissionSetting => {
+    const permissionMode = simulatedChoices.get(sessionId) ?? null;
+    return {
+      permissionMode,
+      revision,
+      effective: permissionMode
+        ? { mode: permissionMode, source: 'conversation' }
+        : { mode: 'legacy', source: 'builtin' },
+    };
+  };
+  let current: { value: SessionPermissionSetting | null; error: Error | null } = {
+    value: view(0),
+    error: null,
+  };
+  return {
+    path: `simulated:${sessionId}`,
+    read: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    reload: async () => {},
+    save: async (permissionMode: PermissionMode | null) => {
+      simulatedChoices.set(sessionId, permissionMode);
+      const value = view((current.value?.revision ?? 0) + 1);
+      current = { value, error: null };
+      for (const listener of listeners) listener();
+      return value;
+    },
+  };
+}
+
 export function usePermissionSetting<S extends PermissionSettingScope>(scope: S) {
   const api = useMemo(() => new PermissionSettingsApi({ baseUrl: '', fetch: sessionFetch }), []);
   const endpoint = api.forScope(scope);
-  const [held, setHeld] = useState(() => observe<S>(endpoint));
+  const simulated = scope.kind === 'conversation' && scope.simulated ? scope.sessionId : null;
+  const path = simulated === null ? endpoint.path : `simulated:${simulated}`;
+  const open = () =>
+    (simulated === null ? observe<S>(endpoint) : simulate(simulated)) as ReturnType<
+      typeof observe<S>
+    >;
+  const [held, setHeld] = useState(open);
   let store = held;
-  if (held.path !== endpoint.path) {
-    store = observe<S>(endpoint);
+  if (held.path !== path) {
+    store = open();
     setHeld(store);
   }
   const state = useSyncExternalStore(store.subscribe, store.read, store.read);

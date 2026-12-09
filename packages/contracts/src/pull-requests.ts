@@ -95,6 +95,29 @@ export const PullRequestHead = z.strictObject({
 });
 export type PullRequestHead = z.infer<typeof PullRequestHead>;
 
+export const PullRequestMergeTarget = z.strictObject({
+  repository: z.string().min(1).max(512),
+  number: z.int().positive(),
+  copyGeneration: z.int().positive(),
+  head: PullRequestHead,
+  base: PullRequestHead,
+});
+export type PullRequestMergeTarget = z.infer<typeof PullRequestMergeTarget>;
+export const PullRequestMergeCommand = z.strictObject({
+  operationId: Identifier,
+  target: PullRequestMergeTarget,
+});
+export type PullRequestMergeCommand = z.infer<typeof PullRequestMergeCommand>;
+export interface MergedPullRequest {
+  number: number;
+  url: string;
+  mergeCommit: string;
+}
+export interface DeletedPullRequestBranch {
+  number: number;
+  branch: string;
+}
+
 export const PullRequestWakeEvent = z.strictObject({
   at: z.iso.datetime(),
   number: z.number().int().positive(),
@@ -244,6 +267,7 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     base: z.string(),
     pr: PullRequestSummary,
     push: z.boolean(),
+    mergeTarget: PullRequestMergeTarget.optional(),
     sync: z.literal(true).optional(),
     reviewObservation: z.strictObject({ baseSha: CommitSha, stale: z.boolean() }).optional(),
     ...observed,

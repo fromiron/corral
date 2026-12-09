@@ -318,6 +318,38 @@ describe('SQLite database', () => {
     ).toBe(record);
   });
 
+  it('reapplies project lifecycle storage without changing a saved pin or a removal receipt', async () => {
+    const path = tempFile(),
+      db = openDatabase(path);
+    const project = await repository(db).createProject({ name: 'pinned project' });
+    if (!project.ok) throw new Error();
+    db.prepare('UPDATE projects SET pinned_at=?,deleted_at=? WHERE id=?').run(
+      'pin',
+      'remove',
+      project.project.projectId,
+    );
+    db.prepare('INSERT INTO project_lifecycle_events VALUES (?,?,?,?,?)').run(
+      'remove',
+      project.project.projectId,
+      '{}',
+      '{"type":"project.deleted"}',
+      'at',
+    );
+    const index = MIGRATIONS.findIndex((m) => m.name.endsWith('_project_lifecycle'));
+    expect(index).toBeGreaterThan(0);
+    db.pragma(`user_version=${index}`);
+    db.close();
+    const reopened = openDatabase(path);
+    expect(
+      reopened
+        .prepare('SELECT pinned_at,deleted_at FROM projects WHERE id=?')
+        .get(project.project.projectId),
+    ).toEqual({ pinned_at: 'pin', deleted_at: 'remove' });
+    expect(reopened.prepare('SELECT event FROM project_lifecycle_events').pluck().all()).toEqual([
+      '{"type":"project.deleted"}',
+    ]);
+  });
+
   it('reopens an existing file without migrating again', () => {
     const file = tempFile();
     openDatabase(file).close();

@@ -1,10 +1,18 @@
 import type { ToolBlockedReason, ToolFinishedReason } from '@corral/contracts';
 
+const PERMISSION = [
+  'policy_denied',
+  'approval_declined',
+  'mode_restricted',
+  'trust_required',
+  'needs_working_copy',
+] as const;
+
+export function isPermissionReason(recorded: string): boolean {
+  return (PERMISSION as readonly string[]).includes(recorded);
+}
+
 const SENTENCES = {
-  policy_denied: 'policy',
-  approval_declined: 'declined',
-  mode_restricted: 'mode',
-  trust_required: 'trust',
   invalid_arguments: 'arguments',
   tool_refused: 'refused',
   tool_target_changed: 'targetChanged',
@@ -19,7 +27,10 @@ const SENTENCES = {
   input_response_failed: 'inputFailed',
   check_not_started: 'checkNotStarted',
   termination_unconfirmed: 'terminationUnconfirmed',
-} as const satisfies Record<ToolBlockedReason | ToolFinishedReason, string>;
+} as const satisfies Record<
+  Exclude<ToolBlockedReason | ToolFinishedReason, (typeof PERMISSION)[number]>,
+  string
+>;
 
 export type ToolReasonSentence = (typeof SENTENCES)[keyof typeof SENTENCES] | 'other';
 

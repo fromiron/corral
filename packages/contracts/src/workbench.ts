@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ErrorCode } from './errors.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
+import type { DefinedProjectTask } from './project-lifecycle.ts';
 
 export const WorkspaceTarget = z.strictObject({
   hostId: z.string().min(1).max(200),
@@ -90,21 +91,24 @@ export interface DocumentOperation extends WorkbenchOperation {
 
 /** a development task a person starts explicitly from the copy's package scripts. */
 export const TaskStart = z.strictObject({
+  projectTaskId: Identifier.optional(),
   operationId: Identifier,
   target: WorkspaceTarget,
   script: z.string().min(1).max(200),
 });
 export type TaskStart = z.infer<typeof TaskStart>;
 export interface TaskCandidates {
+  projectTasks?: DefinedProjectTask[];
   /** Chosen from the copy's lockfile; null when there is no package.json. */
   packageManager: 'pnpm' | 'yarn' | 'npm' | null;
   scripts: { name: string; command: string }[];
 }
 export interface UserTaskView {
+  projectTaskId?: string;
   operationId: string;
   script: string;
   command: string;
-  packageManager: 'pnpm' | 'yarn' | 'npm';
+  packageManager: 'pnpm' | 'yarn' | 'npm' | null;
   state: WorkbenchOperation['state'];
   pid?: number;
   exitCode?: number | null;

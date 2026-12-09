@@ -223,7 +223,7 @@ test('described select choices stay separated and readable without losing a draf
     await page.setViewportSize({ width, height: 844 });
     await picker.click();
     const options = page.getByRole('option');
-    await expect(options).toHaveCount(5);
+    await expect(options).toHaveCount(6);
     await expect(page.getByRole('option', { name: /^Accept edits & checks/ })).toBeVisible();
     await expect
       .poll(() =>
@@ -251,6 +251,7 @@ test('described select choices stay separated and readable without losing a draf
   }
   await picker.press('Enter');
   await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(picker).toHaveText('Ask');

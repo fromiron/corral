@@ -56,6 +56,7 @@
   - 저장은 도는 준비에 닿지 않는다.
 - **설정 읽기.** `GET /api/v1/projects/:projectId/workspace`의 `binding`은 `setupCommand`(없으면 null)와 `setupRevision`을 싣는다.
   - `lastSetupMs`도 싣는다: 이 폴더 연결에서 지금의 준비 명령 글로 `succeeded`가 된 가장 최근 준비의 시작부터 끝까지의 밀리초다. 준비 명령이 없거나, 그 글로 성공한 준비가 없으면 null이다. 실패 · 중지 · 시간 초과 · 결과 모름인 준비와 다른 글의 준비는 세지 않는다. 짐작하지 않는다.
+- 일반 사본 생성은 [Worktree의 브랜치](../workbench.md#worktree의-브랜치)에서 고른 시작점을 먼저 checkout한다. 기준 ref를 찾을 수 없으면 사본과 준비 명령을 만들지 않는다.
 - **상태 읽기.** `GET /api/v1/sessions/:sessionId/worktree`의 `worktree`는 `setup`을 싣는다: 지금 copy generation에서 마지막으로 시작한 준비의 `{ operationId, state, reason, exitCode, startedAt, endedAt }`, 그런 준비가 없으면 null이다.
   - `GET /api/v1/sessions/:sessionId/worktree/setup/:operationId`는 그 준비의 target, 같은 요약, 남은 출력 `{ text, truncated }`를 돌려준다. 다른 세션의 operation은 404 `TARGET_NOT_FOUND`다.
   - 읽기는 준비를 시작하거나 다시 돌리지 않는다.

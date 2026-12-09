@@ -143,7 +143,7 @@ export class ScheduleRuntime {
   private project(projectId: string) {
     return this.options.db
       .prepare<[string], { mode: PermissionMode | null }>(
-        'SELECT permission_mode AS mode FROM projects WHERE id=? AND archived_at IS NULL',
+        'SELECT permission_mode AS mode FROM projects WHERE id=? AND archived_at IS NULL AND deleted_at IS NULL',
       )
       .get(projectId);
   }

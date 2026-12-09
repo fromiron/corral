@@ -243,6 +243,7 @@ export function ApprovalPanel({
         (a) =>
           a.status === 'approved' &&
           a.reason !== 'allowed_for_run' &&
+          a.reason !== 'allowed_for_conversation' &&
           a.tool?.purpose !== 'secret' &&
           !skip?.(a),
       ),
@@ -399,6 +400,10 @@ export function ApprovalPanel({
               nodes?.find((node) => node.id === approval.nodeId)?.label ?? approval.nodeId ?? '',
           });
   const toolLabel = (name: string) => (tTurn.has(`tool.${name}`) ? tTurn(`tool.${name}`) : name);
+  const refusalText = (error: NonNullable<Receipt['error']>) =>
+    t.has(`refusedAs.${error.code}`)
+      ? t(`refusedAs.${error.code}`)
+      : t('refused', { message: error.message });
   /** A decision already made, in words: the limit, the call or check, or the version. */
   const doneText = (approval: ApprovalView) => {
     if (approval.joinWorktrees && approval.routeId)
@@ -412,7 +417,14 @@ export function ApprovalPanel({
         : name
           ? toolLabel(name)
           : t('toolHeading');
-      return t(approval.scope === 'run' ? 'doneToolRun' : 'doneTool', { call });
+      return t(
+        approval.scope === 'conversation'
+          ? 'doneToolConversation'
+          : approval.scope === 'run'
+            ? 'doneToolRun'
+            : 'doneTool',
+        { call },
+      );
     }
     if (approval.tool) {
       const name = checkPlans[approval.tool.bodyRef]?.name;
@@ -682,7 +694,7 @@ export function ApprovalPanel({
             />
             {refused?.error ? (
               <Banner role="alert" status="error" className="mx-3 mb-3">
-                <BannerTitle>{t('refused', { message: refused.error.message })}</BannerTitle>
+                <BannerTitle>{refusalText(refused.error)}</BannerTitle>
               </Banner>
             ) : null}
           </AgentCard>
@@ -728,7 +740,14 @@ export function ApprovalPanel({
             )}
             <div className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}>
               {approval.tool?.purpose === 'tool' ? (
-                <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
+                <>
+                  <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
+                  {approval.tool.restorePointUnavailable ? (
+                    <p data-no-restore-point="" className="text-warning">
+                      {t(`noRestorePoint.${approval.tool.restorePointUnavailable}`)}
+                    </p>
+                  ) : null}
+                </>
               ) : approval.tool ? (
                 <div className="flex min-w-0 flex-col gap-1">
                   {checkPlans[approval.tool.bodyRef] ? (
@@ -821,7 +840,7 @@ export function ApprovalPanel({
             )}
             {refused?.error ? (
               <Banner role="alert" status="error" className="mx-3 mb-3">
-                <BannerTitle>{t('refused', { message: refused.error.message })}</BannerTitle>
+                <BannerTitle>{refusalText(refused.error)}</BannerTitle>
               </Banner>
             ) : null}
           </AgentCard>

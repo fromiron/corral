@@ -12,6 +12,7 @@ import {
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
+import { parseGitHubRemote } from '../pull-requests/gh.ts';
 import { GitError, git, gitText } from './git.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
 import { GitReceiptOutput } from './user-git-output.ts';
@@ -438,6 +439,21 @@ export async function gitDir(root: string) {
 
 export async function indexLocked(root: string) {
   return existsSync(join(await gitDir(root), 'index.lock'));
+}
+
+export async function githubPushRepository(root: string, remote: string) {
+  const urls = await Promise.all(
+    [[], ['--push', '--all']].map(async (flags) =>
+      (await gitRemoteRead(root, ['remote', 'get-url', ...flags, remote])).stdout
+        .toString('utf8')
+        .trim(),
+    ),
+  );
+  const repositories = urls.map((url) => {
+    const parsed = parseGitHubRemote(url);
+    return parsed ? `${parsed.owner}/${parsed.name}`.toLowerCase() : null;
+  });
+  return repositories[0] && repositories[0] === repositories[1] ? repositories[0] : null;
 }
 
 export async function remoteBranch(root: string, remote: string, branch: string, pinned = false) {
