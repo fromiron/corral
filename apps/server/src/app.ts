@@ -104,6 +104,7 @@ import {
   parseWorkspaceConfig,
   pendingInteractions,
   planRun,
+  RetiredArchiveFormat,
   redactCredentialsAndPaths,
   routeAdvisorOf,
   type SaveResult,
@@ -373,6 +374,7 @@ export interface CorralServer {
 
 const STATUS: Record<ErrorCode, number> = {
   SCHEMA_INVALID: 400,
+  ARCHIVE_FORMAT_RETIRED: 422,
   GRAPH_INVALID: 422,
   CAPABILITY_DENIED: 403,
   REPOSITORY_TRUST_REQUIRED: 403,
@@ -1317,7 +1319,8 @@ async function createCorralServer(
   app.post('/api/v1/history/import', async (request, reply) => {
     try {
       return openRunArchive(request.body);
-    } catch {
+    } catch (error) {
+      if (error instanceof RetiredArchiveFormat) return fail(reply, error.code, error.message);
       return fail(reply, 'SCHEMA_INVALID', 'invalid history archive');
     }
   });

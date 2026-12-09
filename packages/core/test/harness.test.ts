@@ -202,15 +202,18 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     service?: { stop: () => Promise<void>; denyResolved?: boolean; askResolved?: boolean },
   ) {
     const acquireRun = vi.fn<NonNullable<FileTools['acquireRun']>>(() => {});
-    const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async () => ({
-      operationId: plan.operationId,
-      state: service ? ('running' as const) : ('completed' as const),
-      exitCode: service ? null : 0,
-      signal: null,
-      timedOut: false,
-      cleanupConfirmed: !service,
-      output: { text: 'hello', bytes: 5, hash: 'a'.repeat(64), truncated: false },
-    }));
+    const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async (...args) => {
+      args[5]?.();
+      return {
+        operationId: plan.operationId,
+        state: service ? ('running' as const) : ('completed' as const),
+        exitCode: service ? null : 0,
+        signal: null,
+        timedOut: false,
+        cleanupConfirmed: !service,
+        output: { text: 'hello', bytes: 5, hash: 'a'.repeat(64), truncated: false },
+      };
+    });
     const selected = {
       ...snapshot,
       policy: strict ? ('strict' as const) : ('trusted-native' as const),
@@ -250,8 +253,8 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
           configRevision: 3,
           request: { command: 'serve', mode: 'service' },
         }),
-        runPreviewService: async (command, plan, _registration, approved, cancellation) =>
-          runCommand(command, plan, approved, cancellation),
+        runPreviewService: async (command, plan, _registration, approved, cancellation, dispatch) =>
+          runCommand(command, plan, approved, cancellation, undefined, dispatch),
         available: () => true,
         execute: async () => ({}),
         planCommand: async () => ({ ...plan, mode: service ? 'service' : 'foreground' }),
@@ -512,6 +515,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       plan.fingerprint,
       { aborted: false, onCancel: expect.any(Function) },
       undefined,
+      expect.any(Function),
     ]);
     expect(s.coordinator.getRunSnapshot(s.input().runId)?.permissionMode).toBe('ask');
     s.done.open();
@@ -523,12 +527,18 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       .authorizeTool({ name: 'run_command', args: { command: 'echo hello' } });
     const launch = s.runCommand.getMockImplementation()!;
     s.runCommand.mockImplementationOnce((...args) => {
-      expect(
-        s
-          .events()
-          .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId)
-          .map((e) => e.payload),
-      ).toMatchObject([{ attemptNo: 1, basis: { kind: 'mode', mode: 'auto', source: 'request' } }]);
+      const dispatch = args[5];
+      args[5] = () => {
+        dispatch?.();
+        expect(
+          s
+            .events()
+            .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId)
+            .map((e) => e.payload),
+        ).toMatchObject([
+          { attemptNo: 1, basis: { kind: 'mode', mode: 'auto', source: 'request' } },
+        ]);
+      };
       return launch(...args);
     });
     expect((await s.host().executeTool(auth.toolCallId)).ok).toBe(true);
@@ -1347,9 +1357,10 @@ describe('Coordinator harness boundary (H2)', () => {
       tree: 'f'.repeat(40),
       trusted: false,
     };
-    const runCheck = vi.fn(
-      async (input: import('@corral/contracts').CheckExecution) =>
-        ({
+    const runCheck = vi.fn<NonNullable<FileTools['runCheck']>>(
+      async (input, _plan, _approved, _cancel, dispatch) => {
+        dispatch?.();
+        return {
           verificationId: 'verify_one',
           owner: {
             kind: 'execution',
@@ -1376,7 +1387,8 @@ describe('Coordinator harness boundary (H2)', () => {
           retainUntil: '2026-10-25T00:00:00.000Z',
           output: { text: 'ok', bytes: 2, hash: 'b'.repeat(64), truncated: false },
           stale: false,
-        }) as VerificationReport & { stale: boolean },
+        } as VerificationReport & { stale: boolean };
+      },
     );
     const selected: EffectiveHarnessSnapshot = {
       ...snapshot,
@@ -1690,6 +1702,7 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(execute).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'edit', executionId: s.input().executionId }),
       expect.anything(),
+      expect.any(Function),
     );
     expect(
       await s.host().authorizeTool({
@@ -1900,8 +1913,9 @@ describe('Coordinator harness boundary (H2)', () => {
       .invokeTool({ name: 'read', args: { path: 'large.ts', offset: 550, limit: 10 } });
     expect(inside.ok).toBe(true);
     expect(execute).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'read', args: { path: 'large.ts' } }),
+      expect.objectContaining({ name: 'read', args: { path: 'large.ts', offset: 550, limit: 10 } }),
       expect.anything(),
+      expect.any(Function),
     );
     const beyond = await s
       .host()
@@ -2165,7 +2179,8 @@ it('core tools enforce path boundaries and role caps, then execute a granted cal
     fileTools: true,
     files: {
       available: () => true,
-      execute: async (value) => {
+      execute: async (value, _cancel, dispatch) => {
+        dispatch?.();
         paths.push(value.args.path);
         return { text: 'fixture' };
       },

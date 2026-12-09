@@ -581,6 +581,19 @@ describe('bounded review recipes (H6)', () => {
           (event) => event.type === 'recipe.stopped' && event.payload.reason === 'repeated_output',
         ),
     ).toBe(true);
+    const rejected = s
+      .events()
+      .find((e) => e.type === 'tool.finished' && e.payload.error === 'repeated_output');
+    expect(rejected?.type).toBe('tool.finished');
+    if (rejected?.type === 'tool.finished')
+      expect(
+        s
+          .events()
+          .filter(
+            (e) =>
+              e.type === 'tool.authorized' && e.payload.toolCallId === rejected.payload.toolCallId,
+          ),
+      ).toEqual([]);
     expect(final.nodeExecutions.review).toHaveLength(1);
   });
   it('malformed review does not become pass through generic human approval', async () => {

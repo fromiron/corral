@@ -63,7 +63,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | ID | 항목 | 주체 | 고칠 명세 | 의존 | 상태 |
 |---|---|---|---|---|---|
 | M1-1 | 사람을 부른 횟수 재기(신뢰한 워크트리 / 원본 폴더 직접 / 새 프로젝트) | 작업자 P | (테스트 지표) | 없음 | 병합됨 |
-| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 병합됨, 리뷰 지적 고치는 중 |
+| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 리뷰 지적 1·2·3·4·9·10 고침, 병합됨, 재확인 중 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 병합됨, 리뷰 중 |
 | M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 리뷰 지적 7·8 고침, 병합됨, 재확인 대기 |
@@ -181,6 +181,11 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 훅: `usePermissionSetting(scope)`. `scope`는 `{ kind: 'personal' }`, `{ kind: 'project', projectId }`, `{ kind: 'conversation', sessionId, target?: 'worktree' }`. `{ value, error, reload, save(mode | null) }`를 돌려준다.
 - 허용 근거(`tool.authorized`): 공통 `executionId`, `attemptNo`, `toolCallId`, `fingerprint`, `target`. 사람이 허용한 것은 `basis.kind`가 `approval` 또는 `run_grant`이고 `approvalId`를 싣는다. 자동으로 허용한 것은 `basis.kind`가 `mode`, `rule`, `trust` 가운데 하나이고 `mode`, `source`, `policyVersion`, 고정된 하네스(있으면), 맞은 규칙(있으면)을 싣는다. `configRevision`과 `targetLease`는 따로 둔 필드다.
 - 순서: 근거 없이 호스트에서 실행되는 것은 없다. `write_artifact`와 `submit_result`는 근거와 `tool.started`가 한 번에 기록된다. 중개되는 도구(`run_command`, 검사, 미리보기, 이미지)는 `tool.started`가 계획에 들어간 때를 뜻하고, 근거는 계획과 승인 뒤 실제로 내보내기 직전에 기록된다. 그래서 화면은 근거가 `tool.started`보다 먼저 온다고 가정하지 않고, 근거 없는 시작을 "내보내지 않음"으로 읽는다.
+- 근거의 뜻: 근거는 "허락됐다"는 기록이다. 허락과 대상의 유효성을 정하는 확인(정책, 신뢰, 실행 지문, 비밀 재검증, 쓰기 lease, 고정된 계획, 살아 있는 대상) 뒤, 효과 앞에 남는다. 용량 부족, 실행과 겹친 취소, spawn 실패 같은 운영상의 거절은 근거 뒤에 올 수 있고 그 호출의 종료 이벤트가 말한다. 뒤에 권한을 다시 쓰는 기능은 근거의 종류에 기대고, 효과가 일어났는지에 기대지 않는다.
+- 대상의 이름: `target.name`은 같은 호출의 `tool.requested`가 드러낸 인자에서만 온다. 가려진 대상은 이름이 없고, 가려진 프로젝트 도구·이미지 프로필의 ID는 `target_<sha256>`이다.
+- 옛 기록: 0069 단계가 한 번에 정리한다. 모든 근거를 그 Run의 기록으로 증명할 수 있는 Run은 남는다(옛 명시 모드는 출처 `request`, 값 없음은 `legacy`/`builtin`). 하나라도 증명할 수 없으면 그 Run과 딸린 것을 지운다. 지워진 요청과 기록은 대화에서 사라지고 대화는 그대로 열린다. 옛 비교는 받아들여진 쪽과 원래 요청 해시로 값을 정하고, 근거가 없으면 `ask`/`builtin`이다.
+- 옛 보관 파일: `POST /api/v1/history/import`가 HTTP 422 `ARCHIVE_FORMAT_RETIRED`로 거절한다.
+- 설정 훅의 거절: `usePermissionSetting`은 `ApiError`(`.code`, `.status`)로 거절한다. 낡은 저장은 현재 값을 다시 읽은 뒤 원래 오류로 거절한다.
 
 ## 4. UX 재량 기록
 
@@ -204,6 +209,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | 2026-12-09 | 구현 전 설계(A-1 불변식, 파일 소유, B01·B02) | 리뷰어 1 | 다시 짜기 | 암묵적 `auto`의 신뢰 경계 없음. B01의 잠금을 좁히면 호스트 전체 작업자 정리가 다른 작업자를 죽임 | 불변식 1–8과 통합 순서에 반영하고 작업자 P·F에게 수락 조건으로 전달. "새 기본값도 미리보기·이미지 물음을 지킨다"는 조건만 받지 않음(불변식 6: 모드의 뜻은 출처에 따라 달라지지 않는다) |
 | 2026-12-09 | 구현 전 화면 방향(M1-2b·3·4b·6·7·8·9) | 리뷰어 2 | 고쳐서 수락 | 도구 행마다 같은 "모드로 허용" 배지와 JSON. 권한 칩의 값과 실행에 기록된 값이 어긋나고 기본값으로 돌아갈 길이 없음. "올리기"가 커밋 직후 사라짐 | 수락 조건을 UI/UX 스레드에 출발선으로 전달(지금 묶음: 지적 5·6·11·12·13). 계약에 닿는 것은 불변식 1·2와 위 "화면이 근거를 보이는 방식"에 반영. 전문은 `output/finished-state/reviews/` |
 | 2026-12-09 | 묶음 1의 서버 쪽(`f5fc6b740..572f7491b`) | 리뷰어 1 | 다시 짜기 | 정적 미리보기(`preview_file`)가 허용 근거 없이 리스너를 연다(테스트 대역이 가림) | 지적 1·2·3·4·9·10 → 작업자 P, 5·6 → 작업자 F, 7·8 → 작업자 G. 구현 전 수락 조건 9개 가운데 4개 충족, 4개 부분 충족(1·2·9는 충족, 4·5·6·7은 아래 지적으로 이어짐). 옛 기록(지적 3·4)은 읽는 쪽을 느슨하게 하지 않고 0069 단계에서 한 번에 정리한다. 전문은 `output/finished-state/reviews/sol-m1-server.md` |
+| 2026-12-09 | 화면 첫 묶음(M1-3·6·7, `34f66fcc3`) | 리뷰어 2 | M1-3의 다시 시작만 다시 짜기, M1-6·M1-7은 고쳐서 수락 | 취소를 되돌리는 데 타이핑이 든다(다시 시작이 지시를 요구). "작업 다시 시작"이 한 화면에 세 번, 지시 칸이 둘 | 다시 시작에 지시가 필요 없도록 명세·계약을 바꾸는 것을 승인(작업자 E의 S0-R). 지적 1–9는 S0-R이 합쳐진 뒤 UI/UX 스레드의 다음 작업으로 보낸다. 재량 10건 가운데 5번(턴 전체의 바깥 링)은 결과가 나빠졌다는 판정. 전문은 `output/finished-state/reviews/opus-ui-batch-1.md` |
 
 ## 6. 지표
 

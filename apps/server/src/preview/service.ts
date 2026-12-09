@@ -215,6 +215,15 @@ export class PreviewService {
     }
   }
 
+  private listen(server: Server, leaseId: string, owner?: PreviewRunOwner) {
+    if (this.closed) throw new Error('preview service stopped');
+    owner?.authorizeTarget?.(leaseId);
+    return new Promise<void>((done, reject) => {
+      server.once('error', reject);
+      server.listen(0, HOST, done);
+    });
+  }
+
   private async startFile(
     sessionId: string,
     input: Extract<StartPreviewInput, { path: string }>,
@@ -321,10 +330,7 @@ export class PreviewService {
     server.on('upgrade', (_request, socket) => socket.destroy());
     server.requestTimeout = 5000;
     server.headersTimeout = 5000;
-    await new Promise<void>((done, reject) => {
-      server.once('error', reject);
-      server.listen(0, HOST, done);
-    });
+    await this.listen(server, view.leaseId, owner);
     const address = server.address();
     if (!address || typeof address === 'string') {
       server.close();
@@ -452,7 +458,6 @@ export class PreviewService {
       state: 'ready',
       createdAt: new Date().toISOString(),
     };
-    owner?.authorizeTarget?.(view.leaseId);
     const liveAttest = async (operationId: string, port: number, peerPort: number) =>
       view.state === 'ready' &&
       (await attest(operationId, port, peerPort)) &&
@@ -516,10 +521,7 @@ export class PreviewService {
           ),
         );
     });
-    await new Promise<void>((done, reject) => {
-      server.once('error', reject);
-      server.listen(0, HOST, done);
-    });
+    await this.listen(server, view.leaseId, owner);
     const address = server.address();
     if (!address || typeof address === 'string') {
       server.close();
