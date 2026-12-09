@@ -14,6 +14,7 @@ import { ToolRefusal } from '@corral/core';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { GitError, git, gitText } from './git.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
+import { GitReceiptOutput } from './user-git-output.ts';
 
 const BASE_CONFIG = [
   'core.fsmonitor=false',
@@ -89,7 +90,13 @@ function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
 
 export interface GitWriteRun {
   cancel(): void;
-  done: Promise<{ code: number | null; stderr: string; cancelled: boolean; cleaned: boolean }>;
+  done: Promise<{
+    code: number | null;
+    stderr: string;
+    message: string;
+    cancelled: boolean;
+    cleaned: boolean;
+  }>;
 }
 
 function run(
@@ -111,9 +118,14 @@ function run(
   );
   let cancelled = false;
   let stderr = '';
+  let truncated = false;
+  const output = new GitReceiptOutput(root);
   child.stdout?.resume();
-  child.stderr?.on('data', (chunk: Buffer) => {
-    if (stderr.length < 4000) stderr += chunk.toString();
+  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+    const remaining = 4000 - stderr.length;
+    if (chunk.length > remaining) truncated = true;
+    stderr += chunk.slice(0, remaining);
+    output.write(chunk);
   });
   child.stdin?.on('error', () => {});
   child.stdin?.end(options.input);
@@ -129,7 +141,14 @@ function run(
     clearTimeout(timeout);
     killProcessGroup(child);
     const cleaned = child.pid ? await processGroupGone(child.pid, timers) : true;
-    return { code, stderr: stderr.trim(), cancelled, cleaned };
+    const message = output.finish();
+    return {
+      code,
+      stderr: truncated ? `${stderr}\n${message}` : stderr.trim(),
+      message,
+      cancelled,
+      cleaned,
+    };
   });
   try {
     if (child.pid) options.onSpawn?.(child.pid);
@@ -140,8 +159,7 @@ function run(
   return { cancel, done };
 }
 
-function failure(stderr: string, signing: boolean, hooks: boolean): GitWriteError {
-  const message = stderr.slice(0, 300) || 'Git did not complete the change.';
+function failure(stderr: string, message: string, signing: boolean, hooks: boolean): GitWriteError {
   if (/index\.lock|Unable to create .*\.lock/i.test(stderr))
     return new GitWriteError('RESOURCE_CAPACITY', message, 'locked');
   if (signing && /sign|gpg|ssh-keygen/i.test(stderr))
@@ -162,7 +180,11 @@ function failure(stderr: string, signing: boolean, hooks: boolean): GitWriteErro
 
 export function lockFailure(error: unknown): GitWriteError | null {
   return error instanceof GitError && /index\.lock/i.test(error.message)
-    ? new GitWriteError('RESOURCE_CAPACITY', error.message, 'locked')
+    ? new GitWriteError(
+        'RESOURCE_CAPACITY',
+        error.receiptMessage ?? 'The Git index is locked.',
+        'locked',
+      )
     : null;
 }
 
@@ -406,7 +428,7 @@ export function gitWriteFailure(
   if (result.cancelled)
     return new GitWriteError('TARGET_TERMINAL', 'The Git change was cancelled.');
   if (result.code === 0) return null;
-  return failure(result.stderr, plan.signing, plan.hooks);
+  return failure(result.stderr, result.message, plan.signing, plan.hooks);
 }
 
 export async function gitDir(root: string) {

@@ -15,7 +15,7 @@ import {
 } from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
 import { ToolExecutionError, ToolRefusal } from '@corral/core';
-import { McpClient, type McpTransport } from '@earendil-works/pi-mcp';
+import { McpClient, McpTimeoutError, type McpTransport } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
 import { createPreviewBrowserVerifier } from './preflight.ts';
 import type { PreviewService } from './service.ts';
@@ -406,6 +406,10 @@ export class PreviewToolsBroker {
         browserTools,
         ...(shared && snapshotRef ? { epoch: shared.epoch, snapshotRef } : {}),
       };
+    } catch (error) {
+      if (error instanceof McpTimeoutError)
+        throw new ToolExecutionError('tool_timeout', 'TARGET_TERMINAL');
+      throw error;
     } finally {
       cancel();
     }

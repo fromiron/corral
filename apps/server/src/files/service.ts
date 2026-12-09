@@ -8669,6 +8669,8 @@ export class WorkspaceService implements FileTools {
           if (cancellation.aborted)
             throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
           const edited = await this.edit({ ...args, text }, cancellation).catch((error) => {
+            if (error instanceof DOMException && error.name === 'TimeoutError')
+              throw new ToolExecutionError('tool_timeout', 'TARGET_TERMINAL');
             if (error instanceof PiEditError)
               throw new ToolRefusal('SCHEMA_INVALID', error.message);
             throw error;
