@@ -598,9 +598,10 @@ test.describe('a meeting in the conversation frame', () => {
       test.setTimeout(180_000);
       let replies = 0;
       corral.fake?.setResponses(
-        answersBesideLiveNotes(() =>
-          fauxAssistantMessage((replies += 1) === 1 ? 'Noted.' : ANSWER),
-        ),
+        answersBesideLiveNotes(() => {
+          replies += 1;
+          return fauxAssistantMessage(replies === 1 ? 'Noted.' : ANSWER);
+        }),
       );
       await page.setViewportSize({ width, height: 800 });
       await corral.open('/projects/default');

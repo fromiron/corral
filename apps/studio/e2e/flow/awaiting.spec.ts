@@ -7,9 +7,9 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { expect, type Harness, test } from '../server/harness.ts';
 import {
-  askBeforeTools,
   activityBar,
   activityLine,
+  askBeforeTools,
   closePanel,
   closeSettings,
   earlierRequests,

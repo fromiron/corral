@@ -89,9 +89,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   ).toBeVisible();
   await expect(step.locator('details')).not.toHaveAttribute('open');
   await step.getByText('Diagnostics', { exact: true }).click();
-  await expect(step.locator('details code')).toHaveText(
-    'TARGET_NOT_FOUND: tool_target_changed',
-  );
+  await expect(step.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // The run record keeps the same reasons on the execution that failed.
   await openPanelTab(page, 'Runs');
   await page

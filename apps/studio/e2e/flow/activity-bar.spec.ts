@@ -9,9 +9,9 @@ import en from '../../../../packages/react/src/messages/en.json' with { type: 'j
 import { templateForWorkspace } from '../../src/demo/templates.ts';
 import { expect, type Harness, test } from '../server/harness.ts';
 import {
-  askBeforeTools,
   activityBar,
   activityLine,
+  askBeforeTools,
   closePanel,
   closeSettings,
   earlierRequests,

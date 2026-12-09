@@ -50,7 +50,11 @@ test('selects a registered check, runs its SDK call under the content review and
       );
       // The check runs a repository file: its content is reviewed once (repo-config.md).
       const review = await (await fetch('/api/v1/projects/default/shared-config')).json();
-      await call('/projects/default/shared-config/trust', { expectedHash: review.diskHash }, 'POST');
+      await call(
+        '/projects/default/shared-config/trust',
+        { expectedHash: review.diskHash },
+        'POST',
+      );
     }, source);
     await page.reload();
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();

@@ -713,7 +713,11 @@ export const Sidebar = memo(function Sidebar({
               </span>
             </Button>
           ) : null}
-          <Tooltip escapeThrough content={tw('collapseSidebar')} shortcut={shortcutLabel('view.sidebar')}>
+          <Tooltip
+            escapeThrough
+            content={tw('collapseSidebar')}
+            shortcut={shortcutLabel('view.sidebar')}
+          >
             <Button
               variant="ghost"
               size="icon-compact"
@@ -1114,7 +1118,10 @@ export const Sidebar = memo(function Sidebar({
                                   setOpenMenu(open ? session.sessionId : null)
                                 }
                               >
-                                <Tooltip escapeThrough content={t('sessionActions', { title: session.title })}>
+                                <Tooltip
+                                  escapeThrough
+                                  content={t('sessionActions', { title: session.title })}
+                                >
                                   <MenuTrigger
                                     render={
                                       <SidebarMenuAction

@@ -888,7 +888,10 @@ export const dispatchInPage = (
   );
 
 export async function askBeforeTools(page: Page) {
-  const chip = page.getByRole('combobox', { name: 'Permissions in this conversation', exact: true });
+  const chip = page.getByRole('combobox', {
+    name: 'Permissions in this conversation',
+    exact: true,
+  });
   await chip.click();
   await page
     .getByRole('option')
