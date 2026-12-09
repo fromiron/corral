@@ -37,6 +37,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 화면·코드 용어, 용어 설명 | [glossary.md](glossary.md), [features/term-hints.md](features/term-hints.md) |
 | 팀 그래프의 노드·포트·상자·병렬·컴파일 규칙 | [features/team-graph.md](features/team-graph.md) |
 | 팀 구성 보기·보기 탭·모의 시험, 에이전트 원본과 팀 사본, 스킬 목록과 역할의 스킬 선택, 역할의 외부 도구 선택, AI로 팀 만들기·편집 | [features/team-composition.md](features/team-composition.md), [features/agent-library.md](features/agent-library.md), [features/skill-library.md](features/skill-library.md), [features/role-tools.md](features/role-tools.md), [features/team-assistant.md](features/team-assistant.md) |
+| 목표 설정·회차별 근거와 판정·이어가기·복구 및 중지 | [대화 목표](features/conversation-goal.md) |
 | 함께 싣는 스킬 묶음과 에이전트, 그 파일 형식(Agent Skills·Markdown 에이전트)과 설치 | [features/builtin-crew.md](features/builtin-crew.md) |
 | 회의 블라인드 응답·화이트보드·실행 계획 | [회의와 실행 계획](features/meeting-whiteboard-plan.md) |
 | Git 프로젝트의 공유 설정과 신뢰 | [Shared config / .corral/](features/repo-config.md) |

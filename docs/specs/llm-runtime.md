@@ -4,6 +4,8 @@
 
 ## Request ownership and transport
 
+A [conversation goal judge](features/conversation-goal.md) uses the host model slot and physical attempt ledger after the work Run ends. Its fresh context contains the pinned criteria and bounded readable evidence. Its model has no worker tools, extension dispatcher or inherited provider thread. Only the current host callback can submit the assessment.
+
 Core and SDK use the host ModelRegistry → ModelRequestRuntime path in normal and isolated workers. Intent identifies the logical request, owner, purpose and revision; each physical retry gets a separate attempt and retains the logical ID. Coordinator alone accepts task completion, revisions and file effects. Chooser/draft have operation ownership without synthetic Runs. The SQLite attempt/event ledger also receives image operation observations.
 
 Workers measure for compaction; the execution broker's host meter uses actual sent context and reported usage for the final output allowance. Bridge enforces permit/model ceilings without replacing that measurement with a separate density estimate. Broker lifetime isolates anchors between executions.
@@ -31,6 +33,8 @@ Core and SDK share DSH-based density estimates, usage anchors, balanced tool bou
 Judge evidence is projected against an aggregate model-context budget, preserving task/criteria/check verdicts and readable anonymous packet references. Excerpts do not prove omitted evidence; the judge can request source ranges. Required state that cannot fit produces an explicit preparation failure.
 
 ## Continuation and accounting
+
+The goal judge’s five-minute absolute deadline includes slot wait. Its one permitted restart redelivery fences the old attempt and uses a new physical call ID, the original evidence and deadline, and one recovery allowance. Late usage belongs to its own call. The Coordinator accepts at most one judgement per round.
 
 A session follow-up names the newest ended run it continues. The Coordinator copies that session's ended turns from its own records, in start order: each recorded request (without start-point text), and the final text result or the ended status. Meeting answers and unfinished runs are not turns. The copy stays within the artifact cap: oldest turns go first, and the count of omitted turns is recorded. The copy is stored as the run's `session_conversation` record with provenance and a hash in `run.started`. Scheduled agents that receive the brief get it as text-only user/assistant messages; delegated, question, resumed, branched and meeting contexts do not. Explicit start points, explain runs and review-page feedback keep their start-point text.
 

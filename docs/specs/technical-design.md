@@ -328,6 +328,8 @@ directive 내용은 snapshot에서 역추적 가능해야 한다. 스냅샷은 �
 
 Final Approval은 draftVersionId + reviewVersionId + criteriaVersionId를 묶은 대상을 가진다. 함께 묶는 검토는 확정하려는 버전을 대상으로 기록된 검토 가운데, 낡지 않았고 현재 기준을 쓴 것 중 가장 최근에 기록된 것이다. 판정이 무엇이든 같다. Corral이 읽지 못해 판정 불가로 기록한 검토도 포함한다: 승인하는 사람이 보는 것은 그 버전에 대한 마지막 검토 시도다. 같은 검토를 다시 기록하면 그 기록이 가장 최근이다. 그런 검토가 없으면 검토 없이 묶는다. 기준 patch는 Loop가 아직 종료되지 않은 상태에서만 허용하며 다음 회차 기준으로 적용한다. pending 기준 변경이 있으면 옛 기준 pass로 Loop를 종료하지 않고 다음 회차 진입 확인으로 이동한다. 이미 Loop가 종료되어 Final Approval에 도달했다면 기준 변경은 `CRITERIA_CHANGE_REQUIRES_NEW_RUN`으로 거절한다. 완료한 그래프 구간을 몰래 되돌리지 않는다. Loop 내부의 승인 요청은 기준 변경 시 stale로 바꾸고 새 대상 snapshot으로 다시 만든다. UI에서 ‘승인’만 눌러 새 버전이 자동 포함되지 않는다.
 
+[대화 목표](features/conversation-goal.md)의 고정 기준에는 Loop 중에도 패치를 적용할 수 없다. 대화 설정의 기준 편집은 이후 일반 요청에 적용한다.
+
 ## 10. 사용량·patch·경합
 
 ### 10.1 사용량 기록

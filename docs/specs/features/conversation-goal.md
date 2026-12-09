@@ -1,86 +1,85 @@
 # 기능 명세: 대화 목표
 
-- 상태: proposed
-- 적용 대상은 일반 작업 세션에서 사람이 명시적으로 켠 목표다. 회의, 비교 실행, 단계 포크, 요청 다시 실행, 결과 설명은 목표를 만들거나 물려받지 않는다.
+사람이 일반 작업 대화에 켠 목표는 기준을 충족하거나 허용한 횟수에 닿을 때까지 작업과 판정을 잇는다. 대화는 회차별 결과, 판단한 역할, 근거와 사용량을 보존한다. 목표를 켜거나 읽거나 횟수를 소진하면서 사람에게 확인을 요청하지 않는다. 그래프에 작성한 승인 단계는 그대로 적용한다. 일반 요청의 기본 기준, 회의, 비교, 포크, 재실행, 가져온 기록은 목표를 생성하거나 물려받지 않는다.
 
-## 사용자 관측 동작
+## 입력과 읽기
 
-`/goal <기준>`은 그 기준으로 첫 작업을 바로 시작한다. 첫 Run이 끝나면 지정된 역할이 **그 회차의 결과**를 판정한다. 예를 들어 첫 결과에 검사 증거가 빠졌으면 같은 대화에서 다음 Run이 그 결과와 판정을 받아 검사를 보완할 수 있다. 이전 Run과 그 산출물은 각자의 기록으로 남는다.
+Studio와 CLI의 명시적인 새 요청 동작은 같은 `parseGoalCommand(text)`를 쓴다. 앞뒤 공백을 버린 뒤 첫 단어가 정확히 `/goal`이면 인자가 없을 때 조회, 단독 인자 `clear`일 때 지움, 그 외에는 줄 단위 기준으로 설정한다. 이 파서는 사람의 새 텍스트에만 적용한다. 첨부·인용이 있는 요청, 조향, 대기열 재전달, Run 입력, 가져온 메시지의 내용에는 명령 해석을 적용하지 않는다. 서버는 `brief`를 명령으로 해석하지 않는다.
 
-`/goal`은 대화 머리와 같은 읽기다. 모델 호출, 새 메시지, Run, 확인 요청을 만들지 않는다. 머리에는 목표 글, 기준 판, 판정 역할, 현재 회차와 전체 허용 회차, 가장 최근 판정과 실제 판정자, 멈춘 까닭이 있다. 판정 전에는 판정 대기라고 읽는다. 완료는 해당 역할이 어떤 근거로 내린 판정인지를 함께 읽는다. 일반 Run의 성공이나 지적이 없는 기준 줄에서 목표 달성을 추론하지 않는다.
-
-목표 중지는 마지막 상태와 회차 이력을 남긴다. `/goal clear`는 머리의 목표를 지우며 이미 사용한 기준과 회차 이력은 남긴다. 둘 다 작업 중, 판정 중, 다음 회차를 시작하기 전에도 가능하다. 멈춘 목표를 다시 하려면 사람이 새 목표를 켠다.
-
-## 계약
-
-### 명령과 읽기
-
-| 입력 | Coordinator 경계와 결과 |
+| 동작 | 계약 |
 |---|---|
-| `/goal <기준>` | 새 요청과 같은 `POST /api/v1/runs/auto`가 세션의 `set_goal`을 접수한다. `sessionId`, `commandId`, `brief`와 기존 `choice`, `mode`, 팀의 역할/흐름 선택 등 시작 설정을 받는다. 목표에만 선택적인 `goalOptions: { expectedGoalRevision, maxContinuations? }`를 받는다. 생략한 `expectedGoalRevision`은 0이다. 응답은 기존 첫 Run의 `{runId, receipt, autoRoute}`다. |
-| `/goal` | 기존 `GET /api/v1/sessions/:sessionId`의 `goalRevision`, `goal`을 읽는다. 처음은 `0, null`이다. |
-| 중지, `/goal clear` | `POST /api/v1/sessions/:sessionId/goal/commands`에 `{type: 'stop_goal'\|'clear_goal', commandId, goalId, expectedGoalRevision}`. 응답 `{receipt, runId}`의 Run은 중지 대상이 있으면 그 ID, 없으면 null이다. 영수증은 접수 사실이고 실제 작업 종료는 그 Run의 정리 기록으로 확인한다. |
-| 지난 목표 | `GET /api/v1/sessions/:sessionId/goals/:goalId` → `{head, events}`. 지운 뒤에도 해당 세션에서 읽을 수 있다. 머리에서 이력을 다시 계산할 필요가 없다. |
+| 설정 | 기존 `POST /api/v1/runs/auto`의 명시적인 `goal: {criteria: string[], expectedGoalRevision: number, maxContinuations?: number}`. 1–20개의 비어 있지 않은 기준은 각 1–200자다. `maxContinuations`는 첫 회차 뒤 허용한 **논리 회차** 수로 0–20의 정수, 기본 5다. 범위·형식 위반은 `SCHEMA_INVALID`다. 시작 시 기존 `{runId, receipt, autoRoute}`를 반환한다. 앞선 요청이 있으면 202 `{runId:null, receipt, goalId}`로 순서를 예약하며 같은 명령의 영수증에서 최초 Run을 읽는다. 직접 보낸 일반 `brief`는 어떤 문자열이든 보통 요청이다. |
+| 조회 | `GET /api/v1/sessions/:sessionId` → 기존 세션에 `goalRevision, goalSeq, goal`. 처음은 `0, 0, null`이다. 읽기는 모델·작업·사건을 만들지 않는다. |
+| 중지·지움 | `POST /api/v1/sessions/:sessionId/goal/commands`에 `{type:'stop_goal' 또는 'clear_goal', commandId, goalId, expectedGoalRevision}` → `{receipt,runId}`. 작업 Run이 없으면 null이다. |
+| 기록·영수증 | `GET /api/v1/sessions/:sessionId/goals/:goalId` → `{head,events}`. `GET /api/v1/sessions/:sessionId/goal/commands/:commandId` → `{receipt,runId}`. 내부 이어가기 영수증도 이 읽기에서만 노출한다. |
 
-처음부터 끝까지 사람의 새 요청인 일반 텍스트에만 명령을 해석한다. 앞뒤 공백을 버리고 첫 단어가 정확히 `/goal`이어야 한다. 나머지 글을 줄 단위로 나누어 세션 기준과 동일하게 1~20개의 비어 있지 않은 줄(각 1~200자)로 검증한다. 단독 인자 `clear`는 제어다. 첨부와 섞은 명령은 `SCHEMA_INVALID`다. 조회·지움을 작업 시작 API로 직접 보내면 `COMMAND_NOT_SUPPORTED`로 거절한다. 인용, 모델 출력, 조향, 대기 요청 재생, 내부 이어가기의 본문은 목표를 설정하는 입력이 아니다.
+설정은 앞선 요청의 순서를 보존하면서 목표 ID, 기준 판, 허용 횟수와 하나의 최초 시작 예약을 함께 고정한다. 최초 접수 검증의 거절은 작업·회차를 남기지 않는다. 대기 중이라면 거절 사유와 영수증을 남기고 소유권을 해제한다. 대화의 활성 목표에 다른 목표나 지금 시작을 요청하면 `RUN_ALREADY_ACTIVE`와 `owner:{kind:'operation',operationKind:'goal',id:goalId,sessionId,state:'active'}`를 돌려준다. 종료 목표를 교체하려면 현재 판이 필요하다. 같은 명령 ID·본문은 전이 뒤에도 기존 영수증으로 돌아가고 다른 본문은 `IDEMPOTENCY_CONFLICT`다. 잘못된 범위는 `TARGET_NOT_FOUND`, 오래된 판은 `REVISION_CONFLICT`, 닫힌 목표의 새 제어는 `TARGET_TERMINAL`이다. 종료한 목표의 현재 판으로 이력은 두고 머리를 지울 수 있다.
 
-`maxContinuations`는 **최초 Run 뒤** 허용하는 추가 Run 수다. 설정 명령의 필드로 고정하며 기본 5이며 0 이상의 정수여야 한다. 최초 회차를 포함한 총 회차도 안전한 정수로 표현할 수 있어야 한다. 0이어도 첫 작업과 판정 하나가 있으며 기본은 최대 여섯 회차다. 부적합한 값이나 일반 요청의 `goalOptions`는 `SCHEMA_INVALID`다. 활성 목표 또는 다른 작업 소유자가 있으면 설정은 `RUN_ALREADY_ACTIVE`이고 기존 소유자를 돌려준다. 이미 설정한 목표를 조회하는 행위는 작업을 중단하지 않는다. 종료한 목표는 현재 `goalRevision`을 제시한 새 설정만 대체한다.
+## 소유권과 진행
 
-목표 등록, 기준 판과 설정 영수증, 첫 회차의 Run 접수는 한 단위다. 시작 검증에 실패하면 켜진 목표나 사용한 회차가 남지 않는다. 첫 Run은 명령 접두사를 제외한 기준 글을 과제로 받고 그 줄들을 `definition.input.criteria`와 `criteriaVersionId`에 고정한다. 보통 요청의 세션 기준·팀 기본 기준은 별개다. 이후 세션 기준 또는 저장 팀 편집은 활성 목표나 이전 기록을 바꾸지 않는다. 목표 Run에서 기준을 바꾸는 Reins 패치는 `CRITERIA_CHANGE_REQUIRES_NEW_RUN`이다. 사람이 목표를 지우고 새 기준으로 시작할 수 있다.
+한 대화의 활성 목표는 대기열에서 한 자리를 차지한다. 그 앞에 있던 작업과 대기 요청은 먼저 처리한다. 뒤의 일반 요청은 작업 Run이 잠시 없어도 대기한다. 대기 항목을 `queueSteeringOffers`로 현재 작업에 합류시키면 해당 항목은 그 회차에 전달한 조향으로 소비되고 고정 기준은 그대로다. 목표 소유자는 지금 시작·보관·삭제에도 보인다. 소유권 해제와 대기열을 깨울 단 하나의 예약은 같은 커밋에 남는다. 호스트는 재시작 때 보내지 못한 깨우기도 처리하며 대기 항목 자체의 명령 영수증을 따른다. 목표에 연결된 작업에는 일반 사용량 제한 재전송을 적용하지 않는다.
 
-### 판정과 근거
-
-첫 Run에 고정한 정의의 `nodes` 순서에서 처음 만나는 scheduled 작업 노드 중 역할의 `outputContract === 'review'`인 것을 판정자로 고른다. 없으면 Coordinator가 별도의 읽기 전용 목표 판정자를 쓴다. 이 판정자는 첫 Run에서 대화의 주 작업에 고정된 모델 프로필·모델 스냅샷을 사용한다. 주 작업은 `run_input`의 `brief`를 받는 첫 scheduled 작업 노드, 그것이 없으면 첫 scheduled 작업 노드다. 후보가 없으면 설정을 `CAPABILITY_DENIED`로 거절한다. 선택한 `judge: {kind: 'crew_review'|'goal_reviewer', roleId: Identifier|null, modelProfile: Identifier}`를 목표에 고정한다. 전용 판정자의 `roleId`는 null이다. 팀에 노드를 추가하거나 Outrider에게 판정·작업 권한을 주지 않는다.
-
-회차 하나는 독립된 작업 한 차례와 최대 한 번의 판정 호출이다. 복구가 없는 회차에서는 작업 Run도 하나다. 성공한 작업의 효과와 파일 쓰기가 정리된 뒤 Coordinator가 판정할 증거를 고정한다. 판정자는 작업자의 자기 선언 및 통상 review의 `pass`를 재사용하지 않고 결과와 근거를 직접 읽는다. 판정에는 모델 호출 이외의 도구, 파일 쓰기, 검사 시작, 대화의 권한 부여, Task 완료, 다음 Run 접수 권한이 없다.
-
-- `evidence = {throughSeq, resultVersionIds, worktree, checks}`. `throughSeq`는 원본 Run 기록을 읽은 마지막 seq다. `resultVersionIds`는 해당 Run이 최종 제출한 불변 산출물 판 ID들이다. `worktree`는 그 Run의 끝에서 확정한 `{workspaceRef, copyGeneration, tree}` 또는 null이다. `checks[]`의 각 항목은 저장된 `VerificationReport`의 `verificationId, commandId, configRevision, fingerprint, tree, verdict`를 인용한다. 같은 세션·Run의 유효한 실행 시도가 소유하고, 같은 확정 tree에서 실제로 끝난 검사만 해당한다. 다른 작업 사본, 다른 tree, 미정리 검사, 종료되지 않은 시도의 판정은 빌리지 않는다. 확인할 수 없는 tree는 null이고 검사 없음은 빈 목록이다. 회차의 판정·근거·산출물 판과 해시는 보존한다. 산출물 본문의 열람 가능 여부는 기존 [본문 보관 수명](../api-contract.md)을 따른다.
-- `evidenceHash`는 `{sessionId, goalId, criteriaVersionId, roundNo, runId, evidence}`의 정규 JSON SHA-256이다. Coordinator가 선택한 `judgeExecutionId, judgeAttemptNo`는 작업자의 시도와 별개다. `goalJudge.assess(input, signal)`은 주입 가능한 호스트 경계다. `input`은 `{sessionId, goalId, goalRevision, roundNo, runId, criteriaVersionId, criteria, judge, judgeExecutionId, judgeAttemptNo, modelCallId, deadlineAt, evidence, evidenceHash, results}`다. 호출 ID와 절대 기한은 호스트가 호출 전에 고정한다. Coordinator는 호출을 보내기 전에 판정 시도·호출 ID, 절대 기한과 변경되지 않는 근거를 한 번 기록한다. 호스트는 `results[]: {artifactVersionId, contentHash, text}`로 근거에 속한 판의 읽기 전용 본문을 전달한다. 일반 컨텍스트 한계 안에서 읽을 수 없는 본문은 `text: null`이다. 필요한 내용을 읽을 수 없으면 그 ID만으로 충족을 판정하지 않는다. 본문을 사건에 복사하지 않는다. 호스트 포트의 반환은 `{assessment, usage: {modelCallId, inputTokens, outputTokens}}`다. `assessment`인 모델의 제안은 `{verdict: 'met'|'unmet'|'undetermined', summary, openCriterionIds, artifactVersionIds, verificationIds}`다. 판정자는 어느 기준과 증거를 썼는지 밝힌다. 번호는 고정된 판의 `c1…cN`, 증거 ID는 요청받은 묶음의 부분집합이어야 한다.
-- `met`에는 열린 기준이 없고 인용한 근거가 적어도 하나 있어야 한다. 글로 평가할 수 있는 목표는 작업 사본 없이도 제출한 산출물로 판정한다. 파일이나 검사에 의존하는 주장은 해당 tree와 그 검사 통과 근거를 인용해야 한다. 필요한 근거가 빠지면 판정자는 `undetermined`와 보완할 기준을 낸다. Coordinator는 귀속·판·해시·인용의 유효성을 확인하며, 자연어 또는 검사 개수만으로 `met`을 만들지 않는다. 잘못된 근거·형식은 판정 불가로 기록한다.
-- `usage = {work, judge}`. `work`는 `throughSeq`에서의 기존 Run `UsageTotals`, `judge`는 호스트가 관측한 `{modelCallId, inputTokens, outputTokens}`다. 각 수치는 미보고면 null이고 호출 전에는 ID도 null이다. 호스트 관측과 모델의 판정 본문은 별도다. 판정 호출은 Coordinator의 모델 admission/슬롯과 사용량 기록을 한 번 거친다. 재전달·늦은 사용량은 기존 호출 ID에만 보충하며 회차, 작업 결과, 판정은 바꾸지 않는다.
-- 판정은 별도 논리 기한 60초에 묶인다. 호스트 실패·기한·잘못된 판정은 한 번의 `undetermined`와 `judgement_unavailable`로 목표를 종료한다. 정리 확인이 없는 효과의 상태는 그대로 미확정이다. 구조가 유효한 `unmet`과 `undetermined`는 잔여 횟수 안에서만 보완할 수 있다. 작업 Run 실패/중단은 판정 모델을 부르지 않는다. 복구 중인 Run의 중단 표시는 이 실패에 해당하지 않는다. 복구가 불가능하다는 확정 또는 복구한 작업의 최종 실패가 있어야 마감한다. 그 회차의 판정란에는 `undetermined`, 실제 판정자 null, 사유와 그때까지의 근거·사용량이 남는다.
-
-### 이어가기와 경합
-
-성공 판정의 수용, 작업 완료와 사용량 계상은 Coordinator 명령을 통한다. `Coordinator.recordGoalJudgement(command)`는 호스트 전용 `record_goal_judgement` 명령의 영수증을 돌려준다. `{type, commandId, sessionId, goalId, expectedGoalRevision, roundNo, runId, judgeExecutionId, judgeAttemptNo, criteriaVersionId, evidenceHash, assessment}`를 고정된 요청과 대조한다. 같은 호출 ID로 호스트가 계측한 사용량을 이 명령과 함께 기록한다. 클라이언트가 보낸 판정이나 사용량을 접수하지 않는다. 일치하는 현재 시도에서만 회차를 마감한다. 이미 처리한 동일 명령은 늦게 다시 도착해도 같은 영수증만 읽는다. 다음 회차가 진행 중일 때 이전 회차 판정을 새 ID로 제출하면 `REVISION_CONFLICT`다.
-
-`met`이면 끝난다. 보완이 필요하고 이미 `roundNo === 1 + maxContinuations`이면 `continuation_limit`으로 끝난다. 그 밖에는 회차 마감과 다음 `continue_goal` 예약을 같은 커밋에 쓴다. 이 명령의 소유자는 마감된 **원본 판정 시도**다. 예약된 본문은 `{type:'continue_goal', commandId, goalId, expectedGoalRevision, sourceRoundNo, sourceRunId, judgeExecutionId, judgeAttemptNo, criteriaVersionId, evidenceHash}`이고 세션은 경로로 고정한다. Coordinator가 발급한 같은 ID와 본문으로 발송하며, 같은 세션 명령 API로도 그 예약만 재전달할 수 있다. 임의로 판정·횟수·모델을 지정하는 시작 API가 아니다.
-
-접수 시에 활성 목표, 원본 판정 시도와 근거, 대화 머리, 작업 사본 세대와 tree, 정리된 소유권을 다시 확인한다. 다른 사람이 이미 작업을 시작했거나 tree·권한 경계가 바뀌면 새 Run을 만들지 않고 `target_changed` 또는 `admission_refused`로 끝낸다. 대기 중인 사람의 새 요청을 앞지르지 않는다. 이어가는 Run에는 첫 회차의 그래프·역할·모델·하네스·유효 권한과 출처를 고정한다. 현재 호스트의 실행·저장소 정책과 명시적 승인은 매번 적용한다. 전 회차 `throughRunId`의 대화와 다음 입력 `goalContext: {goalId, criteriaVersionId, criteria, roundNo, maxContinuations, previousRunId, previousJudgement, evidenceHash}`가 들어간다. 작업자는 원래 과제와 아직 열린 기준, 앞선 증거에서 이어서 무엇을 보완할지 받는다. 새 Run과 작업 시도는 새 ID를 쓰고 과거 결과·파일을 되감거나 사람의 메시지를 꾸며 내지 않는다.
-
-예약 소비, 새 Run·회차 연결, 영수증은 원자적이다. 같은 세션 명령 ID/본문은 현재 상태 검사에 앞서 원래 영수증과 Run을 반환한다. 같은 ID/다른 본문은 `IDEMPOTENCY_CONFLICT`다. 다른 ID는 같은 회차를 다시 차지하지 못한다. 범위 밖 목표는 `TARGET_NOT_FOUND`, 다른 판/시도/근거 또는 예약과 다른 내용은 `REVISION_CONFLICT`, 이미 닫힌 목표의 새 판정·중지·이어가기는 `TARGET_TERMINAL`이다. 머리에 남아 있는 종료 목표는 현재 판으로 지울 수 있다. 영수증을 잃으면 같은 ID를 조회·재전달한다.
-
-중지·지움은 현재 목표 ID와 판을 확인한 뒤 **먼저 목표를 닫고 예약을 무효화**한다. Coordinator는 그 목표가 소유한 현재 Run/실행 시도만 기존 취소 경로로 정리한다. 전혀 다른 작업은 취소하지 않는다. 기존 Run 중지로 현재 목표 Run을 취소해도 같은 울타리를 적용한다. 이미 나간 판정의 늦은 응답은 새 판정·새 Run·추가 차감이 될 수 없다. 서버 재시작은 목표를 끄거나 횟수를 쓰지 않는다.
-
-- 작업 중이면 목표는 `active: true, phase: recovering`으로 같은 논리 회차를 보존한다. 살아 있는 작업은 다시 연결하고, 끊어진 작업은 기존 [Run 복구](../execution-and-safety.md#재접속복구와-비밀)의 체크포인트, 소유권·효과 확인 및 원래 권한으로 이어간다. 복구가 읽을 수 있는 체크포인트는 작업 소유권을 넘길 때까지 진행 중인 작업의 컨텍스트로 다룬다. 이미 해제된 본문이나 불확실한 효과를 재생하지 않는다. 복구가 새 Run을 만들면 기존 `resumedFrom`과 `goal.round_resumed`로 같은 `roundNo`에 연결한다. 복구를 기다리는 동안 목표가 다른 작업을 시작하지 않는다. 확정적 복구 거절은 그 회차의 `recovery_unavailable` 실패로 한 번 마감한다. 중단됐다는 상태 하나만으로 거절을 확정하지 않는다.
-- `workRunIds`는 최초 작업 Run부터 복구 Run까지 순서대로 고정한다. 마지막 소유 Run의 결과·tree로 판정하고 `usage.work`에는 이 계보의 실제 호출별 사용량을 한 번씩 합한다. 이전 소유자의 늦은 결과를 받더라도 회차를 다시 닫거나 다음 Run을 만들지 않는다.
-- 판정 중이면 저장한 시도·호출 ID·절대 `deadlineAt`로 이미 도착한 응답을 읽거나 그 호출에 다시 연결한다. 새 판정 호출로 바꾸지 않는다. 확인할 수 없는 응답은 남은 기한까지만 기다려 정상적인 판정 불가 규칙으로 마감한다.
-- 마감 뒤에는 `goal.continuation_reserved`의 ID와 본문을 그대로 재전달한다. 이미 시작한 다음 Run이 있으면 그 영수증을 읽는다. 중지·지움·종료된 목표에 새 일을 예약하지 않는다.
-
-### 회차 기록과 대화 머리
-
-세션 안에서 `goalSeq`는 사건마다 증가한다. `goalRevision`은 목표를 설정·종료·지우는 전이 하나마다 1 증가하고 회차 진행 동안은 같다. 활성 목표를 지우는 명령 하나가 남기는 마감·종료·지움 사건은 같은 새 판을 쓴다. 따라서 사람이 진행 중인 **같은 목표**를 멈출 때 회차만 바뀌었다는 이유로 대상이 달라지지 않는다. 각 사건은 `{goalSeq, type, sessionId, goalId, goalRevision, commandId, recordedAt, payload}`다.
-
-| 사건 | `payload` |
+| `phase` | 소유자·다음 전이를 깨우는 조건 |
 |---|---|
-| `goal.set` | `criteria, criteriaVersionId, judge, maxContinuations` |
-| `goal.round_started` | `roundNo, runId, previousRunId, criteriaVersionId`. 그 Run의 `run.started.goalRound`도 `{goalId, roundNo, previousRunId, criteriaVersionId}`를 가리킨다. 최초 이전 Run은 null이다. |
-| `goal.round_resumed` | `roundNo, fromRunId, runId, checkpointId, criteriaVersionId`. 같은 복구 영수증에는 한 번만 적는다. |
-| `goal.judgement_requested` | `roundNo, runId, criteriaVersionId, judgeExecutionId, judgeAttemptNo, modelCallId, evidence, evidenceHash, deadlineAt` |
-| `goal.round_finished` | `roundNo, runId, workRunIds, criteriaVersionId, judgedBy, judgeExecutionId, judgeAttemptNo, judgement, evidence, evidenceHash, usage, stopReason`. `judgement`는 제안과 같은 모양에 `reasonCode: 'assessed'|'missing_evidence'|'judge_failed'|'judge_timeout'|'invalid_evidence'|'work_failed'|'stopped'|'cleared'|'recovery_unavailable'`를 더한다. 실제 유효한 제안이 없으면 `judgedBy`는 null이다. 시도를 시작하지 않았으면 시도 ID와 번호도 null이다. |
-| `goal.continuation_reserved` | `command`에 위의 완전한 `continue_goal` 본문을 보관한다. |
-| `goal.stopped` | `roundNo, runId, stopReason`. 종료 사유는 `met, continuation_limit, judgement_unavailable, work_failed, stopped, cleared, recovery_unavailable, target_changed, admission_refused` 중 하나다. |
-| `goal.cleared` | `{}`. 이력과 접수한 Run은 보존한다. |
+| `queued` | 최초 시작 예약이 순서와 명령 ID를 소유한다. 등록·앞선 작업 종료·앞선 항목 소비·호스트 재시작 시 대기열이 같은 예약을 확인한다. 이미 시작한 선행 작업은 그 작업의 실행·복구·승인 경계를 따른다. 순번이 되면 작업을 접수하거나 `admission_refused`로 닫는다. |
+| `working` | 회차의 현재 작업 Run과 그 실행 시도가 소유한다. 정상 실행·작성된 승인·작업 마감이 깨운다. 부팅 때 살아 있는 소유자에게 연결하고, 이미 마감한 작업은 마감 관찰부터 전달하고, 끊긴 소유자는 복구 예약으로 넘긴다. |
+| `recovering` | 중단된 작업의 단일 복구 예약이 소유한다. 생성·부팅·원 소유권 정리가 깨운다. 현재 소유권과 효과를 확인해 바로 접수하거나 사유를 기록하고 거절한다. 미확정 writer나 효과는 성공으로 돌리지 않는다. |
+| `judging` | 고정된 증거와 하나의 논리 판정 및 현재 호스트 시도가 소유한다. 슬롯 반환, 현재 시도의 응답, 부팅, 저장된 절대 기한 중 먼저 온 사건이 깨운다. 요청 기록 시각부터 5분으로 슬롯 대기를 포함한다. 응답을 수용할 때도 `now < deadlineAt`이어야 한다. |
+| `continuing` | 이전 회차의 단일 다음 회차 예약이 소유한다. 마감 커밋 직후와 부팅 때 소비한다. 다른 소비자가 먼저 끝냈으면 영수증을 읽는다. 대상 변경·접수 거절·중지 시 예약을 닫는다. |
+| `stopped` | 활성 소유자가 없다. 미완인 범위 취소와 대기열 깨우기만 커밋·부팅 시 처리한다. 지움 뒤에는 세션 머리가 null이고 이력에 마지막 상태가 남는다. |
 
-`goal.round_finished`는 시작한 회차당 하나다. 같은 커밋에서 끝낼 때는 `stopReason`을 싣고 계속할 때는 null이다. 마감 후 예약을 소비하기 전에 멈췄으면 연결된 `goal.stopped`가 최종 사유다. `WorkSession.goal`과 이력의 `head`는 `{goalId, criteriaVersionId, criteria, judge, active, phase, roundNo, maxContinuations, currentRunId, lastJudgement, stopReason, goalSeq}`다. `phase`는 `working|recovering|judging|continuing|stopped`, `active`는 종료 전 네 상태에서 참이다. `lastJudgement`는 최근 `goal.round_finished`의 `{roundNo, runId, judgedBy, judgement, evidenceHash}` 또는 null이다. 종료 머리의 `currentRunId`는 null이다. 지운 뒤에는 `WorkSession.goal = null`이고 증가한 세션의 `goalRevision`은 보존한다. 이미 종료한 목표를 지우면 원래 종료 사유와 각 회차의 기록이 남는다.
+최초·이어가기·복구의 즉시 실행 가능한 접수 예약은 내구성 있는 작업이다. 생성 때 고정한 `admissionDeadlineAt`(접수 가능한 순서가 된 시점부터 5분)에 다시 깨우며 응답 없는 접수도 적용한다. 최초·이어가기는 `admission_refused`, 복구는 `recovery_unavailable`과 세부 사유 `admission_refused`로 닫는다. 작업 자체에는 이 기한을 적용하지 않는다. 저장한 시계로 부팅 때 지난 기한을 먼저 처리한다. 모든 활성 목표에는 살아 있는 소유자나 깨울 조건이 있는 저장된 작업이 있다.
 
-## 수용 시나리오
+회차마다 현재 작업 소유자는 하나, 논리 판정은 최대 하나, 다음 회차 예약은 최대 하나다. `continue_goal`은 내부 명령이다. 서버가 발급한 `commandId`와 `{sessionId,goalId,expectedGoalRevision,sourceRoundNo,sourceRunId,judgementId,judgeAttemptNo,criteriaVersionId,evidenceHash}`에 묶인다. **예약 소비, 새 Run 삽입과 시작 사건, 회차 연결, 같은 명령의 영수증은 한 거래다.** 최초 Run 예약도 같은 규칙이다. 커밋 전에는 작업을 발송하지 않는다. 경쟁 소비·응답 유실·서버 재시작은 동일 영수증과 Run으로 수렴한다. 중간 삽입 실패는 모두 롤백되어 같은 예약이 남는다.
 
-- 기준이 있는 보통 요청은 한 Run에서 끝나고 판정 호출이나 목표가 없다. 명시한 목표는 첫 결과가 미달이면 같은 기준 판과 돌아볼 근거로 이어가며, 충족이면 즉시 멈춘다.
-- 증거가 부족하다는 유효한 판정만 받아도 기본 최대 여섯 회차에서 끝난다. 허용 횟수 0, 판정 호출 실패, 응답 없는 판정에서도 확인 카드를 만들지 않는다. 팀에 의도적으로 둔 작업 승인은 그대로 작동한다.
-- 지움이 작업 또는 판정과 경합하면 과거 시도의 응답이 이후 목표를 바꾸지 못한다. 중지한 목표는 재시작 뒤에도 멈춰 있다. 활성 목표의 작업 도중 재시작하면 같은 회차를 복구하고 이전 시도의 늦은 결과와 중복 발송 뒤에도 다음 회차는 하나다.
-- 중복 예약 전송과 응답 유실은 하나의 다음 Run으로 수렴한다. 다른 본문, 다른 세션, 바뀐 근거로는 같은 영수증을 차지하지 못한다. 기록 저장이 실패하면 해당 커밋에 딸린 판정·다음 작업을 발송하지 않는다.
+## 끊긴 작업과 취소
 
-## 보안·성능·접근성
+회차의 `maxRecoveries`는 3이다. 수동 재개와 자동 복구는 `{sessionId,goalId,roundNo,interruptedRunId,ownerAttemptNo}`로 같은 복구 소유권과 영수증을 차지한다. 새 복구 소유자를 내줄 때만 `recoveriesUsed`가 1 증가한다. 살아 있는 작업 재연결, 동일 주문 재전달, 커밋 전 실패는 소비하지 않는다. 회차는 복구 전후 하나이며 `workRunIds`에 물리 Run을 남긴다. 이 복구 예약·소유권 교체는 목표 밖의 중단 작업도 쓸 수 있는 Run 단위 경계다.
 
-목표와 증거는 기존 세션 읽기 권한에 묶인다. 이력에는 증거 식별자와 해시를 두고, 비밀·로컬 절대 경로·검사 원본 출력은 복사하지 않는다. 목록은 회차 상한에 묶이고 매 회차 전체 대화를 다시 평가하지 않는다. 판정, 실제 판정자와 종료 사유는 텍스트로 구별한다. 횟수 소진은 대화의 결과이며 확인 필요 항목이나 계속 승인 요청을 만들지 않는다.
+1. 작업을 시작할 때 기존 체크포인트 규칙을 적용한다. 부팅 정리 **전에** 활성 소유자의 선택된 runtime manifest, context 및 전이적으로 필요한 본문을 보유한다. 기존 단일 작업 역할·그래프·하네스·파일 스냅샷·효과 검증이 모두 맞으면 기존 체크포인트 재개로 인계한다. 후임이 필요한 본문을 소유하는 커밋 뒤에만 이전 보유를 푼다. 비공개 복구 입력은 세션 조회·공개 사건·archive에 싣지 않는다.
+2. 체크포인트 재개를 지원하지 않는 다단계 크루, 직접 폴더, 읽을 수 없는 체크포인트는 기존 대상·효과·권한의 새 작업 접수를 통과하면 **같은 회차의 새 Run**으로 잇는다. 에이전트에게 원 요청과 고정 기준, 확인 가능한 선행 결과, “앞선 명령이 끝났거나 아직 실행 중일 수 있다. 상태를 바꾸는 작업을 반복하기 전에 실제 상태를 확인하라”는 재개 지시를 준다. 호스트는 선행 도구 효과를 재전송하지 않는다. 새 직접 모드 Run은 첫 명령 전에 자기 `before_run`을 남긴다. 이어진 지시의 `before_request` 경계도 유지한다.
+3. 복구 횟수 소진, 대상 소실, 안전 접수 거절만 `recovery_unavailable`로 종료한다. 세부 사유는 `recovery_limit|target_gone|admission_refused`다. 미정리 효과가 상태 변경을 막으면 기존 거절·소유 상태를 함께 보존한다. 옛 작업의 늦은 제출은 결과나 회차를 바꾸지 않는다.
+
+`stop_goal`, `clear_goal`, 현재 작업 Run의 일반 취소는 같은 울타리를 통한다. 목표 판을 닫고 남은 예약을 무효화하며 현재 Run·실행 또는 판정의 정확한 ID, 시도, 범위, 제어 판에 묶인 취소 의도와 대기열 깨우기를 **함께** 보존한다. 취소 의도는 커밋 뒤에 전달하고 부팅 때 남은 항목을 다시 확인한다. 후임·다른 대화 작업은 취소할 수 없다. 실제 정리 확인 전 writer 소유권은 기존 안전 규칙대로 남는다. `continuing`에서 멈추면 미소비 예약을 폐기하고 새 Run을 시작하지 않는다.
+
+## 작업과 판정의 증거
+
+첫 작업 정의의 scheduled 노드 순서에서 `outputContract='review'`인 첫 역할의 모델을 고른다. 없으면 `run_input.brief`를 받는 첫 scheduled 작업(없으면 첫 scheduled 작업)의 고정 모델을 쓴다. 후보가 없으면 `CAPABILITY_DENIED`다. `judge={kind:'crew_review'|'goal_reviewer',roleId,modelProfile}`과 모델 스냅샷은 최초 접수 시 고정한다. 전용 판정은 역할의 원래 도구·대화·제공자 스레드를 계승하지 않는다.
+
+작업이 끝날 때 마지막 작업 Run이 **쓰기 경계를 보유한 동안** [결과 묶음](proof-brief.md)의 종료 관찰을 남긴다. 목표가 별도 스냅샷을 만들지 않는다. 결과 묶음에서 목표가 쓰는 서버 내부 읽기 계약은 다음과 같다.
+
+| 연산 | 결과 |
+|---|---|
+| `readRunEndEvidence({sessionId,runId})` | 마지막 작업 소유자의 `observationId,sessionId,runId,target,baseTree,endTree,availability`. `target`은 접수 때의 파일 모드·프로젝트·workspaceRef·사본 세대(직접 모드는 원본 식별, PR은 검토 head 포함)를 식별한다. 캡처할 수 없으면 그 까닭과 `unavailable`을 보존한다. |
+| `readPinnedChanges({observationId,maxFiles,maxBytes})` | 저장된 전후 tree에서 일반 텍스트의 변경 경로·상태·전후 hash와 발췌, `complete|truncated|unavailable` 및 사유. 최대 32개 파일, UTF-8 본문 합계 32 KiB와 기존 컨텍스트 한계 중 작은 값이다. 직접 모드에서는 해당 Run의 이어진 명령 전후 관찰만 쓰고 그 밖은 불완전으로 표시한다. 비밀·제외 경로는 읽지 않는다. |
+| `withCurrentRunEndTarget(observationId,commit)` | 같은 대상 식별·세대·tree를 현재 쓰기 경계 안에서 재확인해 판정 수용 또는 다음 Run 접수를 커밋한다. 바뀌었거나 같음을 확인할 수 없으면 `target_changed`다. 파일 대상이 없는 글 작업은 처음부터 고정된 그 모드를 확인한다. |
+
+`evidence={throughSeq,observationId,target,worktree,changes,resultVersionIds,inputs,checks}`를 회차에 고정한다. `inputs[]`에는 실제로 보낸 본문마다 종류·불변 참조·내용 hash·읽힌 바이트 수·잘림 여부를 남기며 읽지 못한 참조는 사유를 남긴다. `checks[]`에는 마지막 작업 Run과 유효한 실행 시도·workspaceRef·세대·endTree가 모두 일치한 완료 검사의 `verificationId,executionId,attemptNo,commandId,configRevision,fingerprint,tree,verdict`만 둔다. 근거 해시는 `{sessionId,goalId,criteriaVersionId,roundNo,runId,evidence}`의 정규 JSON SHA-256이다. 비공개 입력·diff 본문은 해당 판정의 제한된 컨텍스트에만 들어간다. 종료 후 변경된 현재 파일로 증거를 다시 만들지 않는다.
+
+제품의 파일·검사 주장을 판정할 때 해당 부분의 읽을 수 있는 고정 파일 근거·해당 검사가 필요하다. 해시·경로·작업자의 완료 선언만으로 이를 충족할 수 없다. 글 목표는 실제 제출한 판의 내용으로 판정할 수 있다. 제안은 `{verdict:'met'|'unmet'|'undetermined',summary,openCriterionIds,artifactVersionIds,verificationIds}`다. 기준·증거 인용은 제공한 범위 안이어야 한다. 유효한 `met`에는 열린 기준이 없고 읽은 근거가 있다. 허용된 파일 관찰이 불완전해 해당 기준의 충족을 알 수 없으면 `undetermined`다.
+
+## 호스트 판정과 새 Run의 권한
+
+판정은 작업 Run 마감 뒤 **호스트 모델 작업**으로 수행한다. 기존 모델 슬롯과 물리 호출 사용량 원장을 이용한다. `ModelRequestIntent.owner={kind:'goal_judge',id:judgeExecutionId,sessionId,runId}`, `purpose='goal_judgement'`다. 사용한 역할의 모델로 새 컨텍스트에 고정 기준과 정확한 증거만 준다. 도구 레지스트리, 확장 디스패처, 이전 제공자 스레드는 연결하지 않는다. 제공자 본문은 제안이며, 현재 목표 판·회차·논리 판정·시도·근거를 차지한 **라이브 호스트 호출의 반환**만 Coordinator가 받아 결과를 기록한다. 같은 식별자를 아는 작업 도구·확장·일반 Run 명령·가져온 archive·HTTP 호출은 판정이나 예약을 쓸 수 없다. 공개 제어 스키마에 `record_goal_judgement`, `continue_goal`이 없다.
+
+요청을 기록할 때 `judgementId,judgeExecutionId,judgeAttemptNo,modelCallId,requestedAt,deadlineAt,evidenceHash`를 고정한다. 기한은 첫 기록부터 300,000ms다. 부팅 때 결과가 커밋되어 있으면 그것을 읽는다. 전달을 확정할 수 없는 시도는 원 시도를 먼저 무효화하고 남은 기한·회차 복구 횟수 안에서 **한 번만** 새 `judgeAttemptNo,modelCallId`로 같은 근거를 다시 묻는다. 같은 논리 판정·원래 절대 기한을 유지한다. 두 번째 응답까지 유실되면 `judgement_unavailable`, 이미 복구 횟수를 소진했으면 `recovery_unavailable/recovery_limit`이다. 목표 기록은 두 물리 호출을 구별한다. 늦게 온 사용량은 원래 호출에만 보충하고 옛 판정은 받아들이지 않는다.
+
+모든 제안은 수용하기 직전 live target을 재확인한다. 판정 중 같은 세대의 편집이나 같은 바이트의 다른 사본으로 교체되면 `target_changed`로 끝난다. 수신한 제안은 당시 증거에 붙은 과거 평가로 남길 수 있지만 유효 판정과 새 Run은 없다. 예약을 소비하기 직전에도 같은 검증을 한다. 유효한 `met`은 종료한다. 유효한 `unmet`·`undetermined`는 남은 이어가기 한 번을 사용하고, 없으면 `continuation_limit`으로 끝난다. 타임아웃·디스패치 불가·잘못된 판정은 `judgement_unavailable`이다. 작업이 실패하면 `work_failed`와 원인·실제 사용량을 보존한다. `router_unresolved` 또는 `check_unverified`로 유효 Output 없이 끝난 Run은 판정하지 않는다. 다른 가지가 살아 유효 Output에 도달하면 그 결과를 판정한다.
+
+이어가는 작업은 고정된 그래프·모델·기준, 앞선 작업의 대화 경계와 `goalContext={goalId,criteriaVersionId,criteria,roundNo,maxContinuations,previousRunId,previousJudgement,evidenceHash}`를 받는다. **권한 방식과 출처는 Run별로 고정한다.** 새 회차와 새 작업으로 복구할 때 현재 설정을 다시 해석하고 각 행위가 첫 Run의 권한 범위와 현재 정책 모두에 들어야 자동 허용한다. 모드 이름에 일렬 순위를 매기지 않는다. 체크포인트 재개는 원 Run의 방식·출처와 현재 신뢰 검증을 따른다. 대화 허용은 현재 대상·지문·정책·철회 확인을 통과해야 쓴다. 활성 목표의 기준 Reins 패치는 `CRITERIA_CHANGE_REQUIRES_NEW_RUN`이며 대화 기준 편집은 이후 일반 요청에 적용된다.
+
+## 사건과 대화 머리
+
+세션의 `goalSeq`는 목표 사건마다, `goalRevision`은 설정·종료·지움 전이마다 증가한다. 공개 세션 갱신은 `{sessionId,goalSeq}`를 알린다. 상세 이력은 권한 있는 세션 읽기에 한정한다. 회차 마감은 하나이며 작업 사용량은 `workRunIds`의 실제 작업 호출, 판정 사용량은 각 실제 판정 호출 ID 기준이다. 미보고 사용량은 null이다.
+
+| 사건 | 주요 payload |
+|---|---|
+| `goal.set` | `criteria,criteriaVersionId,maxContinuations,maxRecoveries`와 최초 예약 ID |
+| `goal.round_started` | `roundNo,runId,previousRunId,criteriaVersionId,judge`. 그 Run의 `run.started.goalRound={goalId,roundNo,previousRunId,criteriaVersionId}` |
+| `goal.round_resumed` | `roundNo,fromRunId,runId,recoveryKind,checkpointId,recoveriesUsed`. `recoveryKind='checkpoint'|'fresh'` |
+| `goal.judgement_requested` | `roundNo,runId,judgementId,judgeExecutionId,judgeAttemptNo,modelCallId,requestedAt,deadlineAt,evidence,evidenceHash`. 재판정의 새 시도도 자기 호출 ID로 기록한다. |
+| `goal.round_finished` | `roundNo,runId,workRunIds,criteriaVersionId,judgedBy,judgement,evidence,evidenceHash,usage,stopReason,cause`. 유효 판정이 없으면 `judgedBy,judgement`는 null이다. `usage={work,judgeAttempts:[{judgeAttemptNo,modelCallId,inputTokens,outputTokens}]}` |
+| `goal.continuation_reserved` | `sourceRoundNo,sourceRunId,judgementId,commandId`. 공개 식별자는 영수증 조회용이다. |
+| `goal.stopped`, `goal.cleared` | 종료는 `roundNo,runId,stopReason,cause`를 남긴다. 지움은 과거 사건·작업·산출물을 보존한다. |
+
+`WorkSession.goal`과 이력의 `head`는 `{goalId,criteriaVersionId,criteria,judge,active,phase,roundNo,maxContinuations,maxRecoveries,recoveriesUsed,currentRunId,latestResultRunId,latestResultRoundNo,lastJudgement,stopReason,cause,goalSeq}`다. 첫 접수 전은 회차 0, 판정자와 결과는 null이다. 결과 묶음은 마지막으로 마감한 **실제 작업 Run**에 연결한다. `latestResultRunId,latestResultRoundNo`는 판정을 기다리는 동안과 현재 Run이 null인 종료 뒤에도 읽는다. 중단된 선행 Run은 회차의 `workRunIds`에 남는다. `lastJudgement`는 최근 수용한 `{roundNo,runId,judgedBy,judgement,evidenceHash}`다. `stopReason`은 `met|continuation_limit|judgement_unavailable|work_failed|stopped|cleared|recovery_unavailable|target_changed|admission_refused` 또는 null이다. 지운 뒤 세션은 `goal=null`과 증가한 두 판을 유지한다.
