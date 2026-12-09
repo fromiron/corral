@@ -106,3 +106,36 @@ it('cancels the actual operation and never publishes a late success after explic
   await act(async () => finish({ ...input, observedAt: 'now', tools: [] }));
   expect(onProbe.mock.calls).toEqual([[null]]);
 });
+it('an added server signed out says so once and offers its sign-in again', async () => {
+  const oauth: RegisteredMcpServer = { ...server, auth: { kind: 'oauth', scopes: [] } };
+  api.inspectMcpServer.mockResolvedValueOnce({ ...launch, server: oauth });
+  api.mcpAuthStatus.mockResolvedValueOnce({ kind: 'oauth', state: 'missing' } as never);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  dispose = () => {
+    root.unmount();
+    host.remove();
+  };
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={en}>
+        <McpConnection
+          api={api as unknown as HarnessApi}
+          projectId="project"
+          server={oauth}
+          recorded
+          onProbe={vi.fn()}
+        />
+      </IntlProvider>,
+    ),
+  );
+  const said = [...host.querySelectorAll('[role="status"]')].filter(
+    (line) => line.textContent === en.Harness.mcpMissing,
+  );
+  expect(said).toHaveLength(1);
+  const signIn = [...host.querySelectorAll('button')].find(
+    (b) => b.textContent === en.Harness.mcpSignIn.replace('{name}', 'Issues'),
+  );
+  expect(signIn?.disabled).toBe(false);
+});
