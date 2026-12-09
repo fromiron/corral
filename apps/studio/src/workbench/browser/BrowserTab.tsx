@@ -115,6 +115,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     page?.page === 'none' ? '' : (page?.url ?? (tab.at ? `${tab.at.origin}${tab.at.path}` : ''));
   const hasPage = Boolean(page && page.page !== 'none');
   const live = page?.page === 'live';
+  const hasDocument = live && Boolean(page.url);
   const control = page?.control;
   const [controlPending, setControlPending] = useState<'take' | 'release' | null>(null);
   const [controlError, setControlError] = useState(false);
@@ -220,7 +221,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
       ) {
         event.preventDefault();
         event.stopPropagation();
-        if (live && canInteract) tabs?.pages.openFind(tabId);
+        if (hasDocument && canInteract) tabs?.pages.openFind(tabId);
         return;
       }
       if (!canInteract) return;
@@ -242,7 +243,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     };
     element.addEventListener('keydown', onKeyDown);
     return () => element.removeEventListener('keydown', onKeyDown);
-  }, [bridge, tab.browserId, live, canInteract, tabs]);
+  }, [bridge, tab.browserId, live, hasDocument, canInteract, tabs]);
 
   if (!tabs) return null;
   const tabId = tab.browserId;
@@ -420,8 +421,8 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             aria-label={t('attachScreenshot')}
             disabled={
               !visible ||
-              !live ||
-              page.loading ||
+              !hasDocument ||
+              page?.loading ||
               !canInteract ||
               !screenshotPort?.attachScreenshot ||
               screenshot === 'pending'
@@ -465,7 +466,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             <MenuItem disabled={!shown} onClick={copy}>
               {t('copyAddress')}
             </MenuItem>
-            {live && canInteract ? (
+            {hasDocument && canInteract ? (
               <MenuItem onClick={() => tabs.pages.openFind(tabId)}>{t('findInPage')}</MenuItem>
             ) : null}
             {preview ? (

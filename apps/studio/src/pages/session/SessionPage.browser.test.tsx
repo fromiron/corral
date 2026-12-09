@@ -1362,7 +1362,14 @@ const rowLabels = () =>
   menuRows()
     .filter((row) => row.closest('[role="menu"]') === document.querySelector('[role="menu"]'))
     .map((row) => {
-      const known = [B.openSystem, B.copyAddress, B.sitePermissions, B.viewWidth, B.clearData];
+      const known = [
+        B.openSystem,
+        B.copyAddress,
+        B.findInPage,
+        B.sitePermissions,
+        B.viewWidth,
+        B.clearData,
+      ];
       return known.find((label) => row.textContent?.trim().startsWith(label.repeat(2))) ?? '?';
     });
 const dialogTitled = (title: string) =>
@@ -1841,6 +1848,9 @@ it('opens find from a focused browser address, shows native matches and dismisse
     );
   });
   expect(bridge.callsTo('find')).toContainEqual([id, 'needle', 'previous']);
+  await act(async () => bridge.emit({ type: 'find-result', tabId: id, active: -1, matches: 0 }));
+  expect(side()?.textContent).toContain('0/0');
+  expect(buttonNamed(messages.Browser.nextMatch)?.disabled).toBe(true);
   await act(async () => {
     field?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });

@@ -828,8 +828,9 @@ it('captures only the ready visible viewport and discards a capture delivered af
   const f = setup();
   f.tabs.navigate('a', 'project', 'https://example.com/');
   const page = view(f, 0).webContents;
-  page.commit('https://example.com/', 'First');
   f.tabs.place('a', { x: 0, y: 0, width: 400, height: 300 });
+  await expect(f.tabs.screenshot('a')).rejects.toThrow();
+  page.commit('https://example.com/', 'First');
   expect(Buffer.from(await f.tabs.screenshot('a')).toString()).toBe('png-bytes');
   let finish = () => {};
   page.capturePage.mockImplementationOnce(async () => {

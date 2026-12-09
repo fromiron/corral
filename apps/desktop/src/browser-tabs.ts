@@ -669,7 +669,8 @@ export class BrowserTabs {
   /** Step 1 of the still-image swap: a picture of the live view, which stays live. */
   find(tabId: string, query: string, step: 'new' | 'next' | 'previous') {
     const tab = this.tabs.get(tabId);
-    if (!tab?.contents || !this.visible(tab) || !this.canInteract(tab) || !query) return;
+    if (!tab?.contents || !tab.url || !this.visible(tab) || !this.canInteract(tab) || !query)
+      return;
     tab.findRequest = tab.contents.findInPage(query, {
       forward: step !== 'previous',
       findNext: step === 'new',
@@ -686,7 +687,14 @@ export class BrowserTabs {
   async screenshot(tabId: string): Promise<Uint8Array> {
     const tab = this.tabs.get(tabId);
     const contents = tab?.contents;
-    if (!tab || !contents || !this.visible(tab) || tab.loading || !this.canInteract(tab))
+    if (
+      !tab ||
+      !contents ||
+      !tab.url ||
+      !this.visible(tab) ||
+      tab.loading ||
+      !this.canInteract(tab)
+    )
       throw new Error('Page unavailable');
     const revision = tab.documentRevision;
     const epoch = tab.lease?.shared?.state.epoch;
@@ -1529,7 +1537,7 @@ export class BrowserTabs {
     }
     if (input.isAutoRepeat) return;
     if (hit.action === 'find') {
-      if (this.visible(tab) && this.canInteract(tab)) {
+      if (tab.url && this.visible(tab) && this.canInteract(tab)) {
         this.ports.focusHost();
         this.ports.send({ type: 'find-open', tabId: tab.id });
       }

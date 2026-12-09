@@ -94,7 +94,7 @@ export class BrowserPages {
   /** Changes with every change, for a reader of several tabs. */
   snapshot = () => this.version;
   set(state: BrowserTabState) {
-    if (state.page !== 'live' || state.loading || this.get(state.tabId)?.url !== state.url)
+    if (state.page !== 'live' || this.get(state.tabId)?.url !== state.url)
       this.finds.delete(state.tabId);
     this.pages.set(state.tabId, state);
     this.changed();
@@ -491,11 +491,13 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
           return;
         case 'find-result': {
           const find = pages.finds.get(event.tabId);
-          if (own(event.tabId) && find?.query)
+          if (own(event.tabId) && find?.query) {
+            const matches = event.matches < 0 ? find.matches : event.matches;
             pages.changeFind(event.tabId, {
-              active: event.active < 0 ? find.active : event.active,
-              matches: event.matches < 0 ? find.matches : event.matches,
+              active: Math.min(event.active < 0 ? find.active : event.active, matches),
+              matches,
             });
+          }
           return;
         }
         case 'find-reset':
