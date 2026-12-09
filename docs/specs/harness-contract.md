@@ -105,6 +105,7 @@
 
 - 항목별 입력을 분리하고 앞 항목 성공 전 다음 항목을 시작하지 않는다. 부모 취소·깊이·소환 상한과 같은 사본의 writer 소유권을 유지한다.
 - MCP는 등록 서버·정확한 도구 allowlist·인증 binding을 사용한다. stdio 프로세스, HTTP/OAuth, probe 및 실제 실행의 수명과 취소 소유권을 구분한다.
+- 프로젝트 도구 설정에 저장소 신뢰가 필요하면 HTTP 403과 `REPOSITORY_TRUST_REQUIRED`, `recovery: { kind: "review_repository_trust" }`를 반환한다. MCP 서버를 골랐지만 하네스 정책이 허용하지 않으면 HTTP 403과 `MCP_TRUSTED_NATIVE_REQUIRED`, `recovery: { kind: "change_harness_policy", policy: "trusted-native" }`를 반환한다. 화면은 현재 프로젝트의 신뢰 설정이나 현재 하네스의 정책 설정을 연다. 거절된 요청은 설정을 바꾸지 않는다.
 - codemode의 중첩 도구도 같은 승인 경로를 사용한다. 별도 무제한 실행 엔진을 만들지 않는다. worker 상한과 host 공통 process admission을 모두 적용한다.
 - native 확장·원격 MCP의 신뢰는 코드 불변성이나 sandbox 보장이 아니다.
 

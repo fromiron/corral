@@ -375,6 +375,33 @@ describe('the PR row', () => {
     expect(await f.service.view('s1', true)).toEqual({ kind: 'read_failed', branch: BRANCH });
   });
 
+  it.each(['screen', 'passive'] as const)(
+    'keeps the login remedy on a %s PR read',
+    async (source) => {
+      const f = fixture();
+      f.commit('change', 'unpushed work');
+      const read = () => f.service.view('s1', source === 'screen', source);
+      f.setGh(() => ({
+        code: 1,
+        stdout: '',
+        stderr: 'To get started with GitHub CLI, please run:  gh auth login',
+      }));
+      expect(await read()).toEqual({ kind: 'gh_signed_out', branch: BRANCH });
+      f.setGh((args) =>
+        args[0] === 'api'
+          ? { code: 1, stdout: '', stderr: 'gh: Bad credentials (HTTP 401)' }
+          : {
+              code: 1,
+              stdout: '',
+              stderr: 'GraphQL: Could not resolve to a Repository with the name acme/widgets.',
+            },
+      );
+      expect(await read()).toEqual({ kind: 'gh_signed_out', branch: BRANCH });
+      f.setGh(() => ({ code: 1, stdout: '', stderr: 'HTTP 403: rate limit exceeded' }));
+      expect(await read()).toEqual({ kind: 'read_failed', branch: BRANCH });
+    },
+  );
+
   it('says which commit GitHub has as the head, when it read it, and the copy’s own HEAD', async () => {
     const f = fixture({
       wakeLog: (sessionId, number) =>

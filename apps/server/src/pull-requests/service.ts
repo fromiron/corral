@@ -26,7 +26,14 @@ import {
   unverifiedTesting,
   withoutRecordedSections,
 } from './evidence.ts';
-import { type GhResult, type GhRunner, isGhSignedOut, parseGitHubRemote } from './gh.ts';
+import {
+  type GhResult,
+  type GhRunner,
+  ghReadFailure,
+  isGhSignedOut,
+  parseGitHubRemote,
+  repositoryReadFailure,
+} from './gh.ts';
 import {
   consentChanged,
   draftImages,
@@ -133,13 +140,6 @@ const BRANCH_LIMIT = 20;
 const LOOKUP_LIMIT = 100;
 
 type Failure = Extract<PullRequestView, { kind: 'gh_missing' | 'gh_signed_out' | 'read_failed' }>;
-const failure = (result: GhResult): Failure =>
-  result.code === 'missing'
-    ? { kind: 'gh_missing' }
-    : isGhSignedOut(result)
-      ? { kind: 'gh_signed_out' }
-      : { kind: 'read_failed' };
-
 export function summarizeChecks(rollup: NonNullable<RawPr['statusCheckRollup']> = []) {
   const checks = { passed: 0, failed: 0, pending: 0 };
   for (const check of rollup) {
@@ -1000,7 +1000,8 @@ export class PullRequestService {
         message: 'gh did not finish; read the branch again to see whether the PR opened',
       };
     if (created.code !== 0) {
-      if (created.code === 'missing' || isGhSignedOut(created)) return refused(failure(created));
+      if (created.code === 'missing' || isGhSignedOut(created))
+        return refused({ kind: ghReadFailure(created) });
       return {
         ok: false,
         code: 'POLICY_ERROR',
@@ -1072,7 +1073,7 @@ export class PullRequestService {
       '--json',
       FIELDS,
     ]);
-    if (listed.code !== 0) return failure(listed);
+    if (listed.code !== 0) return { kind: await repositoryReadFailure(this.deps.gh, listed) };
     try {
       const value = JSON.parse(listed.stdout) as unknown;
       return Array.isArray(value)
@@ -1125,13 +1126,15 @@ export class PullRequestService {
       FIELDS,
     ]);
     if (viewed.code !== 0) {
+      const kind = await repositoryReadFailure(this.deps.gh, viewed);
       const stderr = viewed.stderr ?? '';
       if (
+        kind === 'read_failed' &&
         typeof viewed.code === 'number' &&
         /\b(HTTP\s+404|no pull requests found|Could not resolve to a PullRequest)\b/i.test(stderr)
       )
         return 'missing';
-      return failure(viewed);
+      return { kind };
     }
     try {
       const value = JSON.parse(viewed.stdout) as unknown;
@@ -1168,7 +1171,7 @@ export class PullRequestService {
     const local = await this.localDefaultBranch(root);
     if (local) return local;
     const viewed = await this.deps.gh(['repo', 'view', repo, '--json', 'defaultBranchRef']);
-    if (viewed.code !== 0) return failure(viewed);
+    if (viewed.code !== 0) return { kind: await repositoryReadFailure(this.deps.gh, viewed) };
     let name = '';
     try {
       name =
@@ -1187,7 +1190,7 @@ function refused(reason: Failure): OpenResult {
   return {
     ok: false,
     code: 'CAPABILITY_DENIED',
-    ...(reason.kind === 'gh_signed_out' ? { reason: reason.kind } : {}),
+    reason: reason.kind,
     message:
       reason.kind === 'gh_missing'
         ? 'install the GitHub CLI (gh)'

@@ -370,7 +370,18 @@ const STATUS: Record<ErrorCode, number> = {
   SCHEMA_INVALID: 400,
   GRAPH_INVALID: 422,
   CAPABILITY_DENIED: 403,
+  REPOSITORY_TRUST_REQUIRED: 403,
+  MCP_TRUSTED_NATIVE_REQUIRED: 403,
   GIT_AUTHOR_REQUIRED: 422,
+  GIT_NOT_INSTALLED: 503,
+  GIT_CLONE_AUTH_REQUIRED: 403,
+  GIT_CLONE_REPOSITORY_NOT_FOUND: 404,
+  GIT_CLONE_NETWORK_FAILED: 502,
+  GIT_CLONE_DESTINATION_EXISTS: 409,
+  GIT_CLONE_DESTINATION_UNWRITABLE: 422,
+  GIT_CLONE_CANCELLED: 409,
+  GIT_CLONE_TIMEOUT: 504,
+  GIT_CLONE_FAILED: 502,
   STALE_CONTROL_REVISION: 409,
   IDEMPOTENCY_CONFLICT: 409,
   COMMAND_NOT_SUPPORTED: 501,
@@ -3406,6 +3417,22 @@ async function createCorralServer(
       try {
         return await files.startTask(request.params.sessionId, input.data);
       } catch (error) {
+        if (
+          error instanceof ToolRefusal &&
+          error.code === 'RUN_ALREADY_ACTIVE' &&
+          error.owner?.kind === 'terminal'
+        ) {
+          const uncertain = error.owner.state === 'uncertain';
+          return fail(
+            reply,
+            error.code,
+            uncertain
+              ? 'Confirm the terminal has stopped before starting the task.'
+              : 'Close the terminal before starting the task.',
+            undefined,
+            uncertain ? 'terminal_cleanup_unconfirmed' : 'terminal_active',
+          );
+        }
         return gitFail(reply, error);
       }
     },

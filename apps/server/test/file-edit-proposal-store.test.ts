@@ -55,8 +55,9 @@ it('stores immutable content and returns the same request with lightweight summa
   expect(store.forRequest('session_one', 'request_one', hash('request'))).toEqual([first, second]);
   expect(store.forRequest('session_one', 'missing', hash('request'))).toEqual([]);
   expect(store.list('session_one')).toEqual(
-    [first, second].map(({ source: _source, ...item }) => ({
+    [first, second].map((item) => ({
       ...item,
+      source: { kind: 'replace', query: 'before' },
       files: item.files.map(({ path, beforeHash, afterHash }) => ({ path, beforeHash, afterHash })),
     })),
   );
