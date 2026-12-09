@@ -20,6 +20,7 @@ export * from './command-recovery.ts';
 export * from './compiler/index.ts';
 export { reviewedOutputBinding } from './compiler/required-output-review.ts';
 export * from './config.ts';
+export * from './conversation-goal.ts';
 export {
   Coordinator,
   type CoordinatorDeps,

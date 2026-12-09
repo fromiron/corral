@@ -4,7 +4,12 @@ import { createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { CodingEvalSuite, ReasoningLevel, UserAnswerFile } from '@corral/contracts';
+import {
+  CodingEvalSuite,
+  parseGoalCommand,
+  ReasoningLevel,
+  UserAnswerFile,
+} from '@corral/contracts';
 import {
   applyEvent,
   autoDefinition,
@@ -16,6 +21,7 @@ import {
   type RuntimeTransport,
 } from '@corral/core';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { runGoal } from './conversation-goal.ts';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
 import { headless } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
@@ -158,6 +164,7 @@ const usage = [
   '  corral export <run-id> [--redact | --private] [--out <file>]',
   '  corral local-ai install|status [--data-dir <dir>]',
   '  corral exec <file|auto> [--input <file> | --text <brief>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--demo] [--json]',
+  '  corral exec auto --text "/goal [criteria|clear]" [--session <id>] [--workspace <dir>]',
   '  corral eval <suite.json> [--demo] [--out <file>]',
   '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
 ].join('\n');
@@ -182,6 +189,7 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         input: { type: 'string' },
         text: { type: 'string' },
         answers: { type: 'string' },
+        session: { type: 'string' },
         'model-profile': { type: 'string' },
         effort: { type: 'string' },
         workspace: { type: 'string' },
@@ -298,6 +306,12 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           : undefined;
       if (autoChoice && brief === undefined)
         throw new CliError('exec auto needs --input <file> or --text <brief>.');
+      const goal =
+        autoChoice && values.text && !values.input ? parseGoalCommand(values.text) : null;
+      if (goal && autoChoice) {
+        server = await startHeadless(values, workspace);
+        return await runGoal(server, goal, values.session, autoChoice, mode, commandId, io);
+      }
       const compiled = compileDefinition(
         autoChoice
           ? autoDefinition({

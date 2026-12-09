@@ -9,6 +9,7 @@ export * from './command-execution.ts';
 export * from './commands.ts';
 export * from './content-search.ts';
 export * from './conversation-draft.ts';
+export * from './conversation-goal.ts';
 export * from './definition.ts';
 export * from './deployment.ts';
 export * from './errors.ts';

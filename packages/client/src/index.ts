@@ -265,6 +265,7 @@ export type { SessionTitle };
 
 /** POST /api/v1/runs/auto. */
 export interface AutoRunStart {
+  goal?: import('@corral/contracts').ConversationGoalInput;
   harness?: import('@corral/contracts').HarnessBindingRef;
   permissionMode?: import('@corral/contracts').PermissionMode;
   taskScope?: 'work' | 'review_only';
@@ -955,6 +956,25 @@ export class HttpSseTransport implements RuntimeTransport {
     } finally {
       this.pendingAutoIds.delete(callerId);
     }
+  }
+
+  goalHistory(
+    sessionId: string,
+    goalId: string,
+  ): Promise<Pick<import('@corral/core').GoalRecord, 'head' | 'events'>> {
+    return this.http.json(
+      `/sessions/${encodeURIComponent(sessionId)}/goals/${encodeURIComponent(goalId)}`,
+    );
+  }
+
+  controlGoal(
+    sessionId: string,
+    command: import('@corral/contracts').GoalControl,
+  ): Promise<{ receipt: Receipt; runId: string | null }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/goal/commands`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
   }
 
   cancelAuto({ commandId, ...body }: AutoCancelRequest): Promise<AutoCancelResult> {
@@ -2693,6 +2713,43 @@ export interface WorktreeCommandView {
   updated_at: string;
 }
 
+export class WorktreeCleanupApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  settings(): Promise<import('@corral/contracts').WorktreeCleanupSettings> {
+    return this.http.json('/settings/worktree-cleanup');
+  }
+  save(
+    input: import('@corral/contracts').WorktreeCleanupSettings,
+  ): Promise<import('@corral/contracts').WorktreeCleanupSettings> {
+    return this.http.json('/settings/worktree-cleanup', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  }
+  remove(
+    projectId: string,
+    sessionId: string,
+    input: import('@corral/contracts').ReclaimWorktree,
+  ): Promise<import('@corral/contracts').WorktreeCleanupReceipt> {
+    return this.http.json(
+      '/projects/' +
+        encodeURIComponent(projectId) +
+        '/worktree-candidates/' +
+        encodeURIComponent(sessionId) +
+        '/remove',
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+  }
+  receipts(projectId: string): Promise<import('@corral/contracts').WorktreeCleanupReceipt[]> {
+    return this.http.json(
+      '/projects/' + encodeURIComponent(projectId) + '/worktree-cleanup/receipts',
+    );
+  }
+}
+
 export class ProjectAutomationApi {
   private readonly http: Http;
   constructor(options: HttpOptions) {
@@ -3872,3 +3929,4 @@ export interface SessionEvidenceView {
   } | null;
   integration: IntegrationResultView['state'] | null;
 }
+export { type ParsedGoalCommand, parseGoalCommand } from '@corral/contracts';

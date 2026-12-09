@@ -1,4 +1,4 @@
-import { ApiError } from '@corral/client';
+import { ApiError, parseGoalCommand } from '@corral/client';
 import {
   type AutoModelChoice,
   type GitHubPinDeniedReason,
@@ -467,13 +467,24 @@ function SessionComposer({
     const body = text.trim();
     const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
     const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
+    const goal =
+      how.intent === 'next' && services.mode === 'server'
+        ? parseGoalCommand(body, [...references, ...attachments, ...images])
+        : null;
+    const goalControl = goal?.kind === 'show' || goal?.kind === 'clear';
     const now = availableFor(how.intent, explicitQueue);
-    if (!body || busy || admission.busy || autoSaving.current || now.unavailable) {
+    if (
+      !body ||
+      busy ||
+      admission.busy ||
+      autoSaving.current ||
+      (!goalControl && now.unavailable)
+    ) {
       if (body && (now.autoBlocked || now.notReady.length)) connectModel.current?.focus();
       return;
     }
     // Whether the advisor rides along is not known: the session is read first, or nothing goes.
-    if (advisorUnknown && !(await recheckAdvisor())) {
+    if (!goalControl && advisorUnknown && !(await recheckAdvisor())) {
       if (mounted.current) setError(tc('advisor.unconfirmedSend'));
       return;
     }
@@ -481,7 +492,7 @@ function SessionComposer({
     lastPick.current = pick;
     setLowered(false);
     const revision = draft.submit();
-    if (readOnly || admits(how.intent)) {
+    if (!goalControl && (readOnly || admits(how.intent))) {
       setBusy(true);
       const ready = readOnly ? await admission.dropCopy() : await admission.admit();
       if (!mounted.current) return;
