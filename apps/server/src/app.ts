@@ -216,6 +216,7 @@ import {
   assertLoopback,
   boundaryFor,
   InteractiveRequestLimiter,
+  NAVIGATION_READ_ROUTES,
   newBootstrapToken,
   PREVIEW_HEADERS,
   RequestLimiter,
@@ -986,7 +987,11 @@ async function createCorralServer(
         return fail(reply, 'SCHEMA_INVALID', 'credentials are not accepted in query strings');
       }
       const interactive = request.method === 'POST' && PTY_INTERACTIVE_ROUTES.includes(path);
-      if (!interactive && !limiter.allow(!safe)) {
+      const navigation =
+        request.method === 'GET' &&
+        NAVIGATION_READ_ROUTES.has(path) &&
+        sessions.valid(request.headers.cookie);
+      if (!interactive && !limiter.allow(navigation ? 'navigation' : safe ? 'read' : 'write')) {
         return reply
           .header('retry-after', '60')
           .code(429)

@@ -13,6 +13,7 @@ import {
   type Assignment,
   BinaryArtifact,
   type BrokerFileToolName,
+  CancelScope,
   CheckPlan,
   type Clock,
   type CommandError,
@@ -3851,23 +3852,28 @@ export class Coordinator {
   }
 
   submit(raw: RunCommand): Receipt {
+    const withCancelTarget = (receipt: Receipt) => ({ ...receipt, ...cancelReceiptFields(raw) });
     const parsed = RunCommand.safeParse(raw);
-    if (!parsed.success) return rejected(raw.commandId, raw.runId, schemaError(parsed.error));
+    if (!parsed.success)
+      return withCancelTarget(rejected(raw.commandId, raw.runId, schemaError(parsed.error)));
     const command = parsed.data;
     if (!this.store.getRun(command.runId)) {
-      return rejected(command.commandId, command.runId, {
-        code: 'TARGET_NOT_FOUND',
-        message: `run ${command.runId} does not exist`,
-      });
+      return withCancelTarget(
+        rejected(command.commandId, command.runId, {
+          code: 'TARGET_NOT_FOUND',
+          message: `run ${command.runId} does not exist`,
+        }),
+      );
     }
     const payloadHash = hashOf(command);
     const previous = this.store.getCommand(command.runId, command.commandId);
     if (previous) {
-      if (previous.payloadHash !== payloadHash) return conflict(command.commandId, command.runId);
+      if (previous.payloadHash !== payloadHash)
+        return withCancelTarget(conflict(command.commandId, command.runId));
       return this.currentReceipt(previous);
     }
     if (this.storageError) {
-      return unavailable(command.commandId, command.runId, this.storageError);
+      return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
     try {
       if (command.type === 'steer') return this.steer(command, payloadHash);
@@ -3892,7 +3898,7 @@ export class Coordinator {
         return this.answerExtensionUi(command, payloadHash);
       return this.control(command, payloadHash);
     } catch {
-      return unavailable(command.commandId, command.runId, this.storageError);
+      return withCancelTarget(unavailable(command.commandId, command.runId, this.storageError));
     }
   }
 
@@ -3917,15 +3923,15 @@ export class Coordinator {
           status,
           acceptedSeq: events[0]?.runSeq ?? run.projection.lastSeq,
           target:
-            command.type === 'cancel' && command.payload.scope.kind !== 'run'
-              ? command.payload.scope.kind === 'execution'
-                ? `execution:${command.payload.scope.executionId}`
-                : `task:${command.payload.scope.taskId}`
-              : command.type === 'compact_context'
-                ? `execution:${command.payload.executionId}`
-                : command.type === 'restart_task'
-                  ? `task:${command.payload.taskId}`
-                  : `run:${run.runId}`,
+            command.type === 'compact_context'
+              ? `execution:${command.payload.executionId}`
+              : command.type === 'restart_task'
+                ? `task:${command.payload.taskId}`
+                : `run:${run.runId}`,
+          ...cancelReceiptFields(command),
+          ...(command.type === 'restart_task'
+            ? { restartInstructionAdded: command.payload.instruction !== undefined }
+            : {}),
           requestedBoundary: boundary,
           relatedEventIds: events.map((e) => e.eventId),
         };
@@ -3948,7 +3954,10 @@ export class Coordinator {
     payloadHash: string,
     error: CommandError,
   ): Receipt {
-    const receipt = rejected(command.commandId, command.runId, error);
+    const receipt = {
+      ...rejected(command.commandId, command.runId, error),
+      ...cancelReceiptFields(command),
+    };
     this.persist(() =>
       this.store.putCommand({
         scope: command.runId,
@@ -4494,7 +4503,10 @@ export class Coordinator {
       });
     const task = run.projection.tasks[taskId],
       previous = run.projection.executions[previousExecutionId],
-      spec = run.assignments.get(previousExecutionId);
+      original = [...run.startInputs.values()].find(
+        (input) => input.taskId === taskId && input.attemptNo === 1,
+      ),
+      spec = original && run.assignments.get(original.executionId);
     const parent = previous?.parentExecutionId
       ? run.projection.executions[previous.parentExecutionId]
       : null;
@@ -4524,37 +4536,42 @@ export class Coordinator {
     const spawned = Object.values(run.projection.executions).filter(
       (e) => e.parentExecutionId !== null,
     ).length;
-    // A retry is an additional attempt; it cannot consume a later item's reserved slot.
     if (spawned + this.reservedItemSpawns(run) + 1 > run.limits.maxSpawns)
       return this.refuseControl(command, payloadHash, {
         code: 'LIMIT_REACHED',
         message: 'the spawn attempt limit was reached',
       });
+    const results = Object.values(run.projection.artifacts)
+      .filter((artifact) => artifact.authorExecutionId === previousExecutionId)
+      .map((artifact) => ({
+        name: 'previous_attempt_result',
+        kind: 'explicit_version' as const,
+        artifactVersionId: artifact.artifactVersionId,
+        text: this.store.getArtifactText(run.runId, artifact.artifactVersionId) ?? '',
+      }));
     const prepared = this.prepareExecution(run, {
       ...spec,
       taskId,
       previousExecutionId,
       attemptNo: previous.attemptNo + 1,
-      given: [
-        ...spec.given.filter(
-          (i) => i.name !== 'restart_instruction' && i.name !== 'previous_attempt_result',
-        ),
-        ...Object.values(run.projection.artifacts)
-          .filter((a) => a.authorExecutionId === previousExecutionId)
-          .map((a) => ({
-            name: 'previous_attempt_result',
-            kind: 'explicit_version' as const,
-            artifactVersionId: a.artifactVersionId,
-            text: this.store.getArtifactText(run.runId, a.artifactVersionId) ?? '',
-          })),
-        {
-          name: 'restart_instruction',
-          kind: 'run_input',
-          artifactVersionId: null,
-          text: instruction,
-        },
-      ],
+      ...(instruction === undefined
+        ? { inputs: [...original.inputs, ...results] }
+        : {
+            given: [
+              ...spec.given,
+              ...results,
+              {
+                name: 'restart_instruction',
+                kind: 'run_input' as const,
+                artifactVersionId: null,
+                text: instruction,
+              },
+            ],
+          }),
     });
+    for (const draft of prepared.drafts)
+      if (draft.type === 'task.attempt_assigned')
+        draft.payload.restartInstructionAdded = instruction !== undefined;
     const waiting =
       run.approvals.size > 0 ||
       run.userInputs.size > 0 ||
@@ -13960,6 +13977,20 @@ function startPointText(
 
 function hashOf(value: unknown): string {
   return bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
+}
+
+function cancelReceiptFields(command: RunCommand | Pick<RunCommand, 'runId' | 'commandId'>) {
+  if (!('type' in command) || command.type !== 'cancel') return {};
+  const parsed = CancelScope.safeParse(command.payload?.scope);
+  if (!parsed.success) return {};
+  const scope = parsed.data;
+  const target =
+    scope.kind === 'execution'
+      ? `execution:${scope.executionId}`
+      : scope.kind === 'task'
+        ? `task:${scope.taskId}`
+        : `run:${command.runId}`;
+  return { commandType: 'cancel' as const, target };
 }
 
 function rejected(

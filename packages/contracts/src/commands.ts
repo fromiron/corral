@@ -158,7 +158,7 @@ export const RestartTaskCommand = z.strictObject({
   payload: z.strictObject({
     taskId: Identifier,
     previousExecutionId: Identifier,
-    instruction: z.string().min(1),
+    instruction: z.string().min(1).optional(),
   }),
 });
 export type RestartTaskCommand = z.infer<typeof RestartTaskCommand>;

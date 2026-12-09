@@ -5763,6 +5763,9 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 9007199254740991
+            },
+            "restartInstructionAdded": {
+              "type": "boolean"
             }
           },
           "required": [

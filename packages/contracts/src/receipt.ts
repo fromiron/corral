@@ -14,6 +14,8 @@ export const Receipt = z.strictObject({
       state: z.enum(['applied', 'partial', 'uncertain', 'refused']),
     })
     .optional(),
+  commandType: z.literal('cancel').optional(),
+  restartInstructionAdded: z.boolean().optional(),
   commandId: Identifier,
   runId: Identifier,
   status: ReceiptStatus,
