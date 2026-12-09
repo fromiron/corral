@@ -961,7 +961,6 @@ export const ToolBlockedReason = z.enum([
   'approval_declined',
   'mode_restricted',
   'trust_required',
-  'needs_working_copy',
   'invalid_arguments',
 ]);
 export type ToolBlockedReason = z.infer<typeof ToolBlockedReason>;

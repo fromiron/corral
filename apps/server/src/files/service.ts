@@ -1302,6 +1302,18 @@ export class WorkspaceService implements FileTools {
     );
   }
 
+  private async reviewTree(scope: ContentScope) {
+    if (scope.copyGeneration === 0 && scope.sessionId) {
+      const capture = await this.directStore(scope.sessionId).capture(
+        scope.root,
+        this.binding(scope.projectId)?.is_git === 1,
+        boundedFile,
+      );
+      return capture.tree;
+    }
+    return this.snapshotTree(scope.root, scope.arm ? 'linux-bwrap' : undefined);
+  }
+
   async mcpContent(
     projectId: string,
     server: RegisteredMcpServer,
@@ -1319,11 +1331,15 @@ export class WorkspaceService implements FileTools {
     const source = this.sharedConfig.decisions.source(binding, 'mcp', server.id, server);
     if (source && (source.scope_key !== binding.key || !source.trusted_at))
       throw new ToolRefusal('CAPABILITY_DENIED', 'MCP registration was revoked');
-    const scope = sessionId ? await this.contentScope(sessionId) : binding;
-    const tree =
-      server.transport === 'stdio' && options.owner
-        ? await this.snapshotTree(scope.root)
-        : undefined;
+    const scope = sessionId ? await this.reviewTarget(sessionId) : binding;
+    if (scope.projectId !== projectId)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'MCP project changed');
+    const needsTree =
+      server.transport === 'stdio' &&
+      options.owner &&
+      (scope.copyGeneration !== 0 ||
+        this.sharedConfig.view(scope).entries['mcp:' + server.id]?.dynamic);
+    const tree = needsTree && scope.sessionId ? await this.reviewTree(scope) : undefined;
     const complete = this.sharedConfig.execution(
       scope,
       'mcp',
@@ -1401,34 +1417,23 @@ export class WorkspaceService implements FileTools {
     if (this.projectTools.latest(projectId)?.revision !== revision)
       throw new WorkspaceError('REVISION_CONFLICT', 'project tool revision changed');
     if (inspected.server.transport === 'http')
-      return { ...inspected, cwd: undefined, copyIdentity: null };
-    const row = sessionId ? this.worktree(sessionId) : null;
-    const session = sessionId
-      ? (this.db.prepare('SELECT project_id FROM work_sessions WHERE id = ?').get(sessionId) as
-          | { project_id: string }
-          | undefined)
-      : null;
-    const binding = this.binding(projectId);
-    if (
-      !row ||
-      session?.project_id !== projectId ||
-      !binding?.trusted ||
-      row.binding_id !== binding.id
-    )
-      throw new WorkspaceError(
-        'CAPABILITY_DENIED',
-        'Choose an existing session working copy to test this server.',
-      );
-    const identity = await stat(row.worktree_path);
-    const fingerprint = await this.mcpFingerprint(row.worktree_path, revision, inspected.server);
+      return { ...inspected, cwd: undefined, workspaceIdentity: null };
+    const scope = this.sharedConfig.workspaceScope(projectId, sessionId);
+    const identity = await stat(scope.root);
+    const fingerprint = await this.mcpFingerprint(scope.root, revision, inspected.server);
     return {
       ...inspected,
       fingerprint,
       trustedAt: await this.mcpTrustAt(projectId, inspected.server, fingerprint, sessionId),
-      cwd: row.worktree_path,
-      copyIdentity: sha256(
+      cwd: scope.root,
+      workspaceIdentity: sha256(
         Buffer.from(
-          canonicalJson({ sessionId, binding: binding.id, dev: identity.dev, ino: identity.ino }),
+          canonicalJson({
+            sessionId: sessionId ?? null,
+            binding: scope.bindingId,
+            dev: identity.dev,
+            ino: identity.ino,
+          }),
         ),
       ),
     };
@@ -1487,7 +1492,17 @@ export class WorkspaceService implements FileTools {
       prepare?: boolean;
     },
   ) {
-    const { row, config, sessionId } = this.projectToolContext({ runId, selection });
+    const folder = this.runFolder(runId);
+    if (!folder)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'The project workspace is unavailable.');
+    const { root, sessionId } = folder;
+    const { config, scope } =
+      folder.mode === 'copy'
+        ? this.projectToolContext({ runId, selection })
+        : this.selectedProjectTools(
+            this.sharedConfig.workspaceScope(selection.projectId, sessionId),
+            selection,
+          );
     const servers: {
       server: RegisteredMcpServer;
       fingerprint: string;
@@ -1497,7 +1512,7 @@ export class WorkspaceService implements FileTools {
       const server = config.mcpServers?.find((server) => server.id === id);
       if (!server || server.enabled === false)
         throw new ToolRefusal('CAPABILITY_DENIED', 'MCP server is not selected');
-      const fingerprint = await this.mcpFingerprint(row.worktree_path, config.revision, server);
+      const fingerprint = await this.mcpFingerprint(root, config.revision, server);
       const content = await this.mcpContent(
         selection.projectId,
         server,
@@ -1508,7 +1523,7 @@ export class WorkspaceService implements FileTools {
 
       servers.push({ server, fingerprint, content });
     }
-    return { cwd: row.worktree_path, servers };
+    return { cwd: root, servers, scopeKey: scope.key };
   }
 
   workingDirectoryForRun(runId: string, workspaceRef?: WorkspaceRef): string | null {
@@ -6277,8 +6292,10 @@ export class WorkspaceService implements FileTools {
       if (state !== 'pending') for (const wake of done) wake();
     }
   }
-  async reviewTarget(sessionId: string, armId?: string) {
-    const scope = await this.contentScope(armId ?? sessionId);
+  async reviewTarget(sessionId: string, armId?: string, tree?: string) {
+    if (!armId && this.sessionFiles(sessionId).mode === 'direct')
+      return this.sharedConfig.sessionScope(sessionId, undefined, undefined, undefined, true);
+    const scope = await this.contentScope(armId ?? sessionId, undefined, tree);
     if (scope.sessionId !== sessionId || (armId && !scope.arm))
       throw new ToolRefusal('REVISION_CONFLICT', 'The review target changed.');
     return scope;
@@ -6300,12 +6317,12 @@ export class WorkspaceService implements FileTools {
       pending = current.pendingLaunches?.find((l) => l.reviewRef === input.reviewRef);
     if (!pending)
       throw new ToolRefusal('REVISION_CONFLICT', 'The content review is no longer current');
-    const head = await this.snapshotTree(scope.root, scope.arm ? 'linux-bwrap' : undefined);
+    const head = await this.reviewTree(scope);
     const tree =
       'operationId' in pending.owner && pending.owner.side === 'base'
         ? (scope.baseTree ?? head)
         : head;
-    const effective = await this.contentScope(armId ?? sessionId, scope.root, head);
+    const effective = await this.reviewTarget(sessionId, armId, head);
     const now = this.sharedConfig.view(effective);
     if (
       !this.sharedConfig.decisions.ownerCurrent(effective, pending.owner) ||
@@ -6401,6 +6418,18 @@ export class WorkspaceService implements FileTools {
     });
   }
 
+  private selectedProjectTools(scope: ContentScope, selection: CheckExecution['selection']) {
+    const base = this.projectTools.get(scope.projectId, selection.revision);
+    const config =
+      scope.copyGeneration === 0 ? base : this.sharedConfig.effectiveConfig(scope, base);
+    if (!config || config.hash !== selection.hash)
+      throw new ToolRefusal(
+        'CAPABILITY_DENIED',
+        'Project tool is not selected in the pinned configuration',
+      );
+    return { config, scope };
+  }
+
   private projectToolContext(
     input: Pick<CheckExecution, 'runId' | 'selection' | 'workspaceRef'> & { executionId?: string },
   ) {
@@ -6415,7 +6444,6 @@ export class WorkspaceService implements FileTools {
     const binding = this.binding(input.selection.projectId);
     if (!sessionId || !row || !binding || row.binding_id !== binding.id || !binding.trusted)
       throw new ToolRefusal('CAPABILITY_DENIED', 'trusted working copy unavailable');
-    const base = this.projectTools.get(input.selection.projectId, input.selection.revision);
     const scope = this.sharedConfig.sessionScope(
       sessionId,
       undefined,
@@ -6424,13 +6452,7 @@ export class WorkspaceService implements FileTools {
         ? canonicalJson(input.workspaceRef)
         : undefined,
     );
-    const config = this.sharedConfig.effectiveConfig(scope, base);
-    if (!config || config.hash !== input.selection.hash)
-      throw new ToolRefusal(
-        'CAPABILITY_DENIED',
-        'check is not selected in the pinned configuration',
-      );
-    return { sessionId, row, config, scope };
+    return { sessionId, row, ...this.selectedProjectTools(scope, input.selection) };
   }
 
   private checkContext(input: CheckExecution) {
