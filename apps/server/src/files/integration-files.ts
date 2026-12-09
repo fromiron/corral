@@ -17,7 +17,7 @@ const unsupported: FileImage = { kind: 'unsupported', hash: null, mode: null };
 export async function observeOriginal(
   root: string,
   path: string,
-): Promise<{ image: FileImage; bytes: Buffer | null }> {
+): Promise<{ image: FileImage; bytes: Buffer | null; entry?: string }> {
   try {
     if (safeRelative(path) !== path) return { image: unsupported, bytes: null };
     const parts = path.split('/');
@@ -44,6 +44,7 @@ export async function observeOriginal(
             mode: after.mode & 0o100 ? '100755' : '100644',
           },
           bytes,
+          entry: `${after.dev}:${after.ino}`,
         };
       }
     }

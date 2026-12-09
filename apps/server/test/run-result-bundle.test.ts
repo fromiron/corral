@@ -5,6 +5,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -141,8 +142,9 @@ async function setup(worktree = true) {
       permissionMode: 'auto',
     });
   };
-  const finishRun = async (edits: Record<string, string> = {}) => {
+  const finishRun = async (edits: Record<string, string> | (() => void) = {}) => {
     const response = await start(() => {
+      if (typeof edits === 'function') return edits();
       for (const [path, contents] of Object.entries(edits))
         writeFileSync(join(copy, path), contents);
     });
@@ -1722,6 +1724,35 @@ it('adds person and restore origins only for confirmed transitions matching this
     (await (await s.preview(id)).json()).files.find((f: { path: string }) => f.path === 'base.txt')
       .origins,
   ).not.toContainEqual({ kind: 'person', operationId: 'personal_save' });
+});
+
+it('holds a case-only rename whose two spellings reach one original file as a conflict, with and without a Run', async () => {
+  const s = await setup();
+  const run = await s.finishRun(() =>
+    renameSync(join(s.copy, 'base.txt'), join(s.copy, 'Base.txt')),
+  );
+  linkSync(join(s.original, 'base.txt'), join(s.original, 'Base.txt'));
+  const held = [
+    { path: 'Base.txt', action: 'write', outcome: 'conflict', reason: 'unsupported' },
+    { path: 'base.txt', action: 'delete', outcome: 'conflict', reason: 'unsupported' },
+  ];
+  expect((await (await s.preview(run)).json()).files).toMatchObject(held);
+  const withRun = await (await s.apply(await s.command(run, 'case_run'))).json();
+  const plan = await (await s.get('/integration-plan')).json();
+  expect(plan.files).toMatchObject(held);
+  const withoutRun = await (
+    await s.apply({
+      operationId: 'case_copy',
+      scope: plan.scope,
+      target: plan.target,
+      copyTree: plan.copyTree,
+      originalsHash: plan.originalsHash,
+      planDigest: plan.planDigest,
+    })
+  ).json();
+  for (const receipt of [withRun, withoutRun])
+    expect(receipt).toMatchObject({ state: 'conflict', beforeCheckpointId: null });
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
 });
 
 it('reports a conflict-only plan without treating it as nothing to apply', async () => {

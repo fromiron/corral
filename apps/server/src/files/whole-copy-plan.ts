@@ -377,6 +377,7 @@ export class WholeCopyPlanner {
     }
     const files: WholeCopyPlanFile[] = [];
     const cache = new Map<string, string>();
+    const entries = new Map<string, string[]>();
     for (const path of [...candidates].sort((a, b) =>
       Buffer.compare(Buffer.from(a), Buffer.from(b)),
     )) {
@@ -392,7 +393,8 @@ export class WholeCopyPlanner {
         head.get(path)?.mode === base?.get(path)?.mode
       )
         continue;
-      const { image: before } = await observeOriginal(ws.root, path);
+      const { image: before, entry } = await observeOriginal(ws.root, path);
+      if (entry) entries.set(entry, [...(entries.get(entry) ?? []), path]);
       const outcome =
         after.kind === 'unsupported' || before.kind === 'unsupported'
           ? 'conflict'
@@ -436,6 +438,10 @@ export class WholeCopyPlanner {
         origins: evidence,
       });
     }
+    const aliased = new Set([...entries.values()].filter((p) => p.length > 1).flat());
+    for (const file of files)
+      if (aliased.has(file.path))
+        Object.assign(file, { outcome: 'conflict', reason: 'unsupported' });
     const originalsHash = digest(files.map((f) => ({ path: f.path, ...f.before })));
     const shown = {
       scope: { kind: 'whole_copy' as const, ...(runId ? { runId } : {}) },
