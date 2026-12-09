@@ -13,6 +13,7 @@ import {
   nextQueuedEntry,
   queuedEntriesInStartOrder,
   queuedSessionCommandId,
+  queueEntryRevision,
   type RunProjection,
   resendEntry,
   resendStep,
@@ -58,7 +59,10 @@ export interface SessionQueueDeps {
   setupRunning?(sessionId: string): boolean;
   /** The run of the session a directive was sent in, read from the runs' records. */
   directiveRun(sessionId: string, directiveId: string): string | null;
-  start(request: QueuedStartRequest): Promise<QueuedStartOutcome>;
+  start(
+    request: QueuedStartRequest,
+    queued: { entryId: string; entryRevision: string },
+  ): Promise<QueuedStartOutcome>;
   projection(runId: string): RunProjection | null;
   now(): number;
   timer(sessionId: string, at: string, fire: () => void): () => void;
@@ -115,10 +119,12 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const pass = async (sessionId: string, resendOnly = false): Promise<void> => {
     if (open(sessionId)) return;
     const session = await deps.repository.getSession(sessionId);
-    if (!session || session.meeting) return;
+    if (!session || session.meeting || open(sessionId)) return;
     const latest = conversationRun(deps.runs(), sessionId);
     const entry = queuedEntriesInStartOrder(session).find(
-      (item) => !item.resend || resendStep(item, session, latest, deps.now()).kind !== 'stale',
+      (item) =>
+        item.steering?.status !== 'delivery_unknown' &&
+        (!item.resend || resendStep(item, session, latest, deps.now()).kind !== 'stale'),
     );
     if (resendOnly && !entry?.resend) return;
     if (entry?.resend) {
@@ -145,14 +151,17 @@ export function createSessionQueue(deps: SessionQueueDeps) {
     const throughRunId = conversationRun(deps.runs(), sessionId);
     // The same references, in the same order, as a person starting this entry sends.
     const references = entryStartReferences(entry);
-    const outcome = await deps.start({
-      ...entry.start,
-      commandId,
-      sessionId,
-      brief: entry.text,
-      ...(throughRunId ? { conversation: { throughRunId } } : {}),
-      ...(references.length ? { references } : {}),
-    });
+    const outcome = await deps.start(
+      {
+        ...entry.start,
+        commandId,
+        sessionId,
+        brief: entry.text,
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
+        ...(references.length ? { references } : {}),
+      },
+      { entryId: entry.entryId, entryRevision: queueEntryRevision(entry) },
+    );
     if (!outcome.ok) {
       deps.log(sessionId, outcome.code);
       return;

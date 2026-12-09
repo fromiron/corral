@@ -493,6 +493,7 @@ export class PrReviewSessions {
         db.prepare(
           'INSERT INTO pr_review_refresh_receipts(operation_id,session_id,source_generation,origin_json) VALUES(?,?,?,?)',
         ).run(operationId, id, generation, JSON.stringify(origin));
+      files.cancelPendingContent({ sessionId: id, generation });
       try {
         await git(
           copy.worktree,

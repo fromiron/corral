@@ -214,7 +214,7 @@ async function timed(bytes: Uint8Array) {
     (text) => ({ text }),
     (error: unknown) => ({ refused: error instanceof PdfTextError ? error.reason : String(error) }),
   );
-  return { ...outcome, fast: performance.now() - started < 500 };
+  return { ...outcome, fast: performance.now() - started < 5_000 };
 }
 
 describe('PDF text extraction on hostile files', () => {

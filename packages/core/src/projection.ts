@@ -68,6 +68,7 @@ export interface TaskView {
 
 export interface DirectiveView {
   directiveId: string;
+  queueEntry?: EventPayload<'directive.accepted'>['queueEntry'];
   targetExecutionId: string;
   text: string;
   /** Who made it: the person or an accepted advice. */
@@ -644,6 +645,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         text,
         origin,
         delivery,
+        ...(event.payload.queueEntry ? { queueEntry: event.payload.queueEntry } : {}),
         ...(attachments?.length ? { attachments } : {}),
         status: 'queued',
         commandId: event.commandId ?? null,
@@ -701,7 +703,12 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'tool.blocked': {
       const call = p.toolCalls[event.payload.toolCallId];
       if (!call) return p;
-      const blocked: ToolCallView = { ...call, status: 'blocked', reason: event.payload.reason };
+      const blocked: ToolCallView = {
+        ...call,
+        status: 'blocked',
+        reason: event.payload.reason,
+        ...(event.payload.errorCode ? { errorCode: event.payload.errorCode } : {}),
+      };
       return { ...p, toolCalls: { ...p.toolCalls, [call.toolCallId]: blocked } };
     }
     case 'tool.finished': {

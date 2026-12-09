@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExecutionContentEvidence } from './events.ts';
 import type { EffectiveHarnessSnapshot } from './harness.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
@@ -30,6 +31,7 @@ export const CheckPlan = z
     fingerprint: ContentHash,
     tree: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
     trusted: z.boolean(),
+    contentReview: ExecutionContentEvidence.optional(),
   })
   .refine(
     (plan) =>

@@ -16,6 +16,8 @@ import {
   MeetingHandoffOrigin,
   MeetingState,
   PermissionMode,
+  type QueueDeliveryFailure,
+  type QueuedSteeringReceipt,
   RecordedAutoReasoning,
   RecordedAutoRouteLevel,
   RunInput,
@@ -23,6 +25,7 @@ import {
   RunReferences,
   SESSION_TITLE_MAX,
   type SessionTriageView,
+  STEER_TEXT_MAX,
   StartFrom,
   type TextAttachment,
 } from '@corral/contracts';
@@ -110,7 +113,14 @@ export const validDismissal = (value: unknown): value is SessionEntryDismissal =
   );
 };
 
+export type SessionEntrySteering = QueuedSteeringReceipt & { runId: string; commandId: string } & (
+    | { status: 'accepted' }
+    | { status: 'delivered'; modelCallId: string }
+    | { status: 'not_delivered' | 'delivery_unknown'; reason: QueueDeliveryFailure }
+  );
+
 export interface SessionEntry {
+  steering?: SessionEntrySteering;
   dismissal?: SessionEntryDismissal;
   /** A handoff can only be launched through its pinned receipt, never generic entry retry. */
   meetingHandoff?: MeetingHandoffOrigin;
@@ -201,6 +211,7 @@ export interface SessionEntryChange {
 }
 
 export interface WorkSession {
+  queueSteeringOffers?: Record<string, QueueSteeringOffer>;
   sessionId: string;
   projectId: string;
   /** The team follow-ups run with; null means auto mode. */
@@ -835,6 +846,63 @@ export function queuedSessionCommandId(sessionId: string, entry: SessionEntry): 
   );
 }
 
+export interface QueueSteeringOffer {
+  entryRevision: string;
+  reason: ReturnType<typeof queueSteeringIneligible> | 'attachment_limit' | 'entry_starting';
+}
+
+export function queueEntryRevision(entry: SessionEntry): string {
+  return bytesToHex(sha256(utf8ToBytes(canonicalJson(entry))));
+}
+
+export function queueSteeringOffer(
+  sessionId: string,
+  entry: SessionEntry,
+  startState: (
+    commandId: string,
+  ) => 'entry_started' | 'entry_starting' | 'entry_not_waiting' | null,
+  maxAttachmentBytes: number,
+): QueueSteeringOffer {
+  const reason =
+    startState(queuedSessionCommandId(sessionId, entry)) ?? queueSteeringIneligible(entry);
+  const bytes = entry.attachments?.reduce((sum, attachment) => sum + attachment.bytes, 0) ?? 0;
+  return {
+    entryRevision: queueEntryRevision(entry),
+    reason: reason ?? (bytes > maxAttachmentBytes ? 'attachment_limit' : null),
+  };
+}
+
+function queueSteeringIneligible(entry: SessionEntry) {
+  if (entry.steering?.status === 'accepted' || entry.steering?.status === 'delivered')
+    return 'entry_claimed';
+  if (entry.state === 'started') return 'entry_started';
+  if (entry.state === 'dismissed' && entry.dismissal?.reason === 'edited') return 'entry_edited';
+  if (entry.state === 'dismissed' && entry.dismissal?.reason === 'removed') return 'entry_removed';
+  if (entry.intent !== 'queue' || entry.state !== 'queued') return 'entry_not_waiting';
+  if (entry.images?.length) return 'images_not_supported';
+  if (entry.references?.length) return 'references_not_supported';
+  if (
+    entry.taskScope ||
+    entry.verificationScope ||
+    entry.start?.taskScope ||
+    entry.start?.verificationScope ||
+    entry.start?.startFrom ||
+    entry.afterSetup ||
+    entry.resend ||
+    entry.meetingHandoff ||
+    entry.pullRequest ||
+    entry.harness ||
+    entry.start?.harness ||
+    entry.permissionMode ||
+    entry.start?.permissionMode
+  )
+    return 'run_only_request';
+  if (entry.text.length > STEER_TEXT_MAX) return 'text_limit';
+  if (entry.attachments?.length && !validTextAttachments(entry.attachments))
+    return 'invalid_attachments';
+  return null;
+}
+
 export function planSessionEntryUpdate(
   current: WorkSession | null,
   sessionId: string,
@@ -857,7 +925,13 @@ export function planSessionEntryUpdate(
   if (
     entry.intent === 'queue' &&
     entry.state !== 'queued' &&
-    !(entry.state !== 'started' && change.state === 'started' && change.runId)
+    !(
+      entry.state !== 'started' &&
+      entry.steering?.status !== 'accepted' &&
+      entry.steering?.status !== 'delivered' &&
+      change.state === 'started' &&
+      change.runId
+    )
   ) {
     const same = (['state', 'runId', 'detail', 'refusal', 'auto', 'dismissal'] as const).every(
       (key) =>

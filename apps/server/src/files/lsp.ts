@@ -54,6 +54,8 @@ class LspFailure extends ToolExecutionError {
 }
 
 interface LspInput {
+  beforeSpawn?: () => Promise<void>;
+  started?: () => void;
   cwd: string;
   argv: string[];
   timeoutMs: number;
@@ -174,6 +176,8 @@ export class LspRunner {
     let truncated = false;
     try {
       if (cancellation.aborted) throw cancelled();
+      if (input.beforeSpawn) await input.beforeSpawn();
+      if (cancellation.aborted) throw cancelled();
       authorizeDispatch?.();
       child = this.spawn(input.argv[0] as string, input.argv.slice(1), {
         cwd: input.cwd,
@@ -190,6 +194,7 @@ export class LspRunner {
           NPM_CONFIG_GLOBALCONFIG: join(home, 'global-npmrc'),
         },
       });
+      if (child.pid) input.started?.();
       closed = new Promise((resolve) =>
         child?.once('close', () => {
           if (!finishing) stop('language server closed before the query completed');

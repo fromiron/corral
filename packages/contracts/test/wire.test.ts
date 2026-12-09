@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import commandSchema from '../../../contracts/command.schema.json' with { type: 'json' };
 import envelopeSchema from '../../../contracts/event-envelope.schema.json' with { type: 'json' };
 import commands from '../../../examples/commands.json' with { type: 'json' };
-import { RunCommand, RunEvent, ToolAuthorized } from '../src/index.ts';
+import { RunCommand, RunEvent, ToolAuthorized, ToolBlocked, ToolFinished } from '../src/index.ts';
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats.default(ajv);
@@ -31,6 +31,32 @@ describe('steer command parity with the seed command schema', () => {
     expect(seedCommand(command)).toBe(false);
     expect(RunCommand.safeParse(command).success).toBe(false);
   });
+});
+
+it('pins a queued steer to its item revision and attempt and takes content only from the queue', () => {
+  const command = {
+    schemaVersion: '0.1',
+    runId: 'run_one',
+    commandId: 'send_now',
+    type: 'steer_queued_entry',
+    payload: {
+      entryId: 'entry_one',
+      expectedEntryRevision: '1'.repeat(64),
+      targetExecutionId: 'writer',
+      attemptNo: 1,
+    },
+  };
+  for (const accepts of [seedCommand, (value: unknown) => RunCommand.safeParse(value).success]) {
+    expect(accepts(command)).toBe(true);
+    for (const fields of [
+      { attemptNo: 0 },
+      { expectedEntryRevision: 'bad' },
+      { text: 'replacement' },
+      { attachments: [] },
+      { permissionMode: 'auto' },
+    ])
+      expect(accepts({ ...command, payload: { ...command.payload, ...fields } })).toBe(false);
+  }
 });
 
 describe('RunEvent envelope', () => {
@@ -123,4 +149,17 @@ it('keeps content review evidence independent of each permission basis', () => {
     parse('repository', 'ccccccc', 'review_1'),
     parse('repository', 'c'.repeat(64)),
   ]).toEqual([true, true, false, false, false]);
+});
+
+it('decodes historical tool reasons verbatim and accepts the code on newly blocked calls', () => {
+  const base = { executionId: 'exec_one', toolCallId: 'tool_one' };
+  const oldBlocked = { ...base, reason: 'CAPABILITY_DENIED: historical role detail' };
+  const oldFinished = { ...base, resultRef: null, error: 'historical tool failure' };
+  expect(ToolBlocked.shape.payload.parse(oldBlocked)).toEqual(oldBlocked);
+  expect(ToolFinished.shape.payload.parse(oldFinished)).toEqual(oldFinished);
+  const current = { ...base, reason: 'invalid_arguments', errorCode: 'SCHEMA_INVALID' };
+  expect(ToolBlocked.shape.payload.parse(current)).toEqual(current);
+  expect(
+    ToolBlocked.shape.payload.safeParse({ ...current, errorCode: 'private/path' }).success,
+  ).toBe(false);
 });
