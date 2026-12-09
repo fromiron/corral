@@ -67,7 +67,8 @@ it('reports the exact unconfirmed terminal writer even when the session has no r
 
 it('lists unresolved terminal attention across projects while each project inbox stays scoped', () => {
   const { db, target, review, inbox } = fixture();
-  db.prepare(`INSERT INTO projects VALUES ('other','Other','',1,'now','now',NULL)`).run();
+  db.prepare(`INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at)
+    VALUES ('other','Other','',1,'now','now',NULL)`).run();
   db.prepare(`INSERT INTO work_sessions
     (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
     VALUES ('other_session','other',NULL,'Other terminal','',0,1,'now','now',NULL,'[]')`).run();

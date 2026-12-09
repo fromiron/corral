@@ -24,6 +24,8 @@ it('shows the pinned resource and unmanaged call evidence, and leaves each reque
         definitionHash: 'a'.repeat(64),
         inputHash: 'b'.repeat(64),
         mode: 'mock',
+        permissionMode: 'legacy',
+        permissionModeSource: 'builtin',
         modelProfiles: [],
         limits: definition.limits,
         harnesses: {
@@ -179,6 +181,8 @@ it('lists bound skills as rows and folds the other usable skills into one counte
       definitionHash: 'a'.repeat(64),
       inputHash: 'b'.repeat(64),
       mode: 'mock',
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
       modelProfiles: [],
       limits: definition.limits,
       harnesses: {

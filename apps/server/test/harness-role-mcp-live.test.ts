@@ -183,6 +183,7 @@ it.each(['edit', 'archive'] as const)(
     expect(lifecycle(selected.events, s.echo).map((event) => event.type)).toEqual([
       'tool.requested',
       'tool.allowed',
+      'tool.authorized',
       'tool.started',
       'tool.finished',
     ]);

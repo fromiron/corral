@@ -4,11 +4,11 @@
   "visibility": "public",
   "inertFallback": true,
   "status": "succeeded",
-  "lastSeq": 122,
+  "lastSeq": 130,
   "events": [
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_cae5a2eba9a283acc44689aa",
+      "eventId": "ref_6ea40bff9482865051ac2bdb",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 1,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -20,6 +20,8 @@
       "causedByEventIds": [],
       "type": "run.started",
       "payload": {
+        "permissionMode": "legacy",
+        "permissionModeSource": "builtin",
         "corralId": "ref_81f3527278593a59dec07576",
         "definitionHash": "a115e919fa54efb4cfcd962249ebdcdc556e7298e7b952dc1a1b73a43b50081f",
         "inputHash": "4237a422509c8f62cb01ee7444c8abb77a92baaf40791928b008294ce1f7d69f",
@@ -81,7 +83,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_a105de450b8b7b38415c9ddd",
+      "eventId": "ref_1fa3eb31cda53b9508affd5a",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 2,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -99,7 +101,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_ef1cb8cc5efb6664228ae991",
+      "eventId": "ref_dc5933e5c07a97899582f5c3",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 3,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -117,7 +119,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_8e7a83a3874326c43e5dbf8e",
+      "eventId": "ref_d298493d68ee46a1f8ad41a4",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 4,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -155,7 +157,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_64ca581dd942d349b570600d",
+      "eventId": "ref_fb4fa8c7c3b55afc3e012288",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 5,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -176,7 +178,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_deadc190e112c9f7adbf9ea1",
+      "eventId": "ref_c7bcfe24dcbaf72c2a7f79ba",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 6,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -203,7 +205,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_c3245f590f2a0cf253a7be32",
+      "eventId": "ref_bcd6226fbbf4116db656ef1c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 7,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -223,7 +225,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d7f352514b54990387ee75b7",
+      "eventId": "ref_28b1b5650cbe721bd378e870",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 8,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -244,7 +246,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_8e2104316aef831ec31b80d6",
+      "eventId": "ref_6a3e0b65c0ca36e3ac8c57a7",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 9,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -265,7 +267,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_0823c549626d94feefb753b4",
+      "eventId": "ref_baee6c077442ebbb362cc9d6",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 10,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -288,7 +290,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6ea40bff9482865051ac2bdb",
+      "eventId": "ref_bb5886cc36998c44db1bc6b4",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 11,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -309,7 +311,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_1fa3eb31cda53b9508affd5a",
+      "eventId": "ref_bd44281d4bfbc04b8b834862",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 12,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -327,7 +329,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_dc5933e5c07a97899582f5c3",
+      "eventId": "ref_67404afda189b3cb76227cb5",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 13,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -354,7 +356,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d298493d68ee46a1f8ad41a4",
+      "eventId": "ref_3ef3886fa1f093f38f8e63f4",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 14,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -372,7 +374,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_fb4fa8c7c3b55afc3e012288",
+      "eventId": "ref_0f70d1be5f9e6f5b86e2f182",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 15,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -392,7 +394,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_c7bcfe24dcbaf72c2a7f79ba",
+      "eventId": "ref_280068da913287727ae2a72b",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 16,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -411,7 +413,7 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_bcd6226fbbf4116db656ef1c",
+      "eventId": "ref_639853393977f61f8f4e373e",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 17,
       "recordedAt": "2026-10-15T00:00:00.000Z",
@@ -432,9 +434,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_28b1b5650cbe721bd378e870",
+      "eventId": "ref_89cb1954b2e41f3b9bddd9ee",
       "runId": "ref_92e2e0f777da6dbffc95346f",
       "runSeq": 18,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "attemptNo": 1,
+        "toolCallId": "ref_873dd2abffd3e3bbabc95f7b",
+        "fingerprint": "189bef2f3052b778c08889cc194625decf50bb03ab629e9d90d9437b758df98b",
+        "target": {
+          "tool": "ref_d304769423f672c5a8f0a64e",
+          "kind": "execution",
+          "id": "ref_acb9915f198452019ad9bb8a",
+          "argumentsHash": "b2dcddb821ed46fe07c2b0488d13e92b0d76102aef974e87851d7dc00ad2069f"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_ce61925f50026e7e9cb7e826",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 19,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -451,9 +485,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6a3e0b65c0ca36e3ac8c57a7",
+      "eventId": "ref_b5b4bd9fbb02c981c816a667",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 19,
+      "runSeq": 20,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -479,9 +513,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_baee6c077442ebbb362cc9d6",
+      "eventId": "ref_ec0bf41d65bb6187deefcfe2",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 20,
+      "runSeq": 21,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -499,9 +533,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_bb5886cc36998c44db1bc6b4",
+      "eventId": "ref_c111c98d96d5212f6927a824",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 21,
+      "runSeq": 22,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -517,9 +551,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_bd44281d4bfbc04b8b834862",
+      "eventId": "ref_43027ec39315b517ad9d7be7",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 22,
+      "runSeq": 23,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -537,9 +571,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_67404afda189b3cb76227cb5",
+      "eventId": "ref_c0851fecbfcf53300dee5969",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 23,
+      "runSeq": 24,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -556,9 +590,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_3ef3886fa1f093f38f8e63f4",
+      "eventId": "ref_be42c1b03d081e2916f8c291",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 24,
+      "runSeq": 25,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -577,9 +611,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_0f70d1be5f9e6f5b86e2f182",
+      "eventId": "ref_dc6feb79531d3fc2b593bd28",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 25,
+      "runSeq": 26,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_acb9915f198452019ad9bb8a",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_acb9915f198452019ad9bb8a",
+        "attemptNo": 1,
+        "toolCallId": "ref_de39036bce4cf1284cb5e65f",
+        "fingerprint": "d63153e2d6e3ec9d3a25702464b386d5525d92256c0e7ca08b88ae412bb28b98",
+        "target": {
+          "tool": "ref_f966e54be61e46421866c938",
+          "kind": "execution",
+          "id": "ref_acb9915f198452019ad9bb8a",
+          "argumentsHash": "7a30e4ad10d00e9acaf0de77e62f2f76905c8418bb54759dbe52e3830254fbfc"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_daafff46d7d5ad1759c545e5",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 27,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -596,9 +662,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_280068da913287727ae2a72b",
+      "eventId": "ref_1a1a4078b8a3cbf4a0a81485",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 26,
+      "runSeq": 28,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -615,9 +681,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_639853393977f61f8f4e373e",
+      "eventId": "ref_6cc3d5d83901c5edb0c2c814",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 27,
+      "runSeq": 29,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -633,9 +699,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_89cb1954b2e41f3b9bddd9ee",
+      "eventId": "ref_a7758078b571af37cee99705",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 28,
+      "runSeq": 30,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -653,9 +719,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_ce61925f50026e7e9cb7e826",
+      "eventId": "ref_9b6a8e60fb000be527a555e1",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 29,
+      "runSeq": 31,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -671,9 +737,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_b5b4bd9fbb02c981c816a667",
+      "eventId": "ref_9c0191413ad96d935ff49ecd",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 30,
+      "runSeq": 32,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -690,9 +756,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_ec0bf41d65bb6187deefcfe2",
+      "eventId": "ref_f8ff43592c330ef38b58f354",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 31,
+      "runSeq": 33,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -708,9 +774,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_c111c98d96d5212f6927a824",
+      "eventId": "ref_4f9db7abd9a19e4af8c66c9b",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 32,
+      "runSeq": 34,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -729,9 +795,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_43027ec39315b517ad9d7be7",
+      "eventId": "ref_d50e72ab959e9707479474ea",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 33,
+      "runSeq": 35,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -756,9 +822,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_c0851fecbfcf53300dee5969",
+      "eventId": "ref_40e3afdb34d85441ce42badb",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 34,
+      "runSeq": 36,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -776,9 +842,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_be42c1b03d081e2916f8c291",
+      "eventId": "ref_2504a6b4816f8b8c8028d43a",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 35,
+      "runSeq": 37,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -797,9 +863,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_dc6feb79531d3fc2b593bd28",
+      "eventId": "ref_6cb33b74db5f72a0364d0f67",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 36,
+      "runSeq": 38,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -818,9 +884,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_daafff46d7d5ad1759c545e5",
+      "eventId": "ref_a474e86ca8e579e0a3fcbba7",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 37,
+      "runSeq": 39,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -841,9 +907,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_1a1a4078b8a3cbf4a0a81485",
+      "eventId": "ref_eeae03eb8b4fd9220b897459",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 38,
+      "runSeq": 40,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -862,9 +928,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6cc3d5d83901c5edb0c2c814",
+      "eventId": "ref_f02a8edc6f922543a0d3f526",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 39,
+      "runSeq": 41,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -880,9 +946,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_a7758078b571af37cee99705",
+      "eventId": "ref_359cc6c7720fd30361464b3b",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 40,
+      "runSeq": 42,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -907,9 +973,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_9b6a8e60fb000be527a555e1",
+      "eventId": "ref_b80a57aec20be844224aa8ba",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 41,
+      "runSeq": 43,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -925,9 +991,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_9c0191413ad96d935ff49ecd",
+      "eventId": "ref_c828561a46e9a6caa76a0ac2",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 42,
+      "runSeq": 44,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -945,9 +1011,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_f8ff43592c330ef38b58f354",
+      "eventId": "ref_d7a53051f1d3889abe60b5e5",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 43,
+      "runSeq": 45,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -964,9 +1030,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_4f9db7abd9a19e4af8c66c9b",
+      "eventId": "ref_123f671b77bb9bcf2b3d980c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 44,
+      "runSeq": 46,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -985,9 +1051,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d50e72ab959e9707479474ea",
+      "eventId": "ref_25852c9e4906a583c24693c4",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 45,
+      "runSeq": 47,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "attemptNo": 1,
+        "toolCallId": "ref_1d231671d609a706672d1723",
+        "fingerprint": "4885dc6d05f849035ea1ceb226d8ad6fc53aa3c19c6f63d47594b400ad0d865c",
+        "target": {
+          "tool": "ref_d304769423f672c5a8f0a64e",
+          "kind": "execution",
+          "id": "ref_d74d57fcd09e5adb922c4b4f",
+          "argumentsHash": "48f7d64e430fad16dfe30776701e22a41851f331d5033cc5d68f9c0f4d377afc"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_633651cf346a508cbbc3611d",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 48,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1004,9 +1102,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_40e3afdb34d85441ce42badb",
+      "eventId": "ref_9590f9c597810de0697566d6",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 46,
+      "runSeq": 49,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1032,9 +1130,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_2504a6b4816f8b8c8028d43a",
+      "eventId": "ref_55b6dd62694face8cc064f93",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 47,
+      "runSeq": 50,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1052,9 +1150,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6cb33b74db5f72a0364d0f67",
+      "eventId": "ref_d701da73f924a0c7be0e0105",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 48,
+      "runSeq": 51,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1070,9 +1168,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_a474e86ca8e579e0a3fcbba7",
+      "eventId": "ref_040483451c913fa80f9f5da0",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 49,
+      "runSeq": 52,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1090,9 +1188,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_eeae03eb8b4fd9220b897459",
+      "eventId": "ref_db4e9778040a7b4cd914e1cb",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 50,
+      "runSeq": 53,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1109,9 +1207,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_f02a8edc6f922543a0d3f526",
+      "eventId": "ref_7a3b94d725ce71897883a855",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 51,
+      "runSeq": 54,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1130,9 +1228,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_359cc6c7720fd30361464b3b",
+      "eventId": "ref_d2929d7a4b1d32a3f13882b5",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 52,
+      "runSeq": 55,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_d74d57fcd09e5adb922c4b4f",
+        "attemptNo": 1,
+        "toolCallId": "ref_317ac2422bb8511b4637be04",
+        "fingerprint": "50cf322bd51decb4eaebdf82d036dc8cfe19df0db7703f8198c0c7ccc26235b9",
+        "target": {
+          "tool": "ref_f966e54be61e46421866c938",
+          "kind": "execution",
+          "id": "ref_d74d57fcd09e5adb922c4b4f",
+          "argumentsHash": "1f42938bab100d185758badfe571d246988506c623fbc6331f4b63455c9e055a"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_05cc363a1ee677a60216efc3",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 56,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1149,9 +1279,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_b80a57aec20be844224aa8ba",
+      "eventId": "ref_91212bf91a3bbc43a16d509c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 53,
+      "runSeq": 57,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1168,9 +1298,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_c828561a46e9a6caa76a0ac2",
+      "eventId": "ref_9d9a158423cc936fd0537f03",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 54,
+      "runSeq": 58,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1186,9 +1316,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d7a53051f1d3889abe60b5e5",
+      "eventId": "ref_e4f8dd821cb4070547ee6ec7",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 55,
+      "runSeq": 59,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1206,9 +1336,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_123f671b77bb9bcf2b3d980c",
+      "eventId": "ref_a2ea77ca41b52e9494157114",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 56,
+      "runSeq": 60,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1224,9 +1354,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_25852c9e4906a583c24693c4",
+      "eventId": "ref_f15596b5ba4a3396c14ad331",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 57,
+      "runSeq": 61,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1243,9 +1373,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_633651cf346a508cbbc3611d",
+      "eventId": "ref_f341e937f789da94fbe77d5b",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 58,
+      "runSeq": 62,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1261,9 +1391,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_9590f9c597810de0697566d6",
+      "eventId": "ref_cdc196c7e17de9ee4a4b56aa",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 59,
+      "runSeq": 63,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1288,9 +1418,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_55b6dd62694face8cc064f93",
+      "eventId": "ref_6994a5dd76eef3873f7f3308",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 60,
+      "runSeq": 64,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1331,9 +1461,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d701da73f924a0c7be0e0105",
+      "eventId": "ref_fe4e9f9ba0da6b069b39e698",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 61,
+      "runSeq": 65,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1350,9 +1480,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_040483451c913fa80f9f5da0",
+      "eventId": "ref_d0ef0333ed0b51227c55d2ec",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 62,
+      "runSeq": 66,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1388,9 +1518,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_db4e9778040a7b4cd914e1cb",
+      "eventId": "ref_d28cda20b6499911f3246ea6",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 63,
+      "runSeq": 67,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1409,9 +1539,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_7a3b94d725ce71897883a855",
+      "eventId": "ref_da20324436410d94ec794d49",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 64,
+      "runSeq": 68,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1436,9 +1566,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d2929d7a4b1d32a3f13882b5",
+      "eventId": "ref_cb104ab3666e238e26779cc8",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 65,
+      "runSeq": 69,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1456,9 +1586,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_05cc363a1ee677a60216efc3",
+      "eventId": "ref_7795c6bc298c999063c1977d",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 66,
+      "runSeq": 70,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1477,9 +1607,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_91212bf91a3bbc43a16d509c",
+      "eventId": "ref_79a2ace6893e5b87b9d6ae3a",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 67,
+      "runSeq": 71,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1498,9 +1628,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_9d9a158423cc936fd0537f03",
+      "eventId": "ref_6d75572321bc41a4febedbc6",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 68,
+      "runSeq": 72,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1526,9 +1656,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_e4f8dd821cb4070547ee6ec7",
+      "eventId": "ref_3e408784dececa8e4a93200f",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 69,
+      "runSeq": 73,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1547,9 +1677,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_a2ea77ca41b52e9494157114",
+      "eventId": "ref_b8079d172ed3e753ba58e096",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 70,
+      "runSeq": 74,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1565,9 +1695,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_f15596b5ba4a3396c14ad331",
+      "eventId": "ref_e2f973241efaf3ccca75dfd7",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 71,
+      "runSeq": 75,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1592,9 +1722,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_f341e937f789da94fbe77d5b",
+      "eventId": "ref_0dcc30afe92ba3b031e287af",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 72,
+      "runSeq": 76,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1610,9 +1740,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_cdc196c7e17de9ee4a4b56aa",
+      "eventId": "ref_5b2300a359f60609188a6beb",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 73,
+      "runSeq": 77,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1630,9 +1760,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6994a5dd76eef3873f7f3308",
+      "eventId": "ref_4e31b623eaebeae59b761107",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 74,
+      "runSeq": 78,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1649,9 +1779,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_fe4e9f9ba0da6b069b39e698",
+      "eventId": "ref_cb5cfd2e26e7e58adedf33c1",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 75,
+      "runSeq": 79,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1670,9 +1800,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d0ef0333ed0b51227c55d2ec",
+      "eventId": "ref_3a0d9f0a4e12ef630939ea0f",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 76,
+      "runSeq": 80,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "attemptNo": 1,
+        "toolCallId": "ref_c4e2230edbf80bd5aa3b63e0",
+        "fingerprint": "b14aa34f53bf3b0652b2ad83ef02280badccf67374ec69284a0bdf04b6ab7a29",
+        "target": {
+          "tool": "ref_d304769423f672c5a8f0a64e",
+          "kind": "execution",
+          "id": "ref_bc41537c2bd95b6b134d64a1",
+          "argumentsHash": "1f9616d0c200ceb05de055118184175724267c72ef9c5bd8b217b59a483df456"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_1190601534f9d39d01e84cbe",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 81,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1689,9 +1851,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_d28cda20b6499911f3246ea6",
+      "eventId": "ref_85a300bf13b2daf2a3cdb8bc",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 77,
+      "runSeq": 82,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1717,9 +1879,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_da20324436410d94ec794d49",
+      "eventId": "ref_e8e496eed29930cd263c1243",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 78,
+      "runSeq": 83,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1737,9 +1899,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_cb104ab3666e238e26779cc8",
+      "eventId": "ref_abdc48736451f48165dd73fb",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 79,
+      "runSeq": 84,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1755,9 +1917,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_7795c6bc298c999063c1977d",
+      "eventId": "ref_8fcb004dea991126af355813",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 80,
+      "runSeq": 85,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1775,9 +1937,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_79a2ace6893e5b87b9d6ae3a",
+      "eventId": "ref_aacec455fa9109d48038ad1e",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 81,
+      "runSeq": 86,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1794,9 +1956,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6d75572321bc41a4febedbc6",
+      "eventId": "ref_4340e60940730828f46c36b4",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 82,
+      "runSeq": 87,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1815,9 +1977,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_3e408784dececa8e4a93200f",
+      "eventId": "ref_e4bc0648776df772fc1ad22c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 83,
+      "runSeq": 88,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_bc41537c2bd95b6b134d64a1",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_bc41537c2bd95b6b134d64a1",
+        "attemptNo": 1,
+        "toolCallId": "ref_56630e70855cf397348596d7",
+        "fingerprint": "81c14c1dc4540746efeee13fde6de1b7328b7d1857203131bed4f41e30ca4e9b",
+        "target": {
+          "tool": "ref_f966e54be61e46421866c938",
+          "kind": "execution",
+          "id": "ref_bc41537c2bd95b6b134d64a1",
+          "argumentsHash": "e93fe68ba96d98a667c8867c2d03d606cc6e89bed45c9a585ecc2b12444fc0d4"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_333b93b40e4d128097fa5e9c",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 89,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1834,9 +2028,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_b8079d172ed3e753ba58e096",
+      "eventId": "ref_e900a2cd9c7f1c8b77218b5c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 84,
+      "runSeq": 90,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -1853,9 +2047,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_e2f973241efaf3ccca75dfd7",
+      "eventId": "ref_1fadf16b50579415d57af1b2",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 85,
+      "runSeq": 91,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1871,9 +2065,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_0dcc30afe92ba3b031e287af",
+      "eventId": "ref_763291d2878907e70690f075",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 86,
+      "runSeq": 92,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1891,9 +2085,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_5b2300a359f60609188a6beb",
+      "eventId": "ref_b7cb030aa71c016261f41bb8",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 87,
+      "runSeq": 93,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1909,9 +2103,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_4e31b623eaebeae59b761107",
+      "eventId": "ref_72a0ee278164686ef371f439",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 88,
+      "runSeq": 94,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1928,9 +2122,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_cb5cfd2e26e7e58adedf33c1",
+      "eventId": "ref_bb6eec16f7cae4405c8fe206",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 89,
+      "runSeq": 95,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1946,9 +2140,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_3a0d9f0a4e12ef630939ea0f",
+      "eventId": "ref_cd328a586b8c3bdaa87d3e4e",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 90,
+      "runSeq": 96,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1967,9 +2161,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_1190601534f9d39d01e84cbe",
+      "eventId": "ref_6a2dd5ad69ee1fd166abc754",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 91,
+      "runSeq": 97,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -1994,9 +2188,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_85a300bf13b2daf2a3cdb8bc",
+      "eventId": "ref_fbe2ea70d70b293847866e3d",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 92,
+      "runSeq": 98,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2014,9 +2208,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_e8e496eed29930cd263c1243",
+      "eventId": "ref_7679c9d6153a4f665f8a1aae",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 93,
+      "runSeq": 99,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2035,9 +2229,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_abdc48736451f48165dd73fb",
+      "eventId": "ref_86418f974c526ef4e521bfa0",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 94,
+      "runSeq": 100,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2056,9 +2250,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_8fcb004dea991126af355813",
+      "eventId": "ref_e373c820017ed540724a8adc",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 95,
+      "runSeq": 101,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2079,9 +2273,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_aacec455fa9109d48038ad1e",
+      "eventId": "ref_6113018ef5e190ee37ea089e",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 96,
+      "runSeq": 102,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2100,9 +2294,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_4340e60940730828f46c36b4",
+      "eventId": "ref_dcbe2fecc1c45f7de3cceda2",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 97,
+      "runSeq": 103,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2118,9 +2312,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_e4bc0648776df772fc1ad22c",
+      "eventId": "ref_15f15c03a0282a0bb85923ff",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 98,
+      "runSeq": 104,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -2145,9 +2339,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_333b93b40e4d128097fa5e9c",
+      "eventId": "ref_fbbd580c5468f02ac724d2b3",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 99,
+      "runSeq": 105,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2163,9 +2357,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_e900a2cd9c7f1c8b77218b5c",
+      "eventId": "ref_dfb98b6a20f1613e7362e9b5",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 100,
+      "runSeq": 106,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -2183,9 +2377,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_1fadf16b50579415d57af1b2",
+      "eventId": "ref_2fb2a976831613a893d062aa",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 101,
+      "runSeq": 107,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2202,9 +2396,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_763291d2878907e70690f075",
+      "eventId": "ref_4ac9d094d96f6e456932f3d5",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 102,
+      "runSeq": 108,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2223,9 +2417,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_b7cb030aa71c016261f41bb8",
+      "eventId": "ref_a76c37a15062cf852d2b138a",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 103,
+      "runSeq": 109,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "attemptNo": 1,
+        "toolCallId": "ref_f907a9029841d4ed383d45b2",
+        "fingerprint": "d3bce887040509e3ded10e32cb3bc5f5c0735d41dc27b536c1ddc96ecd8e23d7",
+        "target": {
+          "tool": "ref_d304769423f672c5a8f0a64e",
+          "kind": "execution",
+          "id": "ref_0971a213507154167c058d38",
+          "argumentsHash": "c0443a5b7018e1236aad3a70f53643a5b6ad6c630c434c6df0c036558ddbe89c"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_188527c8f4cbcdd03a4ae854",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 110,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2242,9 +2468,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_72a0ee278164686ef371f439",
+      "eventId": "ref_93594347415cf8d81dbf652d",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 104,
+      "runSeq": 111,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -2270,9 +2496,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_bb6eec16f7cae4405c8fe206",
+      "eventId": "ref_da179bff05631067c9249595",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 105,
+      "runSeq": 112,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2290,9 +2516,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_cd328a586b8c3bdaa87d3e4e",
+      "eventId": "ref_8ca11284bf8ce481e4c2c0c5",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 106,
+      "runSeq": 113,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2308,9 +2534,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6a2dd5ad69ee1fd166abc754",
+      "eventId": "ref_35018a06b328ea69e60f424e",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 107,
+      "runSeq": 114,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -2328,9 +2554,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_fbe2ea70d70b293847866e3d",
+      "eventId": "ref_b320f87fed49d6f6f1451d8c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 108,
+      "runSeq": 115,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2347,9 +2573,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_7679c9d6153a4f665f8a1aae",
+      "eventId": "ref_db36758464dec37dcca83fba",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 109,
+      "runSeq": 116,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2368,9 +2594,41 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_86418f974c526ef4e521bfa0",
+      "eventId": "ref_945287a00352a1dfebeb0218",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 110,
+      "runSeq": 117,
+      "recordedAt": "2026-10-15T00:00:00.000Z",
+      "actor": {
+        "kind": "runtime",
+        "id": "ref_bf24385098410391a81d92b2"
+      },
+      "executionId": "ref_0971a213507154167c058d38",
+      "causedByEventIds": [],
+      "type": "tool.authorized",
+      "payload": {
+        "executionId": "ref_0971a213507154167c058d38",
+        "attemptNo": 1,
+        "toolCallId": "ref_896af5b32d42b6d59950dc40",
+        "fingerprint": "9d9d399be4c3eb23ec27721ddc389a8fa2b148f7ce58c1ee41ef756c08e071e4",
+        "target": {
+          "tool": "ref_f966e54be61e46421866c938",
+          "kind": "execution",
+          "id": "ref_0971a213507154167c058d38",
+          "argumentsHash": "5e0b83d8504fffe2f3ffcdcdcc28c23719c1967f04086c7102f164733910933f"
+        },
+        "basis": {
+          "mode": "legacy",
+          "source": "builtin",
+          "policyVersion": "role-allowlist@1",
+          "kind": "mode"
+        }
+      }
+    },
+    {
+      "schemaVersion": "0.1",
+      "eventId": "ref_fea9ece458062a8ec7e18e52",
+      "runId": "ref_92e2e0f777da6dbffc95346f",
+      "runSeq": 118,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2387,9 +2645,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_e373c820017ed540724a8adc",
+      "eventId": "ref_b864e223fb7b04678d090456",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 111,
+      "runSeq": 119,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "agent",
@@ -2406,9 +2664,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_6113018ef5e190ee37ea089e",
+      "eventId": "ref_d2dd35194052a6ec98b5916e",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 112,
+      "runSeq": 120,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2424,9 +2682,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_dcbe2fecc1c45f7de3cceda2",
+      "eventId": "ref_fb820a390cc84f891eac06e9",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 113,
+      "runSeq": 121,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2444,9 +2702,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_15f15c03a0282a0bb85923ff",
+      "eventId": "ref_dca6acbb7872d0b2a06e84d4",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 114,
+      "runSeq": 122,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2462,9 +2720,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_fbbd580c5468f02ac724d2b3",
+      "eventId": "ref_3f12035615d0cf99d236303b",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 115,
+      "runSeq": 123,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2481,9 +2739,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_dfb98b6a20f1613e7362e9b5",
+      "eventId": "ref_83d0edd954152dcf0f39ad9c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 116,
+      "runSeq": 124,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2499,9 +2757,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_2fb2a976831613a893d062aa",
+      "eventId": "ref_624ea3c297800ae3905077b0",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 117,
+      "runSeq": 125,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2519,9 +2777,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_4ac9d094d96f6e456932f3d5",
+      "eventId": "ref_a1bda21f98553e6f03188abf",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 118,
+      "runSeq": 126,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2562,9 +2820,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_a76c37a15062cf852d2b138a",
+      "eventId": "ref_59a86969ff163f9736214e93",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 119,
+      "runSeq": 127,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2581,9 +2839,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_188527c8f4cbcdd03a4ae854",
+      "eventId": "ref_d7ec635c361ac880a8fe8a0d",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 120,
+      "runSeq": 128,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2599,9 +2857,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_93594347415cf8d81dbf652d",
+      "eventId": "ref_37c16157642945767fb8e4cd",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 121,
+      "runSeq": 129,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
@@ -2617,9 +2875,9 @@
     },
     {
       "schemaVersion": "0.1",
-      "eventId": "ref_da179bff05631067c9249595",
+      "eventId": "ref_c61a51c7e84704fea9c1587c",
       "runId": "ref_92e2e0f777da6dbffc95346f",
-      "runSeq": 122,
+      "runSeq": 130,
       "recordedAt": "2026-10-15T00:00:00.000Z",
       "actor": {
         "kind": "runtime",
