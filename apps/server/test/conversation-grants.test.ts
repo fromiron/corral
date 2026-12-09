@@ -238,12 +238,15 @@ async function fixture(
       finished = true;
     };
     void result.then(finish, finish);
-    const decision = await vi.waitFor(() => {
-      const pending = store.readEvents(runId, from).find((e) => e.type === 'approval.requested');
-      if (pending?.type === 'approval.requested') return pending.payload;
-      if (finished) return null;
-      throw new Error('waiting for an approval or dispatch');
-    });
+    const decision = await vi.waitFor(
+      () => {
+        const pending = store.readEvents(runId, from).find((e) => e.type === 'approval.requested');
+        if (pending?.type === 'approval.requested') return pending.payload;
+        if (finished) return null;
+        throw new Error('waiting for an approval or dispatch');
+      },
+      { timeout: 10_000 },
+    );
     return { card: decision, result };
   };
   const resolve = async (

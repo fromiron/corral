@@ -72,7 +72,7 @@ accepted → queued → attached_to_request → delivered
 
 ### 읽히지 못한 지시의 넘겨받기
 
-`queued`에서 `expired`가 된 `user` 지시 가운데 대상이 성공으로 끝난 것은 그 세션의 대기 요청으로 넘겨받는다. 지시의 기록은 `expired`로 남고 지우지 않는다. 대상이 실패한 경우, `not_delivered`, `delivery_unknown`, 그리고 `advice`·`corral` 지시는 넘겨받지 않는다. 화면의 표시와 시작 규칙은 [대화 입력 흐름](composer-flow.md#대기-요청과-넘겨받기)을 따른다.
+`queued`에서 `expired`가 된 `user` 지시 가운데 대상이 성공으로 끝난 것은 그 세션의 대기 요청으로 넘겨받는다. 대기 항목을 지금 넣기로 보낸 지시는 새 대기 항목을 만들지 않고 원래 항목으로 돌아간다. 지시의 기록은 `expired`로 남고 지우지 않는다. 대상이 실패한 경우, `not_delivered`, `delivery_unknown`, 그리고 `advice`·`corral` 지시는 넘겨받지 않는다. 화면의 표시와 시작 규칙은 [대화 입력 흐름](composer-flow.md#대기-요청과-넘겨받기)을 따른다.
 
 ## 3. 명령 receipt와 적용
 

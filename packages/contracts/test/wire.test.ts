@@ -33,6 +33,32 @@ describe('steer command parity with the seed command schema', () => {
   });
 });
 
+it('pins a queued steer to its item revision and attempt and takes content only from the queue', () => {
+  const command = {
+    schemaVersion: '0.1',
+    runId: 'run_one',
+    commandId: 'send_now',
+    type: 'steer_queued_entry',
+    payload: {
+      entryId: 'entry_one',
+      expectedEntryRevision: '1'.repeat(64),
+      targetExecutionId: 'writer',
+      attemptNo: 1,
+    },
+  };
+  for (const accepts of [seedCommand, (value: unknown) => RunCommand.safeParse(value).success]) {
+    expect(accepts(command)).toBe(true);
+    for (const fields of [
+      { attemptNo: 0 },
+      { expectedEntryRevision: 'bad' },
+      { text: 'replacement' },
+      { attachments: [] },
+      { permissionMode: 'auto' },
+    ])
+      expect(accepts({ ...command, payload: { ...command.payload, ...fields } })).toBe(false);
+  }
+});
+
 describe('RunEvent envelope', () => {
   const sample = {
     schemaVersion: '0.1',
