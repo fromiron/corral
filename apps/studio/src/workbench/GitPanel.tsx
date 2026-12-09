@@ -867,7 +867,11 @@ export function GitPanel({
           aria-describedby={heldBy}
           onClick={() => {
             if (pushRemote?.defaultBranch === push.branch && !keptInput(defaultPushKey(sessionId)))
-              setAsking({ ...push, head: head?.oid ?? null });
+              setAsking({
+                ...push,
+                count: 'publish' in push ? null : push.count,
+                head: head?.oid ?? null,
+              });
             else sendPush(push);
           }}
         >

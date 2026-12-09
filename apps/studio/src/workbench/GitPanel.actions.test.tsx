@@ -403,6 +403,20 @@ it('asks before pushing to the remote’s default branch, keeps by default, send
   expect(gitChange).toHaveBeenCalledTimes(2);
 });
 
+it('asks a first push to the default branch without a count: the commits the remote lacks are not the commits that branch gains', async () => {
+  const view = await mount({
+    gitStatus: vi.fn(async () => ({
+      ...status({ branch: 'develop', upstream: null }),
+      pushRemotes: [{ remote: 'origin', defaultBranch: 'develop', firstPushCommitCount: 1 }],
+    })),
+    gitChange: vi.fn(),
+  });
+  await view.press(t('pushCount', { count: 1 }));
+  expect(openDialog()?.textContent).toContain(t('pushDefault.title', { to: 'origin/develop' }));
+  expect(openDialog()?.textContent).toContain(t('pushDefault.unknown'));
+  expect(openDialog()?.textContent).not.toContain(t('pushDefault.count', { count: 1 }));
+});
+
 it('never guesses the default branch from a name: main is asked only when Git status names it the remote’s default', async () => {
   for (const read of [undefined, null, 'develop'] as const) {
     const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
