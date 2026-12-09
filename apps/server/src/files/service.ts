@@ -4383,7 +4383,7 @@ export class WorkspaceService implements FileTools {
           }
         : undefined;
     const now = async () => {
-      const tree = await this.lease(row.worktree_path, () => this.snapshotTree(row.worktree_path));
+      const tree = await this.snapshotTree(row.worktree_path);
       await this.pin(row.worktree_path, `refs/corral/${sessionId}/latest`, tree);
       return tree;
     };
@@ -6383,6 +6383,12 @@ export class WorkspaceService implements FileTools {
     const row = this.availableWorktree(sessionId);
     if (!row) return null;
     return this.lease(row.worktree_path, () => this.snapshotTree(row.worktree_path, isolation));
+  }
+
+  /** The worktree's tree as it stands, for a read: it does not wait for a command running in it. */
+  async treeAsItStands(sessionId: string, isolation?: 'linux-bwrap'): Promise<string | null> {
+    const row = this.availableWorktree(sessionId);
+    return row ? this.snapshotTree(row.worktree_path, isolation) : null;
   }
 
   async contentScope(sessionId: string, root?: string, tree?: string, arm?: string) {
@@ -11358,7 +11364,7 @@ export class WorkspaceService implements FileTools {
   async latestTree(sessionId: string): Promise<string | null> {
     const row = this.worktree(sessionId);
     if (!row) return null;
-    const tree = await this.lease(row.worktree_path, () => this.snapshotTree(row.worktree_path));
+    const tree = await this.snapshotTree(row.worktree_path);
     await this.pin(row.worktree_path, `refs/corral/${sessionId}/latest`, tree);
     return tree;
   }

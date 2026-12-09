@@ -2066,3 +2066,46 @@ it('shows what a remembered session choice falls back to without changing the ch
     default: { mode: 'accept_edits', source: 'project' },
   });
 });
+
+it('reading the working copy does not wait for a command that is running in it', async () => {
+  const s = await fixture();
+  const run = await s.start(s.sessionId);
+  const call = await s.begin(run, {
+    command: 'node -e "setInterval(()=>{},1000)"',
+    timeoutMs: 60000,
+  });
+  if (!call.card) throw new Error('expected the command to ask first');
+  void s.resolve(run, call.card, 'once');
+  const operationId = await vi.waitFor(
+    () => {
+      const row = s.db.prepare("SELECT id FROM command_operations WHERE state='running'").get() as
+        | { id: string }
+        | undefined;
+      if (!row) throw new Error('the command has not started');
+      return row.id;
+    },
+    { timeout: 10_000 },
+  );
+  const session = '/sessions/' + s.sessionId;
+  const reads = [
+    session + '/changes?scope=run&runId=' + run,
+    session + '/changes?scope=session&group=run',
+    session + '/decisions',
+    session + '/proof-brief',
+    session + '/verifications',
+    session + '/integration-plan',
+  ];
+  const answered = await Promise.all(
+    reads.map((path) =>
+      Promise.race([
+        s.http(path).then((response: Response) => path + ' ' + response.status),
+        new Promise((done) => setTimeout(() => done(path + ' waiting'), 5_000)),
+      ]),
+    ),
+  );
+  expect(answered).toEqual(reads.map((path) => path + ' 200'));
+  expect(await s.workspaces.stopCommand(s.sessionId, operationId)).toMatchObject({
+    state: 'cancelled',
+    cleanupConfirmed: true,
+  });
+}, 60_000);

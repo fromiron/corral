@@ -4096,7 +4096,7 @@ async function createCorralServer(
   );
   app.get<SessionParams>('/api/v1/sessions/:sessionId/verifications', async (request, reply) => {
     try {
-      const tree = await files.currentTree(request.params.sessionId);
+      const tree = await files.treeAsItStands(request.params.sessionId);
       return files.verifications(request.params.sessionId, tree);
     } catch (error) {
       return workspaceFail(reply, error);
