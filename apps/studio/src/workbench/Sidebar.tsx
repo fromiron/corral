@@ -1,6 +1,6 @@
 import type { InboxItemView } from '@corral/client';
 import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { type Presence, sessionGroupOf } from '@corral/react';
+import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
 import {
   Button,
   ContextMenu,
@@ -111,6 +111,7 @@ const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal'
 export function useCorralSidebar() {
   const { repository, transport, workspaces, terminals } = useServices();
   const td = useTranslations('Desktop');
+  const failureText = useFailureText();
   const navigate = useNavigate();
   const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
@@ -202,11 +203,12 @@ export function useCorralSidebar() {
               .catch(() => {});
         }
       } catch (failure) {
-        if (currentRead()) setError(failure instanceof Error ? failure.message : String(failure));
+        if (currentRead())
+          setError(failureSentence(failure) === 'session' ? null : failureText(failure));
       }
     });
     return watcher.dispose;
-  }, [repository, transport, workspaces, terminals, current, href, version, td]);
+  }, [repository, transport, workspaces, terminals, current, href, version, td, failureText]);
   useEffect(() => {
     if (!desktop?.onNotification || !workspaces) return;
     let version = 0;
@@ -288,6 +290,7 @@ export const Sidebar = memo(function Sidebar({
   const ts = useTranslations('Sessions');
   const shell = useTranslations('Shell');
   const studio = useTranslations('Studio');
+  const failureText = useFailureText();
   const ago = useSessionAge();
   const profiles = useModelProfiles();
   const connected = Boolean(profiles?.some((p) => p.available));
@@ -476,7 +479,7 @@ export const Sidebar = memo(function Sidebar({
         expectedRevision: session.revision,
       });
       if (!result.ok) {
-        setError(result.message);
+        setError(failureText(result));
         return false;
       }
       setEditing(null);
@@ -484,7 +487,7 @@ export const Sidebar = memo(function Sidebar({
       await router.invalidate();
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(failureText(e));
       return false;
     } finally {
       setBusy(false);

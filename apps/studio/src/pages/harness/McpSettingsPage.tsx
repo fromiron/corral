@@ -9,6 +9,11 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { CHOSEN_BUTTON_ROW } from '../../workbench/chosenRow.ts';
 import { useManagementConfirmation } from '../../workbench/harness/ConfirmAction.tsx';
+import {
+  HarnessRefusal,
+  type HarnessRefusalState,
+  useHarnessRefusal,
+} from '../../workbench/harness/HarnessRefusal.tsx';
 import { McpConnection } from '../../workbench/harness/McpConnection.tsx';
 import { McpEditor, mcpDraft } from '../../workbench/harness/McpEditor.tsx';
 import { operationId } from '../../workbench/harness/Target.tsx';
@@ -48,8 +53,9 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
   const [probe, setProbe] = useState<McpProbeResult | null>(null);
   const [pendingEnabled, setPendingEnabled] = useState<{ id: string; value: boolean } | null>(null);
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
+    [refusal, setRefusal] = useState<HarnessRefusalState | null>(null),
     [version, refresh] = useState(0);
+  const refused = useHarnessRefusal();
   const active = useRef(true),
     add = useRef<HTMLButtonElement>(null);
   const selected = config?.mcpServers?.find((server) => server.id === selection);
@@ -85,12 +91,12 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
           setLoaded(true);
         }
       },
-      (e) => owned && setError(e.message),
+      (e) => owned && setRefusal(refused(e)),
     );
     return () => {
       owned = false;
     };
-  }, [api, projectId, version]);
+  }, [api, projectId, version, refused]);
   useEffect(() => {
     let owned = true;
     void config?.revision;
@@ -99,17 +105,17 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
     if (selection)
       void api.mcpUsages(projectId, selection).then(
         (value) => owned && setUsages(value),
-        (e) => owned && setError(e.message),
+        (e) => owned && setRefusal(refused(e)),
       );
     return () => {
       owned = false;
     };
-  }, [api, projectId, selection, config?.revision]);
+  }, [api, projectId, selection, config?.revision, refused]);
   const runSettingsTask = useSettingsTask(`project-tools:${projectId}`);
 
   async function work(action: () => Promise<ProjectToolConfigRevision>) {
     setBusy(true);
-    setError('');
+    setRefusal(null);
     try {
       const saved = await runSettingsTask(action);
       if (active.current) {
@@ -118,7 +124,7 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
         refresh((n) => n + 1);
       }
     } catch (e) {
-      if (active.current) setError(e instanceof Error ? e.message : String(e));
+      if (active.current) setRefusal(refused(e));
     } finally {
       if (active.current) {
         setBusy(false);
@@ -164,14 +170,7 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
           </Button>
         )}
       </section>
-      {error ? (
-        <p role="alert" className="text-body text-danger">
-          {error}{' '}
-          <Link {...navigation.link('workspace')} className="text-primary">
-            {h('manageChecks')}
-          </Link>
-        </p>
-      ) : null}
+      {refusal ? <HarnessRefusal refusal={refusal} /> : null}
       <div className="flex flex-col gap-6 empty:hidden">
         {none ? null : (
           <section className="settings-list max-h-80 overflow-y-auto" aria-label={t('mcp')}>
@@ -363,7 +362,7 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
                                 item.fingerprint!,
                                 item.configRevision,
                               )
-                              .catch((e) => setError(e.message)),
+                              .catch((e) => setRefusal(refused(e))),
                         );
                       }}
                     >

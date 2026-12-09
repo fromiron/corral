@@ -10,6 +10,7 @@ import messages from '../../../packages/react/src/messages/en.json' with { type:
 import ko from '../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { Palette, ShortcutTable } from './CommandPalette.tsx';
 import { setCommands } from './commandRegistry.ts';
+import { readShortcutBindings, writeShortcutBindings } from './shortcutBindings.ts';
 import { composerCommands } from './workbench/session/composer/commands.ts';
 
 const fixture = vi.hoisted(() => ({
@@ -481,6 +482,40 @@ it('lists shortcuts with a keycap per key, and names a key button by the keys it
   expect(stash?.closest('section')?.querySelector('h3')?.textContent).toBe('Request input');
   expect(stash?.nextElementSibling?.textContent).toBe('Ctrl+S');
   expect(stash?.nextElementSibling?.querySelector('button')).toBeNull();
+});
+
+it('asks before clearing changed shortcuts, keeps them on "Keep them", and offers no reset when none changed', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  disposals.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    writeShortcutBindings({});
+  });
+  const table = (
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <ShortcutTable editable />
+    </IntlProvider>
+  );
+  const named = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === name,
+    );
+  await act(async () => root.render(table));
+  expect(named('Reset shortcuts')).toBeUndefined();
+  const custom = { palette: { key: 'j', mod: true, alt: false, shift: false } };
+  await act(async () => writeShortcutBindings(custom));
+  await act(async () => named('Reset shortcuts')?.click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    'Reset 1 changed shortcut to the default?',
+  );
+  expect(readShortcutBindings()).toEqual(custom);
+  await act(async () => named('Keep them')?.click());
+  expect(readShortcutBindings()).toEqual(custom);
+  await act(async () => named('Reset shortcuts')?.click());
+  await act(async () => named('Reset')?.click());
+  expect(readShortcutBindings()).toEqual({});
 });
 
 const optionNamed = (container: HTMLElement, name: string) =>

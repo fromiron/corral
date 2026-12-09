@@ -31,7 +31,7 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
     { id: string; label: string; kind: PreviewOutput['kind'] }[]
   >([]);
   const [operationId, select] = useState('');
-  const [port, setPort] = useState('5173');
+  const [typedPort, setPort] = useState<string | null>(null);
   const [opened, setOpened] = useState<{
     context: typeof context;
     lease: WorkspacePreview;
@@ -46,6 +46,7 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
   const shared = useLivePreviews();
   const candidates =
     (tabs || desktop) && shared?.sessionId === sessionId ? shownCandidates(shared) : [];
+  const port = typedPort ?? String(candidates.length === 1 ? candidates[0]?.port : 5173);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new destination must not inherit the previous pending state.
   useEffect(() => {
     setPending(false);

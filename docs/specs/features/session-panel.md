@@ -241,7 +241,7 @@
 
 ### 주소와 기억
 
-- 틀이 읽는 주소 매개변수는 `panel`, `run`, `view`, `result`, `execution`, `artifact`, `atSeq`, `terminal`, `review`, `brief`, `scope`, `runId`, `file`, `target`, `corral`, `browser`, `merge`, `message`, `delegationRun`, `delegationTask`, `respond`, `advice`, `compose`다. `panel`은 [탭](#탭)의 표대로 선택한 탭을 가리키고, 나머지가 그 탭 안에서 뜻하는 것은 그 화면의 명세가 정한다.
+- 틀이 읽는 주소 매개변수는 `panel`, `run`, `view`, `result`, `execution`, `artifact`, `atSeq`, `event`, `terminal`, `review`, `brief`, `scope`, `runId`, `file`, `target`, `corral`, `browser`, `merge`, `message`, `delegationRun`, `delegationTask`, `respond`, `advice`, `compose`다. `panel`은 [탭](#탭)의 표대로 선택한 탭을 가리키고, 나머지가 그 탭 안에서 뜻하는 것은 그 화면의 명세가 정한다.
 - `panel`이 있으면 패널이 열려 있고 그 탭이 선택돼 있다(하단 도크에서 여는 `panel`은 아래의 도크 규칙을 따른다). `compose`가 있으면 패널은 닫힘이고 탭은 남는다. 둘 다 있으면 `panel`을 따른다. 틀이 바꿔 쓴 주소는 언제나 둘 가운데 하나를 갖는다. 탭 없이 열린 패널의 주소는 `compose`이므로, 새로 고치거나 그 주소로 돌아오면 패널은 닫힘이다.
 - `panel`도 `compose`도 없는 주소는 다른 매개변수가 무엇이든 둘 다 없는 주소다. `respond`가 있는 주소는 `panel`을 싣고 있어도 둘 다 없는 주소로 센다. 둘 다 없는 주소로 대화에 **들어오면**(다른 화면에서 오거나 앱을 열 때) 그 대화가 기억한 모습을 되살리고, 주소를 그 모습으로 바꿔 쓴다(기록을 쌓지 않는다). 이때 그 주소의 다른 틀 매개변수는 버린다(`message`는 아래 규칙대로 남는다). `settings`처럼 틀이 읽지 않는 매개변수는 건드리지 않는다. 틀이 주소를 고쳐 쓰는 것은 설정 대화상자를 떠나는 일이 아니므로, 저장하지 않은 설정이 있어도 떠날지 묻지 않는다. 대화를 여는 앱 안의 링크(사이드바, 경로의 세션 메뉴, 프로젝트 화면의 대화 목록, 명령 팔레트와 세션 찾기)는 둘 다 없이 연다. 되살리기는 들어올 때만 하고 뒤로 · 앞으로 가기에서는 하지 않는다.
 - `message` 자체는 탭을 고르지 않는다. 주소에 `panel`도 있으면 그 주소는 `panel`이 있는 주소이고, `panel`이 위 규칙대로 그 탭을 고르며 대화는 그 메시지에 놓인다. 아래는 `panel` 없는 `message`의 일이다. 이미 그 대화에 있는 동안 따라간 `message`는 [대화를 앞으로 가져오고](#대화를-앞으로-가져오기) 대화를 그 메시지에 둔다. 밖에서 `message` 주소로 들어오면 매개변수 없는 주소처럼 먼저 되살리고, 그다음 같은 일을 한다. 대화 안에서 메시지 자리를 잡으면 주소에 `message`만 더한다.

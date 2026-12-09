@@ -1,5 +1,6 @@
 import { ApiError } from '@corral/client';
 import type { ProjectSummary } from '@corral/core';
+import { useFailureText } from '@corral/react';
 import {
   type AnswerHost,
   AnswerHostContext,
@@ -490,6 +491,7 @@ export function NotFoundView() {
 
 export function ErrorView({ error }: ErrorComponentProps) {
   const t = useTranslations('Studio');
+  const failureText = useFailureText();
   const router = useRouter();
   if (error instanceof ApiError && error.code === 'SESSION_INVALID') return <SessionMissingView />;
   return (
@@ -499,7 +501,7 @@ export function ErrorView({ error }: ErrorComponentProps) {
           ? t('tooManyRequests')
           : error instanceof ServerUnreachable
             ? error.message
-            : t('error', { message: error instanceof Error ? error.message : String(error) })}
+            : failureText(error, t('pageFailed'))}
       </h2>
       <div className="flex gap-2">
         <Button variant="tertiary" size="compact" onClick={() => router.invalidate()}>

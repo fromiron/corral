@@ -259,3 +259,114 @@ it(
     expect(viewed).toEqual([3]);
   },
 );
+
+const draftV1: RunProjection['artifacts'][string] = {
+  artifactVersionId: 'draft_v1',
+  artifactId: 'draft',
+  version: 1,
+  parentVersionId: null,
+  name: 'Draft',
+  contract: 'text',
+  contentHash: 'sha256:draft',
+  byteLength: 12,
+  authorExecutionId: 'exec_a',
+  modelCallId: null,
+  contextSnapshotId: null,
+  submitted: true,
+  configRevision: 0,
+  criteriaVersionId: null,
+  inputArtifactVersionIds: [],
+};
+
+function defaulted(runSeq: number): RunEvent {
+  return {
+    schemaVersion: '0.1',
+    eventId: `evt_${runSeq}`,
+    runId: 'run_events',
+    runSeq,
+    recordedAt: new Date(Date.UTC(2026, 10, 7, 0, 2, 0)).toISOString(),
+    causedByEventIds: [],
+    actor: { kind: 'runtime', id: 'coordinator' },
+    type: 'workflow.default_selected',
+    payload: {
+      activationId: 'act_review',
+      nodeId: 'review',
+      iterationId: null,
+      splitActivationId: null,
+      armIndex: null,
+      attemptNo: 1,
+      controlRevision: 0,
+      site: 'review',
+      reasonCode: 'review_recheck_once',
+      action: 'take_revise',
+      evidenceRefs: [
+        { kind: 'artifact', id: 'draft_v1' },
+        { kind: 'check_result', id: 'check_result_1' },
+        { kind: 'check_result', id: 'check_result_2' },
+      ],
+    },
+  } as RunEvent;
+}
+
+function renderDefaulted(
+  props: { selectedSeq?: number; onOpenArtifact?: (id: string) => void } = {},
+) {
+  const { definition } = researchTeamDraft();
+  const session = sessionStore({
+    runId: 'run_events',
+    definition,
+    projection: projectionWith({
+      startedAt: '2026-11-07T00:00:00.000Z',
+      executions: { exec_a: execution('exec_a', 'write'), exec_b: execution('exec_b', 'write', 2) },
+      executionOrder: ['exec_a', 'exec_b'],
+      artifacts: { draft_v1: draftV1 },
+    }),
+    events: [event(1, 'exec_a', 0), event(2, 'exec_b', 65), defaulted(3)],
+  });
+  const ui = (next: typeof props) => (
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <Timeline fill headed={false} session={session} {...next} />
+    </IntlProvider>
+  );
+  const view = render(ui(props));
+  return { rerender: (next: typeof props) => view.rerender(ui(next)) };
+}
+
+const chosenSeq = () =>
+  screen
+    .getAllByTestId('timeline-row')
+    .find((row) => within(row).getByRole('button').getAttribute('aria-pressed') === 'true')?.dataset
+    .seq;
+
+it('says a default path as a sentence and lists the evidence it used in words', async () => {
+  const opened: string[] = [];
+  renderDefaulted({ onOpenArtifact: (id) => opened.push(id) });
+  const row = screen.getAllByTestId('timeline-row')[2] as HTMLElement;
+  expect(row.textContent).toContain(messages.Events.defaultPath.reviewRecheck);
+  await act(async () => fireEvent.click(within(row).getByRole('button')));
+  const evidence = within(screen.getByTestId('timeline-selected')).getByRole('region', {
+    name: 'Evidence used',
+  });
+  expect(evidence.textContent).toContain('Result · Draft v1');
+  expect(evidence.textContent).toContain('Check result · 2');
+  expect(evidence.textContent).not.toContain('draft_v1');
+  expect(evidence.textContent).not.toContain('check_result_1');
+  await act(async () =>
+    fireEvent.click(within(evidence).getByRole('button', { name: 'Open Draft v1' })),
+  );
+  expect(opened).toEqual(['draft_v1']);
+});
+
+it('an event chosen from outside opens chosen, even when the filters hid it', SLOW, async () => {
+  const user = userEvent.setup();
+  const { rerender } = renderDefaulted();
+  await user.click(screen.getByRole('combobox', { name: 'Actor' }));
+  await user.click(await screen.findByRole('option', { name: 'Agent' }, SLOW));
+  expect(screen.getAllByTestId('timeline-row')).toHaveLength(2);
+  rerender({ selectedSeq: 3 });
+  expect(screen.getAllByTestId('timeline-row')).toHaveLength(3);
+  expect(chosenSeq()).toBe('3');
+  expect(screen.getByTestId('timeline-selected').textContent).toContain(
+    messages.Events.defaultPath.reviewRecheck,
+  );
+});

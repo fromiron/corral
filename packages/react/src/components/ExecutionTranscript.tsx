@@ -14,6 +14,7 @@ import type { PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
 import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import { isPermissionReason, toolReasonSentence } from '../run/tool-reason.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { AdviceBlock } from './AdviceLine.tsx';
 import { FailureNotice } from './FailureNotice.tsx';
@@ -266,7 +267,11 @@ function useToolCalls(
   const basis = useToolBasis();
   return tools.map((tool) => {
     const detailContent = ownBasis ? basis.detail(tool) : null;
-    const error = basis.reason(tool);
+    const error = tool.detail
+      ? isPermissionReason(tool.detail)
+        ? basis.reason(tool)
+        : t(`toolReason.${toolReasonSentence(tool.detail)}`)
+      : null;
     return {
       id: tool.toolCallId,
       name: tool.name,
