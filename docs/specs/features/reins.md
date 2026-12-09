@@ -6,8 +6,6 @@
 
 ## 1. 세 단어의 정의
 
-[대기 요청의 지금 넣기](composer-flow.md#대기-요청과-넘겨받기)로 목표 작업에 합류한 지시는 그 시도에만 적용하고 목표 기준 판은 보존한다.
-
 | 단어 | 성립 조건 | 근거 사실(event) | 성립하지 않는 것 |
 |---|---|---|---|
 | **접수(accepted)** | Coordinator가 명령의 세션·대상·schema·revision을 검증하고, 명령과 event를 한 트랜잭션으로 commit했다 | receipt `status=accepted`와 `acceptedSeq`, `directive.accepted` / `patch.committed` / `cancel.requested` | HTTP 202 응답 자체. 적용·전달·종료 |
