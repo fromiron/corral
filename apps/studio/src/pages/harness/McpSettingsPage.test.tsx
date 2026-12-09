@@ -527,3 +527,18 @@ it('finishes private sign-in on a saved server and resumes its receipt without p
   expect(view.querySelector('details')?.textContent).not.toContain('fixture-ref');
   expect(view.textContent).toContain('Ready for the next run');
 });
+
+it('offers a receipt read retry without presenting a legacy setup step when the record is unavailable', async () => {
+  navigation.item = 'docs';
+  api.projectTools.mockResolvedValue(SAVED);
+  api.mcpAddReceipts
+    .mockRejectedValueOnce(new Error('fixture-private-error'))
+    .mockResolvedValue({ receipts: [receipt] });
+  const view = await open();
+  expect(view.textContent).toContain('Could not read the add receipt.');
+  expect(view.textContent).not.toContain('fixture-private-error');
+  expect(view.textContent).not.toContain(messages.Harness.mcpStepStyle);
+  await pressNamed('Retry', view);
+  expect(view.querySelector('details')?.textContent).toContain('Usable at the time');
+  expect(api.addProjectMcp).not.toHaveBeenCalled();
+});

@@ -326,7 +326,7 @@ export function McpConnection({
                     </ul>
                   </section>
                 </>
-              ) : !authentication ? (
+              ) : !authentication && launch.trustedAt ? (
                 trustAction
               ) : null}
               {server.transport === 'http' &&

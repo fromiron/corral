@@ -4063,6 +4063,7 @@
     "notVerified": "이 컴퓨터에서 확인되지 않음"
   },
   "ProjectMcpAdd": {
+    "readFailed": "추가 기록을 읽지 못했습니다.",
     "input": "서버 URL 또는 명령",
     "invalid": "서버 URL, 실행 명령 또는 MCP 서버 설정 하나를 입력하세요.",
     "credentials": "인증 정보 없이 서버 하나만 붙여 넣으세요",

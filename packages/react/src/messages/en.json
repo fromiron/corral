@@ -4063,6 +4063,7 @@
     "notVerified": "Not verified on this computer"
   },
   "ProjectMcpAdd": {
+    "readFailed": "Could not read the add receipt.",
     "input": "Server URL or command",
     "invalid": "Enter a server URL, command, or one MCP configuration.",
     "credentials": "Paste one server without credentials",

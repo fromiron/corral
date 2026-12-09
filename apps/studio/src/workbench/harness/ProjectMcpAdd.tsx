@@ -246,7 +246,7 @@ export function ProjectMcpAdd({
                   variant="ghost"
                   size="compact"
                   aria-pressed={selected}
-                  className="max-w-full flex-wrap aria-pressed:bg-accent"
+                  className="h-auto min-h-7 max-w-full flex-wrap justify-start whitespace-normal text-start aria-pressed:bg-accent"
                   onClick={() => {
                     setTargets(
                       selected

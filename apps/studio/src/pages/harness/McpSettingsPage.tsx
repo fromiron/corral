@@ -78,6 +78,8 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
       ? [liveReceipt, ...savedRecords]
       : savedRecords;
   const latest = additions[0] ?? null;
+  const legacy = records.state === 'ready' && !latest;
+  const addText = useTranslations('ProjectMcpAdd');
   const currentReceipt =
     latest &&
     selected?.enabled !== false &&
@@ -269,13 +271,24 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
                 >
                   {t('edit')}
                 </Button>
-                {!latest ? (
+                {legacy ? (
                   <Button variant="tertiary" render={<Link {...navigation.link('harness')} />}>
                     {n('connectWorkStyle')}
                   </Button>
                 ) : null}
               </div>
             </section>
+            {records.state === 'failed' && !latest ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-2 text-caption text-danger"
+              >
+                {addText('readFailed')}
+                <Button variant="tertiary" size="compact" onClick={() => refresh((n) => n + 1)}>
+                  {addText('tryAgain')}
+                </Button>
+              </div>
+            ) : null}
             {latest ? (
               <McpSavedAdd
                 key={selected.id + ':' + latest.commandId}
@@ -310,9 +323,9 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
                   );
                 }}
               />
-              {!latest ? <p className="text-caption">{t('mcpEnableHint')}</p> : null}
+              {legacy ? <p className="text-caption">{t('mcpEnableHint')}</p> : null}
             </div>
-            {!latest ? (
+            {legacy ? (
               <McpConnection
                 key={`${config.revision}:${selected.id}`}
                 api={api}
