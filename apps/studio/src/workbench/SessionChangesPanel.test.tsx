@@ -39,6 +39,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
   useRouterState: ({ select }: { select: (state: { location: { href: string } }) => string }) =>
     select({ location: { href: fixture.href } }),
+  useNavigate: () => vi.fn(),
 }));
 vi.mock('../pages/FilesViews.tsx', () => ({
   WorkingCopyPanel: () => <span>copy preparation</span>,
