@@ -602,6 +602,7 @@ it('feeds both badges the union of project rows, including queued requests and u
     const added = await s.repo.addSessionEntry(sid, { state: 'queued', intent: 'queue', text });
     assert(added.ok);
   }
+  s.db.prepare('UPDATE work_sessions SET auto_start=0 WHERE id=?').run(sid);
   for (const status of ['paused', 'awaiting_user', 'pausing', 'failed']) {
     s.db
       .prepare(`INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)

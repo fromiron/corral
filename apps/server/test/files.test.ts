@@ -2966,10 +2966,13 @@ describe('review, applying and reverting', () => {
     db.prepare("UPDATE work_sessions SET entries_json=? WHERE id='session_1'").run(
       JSON.stringify([{ state: 'queued', text: 'next' }]),
     );
-    expect(readInbox(db, { sessionId: 'session_1' }).map((i) => i.kind)).toEqual([
-      'decision',
-      'queued',
-    ]);
+    const kinds = () => readInbox(db, { sessionId: 'session_1' }).map((i) => i.kind);
+    expect(kinds()).toEqual(['decision']);
+    db.prepare("UPDATE work_sessions SET auto_start=0 WHERE id='session_1'").run();
+    expect(kinds()).toEqual(['decision', 'queued']);
+    db.prepare("UPDATE work_sessions SET auto_start=1 WHERE id='session_1'").run();
+    db.prepare("UPDATE runs SET status='succeeded' WHERE id='run_1'").run();
+    expect(kinds()).toEqual(['queued']);
   });
 });
 
