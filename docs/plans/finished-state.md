@@ -93,8 +93,8 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 | ID | 항목 | 주체 | 상태 |
 |---|---|---|---|
-| M2-1 | A-2 허용은 대화 동안: 승인 카드의 "이 대화 동안 허용", 같은 대화의 다음 실행에서 다시 쓰기, 보기와 거두기 | 작업자 P | 설계 리뷰: 고쳐서 수락(지적 2). 구현 중. M2-2보다 먼저 따로 병합한다(단계 0071) |
-| M2-2 | A-1 원본 폴더에서 직접 일하는 대화의 기본 권한 | 작업자 P | 설계 리뷰: 고쳐서 수락(지적 1, 되돌릴 지점이 없을 때는 한 번 묻기). M2-1이 병합된 뒤 구현 |
+| M2-1 | A-2 허용은 대화 동안: 승인 카드의 "이 대화 동안 허용", 같은 대화의 다음 실행에서 다시 쓰기, 보기와 거두기 | 작업자 P | 병합됨(`16581d44c`, 단계 0071). 계약은 3절. 구현 리뷰 대기(M2-2·M2-3과 함께). 사람을 부른 횟수는 아직 1 / 3 / 2(직접 모드는 M2-2가 바꾼다) |
+| M2-2 | A-1 원본 폴더에서 직접 일하는 대화의 기본 권한 | 작업자 P | 설계 리뷰: 고쳐서 수락(지적 1, 되돌릴 지점이 없을 때는 한 번 묻기). 구현 중(설계는 `feat/direct-folder-request-restore-design` `6a71b47c9`에서 가져온다) |
 | M2-3 | A-3 신뢰를 한 겹으로: 사람이 더한 도구는 따로 묻지 않고, 저장소가 준 실행 설정은 내용의 digest에 한 번 | 작업자 T | 설계 리뷰: 고쳐서 수락(지적 3·4). 구현 중(단계 0072, 0071 뒤에 적용) |
 | M2-4 | A-6 "확인 필요"는 멈춘 것만 | 미정 | 대기. 끝난 뒤의 항목을 빼는 일은 A-5(결과 묶음)가 그것들을 먼저 보인 뒤에 한다 |
 | M2-화면 | 위 항목의 화면 | UI/UX | 대기(묶음 1 화면 뒤) |
@@ -185,6 +185,18 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 새 필드는 원격에 접속하지 않는다. Corral 리베이스 뒤의 바뀐 이력 올리기 미리보기는 지금처럼 따로 원격을 확인한다.
 - Git 작업 영수증의 출력: 300자(UTF-16 단위) 안에서 끝 쪽의 온전한 줄들을 본래 순서로 남긴다. 한도를 넘는 줄은 통째로 빼고, 맞는 줄이 없으면 기본 실패 문장을 쓴다. 경로와 자격 증명은 공용 가림을 지난다.
 - 제목에서 쓸 글자가 나오지 않는 대화(한글만인 제목 등)의 브랜치는 `corral/session-<해시 6자>`다.
+
+#### 대화 동안 허용 (M2-1, 작업자 P) — 병합됨
+
+- 승인 카드: `approval.requested.tool.allowScopes`와 기다리는 승인의 `tool.allowScopes`가 `['once'] | ['once', 'conversation']`. 둘째 단추는 `conversation`이 있을 때만. 이름 붙은 묻기 규칙은 매번 묻고, 비밀 요청은 제 한 번짜리 응답을 쓴다.
+- 결정: `resolve_approval.payload.scope?: 'once' | 'conversation'`, 없으면 `once`. `run`이나 내놓지 않은 범위는 `SCHEMA_INVALID`. 닫힌 승인에 늦게 온 결정은 `APPROVAL_STALE`. 비밀 요청에 보통 결정을 보내면 `CAPABILITY_DENIED`.
+- 근거: 처음 내보낸 호출은 `approvalId`와 `basis: {kind: 'approval'}`. 다시 쓸 때마다 원래 `approvalId`와 `basis: {kind: 'conversation_grant', originRunId}`. 같은 허용에 덮이는 기다리던 카드는 원래 내보내기가 기록된 뒤에만 `allowed_for_conversation`으로 닫힌다.
+- 내용의 근거: `tool.authorized.payload.contentEvidence?: { source: 'repository' | 'personal'; digest: ContentHash; reviewRef: Identifier }`. 어떤 권한 근거와도 함께 실린다. 채우는 것은 M2-3(작업자 T). PR, 갈라 나온 tree, 개인 등록이 부르는 저장소 진입은 `repository`이고 한 번짜리 검토의 참조는 `launch_`로 시작한다.
+- 목록: `GET /api/v1/sessions/:id/permission-grants` → `200 { grants: ConversationGrant[] }`, 새것부터. 항목은 `originRunId`, `approvalId`, `fingerprint`, 가려진 `target: ToolGrantTarget`, `grantedAt`.
+- 거두기: `DELETE /api/v1/sessions/:id/permission-grants/:originRunId/:approvalId`, 본문 없음. 처음과 되풀이 모두 204. 옛 승인이나 옛 거두기를 다시 보내도 대신 들어선 허용은 남는다.
+- 오류와 다음 행동: `APPROVAL_STALE`·`STALE_CONTROL_REVISION`은 카드를 새로 읽는다. `IDEMPOTENCY_CONFLICT`는 원래 영수증을 읽는다. 세션 경로의 400 `SCHEMA_INVALID`, 401 `SESSION_INVALID`, 403 `ORIGIN_REJECTED`, 404 `TARGET_NOT_FOUND`(없거나 남의 것: 목록을 새로 읽는다), 429 `LIMIT_REACHED`(`Retry-After`), 503 `STORAGE_UNAVAILABLE`.
+- 지금의 정책 식별: 역할의 도구 권한과 선택, 유효한 하네스 규칙, 묶인 층, 실행 자원, 프로젝트 도구를 해시하고, 서버가 지금 저장된 역할과 묶인 프로필 머리를 풀어 넣는다. 권한 모드는 여기에 들지 않는다. 대상의 식별은 작업 폴더 묶음, 실제 루트, 사본 세대. 목록과 내보내기가 같은 풀이를 쓴다. 권한은 `tool.authorized`를 기록하는 바로 그 트랜잭션에서 다시 확인한다.
+- 옛 `run_grant`, `scope: 'run'`, `allowed_for_run`은 읽을 수 있는 감사 기록일 뿐 권한이 없다.
 
 #### 서버 오류 코드 (S0-E, 작업자 E) — 병합됨
 
