@@ -54,7 +54,7 @@ export function usePullRequestSettlement(sessionId: string, number: number, onCh
     if (active.current || number !== target.number) return;
     const same = record && canonicalJson(record.target) === canonicalJson(target);
     if (record?.pending && (!same || action !== record.pending.action)) return;
-    if (action === 'delete' && (!same || !record?.merged || record.deleted)) return;
+    if (action === 'delete' && same && record?.deleted) return;
     const journal: Journal = same && record ? { ...record } : { target };
     const operationId = record?.pending?.id ?? newId('pr');
     active.current = true;

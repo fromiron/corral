@@ -278,6 +278,7 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     base: z.string(),
     action: z.enum(['push_and_open', 'open', 'sync']).nullable(),
     previous: PullRequestSummary.nullable(),
+    deleteTarget: PullRequestMergeTarget.optional(),
     baseOptions: z.array(PullRequestBaseOption).min(2).optional(),
     ...observed,
   }),

@@ -1336,7 +1336,14 @@ it('merges only the observed checked session push and leaves branch deletion to 
     return { status: res.status, body: await res.json() };
   };
   const view = () => f.workspaces.pullRequest(copy.sessionId, true);
+  const mergedElsewhere = async () => {
+    [state, siblingState] = ['MERGED', 'CLOSED'];
+    const read = await view();
+    [state, siblingState] = ['OPEN', 'OPEN'];
+    return read;
+  };
   expect(await view()).not.toHaveProperty('mergeTarget');
+  expect(await mergedElsewhere()).not.toHaveProperty('deleteTarget');
   expect
     .soft((await request('merge', 'no_push')).body)
     .toMatchObject({ error: { reason: 'head_not_pushed' } });
@@ -1375,6 +1382,7 @@ it('merges only the observed checked session push and leaves branch deletion to 
       .trim(),
   ).toBe(head);
   expect.soft(await view()).toMatchObject({ mergeTarget: target });
+  expect(await mergedElsewhere()).toMatchObject({ kind: 'none', deleteTarget: target });
   expect(
     await request('merge', 'different_pr', {
       ...target,

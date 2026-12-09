@@ -395,6 +395,7 @@ export class PullRequestService {
       base: local.base,
       action,
       previous,
+      ...(latest ? this.deleteOffer(sessionId, local, latest) : {}),
       ...(baseOptions.length > 1 ? { baseOptions } : {}),
       ...observed(previous?.number),
       ...lineage,
@@ -415,6 +416,36 @@ export class PullRequestService {
       return {};
     return {
       mergeTarget: {
+        repository: local.repo,
+        number: pr.number,
+        copyGeneration: local.copyGeneration,
+        head: { branch: local.branch, commit: pr.headRefOid },
+        base: { branch: pr.baseRefName, commit: pr.baseRefOid },
+      },
+    };
+  }
+
+  private deleteOffer(sessionId: string, local: Local, pr: RawPr) {
+    if (
+      pr.state !== 'MERGED' ||
+      !pr.headRefOid ||
+      !pr.baseRefOid ||
+      !SHA.test(pr.headRefOid) ||
+      !SHA.test(pr.baseRefOid) ||
+      !isGitBranchName(pr.baseRefName) ||
+      pr.headRefName !== local.branch ||
+      pr.baseRefName === local.branch ||
+      !this.deps.hasPushed?.(
+        sessionId,
+        local.copyGeneration,
+        local.repo,
+        local.branch,
+        pr.headRefOid,
+      )
+    )
+      return {};
+    return {
+      deleteTarget: {
         repository: local.repo,
         number: pr.number,
         copyGeneration: local.copyGeneration,
