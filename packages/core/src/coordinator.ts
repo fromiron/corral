@@ -326,6 +326,13 @@ export interface ForkBranch {
   sessionId: string;
 }
 
+type PrepareBranch = (plan: {
+  sourceRunId: string;
+  sourceSessionId: string | null;
+  files: RuntimeFiles | null;
+  images: ImageInput[];
+}) => Promise<{ sessionId: string }>;
+
 /** Resolves saved Corral revisions for `CreateRunRequest` (the server's repository). */
 export interface DefinitionSource {
   getDefinition(corralId: string, definitionRevision: number): CorralDefinition | null;
@@ -554,7 +561,14 @@ export interface CoordinatorDeps {
       referenceImages?: ImageInput[],
     ): Promise<ImageGenerationResult>;
   };
-  runtimeRecovery?: { confirm(): Promise<void> };
+  branchReservationHash?: (commandId: string) => string | undefined;
+  runtimeRecovery?: {
+    confirm(): Promise<void>;
+    requestSourceState?(
+      source: StoredRun,
+      unconfirmed: readonly string[],
+    ): 'confirmed' | 'uncertain' | undefined;
+  };
   images?: { read(sessionId: string, reference: ImageAttachment): ImageInput | null };
   normalizeAnswerImage?: NormalizeAnswerImage;
   tools?: ExternalTools;
@@ -1077,6 +1091,11 @@ export class Coordinator {
   private readonly previewTools: CoordinatorDeps['previewTools'];
   private readonly harnesses: HarnessResolver | undefined;
   private readonly runtimeRecovery: CoordinatorDeps['runtimeRecovery'];
+  private readonly branchReservationHash: CoordinatorDeps['branchReservationHash'];
+  private readonly preparingBranches = new Map<
+    string,
+    { hash: string; result: Promise<StartRunResult> }
+  >();
   private secretRequestsClosed = false;
   private readonly secretValues = new Map<string, Record<string, string>>();
   private readonly live = new Map<string, LiveRun>();
@@ -1126,6 +1145,7 @@ export class Coordinator {
     this.previewTools = deps.previewTools;
     this.harnesses = deps.harnesses;
     this.runtimeRecovery = deps.runtimeRecovery;
+    this.branchReservationHash = deps.branchReservationHash;
     this.gates = resolveGates(deps.admission);
     this.observers = deps.admission?.observers ?? [];
     this.onRunEnded = deps.onRunEnded;
@@ -1452,6 +1472,8 @@ export class Coordinator {
       return prior.payloadHash === requestHash
         ? { runId: prior.runId, receipt: prior.receipt }
         : { runId: null, receipt: conflict(request.commandId, prior.receipt.runId) };
+    if (this.branchOwnsCommand(request.commandId))
+      return { runId: null, receipt: conflict(request.commandId, 'none') };
     const refuse = (code: CommandError['code'], message: string, owner?: CommandError['owner']) => {
       const receipt = rejected(request.commandId, 'none', {
         code,
@@ -1537,7 +1559,25 @@ export class Coordinator {
                 ),
             )
           : null;
-      if (active || (settled && source.projection.executionOrder.some((id) => !settled.has(id))))
+      const unconfirmed = settled
+        ? source.projection.executionOrder.filter((id) => !settled.has(id))
+        : [];
+      const recovered = settled
+        ? this.runtimeRecovery?.requestSourceState?.(source, unconfirmed)
+        : undefined;
+      const unresolved =
+        source.snapshot.mode === 'live' &&
+        Object.values(source.projection.effects).some(
+          (effect) =>
+            effect.kind !== 'spawn' &&
+            (effect.status === 'admitted' || effect.outcome === 'unknown'),
+        );
+      if (
+        active ||
+        unresolved ||
+        recovered === 'uncertain' ||
+        (unconfirmed.length && recovered !== 'confirmed')
+      )
         throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', {
           kind: 'run',
           id: source.runId,
@@ -1804,15 +1844,11 @@ export class Coordinator {
     return this.prepareMessageBranch(point).preview;
   }
 
-  async branchRun(
-    raw: MessageBranchRequest,
-    prepare: (plan: {
-      sourceRunId: string;
-      sourceSessionId: string | null;
-      files: RuntimeFiles | null;
-      images: ImageInput[];
-    }) => Promise<{ sessionId: string }>,
-  ): Promise<StartRunResult> {
+  private branchOwnsCommand(commandId: string): boolean {
+    return this.preparingBranches.has(commandId) || !!this.branchReservationHash?.(commandId);
+  }
+
+  async branchRun(raw: MessageBranchRequest, prepare: PrepareBranch): Promise<StartRunResult> {
     const request = MessageBranchRequest.parse(raw),
       requestHash = hashOf({ type: 'message_branch', ...request });
     const prior = this.store.getCommand(START_SCOPE, request.commandId);
@@ -1820,6 +1856,26 @@ export class Coordinator {
       return prior.payloadHash === requestHash
         ? { runId: prior.runId, receipt: prior.receipt }
         : { runId: null, receipt: conflict(request.commandId, prior.receipt.runId) };
+    const pending = this.preparingBranches.get(request.commandId);
+    if (pending)
+      return pending.hash === requestHash
+        ? pending.result
+        : { runId: null, receipt: conflict(request.commandId, 'none') };
+    const reserved = this.branchReservationHash?.(request.commandId);
+    if (reserved && reserved !== hashOf(request))
+      return { runId: null, receipt: conflict(request.commandId, 'none') };
+    const result = Promise.resolve()
+      .then(() => this.startMessageBranch(request, requestHash, prepare))
+      .finally(() => this.preparingBranches.delete(request.commandId));
+    this.preparingBranches.set(request.commandId, { hash: requestHash, result });
+    return result;
+  }
+
+  private async startMessageBranch(
+    request: MessageBranchRequest,
+    requestHash: string,
+    prepare: PrepareBranch,
+  ): Promise<StartRunResult> {
     try {
       const point = {
         sourceRunId: request.sourceRunId,
@@ -2052,6 +2108,8 @@ export class Coordinator {
         ...this.forkBranchSession(previous.runId),
       };
     }
+    if (!branch && this.branchOwnsCommand(request.commandId))
+      return { runId: null, receipt: conflict(request.commandId, 'none') };
     if (this.storageError) {
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
     }
@@ -5565,6 +5623,8 @@ export class Coordinator {
         };
       return { runId: previous.runId, receipt: previous.receipt };
     }
+    if (this.branchOwnsCommand(commandId))
+      return { runId: null, receipt: conflict(commandId, 'none') };
     if (this.storageError)
       return { runId: null, receipt: unavailable(commandId, 'none', this.storageError) };
     const receipt: Receipt = {
