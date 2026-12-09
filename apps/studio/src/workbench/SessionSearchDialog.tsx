@@ -1,4 +1,4 @@
-import type { SessionSearchHit, SessionSearchResult, SessionSearchSource } from '@corral/contracts';
+import type { SessionSearchHit, SessionSearchSource } from '@corral/contracts';
 import {
   Badge,
   Button,
@@ -14,8 +14,10 @@ import {
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useRemembered } from '../pages/Workbench.tsx';
 import { useServices } from '../services.tsx';
 import { SessionTriageStatus } from './SessionTriageStatus.tsx';
+import { useSessionSearch } from './searchData.ts';
 
 const searchHitKey = (hit: SessionSearchHit) =>
   JSON.stringify([
@@ -172,53 +174,52 @@ export function SessionSearchDialog({
   onOpenChange(open: boolean): void;
   initialQuery: string;
 }) {
+  if (!open) return null;
+  return (
+    <OpenSessionSearch key={initialQuery} initialQuery={initialQuery} onOpenChange={onOpenChange} />
+  );
+}
+
+function OpenSessionSearch({
+  initialQuery,
+  onOpenChange,
+}: {
+  initialQuery: string;
+  onOpenChange(open: boolean): void;
+}) {
   const t = useTranslations('SessionSearch');
-  const { workspaces } = useServices();
-  const [query, setQuery] = useState(initialQuery),
-    [privateText, setPrivateText] = useState(false),
-    [archived, setArchived] = useState(false);
-  const [result, setResult] = useState<SessionSearchResult | null>(null),
-    [error, setError] = useState<string | null>(null);
-  const [offset, setOffset] = useState(0),
-    [revision, setRevision] = useState(0),
-    [busy, setBusy] = useState(false);
+  const { workspaces, workspaceId } = useServices();
+  const [query, setQuery] = useState(initialQuery);
+  const [settled, setSettled] = useState(initialQuery);
+  const [choice, setPrivateText] = useRemembered<unknown>(
+    `corral:private-transcript-search:${workspaceId ?? window.location.origin}`,
+    false,
+  );
+  const privateText = choice === true;
+  const [archived, setArchived] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [rebuildFailed, setRebuildFailed] = useState(false);
   useEffect(() => {
-    if (open) {
-      setQuery(initialQuery);
-      setOffset(0);
-    }
-  }, [open, initialQuery]);
-  useEffect(() => {
-    if (!open || !workspaces || !query.trim()) {
-      setResult(null);
-      return;
-    }
-    let current = true;
-    setResult(null);
-    setError(null);
-    const timer = setTimeout(() => {
-      void revision;
-      void workspaces
-        .searchSessions({
+    const timer = window.setTimeout(() => setSettled(query), 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  const read = useSessionSearch(
+    workspaces && query.trim() && query === settled
+      ? {
           query,
           includeTranscript: privateText,
           includeArchived: archived,
           offset,
-        })
-        .then((value) => {
-          if (current) setResult(value);
-        })
-        .catch(() => {
-          if (current) setError(t('failed'));
-        });
-    }, 200);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [open, query, privateText, archived, offset, revision, workspaces, t]);
+        }
+      : null,
+    revision,
+  );
+  const result = read.state === 'ready' ? read.value : null;
+  const error = read.state === 'failed' || rebuildFailed ? t('failed') : null;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t('title')}</DialogTitle>
@@ -307,11 +308,12 @@ export function SessionSearchDialog({
               variant="ghost"
               disabled={busy}
               onClick={() => {
+                setRebuildFailed(false);
                 setBusy(true);
                 void workspaces
                   ?.rebuildSessionSearch()
                   .then(() => setRevision((value) => value + 1))
-                  .catch(() => setError(t('failed')))
+                  .catch(() => setRebuildFailed(true))
                   .finally(() => setBusy(false));
               }}
             >

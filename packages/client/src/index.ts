@@ -18,6 +18,7 @@ import type {
   DocumentOperation,
   ExternalAgentList,
   ExternalAgentView,
+  FileBrowseScope,
   FileCheckpoint,
   FileDocument,
   FileEditApply,
@@ -110,6 +111,7 @@ export type {
   ContentSearch,
   ContentSearchMatch,
   ContentSearchResult,
+  ContentSearchTarget,
   ContextPinRequest,
   DeploymentAction,
   DeploymentInspect,
@@ -120,6 +122,7 @@ export type {
   DocumentCommand,
   DocumentOperation,
   DocumentVersion,
+  FileBrowseScope,
   FileDocument,
   FileEditApply,
   FileEditDecision,
@@ -2703,7 +2706,6 @@ export type FileSideView =
   | { kind: 'binary'; bytes: number }
   | { kind: 'too_large'; bytes: number };
 
-export type FileBrowseScope = { kind: 'project' | 'session'; id: string };
 export interface PathSearchView {
   items: { path: string; kind: 'file' | 'folder' }[];
   truncated: boolean;
@@ -4111,9 +4113,10 @@ export class WorkspacesApi {
   }
   wholeCopyPlan?(
     sessionId: string,
-    runId: string,
+    runId?: string,
   ): Promise<import('@corral/contracts').WholeCopyPlan> {
-    return this.send(`${this.s(sessionId)}/integration-plan?runId=${encodeURIComponent(runId)}`);
+    const query = runId === undefined ? '' : `?runId=${encodeURIComponent(runId)}`;
+    return this.send(`${this.s(sessionId)}/integration-plan${query}`);
   }
   applyWholeCopy?(
     sessionId: string,

@@ -197,7 +197,14 @@ export function EntryCard({
           actions={
             <>
               <CopyTextButton text={entry.text} />
-              {request.intent !== 'steer' ? (
+              {request.intent !== 'steer' && request.runId && request.state === 'started' ? (
+                requestRun && TERMINAL_RUN_STATUSES.has(requestRun.status) ? (
+                  <MessageBranch
+                    sessionId={sessionId}
+                    anchor={{ kind: 'request', runId: request.runId }}
+                  />
+                ) : null
+              ) : request.intent !== 'steer' && !request.steering ? (
                 <Tooltip content={tm('editAsNew')}>
                   <Button
                     size="icon"

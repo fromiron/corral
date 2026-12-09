@@ -9,6 +9,8 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { ContentSearch } from './ContentSearch.tsx';
 import type { DocumentStore } from './documents/store.ts';
 
+const service = vi.hoisted(() => ({ workspaces: null as unknown as WorkspacesApi }));
+vi.mock('../services.tsx', () => ({ useServices: () => service }));
 vi.mock('./EditProposalReview.tsx', () => ({
   EditProposals: ({ proposal }: { proposal?: { title: string } }) =>
     proposal ? <div data-edit-review>{proposal.title}</div> : null,
@@ -65,6 +67,7 @@ async function mount(editing = false, dirty = false) {
     ),
     readDocument: vi.fn(async () => file),
   };
+  service.workspaces = api as unknown as WorkspacesApi;
   const edits = {
     fileEditProposals: vi.fn(async () => []),
     previewFileEdits: vi.fn(async (_session: string, input: { replacement: string }) => ({
@@ -123,6 +126,7 @@ async function mount(editing = false, dirty = false) {
             api={api}
             edits={editing ? (edits as unknown as WorkspacesApi) : undefined}
             owner={owner}
+            sessionId={value.sessionId}
             target={value}
             onOpenDocument={open}
           />
@@ -136,7 +140,7 @@ async function mount(editing = false, dirty = false) {
   await render();
   const query = async (value: string) =>
     act(async () => {
-      const input = element.querySelector<HTMLInputElement>('input[type="text"]')!;
+      const input = element.querySelector<HTMLInputElement>('input[role="combobox"]')!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });

@@ -1,7 +1,7 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunProjection, RunSummary } from '@corral/core';
+import type { RunSummary } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
@@ -59,7 +59,14 @@ export function useSteerTargets(
   const ended = Boolean(
     current && view.projection && TERMINAL_RUN_STATUSES.has(view.projection.status),
   );
-  return { targets: read.targets, lead: read.lead, ready, ended, targetNames };
+  return {
+    targets: read.targets,
+    lead: read.lead,
+    ready,
+    ended,
+    targetNames,
+    projection: current ? view.projection : null,
+  };
 }
 
 // Read while the session has no run going: nothing to follow.

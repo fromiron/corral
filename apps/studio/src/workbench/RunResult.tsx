@@ -20,6 +20,7 @@ import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
+import { RunRestore, restorePointOf } from './RunRestore.tsx';
 import {
   type BundleCheck,
   type CheckTone,
@@ -87,12 +88,15 @@ export function RunResult({
 }) {
   const t = useTranslations('RunResult');
   const tf = useTranslations('Files');
+  const ts = useTranslations('Sessions');
   const { workspaces } = useServices();
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const id = useId();
   if (!workspaces?.runResultBundle) return null;
   const { bundle } = result;
+  const point = held ? null : restorePointOf(bundle ?? undefined);
+  const number = runNumber?.(runId);
   if (!bundle)
     return result.failed ? (
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
@@ -160,6 +164,22 @@ export function RunResult({
               <p className="m-0 border-border not-first:border-t not-first:pt-3 text-muted-foreground">
                 {t('review')}
               </p>
+            ) : null}
+            {point ? (
+              <div
+                className={cn(
+                  'flex min-w-0',
+                  bundle.source === 'worktree' || bundle.source === 'pr_review'
+                    ? null
+                    : 'border-border not-first:border-t not-first:pt-3',
+                )}
+              >
+                <RunRestore
+                  sessionId={sessionId}
+                  name={number ? ts('runNumber', { number }) : runId}
+                  point={point}
+                />
+              </div>
             ) : null}
           </div>
         ) : null}
@@ -407,7 +427,7 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
                 width={pair[side].width}
                 height={pair[side].height}
                 loading="lazy"
-                className="h-auto max-h-48 w-full rounded-md border border-border object-contain object-top"
+                className="h-auto max-h-48 w-full rounded-lg border border-border object-contain object-top"
               />
               <figcaption
                 aria-hidden

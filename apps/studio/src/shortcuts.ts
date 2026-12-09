@@ -23,6 +23,8 @@ export type ShortcutId =
   | 'session.next'
   | 'view.sidebar'
   | 'view.panel'
+  | 'search.contents'
+  | 'search.conversation'
   | 'view.dock'
   | 'composer.focus'
   | 'settings'
@@ -55,6 +57,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
     chord: { mod: true, shift: true, key: ']' },
     web: { mod: true, alt: true, key: ']' },
   },
+  { id: 'search.contents', chord: { mod: true, shift: true, key: 'f' } },
+  { id: 'search.conversation', chord: { mod: true, key: 'f' } },
   { id: 'view.sidebar', chord: { mod: true, key: 'b' } },
   { id: 'view.panel', chord: { mod: true, alt: true, key: 'b' } },
   // The bottom dock (features/session-panel.md 하단 도크): the same keys in a browser.
@@ -120,6 +124,9 @@ const COMPOSER_ALSO_HEARS: readonly ShortcutId[] = [
  * gets the key.
  */
 export function passesTyping(id: ShortcutId, target: Element | null): boolean {
+  if (id === 'search.conversation')
+    return Boolean(target?.closest('[data-composer-input], [data-conversation-find]'));
+  if (id === 'search.contents') return true;
   if (WHILE_TYPING.includes(id)) return true;
   if (COMPOSER_ALSO_HEARS.includes(id) && target?.closest('[data-composer-input]')) return true;
   return id === 'view.dock' && Boolean(target?.closest('[data-terminal-screen]'));

@@ -1,6 +1,6 @@
 import { ApiError } from '@corral/client';
 import { type MessageBranchPreview, SESSION_TITLE_MAX } from '@corral/contracts';
-import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
+import { Button, Menu, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
 import { GitBranch, Play } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useId, useRef, useState } from 'react';
@@ -8,6 +8,11 @@ import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
+import {
+  type BranchActionProps,
+  BranchDraftAction,
+  BranchFileChoice,
+} from './BranchDraftAction.tsx';
 import { holderKind } from './refusal.ts';
 
 const SETUP_RETRY_MS = 2000;
@@ -27,15 +32,13 @@ function branchSetup(failure: unknown) {
   );
 }
 
-export function MessageBranch({
-  runId,
-  request,
-  disabled,
-}: {
-  runId: string;
-  request: string;
-  disabled: boolean;
-}) {
+type RerunProps = { runId: string; request: string; disabled: boolean };
+
+export function MessageBranch(props: RerunProps | BranchActionProps) {
+  return 'anchor' in props ? <BranchDraftAction {...props} /> : <RerunRequest {...props} />;
+}
+
+function RerunRequest({ runId, request, disabled }: RerunProps) {
   const t = useTranslations('MessageBranch');
   const text = useTranslations();
   const { workspaces, mode } = useServices();
@@ -140,20 +143,17 @@ export function MessageBranch({
     const reason = closed(way);
     const preview = checked?.[way];
     return crewClosed ? (
-      <MenuItem icon={icon} disabled aria-describedby={reasonId}>
-        {t(`${way}.label`)}
-      </MenuItem>
+      <BranchFileChoice way={way} icon={icon} disabled aria-describedby={reasonId} />
     ) : (
-      <MenuItem
+      <BranchFileChoice
+        way={way}
         icon={icon}
         disabled={!!reason}
         description={reason ?? t(`${way}.detail`)}
         onClick={() => {
           if (!reason && preview) void run(way, preview);
         }}
-      >
-        {t(`${way}.label`)}
-      </MenuItem>
+      />
     );
   };
   return (

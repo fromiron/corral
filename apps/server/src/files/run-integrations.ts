@@ -12,6 +12,7 @@ import {
   type WholeCopyPlanFile,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
+import { withdrawApplyDecision } from './effective-review-decisions.ts';
 import {
   blobAt,
   contentHash,
@@ -31,7 +32,7 @@ type Guard = <T>(work: () => Promise<T>, sessionId: string) => Promise<T>;
 type Row = {
   id: string;
   session_id: string;
-  run_id: string;
+  run_id: string | null;
   request_hash: string;
   plan_json: string;
   state: RunIntegrationReceipt['state'];
@@ -127,7 +128,7 @@ export class RunIntegrations {
           : rev.files.some((f) => f.outcome === 'reverted')
             ? 'partial'
             : 'failed';
-        this.saveRevert(rev);
+        this.finishRevert(rev);
       }
       db.prepare(
         "DELETE FROM workspace_access WHERE owner_kind='user' AND substr(owner_id,1,13)='@integration/'",
@@ -180,9 +181,10 @@ export class RunIntegrations {
   async apply(sessionId: string, cmd: WholeCopyApply, signal: AbortSignal) {
     if (
       cmd.target.sessionId !== sessionId ||
-      !this.db
-        .prepare('SELECT 1 FROM runs WHERE id=? AND session_id=?')
-        .get(cmd.scope.runId, sessionId)
+      (cmd.scope.runId &&
+        !this.db
+          .prepare('SELECT 1 FROM runs WHERE id=? AND session_id=?')
+          .get(cmd.scope.runId, sessionId))
     )
       throw new ResultRefusal('TARGET_NOT_FOUND');
     const hash = digest(cmd),
@@ -195,9 +197,11 @@ export class RunIntegrations {
       throw new ResultRefusal('IDEMPOTENCY_CONFLICT');
     if (active) return { created: false, receipt: await active.work };
     if (record) return { created: false, receipt: this.receipt(sessionId, id) };
-    this.planner.bundles.selected(sessionId, cmd.scope.runId);
-    const access = this.planner.bundles.target(sessionId, cmd.scope.runId);
-    if (access && access.source !== 'worktree') throw new ResultRefusal('CAPABILITY_DENIED');
+    if (cmd.scope.runId) {
+      this.planner.bundles.selected(sessionId, cmd.scope.runId);
+      const access = this.planner.bundles.target(sessionId, cmd.scope.runId);
+      if (access && access.source !== 'worktree') throw new ResultRefusal('CAPABILITY_DENIED');
+    }
     const work = this.guard(
       () =>
         this.planner.files.withIntegrationTargets(sessionId, id, async () => {
@@ -329,7 +333,7 @@ export class RunIntegrations {
           );
         this.db
           .prepare('INSERT INTO run_integration_decisions VALUES(?,?,?)')
-          .run(decision, plan.scope.runId, plan.target.copyGeneration);
+          .run(decision, plan.scope.runId ?? null, plan.target.copyGeneration);
         this.db
           .prepare(
             "INSERT INTO integrations(id,session_id,decision_id,from_tree,to_tree,state,created_at,updated_at) VALUES(?,?,?,?,?,'applying',?,?)",
@@ -339,7 +343,7 @@ export class RunIntegrations {
           .prepare(
             "INSERT INTO run_integrations(id,session_id,run_id,request_hash,plan_json,state) VALUES(?,?,?,?,?,'applying')",
           )
-          .run(id, sid, plan.scope.runId, hash, canonicalJson(plan));
+          .run(id, sid, plan.scope.runId ?? null, hash, canonicalJson(plan));
         const stmt = this.db.prepare(
           'INSERT INTO integration_files(integration_id,path,action,expected_hash,after_hash,outcome,detail) VALUES(?,?,?,?,?,?,?)',
         );
@@ -398,6 +402,21 @@ export class RunIntegrations {
     this.db
       .prepare('UPDATE run_integrations SET revert_json=? WHERE id=?')
       .run(canonicalJson(result), result.integrationId);
+  }
+  private finishRevert(result: RunIntegrationRevert) {
+    this.db.transaction(() => {
+      if (result.files.some((f) => f.outcome === 'reverted')) {
+        const row = this.row(result.integrationId);
+        if (!row) throw new ResultRefusal('TARGET_NOT_FOUND');
+        result.approval = withdrawApplyDecision(
+          this.db,
+          row.session_id,
+          result.integrationId,
+          row.decision_id,
+        );
+      }
+      this.saveRevert(result);
+    })();
   }
   async revert(sessionId: string, id: string) {
     const row = this.membership(sessionId, id);
@@ -501,7 +520,7 @@ export class RunIntegrations {
               : result.files.some((f) => f.outcome === 'reverted')
                 ? 'partial'
                 : 'failed';
-          this.saveRevert(result);
+          this.finishRevert(result);
           return result;
         }),
       sessionId,

@@ -3,6 +3,7 @@ import type { ContextPinRequest, RoleSkillRef, RunReference } from '@corral/cont
 export type MentionKind = 'file' | 'folder' | 'result' | 'run' | 'role';
 
 export interface MentionItem {
+  inline?: false;
   id: string;
   kind: MentionKind;
   /** Human label: a path, a result name and scope, a run number, or a role name. */
@@ -265,6 +266,7 @@ export function removeMention(
   item: MentionItem,
   picked: readonly MentionItem[] = [],
 ): string {
+  if (item.inline === false) return text;
   const token = mentionToken(item);
   const pattern = mentionPattern(token);
   // Older drafts can share a label; keep a token for their remaining exact references.
@@ -283,7 +285,7 @@ export function pickedReferences(text: string, picked: readonly MentionItem[]): 
   const out: RunReference[] = [];
   const seen = new Set<string>();
   for (const item of picked) {
-    const found = mentionPattern(mentionToken(item)).test(text);
+    const found = item.inline === false || mentionPattern(mentionToken(item)).test(text);
     const key = JSON.stringify(item.reference);
     if (found && !seen.has(key)) {
       seen.add(key);
