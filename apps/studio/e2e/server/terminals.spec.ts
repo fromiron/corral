@@ -140,8 +140,8 @@ test('terminal guidance follows observed active, uncertain and ended ownership w
         ]
       : [];
   let projectInboxRead = false;
-  await page.route('**/api/v1/terminals/attention', (route) =>
-    route.fulfill({ json: attention() }),
+  await page.route('**/api/v1/inbox', (route) =>
+    route.fulfill({ json: attention().map((item) => ({ ...item, projectId })) }),
   );
   await page.route(`**/api/v1/projects/${projectId}/inbox`, (route) => {
     projectInboxRead = true;

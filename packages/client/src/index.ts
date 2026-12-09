@@ -1281,9 +1281,6 @@ export class TerminalsApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
-  attention(): Promise<NeedsYouItem[]> {
-    return this.http.json('/terminals/attention');
-  }
   private path(sessionId: string, terminalId?: string) {
     return `/sessions/${encodeURIComponent(sessionId)}/terminals${terminalId === undefined ? '' : `/${encodeURIComponent(terminalId)}`}`;
   }

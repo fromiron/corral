@@ -4399,7 +4399,6 @@ async function createCorralServer(
       }
     },
   );
-  app.get('/api/v1/terminals/attention', async () => readInbox(db, { terminalsOnly: true }));
   app.get('/api/v1/inbox', async () => readInbox(db));
   app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) =>
     readInbox(db, { projectId: request.params.projectId }),

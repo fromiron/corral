@@ -195,7 +195,6 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | GET·POST /sessions/:id/integrations, POST …/:integrationId/revert | `{decisionId}` | 원본 폴더 반영·되돌리기, 파일별 결과 |
 | GET /inbox · GET /projects/:id/inbox | — | [확인 필요](features/inbox.md) 행의 전역 목록 또는 프로젝트 부분집합. 각 행은 `projectId, sessionId, sessionTitle, kind, runId, detail`을 가진다. decision은 runId와 일시정지일 때만 detail='paused', uncertain_write는 detail에 십진 건수, uncertain_terminal만 terminalId를 담는다. 그 밖의 runId·detail은 null이다. |
 | GET /projects/:id/session-evidence | — | 보관하지 않은 세션마다 가장 최근 검사·검토 판단·반영 기록의 요약. 읽기 전용이며 필드와 규칙은 [세션 증거 요약](features/session-evidence.md)이 정한다. 요청 본문·경로·검사 출력·판단 메모를 담지 않는다. |
-| GET /terminals/attention | — | 인증된 현재 서버의 보관되지 않은 프로젝트·세션에서 `uncertain_terminal` 항목만 조회한다. 위 인박스와 같은 현재 writer·대상 검증을 사용하고 경로·프로세스 정보·터미널 출력은 포함하지 않는다. 사이드바가 다른 프로젝트의 막힌 세션도 표시하기 위한 읽기이며 복구를 실행하지 않는다. |
 | POST /projects | `{name, description?}` | 폴더 없는 새 프로젝트(이름 1–80자, 같은 이름 허용) |
 | PATCH /projects/:id | `{name?, description?, archived?, expectedRevision}` | 이름·설명·보관. 다른 revision `REVISION_CONFLICT`, 기본 프로젝트 보관·빈 이름 `SCHEMA_INVALID` |
 | DELETE /corrals/:id | — | 저장 정의 삭제. 이미 시작한 Run의 snapshot에는 영향 없음 |
