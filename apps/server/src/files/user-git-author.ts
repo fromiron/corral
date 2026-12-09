@@ -84,8 +84,10 @@ export class ProjectGitAuthors {
     const author = parsed.data;
     const saved = this.db
       .prepare(`
-      INSERT INTO project_git_authors(project_id, name, email) SELECT id, ?, ? FROM projects WHERE id=?
-      ON CONFLICT(project_id) DO UPDATE SET name=excluded.name, email=excluded.email
+      INSERT INTO project_git_authors(project_id, latest_order, saved_order, name, email)
+      SELECT id, 1, 1, ?, ? FROM projects WHERE id=?
+      ON CONFLICT(project_id) DO UPDATE SET latest_order=latest_order+1, saved_order=latest_order+1,
+        name=excluded.name, email=excluded.email
     `)
       .run(author.name, author.email, projectId);
     if (!saved.changes) throw new ToolRefusal('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');

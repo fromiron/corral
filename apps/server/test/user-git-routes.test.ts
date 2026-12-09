@@ -157,10 +157,10 @@ async function authorFixture() {
   const read = (projectId = 'default') => f.workspaces.projectGitAuthor(projectId);
   const remember = (author = supplied, projectId = 'default') =>
     f.workspaces.rememberProjectGitAuthor(projectId, author);
-  const commit = async (operationId: string) => {
-    writeFileSync(join(copy.path, 'a.txt'), operationId);
-    git(copy.path, 'add', 'a.txt');
-    const { target, head, indexHash } = await f.status(copy.prefix);
+  const commit = async (operationId: string, workingCopy = copy) => {
+    writeFileSync(join(workingCopy.path, 'a.txt'), operationId);
+    git(workingCopy.path, 'add', 'a.txt');
+    const { target, head, indexHash } = await f.status(workingCopy.prefix);
     assert(target.kind === 'session');
     const { kind: _, ...scope } = target;
     return {
@@ -288,6 +288,42 @@ it('refuses a commit before writing its tree, then records and reuses the identi
   expect(f.head()).toBe(latest);
   expect(await f.read()).toEqual(gitAuthorView('remembered', replacement));
 });
+
+it.each(['PUT', 'commit in another worktree'] as const)(
+  'preserves a newer Git author %s when an earlier commit is recovered',
+  async (source) => {
+    const f = await authorFixture();
+    const command = { ...(await f.commit('late_commit')), author: supplied };
+    const db = openDatabase(join(f.root, 'workspace', '.corral', 'corral.db'));
+    try {
+      db.exec(`CREATE TRIGGER lose_commit_receipt BEFORE UPDATE OF state ON workbench_operations
+      WHEN NEW.operation_id='late_commit' AND NEW.state<>'running'
+      BEGIN SELECT RAISE(ABORT, 'lost receipt'); END;`);
+      await expect(f.workspaces.gitChange(f.copy.sessionId, command)).rejects.toMatchObject({
+        code: 'STORAGE_UNAVAILABLE',
+      });
+      const committed = f.head();
+      expect(committed).not.toBe(command.expect.head);
+      expect(await f.read()).toEqual(noGitAuthor);
+      if (source === 'PUT') await f.remember(replacement);
+      else {
+        const later = await f.commit('newer_commit', f.other);
+        expect(
+          await f.workspaces.gitChange(f.other.sessionId, { ...later, author: replacement }),
+        ).toMatchObject({ state: 'succeeded' });
+      }
+      db.exec('DROP TRIGGER lose_commit_receipt');
+      expect(await f.workspaces.gitOperation(f.copy.sessionId, command.operationId)).toMatchObject({
+        state: 'succeeded',
+        result: { commit: committed, intent: { author: { ...supplied, source: 'provided' } } },
+      });
+      expect(await f.read()).toEqual(gitAuthorView('remembered', replacement));
+      expect(f.head()).toBe(committed);
+    } finally {
+      db.close();
+    }
+  },
+);
 
 it.each(['merge', 'rebase'] as const)(
   'requires an author before starting %s and returns the completed commit on a retry',

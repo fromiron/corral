@@ -376,6 +376,7 @@ export function startGitPlan(
       config: plan.config,
       env: {
         ...environment(plan.signing),
+        ...plan.env,
         GIT_EDITOR: 'true',
         GIT_SEQUENCE_EDITOR: 'false',
         GIT_MERGE_AUTOEDIT: 'no',
@@ -429,11 +430,66 @@ export function gitRemoteRead(root: string, args: string[], env?: Record<string,
   });
 }
 
-export async function commitFacts(root: string, oid: string) {
-  const { stdout } = await git(root, ['cat-file', 'commit', oid]);
-  const text = stdout.toString('utf8');
-  const header = text.slice(0, text.indexOf('\n\n'));
-  const parent = /^parent ([a-f0-9]+)$/m.exec(header)?.[1] ?? null;
-  const tree = /^tree ([a-f0-9]+)$/m.exec(header)?.[1] ?? null;
-  return { parent, tree, signed: /^gpgsig(?:-sha256)? /m.test(header) };
+const reflogAction = (requestHash: string) => `corral-${requestHash}`;
+
+export function setCommitReflogAction(plan: GitWritePlan, requestHash: string) {
+  plan.config.push('core.logAllRefUpdates=true');
+  plan.env = { ...plan.env, GIT_REFLOG_ACTION: reflogAction(requestHash) };
+}
+
+export async function readAttributedCommit(
+  root: string,
+  requestHash: string,
+  author: GitAuthor | undefined,
+  parent: string | null,
+  mergeParent?: string,
+) {
+  if (!author) return null;
+  const options = { env: { GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_LAZY_FETCH: '1' } };
+  try {
+    const head = await gitText(
+      root,
+      [
+        '--no-replace-objects',
+        '-c',
+        'log.showSignature=false',
+        'reflog',
+        'show',
+        '-1',
+        '--no-patch',
+        '--no-notes',
+        '--format=%H',
+        '--basic-regexp',
+        `--grep-reflog=^${reflogAction(requestHash)}: `,
+        'HEAD',
+      ],
+      options.env,
+    );
+    if (!head) return null;
+    const { stdout } = await git(
+      root,
+      ['--no-replace-objects', 'cat-file', 'commit', head],
+      options,
+    );
+    const header = stdout.subarray(0, stdout.indexOf('\n\n')).toString('utf8').split('\n');
+    const parents = header
+      .filter((line) => line.startsWith('parent '))
+      .map((line) => line.slice(7));
+    const ident = `${author.name} <${author.email}> `;
+    if (
+      (parents[0] ?? null) !== parent ||
+      (mergeParent !== undefined && (parents.length !== 2 || parents[1] !== mergeParent)) ||
+      !header.some((line) => line.startsWith(`author ${ident}`)) ||
+      !header.some((line) => line.startsWith(`committer ${ident}`))
+    )
+      return null;
+    return {
+      head,
+      tree: header.find((line) => line.startsWith('tree '))?.slice(5),
+      signed: header.some((line) => /^gpgsig(?:-sha256)? /.test(line)),
+    };
+  } catch (error) {
+    if (error instanceof GitError) return null;
+    throw error;
+  }
 }

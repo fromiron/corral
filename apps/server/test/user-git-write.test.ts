@@ -351,7 +351,7 @@ it('a failing hook, a cancelled hook and a held index lock leave HEAD unchanged'
   expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
 });
 
-it('a commit whose receipt was not recorded is read back after a restart, without a second commit', async () => {
+async function interruptedCommit() {
   const s = await setup();
   writeFileSync(join(s.copy, 'a.txt'), 'two\n');
   await s.service.changeGit('s1', {
@@ -381,8 +381,12 @@ it('a commit whose receipt was not recorded is read back after a restart, withou
   vi.restoreAllMocks();
   expect(s.commits()).toBe(count + 1);
   expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
+  return { s, command, count };
+}
+
+it('a commit whose receipt was not recorded is read back after a restart, without a second commit', async () => {
+  const { s, command, count } = await interruptedCommit();
   await s.restart();
-  // The same request reads the original operation back instead of committing again.
   expect(await s.service.changeGit('s1', command)).toMatchObject({
     state: 'succeeded',
     result: {
@@ -397,4 +401,29 @@ it('a commit whose receipt was not recorded is read back after a restart, withou
   });
   expect(s.commits()).toBe(count + 1);
   expect(s.service.gitOperation('s1', 'lost_receipt').state).toBe('succeeded');
+});
+
+it('holds a pending commit when an independent commit has the same parent, tree and identity', async () => {
+  const { s, command } = await interruptedCommit();
+  const git = (...args: string[]) => s.fixtureGit(s.copy, ...args);
+  const other = git(
+    '-c',
+    'user.name=Recovered',
+    '-c',
+    'user.email=recovered@example.test',
+    'commit-tree',
+    'HEAD^{tree}',
+    '-p',
+    'HEAD^',
+    '-m',
+    'separately committed',
+  );
+  git('update-ref', '-m', 'external commit', 'HEAD', other, s.head());
+  await s.restart();
+  expect(await s.service.changeGit('s1', command)).toMatchObject({ state: 'uncertain' });
+  expect(
+    s.db.prepare('SELECT state FROM workspace_access WHERE owner_id=?').get(command.operationId),
+  ).toEqual({ state: 'uncertain' });
+  expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
+  expect(s.head()).toBe(other);
 });
