@@ -21,6 +21,7 @@ import {
   exportRunArchive,
   type FileTools,
   InMemoryRunStore,
+  InProcessTransport,
   openRunArchive,
   ToolTerminationUnconfirmed,
 } from '../src/index.ts';
@@ -54,7 +55,7 @@ const record: ModelRequestRecord = {
   contextBytes: 250,
   sections: [],
 };
-function setup(
+function harnessFixture(
   resolve = true,
   selected = snapshot,
   options: {
@@ -133,25 +134,31 @@ function setup(
   if (options.plans) definition.roles[0]!.allowedCollaborationTools.push('update_plan');
   if (options.fileTools) definition.roles[0]!.allowedWorkTools = ['read_file', 'write_file'];
   if (options.commandTools) definition.roles[0]!.allowedWorkTools.push('run_command');
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
+  const request = {
+    schemaVersion: '0.1' as const,
     commandId: 'start',
     definition,
-    mode: 'mock',
+    mode: 'mock' as const,
     ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-  });
+  };
   return {
     coordinator,
     clock,
     store,
-    result,
+    request,
     started,
     done,
     host: () => host,
     input: () => input,
-    events: () => store.readEvents(result.runId!, 0),
+    events: () => store.readEvents(coordinator.startResult(request.commandId)?.runId ?? '', 0),
   };
 }
+
+function setup(...args: Parameters<typeof harnessFixture>) {
+  const fixture = harnessFixture(...args);
+  return { ...fixture, result: fixture.coordinator.startRun(fixture.request) };
+}
+
 async function loaded() {
   const s = setup();
   await s.started.wait();
@@ -192,7 +199,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     mode: PermissionMode,
     reviewOnly = false,
     strict = false,
-    service?: { stop: () => Promise<void>; denyResolved?: boolean },
+    service?: { stop: () => Promise<void>; denyResolved?: boolean; askResolved?: boolean },
   ) {
     const acquireRun = vi.fn<NonNullable<FileTools['acquireRun']>>(() => {});
     const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async () => ({
@@ -208,7 +215,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       ...snapshot,
       policy: strict ? ('strict' as const) : ('trusted-native' as const),
       resources: [],
-      ...(service?.denyResolved
+      ...(service?.denyResolved || service?.askResolved
         ? {
             permissionPolicies: [
               {
@@ -219,7 +226,11 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
                     action: 'allow' as const,
                     descriptorHash: hash(commandDescriptor),
                   },
-                  { tool: 'run_command', arguments: { command: 'serve' }, action: 'deny' as const },
+                  {
+                    tool: 'run_command',
+                    arguments: { command: 'serve' },
+                    action: service.askResolved ? ('ask' as const) : ('deny' as const),
+                  },
                 ],
               },
             ],
@@ -227,7 +238,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         : {}),
       allowedTools: service ? ['run_command', 'write_artifact', 'submit_result'] : ['run_command'],
     };
-    const s = setup(true, selected, {
+    const fixture = harnessFixture(true, selected, {
       permissionMode: mode,
       commandTools: true,
       reviewOnly,
@@ -248,6 +259,8 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         ...(service ? { stopRunServices: service.stop } : {}),
       },
     });
+    const result = await new InProcessTransport(fixture.coordinator).startRun(fixture.request);
+    const s = { ...fixture, result };
     if (!s.result.runId) throw new Error(s.result.receipt.error?.message);
     await s.started.wait();
     await s.host().reportHarness!({
@@ -283,7 +296,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
           expect.objectContaining({
             type: 'tool.authorized',
             payload: expect.objectContaining({
-              mode: 'accept_checks',
+              basis: expect.objectContaining({ mode: 'accept_checks', source: 'request' }),
               configRevision: 3,
               targetLease: 'copy_one',
               fingerprint: plan.fingerprint,
@@ -416,6 +429,46 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       expect(s.coordinator.getSnapshot(s.input().runId).projection.status).toBe('succeeded'),
     );
   });
+  it.each(['ask', 'deny'] as const)(
+    'honors %s on the resolved command of a registered service under auto',
+    async (action) => {
+      const s = await commandSetup('auto', false, false, {
+        stop: async () => {},
+        askResolved: action === 'ask',
+        denyResolved: action === 'deny',
+      });
+      const pending = s
+        .host()
+        .invokeTool({ name: 'run_command', args: { previewServiceId: 'web' } });
+      if (action === 'ask') {
+        const approval = await vi.waitFor(() => {
+          const event = s.events().find((e) => e.type === 'approval.requested');
+          if (!event) throw new Error('Waiting for final-command approval');
+          return event.payload;
+        });
+        expect(s.runCommand).not.toHaveBeenCalled();
+        expect(
+          s.coordinator.submit({
+            schemaVersion: '0.1',
+            runId: s.input().runId,
+            commandId: 'reject_service',
+            type: 'resolve_approval',
+            expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
+              .controlRevision,
+            payload: {
+              approvalId: approval.approvalId,
+              decision: 'reject',
+              subjectVersionId: approval.subjectVersionIds[0]!,
+            },
+          }).status,
+        ).toBe('applied');
+      }
+      expect((await pending).ok).toBe(false);
+      expect(s.runCommand).not.toHaveBeenCalled();
+      expect(s.events().filter((e) => e.type === 'tool.authorized')).toEqual([]);
+      s.done.open();
+    },
+  );
   it('asks once using resolved launch identity and duplicate execution cannot spawn twice', async () => {
     const s = await commandSetup('ask');
     const auth = await s
@@ -468,6 +521,16 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     const auth = await s
       .host()
       .authorizeTool({ name: 'run_command', args: { command: 'echo hello' } });
+    const launch = s.runCommand.getMockImplementation()!;
+    s.runCommand.mockImplementationOnce((...args) => {
+      expect(
+        s
+          .events()
+          .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId)
+          .map((e) => e.payload),
+      ).toMatchObject([{ attemptNo: 1, basis: { kind: 'mode', mode: 'auto', source: 'request' } }]);
+      return launch(...args);
+    });
     expect((await s.host().executeTool(auth.toolCallId)).ok).toBe(true);
     expect(s.events().filter((e) => e.type === 'approval.requested')).toHaveLength(0);
     s.done.open();
@@ -493,6 +556,11 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         payload: { scope: { kind: 'run' }, reason: 'cancel launch' },
       });
       expect((await pending).ok).toBe(false);
+      expect(
+        s
+          .events()
+          .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId),
+      ).toEqual([]);
       expect(s.runCommand).not.toHaveBeenCalled();
       const finished = s
         .events()
@@ -885,8 +953,23 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(call.ok).toBe(true);
     trusted = false;
     await expect(s.host().beginNativeTool!(call.toolCallId, hash({}))).rejects.toThrow('revoked');
+    expect(s.events().filter((e) => e.type === 'tool.authorized')).toEqual([]);
     trusted = true;
     await s.host().beginNativeTool!(call.toolCallId, hash({}));
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload),
+    ).toMatchObject([
+      {
+        toolCallId: call.toolCallId,
+        attemptNo: 1,
+        basis: { kind: 'trust', mode: 'legacy', source: 'builtin' },
+        target: { tool: 'mcp__docs__echo', kind: 'project_tool' },
+        configRevision: 1,
+      },
+    ]);
     await s.host().finishNativeTool!(call.toolCallId, 'succeeded');
     s.done.open();
   });
@@ -907,6 +990,19 @@ describe('Coordinator harness boundary (H2)', () => {
     await expect(
       s.host().beginNativeTool!(calls[2]!.toolCallId, hash({ code: 'text(1)' })),
     ).rejects.toThrow(/capacity/i);
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload),
+    ).toMatchObject(
+      calls.slice(0, 2).map((call) => ({
+        toolCallId: call.toolCallId,
+        attemptNo: 1,
+        basis: { kind: 'mode', mode: 'legacy', source: 'builtin' },
+        target: { kind: 'execution', tool: 'codemode' },
+      })),
+    );
     await s.host().finishNativeTool!(calls[0]!.toolCallId, 'succeeded');
     await expect(s.host().finishNativeTool!(calls[0]!.toolCallId, 'succeeded')).rejects.toThrow();
     await s.host().beginNativeTool!(calls[2]!.toolCallId, hash({ code: 'text(1)' }));
@@ -1386,7 +1482,11 @@ describe('Coordinator harness boundary (H2)', () => {
         type: 'tool.authorized',
         payload: expect.objectContaining({
           toolCallId: trusted.toolCallId,
-          mode: 'accept_checks',
+          basis: expect.objectContaining({
+            kind: 'trust',
+            mode: 'accept_checks',
+            source: 'request',
+          }),
           fingerprint: plan.fingerprint,
           configRevision: 1,
         }),

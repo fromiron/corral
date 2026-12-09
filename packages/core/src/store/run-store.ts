@@ -10,6 +10,7 @@ import type {
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  PermissionModeSource,
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   Receipt,
@@ -33,7 +34,8 @@ export interface RunSnapshot {
   /** Strict decision IDs and candidate sources, including those in expanded, pinned teams. */
   requiredReviewSources?: Record<string, string[]>;
   imageProfiles?: Record<string, ImageGenerationProfile>;
-  permissionMode?: PermissionMode;
+  permissionMode: PermissionMode;
+  permissionModeSource: PermissionModeSource;
   trustedCheckFingerprints?: string[];
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;

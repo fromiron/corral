@@ -128,6 +128,8 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
       sessionId: session,
       projection,
       snapshot: {
+        permissionMode: 'legacy',
+        permissionModeSource: 'builtin',
         definition: crew.definition,
         definitionHash: definitionHash(crew.definition),
         source: { corralId: crew.corralId, definitionRevision: 1 },

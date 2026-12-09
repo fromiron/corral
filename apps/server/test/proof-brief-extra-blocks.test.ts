@@ -45,6 +45,8 @@ beforeEach(async () => {
     sessionId: 'session',
     projection: emptyProjection('run'),
     snapshot: {
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
       definition,
       definitionHash: definitionHash(definition),
       source: null,

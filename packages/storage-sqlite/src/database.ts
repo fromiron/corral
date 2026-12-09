@@ -1120,6 +1120,28 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     ) STRICT;`,
     data: (db) => addColumns(db, 'file_operations', { workspace_ref_json: 'TEXT' }),
   },
+  {
+    name: '0069_permission_settings',
+    sql: `CREATE TABLE IF NOT EXISTS personal_permission_setting (
+      id INTEGER PRIMARY KEY CHECK(id=1), permission_mode TEXT,
+      permission_revision INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    INSERT OR IGNORE INTO personal_permission_setting(id) VALUES(1);`,
+    data: (db) => {
+      const permission = {
+        permission_mode: 'TEXT',
+        permission_revision: 'INTEGER NOT NULL DEFAULT 0',
+      };
+      addColumns(db, 'projects', permission);
+      addColumns(db, 'work_sessions', {
+        ...permission,
+        permission_review_copy: 'INTEGER NOT NULL DEFAULT 0 CHECK(permission_review_copy IN (0,1))',
+      });
+      addColumns(db, 'comparison_commands', {
+        permission_json: 'TEXT CHECK(json_valid(permission_json))',
+      });
+    },
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

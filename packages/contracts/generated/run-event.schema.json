@@ -2877,10 +2877,21 @@
             "permissionMode": {
               "type": "string",
               "enum": [
+                "legacy",
                 "ask",
                 "accept_edits",
                 "accept_checks",
                 "auto"
+              ]
+            },
+            "permissionModeSource": {
+              "type": "string",
+              "enum": [
+                "request",
+                "conversation",
+                "project",
+                "personal",
+                "builtin"
               ]
             },
             "trustedCheckFingerprints": {
@@ -4540,6 +4551,8 @@
             }
           },
           "required": [
+            "permissionMode",
+            "permissionModeSource",
             "corralId",
             "definitionHash",
             "inputHash",
@@ -11628,6 +11641,11 @@
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                 },
+                "attemptNo": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "toolCallId": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -11636,16 +11654,76 @@
                   "type": "string",
                   "pattern": "^[a-f0-9]{64}$"
                 },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "tool": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "execution",
+                        "worktree",
+                        "project_folder",
+                        "preview",
+                        "project_tool",
+                        "image_profile",
+                        "artifact"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "argumentsHash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "kind",
+                    "id",
+                    "argumentsHash"
+                  ],
+                  "additionalProperties": false
+                },
                 "approvalId": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "basis": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "approval",
+                        "run_grant"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
                 "executionId",
+                "attemptNo",
                 "toolCallId",
                 "fingerprint",
-                "approvalId"
+                "target",
+                "approvalId",
+                "basis"
               ],
               "additionalProperties": false
             },
@@ -11656,6 +11734,11 @@
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                 },
+                "attemptNo": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
                 "toolCallId": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -11664,9 +11747,261 @@
                   "type": "string",
                   "pattern": "^[a-f0-9]{64}$"
                 },
-                "mode": {
-                  "type": "string",
-                  "const": "accept_checks"
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "tool": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "execution",
+                        "worktree",
+                        "project_folder",
+                        "preview",
+                        "project_tool",
+                        "image_profile",
+                        "artifact"
+                      ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "argumentsHash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "tool",
+                    "kind",
+                    "id",
+                    "argumentsHash"
+                  ],
+                  "additionalProperties": false
+                },
+                "basis": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "legacy",
+                            "ask",
+                            "accept_edits",
+                            "accept_checks",
+                            "auto"
+                          ]
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "request",
+                            "conversation",
+                            "project",
+                            "personal",
+                            "builtin"
+                          ]
+                        },
+                        "policyVersion": {
+                          "type": "string",
+                          "enum": [
+                            "role-allowlist@1",
+                            "role-allowlist@2"
+                          ]
+                        },
+                        "harness": {
+                          "type": "object",
+                          "properties": {
+                            "snapshotHash": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "policyRevision": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "snapshotHash",
+                            "policyRevision"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "mode"
+                        }
+                      },
+                      "required": [
+                        "mode",
+                        "source",
+                        "policyVersion",
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "legacy",
+                            "ask",
+                            "accept_edits",
+                            "accept_checks",
+                            "auto"
+                          ]
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "request",
+                            "conversation",
+                            "project",
+                            "personal",
+                            "builtin"
+                          ]
+                        },
+                        "policyVersion": {
+                          "type": "string",
+                          "enum": [
+                            "role-allowlist@1",
+                            "role-allowlist@2"
+                          ]
+                        },
+                        "harness": {
+                          "type": "object",
+                          "properties": {
+                            "snapshotHash": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "policyRevision": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "snapshotHash",
+                            "policyRevision"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "rule"
+                        },
+                        "matches": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "policyIndex": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "ruleIndex": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "policyIndex",
+                              "ruleIndex"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "mode",
+                        "source",
+                        "policyVersion",
+                        "kind",
+                        "matches"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "legacy",
+                            "ask",
+                            "accept_edits",
+                            "accept_checks",
+                            "auto"
+                          ]
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": [
+                            "request",
+                            "conversation",
+                            "project",
+                            "personal",
+                            "builtin"
+                          ]
+                        },
+                        "policyVersion": {
+                          "type": "string",
+                          "enum": [
+                            "role-allowlist@1",
+                            "role-allowlist@2"
+                          ]
+                        },
+                        "harness": {
+                          "type": "object",
+                          "properties": {
+                            "snapshotHash": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "policyRevision": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "snapshotHash",
+                            "policyRevision"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "kind": {
+                          "type": "string",
+                          "const": "trust"
+                        }
+                      },
+                      "required": [
+                        "mode",
+                        "source",
+                        "policyVersion",
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
                 },
                 "configRevision": {
                   "type": "integer",
@@ -11680,10 +12015,11 @@
               },
               "required": [
                 "executionId",
+                "attemptNo",
                 "toolCallId",
                 "fingerprint",
-                "mode",
-                "targetLease"
+                "target",
+                "basis"
               ],
               "additionalProperties": false
             }

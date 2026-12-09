@@ -52,6 +52,8 @@ function finishedRun(runId: string, corralId: string, mode: 'mock' | 'live'): St
   return {
     runId,
     snapshot: {
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
       definition: { ...linearCorral(['writer']), id: corralId },
       definitionHash: 'hash',
       source: { corralId, definitionRevision: 1 },

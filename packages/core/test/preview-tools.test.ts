@@ -4,9 +4,10 @@ import { expect, it, vi } from 'vitest';
 import type { CoordinatorDeps } from '../src/coordinator.ts';
 import { Coordinator, InMemoryRunStore, withSessionAdvisor } from '../src/index.ts';
 
-it.each(['auto', 'accept_checks'] as const)(
+it.each(['auto', 'accept_checks', 'builtin'] as const)(
   'owned preview calls under %s use Coordinator effects and cannot request code or upload tools',
-  async (permissionMode) => {
+  async (selected) => {
+    const permissionMode = selected === 'builtin' ? 'auto' : selected;
     const cleanup = new Gate();
     const closeRun = vi.fn(async () => cleanup.wait());
     const clock = new FakeClock(),
@@ -52,6 +53,7 @@ it.each(['auto', 'accept_checks'] as const)(
       store,
       files: { ownedWorktree: () => 'copy_one', available: () => true, execute: async () => ({}) },
       harnesses: { resolve: () => harness },
+      permissionDefaults: () => ({ kind: 'worktree' }),
       previewTools: { execute, closeRun, closeExecution: async () => {} },
       agents: {
         start: async (_input, h) => {
@@ -76,7 +78,8 @@ it.each(['auto', 'accept_checks'] as const)(
       commandId: 'preview_start',
       definition,
       mode: 'mock',
-      permissionMode,
+      sessionId: 'session_preview',
+      ...(selected === 'builtin' ? {} : { permissionMode }),
     });
     if (!result.runId) throw new Error(result.receipt.error?.message);
     await started.wait();
@@ -126,7 +129,7 @@ it.each(['auto', 'accept_checks'] as const)(
     expect(
       (
         await host.invokeTool(
-          permissionMode === 'auto'
+          selected === 'auto'
             ? { name: 'preview_file', args: { path: 'index.html' } }
             : {
                 name: 'preview_app',
@@ -139,7 +142,7 @@ it.each(['auto', 'accept_checks'] as const)(
     expect(execute.mock.calls[0]?.[0]).toMatchObject({
       runId: result.runId,
       attemptNo: 1,
-      name: permissionMode === 'auto' ? 'preview_file' : 'preview_app',
+      name: selected === 'auto' ? 'preview_file' : 'preview_app',
     });
     expect(
       store
@@ -170,10 +173,14 @@ it.each(['auto', 'accept_checks'] as const)(
     const authorizations = store
       .readEvents(result.runId, 0)
       .filter((e) => e.type === 'tool.authorized');
-    expect(authorizations).toHaveLength(permissionMode === 'auto' ? 0 : 2);
+    expect(authorizations).toHaveLength(2);
     for (const event of authorizations) {
       expect(event.payload).toMatchObject({
-        mode: 'accept_checks',
+        basis: {
+          kind: 'mode',
+          mode: permissionMode,
+          source: selected === 'builtin' ? 'builtin' : 'request',
+        },
         targetLease: 'preview_one',
         fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
       });

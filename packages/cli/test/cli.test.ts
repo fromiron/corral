@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { BUILTIN_SKILLS, Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
 import { bundledManifest, runtimeTarget } from '@corral/local-intelligence';
 import { startCorralServer } from '@corral/server';
-import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { openDatabase, openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import {
   collaborationCorral,
   FakeClock,
@@ -130,6 +130,10 @@ describe('CLI command/query parity', () => {
     expect(output.some((line) => line.includes('succeeded'))).toBe(true);
     const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
     const run = new SqliteRunStore(db).listRuns()[0];
+    expect(new SqliteRunStore(db).getRun(run!.runId)?.snapshot).toMatchObject({
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
+    });
     db.close();
     if (!run) throw new Error('expected recorded run');
     expect(await runCli(['inspect', run.runId], io)).toBe(0);
@@ -388,6 +392,22 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     const cwd = workspace();
     const path = join(cwd, 'one.corral.json');
     writeFileSync(path, JSON.stringify(linearCorral(['writer'])));
+    mkdirSync(join(cwd, '.corral'), { recursive: true });
+    const preferences = openDatabase(join(cwd, '.corral', 'corral.db'));
+    try {
+      preferences
+        .prepare(
+          "UPDATE personal_permission_setting SET permission_mode='auto',permission_revision=1 WHERE id=1",
+        )
+        .run();
+      preferences
+        .prepare(
+          "UPDATE projects SET permission_mode='auto',permission_revision=1 WHERE id='default'",
+        )
+        .run();
+    } finally {
+      preferences.close();
+    }
     const output: string[] = [];
     expect(await runCli(['exec', path, '--demo', '--json'], io(cwd, output))).toBe(0);
     expect(output.some((line) => line.includes('Building Studio'))).toBe(false);
@@ -395,6 +415,15 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     expect(result).toMatchObject({ status: 'succeeded', needsUser: false });
     expect(result.output).toContain('writer');
     expect(result.modelCalls).toBe(2);
+    const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
+    try {
+      expect(new SqliteRunStore(db).getRun(result.runId)?.snapshot).toMatchObject({
+        permissionMode: 'legacy',
+        permissionModeSource: 'builtin',
+      });
+    } finally {
+      db.close();
+    }
     expect(result.executions).toBe(1);
     expect(typeof result.wallMs).toBe('number');
   });

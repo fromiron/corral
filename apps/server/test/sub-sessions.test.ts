@@ -20,7 +20,11 @@ import {
   teamTemplate,
   waitForProjection,
 } from '@corral/core';
-import { SqliteCorralRepository } from '@corral/storage-sqlite';
+import {
+  openReadOnlyDatabase,
+  SqliteCorralRepository,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
 import { collaborationCorral, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
@@ -186,7 +190,7 @@ it('starts two different model runs with one exact prompt, independent copies an
   for (const [index, { sessionId, runId }] of sides.entries()) {
     const snapshot = s.server.coordinator.getRunSnapshot(runId);
     expect(snapshot?.definition.input.brief).toBe(input.prompt);
-    expect(snapshot?.permissionMode).toBe('ask');
+    expect(snapshot).toMatchObject({ permissionMode: 'ask', permissionModeSource: 'request' });
     expect(new Set(snapshot?.definition.roles.map((role) => role.modelProfile))).toEqual(
       new Set([input.modelProfiles[index]]),
     );
@@ -263,9 +267,16 @@ it('checks an outstanding comparison model against its sibling Run after both bi
       modelProfiles: ['model-a', 'model-b'],
       mode: 'live',
     };
+    const setting = `/sessions/${s.parent}/permission-mode`;
+    expect(
+      (await s.post(setting, { permissionMode: 'accept_edits', expectedRevision: 0 })).status,
+    ).toBe(200);
     const first = (await (await s.post(path, body)).json()).sides;
     expect(first).toHaveLength(2);
     expect(first.filter((side: { runId: string | null }) => side.runId)).toHaveLength(1);
+    expect((await s.post(setting, { permissionMode: 'ask', expectedRevision: 1 })).status).toBe(
+      200,
+    );
     const configure = async (modelProfiles: typeof FAKE_PROFILES) => {
       const url = `${s.server.url}/api/v1/model-config`;
       const { revision } = await (await s.call(url)).json();
@@ -293,6 +304,11 @@ it('checks an outstanding comparison model against its sibling Run after both bi
     expect(s.server.coordinator.listRuns()).toHaveLength(1);
     await configure(FAKE_PROFILES);
     const retried = (await (await s.post(path, body)).json()).sides;
+    for (const side of retried)
+      expect(s.server.coordinator.getRunSnapshot(side.runId)).toMatchObject({
+        permissionMode: 'accept_edits',
+        permissionModeSource: 'conversation',
+      });
     expect(retried.every((side: { runId: string | null }) => side.runId)).toBe(true);
     expect(s.server.coordinator.listRuns()).toHaveLength(2);
   } finally {
@@ -1110,4 +1126,87 @@ describe('fork with the files from then', () => {
     await s.runIn(s.parent, 'later_2');
     expect(bodies()).toEqual([null, null]);
   });
+});
+
+it('commits the worktree grant before a command from the HTTP composer reaches the host', async () => {
+  const s = await setup(
+    {
+      turns: 0,
+      script: async (input, host) => {
+        const harness = input.harness!;
+        await host.reportHarness!({
+          ok: true,
+          snapshotHash: harness.snapshotHash,
+          tools: harness.tools,
+          diagnostics: [],
+        });
+        const result = await host.invokeTool({
+          name: 'run_command',
+          args: { command: 'git status --short' },
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        return { outcome: 'cancelled' };
+      },
+    },
+    true,
+  );
+  const current = `${s.server.url}/api/v1/sessions/${s.parent}/permission-mode`;
+  expect((await (await s.call(current)).json()).effective).toEqual({
+    mode: 'legacy',
+    source: 'builtin',
+  });
+  expect((await (await s.call(current + '?target=worktree')).json()).effective).toEqual({
+    mode: 'auto',
+    source: 'builtin',
+  });
+  await s.workspaces.createWorktree(s.parent);
+  const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  const store = new SqliteRunStore(db);
+  const runCommand = WorkspaceService.prototype.runCommand;
+  const observed: string[] = [];
+  const dispatch = vi.spyOn(WorkspaceService.prototype, 'runCommand').mockImplementation(function (
+    this: WorkspaceService,
+    ...args
+  ) {
+    const [call] = args;
+    const events = store.readEvents(call.runId, 0);
+    const started = events.find(
+      (e) => e.type === 'tool.started' && e.payload.effectId === call.effectId,
+    );
+    if (started?.type !== 'tool.started') throw new Error('Command did not enter broker planning');
+    const grants = events.filter(
+      (e) => e.type === 'tool.authorized' && e.payload.toolCallId === started.payload.toolCallId,
+    );
+    expect(grants.map((e) => e.payload)).toMatchObject([
+      {
+        attemptNo: call.attemptNo,
+        basis: { kind: 'mode', mode: 'auto', source: 'builtin' },
+        target: { kind: 'worktree', tool: 'run_command' },
+      },
+    ]);
+    expect(grants[0]!.runSeq).toBeGreaterThan(started.runSeq);
+    observed.push(call.runId);
+    return runCommand.apply(this, args);
+  });
+  try {
+    const response = await s.post('/runs/auto', {
+      schemaVersion: '0.1',
+      commandId: 'command_dispatch',
+      sessionId: s.parent,
+      brief: 'Inspect the working tree.',
+      team: 'none',
+      choice: { modelProfile: 'model-a' },
+      mode: 'live',
+    });
+    expect(response.status).toBe(201);
+    const { runId } = await response.json();
+    const transport = new HttpSseTransport({ baseUrl: s.server.url, fetch: s.call });
+    await waitForProjection(transport, runId, (p) =>
+      ['cancelled', 'failed', 'succeeded'].includes(p.status),
+    );
+    expect(observed).toEqual([runId]);
+  } finally {
+    dispatch.mockRestore();
+    db.close();
+  }
 });

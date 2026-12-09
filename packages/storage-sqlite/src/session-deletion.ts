@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { Db } from './database.ts';
+import { hasReviewOrigin } from './permission-lineage.ts';
 
 export interface SessionDeletionHandoff {
   commandId: string;
@@ -335,9 +336,9 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
     runIds,
   );
   db.prepare('DELETE FROM pull_request_watches WHERE session_id=?').run(sessionId);
-  db.prepare('UPDATE work_sessions SET parent_session_id=NULL WHERE parent_session_id=?').run(
-    sessionId,
-  );
+  db.prepare(
+    'UPDATE work_sessions SET parent_session_id=NULL, permission_review_copy=MAX(permission_review_copy,?) WHERE parent_session_id=?',
+  ).run(Number(hasReviewOrigin(db, sessionId)), sessionId);
   deleteMatching(
     db,
     'DELETE FROM message_branches WHERE source_run_id IN (SELECT value FROM json_each(?))',

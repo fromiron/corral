@@ -111,6 +111,14 @@ it.each(['en', 'ko'] as const)(
               payload: {
                 executionId: 'lead',
                 toolCallId,
+                attemptNo: 1,
+                target: {
+                  tool: 'run_command',
+                  kind: 'worktree',
+                  id: 'copy_one',
+                  argumentsHash: 'd'.repeat(64),
+                },
+                basis: { kind: 'run_grant' },
                 approvalId: 'appr_0001',
                 fingerprint: 'f'.repeat(64),
               },
@@ -133,7 +141,20 @@ it.each(['en', 'ko'] as const)(
               payload: {
                 executionId: 'lead',
                 toolCallId: 'call_mode',
-                mode: 'accept_checks',
+                attemptNo: 1,
+                target: {
+                  tool: 'run_command',
+                  kind: 'worktree',
+                  id: 'copy_one',
+                  argumentsHash: 'd'.repeat(64),
+                },
+                basis: {
+                  kind: 'mode',
+                  mode: 'accept_checks',
+                  source: 'request',
+                  policyVersion: 'role-allowlist@2',
+                },
+                targetLease: 'copy_one',
                 fingerprint: 'a'.repeat(64),
                 configRevision: 2,
               },

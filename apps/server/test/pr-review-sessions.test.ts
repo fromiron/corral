@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { ReviewPrOrigin } from '@corral/contracts';
+import type { ReviewPrOrigin, ToolOutcome } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
-import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
+import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import * as git from '../src/files/git.ts';
 import { WorkspaceService } from '../src/files/service.ts';
@@ -17,6 +17,7 @@ import * as shells from '../src/processes/shells.ts';
 import * as browser from '../src/proof-brief/browser.ts';
 import type { GhResult, GhRunner } from '../src/pull-requests/gh.ts';
 import { ProjectPullRequests } from '../src/pull-requests/project-list.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -24,7 +25,11 @@ afterEach(async () => {
   for (const close of cleanup.splice(0)) await close();
 });
 
-async function fixture(shallow = false, list?: GhRunner) {
+async function fixture(
+  shallow = false,
+  list?: GhRunner,
+  script?: ConstructorParameters<typeof ScriptedAgentAdapter>[0]['script'],
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-review-'));
   const original = join(root, 'original');
   const git = (...args: string[]) =>
@@ -81,11 +86,16 @@ async function fixture(shallow = false, list?: GhRunner) {
   const token = 'pr-review-fixture-0123456789abcdef';
   const workspace = join(root, 'workspace');
   const beforeObservation = vi.fn(async () => {});
+  const agents = new ScriptedAgentAdapter({ turns: 1, ...(script ? { script } : {}) });
+  const fake = script ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
   const server = await startCorralServer({
     workspace,
     worktreeRoot: join(root, 'copies'),
     bootstrapToken: token,
-    agents: new ScriptedAgentAdapter({ turns: 1 }),
+    agents,
+    ...(fake
+      ? { live: { ...fake.live, agents: () => agents, defaultProfiles: async () => FAKE_PROFILES } }
+      : {}),
     port: 0,
     reviewGuideModel: async () =>
       JSON.stringify({
@@ -154,6 +164,8 @@ async function fixture(shallow = false, list?: GhRunner) {
   const create = (commandId = 'review_1', number = 7) =>
     request('projects/default/pr-review-sessions', { number, commandId });
   return {
+    call,
+    server,
     files,
     previewEvents,
     beforeObservation,
@@ -259,6 +271,109 @@ const decisionComparison = ({ headSha, baseRefName, baseSha, mergeBase }: Review
   baseRefName,
   baseSha,
   mergeBase,
+});
+
+it('keeps review-code children and comparison runs on the review policy even with automatic settings', async () => {
+  let commandSession: string | null = null;
+  const outcomes: ToolOutcome[] = [];
+  const f = await fixture(false, undefined, async (input, host) => {
+    if (input.sessionId !== commandSession) return null;
+    await host.reportHarness!({
+      ok: true,
+      snapshotHash: input.harness!.snapshotHash,
+      tools: input.harness!.tools,
+      diagnostics: [],
+    });
+    outcomes.push(
+      await host.invokeTool({ name: 'run_command', args: { command: 'git status --short' } }),
+    );
+    return { outcome: 'cancelled' };
+  });
+  for (const path of ['settings/permission-mode', 'projects/default/permission-mode'])
+    expect((await f.request(path, { permissionMode: 'auto', expectedRevision: 0 })).status).toBe(
+      200,
+    );
+  const parent = (await f.create()).body.session.sessionId;
+  const child = await f.request(`sessions/${parent}/sub-sessions`, {
+    commandId: 'review_child',
+    title: 'Read review code',
+  });
+  expect(child.status).toBe(201);
+  const childId = child.body.sessionId;
+  const get = async (id: string) =>
+    (await f.request(`sessions/${id}/permission-mode`)).body.effective;
+  const expected = { mode: 'legacy', source: 'builtin' };
+  expect(await get(parent)).toEqual(expected);
+  expect(await get(childId)).toEqual(expected);
+  const comparison = await f.request(`sessions/${childId}/compare-launch`, {
+    commandId: 'review_copy_compare',
+    prompt: 'Review the copy.',
+    modelProfiles: ['model-a', 'model-b'],
+    mode: 'mock',
+  });
+  expect(comparison.status).toBe(201);
+  for (const side of comparison.body.sides) {
+    expect(side.runId).toBeTruthy();
+    const snapshot = f.db
+      .prepare('SELECT snapshot_json FROM runs WHERE id=?')
+      .pluck()
+      .get(side.runId) as string;
+    expect(JSON.parse(snapshot)).toMatchObject({
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
+    });
+    expect(await get(side.sessionId)).toEqual(expected);
+  }
+  const configured = await f.call(f.server.url + '/api/v1/harness/profiles/review_command', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      expectedRevision: 0,
+      profile: {
+        name: 'Review tool',
+        policy: 'trusted-native',
+        allowedTools: ['run_command', 'write_artifact', 'submit_result'],
+        resources: [],
+        startupCommands: [],
+      },
+    }),
+  });
+  expect(configured.ok).toBe(true);
+  commandSession = childId;
+  const definition = linearCorral(['reader']);
+  definition.roles[0]!.allowedWorkTools.push('run_command');
+  definition.roles[0]!.harness = { profileId: 'review_command', revision: 1 };
+  const { runId, receipt } = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'review_read',
+    sessionId: childId,
+    definition,
+    mode: 'live',
+  });
+  if (!runId) throw new Error(receipt.error?.message);
+  const approval = await vi.waitFor(() => {
+    const projection = f.server.coordinator.getSnapshot(runId).projection;
+    const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
+    if (!value) throw new Error('Waiting for a command decision');
+    return { value, revision: projection.controlRevision };
+  });
+  expect(f.files.listCommands(childId)).toHaveLength(0);
+  expect(
+    f.server.coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'decline_review_run',
+      runId,
+      type: 'resolve_approval',
+      expectedControlRevision: approval.revision,
+      payload: {
+        approvalId: approval.value.approvalId,
+        decision: 'reject',
+        subjectVersionId: approval.value.subjectVersionIds[0]!,
+      },
+    }).status,
+  ).toBe('applied');
+  await vi.waitFor(() => expect(outcomes).toMatchObject([{ ok: false }]));
+  expect(f.files.listCommands(childId)).toHaveLength(0);
 });
 
 it('records a Proof Brief decision against the displayed copy and comparison', async () => {

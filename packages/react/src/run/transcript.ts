@@ -278,10 +278,17 @@ function updateTool(tool: ToolEntry, event: ToolUpdate): void {
       tool.status = 'allowed';
       return;
     case 'tool.authorized':
-      if ('mode' in event.payload) {
-        const { mode, fingerprint, targetLease, configRevision } = event.payload;
-        tool.modeAuthorization = { mode, fingerprint, targetLease, configRevision };
-      } else tool.allowedForRun = true;
+      if ('approvalId' in event.payload) {
+        if (event.payload.basis.kind === 'run_grant') tool.allowedForRun = true;
+      } else if (event.payload.basis.mode === 'accept_checks' && event.payload.targetLease) {
+        const { fingerprint, targetLease, configRevision } = event.payload;
+        tool.modeAuthorization = {
+          mode: 'accept_checks',
+          fingerprint,
+          targetLease,
+          configRevision,
+        };
+      }
       return;
     case 'tool.blocked':
       tool.status = 'blocked';

@@ -187,6 +187,7 @@ import {
 } from './models/index.ts';
 import { ProviderQuota, type ProviderQuotaReaders } from './models/provider-quota.ts';
 import type { TeamOperationResult } from './models/registry.ts';
+import { PermissionSettings, registerPermissionSettings } from './permission-settings.ts';
 import type { DesktopPreviewBrowser } from './preview/desktop-channel.ts';
 import { registerPreviewRoutes } from './preview/routes.ts';
 import { PreviewService } from './preview/service.ts';
@@ -762,7 +763,10 @@ async function createCorralServer(
   // Bound once the auto start path exists; runs cannot end before the server is ready.
   let sessionQueue: ReturnType<typeof createSessionQueue> | null = null;
   const acpPaths = [...(options.acpReviewer?.snapshotPaths ?? [])];
+  const permissionSettings = new PermissionSettings(db, files);
   const coordinator = new Coordinator({
+    permissionDefaults: permissionSettings.defaults,
+    comparisonPermission: permissionSettings.comparisonPermission,
     onRunEnded: (runId) => {
       void sessionQueue?.onRunEnded(runId);
       const sessionId = coordinator.listRuns().find((run) => run.runId === runId)?.sessionId;
@@ -1638,6 +1642,7 @@ async function createCorralServer(
     streams,
     sessionExists: (id) => Boolean(corrals.session(id)),
   });
+  registerPermissionSettings(app, permissionSettings, coordinator);
   registerProjectRoutes(app, { root: workspace.root, repository: corrals });
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/processes',
@@ -4096,15 +4101,26 @@ async function createCorralServer(
       const sameModel = (a?: ModelProfileSnapshot, b?: ModelProfileSnapshot) =>
         a?.modelId && a.modelId === b?.modelId && a.provider === b.provider;
       const duplicateModel = 'choose two different connected models';
-      const comparison = await openComparison(db, clock, files, parentId, body, () => {
-        const selected = coordinator.prepareModels(body.modelProfiles, body.mode);
-        if (!selected.ok) throw new ToolRefusal(selected.error.code, selected.error.message);
-        if (
-          sameModel(selected.models[body.modelProfiles[0]], selected.models[body.modelProfiles[1]])
-        )
-          throw new WorkspaceError('SCHEMA_INVALID', duplicateModel);
-        return selected.models;
-      });
+      const comparison = await openComparison(
+        db,
+        clock,
+        files,
+        parentId,
+        body,
+        () => {
+          const selected = coordinator.prepareModels(body.modelProfiles, body.mode);
+          if (!selected.ok) throw new ToolRefusal(selected.error.code, selected.error.message);
+          if (
+            sameModel(
+              selected.models[body.modelProfiles[0]],
+              selected.models[body.modelProfiles[1]],
+            )
+          )
+            throw new WorkspaceError('SCHEMA_INVALID', duplicateModel);
+          return selected.models;
+        },
+        (worktree) => coordinator.resolvePermissionMode(parentId, body.permissionMode, worktree),
+      );
       const previous = comparison.sides.map(({ commandId }) => coordinator.startResult(commandId));
       const outstanding = comparison.sides.filter(({ side }) => !previous[side]);
       let prepared = comparison.models;
@@ -4127,7 +4143,6 @@ async function createCorralServer(
             modelError = { code: 'SCHEMA_INVALID', message: duplicateModel };
         }
       }
-      const permissionMode = body.permissionMode ?? 'ask';
       const start = async ({
         sessionId,
         modelProfile,
@@ -4168,7 +4183,7 @@ async function createCorralServer(
                 brief: body.prompt,
                 mode: body.mode,
                 choice: { modelProfile },
-                permissionMode,
+                ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
                 team: 'none',
               },
               controller.signal,
@@ -4205,7 +4220,7 @@ async function createCorralServer(
             text: body.prompt,
             commandId,
             runId,
-            permissionMode,
+            ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
           });
           if (!saved.ok) throw new Error('the comparison request could not be recorded');
           return { ...side, runId };

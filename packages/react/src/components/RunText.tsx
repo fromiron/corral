@@ -139,7 +139,9 @@ export function describeEvent(
     case 'tool.allowed':
       return of('toolAllowed');
     case 'tool.authorized':
-      return 'mode' in p ? of('allowedByMode') : of('toolAuthorized');
+      if ('approvalId' in event.payload)
+        return of(event.payload.basis.kind === 'run_grant' ? 'toolAuthorized' : 'toolAllowed');
+      return of('allowedByMode');
     case 'tool.blocked':
       return of('toolBlocked', { reason: str(p.reason) });
     case 'tool.started':
