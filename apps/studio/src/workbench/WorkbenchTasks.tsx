@@ -260,7 +260,6 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
           {error.terminal ? (
             <Button
               variant="tertiary"
-              size="compact"
               className="shrink-0"
               render={
                 <Link
