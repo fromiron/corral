@@ -407,7 +407,7 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
                 width={pair[side].width}
                 height={pair[side].height}
                 loading="lazy"
-                className="h-auto max-h-48 w-full rounded-md border border-border object-contain object-top"
+                className="h-auto max-h-48 w-full rounded-lg border border-border object-contain object-top"
               />
               <figcaption
                 aria-hidden
