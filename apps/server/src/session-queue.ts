@@ -86,6 +86,7 @@ export function conversationRun(runs: readonly QueueRun[], sessionId: string): s
 export function createSessionQueue(deps: SessionQueueDeps) {
   // One pass at a time per session, so two runs ending together start one request.
   const passes = new Map<string, Promise<void>>();
+  let closed = false;
   const open = (sessionId: string) =>
     deps.setupRunning?.(sessionId) === true ||
     deps
@@ -216,8 +217,10 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const schedule = (sessionId: string, work = () => pass(sessionId)): Promise<void> => {
     const previous = passes.get(sessionId) ?? Promise.resolve();
     const next = previous
-      .then(work)
-      .catch((error: unknown) => deps.log(sessionId, errorCode(error)));
+      .then(() => (closed ? undefined : work()))
+      .catch((error: unknown) => {
+        if (!closed) deps.log(sessionId, errorCode(error));
+      });
     passes.set(sessionId, next);
     void next.finally(() => {
       if (passes.get(sessionId) === next) passes.delete(sessionId);
@@ -263,6 +266,7 @@ export function createSessionQueue(deps: SessionQueueDeps) {
       );
     },
     close() {
+      closed = true;
       for (const sessionId of [...timers.keys()]) disarm(sessionId);
     },
   };
