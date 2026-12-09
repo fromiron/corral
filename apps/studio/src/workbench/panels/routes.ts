@@ -20,8 +20,6 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   message?: string | undefined;
   delegationRun?: string | undefined;
   delegationTask?: string | undefined;
-  /** A run whose row's unread advice the conversation opens (features/inbox.md `advice`). */
-  advice?: string | undefined;
   compose?: true | undefined;
   panel?: SessionPanel | undefined;
   run?: string | undefined;
@@ -91,7 +89,6 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
     'result',
     'event',
     'message',
-    'advice',
     'card',
     'item',
   ] as const) {
@@ -170,9 +167,8 @@ export function patchSessionSearch(
 ): SessionSearch {
   return validateSessionSearch({
     ...current,
-    // Only the change that asks to respond, or to read an advice, carries the request.
+    // Only the change that asks to respond carries the request.
     respond: undefined,
-    advice: undefined,
     ...('run' in patch && patch.run !== current.run
       ? {
           execution: undefined,

@@ -607,14 +607,11 @@ describe('entering a conversation', () => {
     expect(result.bringForward).toBe(false);
   });
 
-  it('asks the conversation forward for respond and advice entries', () => {
+  it('asks the conversation forward for respond entries', () => {
     expect(
       reducePanel(EMPTY_PANEL, enter({ panel: 'run', run: 'run_2', respond: true }, null), ctx())
         .bringForward,
     ).toBe(true);
-    expect(reducePanel(EMPTY_PANEL, enter({ advice: 'run_2' }, null), ctx()).bringForward).toBe(
-      true,
-    );
     expect(reducePanel(EMPTY_PANEL, enter({}, null), ctx()).bringForward).toBe(false);
   });
 });
@@ -719,11 +716,10 @@ describe('following an address inside the conversation', () => {
     ['maximized', false, 'withdrawn'],
     ['drawer', false, 'closed'],
   ])(
-    'brings the conversation forward for respond, advice and message links: %s (room %s) → %s',
+    'brings the conversation forward for respond and message links: %s (room %s) → %s',
     (from, room, to) => {
       for (const search of [
         { panel: 'run', run: 'run_2', respond: true },
-        { advice: 'run_2' },
         { message: 'msg_1' },
       ] satisfies SessionSearch[]) {
         const result = reducePanel(

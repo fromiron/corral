@@ -51,7 +51,6 @@ describe('reading the session address (주소와 기억)', () => {
 
   it('reads an address with neither as neither, whatever else it carries', () => {
     expect(read({})).toEqual({ kind: 'neither', bringForward: false });
-    expect(read({ advice: 'run_1' })).toEqual({ kind: 'neither', bringForward: true });
   });
 
   it('reads going to a message without panel as bringing the conversation forward', () => {
@@ -99,7 +98,6 @@ describe('reading the session address (주소와 기억)', () => {
         'delegationRun',
         'delegationTask',
         'respond',
-        'advice',
         'compose',
       ].sort(),
     );
@@ -190,15 +188,11 @@ describe('the whole search the frame writes', () => {
     expect(write(current, state('beside'), context, ctx())).toEqual(current);
   });
 
-  it('consumes respond and advice', () => {
+  it('consumes respond', () => {
     const respond: SessionSearch = { panel: 'run', run: 'run_2', respond: true };
     expect(
       write(respond, state('beside'), { type: 'follow', search: respond, source: 'in-app' }),
     ).toEqual({ panel: 'run', run: 'run_1' });
-    const advice: SessionSearch = { compose: true, advice: 'run_2' };
-    expect(
-      write(advice, state('closed'), { type: 'follow', search: advice, source: 'in-app' }),
-    ).toEqual({ compose: true });
   });
 
   it('keeps an in-conversation message, with compose and with panel', () => {

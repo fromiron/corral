@@ -47,7 +47,9 @@ export type InboxDestination =
     }
   | { to: '/sessions/$sessionId/review'; params: { sessionId: string }; search: object };
 
-export function inboxDestination(target: NotificationTarget): InboxDestination | null {
+export function inboxDestination(
+  target: NotificationTarget & Partial<Pick<NeedsYouItem, 'detail'>>,
+): InboxDestination | null {
   const params = { sessionId: target.sessionId };
   if (target.kind === 'uncertain_terminal')
     return target.terminalId && target.runId === null
@@ -62,7 +64,12 @@ export function inboxDestination(target: NotificationTarget): InboxDestination |
       ? {
           to: '/sessions/$sessionId',
           params,
-          search: { panel: 'run', view: 'run', run: target.runId, respond: true },
+          search: {
+            panel: 'run',
+            view: 'run',
+            run: target.runId,
+            ...(target.detail === 'paused' ? {} : { respond: true as const }),
+          },
         }
       : null;
   if (target.kind === 'queued') return { to: '/sessions/$sessionId', params, search: {} };
@@ -91,8 +98,9 @@ export async function notificationDestination(
   if (!session || session.archivedAt) return null;
   if (target.kind === 'completion') return completionHref(target);
   const items = await source.inbox(session.projectId);
-  if (!items.some((item) => key(item) === key(target))) return null;
-  const destination = inboxDestination(target);
+  const listed = items.find((item) => key(item) === key(target));
+  if (!listed) return null;
+  const destination = inboxDestination(listed);
   return destination ? destinationHref(destination) : null;
 }
 

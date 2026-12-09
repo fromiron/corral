@@ -72,7 +72,7 @@ it('opens the same exact targets as a desktop notification for every kind', asyn
     '/sessions/session_a?panel=run&view=run&run=run_session_a&respond=true',
   );
   expect(hrefOf(item('decision', 'session_a', { detail: 'paused' }))).toBe(
-    '/sessions/session_a?panel=run&view=run&run=run_session_a&respond=true',
+    '/sessions/session_a?panel=run&view=run&run=run_session_a',
   );
   expect(hrefOf(item('uncertain_write', 'session_a', { detail: '2' }))).toBe(
     '/sessions/session_a/review',

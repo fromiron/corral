@@ -1,5 +1,6 @@
 import { ApiError } from '@corral/client';
 import type { ConversationGoalHead, GoalControl } from '@corral/contracts';
+import type { RunSummary } from '@corral/core';
 import { Button, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/components';
 import { Target } from '@corral/react/icons';
 import { useId, useRef, useState } from 'react';
@@ -21,9 +22,15 @@ const TONE: Partial<Record<State, string>> = {
 const stateOf = (head: ConversationGoalHead): State =>
   head.phase === 'stopped' ? (head.stopReason ?? 'stopped') : head.phase;
 
+const HELD_RUN = ['awaiting_user', 'paused', 'interrupted'] as const;
+type HeldRun = (typeof HELD_RUN)[number];
+const heldRun = (status: RunSummary['status'] | undefined): status is HeldRun =>
+  (HELD_RUN as readonly string[]).includes(status ?? '');
+
 export function GoalHead({
   sessionId,
   goal: head,
+  runStatus,
   revision,
   open,
   onOpenChange,
@@ -31,12 +38,14 @@ export function GoalHead({
 }: {
   sessionId: string;
   goal: ConversationGoalHead;
+  runStatus?: RunSummary['status'] | undefined;
   revision: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: () => void;
 }) {
   const t = useTranslations('Goal');
+  const tp = useTranslations('Presence');
   const name = useId();
   const { repository } = useServices();
   const control = useGoalControl(sessionId);
@@ -203,7 +212,9 @@ export function GoalHead({
           {t('roundOf', { round: head.roundNo, total: 1 + head.maxContinuations })}
         </span>
         <span data-testid="goal-state" className={`shrink-0 ${TONE[state] ?? ''}`}>
-          {t(`state.${state}`)}
+          {head.phase === 'working' && heldRun(runStatus)
+            ? tp(`state.${runStatus}`)
+            : t(`state.${state}`)}
         </span>
         {active ? (
           <Button

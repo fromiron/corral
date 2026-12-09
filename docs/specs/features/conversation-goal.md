@@ -27,7 +27,7 @@ Studio와 CLI는 명시적으로 새 요청을 보낼 때 같은 `parseGoalComma
 
 | 머리 | 줄의 상태 | 줄의 동작 |
 |---|---|---|
-| `working` | 진행 중 (Working) | 중지 |
+| `working` | 진행 중 (Working). 목표의 지금 Run이 사람을 기다리거나 일시정지됐거나 중단돼 이어가기 결정을 기다리면 그 Run의 상태(응답 대기, 일시정지됨, 중단됨) | 중지 |
 | `judging` | 판정 중 (Judging) | 중지 |
 | `queued` | 다음 회차 대기 (Next round queued) | 중지 |
 | `stopped` · `met` | 달성 (Met) | 없음 |

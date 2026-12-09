@@ -1,9 +1,7 @@
+import type { NeedsYouItem } from '@corral/contracts';
 import { type ProjectSummary, pendingInteractions, type RunSummary } from '@corral/core';
 import { AnswerDraftTarget, type RunSessionState } from '@corral/react';
 import {
-  Banner,
-  BannerActions,
-  BannerTitle,
   Button,
   Card,
   CardDescription,
@@ -19,16 +17,26 @@ import {
 } from '@corral/react/components';
 import { ArrowLeft, Play, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { projectName } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { type InboxEntry, inboxEntries, inboxGroups } from '../../workbench/inbox.ts';
 import { workHref } from '../../workbench/navigation.ts';
+import { useNeedsYou } from '../../workbench/needsYouData.ts';
 import { type InboxDestination, inboxDestination } from '../../workbench/notifications.ts';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { runIdentity } from '../../workbench/runIdentity.ts';
+import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
 // Needs you: every project's waiting items on one screen (docs/specs/features/inbox.md).
 
@@ -47,18 +55,28 @@ export function validateInboxSearch(search: Record<string, unknown>): InboxSearc
   return { ...(returnTo ? { returnTo } : {}), ...(item ? { item } : {}) };
 }
 
-/** One project's last answer; a failed read keeps what it showed before. */
-interface ProjectInbox {
-  entries: InboxEntry[];
-  loaded: boolean;
-  failed: boolean;
-}
-
 type FocusTarget = { kind: 'detail' } | { kind: 'heading' } | { kind: 'row'; key: string };
+
+function projectEntries(
+  items: readonly NeedsYouItem[],
+  projects: readonly ProjectSummary[],
+): InboxEntry[] {
+  const order = new Map(projects.map((project, index) => [project.projectId, index]));
+  const ids = [...new Set(items.map((item) => item.projectId))].sort(
+    (a, b) => (order.get(a) ?? order.size) - (order.get(b) ?? order.size),
+  );
+  return ids.flatMap((projectId) =>
+    inboxEntries(
+      projectId,
+      items.filter((item) => item.projectId === projectId),
+    ),
+  );
+}
 
 export function InboxPage() {
   const t = useTranslations('Inbox');
   const tp = useTranslations('Projects');
+  const ts = useTranslations('Sessions');
   const tw = useTranslations('Workbench');
   const tpr = useTranslations('Presence');
   const { repository, transport, workspaces } = useServices();
@@ -76,7 +94,11 @@ export function InboxPage() {
   const id = useId();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [projectsFailed, setProjectsFailed] = useState(false);
-  const [inboxes, setInboxes] = useState<Record<string, ProjectInbox>>({});
+  const needs = useNeedsYou();
+  const [answered, setAnswered] = useState(() => ({
+    seen: undefined as unknown,
+    reads: new Map<string, number>(),
+  }));
   const [runs, setRuns] = useState<RunSummary[]>([]);
   // The selection lives in the address (`item`); this copy answers a click at once.
   const [selectedKey, setSelectedKey] = useState<string | null>(addressed ?? null);
@@ -85,54 +107,19 @@ export function InboxPage() {
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   // What this page wrote to the address and the router has not shown yet: not new selections.
   const written = useRef<(string | undefined)[]>([]);
-  // A read per project: only the newest one may change what that project shows.
-  const generations = useRef(new Map<string, number>());
   const listGeneration = useRef(0);
   const live = useRef(true);
   const main = useRef<HTMLElement>(null);
   const detail = useRef<HTMLElement>(null);
 
-  const loadProject = useCallback(
-    (projectId: string) => {
-      if (!workspaces) return;
-      const generation = (generations.current.get(projectId) ?? 0) + 1;
-      generations.current.set(projectId, generation);
-      const current = () => live.current && generations.current.get(projectId) === generation;
-      workspaces.inbox(projectId).then(
-        (items) => {
-          if (!current()) return;
-          setInboxes((previous) => ({
-            ...previous,
-            [projectId]: { entries: inboxEntries(projectId, items), loaded: true, failed: false },
-          }));
-        },
-        () => {
-          if (!current()) return;
-          setInboxes((previous) => ({
-            ...previous,
-            [projectId]: {
-              entries: previous[projectId]?.entries ?? [],
-              loaded: previous[projectId]?.loaded ?? false,
-              failed: true,
-            },
-          }));
-        },
-      );
-    },
-    [workspaces],
-  );
-
-  // On opening and when the window comes back; never on a timer.
   const loadAll = useCallback(() => {
     const generation = ++listGeneration.current;
     const current = () => live.current && listGeneration.current === generation;
     repository.listProjects().then(
       (list) => {
         if (!current()) return;
-        const open = list.filter((project) => !project.archivedAt);
-        setProjects(open);
+        setProjects(list.filter((project) => !project.archivedAt));
         setProjectsFailed(false);
-        for (const project of open) loadProject(project.projectId);
       },
       () => {
         if (current()) setProjectsFailed(true);
@@ -144,7 +131,7 @@ export function InboxPage() {
       },
       () => {},
     );
-  }, [repository, transport, loadProject]);
+  }, [repository, transport]);
 
   useEffect(() => {
     live.current = true;
@@ -156,24 +143,32 @@ export function InboxPage() {
     };
   }, [loadAll]);
 
-  const entries = (projects ?? []).flatMap((project) => inboxes[project.projectId]?.entries ?? []);
+  const listed = useMemo(
+    () => projectEntries(needs.value ?? [], projects ?? []),
+    [needs.value, projects],
+  );
+  // An answered item stays hidden through the read that may have left before the answer.
+  if (answered.reads.size && answered.seen !== needs.value) {
+    const reads = new Map<string, number>();
+    for (const [key, count] of answered.reads)
+      if (count < 1 && listed.some((entry) => entry.key === key)) reads.set(key, count + 1);
+    setAnswered({ seen: needs.value, reads });
+  }
+  const entries = listed.filter((entry) => !answered.reads.has(entry.key));
   // A row names its project only when the list holds more than one.
   const manyProjects = new Set(entries.map((entry) => entry.projectId)).size > 1;
   const groups = inboxGroups(entries);
   const ordered = groups.flatMap((group) => group.entries);
-  const failures = (projects ?? []).filter((project) => inboxes[project.projectId]?.failed);
+  const failed = needs.state === 'failed' || projectsFailed;
   const settled =
-    projects !== null &&
-    (!workspaces ||
-      projects.every(
-        (project) => inboxes[project.projectId]?.loaded || inboxes[project.projectId]?.failed,
-      ));
+    (projects !== null || projectsFailed) &&
+    (!workspaces || needs.state !== 'loading' || needs.value !== undefined);
   // The detail follows the chosen key only; a refresh never turns it into another run.
   const current = selectedKey ? entries.find((entry) => entry.key === selectedKey) : undefined;
   if (current && lastSeen !== current) setLastSeen(current);
   const seen = lastSeen?.key === selectedKey ? lastSeen : null;
   // Whether a key missing from the list is really gone, not just unread.
-  const conclusive = settled && !projectsFailed && failures.length === 0;
+  const conclusive = settled && !failed;
 
   /** Selection changes replace the address; arriving from elsewhere keeps its own entry. */
   const writeAddress = useCallback(
@@ -276,20 +271,11 @@ export function InboxPage() {
   const handled = (entry: InboxEntry) => {
     const at = ordered.findIndex((item) => item.key === entry.key);
     const next = at >= 0 ? ordered[at + 1] : undefined;
-    // The success receipt is in: drop the item and any read already on its way, then read again.
-    setInboxes((previous) => {
-      const inbox = previous[entry.projectId];
-      return inbox
-        ? {
-            ...previous,
-            [entry.projectId]: {
-              ...inbox,
-              entries: inbox.entries.filter((item) => item.key !== entry.key),
-            },
-          }
-        : previous;
-    });
-    loadProject(entry.projectId);
+    setAnswered((previous) => ({
+      seen: needs.value,
+      reads: new Map(previous.reads).set(entry.key, 0),
+    }));
+    readWorkspaceAgain();
     setFocusTarget(next ? { kind: 'row', key: next.key } : { kind: 'heading' });
   };
   const onDetailKey = (event: KeyboardEvent<HTMLElement>) => {
@@ -346,32 +332,11 @@ export function InboxPage() {
             }
           : {})}
       >
-        {projectsFailed ? (
-          <Banner status="error" size="compact">
-            <BannerTitle>{t('projectsFailed')}</BannerTitle>
-            <BannerActions>
-              <Button variant="tertiary" size="compact" onClick={loadAll}>
-                {t('retry')}
-              </Button>
-            </BannerActions>
-          </Banner>
+        {failed ? (
+          <p role="alert" className="m-0 text-body text-destructive">
+            {ts('reviewLoadFailed')}
+          </p>
         ) : null}
-        {failures.map((project) => (
-          <Banner key={project.projectId} status="error" size="compact">
-            <BannerTitle>
-              {t('loadFailed', { project: projectLabel(project.projectId) })}
-            </BannerTitle>
-            <BannerActions>
-              <Button
-                variant="tertiary"
-                size="compact"
-                onClick={() => loadProject(project.projectId)}
-              >
-                {t('retry')}
-              </Button>
-            </BannerActions>
-          </Banner>
-        ))}
         {/* One screen: the list and, beside it or (when narrow) in its place, the chosen item. */}
         <div
           className={cn(
@@ -420,10 +385,8 @@ export function InboxPage() {
                 </CardGroup>
               </section>
             ))}
-            {settled && entries.length === 0 && failures.length === 0 && !projectsFailed ? (
-              <EmptyState title={t('empty')} />
-            ) : null}
-            {!settled && !projectsFailed && entries.length === 0 ? (
+            {settled && entries.length === 0 && !failed ? <EmptyState title={t('empty')} /> : null}
+            {!settled && !failed && entries.length === 0 ? (
               // Until the first read settles the list says so instead of standing empty.
               <p role="status" className="m-0 text-body text-muted-foreground">
                 {t('loading')}
