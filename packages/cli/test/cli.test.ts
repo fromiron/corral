@@ -45,6 +45,38 @@ function runtime(beforeReply?: () => Promise<void>) {
 }
 
 describe('CLI command/query parity', () => {
+  it('sets, reads and clears one conversation goal through explicit exec text', async () => {
+    const cwd = workspace(),
+      output: string[] = [];
+    const io = {
+      cwd,
+      write: (line: string) => output.push(line),
+      signal: new AbortController().signal,
+    };
+    const goal = (text: string, sessionId?: string) =>
+      runCli(
+        [
+          'exec',
+          'auto',
+          '--text',
+          text,
+          '--demo',
+          '--json',
+          ...(sessionId ? ['--session', sessionId] : []),
+        ],
+        io,
+      );
+    expect(await goal('/goal Produce a note')).toBe(1);
+    const created = JSON.parse(output.at(-1)!);
+    expect(created.goal).toMatchObject({
+      criteria: ['Produce a note'],
+      stopReason: 'judgement_unavailable',
+    });
+    expect(await goal('/goal', created.sessionId)).toBe(0);
+    expect(JSON.parse(output.at(-1)!)).toEqual(created);
+    expect(await goal('/goal clear', created.sessionId)).toBe(0);
+    expect(JSON.parse(output.at(-1)!)).toEqual({ sessionId: created.sessionId, goal: null });
+  }, 30000);
   it('rejects concurrent startup without corrupting the owner and permits history queries', async () => {
     const cwd = workspace();
     const definition = linearCorral(['writer']);

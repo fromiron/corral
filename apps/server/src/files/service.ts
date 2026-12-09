@@ -126,6 +126,7 @@ import {
   type WorkspaceRef,
   type WorkspaceTarget,
   type WorktreeCandidate,
+  type WorktreeCleanupReason,
 } from '@corral/contracts';
 import {
   type FileTools,
@@ -2300,30 +2301,32 @@ export class WorkspaceService implements FileTools {
   ): Promise<CopyRemovalPlan & { detachedHeadUnretained?: boolean }> {
     const row = this.worktree(sessionId);
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
+    return this.lease(row.worktree_path, () => this.inspectRemoval(row, checkDetachedHead));
+  }
+
+  private async inspectRemoval(row: WorktreeRow, checkDetachedHead: boolean) {
+    const sessionId = row.session_id;
     const missing = !existsSync(row.worktree_path);
     let branch: string | null = null;
     let git: CopyRemovalPlan['git'] = null;
     let detachedHeadUnretained: boolean | undefined;
     if (!missing)
       try {
-        const status = await this.lease(row.worktree_path, async () => {
-          const status = await readUserGitStatus(row.worktree_path);
-          if (checkDetachedHead && !status.head.branch) {
-            const refs =
-              status.head.oid &&
-              (await gitText(row.worktree_path, [
-                'for-each-ref',
-                '--contains',
-                status.head.oid,
-                '--format=%(refname)',
-                'refs/heads',
-                'refs/tags',
-                'refs/remotes',
-              ]).catch(() => ''));
-            detachedHeadUnretained = !refs;
-          }
-          return status;
-        });
+        const status = await readUserGitStatus(row.worktree_path);
+        if (checkDetachedHead && !status.head.branch) {
+          const refs =
+            status.head.oid &&
+            (await gitText(row.worktree_path, [
+              'for-each-ref',
+              '--contains',
+              status.head.oid,
+              '--format=%(refname)',
+              'refs/heads',
+              'refs/tags',
+              'refs/remotes',
+            ]).catch(() => ''));
+          detachedHeadUnretained = !refs;
+        }
         branch = status.head.branch;
         git = { staged: 0, unstaged: 0, untracked: 0, unmerged: 0 };
         for (const entry of status.entries) {
@@ -2397,39 +2400,7 @@ export class WorkspaceService implements FileTools {
       const current = this.worktree(id);
       if (!current || current.copy_generation !== copy.copy_generation) continue;
 
-      const reasons: WorktreeCandidate['reasons'] = [];
-      if (plan) {
-        for (const owner of plan.owners)
-          reasons.push({
-            kind:
-              owner.state === 'uncertain'
-                ? 'uncertain_owner'
-                : owner.writer
-                  ? 'active_writer'
-                  : 'active_reader',
-            ownerKind: owner.kind,
-            ownerId: owner.id,
-            ...(owner.operation ? { operation: owner.operation } : {}),
-          });
-        if (plan.missing) reasons.push({ kind: 'missing' });
-        else if (!plan.git) reasons.push({ kind: 'read_failed' });
-        else if (Object.values(plan.git).some((count) => count > 0))
-          reasons.push({ kind: 'dirty', ...plan.git });
-        if (plan.detachedHeadUnretained) reasons.push({ kind: 'detached_head' });
-        if (plan.uncertainWrites)
-          reasons.push({ kind: 'uncertain_write', count: plan.uncertainWrites });
-        if (plan.openRuns.length) reasons.push({ kind: 'active_run', count: plan.openRuns.length });
-        if (plan.draftComments) reasons.push({ kind: 'draft_comment', count: plan.draftComments });
-      } else reasons.push({ kind: 'read_failed' });
-
-      const retained = this.db
-        .prepare(`
-        SELECT count(*) AS n FROM file_checkpoints
-        WHERE session_id=? AND state='ready' AND created_at>=?
-          AND coalesce(json_extract(manifest_json, '$.target'),'working_copy')='working_copy'
-      `)
-        .get(id, current.created_at) as { n: number };
-      if (retained.n) reasons.push({ kind: 'retained_checkpoint', count: retained.n });
+      const reasons = this.candidateProtections(id, current, plan);
       result.push({
         sessionId: id,
         title: copy.title,
@@ -2442,9 +2413,62 @@ export class WorkspaceService implements FileTools {
     return result;
   }
 
-  async removeWorktree(sessionId: string, expectedGeneration?: number) {
+  private candidateProtections(
+    id: string,
+    row: WorktreeRow,
+    plan: Awaited<ReturnType<WorkspaceService['removalPlan']>> | null,
+  ) {
+    const reasons: WorktreeCandidate['reasons'] = [];
+    if (plan) {
+      for (const owner of plan.owners)
+        reasons.push({
+          kind:
+            owner.state === 'uncertain'
+              ? 'uncertain_owner'
+              : owner.writer
+                ? 'active_writer'
+                : 'active_reader',
+          ownerKind: owner.kind,
+          ownerId: owner.id,
+          ...(owner.operation ? { operation: owner.operation } : {}),
+        });
+      if (plan.missing) reasons.push({ kind: 'missing' });
+      else if (!plan.git) reasons.push({ kind: 'read_failed' });
+      else if (Object.values(plan.git).some((count) => count > 0))
+        reasons.push({ kind: 'dirty', ...plan.git });
+      if (plan.detachedHeadUnretained) reasons.push({ kind: 'detached_head' });
+      if (plan.uncertainWrites)
+        reasons.push({ kind: 'uncertain_write', count: plan.uncertainWrites });
+      if (plan.openRuns.length) reasons.push({ kind: 'active_run', count: plan.openRuns.length });
+      if (plan.draftComments) reasons.push({ kind: 'draft_comment', count: plan.draftComments });
+    } else reasons.push({ kind: 'read_failed' });
+
+    const retained = this.db
+      .prepare(`
+      SELECT count(*) AS n FROM file_checkpoints
+      WHERE session_id=? AND state='ready' AND created_at>=?
+        AND coalesce(json_extract(manifest_json, '$.target'),'working_copy')='working_copy'
+    `)
+      .get(id, row.created_at) as { n: number };
+    if (retained.n) reasons.push({ kind: 'retained_checkpoint', count: retained.n });
+    return reasons;
+  }
+
+  async removeWorktree(
+    sessionId: string,
+    expectedGeneration?: number,
+    cleanup?: {
+      decide: (copy: string, original: string) => Promise<WorktreeCleanupReason[]>;
+      confirm: () => WorktreeCleanupReason | null;
+      record: (reasons: WorktreeCleanupReason[]) => void;
+    },
+  ) {
     const row = this.worktree(sessionId);
-    if (!row) return;
+    if (!row) {
+      if (cleanup)
+        throw new WorkspaceError('REVISION_CONFLICT', 'The working copy is no longer current');
+      return;
+    }
     if (expectedGeneration !== undefined && row.copy_generation !== expectedGeneration)
       throw new WorkspaceError(
         'REVISION_CONFLICT',
@@ -2452,7 +2476,8 @@ export class WorkspaceService implements FileTools {
       );
     if (this.removingWorktrees.has(sessionId))
       throw new WorkspaceError('REVISION_CONFLICT', 'the working copy is being removed');
-    this.removingWorktrees.add(sessionId);
+    let reserved = !cleanup;
+    if (reserved) this.removingWorktrees.add(sessionId);
     try {
       await this.lease(row.worktree_path, async () => {
         const current = this.worktree(sessionId);
@@ -2465,6 +2490,21 @@ export class WorkspaceService implements FileTools {
         const binding = this.db
           .prepare('SELECT * FROM workspace_bindings WHERE id = ?')
           .get(current.binding_id) as BindingRow | undefined;
+        if (cleanup) {
+          const eligibility = binding
+            ? await cleanup.decide(row.worktree_path, binding.root_path)
+            : [{ kind: 'read_failed' } as const];
+          const plan = await this.inspectRemoval(current, true).catch(() => null);
+          const reasons = [...this.candidateProtections(sessionId, current, plan), ...eligibility];
+          const changed = cleanup.confirm();
+          if (changed) reasons.push(changed);
+          if (reasons.length) {
+            cleanup.record(reasons);
+            return;
+          }
+          this.removingWorktrees.add(sessionId);
+          reserved = true;
+        }
         this.pathEngine?.close(`copy:${sessionId}:${current.copy_generation}`);
         const path = existsSync(row.worktree_path)
           ? realpathSync.native(row.worktree_path)
@@ -2477,9 +2517,23 @@ export class WorkspaceService implements FileTools {
           );
         if (binding) {
           await removeLegacyCandidateCopies(this.db, sessionId, binding.root_path);
-          await git(binding.root_path, ['worktree', 'remove', '--force', row.worktree_path]).catch(
-            () => rm(row.worktree_path, { recursive: true, force: true }),
-          );
+          if (cleanup) {
+            try {
+              await git(binding.root_path, ['worktree', 'remove', row.worktree_path]);
+            } catch {
+              const latest = await this.inspectRemoval(current, true).catch(() => null);
+              const reasons = this.candidateProtections(sessionId, current, latest);
+              cleanup.record(reasons.length ? reasons : [{ kind: 'remove_failed' }]);
+              return;
+            }
+          } else {
+            await git(binding.root_path, [
+              'worktree',
+              'remove',
+              '--force',
+              row.worktree_path,
+            ]).catch(() => rm(row.worktree_path, { recursive: true, force: true }));
+          }
           await git(binding.root_path, ['worktree', 'prune']).catch(() => undefined);
         }
         // A partly deleted copy is not recorded as removed; the person sees it as missing.
@@ -2488,13 +2542,16 @@ export class WorkspaceService implements FileTools {
             'REVISION_CONFLICT',
             'the working copy folder could not be fully deleted',
           );
-        this.db
-          .prepare('UPDATE session_worktrees SET removed_at = ? WHERE session_id = ?')
-          .run(this.clock.nowIso(), sessionId);
+        this.db.transaction(() => {
+          this.db
+            .prepare('UPDATE session_worktrees SET removed_at = ? WHERE session_id = ?')
+            .run(this.clock.nowIso(), sessionId);
+          cleanup?.record([]);
+        })();
         this.previewCandidates.refresh(sessionId);
       });
     } finally {
-      this.removingWorktrees.delete(sessionId);
+      if (reserved) this.removingWorktrees.delete(sessionId);
     }
   }
 
@@ -2568,7 +2625,10 @@ export class WorkspaceService implements FileTools {
         `refs/corral/${input.target.sessionId}/terminals/${input.operationId}/start`,
         tree,
       );
-      this.workspaceAccess.pin({ kind: 'user', id: input.operationId }, tree);
+      this.workspaceAccess.pin(
+        { kind: 'user', id: input.operationId, operation: 'terminal' },
+        tree,
+      );
       return directory;
     });
   }
@@ -7710,7 +7770,7 @@ export class WorkspaceService implements FileTools {
     };
   }
 
-  private directPointId(input: CommandExecution) {
+  private directPointId(input: Pick<CommandExecution, 'runId' | 'requestBoundary'>) {
     return (
       'checkpoint_' +
       sha256(
@@ -9207,12 +9267,24 @@ export class WorkspaceService implements FileTools {
     return files.mode === 'copy' || files.mode === 'direct';
   }
 
-  acquireRun(runId: string, sessionId: string | undefined, writer: boolean): void {
+  acquireRun(
+    runId: string,
+    sessionId: string | undefined,
+    writer: boolean,
+    predecessorRunId?: string,
+  ): void {
     if (sessionId && this.removingWorktrees.has(sessionId))
       throw new ToolRefusal('REVISION_CONFLICT', 'the working copy is being removed');
     const row = sessionId ? this.availableWorktree(sessionId) : null;
     if (row) {
-      this.runAccess.acquire(runId, row.session_id, row.worktree_path, writer, row.copy_generation);
+      this.runAccess.acquire(
+        runId,
+        row.session_id,
+        row.worktree_path,
+        writer,
+        row.copy_generation,
+        predecessorRunId,
+      );
       return;
     }
     if (!sessionId || this.sessionFiles(sessionId).mode !== 'direct') return;
@@ -9295,9 +9367,51 @@ export class WorkspaceService implements FileTools {
     return held ? this.workspaceAccess.holder(held) : undefined;
   }
 
-  prepareRun(runId: string): Promise<void> {
+  private async prepareDirectContinuation(runId: string, sessionId: string) {
+    const binding = this.bindingOfSession(sessionId);
+    if (!binding) return;
+    const root = await realpath(binding.root_path);
+    await this.lease(root, async () => {
+      const info = await stat(root);
+      const capture = await this.directStore(sessionId).capture(
+        root,
+        binding.is_git === 1,
+        boundedFile,
+      );
+      if (capture.tree)
+        await this.checkpointAt(
+          { session_id: sessionId, worktree_path: root },
+          {
+            checkpointId: this.directPointId({ runId }),
+            kind: 'before_run',
+            label: 'Before Run',
+            target: 'original',
+            runId,
+            tree: capture.tree,
+            pinned: false,
+            direct: {
+              bindingId: binding.id,
+              rootIdentity: sha256(
+                Buffer.from(
+                  canonicalJson({
+                    root,
+                    dev: info.dev,
+                    ino: info.ino,
+                    birthtimeMs: info.birthtimeMs,
+                  }),
+                ),
+              ),
+            },
+          },
+        );
+    });
+  }
+
+  prepareRun(runId: string, freshContinuation = false): Promise<void> {
     const pending = this.preparingRuns.get(runId);
     if (pending) return pending;
+    const direct = this.directRuns.get(runId);
+    if (freshContinuation && direct) return this.prepareDirectContinuation(runId, direct.sessionId);
     const access = this.runAccess.get(runId);
     if (!access || (access.tree && this.runTree(runId, 'start'))) return Promise.resolve();
     const row = this.availableWorktree(access.session_id);

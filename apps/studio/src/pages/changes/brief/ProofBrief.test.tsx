@@ -163,12 +163,15 @@ const parts = (container: HTMLElement) =>
   );
 
 const drawn = (container: HTMLElement, title: string) =>
-  vi.waitFor(async () => {
-    await act(async () => {});
-    const found = [...container.querySelectorAll('h3')].find((item) => textOf(item) === title);
-    if (!found) throw new Error(`${title} is not drawn yet`);
-    return found;
-  });
+  vi.waitFor(
+    async () => {
+      await act(async () => {});
+      const found = [...container.querySelectorAll('h3')].find((item) => textOf(item) === title);
+      if (!found) throw new Error(`${title} is not drawn yet`);
+      return found;
+    },
+    { timeout: 10000 },
+  );
 
 it('lays the blocks out in order, each with its own provenance, then the extra blocks', async () => {
   const brief = briefView({

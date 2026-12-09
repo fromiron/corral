@@ -814,6 +814,55 @@ describe('worker lifecycle and protocol checks', () => {
     expect(JSON.stringify(settlement)).not.toContain('leaked-value');
   });
 
+  it.each([true, false])(
+    'reports a lost host slot only after worker cleanup (confirmed=%s)',
+    async (confirmed) => {
+      const pair = memoryChannelPair();
+      let exit!: (code: number | null, confirmed: boolean, loss: 'host_slot_lost') => void;
+      const adapter = new PiAgentAdapter({
+        spawn: () => ({
+          ...pair.host,
+          onExit: (handler) => {
+            exit = handler;
+          },
+        }),
+        credentials: async () => ACCESS_TOKEN,
+      });
+      const handle = await adapter.start(startInput(), recordingHost().host);
+      pair.worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await tick();
+      exit(9, confirmed, 'host_slot_lost');
+      const settlement = await handle.waitForSettlement();
+      if (confirmed) expect(settlement.interruption?.kind).toBe('host_slot_lost');
+      else expect(settlement).toMatchObject({ outcome: 'failed', terminationMode: 'unconfirmed' });
+      if (!confirmed) expect(settlement.interruption).toBeUndefined();
+    },
+  );
+
+  it('reports a cut stream after the model transport dispatched and the worker exited', async () => {
+    const { adapter, worker } = scriptedWorker();
+    const handle = await adapter.start(startInput(), recordingHost().host);
+    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    await tick();
+    worker.send({
+      type: 'request_dispatched',
+      protocolVersion: PROTOCOL_VERSION,
+      executionId: 'exec_1',
+      modelCallId: 'call_1',
+    });
+    worker.send({
+      type: 'settled',
+      protocolVersion: PROTOCOL_VERSION,
+      executionId: 'exec_1',
+      outcome: 'failed',
+      error: 'Stream ended without finish_reason',
+      failure: { code: 'UNKNOWN', status: 200, resetAt: null, cause: 'no_answer' },
+    });
+    await tick();
+    worker.kill();
+    expect((await handle.waitForSettlement()).interruption?.kind).toBe('provider_stream_cut');
+  });
+
   it('fails, never completes, when the worker exits before settling', async () => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
@@ -823,6 +872,7 @@ describe('worker lifecycle and protocol checks', () => {
     expect(await handle.waitForSettlement()).toEqual({
       outcome: 'failed',
       error: 'the model worker stopped unexpectedly (exit 0)',
+      interruption: { kind: 'adapter_worker_lost' },
     });
   });
 

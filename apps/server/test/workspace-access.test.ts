@@ -203,3 +203,21 @@ it('an isolated Join keeps its writer through application, then an unconfirmed p
     expect.objectContaining({ code: 'RUN_ALREADY_ACTIVE' }),
   );
 });
+
+it('rolls a same-source writer transfer back with admission and rejects another generation', () => {
+  const { db, path } = setup();
+  const runs = new RunAccessStore(db);
+  runs.acquire('source', 'session', path, true, 1);
+  runs.recover();
+  expect(() => runs.acquire('next', 'session', path, true, 2, 'source')).toThrow();
+  expect(() => runs.acquire('next', 'another_session', path, true, 1, 'source')).toThrow();
+  expect(() =>
+    db.transaction(() => {
+      runs.acquire('next', 'session', path, true, 1, 'source');
+      expect(runs.get('source')).toBeUndefined();
+      throw new Error('interrupted admission');
+    })(),
+  ).toThrow('interrupted admission');
+  expect(runs.get('source')).toMatchObject({ state: 'uncertain', writer: 1, copy_generation: 1 });
+  expect(runs.get('next')).toBeUndefined();
+});

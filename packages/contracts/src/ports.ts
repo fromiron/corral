@@ -289,6 +289,7 @@ export interface AgentHost {
 }
 
 export interface AgentSettlement {
+  interruption?: { kind: import('./run-recovery.ts').TransientInterruption };
   /** Clean final text with no attempted tools; the Coordinator may accept it for a meeting. */
   finalTextModelCallId?: string;
   outcome: 'succeeded' | 'failed' | 'cancelled';

@@ -208,11 +208,15 @@ import {
   type LspProposalSummary,
   type ManagedHook,
   type McpServerDraft,
+  PermissionSetting,
   type PortCandidate,
   PreviewCandidateList,
+  ProjectPermissionSetting,
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
   type Receipt,
+  RecoveryResponse,
+  RecoverySettings,
   type RegisteredCheck,
   type RegisteredMcpServer,
   type ReviewRecipeRevision,
@@ -220,6 +224,7 @@ import {
   type RunCommand,
   RunEvent,
   type RunReference,
+  SessionPermissionSetting,
   type StartFrom,
   type StartRunRequest,
   type StreamFrame,
@@ -265,6 +270,7 @@ export type { SessionTitle };
 
 /** POST /api/v1/runs/auto. */
 export interface AutoRunStart {
+  goal?: import('@corral/contracts').ConversationGoalInput;
   harness?: import('@corral/contracts').HarnessBindingRef;
   permissionMode?: import('@corral/contracts').PermissionMode;
   taskScope?: 'work' | 'review_only';
@@ -955,6 +961,25 @@ export class HttpSseTransport implements RuntimeTransport {
     } finally {
       this.pendingAutoIds.delete(callerId);
     }
+  }
+
+  goalHistory(
+    sessionId: string,
+    goalId: string,
+  ): Promise<Pick<import('@corral/core').GoalRecord, 'head' | 'events'>> {
+    return this.http.json(
+      `/sessions/${encodeURIComponent(sessionId)}/goals/${encodeURIComponent(goalId)}`,
+    );
+  }
+
+  controlGoal(
+    sessionId: string,
+    command: import('@corral/contracts').GoalControl,
+  ): Promise<{ receipt: Receipt; runId: string | null }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/goal/commands`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
   }
 
   cancelAuto({ commandId, ...body }: AutoCancelRequest): Promise<AutoCancelResult> {
@@ -2693,6 +2718,232 @@ export interface WorktreeCommandView {
   updated_at: string;
 }
 
+export type PermissionSettingScope =
+  | { kind: 'personal' }
+  | { kind: 'project'; projectId: string }
+  | { kind: 'conversation'; sessionId: string; target?: 'worktree' };
+export type PermissionSettingView<S extends PermissionSettingScope> = S extends {
+  kind: 'conversation';
+}
+  ? SessionPermissionSetting
+  : S extends { kind: 'project' }
+    ? ProjectPermissionSetting
+    : PermissionSetting;
+export class PermissionSettingsApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  grants(sessionId: string): Promise<{ grants: import('@corral/contracts').ConversationGrant[] }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/permission-grants`);
+  }
+  async revokeGrant(sessionId: string, originRunId: string, approvalId: string): Promise<void> {
+    const response = await this.http.request(
+      `/sessions/${encodeURIComponent(sessionId)}/permission-grants/${encodeURIComponent(originRunId)}/${encodeURIComponent(approvalId)}`,
+      { method: 'DELETE' },
+    );
+    if (!response.ok) throw await apiError(response);
+  }
+  forScope<S extends PermissionSettingScope>(scope: S) {
+    const path =
+      scope.kind === 'personal'
+        ? '/settings/permission-mode'
+        : scope.kind === 'project'
+          ? `/projects/${encodeURIComponent(scope.projectId)}/permission-mode`
+          : `/sessions/${encodeURIComponent(scope.sessionId)}/permission-mode${scope.target ? '?target=worktree' : ''}`;
+    const schema =
+      scope.kind === 'conversation'
+        ? SessionPermissionSetting
+        : scope.kind === 'project'
+          ? ProjectPermissionSetting
+          : PermissionSetting;
+    const request = async (init?: RequestInit) =>
+      schema.parse(await this.http.json(path, init)) as PermissionSettingView<S>;
+    return {
+      path,
+      read: () => request(),
+      save: (input: import('@corral/contracts').SetPermissionMode) =>
+        request({ method: 'POST', body: JSON.stringify(input) }),
+    };
+  }
+}
+
+export type ResumeInterruptedRequest = import('@corral/contracts').ResumeInterruptedWork &
+  (
+    | Pick<import('@corral/contracts').ResumeRuntimeRequest, 'checkpointId' | 'manifestHash'>
+    | { checkpointId?: never; manifestHash?: never }
+  );
+export class RunRecoveryApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  async read(runId: string) {
+    return RecoveryResponse.parse(
+      await this.http.json(`/runs/${encodeURIComponent(runId)}/recovery`),
+    );
+  }
+  async settings() {
+    return RecoverySettings.parse(await this.http.json('/settings/recovery'));
+  }
+  async save(expectedRevision: number, autoResumeInterruptedRuns: boolean) {
+    return RecoverySettings.parse(
+      await this.http.json('/settings/recovery', {
+        method: 'PUT',
+        body: JSON.stringify({ expectedRevision, autoResumeInterruptedRuns }),
+      }),
+    );
+  }
+  resume(sourceRunId: string, command: ResumeInterruptedRequest): Promise<StartRunResult> {
+    return this.http.json(`/runs/${encodeURIComponent(sourceRunId)}/resume-runtime`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
+  }
+}
+
+export class SchedulesApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  private path(scheduleId: string) {
+    return '/schedules/' + encodeURIComponent(scheduleId);
+  }
+  list(): Promise<{ schedules: import('@corral/contracts').Schedule[] }> {
+    return this.http.json('/schedules');
+  }
+  create(
+    draft: import('@corral/contracts').ScheduleDraft,
+  ): Promise<import('@corral/contracts').Schedule> {
+    return this.http.json('/schedules', { method: 'POST', body: JSON.stringify(draft) });
+  }
+  update(
+    scheduleId: string,
+    expectedRevision: number,
+    draft: import('@corral/contracts').ScheduleDraft,
+  ): Promise<import('@corral/contracts').Schedule> {
+    return this.http.json(this.path(scheduleId), {
+      method: 'PUT',
+      body: JSON.stringify({ expectedRevision, draft }),
+    });
+  }
+  setEnabled(
+    scheduleId: string,
+    expectedRevision: number,
+    enabled: boolean,
+  ): Promise<import('@corral/contracts').Schedule> {
+    return this.http.json(this.path(scheduleId) + (enabled ? '/resume' : '/pause'), {
+      method: 'POST',
+      body: JSON.stringify({ expectedRevision }),
+    });
+  }
+  async remove(scheduleId: string, expectedRevision: number): Promise<void> {
+    const response = await this.http.request(this.path(scheduleId), {
+      method: 'DELETE',
+      body: JSON.stringify({ expectedRevision }),
+    });
+    if (!response.ok) throw await apiError(response);
+  }
+  runNow(
+    scheduleId: string,
+    command: { commandId: string; expectedRevision: number },
+  ): Promise<import('@corral/contracts').ScheduledOccurrence> {
+    return this.http.json(this.path(scheduleId) + '/run', {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
+  }
+  occurrences(
+    scheduleId: string,
+    page: { limit?: number; before?: string } = {},
+  ): Promise<{
+    occurrences: import('@corral/contracts').ScheduledOccurrence[];
+    nextCursor: string | null;
+  }> {
+    const query = new URLSearchParams();
+    if (page.limit !== undefined) query.set('limit', String(page.limit));
+    if (page.before !== undefined) query.set('before', page.before);
+    return this.http.json(this.path(scheduleId) + '/occurrences' + (query.size ? '?' + query : ''));
+  }
+}
+
+export class WorktreeCleanupApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  settings(): Promise<import('@corral/contracts').WorktreeCleanupSettings> {
+    return this.http.json('/settings/worktree-cleanup');
+  }
+  save(
+    input: import('@corral/contracts').WorktreeCleanupSettings,
+  ): Promise<import('@corral/contracts').WorktreeCleanupSettings> {
+    return this.http.json('/settings/worktree-cleanup', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  }
+  remove(
+    projectId: string,
+    sessionId: string,
+    input: import('@corral/contracts').ReclaimWorktree,
+  ): Promise<import('@corral/contracts').WorktreeCleanupReceipt> {
+    return this.http.json(
+      '/projects/' +
+        encodeURIComponent(projectId) +
+        '/worktree-candidates/' +
+        encodeURIComponent(sessionId) +
+        '/remove',
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+  }
+  receipts(projectId: string): Promise<import('@corral/contracts').WorktreeCleanupReceipt[]> {
+    return this.http.json(
+      '/projects/' + encodeURIComponent(projectId) + '/worktree-cleanup/receipts',
+    );
+  }
+}
+
+export interface ProjectCloneOperation {
+  id: string;
+  commandId: string;
+  destination: string;
+  state: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+  progress: string;
+  error?: import('@corral/contracts').GitCloneFailure;
+  cleanupConfirmed: boolean;
+  partialDirectory: boolean;
+}
+export class ProjectClonesApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  list(): Promise<{ operations: ProjectCloneOperation[] }> {
+    return this.http.json('/project-clones');
+  }
+  start(input: {
+    commandId: string;
+    source: string;
+    destination: string;
+  }): Promise<{ operation: ProjectCloneOperation }> {
+    return this.http.json('/project-clones', { method: 'POST', body: JSON.stringify(input) });
+  }
+  cancel(operationId: string): Promise<{ operation: ProjectCloneOperation }> {
+    return this.http.json(`/project-clones/${encodeURIComponent(operationId)}/cancel`, {
+      method: 'POST',
+      body: '{}',
+    });
+  }
+  removePartial(operationId: string): Promise<{ operation: ProjectCloneOperation }> {
+    return this.http.json(`/project-clones/${encodeURIComponent(operationId)}/remove-partial`, {
+      method: 'POST',
+      body: '{}',
+    });
+  }
+}
+
 export class ProjectAutomationApi {
   private readonly http: Http;
   constructor(options: HttpOptions) {
@@ -3460,6 +3711,17 @@ export class WorkspacesApi {
   parentMerge(sessionId: string): Promise<ParentMerge> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/parent-merge`);
   }
+  pullRequestWatch?(
+    sessionId: string,
+  ): Promise<import('@corral/contracts').PullRequestCommentWatch> {
+    return this.send(`${this.s(sessionId)}/pull-request/watch`);
+  }
+  setPullRequestWatch?(
+    sessionId: string,
+    input: import('@corral/contracts').SetPullRequestWatch,
+  ): Promise<import('@corral/contracts').PullRequestCommentWatch> {
+    return this.send(`${this.s(sessionId)}/pull-request/watch`, 'PUT', input);
+  }
   pullRequest(sessionId: string, remote: boolean): Promise<PullRequestView> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/pull-request${remote ? '?remote=1' : ''}`,
@@ -3779,6 +4041,12 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').RunIntegrationReceipt> {
     return this.send(`${this.s(sessionId)}/integrations/${encodeURIComponent(id)}`);
   }
+  runIntegrationRevert?(
+    sessionId: string,
+    operationId: string,
+  ): Promise<import('@corral/contracts').RunIntegrationRevert> {
+    return this.send(`${this.s(sessionId)}/integrations/${encodeURIComponent(operationId)}/revert`);
+  }
   revertRunIntegration?(
     sessionId: string,
     id: string,
@@ -3918,3 +4186,4 @@ export interface SessionEvidenceView {
   } | null;
   integration: IntegrationResultView['state'] | null;
 }
+export { type ParsedGoalCommand, parseGoalCommand } from '@corral/contracts';
