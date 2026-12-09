@@ -488,3 +488,24 @@ it('reads conversation grants and revokes only the identified originating approv
     undefined,
   ]);
 });
+
+it('refreshes a signed-out project filter after login in another conversation and stops polling once ready', async () => {
+  vi.useFakeTimers();
+  try {
+    fetch.mockResolvedValueOnce(Response.json({ kind: 'gh_signed_out', lastObserved: null }));
+    const project = await observe(() => useProjectPullRequests('project', 'review_requested'));
+    expect(project().value?.kind).toBe('gh_signed_out');
+    fetch.mockResolvedValueOnce(Response.json({ kind: 'ready', items: [] }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(project().value?.kind).toBe('ready');
+    const requests = fetch.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(fetch).toHaveBeenCalledTimes(requests);
+  } finally {
+    vi.useRealTimers();
+  }
+});

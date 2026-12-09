@@ -61,6 +61,7 @@ import {
   withoutMentions,
 } from '../composerMenu.ts';
 import { useConversationPermission, useGrantList } from '../conversationPermission.ts';
+import { useComposerSources } from '../conversationToolsData.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
@@ -338,6 +339,7 @@ function SessionComposer({
   );
   // a follow-up carries the session's turns through the newest ended run.
   const lastEnded = runs.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status)) ?? null;
+  const sources = useComposerSources(session.sessionId);
   const searchMentions = useMentionSearch({
     projectId: session.projectId,
     sessionId: session.sessionId,
@@ -529,6 +531,9 @@ function SessionComposer({
         attachments,
         images,
         permissionMode: how.intent === 'queue' ? (remembered ?? undefined) : undefined,
+        ...(draft.skill
+          ? { invokedSkill: { resourceHash: draft.skill.resourceHash, entry: draft.skill.entry } }
+          : {}),
         revision,
       },
     );
@@ -582,6 +587,7 @@ function SessionComposer({
         imagesNow,
         markers,
       }),
+      attachScreenshot: async (file) => Boolean(await drop.intake.current?.([file])),
       sendNote: notes.sendNote,
       forgetNote: notes.forgetNote,
       addNote: collector.addNote,
@@ -698,9 +704,10 @@ function SessionComposer({
       : tc(`destination.${intent}`);
   // What Send does now, said where it is pressed (#89); its name stays Send.
   // While no role can take an instruction, why is said on Send, not on the tool line.
-  const sendMeaning = noTargetReason({ situation, target: steerTarget || null, loading })
-    ? `${tc(`sendAs.${sendKeys.send}`)} · ${tc('targetNone')}`
-    : tc(`sendAs.${sendKeys.send}`);
+  const sendMeaning =
+    !draft.skill && noTargetReason({ situation, target: steerTarget || null, loading })
+      ? `${tc(`sendAs.${sendKeys.send}`)} · ${tc('targetNone')}`
+      : tc(`sendAs.${sendKeys.send}`);
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
@@ -1168,6 +1175,8 @@ function SessionComposer({
       menus={{
         commands: slashCommands,
         searchMentions,
+        sources,
+        onSkill: draft.setSkill,
         onMention: (item) => {
           const selected = selectMention(item, picked);
           setPicked((list) =>
@@ -1260,6 +1269,11 @@ function SessionComposer({
           folder={folder}
           place={going ? 'direct' : workPlace}
           placeDisabled={busy || Boolean(going)}
+          baseChoice={{
+            projectId: session.projectId,
+            ref: admission.baseRef,
+            onChange: admission.chooseBase,
+          }}
           onPlace={(value) => {
             setWorkPlace(value);
             admission.clear();

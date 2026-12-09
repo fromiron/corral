@@ -48,6 +48,9 @@ export class FakeContents extends EventEmitter {
   reload = vi.fn();
   stop = vi.fn();
   focus = vi.fn();
+  private findSerial = 0;
+  findInPage = vi.fn(() => ++this.findSerial);
+  stopFindInPage = vi.fn();
   setWebRTCIPHandlingPolicy = vi.fn();
   cut = vi.fn();
   copy = vi.fn();

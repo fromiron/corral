@@ -70,9 +70,12 @@ function example(initialStatus: Status, locale: Locale): Story {
         await expect(dialog.getByRole('alert')).toHaveTextContent(t.failed);
         await userEvent.click(dialog.getByRole('button', { name: t.retry }));
       }
-      await expect(dialog.getByRole('button', { name: writer.role.name })).toBeVisible();
-      // Axe measures the kit's settled colours, not a frame of the dialog's entrance fade.
-      await waitFor(() => expect(getComputedStyle(popup).opacity).toBe('1'));
+      // Rows count as visible, and axe measures settled colours, once the entrance fade ends.
+      await waitFor(() => expect(getComputedStyle(popup).opacity).toBe('1'), { timeout: 10_000 });
+      await waitFor(
+        () => expect(dialog.getByRole('button', { name: writer.role.name })).toBeVisible(),
+        { timeout: 10_000 },
+      );
     },
   };
 }

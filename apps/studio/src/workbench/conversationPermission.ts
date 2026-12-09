@@ -49,6 +49,7 @@ export function useConversationPermission(
   return {
     sessionId,
     effective: value?.effective ?? null,
+    default: value?.default ?? null,
     mode: pending?.mode ?? value?.effective.mode ?? null,
     chosen: pending ? pending.mode !== null : value ? value.permissionMode !== null : false,
     saving: pending !== null,

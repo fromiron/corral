@@ -332,13 +332,14 @@ SelectTrigger.displayName = 'SelectTrigger';
 // ─── SelectContent ───────────────────────────────────────────────────────────
 
 interface SelectContentProps {
+  'aria-label'?: string;
   align?: ComponentProps<typeof SelectPrimitive.Positioner>['align'];
   className?: string;
   children: ReactNode;
 }
 
 const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
-  ({ className, children, align = 'start' }, ref) => {
+  ({ className, children, align = 'start', 'aria-label': label }, ref) => {
     const { open, value, actionsRef } = useSelectContext();
     const shape = popupShape;
     const containerRef = useRef<HTMLDivElement>(null);
@@ -447,6 +448,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
           >
             <SelectContentContext.Provider value={contentCtx}>
               <SelectPrimitive.Popup
+                aria-label={label}
                 data-slot="select-popup"
                 render={<Elevated offset={2} shadowLevel={3} ref={ref} />}
                 // Capture phase: the primitive moves focus during its own keydown
@@ -827,6 +829,7 @@ function OptionsSelect<T extends string>({
         />,
       )}
       <SelectContent
+        aria-label={label}
         align={align}
         className={hasHints ? 'max-w-[min(24rem,calc(100vw-2rem))]' : undefined}
       >

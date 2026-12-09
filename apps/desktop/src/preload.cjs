@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 // No generic IPC, shell, filesystem, or event objects cross into the page. Menu commands
 // arrive as plain names only.
@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld(
     info: () => ipcRenderer.invoke('desktop:info'),
     window: (action) => ipcRenderer.invoke('desktop:window', action),
     pickFolder: () => ipcRenderer.invoke('desktop:pick-folder'),
+    droppedFolderPath: (file) => webUtils.getPathForFile(file) || null,
     openWorkspace: () => ipcRenderer.invoke('desktop:open-workspace'),
     reopenWorkspace: () => ipcRenderer.invoke('desktop:reopen-workspace'),
     notices: () => ipcRenderer.invoke('desktop:notices'),
@@ -94,6 +95,9 @@ contextBridge.exposeInMainWorld(
       forward: (tabId) => ipcRenderer.invoke('desktop:browser-forward', tabId),
       reopen: (tabId) => ipcRenderer.invoke('desktop:browser-reopen', tabId),
       reset: (tabId) => ipcRenderer.invoke('desktop:browser-reset', tabId),
+      find: (tabId, query, step) => ipcRenderer.invoke('desktop:browser-find', tabId, query, step),
+      stopFind: (tabId) => ipcRenderer.invoke('desktop:browser-stop-find', tabId),
+      screenshot: (tabId) => ipcRenderer.invoke('desktop:browser-screenshot', tabId),
       zoom: (tabId, zoom) => ipcRenderer.invoke('desktop:browser-zoom', tabId, zoom),
       focus: (tabId) => ipcRenderer.invoke('desktop:browser-focus', tabId),
       still: (tabId) => ipcRenderer.invoke('desktop:browser-still', tabId),

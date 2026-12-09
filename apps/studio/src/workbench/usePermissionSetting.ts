@@ -98,6 +98,7 @@ function simulate(sessionId: string) {
     return {
       permissionMode,
       revision,
+      default: { mode: 'legacy', source: 'builtin' },
       effective: permissionMode
         ? { mode: permissionMode, source: 'conversation' }
         : { mode: 'legacy', source: 'builtin' },

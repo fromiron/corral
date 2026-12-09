@@ -117,7 +117,8 @@ async function plusBrowser() {
   await act(async () => row?.click());
   await settle();
 }
-async function type(input: HTMLInputElement, text: string) {
+async function type(input: HTMLInputElement | null | undefined, text: string) {
+  if (!input) throw new Error('Missing input');
   await act(async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     setter?.call(input, text);
@@ -1361,7 +1362,14 @@ const rowLabels = () =>
   menuRows()
     .filter((row) => row.closest('[role="menu"]') === document.querySelector('[role="menu"]'))
     .map((row) => {
-      const known = [B.openSystem, B.copyAddress, B.sitePermissions, B.viewWidth, B.clearData];
+      const known = [
+        B.openSystem,
+        B.copyAddress,
+        B.findInPage,
+        B.sitePermissions,
+        B.viewWidth,
+        B.clearData,
+      ];
       return known.find((label) => row.textContent?.trim().startsWith(label.repeat(2))) ?? '?';
     });
 const dialogTitled = (title: string) =>
@@ -1369,14 +1377,20 @@ const dialogTitled = (title: string) =>
     (dialog) => dialog.textContent?.includes(title),
   ) ?? null;
 
-it('일반 페이지의 ⋯ → 시스템 브라우저에서 열기, 주소 복사, 사이트 권한, 이 프로젝트의 브라우저 데이터 지우기 순서이고 보기 폭은 없다', async () => {
+it('일반 페이지의 ⋯ → 시스템 브라우저에서 열기, 주소 복사, 페이지에서 찾기, 사이트 권한, 이 프로젝트의 브라우저 데이터 지우기 순서이고 보기 폭은 없다', async () => {
   const bridge = createFakeBrowserBridge();
   await livePage(bridge);
   await openMore();
-  expect(rowLabels()).toEqual([B.openSystem, B.copyAddress, B.sitePermissions, B.clearData]);
+  expect(rowLabels()).toEqual([
+    B.openSystem,
+    B.copyAddress,
+    B.findInPage,
+    B.sitePermissions,
+    B.clearData,
+  ]);
 });
 
-it('미리보기 페이지의 ⋯ → 시스템 브라우저에서 열기(쓸 수 없음), 주소 복사, 보기 폭이고 사이트 권한과 데이터 지우기는 없다 (반례)', async () => {
+it('미리보기 페이지의 ⋯ → 시스템 브라우저에서 열기(쓸 수 없음), 주소 복사, 페이지에서 찾기, 보기 폭이고 사이트 권한과 데이터 지우기는 없다 (반례)', async () => {
   const bridge = createFakeBrowserBridge();
   const at = await world(bridge);
   withPreviews(at, [lease('lease_1', { kind: 'service', runId: 'run_1' })]);
@@ -1388,7 +1402,7 @@ it('미리보기 페이지의 ⋯ → 시스템 브라우저에서 열기(쓸 �
   await open(at, `/sessions/${at.sessionId}`);
   await until(() => bridge.stateOf('b_pre')?.loading === false);
   await openMore();
-  expect(rowLabels()).toEqual([B.openSystem, B.copyAddress, B.viewWidth]);
+  expect(rowLabels()).toEqual([B.openSystem, B.copyAddress, B.findInPage, B.viewWidth]);
 });
 
 it('⋯의 사이트 권한 → 지금 사이트에 기억한 권한마다 답과 잊기가 있고, 잊으면 그 권한을 잊고 줄이 사라진다', async () => {
@@ -1773,4 +1787,180 @@ it('lease 목록을 읽지 못한다 → 되살린 미리보기 탭은 남는다
   await until(() => tabNames().length === 2);
   await wait(100);
   expect(tabNames()).toEqual([messages.Docking.files, messages.Browser.preview]);
+});
+
+it('attaches the live viewport to this draft in one press through the ordinary image uploader', async () => {
+  const bridge = createFakeBrowserBridge();
+  const at = await world(bridge);
+  const uploadImage = vi.fn(async (_session: string, name: string) => ({
+    kind: 'image_attachment',
+    imageId: 'image_screenshot',
+    name,
+    mime: 'image/png',
+    bytes: 3,
+    width: 1,
+    height: 1,
+    sha256: 'a'.repeat(64),
+  }));
+  Object.assign(at.services.workspaces ?? {}, { uploadImage, imageUrl: () => '' });
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage() {} } as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) =>
+    done(new Blob(['png'], { type: 'image/png' })),
+  );
+  const shell = await open(at, `/sessions/${at.sessionId}?panel=browser`);
+  await until(() => Boolean(addressField()));
+  const camera = () =>
+    side()?.querySelector<HTMLButtonElement>('button[aria-label="Attach screenshot"]');
+  expect(camera()?.disabled).toBe(true);
+  await type(addressField(), 'https://example.com');
+  await until(() => camera()?.disabled === false);
+  await act(async () => camera()?.click());
+  await until(() => Boolean(document.querySelector('[data-attachment="screenshot.png"]')));
+  expect(bridge.callsTo('screenshot')).toEqual([[browserId(shell)]]);
+  expect(uploadImage.mock.calls[0]?.slice(0, 2)).toEqual([at.sessionId, 'screenshot.png']);
+  expect(document.querySelector('[data-attachment="screenshot.png"]')).not.toBeNull();
+  expect(at.commands).toHaveLength(0);
+});
+
+it('opens find from a focused browser address, shows native matches and dismisses with Escape', async () => {
+  const bridge = createFakeBrowserBridge();
+  const at = await world(bridge);
+  const shell = await open(at, `/sessions/${at.sessionId}?panel=browser`);
+  await until(() => Boolean(addressField()));
+  await type(addressField(), 'https://example.com');
+  const id = browserId(shell);
+  await act(async () => {
+    addressField()?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  const field = side()?.querySelector<HTMLInputElement>('input[aria-label="Find in page"]');
+  expect(field).toBeInstanceOf(HTMLInputElement);
+  expect(document.activeElement).toBe(field);
+  await type(field, 'needle');
+  expect(bridge.callsTo('find')).toContainEqual([id, 'needle', 'new']);
+  await act(async () => bridge.emit({ type: 'find-result', tabId: id, active: 2, matches: 3 }));
+  expect(side()?.textContent).toContain('2/3');
+  await act(async () => {
+    field?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true }),
+    );
+  });
+  expect(bridge.callsTo('find')).toContainEqual([id, 'needle', 'previous']);
+  await act(async () => bridge.emit({ type: 'find-result', tabId: id, active: -1, matches: 0 }));
+  expect(side()?.textContent).toContain('0/0');
+  expect(buttonNamed(messages.Browser.nextMatch)?.disabled).toBe(true);
+  await act(async () => {
+    field?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(side()?.querySelector('input[aria-label="Find in page"]')).toBeNull();
+  expect(bridge.callsTo('stopFind')).toContainEqual([id]);
+});
+
+it('opens a conversation message link through its keyboard menu in a new regular project browser tab', async () => {
+  const bridge = createFakeBrowserBridge();
+  const url = 'https://example.test/document?q=term';
+  const at = await createShellWorld({
+    server: true,
+    folder: true,
+    holds: () => false,
+    replyText: `[Read the document](${url})`,
+  });
+  at.services.browser = bridge;
+  const run = await at.startRun();
+  await at.runReaches(run, ['succeeded']);
+  const shell = await open(at, `/sessions/${at.sessionId}`);
+  const link = () => document.querySelector<HTMLAnchorElement>(`a[href="${url}"]`);
+  await until(() => Boolean(link()));
+  expect(link()?.target).toBe('_blank');
+  await act(async () => {
+    link()?.focus();
+    link()?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) =>
+    e.textContent?.includes('Open in built-in browser'),
+  );
+  expect(item).toBeDefined();
+  await act(async () => item?.click());
+  await until(() => Boolean(addressField()));
+  expect(bridge.callsTo('navigate')).toContainEqual([browserId(shell), at.projectId, url]);
+  expect(addressField()?.value).toBe(url);
+});
+
+it('offers find in the menu of a live tab and clears it when the document changes', async () => {
+  const bridge = createFakeBrowserBridge();
+  const at = await world(bridge);
+  const shell = await open(at, `/sessions/${at.sessionId}?panel=browser`);
+  await until(() => Boolean(addressField()));
+  const getFind = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) =>
+      e.textContent?.includes(messages.Browser.findInPage),
+    );
+  await openMore();
+  expect(getFind()).toBeUndefined();
+  await act(async () =>
+    document
+      .querySelector('[role="menu"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+  );
+  await type(addressField(), 'https://example.com');
+  await openMore();
+  expect(getFind()).toBeDefined();
+  await act(async () => getFind()?.click());
+  const query = () => document.querySelector<HTMLInputElement>('input[aria-label="Find in page"]');
+  await until(() => Boolean(query()) && document.activeElement === query());
+  expect(document.activeElement).toBe(query());
+  await type(query(), 'word');
+  await act(async () => bridge.setState(browserId(shell), { url: 'https://example.com/next' }));
+  expect(query()).toBeNull();
+});
+
+it('keeps an oversized viewport out of the draft and displays the ordinary image refusal', async () => {
+  const bridge = createFakeBrowserBridge();
+  bridge.screenshot = async () => new Uint8Array(10 * 1024 * 1024 + 1);
+  const at = await world(bridge);
+  const uploadImage = vi.fn();
+  Object.assign(at.services.workspaces ?? {}, { uploadImage });
+  await open(at, `/sessions/${at.sessionId}?panel=browser`);
+  await until(() => Boolean(addressField()));
+  await type(addressField(), 'https://example.com');
+  const camera = buttonNamed(messages.Browser.attachScreenshot);
+  await act(async () => camera?.click());
+  await until(
+    () => document.body.textContent?.includes(messages.Composer.refused.imageTooLarge) === true,
+  );
+  expect(document.body.textContent).toContain(messages.Composer.refused.imageTooLarge);
+  expect(uploadImage).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-attachment="screenshot.png"]')).toBeNull();
+});
+
+it('discards a pending browser screenshot after leaving its conversation', async () => {
+  const bridge = createFakeBrowserBridge();
+  let deliver = () => {};
+  bridge.screenshot = async () => {
+    await new Promise<void>((done) => {
+      deliver = done;
+    });
+    return new Uint8Array([1]);
+  };
+  const at = await world(bridge);
+  const uploadImage = vi.fn();
+  Object.assign(at.services.workspaces ?? {}, { uploadImage });
+  const shell = await open(at, `/sessions/${at.sessionId}?panel=browser`);
+  await until(() => Boolean(addressField()));
+  await type(addressField(), 'https://example.com');
+  const camera = buttonNamed(messages.Browser.attachScreenshot);
+  await act(async () => camera?.click());
+  expect(camera?.disabled).toBe(true);
+  const other = await at.createConversation('Other');
+  await act(async () => {
+    void shell.router.navigate({ to: '/sessions/$sessionId', params: { sessionId: other } });
+  });
+  await until(() => shell.router.state.location.pathname.endsWith(other));
+  await act(async () => deliver());
+  expect(uploadImage).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-attachment="screenshot.png"]')).toBeNull();
 });

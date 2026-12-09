@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSettingsNavigation } from './navigation.ts';
+import { settingsRowTarget } from './settingsRowTarget.ts';
 
 type Step = 'personal' | 'project' | 'role' | 'run';
 const STEPS: Step[] = ['personal', 'project', 'role', 'run'];
@@ -43,6 +44,7 @@ export function ScopeLadder({
           return (
             <li
               key={step}
+              {...(here ? settingsRowTarget(navigation.item, `default:${step}`) : {})}
               aria-current={here ? 'step' : undefined}
               className="grid grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-[1rem_minmax(0,1fr)_auto]"
             >

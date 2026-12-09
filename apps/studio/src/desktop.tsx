@@ -6,6 +6,7 @@ import type { BrowserBridge } from '../../desktop/src/browser-bridge.ts';
 import type { CliPathReceipt } from '../../desktop/src/cli-path.ts';
 import type { EditorBridge } from '../../desktop/src/editor-bridge.ts';
 import type { NotificationTarget } from './workbench/notifications.ts';
+import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
 
 interface DesktopInfo {
   version: string;
@@ -33,6 +34,7 @@ interface DesktopBridge extends PreviewBridge {
   info(): Promise<DesktopInfo>;
   window(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   pickFolder(): Promise<string | null>;
+  droppedFolderPath(file: File): string | null;
   openWorkspace(): Promise<void>;
   reopenWorkspace(): Promise<void>;
   notices(): Promise<{ name: string; text: string }[]>;
@@ -95,6 +97,7 @@ export function onTopbarDoubleClick(event: { target: EventTarget; currentTarget:
 }
 
 export function DesktopWorkspace() {
+  const target = useSettingsRowTarget();
   const t = useTranslations('Desktop');
   const [error, setError] = useState<string | null>(null);
   if (!desktop) return null;
@@ -103,7 +106,7 @@ export function DesktopWorkspace() {
     void operation().catch(() => setError(t('desktopUnavailable')));
   };
   return (
-    <section className="settings-row">
+    <section {...target('app-workspace')} className="settings-row">
       <div>
         {/* The button names the action; the row names what it acts on. */}
         <h3>{t('appWorkspace')}</h3>
@@ -124,6 +127,7 @@ export function DesktopWorkspace() {
 }
 
 export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
+  const target = useSettingsRowTarget();
   const t = useTranslations('Desktop');
   const [info, setInfo] = useState<DesktopInfo | null>(null);
   const [error, setError] = useState(false);
@@ -162,7 +166,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   return (
     <>
       {version ? (
-        <section className="settings-row">
+        <section {...target('version')} className="settings-row">
           <div>
             <h3>{t('version')}</h3>
             <p>{version}</p>
@@ -244,7 +248,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
         </section>
       ) : null}
       {info ? (
-        <section className="settings-row">
+        <section {...target('about-workspace')} className="settings-row">
           <div>
             <h3>{t('appWorkspace')}</h3>
             <p className="break-all">{info.workspace}</p>

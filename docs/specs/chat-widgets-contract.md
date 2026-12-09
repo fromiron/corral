@@ -156,6 +156,8 @@
 
 유휴 대화의 `/compact`는 새 요청을 보낸 뒤 라이브 실행 중에 쓸 수 있다고 안내한다. 폴더·대화 이력은 압축하지 않는다. 서버에서 끝난 Run이나 취소 중인 Run을 지정하면 `TARGET_TERMINAL/compact_idle`, 바뀐 시도는 `TARGET_TERMINAL/stale_attempt`, 오래된 판은 `STALE_CONTROL_REVISION/stale_revision`으로 거절한다. 라이브 압축을 지원하지 않는 실행은 `CAPABILITY_DENIED/compact_unavailable`, 이미 진행 중이면 `CAPABILITY_DENIED/compact_pending`이다. 이 값은 영수증의 `error.code`와 `error.reason`으로 읽는다.
 
+작성창과 컨텍스트 상세는 압축을 거절한 까닭을 각자의 기존 알림 한 줄에 같은 문구로 말한다. 바뀐 시도와 바뀐 실행 판에는 같은 재시도 안내를 쓰고, 지원하지 않는 실행과 이미 요청한 압축은 구분한다.
+
 구성별 후보 행은 아래와 같다. 실제 포함된 항목과 측정 근거가 있을 때만 수치를 제공한다.
 
 | 범주 | 산정 대상 |

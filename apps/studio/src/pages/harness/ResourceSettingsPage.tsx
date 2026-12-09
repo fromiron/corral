@@ -17,6 +17,7 @@ import { operationId } from '../../workbench/harness/Target.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { SectionIndex } from '../../workbench/SectionIndex.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
+import { settingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 
 export function SkillSettingsPage() {
@@ -156,6 +157,7 @@ function HookManager({ api }: { api: HarnessApi }) {
       <section
         id="resources-library"
         tabIndex={-1}
+        {...settingsRowTarget(navigation.item, 'hook-list')}
         aria-label={t('library')}
         className="flex flex-wrap items-center gap-3 outline-none"
       >

@@ -260,7 +260,7 @@ export {
   RunView,
   useRoundInspection,
 } from './RunView.tsx';
-export { SafeMarkdown } from './SafeMarkdown.tsx';
+export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';

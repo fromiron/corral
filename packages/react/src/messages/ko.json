@@ -92,6 +92,8 @@
     "close": "닫기"
   },
   "SettingsDialog": {
+    "findSetting": "설정에서 찾기",
+    "noSettings": "일치하는 설정 없음",
     "unsaved": "저장하지 않은 설정",
     "unsavedHint": "변경을 저장하고 이동하거나, 버리거나, 계속 편집할 수 있습니다.",
     "explicitHint": "저장하려면 폼에서 검토 또는 확인을 마쳐야 합니다. 초안을 버리거나 계속 편집할 수 있습니다.",
@@ -1761,6 +1763,9 @@
     "openFailed": "{path}을(를) 열지 못했습니다."
   },
   "Shortcuts": {
+    "unbind": "해제",
+    "unbindNamed": "{command} 해제",
+    "unbound": "미지정",
     "edit": "{keys}, {command} 단축키 변경",
     "editHint": "단축키를 선택하고 새 키 조합을 누르세요. Esc로 취소합니다.",
     "capture": "단축키 입력…",
@@ -2356,6 +2361,12 @@
     "authorExecution": "에이전트 실행 단위 {number}"
   },
   "Projects": {
+    "pinProject": "프로젝트 고정",
+    "unpinProject": "프로젝트 고정 해제",
+    "removeProject": "프로젝트 제거",
+    "removeNamed": "{name} 프로젝트를 제거할까요?",
+    "removeKeeps": "파일과 대화는 보존됩니다.",
+    "remove": "제거",
     "defaultName": "기본 프로젝트",
     "label": "프로젝트",
     "switcher": "현재 프로젝트",
@@ -2429,6 +2440,16 @@
     }
   },
   "Sessions": {
+    "titleActions": {
+      "regenerate": "제목 다시 만들기",
+      "pending": "제목 만드는 중…",
+      "copyLink": "링크 복사",
+      "copyId": "ID 복사",
+      "noMessages": "먼저 메시지를 보내세요.",
+      "changed": "제목이 바뀌었습니다. 다시 시도하세요.",
+      "failed": "제목을 만들지 못했습니다.",
+      "copyFailed": "복사하지 못했습니다."
+    },
     "scheduledRequest": "예약 실행 요청",
     "notFound": "이 대화를 더 이상 열 수 없습니다.",
     "heading": "대화",
@@ -3166,6 +3187,13 @@
     "commands": "명령",
     "references": "참조",
     "noCommand": "맞는 명령이 없습니다.",
+    "noSkill": "맞는 스킬이 없습니다.",
+    "noGitHub": "맞는 이슈나 PR이 없습니다.",
+    "removeSkill": "{name} 제거",
+    "gitHubKind": {
+      "issue": "이슈",
+      "pull_request": "PR"
+    },
     "noReference": "맞는 파일·폴더·결과·실행·역할이 없습니다.",
     "unreadLine": "읽지 못했습니다: {what}",
     "unread": {
@@ -3181,6 +3209,7 @@
       "run": "실행",
       "role": "역할",
       "thread": "대화",
+      "skill": "스킬",
       "github_number": "이슈·풀 리퀘스트"
     },
     "fromRun": "run-{number}의 결과",
@@ -3461,6 +3490,7 @@
     }
   },
   "Commands": {
+    "changeTheme": "테마 바꾸기",
     "newSession": "새 대화",
     "jump": "대화 1–9로 이동",
     "hideSidebar": "사이드바 숨기기",
@@ -4453,7 +4483,10 @@
     "compactRequest": "다음 안전 경계에서 압축",
     "compactHint": "진행 중 도구와 질문이 끝난 뒤 대화를 압축하도록 요청합니다. 기존 작업과 권한은 유지합니다.",
     "compactUnavailable": "압축을 보내지 못했습니다.",
-    "compactNoExecution": "진행 중인 실행 단위가 없어 압축을 보내지 않습니다.",
+    "compactNoExecution": "요청을 보낸 뒤 실행 중에 압축하세요.",
+    "compactChanged": "실행 상태가 바뀌었습니다. 다시 시도하세요.",
+    "compactUnsupported": "이 실행에서는 압축할 수 없습니다.",
+    "compactPending": "이미 압축을 요청했습니다.",
     "compactNotLive": "수동 압축은 라이브 실행 중에만 할 수 있습니다.",
     "compactCancelling": "실행을 중지하는 중이라 압축을 보내지 않습니다.",
     "compactAmbiguous": "진행 중인 실행 단위가 둘 이상이라 압축을 보내지 않습니다.",
@@ -5287,6 +5320,15 @@
     "team": "크루"
   },
   "Browser": {
+    "copySelection": "복사",
+    "openBuiltIn": "내장 브라우저에서 열기",
+    "copyLink": "링크 복사",
+    "findInPage": "페이지에서 찾기",
+    "previousMatch": "이전 일치 항목",
+    "nextMatch": "다음 일치 항목",
+    "closeFind": "찾기 닫기",
+    "attachScreenshot": "스크린샷 첨부",
+    "screenshotFailed": "페이지를 캡처하지 못했습니다",
     "annotate": "주석",
     "annotateOn": "주석 켜짐",
     "annotateOff": "주석 꺼짐",
@@ -5519,6 +5561,54 @@
     "issueSource": "이슈"
   },
   "Git": {
+    "rebaseOnto": "{branch} 위로 리베이스",
+    "ship": {
+      "commitPushPr": "커밋하고 올려 PR 열기",
+      "commitPush": "커밋하고 올리기",
+      "selectFiles": "커밋할 파일 선택",
+      "commit": "커밋",
+      "push": "올리기",
+      "pr": "PR 열기",
+      "progress": "내보내기 진행 상태",
+      "skipped": "건너뜀",
+      "pending": "대기",
+      "running": "진행 중",
+      "failed": "실패",
+      "cancelled": "취소됨",
+      "uncertain": "미확정",
+      "succeeded": "완료",
+      "retryPr": "PR 열기 다시 시도",
+      "checkPr": "PR 확인",
+      "checkStatus": "상태 확인",
+      "error": {
+        "changed": "브랜치 또는 스테이지된 파일이 바뀌었습니다.",
+        "message": "커밋 메시지를 입력하세요.",
+        "author": "Git 작성자를 입력하세요.",
+        "failed": "이 단계를 마치지 못했습니다.",
+        "remote": "PR을 읽지 못했습니다.",
+        "unknown": "결과를 확인하지 못했습니다."
+      }
+    },
+    "history": {
+      "source": "비교 대상",
+      "working": "작업 변경",
+      "commits": "커밋",
+      "compareBranch": "브랜치 비교",
+      "whitespace": "공백 무시",
+      "wrap": "줄바꿈",
+      "more": "더 보기",
+      "noCommits": "커밋 없음",
+      "changed": "비교 대상이 바뀌었습니다.",
+      "missing": "비교 대상을 찾을 수 없습니다.",
+      "failed": "비교를 읽지 못했습니다.",
+      "partial": "패치 일부만 표시합니다.",
+      "recentLimit": "최근 커밋 100개까지 표시합니다."
+    },
+    "retry": "다시 시도",
+    "baseMissing": "이 브랜치를 찾을 수 없습니다. 다른 기준 브랜치를 고르세요.",
+    "baseBranch": "기준 브랜치",
+    "originalHead": "원본 HEAD",
+    "moreBranches": "브랜치 더 보기",
     "title": "Git",
     "source": "저장소 위치",
     "sessionSource": "워크트리",
@@ -5661,6 +5751,8 @@
     "attachFailed": "항목을 첨부하지 못했습니다."
   },
   "DevTasks": {
+    "add": "작업 추가",
+    "project": "프로젝트",
     "title": "작업",
     "scripts": "패키지 스크립트",
     "run": "{script} 실행",
@@ -7582,6 +7674,31 @@
     }
   },
   "PullRequests": {
+    "settlement": {
+      "mergePr": "PR 병합",
+      "merge": "병합",
+      "confirmMerge": "PR #{number} 병합",
+      "mergeCommit": "병합 커밋",
+      "headAtMerge": "병합 당시 head",
+      "deleteBranch": "원격 브랜치 삭제",
+      "confirmDelete": "원격 브랜치를 삭제하시겠습니까?",
+      "delete": "삭제",
+      "deleted": "원격 브랜치 삭제됨",
+      "copy": "PR 링크 복사",
+      "check": "결과 확인",
+      "sending": "보내는 중…",
+      "error": {
+        "changed": "검토한 PR이 바뀌었습니다.",
+        "notPushed": "이 워크트리에서 해당 PR의 head를 올린 기록이 없습니다.",
+        "notMergeable": "GitHub에서 이 PR을 병합할 수 없습니다.",
+        "checks": "PR 검사가 아직 모두 통과하지 않았습니다.",
+        "child": "다른 열린 PR이 이 브랜치를 기준으로 씁니다.",
+        "keep": "이 브랜치를 삭제할 수 없습니다.",
+        "failed": "요청을 마치지 못했습니다.",
+        "unknown": "결과를 확인하지 못했습니다."
+      }
+    },
+    "terminalLogin": "터미널에서 로그인",
     "number": "PR #{number}",
     "state": {
       "open": "열림",

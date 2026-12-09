@@ -22,6 +22,7 @@ import { useServices } from '../../services.tsx';
 import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../chosenRow.ts';
 import { useSettingsNavigation } from '../navigation.ts';
 import { useSettingsTask } from '../SettingsLifecycle.tsx';
+import { settingsRowTarget } from '../settingsRowTarget.ts';
 import { useManagementConfirmation } from './ConfirmAction.tsx';
 import { EntryContent, entryId, entryKey } from './EntryContent.tsx';
 import { ResourceEditor } from './ResourceEditor.tsx';
@@ -329,11 +330,16 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar?: HTML
       <Button
         variant="tertiary"
         size={size}
+        {...(!toolbar ? settingsRowTarget(navigation.item, 'skill-import') : {})}
         onClick={(event) => open({ importing: true }, event.currentTarget)}
       >
         {t('importSkills')}
       </Button>
-      <Button size={size} onClick={(event) => open({}, event.currentTarget)}>
+      <Button
+        {...(!toolbar ? settingsRowTarget(navigation.item, 'skill-create') : {})}
+        size={size}
+        onClick={(event) => open({}, event.currentTarget)}
+      >
         {t('createSkill')}
       </Button>
     </>

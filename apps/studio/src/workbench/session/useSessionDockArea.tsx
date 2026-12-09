@@ -277,7 +277,11 @@ export function useSessionDockArea(input: DockAreaInput) {
   };
   const place = (target: PanelTarget, focus: boolean) => {
     const now = latest.current;
-    const where = addressedTerminalPlace(target.terminal, strips(), now.answer, now.creation.ok);
+    const answer =
+      now.answer.kind === 'answered'
+        ? { ...now.answer, live: store?.mostRecentLive(sessionId) ?? now.answer.live }
+        : now.answer;
+    const where = addressedTerminalPlace(target.terminal, strips(), answer, now.creation.ok);
     switch (where.place) {
       case 'wait':
         pending.current = { sessionId, target, focus };
@@ -380,8 +384,14 @@ export function useSessionDockArea(input: DockAreaInput) {
     />
   );
 
-  // The toggles only show and hide the dock: they never make a terminal or take one in from the
-  // panel, since a live terminal holds the Paddock (features/session-panel.md 하단 도크).
+  const showDock = () => {
+    focusWanted.current = { sessionId };
+    if (dock.tabs.length) dispatch({ type: 'show' });
+    else {
+      if (latest.current.answer.kind === 'waiting') dispatch({ type: 'show' });
+      openAddressed({ panel: 'terminal' }, true);
+    }
+  };
   const toggle = () => {
     if (held()) return;
     pending.current = null;
@@ -394,8 +404,7 @@ export function useSessionDockArea(input: DockAreaInput) {
         const selected = dock.selected;
         window.setTimeout(() => focusIn(selected), 0);
       } else {
-        focusWanted.current = { sessionId };
-        dispatch({ type: 'show' });
+        showDock();
       }
       return;
     }
@@ -405,8 +414,7 @@ export function useSessionDockArea(input: DockAreaInput) {
       return;
     }
     rememberOpener();
-    focusWanted.current = { sessionId };
-    dispatch({ type: 'show' });
+    showDock();
   };
 
   const select = (key: DockKey) => {

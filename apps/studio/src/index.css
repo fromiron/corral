@@ -70,6 +70,10 @@
     border-bottom: 1px solid var(--border);
     padding-block: 16px;
   }
+  [data-settings-match] {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
   .settings-row:last-child {
     border-bottom: 0;
   }
