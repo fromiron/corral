@@ -1081,3 +1081,32 @@ it('one-flow keeps the project ceiling on an unselected role even if it explicit
   expect(unselected.policy).toBe('strict');
   expect(unselected.allowedTools).not.toContain('mcp__' + receipt.serverId + '__echo');
 });
+
+it('a fresh project grants no MCP calls to an unselected role that pins a generated binding', async () => {
+  const s = await setup(['researcher'], 'personal');
+  expect((await s.call('/harness/defaults/project/default')).binding).toBeNull();
+  const input = addInput(s, 'qualified_only');
+  const added = await s.call(addPath, await prepareAdd(s, input));
+  expect(added.state).toBe('usable');
+  const alias = 'mcp__' + added.serverId + '__echo';
+  const other = linearCorral(['researcher'], 'unselected_pinned');
+  other.roles[0]!.modelProfile = 'model-b';
+  other.roles[0]!.harness = added.roles[0].binding;
+  const { record } = await s.call('/corrals', { definition: other });
+  s.fake.answerWith('The tool is unavailable.', { mcpCall: { name: alias, args: {} } });
+  const run = await s.call('/runs', {
+    schemaVersion: '0.1',
+    commandId: 'try_unselected_binding',
+    corralId: record.corralId,
+    definitionRevision: 1,
+    sessionId: s.sessionId,
+    mode: 'live',
+  });
+  await waitForProjection(s.transport, run.runId, (p) =>
+    ['succeeded', 'cancelled', 'failed'].includes(p.status),
+  );
+  const snapshot = s.server.coordinator.getRunSnapshot(run.runId)!.harnesses!.researcher_role!;
+  expect(snapshot.allowedTools).not.toContain(alias);
+  expect(snapshot.projectTools?.mcpServerIds ?? []).not.toContain(added.serverId);
+  expect(s.fixture.mcpCalls).toBe(0);
+}, 120000);

@@ -1364,6 +1364,30 @@ it('keeps a human-declined named ask on the blocked call and the diagnostic on t
   ]);
 });
 
+async function addScopedMcp(
+  s: Awaited<ReturnType<typeof fixture>>,
+  url: string,
+  commandId: string,
+  roles: unknown[],
+) {
+  const path = '/harness/projects/default/mcp-add';
+  const request = {
+    commandId,
+    roles,
+    draft: {
+      name: 'Read docs',
+      transport: 'http',
+      url,
+      auth: { kind: 'none' },
+      enabled: true,
+      exposure: 'direct',
+      timeoutMs: 5000,
+    },
+  };
+  const p = await s.json(path + '/preview', 'POST', request);
+  return s.json(path, 'POST', { ...request, expectedState: p.stateHash });
+}
+
 it('an MCP add retains an unselected writer grant and expires it when the writer actually receives tools', async () => {
   const s = await fixture(),
     endpoint = await oauthFixture({ requireBearer: false });
@@ -1371,24 +1395,8 @@ it('an MCP add retains an unselected writer grant and expires it when the writer
     const first = await s.start();
     const origin = await s.allow(first);
     await s.finish(first);
-    const path = '/harness/projects/default/mcp-add';
-    const add = async (commandId: string, roles: unknown[]) => {
-      const request = {
-        commandId,
-        roles,
-        draft: {
-          name: 'Read docs',
-          transport: 'http',
-          url: endpoint.url,
-          auth: { kind: 'none' },
-          enabled: true,
-          exposure: 'direct',
-          timeoutMs: 5000,
-        },
-      };
-      const p = await s.json(path + '/preview', 'POST', request);
-      return s.json(path, 'POST', { ...request, expectedState: p.stateHash });
-    };
+    const add = (commandId: string, roles: unknown[]) =>
+      addScopedMcp(s, endpoint.url, commandId, roles);
     expect(
       (
         await add('add_for_lead', [
@@ -1415,6 +1423,51 @@ it('an MCP add retains an unselected writer grant and expires it when the writer
   }
 }, 90000);
 
+async function startBorrowedWriter(
+  s: Awaited<ReturnType<typeof fixture>>,
+  corralId: string,
+  commandId: string,
+) {
+  const { runId } = await s.json('/runs/auto', 'POST', {
+    schemaVersion: '0.1',
+    commandId,
+    sessionId: s.sessionId,
+    brief: 'Delegate the report.',
+    choice: { modelProfile: 'model-a' },
+    mode: 'live',
+    permissionMode: 'ask',
+    team: { corralId },
+  });
+  const lead = await vi.waitFor(
+    () => {
+      const t = s.active.get(runId);
+      if (!t) throw new Error('waiting for lead');
+      return t;
+    },
+    { timeout: 10_000 },
+  );
+  const delegate = lead.input.capabilities.delegateTo.find(
+    (target) => target.nodeId === 'team_writer_role',
+  );
+  if (!delegate) throw new Error('missing saved-team delegate');
+  const spawned = await lead.host.invokeTool({
+    name: 'spawn_subagents',
+    args: {
+      tasks: [{ targetNodeId: delegate.nodeId, title: 'Check', brief: 'Check the report' }],
+    },
+  });
+  if (!spawned.ok) throw new Error(spawned.error.message);
+  const child = await vi.waitFor(
+    () => {
+      const t = s.active.get(runId);
+      if (t?.input.role.id !== 'team_writer_role') throw new Error('waiting for borrowed writer');
+      return t;
+    },
+    { timeout: 10_000 },
+  );
+  return { runId, lead, child };
+}
+
 it.each([
   ['mint', 'remove tool'],
   ['mint', 'delete role'],
@@ -1427,42 +1480,10 @@ it.each([
     const s = await fixture();
     const source = await s.repository.get(s.team.corralId);
     if (!source) throw new Error('missing team');
-    const { runId } = await s.json('/runs/auto', 'POST', {
-      schemaVersion: '0.1',
-      commandId: 'saved_team_conversation',
-      sessionId: s.sessionId,
-      brief: 'Delegate the report.',
-      choice: { modelProfile: 'model-a' },
-      mode: 'live',
-      permissionMode: 'ask',
-      team: { corralId: source.corralId },
-    });
-    const lead = await vi.waitFor(
-      () => {
-        const t = s.active.get(runId);
-        if (!t) throw new Error('waiting for lead');
-        return t;
-      },
-      { timeout: 10_000 },
-    );
-    const delegate = lead.input.capabilities.delegateTo.find(
-      (target) => target.nodeId === 'team_writer_role',
-    );
-    if (!delegate) throw new Error('missing saved-team delegate');
-    const spawned = await lead.host.invokeTool({
-      name: 'spawn_subagents',
-      args: {
-        tasks: [{ targetNodeId: delegate.nodeId, title: 'Check', brief: 'Check the report' }],
-      },
-    });
-    if (!spawned.ok) throw new Error(spawned.error.message);
-    const child = await vi.waitFor(
-      () => {
-        const t = s.active.get(runId);
-        if (t?.input.role.id !== 'team_writer_role') throw new Error('waiting for borrowed writer');
-        return t;
-      },
-      { timeout: 10_000 },
+    const { runId, lead, child } = await startBorrowedWriter(
+      s,
+      source.corralId,
+      'saved_team_conversation',
     );
     const gate = new Gate();
     try {
@@ -1802,3 +1823,99 @@ it.each(['check grant write', 'LSP dispatch refusal', 'duplicate check'] as cons
   },
   90000,
 );
+
+it('restores the selected role revision after undo so a new grant can be minted and reused and the removed server has no usage', async () => {
+  const s = await fixture();
+  const endpoint = await oauthFixture({ requireBearer: false });
+  const roles = [
+    {
+      target: { kind: 'team_role', corralId: s.corralId, roleId: 'writer_role' },
+      allowTrustedNative: false,
+    },
+  ];
+  try {
+    const a = await addScopedMcp(s, endpoint.url, 'first_writer_server', roles);
+    const b = await addScopedMcp(s, endpoint.url, 'second_writer_server', roles);
+    expect([a.state, b.state]).toEqual(['usable', 'usable']);
+    await s.json('/harness/defaults/project/default', 'PUT', {
+      expectedRevision: b.projectDefault.revision,
+      binding: a.projectDefault.binding,
+    });
+    const runId = await s.start();
+    const policy = s.server.coordinator.getRunSnapshot(runId)!.harnesses!.writer_role!;
+    expect(policy.projectTools!.mcpServerIds).toEqual([a.serverId]);
+    const origin = await s.allow(runId);
+    const repeat = await s.begin(runId);
+    expect(repeat.card).toBeNull();
+    expect((await repeat.result).ok).toBe(true);
+    expect(s.grants(runId).at(-1)?.payload).toMatchObject({
+      approvalId: origin.approvalId,
+      basis: { kind: 'conversation_grant' },
+    });
+    await s.finish(runId);
+    expect(await s.json('/harness/projects/default/mcp-servers/' + b.serverId + '/usages')).toEqual(
+      [],
+    );
+    await s.json('/harness/projects/default/mcp-servers/' + b.serverId + '/remove', 'POST', {
+      operationId: 'remove_unused_server',
+      expectedRevision: b.registration.configRevision,
+    });
+    expect(
+      (await s.json('/harness/projects/default/tools')).mcpServers.map(
+        (server: { id: string }) => server.id,
+      ),
+    ).toEqual([a.serverId]);
+  } finally {
+    await endpoint.close();
+  }
+}, 120000);
+
+it('keeps an inherited saved-team writer grant through a lead-only add, a fresh Run and a server reopen', async () => {
+  const s = await fixture();
+  const endpoint = await oauthFixture({ requireBearer: false });
+  try {
+    const team = await s.repository.get(s.corralId);
+    if (!team) throw new Error('Missing saved team');
+    const definition = structuredClone(team.definition);
+    delete definition.roles[0]!.harness;
+    expect(
+      (await s.repository.save({ definition, expectedDefinitionRevision: team.definitionRevision }))
+        .ok,
+    ).toBe(true);
+    const added = await addScopedMcp(s, endpoint.url, 'lead_binding', [
+      { target: { kind: 'conversation_lead' }, allowTrustedNative: true },
+    ]);
+    expect(added.state).toBe('usable');
+    let origin: { approvalId: string; runId: string } | undefined;
+    for (const commandId of ['mint_inherited', 'fresh_inherited', 'reopened_inherited']) {
+      if (commandId === 'reopened_inherited') await s.reopen();
+      const { runId, lead, child } = await startBorrowedWriter(s, s.corralId, commandId);
+      try {
+        expect(child.input.harness!.binding.profileId).toBe('session-default');
+        expect(lead.input.harness!.binding).toEqual(added.roles[0].binding);
+        if (!origin) {
+          const card = await s.allow(runId);
+          origin = { approvalId: card.approvalId, runId };
+        } else {
+          const reuse = await s.begin(runId);
+          expect(reuse.card).toBeNull();
+          expect((await reuse.result).ok).toBe(true);
+          expect(s.grants(runId).at(-1)?.payload).toMatchObject({
+            approvalId: origin.approvalId,
+            basis: { kind: 'conversation_grant', originRunId: origin.runId },
+          });
+        }
+      } finally {
+        s.cancel(runId);
+        child.release.open();
+        lead.release.open();
+        await s.stop(runId);
+      }
+      expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([
+        { approvalId: origin!.approvalId },
+      ]);
+    }
+  } finally {
+    await endpoint.close();
+  }
+}, 180000);
