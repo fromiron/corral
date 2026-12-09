@@ -143,3 +143,29 @@ it('preserves existing triage and worktree search data when adding durable prove
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it('worktree cleanup receipts survive reapplying their storage step', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'corral-cleanup-storage-'));
+  const path = join(dir, 'workspace.db');
+  try {
+    const db = openDatabase(path);
+    try {
+      const index = MIGRATIONS.findIndex((m) => m.name.endsWith('_worktree_cleanup'));
+      expect(index).toBeGreaterThan(0);
+      for (const outcome of ['kept', 'removed']) {
+        db.prepare('INSERT INTO worktree_cleanup_receipts(command_id, project_id, session_id, copy_generation, receipt_json) VALUES(?,?,?,?,?)').run(outcome, 'default', 'session', 1, JSON.stringify({ outcome }));
+      }
+      db.pragma('user_version = ' + index);
+    } finally {
+      db.close();
+    }
+    const reopened = openDatabase(path);
+    try {
+      expect(reopened.prepare('SELECT command_id FROM worktree_cleanup_receipts ORDER BY command_id').all()).toEqual([{ command_id: 'kept' }, { command_id: 'removed' }]);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
