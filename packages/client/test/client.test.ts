@@ -484,3 +484,21 @@ describe('a held meeting chain', () => {
     );
   });
 });
+
+it('parses explicit new goal text into the same read, clear and typed set intents for CLI and Studio', async () => {
+  const api = await import('../src/index.ts');
+  expect(api).toHaveProperty('parseGoalCommand', expect.any(Function));
+  const { parseGoalCommand } = api as typeof api & {
+    parseGoalCommand(
+      text: string,
+    ): { kind: 'show' | 'clear' } | { kind: 'set'; criteria: string[] } | null;
+  };
+  expect(parseGoalCommand(' /goal ')).toEqual({ kind: 'show' });
+  expect(parseGoalCommand('/goal clear')).toEqual({ kind: 'clear' });
+  expect(parseGoalCommand('/goal First criterion\n Second criterion ')).toEqual({
+    kind: 'set',
+    criteria: ['First criterion', 'Second criterion'],
+  });
+  expect(parseGoalCommand('/goals ordinary')).toBeNull();
+  expect(parseGoalCommand('> /goal quoted')).toBeNull();
+});
