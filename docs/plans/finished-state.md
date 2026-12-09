@@ -93,9 +93,9 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 | ID | 항목 | 주체 | 상태 |
 |---|---|---|---|
-| S0-E | B06·B07·B27·B28·B29·B30·B31의 서버 쪽: 영어 문장과 내부 ID 대신 계약 오류 코드 | 작업자 E | 병합됨, 리뷰: 고쳐서 수락(재확인 10·12 고치는 중) |
+| S0-E | B06·B07·B27·B28·B29·B30·B31의 서버 쪽: 영어 문장과 내부 ID 대신 계약 오류 코드 | 작업자 E | 병합됨, 리뷰: 고쳐서 수락. 재확인 10·12 고침, 병합됨(`17e1235a9`), 다음 재확인 대기 |
 | S0-E 화면 | 위 코드의 문구(en·ko)와 다음 행동 | UI/UX | 대기 |
-| S0-R | 화면 첫 묶음이 드러낸 서버 쪽: `restart_task`의 지시를 선택 항목으로(한 번에 다시 시작), 실행 하나의 취소 영수증이 그 실행을 가리키게, 대화를 빠르게 넘길 때의 429 | 작업자 E | 진행 중 |
+| S0-R | 화면 첫 묶음이 드러낸 서버 쪽: `restart_task`의 지시를 선택 항목으로(한 번에 다시 시작), 실행 하나의 취소 영수증이 그 실행을 가리키게, 대화를 빠르게 넘길 때의 429 | 작업자 E | 병합됨(`17e1235a9`), 리뷰 대기. 대화 14번 넘기기에서 429가 98건 → 0건 |
 
 ### 스키마 단계 번호
 
@@ -151,6 +151,16 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 바꾸기 제안의 목록과 상세가 `source.kind`와 `query`를 싣는다. 되살리기 전 체크포인트는 `kind = before_restore`이면서 `restores[].beforeCheckpointId`와 맞는 것이다(이 종류는 통합·되돌리기에도 쓰인다).
 - 남은 일(화면 먼저): `EditProposalReview.tsx:352,464`와 `CheckpointPanel.tsx:215`가 번역 문구로 이름을 지은 뒤, 서버의 영어 제목(`files/service.ts:2143,2997`, 되돌리기 제목 `:2409`의 `proposal.title`)을 작업자 E가 지운다.
 - B28은 화면만의 일이다: `approvals[target].tool.toolCallId`를 `projection.toolCalls`에서 찾아 기록된 도구 이름을 보인다.
+- PR 리뷰 만들기·새로 고침(`POST`)도 읽기와 같게 말한다: 403 `CAPABILITY_DENIED`와 `error.reason = gh_missing | gh_signed_out`, 502 `PULL_REQUEST_READ_FAILED`와 `error.reason = read_failed`.
+- Git 복제: 실행 직전에 사라진 상위 폴더는 `GIT_CLONE_DESTINATION_UNWRITABLE`(Git 없음과 구분). 같은 command ID에 다른 본문은 409 `IDEMPOTENCY_CONFLICT`.
+
+#### 다시 시작·취소 영수증·읽기 허용량 (S0-R, 작업자 E) — 병합됨
+
+- 다시 시작: `restart_task`에 `taskId`, `previousExecutionId`, 현재 `expectedControlRevision`을 보낸다. `payload.instruction`을 빼면 원래 과제와 고정된 입력, 바로 앞 시도의 결과로 다시 시작한다. 빈 문자열은 보내지 않는다. 지시를 주면 `restart_instruction` 입력 하나가 더해진다. 적용된 영수증과 `task.attempt_assigned.payload`가 `restartInstructionAdded: true | false`를 싣고, 지시 본문은 싣지 않는다. 멈춘 실행은 먼저 재개한다. 같은 명령을 다시 보내면 같은 영수증이고 시도는 하나다.
+- 취소 영수증: 받아들임·적용·거절 모두 `receipt.commandType === 'cancel'`과 `receipt.target`(`execution:<id>`, `task:<id>`, `run:<id>`)을 싣는다. 화면은 이 둘로 영수증의 이름과 자리를 정한다. 응답을 잃으면 영수증이 없으므로, 보낸 명령의 `type`과 `payload.scope`로 판단하고 같은 `commandId`로 다시 보낸다.
+- 같은 읽기 합치기: 연결 설정, 전체 URL, 헤더가 같은 JSON `GET`은 진행 중인 요청 하나를 나눠 쓴다. 호출자마다 자기 결과나 오류를 받고, 마지막 호출자가 중단하면 전송이 취소된다. 끝난 뒤의 호출은 다시 나간다. 쓰기, SSE, 스트리밍 읽기는 합치지 않는다.
+- 허용량: 로그인한 탐색 읽기(프로젝트, 코랄, 실행, 대화, 대화 상세, 분류, 프로젝트 받은 것, 터미널 알림)는 분당 3,000. 그 밖의 읽기는 분당 1,200, 쓰기는 분당 120. 넘으면 HTTP 429 `LIMIT_REACHED`와 `Retry-After: 60`.
+- 남은 일(화면): 대화 하나를 열 때 사이드바가 프로젝트·코랄·대화·받은 것·분류·터미널 알림을 세 번씩, 대화 상세를 세 번, 같은 워크트리를 네 컴포넌트가 따로 읽는다(`reports/worker-e-2.md`의 6절). 전송에서 합쳐지므로 급하지 않다. 0단계의 화면 정리 때 줄인다.
 
 ### 통합 순서
 
