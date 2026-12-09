@@ -34,7 +34,7 @@ export const acceptsOwnedTool = (name: string) =>
 
 const builtInPermissionModes = {
   worktree: 'auto',
-  direct: 'legacy',
+  direct: 'auto',
   untrusted: 'legacy',
   unavailable: 'legacy',
   pr_review: 'legacy',

@@ -215,6 +215,10 @@ describe('direct folder file access', () => {
         expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('needle\n');
         expect(readFileSync(join(s.root, 'other.txt'), 'utf8')).toBe('independent edit');
         expect(readFileSync(join(s.outside, 'secret.txt'), 'utf8')).toBe('secret-bytes');
+        if (kind === 'Git') {
+          await s.service.createWorktree('session_2', 'default');
+          expect(s.service.runStartFiles('run_2')).toBeNull();
+        }
       } finally {
         await s.service.dispose();
         s.db.close();
@@ -228,46 +232,96 @@ describe('direct folder file access', () => {
       const execute = async (runId: string, id: string, line: string) => {
         const input = command(runId, id, line);
         const plan = await s.service.planCommand(input, live());
-        expect((await s.service.runCommand(input,plan,plan.fingerprint,live())).exitCode).toBe(0);
+        expect((await s.service.runCommand(input, plan, plan.fingerprint, live())).exitCode).toBe(
+          0,
+        );
       };
-      s.service.acquireRun('run_1','session_1',true);
-      s.service.acquireRun('run_2','session_2',true);
-      await execute('run_2','a1','echo A1 >> a.txt && echo A1 >> other.txt');
-      await execute('run_1','b1','echo B >> a.txt');
-      await execute('run_2','a2','echo A2 >> a.txt');
-      s.service.releaseRun('run_1',true);
-      s.service.releaseRun('run_2',true);
+      s.service.acquireRun('run_1', 'session_1', true);
+      s.service.acquireRun('run_2', 'session_2', true);
+      await execute('run_2', 'a1', 'echo A1 >> a.txt && echo A1 >> other.txt');
+      await execute('run_1', 'b1', 'echo B >> a.txt');
+      await execute('run_2', 'a2', 'echo A2 >> a.txt');
+      s.service.releaseRun('run_1', true);
+      s.service.releaseRun('run_2', true);
       const [point] = s.service.checkpoints('session_2');
       if (!point?.manifestHash) throw new Error('missing request restore point');
-      const plan = await s.service.planCheckpointRestore('session_2',point.checkpointId,point.manifestHash);
-      expect(plan.files.map(f=>f.path)).toEqual(['other.txt']);
-      expect(plan).toMatchObject({excludedPaths:[{path:'a.txt',reason:'ambiguous'}],excludedCounts:{ambiguous:1,unfinished:0}});
-      const restore = {operationId:'restore_a', checkpointId:point.checkpointId,manifestHash:point.manifestHash,expectedTree:plan.expectedTree};
+      const plan = await s.service.planCheckpointRestore(
+        'session_2',
+        point.checkpointId,
+        point.manifestHash,
+      );
+      expect(plan.files.map((f) => f.path)).toEqual(['other.txt']);
+      expect(plan).toMatchObject({
+        excludedPaths: [{ path: 'a.txt', reason: 'ambiguous' }],
+        excludedCounts: { ambiguous: 1, unfinished: 0 },
+      });
+      const restore = {
+        operationId: 'restore_a',
+        checkpointId: point.checkpointId,
+        manifestHash: point.manifestHash,
+        expectedTree: plan.expectedTree,
+      };
       const receipt = await s.service.restoreCheckpoint('session_2', restore);
       expect(receipt.state).toBe('applied');
-      expect(await s.service.restoreCheckpoint('session_2',restore)).toEqual(receipt);
-      expect(readFileSync(join(s.root,'a.txt'),'utf8')).toBe('needle\nA1\nB\nA2\n');
-      expect(readFileSync(join(s.root,'other.txt'),'utf8')).toBe('nope\n');
-      const undo = s.service.checkpoints('session_2').find(p => p.checkpointId === receipt.beforeCheckpointId)!;
-      const back = await s.service.planCheckpointRestore('session_2',undo.checkpointId,undo.manifestHash!);
-      expect(back.files.map(f=>f.path)).toEqual(['other.txt']);
-    } finally { await s.service.dispose(); s.db.close(); }
+      expect(await s.service.restoreCheckpoint('session_2', restore)).toEqual(receipt);
+      expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('needle\nA1\nB\nA2\n');
+      expect(readFileSync(join(s.root, 'other.txt'), 'utf8')).toBe('nope\n');
+      const undo = s.service
+        .checkpoints('session_2')
+        .find((p) => p.checkpointId === receipt.beforeCheckpointId)!;
+      const back = await s.service.planCheckpointRestore(
+        'session_2',
+        undo.checkpointId,
+        undo.manifestHash!,
+      );
+      expect(back.files.map((f) => f.path)).toEqual(['other.txt']);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
   });
 
   it('M2 excludes the visible change of an unfinished direct service', async () => {
     const s = await directFolder();
     try {
-      s.service.acquireRun('run_2','session_2',true);
-      const input = command('run_2','service','echo pending > pending.txt && sleep 30');
-      const call = {...input,request:{...input.request,mode:'service' as const}};
-      const plan = await s.service.planCommand(call,live());
-      await s.service.runCommand(call,plan,null,live());
-      await until(()=>existsSync(join(s.root,'pending.txt')));
+      s.service.acquireRun('run_2', 'session_2', true);
+      const input = command('run_2', 'service', 'echo pending > pending.txt && sleep 30');
+      const call = { ...input, request: { ...input.request, mode: 'service' as const } };
+      const plan = await s.service.planCommand(call, live());
+      await s.service.runCommand(call, plan, null, live());
+      await until(() => existsSync(join(s.root, 'pending.txt')));
       const [point] = s.service.checkpoints('session_2');
       if (!point?.manifestHash) throw new Error('missing request restore point');
-      const restore = await s.service.planCheckpointRestore('session_2',point.checkpointId,point.manifestHash);
-      expect(restore).toMatchObject({files:[],excludedPaths:[{path:'pending.txt',reason:'unfinished'}],excludedCounts:{ambiguous:0,unfinished:1}});
-    } finally { await s.service.dispose(); s.db.close(); }
+      const restore = await s.service.planCheckpointRestore(
+        'session_2',
+        point.checkpointId,
+        point.manifestHash,
+      );
+      expect(restore).toMatchObject({
+        files: [],
+        excludedPaths: [{ path: 'pending.txt', reason: 'unfinished' }],
+        excludedCounts: { ambiguous: 0, unfinished: 1 },
+      });
+      await s.service.stopRunServices('run_2');
+      const settled = await s.service.planCheckpointRestore(
+        'session_2',
+        point.checkpointId,
+        point.manifestHash,
+      );
+      expect(settled.files.map((f) => f.path)).toEqual(['pending.txt']);
+      await expect(
+        s.service.restoreCheckpoint('session_2', {
+          operationId: 'stale_preview',
+          checkpointId: point.checkpointId,
+          manifestHash: point.manifestHash,
+          expectedTree: restore.expectedTree,
+        }),
+      ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+      expect(existsSync(join(s.root, 'pending.txt'))).toBe(true);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
   });
 
   it('M2 refuses a direct restore when a person changed the verified postimage', async () => {

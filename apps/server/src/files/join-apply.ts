@@ -38,6 +38,7 @@ export async function applyJoinPaths(
   io: { rename: typeof rename; link: typeof link; unlink: typeof unlink },
   checkPath: (root: string, path: string) => Promise<unknown>,
   verifyTree: () => Promise<boolean>,
+  objects = root,
 ) {
   await mkdir(journal, { mode: 0o700 });
   await writeFile(join(journal, 'paths.json'), JSON.stringify(changes), { flag: 'wx' });
@@ -48,7 +49,7 @@ export async function applyJoinPaths(
     return (
       info.isFile() &&
       (process.platform === 'win32' || Boolean(info.mode & 0o100) === (blob.mode === '100755')) &&
-      (await gitText(root, ['hash-object', '--no-filters', '--', path])) === blob.oid
+      (await gitText(objects, ['hash-object', '--no-filters', '--', path])) === blob.oid
     );
   };
   const restoreDisplaced = async (change: JoinPath) => {
@@ -85,7 +86,7 @@ export async function applyJoinPaths(
     const staged = join(journal, 'after', change.path);
     if (change.after) {
       await mkdir(dirname(staged), { recursive: true });
-      const { stdout } = await git(root, ['cat-file', 'blob', change.after.oid]);
+      const { stdout } = await git(objects, ['cat-file', 'blob', change.after.oid]);
       await writeFile(staged, stdout, {
         flag: 'wx',
         mode: change.after.mode === '100755' ? 0o755 : 0o644,
