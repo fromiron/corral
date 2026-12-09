@@ -9,9 +9,11 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { ConversationGrantsDialog } from './ConversationGrants.tsx';
 import {
   type ConversationPermission,
-  useConversationGrants,
   useConversationPermission,
+  useGrantList,
 } from './conversationPermission.ts';
+
+vi.mock('../services.tsx', () => ({ useServices: () => ({ mode: 'server' }) }));
 
 // features/permission-surface.md "권한 칩", "대화 동안 허용".
 
@@ -160,9 +162,9 @@ async function grantsDialog(held: ConversationGrant[]) {
     server.held = server.held.filter((item) => !path.endsWith(`/${item.approvalId}`));
     return new Response(null, { status: 204 });
   });
-  let load!: () => Promise<void>;
+  let load!: () => void;
   function Open() {
-    const store = useConversationGrants('session');
+    const store = useGrantList('session');
     const [open, setOpen] = useState(true);
     load = store.load;
     return (
@@ -175,11 +177,10 @@ async function grantsDialog(held: ConversationGrant[]) {
     );
   }
   await mount(<Open />);
-  await act(async () => load());
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-grant]')];
   const revoke = async (row: HTMLElement | undefined) =>
     act(async () => row?.querySelector('button')?.click());
-  return { server, deleted, rows, revoke };
+  return { server, deleted, rows, revoke, reload: () => act(async () => load()) };
 }
 
 it('lists what the conversation allowed in words and withdraws one without asking again', async () => {
@@ -199,6 +200,14 @@ it('lists what the conversation allowed in words and withdraws one without askin
   await f.revoke(f.rows()[0]);
   expect(f.rows()).toHaveLength(0);
   expect(document.body.textContent).toContain(messages.Grants.empty);
+});
+
+it('reads the list with the conversation, and again when the chip opens', async () => {
+  const f = await grantsDialog([grant('appr_old')]);
+  expect(f.rows()).toHaveLength(1);
+  f.server.held = [grant('appr_new', 'npm test'), grant('appr_old')];
+  await f.reload();
+  expect(f.rows()).toHaveLength(2);
 });
 
 it('keeps the row and says why when a withdrawal is refused, and re-reads a list that moved on', async () => {

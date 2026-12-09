@@ -1,4 +1,5 @@
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import { useFailureText } from '@corral/react';
 
 import {
   Button,
@@ -76,7 +77,6 @@ import {
   settingsInteractionBlocked,
   useSettingsNavigation,
 } from './workbench/navigation.ts';
-import { deviceStorage, readSeenMemory } from './workbench/panel/memory.ts';
 import { usePreferences } from './workbench/preferences.ts';
 import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
 import { cycleRegion } from './workbench/regionFocus.ts';
@@ -85,10 +85,7 @@ import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
 
 const recentUse = (session: WorkSession) =>
-  Math.max(
-    Date.parse(session.updatedAt) || 0,
-    Date.parse(readSeenMemory(deviceStorage(), session.sessionId)?.openedAt ?? '') || 0,
-  );
+  Math.max(Date.parse(session.updatedAt) || 0, Date.parse(session.readState?.openedAt ?? '') || 0);
 
 /**
  * Global shortcuts and window commands are held back while settings hold the screen or a modal
@@ -433,6 +430,7 @@ export function Palette({
 }) {
   const navigation = useSettingsNavigation();
   const t = useTranslations('CommandPalette');
+  const failureText = useFailureText();
   const tp = useTranslations('Projects');
   const ts = useTranslations('SessionSearch');
   const ti = useTranslations('RunIdentity');
@@ -719,7 +717,7 @@ export function Palette({
     try {
       await openPrReview(automation, navigate, projectId, number, onClose);
     } catch (failure) {
-      setReviewOpening({ number, failure: prReviewFailure(failure, number, t) });
+      setReviewOpening({ number, failure: prReviewFailure(failure, number, t, failureText) });
     }
   };
   const reviewPending = reviewOpening !== null && reviewOpening.failure === null;
@@ -926,7 +924,10 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   useShortcutBindings();
   const [capture, setCapture] = useState<ShortcutId | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const keep = useRef<HTMLButtonElement>(null);
   const t = useTranslations('Shortcuts');
+  const changed = Object.keys(readShortcutBindings()).length;
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('corral:shortcut-context', { detail: { capture } }));
     return () => {
@@ -1021,23 +1022,42 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       {editable ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-ui text-muted-foreground">{t('editHint')}</p>
-          <Button
-            variant="ghost"
-            size="compact"
-            onClick={() => {
-              try {
-                writeShortcutBindings({});
-                setCapture(null);
-                setError(null);
-              } catch {
-                setError(t('saveFailed'));
-              }
-            }}
-          >
-            {t('reset')}
-          </Button>
+          {changed ? (
+            <Button variant="ghost" size="compact" onClick={() => setResetting(true)}>
+              {t('reset')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
+      <Dialog open={resetting} onOpenChange={setResetting}>
+        <DialogContent
+          initialFocus={keep}
+          showCloseButton={false}
+          className="flex flex-col gap-4 p-6"
+        >
+          <DialogTitle>{t('resetConfirm.title', { count: changed })}</DialogTitle>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button ref={keep} variant="secondary" onClick={() => setResetting(false)}>
+              {t('resetConfirm.keep')}
+            </Button>
+            <Button
+              tone="warning"
+              onClick={() => {
+                setResetting(false);
+                try {
+                  writeShortcutBindings({});
+                  setCapture(null);
+                  setError(null);
+                } catch {
+                  setError(t('saveFailed'));
+                }
+              }}
+            >
+              {t('resetConfirm.reset')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {error ? (
         <p role="alert" className="text-ui text-danger">
           {error}

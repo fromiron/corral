@@ -1,9 +1,10 @@
-import { Http } from '@corral/client';
-import { ConversationGrant, type PermissionMode } from '@corral/contracts';
+import { ApiError, PermissionSettingsApi } from '@corral/client';
+import type { ConversationGrant, PermissionMode } from '@corral/contracts';
 import { useRef, useState } from 'react';
-import { z } from 'zod';
-import { sessionFetch } from '../sessionConnection.ts';
+import { useConversationGrants } from './conversationPermissions.ts';
 import { usePermissionSetting } from './usePermissionSetting.ts';
+import { useServerApi } from './useServerApi.ts';
+import { serverResult } from './workspaceReading.ts';
 
 export type ConversationPermission = ReturnType<typeof useConversationPermission>;
 
@@ -61,9 +62,6 @@ export function useConversationPermission(
   };
 }
 
-const Grants = z.strictObject({ grants: z.array(ConversationGrant) });
-const Refusal = z.object({ error: z.object({ code: z.string() }) });
-
 type GrantRefusal = 'missing' | 'busy' | 'storage' | 'failed';
 
 const refusalOf = (code: string | null): GrantRefusal =>
@@ -77,60 +75,43 @@ const refusalOf = (code: string | null): GrantRefusal =>
 
 const grantKey = (grant: ConversationGrant) => `${grant.originRunId}/${grant.approvalId}`;
 
-export function useConversationGrants(sessionId: string) {
-  const [state, setState] = useState<{
-    sessionId: string;
-    grants: ConversationGrant[] | null;
-    unread: boolean;
-    refused: Record<string, Exclude<GrantRefusal, 'missing'>>;
-    revoking: string | null;
-  }>({ sessionId, grants: null, unread: false, refused: {}, revoking: null });
-  const own = state.sessionId === sessionId;
-  const path = `/sessions/${encodeURIComponent(sessionId)}/permission-grants`;
-  const http = () => new Http({ baseUrl: '', fetch: sessionFetch });
-  const sequence = useRef(0);
-  const load = async () => {
-    const seq = ++sequence.current;
-    try {
-      const { grants } = Grants.parse(await http().json(path));
-      if (seq === sequence.current)
-        setState((now) => ({
-          sessionId,
-          grants,
-          unread: false,
-          refused: now.sessionId === sessionId ? now.refused : {},
-          revoking: null,
-        }));
-    } catch {
-      if (seq === sequence.current)
-        setState({ sessionId, grants: null, unread: true, refused: {}, revoking: null });
-    }
-  };
+const unheld = (sessionId: string) => ({
+  sessionId,
+  reads: 0,
+  withdrawn: [] as string[],
+  refused: {} as Record<string, Exclude<GrantRefusal, 'missing'>>,
+  revoking: null as string | null,
+});
+
+export function useGrantList(sessionId: string) {
+  const api = useServerApi(PermissionSettingsApi);
+  const [held, setHeld] = useState(() => unheld(sessionId));
+  const state = held.sessionId === sessionId ? held : unheld(sessionId);
+  const read = useConversationGrants(sessionId, state.reads);
+  const change = (next: (now: typeof state) => typeof state) =>
+    setHeld((now) => next(now.sessionId === sessionId ? now : unheld(sessionId)));
+  const load = () => change((now) => ({ ...now, reads: now.reads + 1 }));
   const revoke = async (grant: ConversationGrant) => {
     const key = grantKey(grant);
-    setState((now) => ({ ...now, revoking: key }));
+    change((now) => ({ ...now, revoking: key }));
     let refusal: GrantRefusal | null = null;
     try {
-      const response = await http().request(
-        `${path}/${encodeURIComponent(grant.originRunId)}/${encodeURIComponent(grant.approvalId)}`,
-        { method: 'DELETE' },
-      );
-      if (!response.ok) {
-        const body = Refusal.safeParse(await response.json().catch(() => null));
-        refusal = refusalOf(body.success ? body.data.error.code : null);
-      }
-    } catch {
-      refusal = 'failed';
+      await serverResult(api?.revokeGrant(sessionId, grant.originRunId, grant.approvalId));
+    } catch (error) {
+      refusal = refusalOf(error instanceof ApiError ? error.code : null);
     }
-    if (!refusal || refusal === 'missing') return load();
-    const kept = refusal;
-    setState((now) => ({ ...now, revoking: null, refused: { ...now.refused, [key]: kept } }));
+    change((now) =>
+      !refusal || refusal === 'missing'
+        ? { ...now, revoking: null, reads: now.reads + 1, withdrawn: [...now.withdrawn, key] }
+        : { ...now, revoking: null, refused: { ...now.refused, [key]: refusal } },
+    );
   };
+  const listed = read.state === 'failed' ? null : (read.value?.grants ?? null);
   return {
-    grants: own ? state.grants : null,
-    unread: own && state.unread,
-    refused: own ? state.refused : {},
-    revoking: own ? state.revoking : null,
+    grants: listed?.filter((grant) => !state.withdrawn.includes(grantKey(grant))) ?? null,
+    unread: read.state === 'failed',
+    refused: state.refused,
+    revoking: state.revoking,
     load,
     revoke,
     keyOf: grantKey,

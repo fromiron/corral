@@ -7,6 +7,7 @@ export interface RunDetailSearch {
   artifact?: string | undefined;
   view?: 'results' | 'run' | undefined;
   result?: string | undefined;
+  event?: string | undefined;
   /**
    * An explicit request to answer this run (the conversation's notice, the waiting run control,
    * a notification): the run page opens its response area and consumes the request once.
@@ -88,6 +89,7 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
     'execution',
     'artifact',
     'result',
+    'event',
     'message',
     'advice',
     'card',
@@ -113,6 +115,7 @@ export function validateRunSearch(search: Record<string, unknown>): RunDetailSea
     ...(typeof search.artifact === 'string' ? { artifact: search.artifact } : {}),
     ...(search.view === 'results' || search.view === 'run' ? { view: search.view } : {}),
     ...(typeof search.result === 'string' ? { result: search.result } : {}),
+    ...(typeof search.event === 'string' && search.event ? { event: search.event } : {}),
     ...(search.respond === true ? { respond: true as const } : {}),
   };
 }
@@ -177,10 +180,11 @@ export function patchSessionSearch(
           result: undefined,
           view: undefined,
           atSeq: undefined,
+          event: undefined,
         }
       : {}),
     ...patch,
-    ...('panel' in patch && patch.panel !== 'run' ? { atSeq: undefined } : {}),
+    ...('panel' in patch && patch.panel !== 'run' ? { atSeq: undefined, event: undefined } : {}),
     ...(patch.panel !== undefined ? { compose: undefined } : {}),
     ...(patch.view === 'results' ? { artifact: undefined } : {}),
   });

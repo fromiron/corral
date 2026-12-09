@@ -262,7 +262,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     // a saved Corral lends its roles to the conversation lead.
     corral: (corralId) => repository.get(corralId),
   });
-  const workspaces = createDemoWorkspaces(workspace, repository, transport);
+  const workspaces = createDemoWorkspaces(workspace, repository, transport, systemClock);
   const meetings = new MeetingService({
     random: Math.random,
     repository,

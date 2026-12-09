@@ -288,7 +288,9 @@ Worktree Git 상태의 `commitMessageModelReady`는 보관하지 않은 대화�
 
 ### 대화 정리·검색과 작업공간 조회
 
-- `PATCH /sessions/:id/triage`는 `{settled, expectedRevision}`으로 목록 표시 상태를 바꾼다. 세션 조회는 있으면 정리 근거·시간과 최근 활성 복귀 근거·시간을 반환한다. [세션 목록과 검색](workbench.md#세션-목록과-검색)이 정리와 복귀를 정한다.
+- `GET /sessions?view=sidebar`는 프로젝트를 넘기지 않아도 현재 프로젝트 목록의 보관하지 않은 대화마다 `{ sessionId, revision, readState }`를 한 번에 반환한다. `projectId`를 함께 주면 그 프로젝트만 읽는다. 일반 세션 목록과 단건 조회는 `readState: { openedAt, seenRunId, latestRunId, unread }`를 함께 준다. `POST /sessions/:id/opened`는 화면이 보고 있는 완료 Run을 `{ throughRunId }`로 받아 그 대화의 읽음 기준을 앞으로 옮긴다. `null`은 방문만 기록한다. 응답은 갱신한 읽음 상태다. 대화나 해당 대화의 완료 Run을 찾을 수 없으면 `TARGET_NOT_FOUND`다.
+- `PATCH /sessions/:id/triage { settled, expectedRevision }`는 목록 표시 상태를 바꾼다. 새로 정리한 응답에는 `undoRevision`이 있다. `POST /sessions/:id/triage/undo { expectedRevision }`는 그 판의 정리를 되돌리고 `{ revision, triage }`를 반환한다. 앞서 표시 상태가 없었다면 `triage`는 null이다. 더 이상 되돌릴 수 없으면 `REVISION_CONFLICT`다. 세션 조회에는 정리와 최근 복귀의 근거·시각이 남는다. [세션 목록과 검색](workbench.md#세션-목록과-검색)
+- `GET /settings/run-notifications`는 `{ mode, revision }`, 같은 경로의 `PUT { mode, expectedRevision }`은 갱신한 값을 반환한다. 오래된 판은 `REVISION_CONFLICT`다. `GET /notifications/run-completions[?after=<cursor>]`는 `{ mode, cursor, facts: [{ sessionId, runId, outcome }] }`를 반환한다. 첫 읽기는 기준점만 주며, 꺼진 동안에도 기준은 나아간다. 호출자는 커서를 불투명한 문자열로 받아 다음 조회에 그대로 보낸다. 기준은 마지막 완료 시각과 그 시각에 본 이벤트 ID들이므로 최근 대화가 삭제되어도 같은 시각의 다른 완료를 놓치지 않는다. [알림 자료](desktop-contract.md#시스템-알림)
 - `GET /projects/:id/session-triage`는 보관하지 않은 대화의 정리 및 활성 복귀 이력을 대화 ID·revision·활동 시각과 함께 조회한다. 프로젝트 대화 탭은 기존 확인 필요 갱신 주기에 이 조회를 읽는다.
 - `GET /sessions/triage`는 활성 프로젝트 전체에서 같은 정보를 조회한다. 사이드바는 기존 실행 목록 갱신 주기에 이 조회를 읽는다.
 - `POST /sessions/search`의 세션 결과는 일치한 브랜치 또는 PR 번호를 표시할 메타데이터를 반환한다. copy generation과 마지막 Git 브랜치 관측, 연결된 PR의 번호와 URL 변경을 색인에 반영한다.
