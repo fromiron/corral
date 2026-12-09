@@ -541,6 +541,7 @@ function SessionComposer({
       return;
     }
     onSent?.();
+    permission.dismissFailure();
     lastPick.current = pick;
     setLowered(false);
     const revision = draft.submit();
