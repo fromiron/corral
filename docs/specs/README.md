@@ -13,6 +13,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 상태 소유·실행·취소·파일 효과 | [architecture.md](architecture.md), [execution-and-safety.md](execution-and-safety.md), [technical-design.md](technical-design.md) |
 | 프로젝트·세션·컴포저·편집기·Git·터미널 | [workbench.md](workbench.md) |
 | 대화의 입력·전송·활동 바·응답 자리·튐 없는 본문 | [features/composer-flow.md](features/composer-flow.md), [features/presence.md](features/presence.md), [features/reply-citation.md](features/reply-citation.md) |
+| 정해진 시각에 요청을 되풀이해 보내기와 회차 기록 | [features/scheduled-runs.md](features/scheduled-runs.md) |
 | 사용 한도로 실패한 요청을 한도가 풀린 뒤 다시 보내기 | [features/usage-limit-resend.md](features/usage-limit-resend.md) |
 | 명령 한 번에 비밀 환경 변수 전달 | [features/secret-requests.md](features/secret-requests.md) |
 | 공급자 인계·로컬 CLI 대화 가져오기 | [features/provider-handoff-import.md](features/provider-handoff-import.md) |

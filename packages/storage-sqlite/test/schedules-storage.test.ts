@@ -63,6 +63,21 @@ it('reopens a database with old schedule rows and preserves the completed run, e
         )
         .all(),
     ).toEqual([]);
+    const step = MIGRATIONS.findIndex((m) => m.name === '0075_scheduled_runs');
+    expect(step).toBeGreaterThan(before);
+    expect(db.prepare('SELECT * FROM run_schedules').all()).toEqual([]);
+    expect(db.prepare('SELECT * FROM scheduled_run_occurrences').all()).toEqual([]);
+    db.prepare(
+      "INSERT INTO run_schedules(id,revision,definition_json) VALUES('new_schedule',1,'{}')",
+    ).run();
+    db.prepare(
+      "INSERT INTO scheduled_run_occurrences(id,schedule_id,occurrence_key,command_id,definition_json,occurrence_json) VALUES('occ','new_schedule','manual:retry','schedule_run_example','{}','{}')",
+    ).run();
+    db.pragma(`user_version=${step}`);
+    db.close();
+    db = openDatabase(path);
+    expect(db.prepare('SELECT id FROM run_schedules').all()).toEqual([{ id: 'new_schedule' }]);
+    expect(db.prepare('SELECT id FROM scheduled_run_occurrences').all()).toEqual([{ id: 'occ' }]);
     expect(db.pragma('foreign_key_check')).toEqual([]);
   } finally {
     if (db.open) db.close();
