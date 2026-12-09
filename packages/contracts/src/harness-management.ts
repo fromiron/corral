@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentRole, RoleMcpToolRef, RoleSkillRef } from './definition.ts';
+import type { ExecutionContentEvidence } from './events.ts';
 import type {
   EffectiveHarnessSnapshot,
   HarnessDefault,
@@ -199,6 +200,7 @@ export type ProjectMcpAddReason = z.infer<typeof ProjectMcpAddReason>;
 export const ProjectMcpRoleBlock = z.enum([
   'native_policy_required',
   'personal_policy_limit',
+  'tool_policy_limit',
   'role_unavailable',
   'codemode_required',
   'tool_limit',
@@ -242,7 +244,12 @@ export interface ProjectMcpAddReceipt extends ProjectMcpAvailability {
     reviewRef: string;
     configRevision: number;
   };
-  discovery: { state: 'listed' | 'failed' | 'not_run'; tools: string[] };
+  discovery: {
+    state: 'listed' | 'failed' | 'not_run';
+    tools: string[];
+    dispatched: boolean;
+    contentEvidence?: ExecutionContentEvidence;
+  };
   roles: ProjectMcpRoleChange[];
   previousDefault: HarnessDefault;
   projectDefault: HarnessDefault;

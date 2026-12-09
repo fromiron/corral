@@ -2745,6 +2745,10 @@ export class Coordinator {
         )
           role.harness = { ...sessionHarness };
     }
+    const outsideProjectMcp = advisorRoleIds(planned.definition);
+    for (const node of planned.definition.nodes)
+      if (node.type === 'agent' && sharedOutriderNodeIds?.includes(node.id))
+        outsideProjectMcp.add(node.roleId);
     for (const role of planned.definition.roles) {
       if (
         request.sessionId &&
@@ -2753,7 +2757,8 @@ export class Coordinator {
         !reviewOnly &&
         !('evaluation' in request && request.evaluation) &&
         !role.externalAgentId &&
-        !advisorRoleIds(planned.definition).has(role.id)
+        !outsideProjectMcp.has(role.id) &&
+        !models[role.modelProfile]?.workerIsolation
       ) {
         const projectRole = this.harnesses?.projectRole?.(
           planned.definition,

@@ -19,10 +19,15 @@ import {
   RegisteredMcpServer,
 } from '@corral/contracts';
 import { advisorRoleIds } from '@corral/core';
-import type { Db, SqliteHarnessStore, SqliteProjectToolStore } from '@corral/storage-sqlite';
+import {
+  type Db,
+  hasReviewOrigin,
+  type SqliteHarnessStore,
+  type SqliteProjectToolStore,
+} from '@corral/storage-sqlite';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
-import type { McpService } from './mcp-service.ts';
+import { type McpService, type ProbeResult, registrationProbeId } from './mcp-service.ts';
 
 const digest = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
@@ -43,6 +48,25 @@ function enable(profile: HarnessProfile, serverId: string, tools: string[]): Har
     ),
     mcpServerIds: union(profile.mcpServerIds ?? [], [serverId]),
   };
+}
+function policyExcludes(profile: HarnessProfile | null, names: string[]) {
+  const policy = profile?.permissionPolicy;
+  return (
+    policy &&
+    names.some((name) => {
+      const rules = policy.rules.filter((rule) => rule.tool === name);
+      return (
+        rules.some(
+          (rule) =>
+            rule.action === 'deny' &&
+            !rule.descriptorHash &&
+            !rule.path &&
+            !Object.keys(rule.arguments ?? {}).length,
+        ) ||
+        (policy.default === 'deny' && !rules.some((rule) => rule.action !== 'deny'))
+      );
+    })
+  );
 }
 const empty: HarnessProfile = {
   name: 'Project MCP',
@@ -78,6 +102,7 @@ export class ProjectMcpAdds {
   private readonly mcp: McpService | undefined;
   private readonly lead: HarnessProfile;
   private readonly minimal: HarnessProfile;
+  private readonly isolatedModel: (profile: string) => boolean;
   constructor(
     db: Db,
     profiles: SqliteHarnessStore,
@@ -85,6 +110,7 @@ export class ProjectMcpAdds {
     mcp: McpService | undefined,
     lead: HarnessProfile,
     minimal: HarnessProfile,
+    isolatedModel: (profile: string) => boolean,
   ) {
     this.db = db;
     this.profiles = profiles;
@@ -92,6 +118,7 @@ export class ProjectMcpAdds {
     this.mcp = mcp;
     this.lead = lead;
     this.minimal = minimal;
+    this.isolatedModel = isolatedModel;
   }
   default(projectId: string) {
     const setting = this.profiles.getDefault('project', projectId);
@@ -110,30 +137,39 @@ export class ProjectMcpAdds {
       : setting;
     return { setting, overlay, base };
   }
-  private match(projectId: string, binding: HarnessBindingRef | undefined) {
-    return binding
-      ? this.default(projectId).overlay?.roles.find((row) => same(row.binding, binding))
+  private match(
+    overlay: ProjectMcpSelection | undefined,
+    target: ProjectMcpRoleTarget | undefined,
+    binding: HarnessBindingRef | undefined,
+  ) {
+    return target && binding
+      ? overlay?.roles.find((row) => same(row.target, target) && same(row.binding, binding))
       : undefined;
   }
   projectLayer(
     projectId: string,
     binding: HarnessBindingRef,
     load: (ref: HarnessBindingRef) => HarnessProfileRevision,
+    target?: ProjectMcpRoleTarget,
   ) {
     const { base, overlay } = this.default(projectId);
     if (!base.binding) return null;
     const normal = load(base.binding);
-    const assigned = overlay?.roles.find((row) => same(row.binding, binding));
+    const assigned = this.match(overlay, target, binding);
     if (!assigned) return normal;
     let policy: HarnessProfile = normal;
     for (const grant of assigned.grants) policy = enable(policy, grant.serverId, grant.tools);
     if (normal.mcpServerIds === undefined) delete policy.mcpServerIds;
     return { ...normal, ...policy };
   }
-  policyRevision(projectId: string, binding: HarnessBindingRef | undefined) {
+  policyRevision(
+    projectId: string,
+    target: ProjectMcpRoleTarget,
+    binding: HarnessBindingRef | undefined,
+  ) {
     const { base, setting, overlay } = this.default(projectId);
     if (!overlay || setting.revision !== overlay.publishedRevision) return setting.revision;
-    return this.match(projectId, binding)?.selectionRevision ?? base.revision;
+    return this.match(overlay, target, binding)?.selectionRevision ?? base.revision;
   }
   pinnedTools(
     projectId: string,
@@ -175,6 +211,29 @@ export class ProjectMcpAdds {
     }
     return { harness: row.binding, ...(picks ? { mcpTools: picks } : {}) };
   }
+  target(
+    definition: CorralDefinition,
+    roleId: string,
+    sessionId?: string,
+    saved = false,
+  ): ProjectMcpRoleTarget {
+    if (
+      !saved &&
+      sessionId &&
+      definition.id === 'conversation_' + sessionId.replace(/^session_/, '')
+    ) {
+      const lead = definition.roles[0];
+      if (lead?.id === roleId && lead.answer === 'final_reply')
+        return { kind: 'conversation_lead' };
+      if (definition.sourceTeam && roleId.startsWith('team_'))
+        return {
+          kind: 'team_role',
+          corralId: definition.sourceTeam.corralId,
+          roleId: roleId.slice(5),
+        };
+    }
+    return { kind: 'team_role', corralId: definition.id, roleId };
+  }
   configuredRole(
     definition: CorralDefinition,
     role: Pick<AgentRole, 'id' | 'harness' | 'mcpTools'>,
@@ -182,19 +241,16 @@ export class ProjectMcpAdds {
   ) {
     const project = this.sessionProject(sessionId);
     if (!project || !this.default(project).overlay) return null;
-    const roster =
-      definition.sourceTeam &&
-      definition.id === 'conversation_' + sessionId.replace(/^session_/, '') &&
-      role.id.startsWith('team_');
-    const corralId = roster ? definition.sourceTeam!.corralId : definition.id;
-    const roleId = roster ? role.id.slice(5) : role.id;
-    const team = this.team(project, corralId);
+    const saved = this.team(project, definition.id);
+    const target = this.target(definition, role.id, sessionId, !!saved);
+    if (target.kind !== 'team_role') return null;
+    const { corralId, roleId } = target;
+    const team = saved ?? this.team(project, corralId);
     if (!team) return null;
     const authored = CorralDefinition.parse(JSON.parse(team.definition_json)).roles.find(
       (r) => r.id === roleId,
     );
     if (!authored || authored.externalAgentId) return null;
-    const target = { kind: 'team_role' as const, corralId, roleId };
     const selected = this.role(project, target, {
       harness: authored.harness,
       mcpTools: role.mcpTools,
@@ -217,7 +273,9 @@ export class ProjectMcpAdds {
   }
   leadRole(sessionId: string, role: Pick<AgentRole, 'harness' | 'mcpTools'>) {
     const project = this.sessionProject(sessionId);
-    return project ? this.role(project, { kind: 'conversation_lead' }, role) : null;
+    return project && !hasReviewOrigin(this.db, sessionId)
+      ? this.role(project, { kind: 'conversation_lead' }, role)
+      : null;
   }
   private team(project: string, id: string) {
     return this.db
@@ -241,7 +299,10 @@ export class ProjectMcpAdds {
     return {
       role,
       revision: team.revision,
-      eligible: !role.externalAgentId && !advisorRoleIds(def).has(role.id),
+      eligible:
+        !role.externalAgentId &&
+        !advisorRoleIds(def).has(role.id) &&
+        !this.isolatedModel(role.modelProfile),
     };
   }
   private read(projectId: string, request: ProjectMcpAddPreviewRequest) {
@@ -404,7 +465,11 @@ export class ProjectMcpAdds {
         (copy && targetEntry
           ? (
               targetPin ??
-              (!copy.reviewOrigin && entry.digest === targetEntry.digest ? scopePin : null)
+              (!copy.reviewOrigin &&
+              shared.decisions.revision(copy.key) === 0 &&
+              entry.digest === targetEntry.digest
+                ? scopePin
+                : null)
             )?.snapshot.entries['mcp:' + serverId]?.digest === targetEntry.digest
           : scopePin?.snapshot.entries['mcp:' + serverId]?.digest === entry.digest));
     const needsSignIn =
@@ -520,7 +585,11 @@ export class ProjectMcpAdds {
     };
     const run = async () => {
       const initial = evaluate();
-      let discovery: ProjectMcpAddReceipt['discovery'] = { state: 'not_run', tools: [] };
+      const discovery: ProjectMcpAddReceipt['discovery'] = {
+        state: 'not_run',
+        tools: [],
+        dispatched: false,
+      };
       let reason: ProjectMcpAddReceipt['reason'];
       if (!initial.plans.some((p) => !p.change.reason)) reason = 'no_eligible_role';
       else if (initial.preview.needsSignIn) reason = 'needs_sign_in';
@@ -541,7 +610,7 @@ export class ProjectMcpAdds {
               sessionId,
             );
             const result = await runtime.probe(projectId, initial.server.id, {
-              operationId: 'inventory_' + digest(request.commandId),
+              operationId: registrationProbeId(request.commandId),
               configRevision,
               fingerprint: context.fingerprint,
               sessionId,
@@ -567,6 +636,9 @@ export class ProjectMcpAdds {
               initial.server,
               request.commandId,
               verify,
+              () => {
+                discovery.dispatched = true;
+              },
             );
           }
           const names = list.map((t) => t.name);
@@ -575,7 +647,8 @@ export class ProjectMcpAdds {
             new Set(names).size !== names.length
           )
             throw new Error('Invalid discoverable names');
-          discovery = { state: 'listed', tools: names.sort() };
+          discovery.state = 'listed';
+          discovery.tools = names.sort();
           if (!names.length) reason = 'no_tools';
         } catch (error) {
           if (error instanceof ContentReviewRequired) {
@@ -596,7 +669,20 @@ export class ProjectMcpAdds {
           )
             reason = 'needs_sign_in';
           else reason = 'discovery_failed';
-          discovery = { state: 'failed', tools: [] };
+          discovery.state = 'failed';
+        }
+        if (initial.copy) {
+          const execution = this.profiles.receiptOutcome<ProbeResult>(
+            registrationProbeId(request.commandId),
+          )?.executionTrust;
+          if (execution) {
+            discovery.dispatched = execution.launchedCommand !== null;
+            discovery.contentEvidence = {
+              source: execution.source,
+              digest: execution.digest,
+              reviewRef: execution.reviewRef,
+            };
+          }
         }
       }
       return this.profiles.receipt(request.commandId, input, () => {
@@ -620,6 +706,12 @@ export class ProjectMcpAdds {
         if (!source?.trusted_at || !source.evidence_json)
           throw conflict('The registration has no current personal decision');
         const evidence = JSON.parse(source.evidence_json) as { digest: string; reviewRef: string };
+        if (discovery.dispatched && !discovery.contentEvidence)
+          discovery.contentEvidence = {
+            source: 'personal',
+            digest: evidence.digest,
+            reviewRef: evidence.reviewRef,
+          };
         const assigned = new Map(s.overlay?.roles.map((row) => [key(row.target), row]));
         const epoch = s.setting.revision + 1;
         for (const p of plans) {
@@ -636,8 +728,14 @@ export class ProjectMcpAdds {
               server.id,
               names,
             );
-          if (s.personalProfile && names.some((n) => !s.personalProfile!.allowedTools.includes(n)))
+          if (
+            s.personalProfile &&
+            (names.some((n) => !s.personalProfile!.allowedTools.includes(n)) ||
+              policyExcludes(s.personalProfile, names))
+          )
             p.change.reason = 'personal_policy_limit';
+          else if (policyExcludes(p.profile, names) || policyExcludes(s.baseProfile, names))
+            p.change.reason = 'tool_policy_limit';
           else if (
             next.allowedTools.length > 128 ||
             (p.source.role.mcpTools &&

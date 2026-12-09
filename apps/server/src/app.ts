@@ -758,6 +758,8 @@ async function createCorralServer(
   resources.defer(() => mcp.cancelProbe());
   const harnesses = new HarnessService({
     mcp,
+    isolatedModel: (id) =>
+      !!registry?.profileConfigs().find((profile) => profile.id === id)?.workerIsolation,
     db,
     clock,
     root: join(workspace.root, '.corral', 'harness'),

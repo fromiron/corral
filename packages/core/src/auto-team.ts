@@ -896,7 +896,14 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       }
       const conversation = conversationDefinition({ ...common, ...(roster ? { roster } : {}) });
       const lead = conversation.roles[0];
-      if (lead?.harness && request.mode === 'live' && request.sessionId && !request.harness) {
+      if (
+        lead?.harness &&
+        request.mode === 'live' &&
+        request.sessionId &&
+        !request.harness &&
+        request.taskScope !== 'review_only' &&
+        !models?.[lead.modelProfile]?.workerIsolation
+      ) {
         const selected = deps.projectLead?.(request.sessionId, lead);
         if (selected) Object.assign(lead, selected);
       }

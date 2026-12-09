@@ -204,6 +204,7 @@ export class HarnessService {
     root: string;
     newId?: () => string;
     mcp?: McpService;
+    isolatedModel?: (profile: string) => boolean;
     db: Db;
     clock: Clock;
     inspect?: (directory: string) => Promise<PackageInspection>;
@@ -234,6 +235,7 @@ export class HarnessService {
       this.mcp,
       SESSION_DEFAULT,
       MINIMAL_PROFILE_V1,
+      options.isolatedModel ?? (() => false),
     );
     mkdirSync(join(this.root, 'reviews'), { recursive: true, mode: 0o700 });
     mkdirSync(join(this.root, 'resources'), { recursive: true, mode: 0o700 });
@@ -1314,13 +1316,12 @@ export class HarnessService {
         )
       : original;
     if (!authored) return null;
+    const target = this.projectMcp.target(definition, roleId, sessionId, !!saved);
     const assignment =
-      definition.id === 'conversation_' + sessionId.replace(/^session_/, '') &&
-      definition.roles[0]?.id === roleId &&
-      authored.answer === 'final_reply'
+      target.kind === 'conversation_lead'
         ? this.projectMcp.leadRole(sessionId, authored)
         : this.projectMcp.configuredRole(definition, authored, sessionId);
-    const role = { ...authored, ...assignment };
+    const role = { ...authored, ...assignment, target };
     if (!frozen) {
       if (role.harness || role.skills || role.mcpTools?.length) return null;
       const content = grantPolicyIdentity(undefined, role);
@@ -1358,7 +1359,11 @@ export class HarnessService {
           content,
           management,
           personalSelection: this.store.getDefault('personal', 'default').revision,
-          projectSelection: this.projectMcp.policyRevision(session.project_id, role.harness),
+          projectSelection: this.projectMcp.policyRevision(
+            session.project_id,
+            target,
+            role.harness,
+          ),
         }),
       );
     } catch (error) {
@@ -1383,7 +1388,7 @@ export class HarnessService {
     }[] = [];
     const personal = this.store.getDefault('personal', 'default').binding;
     if (personal) layers.push({ scope: 'personal', profile: profileFor(personal) });
-    const project = this.projectMcp.projectLayer(projectId, binding, profileFor);
+    const project = this.projectMcp.projectLayer(projectId, binding, profileFor, role?.target);
     if (project) layers.push({ scope: 'project', profile: project });
     layers.push({
       scope: 'role',
@@ -1533,7 +1538,7 @@ export class HarnessService {
       base,
       session?.project_id ?? row?.project_id ?? 'default',
       options?.runOverride,
-      role,
+      { ...role, target: this.projectMcp.target(definition, roleId, options?.sessionId, !!row) },
       !sealed && options?.library !== false,
       undefined,
       options?.sessionId,

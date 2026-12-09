@@ -40,6 +40,9 @@ export interface ProbeResult {
 const cancellationKey = (id: string) =>
   `probe_cancel_${createHash('sha256').update(id).digest('hex')}`;
 
+export const registrationProbeId = (id: string) =>
+  'inventory_' + createHash('sha256').update(id).digest('hex');
+
 export class McpService {
   private verifyPackage: ((hash: string) => void) | undefined;
   setPackageVerifier(verify: (hash: string) => void) {
@@ -240,7 +243,12 @@ export class McpService {
   }
 
   async cancelProbe(operationId?: string, projectId?: string) {
-    if (operationId) this.files.cancelPendingContent({ operationId });
+    if (operationId) {
+      this.files.cancelPendingContent({ operationId });
+      const inventory = registrationProbeId(operationId);
+      this.files.cancelPendingContent({ operationId: inventory });
+      if (this.probeJob?.operationId === inventory) await this.cancelProbe(inventory, projectId);
+    }
     const draft = this.addDiscovery;
     if (
       draft &&
@@ -293,6 +301,7 @@ export class McpService {
     server: RegisteredMcpServer,
     id: string,
     verify: () => Promise<void>,
+    dispatched: () => void,
   ): Promise<McpProbeTool[]> {
     this.checkAddCancellation(id);
     if (this.cleanupFailed)
@@ -307,6 +316,7 @@ export class McpService {
         server,
         leaseDirectory: this.probeOptions.leaseDirectory,
         signal: controller.signal,
+        dispatched,
         authorization: async (_id, challenge) => {
           await verify();
           if (controller.signal.aborted) throw conflict('The connection test was cancelled');

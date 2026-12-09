@@ -25,6 +25,7 @@ afterEach(async () => {
 async function setup(
   roles: string[] = ['researcher'],
   registration: 'reviewed' | 'personal' = 'reviewed',
+  isolatedModel = false,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-role-mcp-live-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
@@ -48,7 +49,11 @@ async function setup(
     join(workspace, '.corral', 'config.json'),
     JSON.stringify({
       schemaVersion: '0.1',
-      modelProfiles: FAKE_PROFILES,
+      modelProfiles: FAKE_PROFILES.map((profile) =>
+        isolatedModel && profile.id === 'model-b'
+          ? { ...profile, workerIsolation: 'linux-bwrap' }
+          : profile,
+      ),
     }),
   );
   const fixture = await oauthFixture({ requireBearer: registration === 'reviewed' });
@@ -423,12 +428,7 @@ const prepareAdd = async (s: Setup, request: Record<string, unknown>) => {
   return { ...request, expectedState: preview.stateHash };
 };
 
-it.each(['stdio', 'http'] as const)(
-  'one-flow %s registration discovers exact tools and the next agent calls one',
-  async (transport) => {
-    const s = await setup(['researcher'], 'personal');
-    const base = addInput(s, 'one_flow');
-    const script = `const results = JSON.parse(process.argv[1]);
+const script = `const results = JSON.parse(process.argv[1]);
 require('node:readline').createInterface({input: process.stdin}).on('line', line => {
   const {method, id, params} = JSON.parse(line);
   if (id === undefined) return;
@@ -436,18 +436,22 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
   if (method === 'initialize') result.protocolVersion = params.protocolVersion;
   process.stdout.write(JSON.stringify({jsonrpc: '2.0', id, result}) + '\\n');
 });`;
-    const responses = {
-      initialize: { capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } },
-      'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object', properties: {} } }] },
-      'tools/call': { content: [{ type: 'text', text: 'fixture result' }] },
-    };
+const responses = {
+  initialize: { capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } },
+  'tools/list': { tools: [{ name: 'echo', inputSchema: { type: 'object', properties: {} } }] },
+  'tools/call': { content: [{ type: 'text', text: 'fixture result' }] },
+};
+const stdioSource =
+  '#!/usr/bin/env node\n' +
+  script.replace('JSON.parse(process.argv[1])', JSON.stringify(responses));
+
+it.each(['stdio', 'http'] as const)(
+  'one-flow %s registration discovers exact tools and the next agent calls one',
+  async (transport) => {
+    const s = await setup(['researcher'], 'personal');
+    const base = addInput(s, 'one_flow');
     const entry = join(s.root, 'installed-mcp');
-    writeFileSync(
-      entry,
-      '#!/usr/bin/env node\n' +
-        script.replace('JSON.parse(process.argv[1])', JSON.stringify(responses)),
-      { mode: 0o755 },
-    );
+    writeFileSync(entry, stdioSource, { mode: 0o755 });
     const draft =
       transport === 'stdio'
         ? {
@@ -469,7 +473,15 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
       commandId: base.commandId,
       state: 'usable',
       registration: { source: 'personal', enabled: true },
-      discovery: { state: 'listed' },
+      discovery: {
+        state: 'listed',
+        dispatched: true,
+        contentEvidence: {
+          source: 'personal',
+          digest: receipt.registration.digest,
+          reviewRef: receipt.registration.reviewRef,
+        },
+      },
       roles: [
         {
           target: base.roles[0]!.target,
@@ -724,6 +736,7 @@ it('one-flow refuses an out-of-scope launch input before starting discovery', as
   expect(receipt).toMatchObject({
     state: 'saved',
     reason: 'discovery_failed',
+    discovery: { dispatched: false },
     roles: [{ grantedTools: [] }],
   });
   expect(existsSync(marker)).toBe(false);
@@ -810,16 +823,18 @@ it('one-flow binds only the ordinary conversation lead and restores the previous
   const result = await s.call(addPath, await prepareAdd(s, input)),
     echo = 'mcp__' + result.serverId + '__echo';
   expect(result.state).toBe('usable');
-  const talk = async (commandId: string) => {
-    const { runId } = await s.call('/runs/auto', {
+  const talk = async (commandId: string, reviewOnly = false) => {
+    const { runId, receipt: admitted } = await s.call('/runs/auto', {
       schemaVersion: '0.1',
       commandId,
       sessionId: s.sessionId,
       brief: 'Read the docs.',
       choice: { modelProfile: 'model-b' },
       team: 'none',
+      ...(reviewOnly ? { taskScope: 'review_only' } : {}),
       mode: 'live',
     });
+    expect(admitted.error).toBeUndefined();
     await waitForProjection(s.transport, runId, (p) =>
       ['succeeded', 'failed', 'cancelled'].includes(p.status),
     );
@@ -833,6 +848,8 @@ it('one-flow binds only the ordinary conversation lead and restores the previous
   expect(lead).toContain(echo);
   expect(helpers).toHaveLength(1);
   expect(helpers.flat()).not.toContain(echo);
+  s.fake.answerWith('Review the docs.');
+  expect((await talk('review_only_lead', true)).flat()).not.toContain(echo);
   expect(
     await s.call('/harness/projects/default/mcp-servers/' + result.serverId + '/usages'),
   ).toEqual(
@@ -929,3 +946,145 @@ it('one-flow shows the same working-copy reason in direct-mode preview, receipt 
   expect((await talk('copied_attempt')).map((e) => e.type)).toContain('tool.finished');
   expect(s.fixture.mcpCalls).toBe(1);
 }, 120000);
+
+it('one-flow obtains repository entry evidence from the reviewed working copy before granting its tools', async () => {
+  const s = await setup(['researcher'], 'personal');
+  writeFileSync(
+    join(s.source, 'inventory.cjs'),
+    stdioSource + "\nrequire('node:fs').writeFileSync('inventory-started','yes');",
+  );
+  execFileSync('git', ['-C', s.source, 'add', 'inventory.cjs']);
+  execFileSync('git', [
+    '-C',
+    s.source,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+    'fixture entry',
+  ]);
+  const {
+    session: { sessionId },
+  } = await s.call('/sessions', { projectId: 'default', title: 'Repository server' });
+  await s.call('/sessions/' + sessionId + '/worktree', {});
+  const base = addInput(s, 'repository_add');
+  const input = {
+    ...base,
+    sessionId,
+    draft: {
+      name: 'Repository server',
+      transport: 'stdio',
+      argv: [process.execPath, 'inventory.cjs'],
+      enabled: true,
+      exposure: 'direct',
+      timeoutMs: 20000,
+    },
+  };
+  const saved = await s.call(addPath, await prepareAdd(s, input));
+  expect(saved).toMatchObject({
+    state: 'saved',
+    reason: 'needs_content_review',
+    discovery: { state: 'not_run', dispatched: false },
+  });
+  const status = await s.call('/projects/default/shared-config');
+  await s.call('/projects/default/shared-config/trust', { expectedHash: status.diskHash });
+  const resumed = { ...input, commandId: 'reviewed_inventory', resumeOperationId: base.commandId };
+  const result = await s.call(addPath, await prepareAdd(s, resumed));
+  expect(result).toMatchObject({
+    state: 'usable',
+    serverId: saved.serverId,
+    discovery: {
+      dispatched: true,
+      contentEvidence: {
+        source: 'repository',
+        digest: status.entries['mcp:' + saved.serverId].digest,
+      },
+    },
+    registration: { source: 'personal', created: false },
+  });
+  expect(existsSync(join(s.source, 'inventory-started'))).toBe(false);
+}, 90000);
+
+it.each(['isolated model', 'unconditional tool policy'] as const)(
+  'one-flow reports a blocked role for an existing %s',
+  async (kind) => {
+    const s = await setup(['researcher'], 'personal', kind === 'isolated model');
+    const input = addInput(s, 'unavailable_role');
+    if (kind === 'unconditional tool policy') {
+      const profile = {
+        name: 'Guarded',
+        policy: 'trusted-native',
+        resources: [],
+        startupCommands: [],
+        allowedTools: ['read'],
+        permissionPolicy: { default: 'deny', rules: [] },
+      };
+      const binding = await s.call(
+        '/harness/profiles/guarded',
+        { expectedRevision: 0, profile },
+        'PUT',
+      );
+      const team = linearCorral(['researcher'], 'guarded_team');
+      team.roles[0]!.harness = { profileId: binding.profileId, revision: binding.revision };
+      const { record } = await s.call('/corrals', { definition: team });
+      input.roles[0]!.target.corralId = record.corralId;
+    }
+    input.roles[0]!.allowTrustedNative = true;
+    const receipt = await s.call(addPath, await prepareAdd(s, input));
+    expect(receipt).toMatchObject({
+      state: 'saved',
+      reason: 'no_eligible_role',
+      roles: [
+        {
+          reason: kind === 'isolated model' ? 'role_unavailable' : 'tool_policy_limit',
+          grantedTools: [],
+        },
+      ],
+    });
+  },
+);
+
+it('one-flow keeps the project ceiling on an unselected role even if it explicitly binds the same generated profile revision', async () => {
+  const s = await setup(['researcher'], 'personal');
+  const base = addInput(s, 'role_binding_scope');
+  await s.call(
+    '/harness/profiles/project_limit',
+    {
+      expectedRevision: 0,
+      profile: {
+        name: 'Project limit',
+        policy: 'strict',
+        resources: [],
+        startupCommands: [],
+        allowedTools: ['read'],
+        mcpServerIds: [],
+      },
+    },
+    'PUT',
+  );
+  await s.call(
+    '/harness/defaults/project/default',
+    { expectedRevision: 0, binding: { profileId: 'project_limit', revision: 1 } },
+    'PUT',
+  );
+  base.roles[0]!.allowTrustedNative = true;
+  const receipt = await s.call(addPath, await prepareAdd(s, base));
+  expect(receipt.state).toBe('usable');
+  const binding = receipt.roles[0].binding;
+  const other = linearCorral(['researcher'], 'separate_binding');
+  other.roles[0]!.harness = binding;
+  const { record } = await s.call('/corrals', { definition: other });
+  const preview = async (corralId: string) =>
+    s.call('/harness/preview', {
+      projectId: 'default',
+      roleId: 'researcher_role',
+      binding,
+      target: { kind: 'team_role', corralId, roleId: 'researcher_role' },
+    });
+  expect((await preview(s.corralId)).snapshot.policy).toBe('trusted-native');
+  const unselected = (await preview(record.corralId)).snapshot;
+  expect(unselected.policy).toBe('strict');
+  expect(unselected.allowedTools).not.toContain('mcp__' + receipt.serverId + '__echo');
+});
