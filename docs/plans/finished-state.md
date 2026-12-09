@@ -66,12 +66,12 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 서버 리뷰 통과(리뷰어 1: 수락). 통합에서 깨진 옛 자료와 재생 샘플 고침, 병합됨 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 병합됨. 리뷰: 다시 시작만 다시 짜기, 고치는 중 |
-| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 서버 리뷰 통과(남은 지적 7은 받지 않음). 통합에서 깨진 0070 재적용 고치는 중 |
+| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 서버 리뷰 통과. 0070 재적용 고침, 병합됨(`3c557a796`) |
 | M1-4b | B03·B04 합치기·리베이스 검토 화면의 작성자 입력 | UI/UX | `workbench.md`, `features/sub-sessions.md` | M1-4a | 병합됨(`a9c169604`). 리뷰: 고쳐서 수락(지적 1·3·4·8·9·12), 고칠 차례 대기 |
 | M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 서버 리뷰 통과. 거절 문구 리뷰: 고쳐서 수락(지적 5), 고칠 차례 대기 |
 | M1-6 | 영역 순환(F6)과 이전·다음 대화 단축키 | UI/UX | `features/session-panel.md`, `workbench.md` | 없음 | 병합됨. 리뷰: 고쳐서 수락, 고치는 중 |
 | M1-7 | 파일 끌어놓기와 이미지 붙여넣기 | UI/UX | `features/composer-flow.md`, `features/request-inputs.md` | 없음 | 병합됨. 리뷰: 고쳐서 수락, 고치는 중 |
-| M1-8 | "올리기" 꺼내기 | UI/UX | `workbench.md` | 없음 | 화면 병합됨(`a9c169604`). 리뷰: 고쳐서 수락(지적 1–4·6·7·10·11·13). 닫으려면 작업자 G의 서버 보강(첫 올리기의 upstream, 올릴 커밋 수, 기본 브랜치)과 재확인이 필요 |
+| M1-8 | "올리기" 꺼내기 | UI/UX | `workbench.md` | 없음 | 화면 병합됨(`a9c169604`). 리뷰: 고쳐서 수락(지적 1–4·6·7·10·11·13), 고칠 차례 대기. 서버 보강 병합됨(`3c557a796`): 첫 올리기가 upstream을 잡고, 상태가 `pushRemotes`를 싣는다. 화면이 이를 쓴 뒤 재확인 |
 | M1-9 | 검색 대화상자·단축키와 대화 안 찾기 | UI/UX | `workbench.md`, `features/transparent-context.md` | 없음 | 대기 |
 
 ### 뒤 묶음 (묶음 1이 리뷰를 통과한 뒤 분해한다)
@@ -141,6 +141,14 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 대화가 크루의 역할을 빌려 만든 실행은 예정된 단계가 `work` 하나뿐이다. 그 단계에는 "이 요청 다시 실행"을 낸다. 저장된 크루를 그대로 돌린 실행은 고친 역할로 단계부터 다시 실행한다.
 - 명령 ID의 주인은 하나다. Coordinator가 비동기 준비 전에 ID를 잡고, 사본 예약이 원래 본문의 해시를 `message_branches`에 남긴다. 준비를 기다리는 동안과 재시작 뒤에도 같은 본문의 재시도는 같은 사본과 실행을 받고, 다른 본문은 `IDEMPOTENCY_CONFLICT`를 받으며 영수증을 남기지 않는다.
 - 재시작 뒤: 시작 복구가 성공하면 그 전의 Run ID들을 증거로 남긴다. 원본의 작업자와 소유가 확인되고 모델·도구 효과의 결과가 정해졌으면 다시 실행할 수 있다. 효과가 불확실하거나 SDK 정리로 종료를 확인할 수 없는 외부 ACP 실행은 `owner.state = uncertain`으로 남는다. 어느 길도 지금 도는 작업자를 정리하지 않는다.
+
+#### 올리기를 위한 Git 상태 (M1-8, 작업자 G) — 병합됨
+
+- 첫 올리기: 브랜치에 upstream이 없으면 보통 올리기가 `git push --set-upstream`으로 나간다. 성공하면 다음 상태가 추적 브랜치와 앞섬·뒤처짐을 싣는다. 거절된 올리기는 upstream을 잡지 않고, 이미 있는 upstream은 바꾸지 않는다. 바뀐 이력 올리기(force-with-lease)는 그대로다.
+- 상태의 `pushRemotes?: { remote: string; defaultBranch: string | null; firstPushCommitCount: number | null }[]`. 설정된 원격마다 한 줄. 원격이 없으면 `[]`, 원격 목록을 읽지 못했을 때만 필드가 없다.
+- `defaultBranch`는 로컬의 `refs/remotes/<remote>/HEAD`에서만 온다. 알 수 없으면 `null`.
+- `firstPushCommitCount`는 HEAD에서 닿지만 그 원격의 로컬에 캐시된 브랜치 끝 어디에도 없는 커밋 수. `0`은 보낼 것이 없다는 뜻. `null`은 upstream이 이미 있음, HEAD가 분리·미생성·얕음, 캐시된 끝이 없음, 참조나 이력을 읽지 못함.
+- 새 필드는 원격에 접속하지 않는다. Corral 리베이스 뒤의 바뀐 이력 올리기 미리보기는 지금처럼 따로 원격을 확인한다.
 
 #### 서버 오류 코드 (S0-E, 작업자 E) — 병합됨
 
