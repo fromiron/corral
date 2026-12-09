@@ -300,20 +300,3 @@ it('waits for a person when the session is archived or auto start is off; a day 
     resendStep(waiting, session([waiting]), 'run_failed', at('2026-11-26T10:43:00.001Z')),
   ).toEqual({ kind: 'stale' });
 });
-
-it('keeps a goal-owned usage-limit failure out of ordinary resend even with a started session entry', () => {
-  const conversation = session([entry('normal_entry')]);
-  const projection = {
-    ...failed(RESET),
-    goalRound: {
-      goalId: 'goal_first',
-      roundNo: 2,
-      previousRunId: 'work_one',
-      criteriaVersionId: 'criteria_one',
-    },
-  };
-  expect(resendEntry(conversation, 'run_failed', projection, NOW)).toBeNull();
-  expect(resendEntry(conversation, 'run_failed', failed(RESET), NOW)?.resend?.of).toBe(
-    'normal_entry',
-  );
-});

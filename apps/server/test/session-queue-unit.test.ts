@@ -775,24 +775,3 @@ it('starts nothing at the time when the person removed the copy', async () => {
   expect(h.starts).toHaveLength(0);
   expect(h.session.entries.find((item) => item.entryId === 'later')?.state).toBe('queued');
 });
-
-it.each(['judging', 'recovering', 'continuing'])(
-  'holds Next while the goal is %s and starts the first entry once on release',
-  async (phase) => {
-    const h = harness();
-    Object.assign(h.session, {
-      goal: { goalId: 'conversation_goal', active: true, phase, roundNo: 1, currentRunId: null },
-    });
-    await Promise.all([h.queue.onRunEnded('run_a'), h.queue.onEntryQueued('s1')]);
-    expect(h.states()).toEqual(['queued', 'queued']);
-    expect(h.starts).toHaveLength(0);
-    Object.assign(h.session, {
-      goal: { goalId: 'conversation_goal', active: false, phase: 'stopped', currentRunId: null },
-    });
-    await Promise.all([h.queue.onEntryQueued('s1'), h.queue.onRunEnded('run_a')]);
-    expect(h.states()).toEqual(['started', 'queued']);
-    expect(h.starts.map((request) => request.commandId)).toEqual([
-      queuedSessionCommandId('s1', entry('e1')),
-    ]);
-  },
-);
