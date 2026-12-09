@@ -10,6 +10,7 @@ import {
 import type { Db } from '@corral/storage-sqlite';
 import { gitText } from './git.ts';
 import {
+  checkoutEnv,
   digest,
   observeOriginal,
   sameImage,
@@ -58,6 +59,7 @@ export class WholeCopyPlanner {
     initial: string,
     paths: Set<string>,
     confirmed: Map<string, ConfirmedFile>,
+    env: Record<string, string>,
   ) {
     const result = new Map<string, ChangeOrigin[]>();
     const diffs = new Map<string, string[]>();
@@ -99,7 +101,10 @@ export class WholeCopyPlanner {
               }
               if (
                 observed &&
-                sameImage(await treeImage(root, observed.get(path), hashes), proof.image)
+                sameImage(
+                  await treeImage(root, observed.get(path), hashes, { path, env }),
+                  proof.image,
+                )
               )
                 continue;
             }
@@ -306,6 +311,7 @@ export class WholeCopyPlanner {
         head.get(path)?.mode === base.get(path)?.mode
       )
         candidates.delete(path);
+    const env = await checkoutEnv(ws.root);
     const origins = await this.origins(
       ws.root,
       runId,
@@ -315,6 +321,7 @@ export class WholeCopyPlanner {
       ws.baseTree,
       candidates,
       confirmed,
+      env,
     );
     const documents = this.db
       .prepare<
@@ -369,8 +376,8 @@ export class WholeCopyPlanner {
         const list = restored.get(path) ?? [];
         list.push({
           id: r.id,
-          before: await treeImage(ws.root, from.get(path), cache),
-          after: await treeImage(ws.root, to.get(path), cache),
+          before: await treeImage(ws.root, from.get(path), cache, { path, env }),
+          after: await treeImage(ws.root, to.get(path), cache, { path, env }),
         });
         restored.set(path, list);
       }
@@ -381,10 +388,11 @@ export class WholeCopyPlanner {
     for (const path of [...candidates].sort((a, b) =>
       Buffer.compare(Buffer.from(a), Buffer.from(b)),
     )) {
-      const after = await treeImage(ws.root, head.get(path), cache);
+      const after = await treeImage(ws.root, head.get(path), cache, { path, env });
       const prior = confirmed.get(path);
       const baseline =
-        prior?.image ?? (common && base ? await treeImage(ws.root, base.get(path), cache) : null);
+        prior?.image ??
+        (common && base ? await treeImage(ws.root, base.get(path), cache, { path, env }) : null);
       if (
         prior &&
         !prior.leftByRevert &&

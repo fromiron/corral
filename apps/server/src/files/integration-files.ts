@@ -4,7 +4,7 @@ import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canonicalJson, type FileImage } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
-import { git } from './git.ts';
+import { checkGitEnvironment, git } from './git.ts';
 import { safeRelative } from './service.ts';
 
 export const digest = (value: unknown) =>
@@ -70,24 +70,37 @@ export async function treeFiles(root: string, tree: string) {
     }),
   );
 }
-export const blobAt = (root: string, tree: string, path: string) =>
-  git(root, ['cat-file', 'blob', tree + ':' + path], { env: treeEnv }).then((r) => r.stdout);
+export type Checkout = { path: string; env: Record<string, string> };
+export const checkoutEnv = async (root: string) => ({
+  ...treeEnv,
+  ...(await checkGitEnvironment(root)),
+});
+export const checkoutAt = (root: string, tree: string, path: string, env: Record<string, string>) =>
+  git(root, ['cat-file', '--filters', tree + ':' + path], { env }).then((r) => r.stdout);
 export async function treeImage(
   root: string,
   entry: Entry | undefined,
   cache: Map<string, string>,
+  checkout?: Checkout,
 ): Promise<FileImage> {
   if (!entry) return absent;
   if (entry.mode !== '100644' && entry.mode !== '100755') return unsupported;
-  let hash = cache.get(entry.oid);
+  const key = checkout ? entry.oid + '\0' + checkout.path : entry.oid;
+  let hash = cache.get(key);
   if (!hash) {
-    const bytes = await git(root, ['cat-file', 'blob', entry.oid], { env: treeEnv }).then(
+    const bytes = await git(
+      root,
+      checkout
+        ? ['cat-file', '--filters', '--path=' + checkout.path, entry.oid]
+        : ['cat-file', 'blob', entry.oid],
+      { env: checkout?.env ?? treeEnv },
+    ).then(
       (r) => r.stdout,
       () => null,
     );
     if (!bytes) return unsupported;
     hash = contentHash(bytes);
-    cache.set(entry.oid, hash);
+    cache.set(key, hash);
   }
   return { kind: 'file', hash, mode: entry.mode };
 }

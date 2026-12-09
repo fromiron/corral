@@ -14,7 +14,8 @@ import {
 import type { Db } from '@corral/storage-sqlite';
 import { withdrawApplyDecision } from './effective-review-decisions.ts';
 import {
-  blobAt,
+  checkoutAt,
+  checkoutEnv,
   contentHash,
   digest,
   observeOriginal,
@@ -250,7 +251,12 @@ export class RunIntegrations {
               try {
                 const bytes =
                   file.after.kind === 'file'
-                    ? await blobAt(ws.root, plan.copyTree, file.path)
+                    ? await checkoutAt(
+                        ws.root,
+                        plan.copyTree,
+                        file.path,
+                        await checkoutEnv(ws.root),
+                      )
                     : null;
                 await install(
                   ws.root,
