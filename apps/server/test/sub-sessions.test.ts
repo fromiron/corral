@@ -1458,7 +1458,7 @@ it.each(['valid', 'stale', 'capacity'] as const)(
         expect(finished?.payload).toMatchObject({
           resultRef: null,
           errorCode: 'RESOURCE_CAPACITY',
-          error: expect.stringMatching(/no process started.*capacity/i),
+          error: 'tool_capacity',
         });
         const report = db
           .prepare('SELECT report_json FROM command_operations WHERE run_id=?')

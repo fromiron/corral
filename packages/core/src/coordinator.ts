@@ -33,6 +33,7 @@ import {
   type DecisionNode,
   type DeliveredDirective,
   EffectiveHarnessSnapshot,
+  ErrorCode,
   type EventPayload,
   ExtensionUiNotice,
   ExtensionUiRequest,
@@ -381,6 +382,7 @@ export interface ExternalTools {
 export interface OneShotCommandEnvironment {
   take(): Record<string, string>;
   injected(): void;
+  onTimeout?(): void;
 }
 
 /**
@@ -512,13 +514,24 @@ const toolExecutionReasons = [
   'input_timeout',
   'check_not_started',
   'check_capacity',
+  'tool_refused',
+  'tool_target_changed',
+  'tool_capacity',
+  'tool_cancelled',
+  'tool_timeout',
+  'tool_failed',
+  'termination_unconfirmed',
 ] as const;
 
 export class ToolExecutionError extends Error {
   readonly reason: (typeof toolExecutionReasons)[number];
   readonly code?: CommandError['code'];
-  constructor(reason: (typeof toolExecutionReasons)[number], code?: CommandError['code']) {
-    super(reason);
+  constructor(
+    reason: (typeof toolExecutionReasons)[number],
+    code?: CommandError['code'],
+    message: string = reason,
+  ) {
+    super(message);
     if (!toolExecutionReasons.includes(reason))
       throw new TypeError('invalid tool execution reason');
     this.reason = reason;
@@ -533,6 +546,31 @@ export class ToolRefusal extends Error {
     super(message);
     this.code = code;
     this.owner = owner;
+  }
+}
+
+function brokerFailureReason(
+  error: unknown,
+  code?: CommandError['code'],
+): ToolExecutionError['reason'] {
+  if (error instanceof ToolExecutionError) return error.reason;
+  switch (code) {
+    case 'RESOURCE_CAPACITY':
+    case 'RUN_ALREADY_ACTIVE':
+      return 'tool_capacity';
+    case 'TARGET_NOT_FOUND':
+    case 'TARGET_TERMINAL':
+    case 'REVISION_CONFLICT':
+    case 'STALE_CONTROL_REVISION':
+    case 'APPROVAL_STALE':
+      return 'tool_target_changed';
+    case 'CAPABILITY_DENIED':
+    case 'SCHEMA_INVALID':
+    case 'LIMIT_REACHED':
+    case 'REPOSITORY_TRUST_REQUIRED':
+      return 'tool_refused';
+    default:
+      return 'tool_failed';
   }
 }
 
@@ -13300,7 +13338,9 @@ export class Coordinator {
     let discardSecret = () => {};
     let timedOut = false;
     let launchDispatched = false;
+    let commandTimedOut = false;
     const isInput = proposal.name === 'search' || proposal.name === 'read_document';
+    const isManagedTool = !isInput && proposal.name !== 'run_check';
     const inputFailure = (
       interrupted: boolean,
       reason?: ToolExecutionError['reason'],
@@ -13383,7 +13423,11 @@ export class Coordinator {
                 this.files?.ownedWorktree?.(input.runId, input.workspaceRef) !== tool.modeLease) ||
               !tool.stillAuthorized?.()
             )
-              throw new ToolRefusal('CAPABILITY_DENIED', 'preview target changed');
+              throw new ToolExecutionError(
+                'tool_target_changed',
+                'CAPABILITY_DENIED',
+                'preview target changed',
+              );
             this.commit(run, [tool.grant({ kind: 'preview', id: leaseId, targetLease: leaseId })]);
           },
         );
@@ -13552,7 +13596,8 @@ export class Coordinator {
         await this.boundary(run, executionId);
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         if (!tool.stillAuthorized?.())
-          throw new ToolRefusal(
+          throw new ToolExecutionError(
+            'tool_target_changed',
             'CAPABILITY_DENIED',
             'command registration changed while awaiting approval',
           );
@@ -13597,7 +13642,12 @@ export class Coordinator {
                 plan,
                 approved,
                 cancellation,
-                secretEnvironment,
+                secretEnvironment && {
+                  ...secretEnvironment,
+                  onTimeout: () => {
+                    commandTimedOut = true;
+                  },
+                },
                 dispatch,
               ),
         );
@@ -13756,6 +13806,15 @@ export class Coordinator {
         result.cleanupConfirmed === false
       )
         throw new ToolTerminationUnconfirmed();
+      const reportTimedOut = result.timedOut === true || commandTimedOut;
+      const commandInterruption =
+        proposal.name !== 'run_command'
+          ? null
+          : reportTimedOut
+            ? 'tool_timeout'
+            : result.state === 'cancelled'
+              ? 'tool_cancelled'
+              : null;
       const execution = run.projection.executions[executionId];
       if (
         cancellation.aborted ||
@@ -13766,23 +13825,34 @@ export class Coordinator {
         run.projection.tasks[input.taskId]?.activeExecutionId !== executionId ||
         run.projection.effects[tool.effectId]?.status !== 'admitted'
       ) {
-        // The broker's settled report proves cleanup. Scope cancellation alone cannot turn
-        // a failed, timed-out or uncertain process into a confirmed cancellation.
         const cancelledProcess =
           ['run_command', 'run_check'].includes(proposal.name) &&
           result.state === 'cancelled' &&
           result.cleanupConfirmed === true &&
-          result.timedOut !== true &&
+          !reportTimedOut &&
           !timedOut;
-        const lateError = isInput
-          ? inputFailure(true)
-          : timedOut || result.timedOut === true
-            ? 'tool timed out'
-            : 'scope cancelled';
+        let lateError: string | null;
+        if (isInput) lateError = inputFailure(true);
+        else if (!isManagedTool)
+          lateError = cancelledProcess
+            ? null
+            : timedOut || reportTimedOut
+              ? 'tool timed out'
+              : 'scope cancelled';
+        else if (timedOut || reportTimedOut) lateError = 'tool_timeout';
+        else if (proposal.name === 'run_command' && result.state === 'failed')
+          lateError = 'tool_failed';
+        else
+          lateError =
+            cancellation.aborted || cancelledProcess ? 'tool_cancelled' : 'tool_target_changed';
         this.commit(run, [
-          ...(cancelledProcess
-            ? tool.closing(null, null, 'cancelled')
-            : tool.closing(null, lateError)),
+          ...tool.closing(
+            null,
+            lateError,
+            cancelledProcess ? 'cancelled' : 'failed',
+            undefined,
+            isManagedTool ? 'TARGET_TERMINAL' : undefined,
+          ),
           {
             type: 'observation.late',
             executionId,
@@ -13821,7 +13891,7 @@ export class Coordinator {
         [
           ...tool.closing(
             resultRef,
-            null,
+            commandInterruption,
             'succeeded',
             hashOf({
               tool: proposal.name,
@@ -13849,7 +13919,7 @@ export class Coordinator {
                   ? (evidence.output as { text?: unknown }).text
                   : (evidence.output ?? null),
             }),
-            undefined,
+            commandInterruption ? 'TARGET_TERMINAL' : undefined,
             readPath?.success ? readPath.data : undefined,
           ),
           ...(skill && typeof result.sha256 === 'string'
@@ -13891,10 +13961,35 @@ export class Coordinator {
     } catch (error) {
       const executionError = error instanceof ToolExecutionError ? error : null;
       const refusal = error instanceof ToolRefusal ? error : executionError;
-      const message = executionError?.reason ?? refusal?.message ?? 'external tool failed';
+      const message = refusal?.message ?? 'external tool failed';
+      const brokerCode =
+        refusal?.code ??
+        (isManagedTool && error instanceof Error && 'code' in error
+          ? ErrorCode.safeParse(error.code).data
+          : undefined);
+      const code =
+        brokerCode ??
+        (isManagedTool
+          ? cancellation.aborted
+            ? 'TARGET_TERMINAL'
+            : 'CAPABILITY_DENIED'
+          : undefined);
       let terminalReason = message;
       if (isInput) terminalReason = inputFailure(cancellation.aborted, executionError?.reason);
-      else if (
+      else if (isManagedTool) {
+        if (error instanceof ToolTerminationUnconfirmed) terminalReason = 'termination_unconfirmed';
+        else if (timedOut) terminalReason = 'tool_timeout';
+        else if (cancellation.aborted) terminalReason = 'tool_cancelled';
+        else if (
+          !launchDispatched &&
+          (proposal.name === 'run_command' || proposal.name === 'lsp_query') &&
+          Object.values(run.projection.approvals).some(
+            (a) => a.tool?.toolCallId === tool.toolCallId && a.reason === 'timeout',
+          )
+        )
+          terminalReason = 'tool_timeout';
+        else terminalReason = brokerFailureReason(error, brokerCode);
+      } else if (
         proposal.name === 'run_check' &&
         !launchDispatched &&
         executionError?.reason !== 'check_capacity'
@@ -13911,6 +14006,7 @@ export class Coordinator {
                 toolCallId: tool.toolCallId,
                 resultRef: null,
                 error: terminalReason,
+                ...(isManagedTool ? { errorCode: code } : {}),
               },
             },
             {
@@ -13930,17 +14026,23 @@ export class Coordinator {
         cancellation.aborted &&
         !timedOut
       ) {
-        // No process call was dispatched: cancelling its approval cannot be an execution
-        // failure. An explicit rejection or approval timeout still takes the failure path.
-        this.commit(run, tool.closing(null, null, 'cancelled'));
-      } else
-        this.commit(run, tool.closing(null, terminalReason, undefined, undefined, refusal?.code));
+        this.commit(
+          run,
+          tool.closing(
+            null,
+            isManagedTool ? terminalReason : null,
+            'cancelled',
+            undefined,
+            isManagedTool ? code : undefined,
+          ),
+        );
+      } else this.commit(run, tool.closing(null, terminalReason, undefined, undefined, code));
       return {
         ok: false,
         toolCallId: tool.toolCallId,
         error: {
-          code: refusal?.code ?? 'CAPABILITY_DENIED',
-          message: executionError ? terminalReason : message,
+          code: code ?? 'CAPABILITY_DENIED',
+          message: executionError && !isManagedTool ? terminalReason : message,
         },
       };
     } finally {
