@@ -194,6 +194,8 @@ it('uses the project name if the title is missing or a local path, and never use
   for (const title of [
     '',
     'session_a',
+    'Edit `/private/source`',
+    'C:/private/notes',
     '/home/person/private',
     'file:///home/person/private',
     'Open C:\\private\\notes.txt',

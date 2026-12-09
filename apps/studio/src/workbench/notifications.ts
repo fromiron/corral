@@ -1,5 +1,6 @@
 import type { InboxItemView } from '@corral/client';
 import type { RunCompletionFact, RunNotificationMode } from '@corral/contracts';
+import { redactPortableText } from '@corral/core';
 
 export type NotificationTarget = Pick<
   InboxItemView,
@@ -188,7 +189,8 @@ export function completionBody(
     return name &&
       name !== session.sessionId &&
       name !== session.projectId &&
-      !/(?:file:\/\/|(?:^|[\s("'=])(?:\/(?!\/)|~\/|[A-Za-z]:[\\/]|\\\\))/iu.test(name)
+      !/\b[A-Za-z]:\//u.test(name) &&
+      redactPortableText(name) === name
       ? name
       : null;
   };
