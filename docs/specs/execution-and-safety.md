@@ -10,6 +10,8 @@
 
 호출 전 permit을 확인한다. 외부 검토에서 관측할 수 없는 호출과 사용량은 [ACP 계약](features/acp-adapter.md)에 기록한다. UI·worker·하위 agent가 자체 사용량 원장이나 완료 원장을 만들지 않는다. 새 기능·스킬 선택은 권한 확대의 근거가 아니다.
 
+결과 묶음의 반영은 사람의 별도 통합 동의를 기록하고 사본과 canonical 원본을 함께 예약한다. 같은 폴더에 대한 다른 대화의 직접 명령과 동시에 쓰지 않는다. 직접 명령의 관찰은 요청별 복원 지점과 연결하며, 복원 지점 없이 한 번 승인한 명령은 없는 지점을 만들지 않는다.
+
 ## 동시성과 파일
 
 ABS-06은 [외부 검토용 고정 사본](features/acp-adapter.md)을 포함한 고정 snapshot reader 병행과 Paddock별 단일 writer를 승인한다. 모든 시작 입구의 admission, host 전체 모델·worker·process 상한, `(hostId, runId)`별 제어·SSE·사용량·자료 소유를 함께 유지한다. 공유를 허용하지 않는 서버에서는 같은 Paddock의 동시 writer를 허용하지 않는다. 로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓰고, 파일을 쓰는 Run은 그곳에서도 한 번에 하나다.

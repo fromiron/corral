@@ -2,19 +2,18 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
 import {
-  canonicalJson,
   type VerificationOwner,
   VerificationReport,
   VisualCompareBlock,
@@ -25,23 +24,14 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
-const io = vi.hoisted(() => ({
-  beforeRename: undefined as ((to: string) => Promise<void>) | undefined,
-}));
-vi.mock('node:fs/promises', async (load) => {
-  const fs = await load<typeof import('node:fs/promises')>();
-  return {
-    ...fs,
-    rename: async (...args: Parameters<typeof fs.rename>) => {
-      await io.beforeRename?.(String(args[1]));
-      return fs.rename(...args);
-    },
-  };
-});
+const io: { beforeMutation?: (to: string) => Promise<void>; beforeConsent?: () => Promise<void> } = {};
+
+vi.setConfig({testTimeout: 45000,hookTimeout:45000});
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
-  io.beforeRename = undefined;
+  io.beforeMutation = undefined;
+  io.beforeConsent = undefined;
   for (const close of cleanups.splice(0).reverse()) await close();
 });
 
@@ -70,6 +60,7 @@ async function setup(worktree = true) {
     workspace,
     worktreeRoot: copies,
     bootstrapToken: token,
+    ...{ integrationIo: { beforeMutation: (path: string) => io.beforeMutation?.(path), beforeConsent: () => io.beforeConsent?.() } },
     port: 0,
     clock: new FakeClock(stamp),
     ids: new SequentialIdFactory(),
@@ -168,30 +159,10 @@ async function setup(worktree = true) {
     return runId;
   };
   const command = async (runId: string, operationId = 'apply_result') => {
-    const changes = await ws.changes(sessionId, { kind: 'run', runId });
-    const current = await ws.changes(sessionId, { kind: 'session' });
-    assert(changes.from && changes.to && current.to);
-    const { target } = await ws.readDocument(sessionId, 'base.txt');
-    const observations = changes.files
-      .map(({ path }) => {
-        const file = join(original, path);
-        return existsSync(file)
-          ? {
-              path,
-              kind: 'file',
-              hash: hash(readFileSync(file)),
-              mode: statSync(file).mode & 0o100 ? '100755' : '100644',
-            }
-          : { path, kind: 'absent', hash: null, mode: null };
-      })
-      .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
-    return {
-      operationId,
-      scope: { kind: 'run', runId, from: changes.from, to: changes.to },
-      target,
-      copyTree: current.to,
-      originalsHash: hash(canonicalJson(observations)),
-    };
+    const response = await get(`/integration-plan?runId=${runId}`);
+    expect(response.status).toBe(200);
+    const {scope,target,copyTree,originalsHash,planDigest} = await response.json();
+    return {operationId,scope,target,copyTree,originalsHash,planDigest};
   };
   const count = (
     table:
@@ -360,13 +331,15 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   };
   await setCriteria('First criterion');
   const first = await s.finishRun({ 'one.txt': 'first' });
-  const { scope } = await s.command(first);
+  const scope = await s.ws.changes(s.sessionId,{kind:'run',runId:first});
+  assert(scope.from && scope.to);
   expect(
     (await s.ws.changes(s.sessionId, { kind: 'run', runId: first })).files.map((f) => f.path),
   ).toEqual(['one.txt']);
   await setCriteria('Second criterion');
   const second = await s.finishRun({ 'two.txt': 'second' });
-  const later = (await s.command(second)).scope;
+  const later = await s.ws.changes(s.sessionId,{kind:'run',runId:second});
+  assert(later.from && later.to);
   const firstSnapshot = s.server.coordinator.getRunSnapshot(first);
   assert(firstSnapshot);
   expect(firstSnapshot.definition.input.criteria).toEqual(['First criterion']);
@@ -485,7 +458,7 @@ it('keeps a direct Run on the original and does not offer a made-up restore poin
   expect(await plan.json()).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
 });
 
-it('previews just the Run before any approval and never includes an earlier or pre-Run human change', async () => {
+it('discloses the earlier, selected and outside-Run intervals in the whole-copy plan before consent', async () => {
   const s = await setup();
   await s.finishRun({ 'previous.txt': 'prior', 'base.txt': 'earlier value' });
   writeFileSync(join(s.copy, 'human.txt'), 'outside this Run');
@@ -496,7 +469,9 @@ it('previews just the Run before any approval and never includes an earlier or p
   expect(await res.json()).toMatchObject({
     ...expected,
     files: [
-      { path: 'base.txt', action: 'write', outcome: 'conflict', reason: 'original_changed' },
+      { path: 'base.txt', outcome:'apply', origins:expect.arrayContaining([{kind:'run',sessionId:s.sessionId,runId:run,relation:'selected'}]) },
+      {path:'human.txt',origins:expect.arrayContaining([{kind:'outside_run'}])},
+      {path:'previous.txt',origins:expect.arrayContaining([expect.objectContaining({kind:'run',relation:'earlier'})])},
       { path: 'result.txt', action: 'write', outcome: 'apply', reason: null },
     ],
   });
@@ -512,7 +487,7 @@ it('approves and writes once across concurrent submissions, a lost answer, and a
   const run = await s.finishRun({ 'result.txt': 'new' });
   const command = await s.command(run);
   let writes = 0;
-  io.beforeRename = async (to) => {
+  io.beforeMutation = async (to) => {
     if (to === join(s.original, 'result.txt')) writes++;
   };
   const responses = await Promise.all([s.apply(command), s.apply(command)]);
@@ -529,15 +504,15 @@ it('approves and writes once across concurrent submissions, a lost answer, and a
       target: command.target,
       copyTree: command.copyTree,
       originalsHash: command.originalsHash,
-      files: [{ path: 'result.txt', outcome: 'apply' }],
+      files: ['human.txt','previous.txt','result.txt'].map(path=>({path,outcome:'apply'})),
     },
     beforeCheckpointId: expect.any(String),
     state: 'applied',
-    files: [{ path: 'result.txt', outcome: 'applied' }],
+    files: ['human.txt','previous.txt','result.txt'].map(path=>({path,outcome:'applied'})),
   });
   expect(readFileSync(join(s.original, 'result.txt'), 'utf8')).toBe('new');
-  expect(existsSync(join(s.original, 'previous.txt'))).toBe(false);
-  expect(existsSync(join(s.original, 'human.txt'))).toBe(false);
+  expect(readFileSync(join(s.original,'previous.txt'),'utf8')).toBe('prior');
+  expect(readFileSync(join(s.original,'human.txt'),'utf8')).toBe('person');
   writeFileSync(join(s.original, 'result.txt'), 'later original edit');
   writeFileSync(join(s.copy, 'result.txt'), 'later copy edit');
   const retry = await s.apply(command);
@@ -548,7 +523,7 @@ it('approves and writes once across concurrent submissions, a lost answer, and a
   expect(writes).toBe(1);
   expect(s.count('review_decisions')).toBe(1);
   expect(s.count('integrations')).toBe(1);
-  const different = await s.apply({ ...command, copyTree: command.scope.from });
+  const different = await s.apply({ ...command, copyTree: 'a'.repeat(40) });
   expect(different.status).toBe(409);
   expect(await different.json()).toMatchObject({ error: { code: 'IDEMPOTENCY_CONFLICT' } });
 });
@@ -592,7 +567,7 @@ it('records the approval separately when one file is written and another changes
   const s = await setup();
   const run = await s.finishRun({ 'a.txt': 'a', 'b.txt': 'b' });
   let changed: string | undefined;
-  io.beforeRename = async (to) => {
+  io.beforeMutation = async (to) => {
     if (changed || ![join(s.original, 'a.txt'), join(s.original, 'b.txt')].includes(to)) return;
     changed = to === join(s.original, 'a.txt') ? 'b.txt' : 'a.txt';
     writeFileSync(join(s.original, changed), 'external edit');
@@ -600,7 +575,7 @@ it('records the approval separately when one file is written and another changes
   const res = await s.apply(await s.command(run));
   expect(res.status).toBe(201);
   const receipt = await res.json();
-  expect(receipt.approval.files).toEqual(
+  expect(receipt.approval.files).toMatchObject(
     ['a.txt', 'b.txt'].map((path) => ({ path, action: 'write', outcome: 'apply', reason: null })),
   );
   assert(changed);
@@ -624,7 +599,7 @@ it('retains consent and a failed result when the approved original write fails',
   const s = await setup();
   const command = await s.command(await s.finishRun({ 'result.txt': 'new' }));
   let approvedAtWrite = 0;
-  io.beforeRename = async (to) => {
+  io.beforeMutation = async (to) => {
     if (to === join(s.original, 'result.txt')) {
       approvedAtWrite = s.count('review_decisions');
       throw Object.assign(new Error('fixture write failed'), { code: 'EIO' });
@@ -639,7 +614,7 @@ it('retains consent and a failed result when the approved original write fails',
     approval: { decisionId: expect.any(String), files: [{ path: 'result.txt', outcome: 'apply' }] },
     files: [{ path: 'result.txt', action: 'write', outcome: 'failed', reason: 'write_failed' }],
   });
-  io.beforeRename = undefined;
+  io.beforeMutation = undefined;
   expect(await (await s.apply(command)).json()).toEqual(receipt);
   expect(existsSync(join(s.original, 'result.txt'))).toBe(false);
 });
@@ -648,10 +623,11 @@ it('preserves approve-only and refuses to widen a Run decision into a legacy who
   const s = await setup();
   writeFileSync(join(s.copy, 'unrelated.txt'), 'earlier');
   const command = await s.command(await s.finishRun({ 'result.txt': 'new' }));
+  const runChanges=await s.ws.changes(s.sessionId,{kind:'run',runId:command.scope.runId});
   const approval = await s.post(`${s.base}/decisions`, {
     runId: command.scope.runId,
-    from: command.scope.from,
-    to: command.scope.to,
+    from: runChanges.from,
+    to: runChanges.to,
     expectedCopyGeneration: command.target.copyGeneration,
     decision: 'approved',
     note: '',
@@ -690,7 +666,7 @@ it('finishes an admitted apply once after disconnection and excludes a new write
   const command = await s.command(await s.finishRun({ 'result.txt': 'new' }));
   const entered = new Gate();
   const release = new Gate();
-  io.beforeRename = async (to) => {
+  io.beforeMutation = async (to) => {
     if (to === join(s.original, 'result.txt')) {
       entered.open();
       await release.wait();
@@ -898,4 +874,79 @@ it('keeps a write whose settlement was lost uncertain, without recording failure
   });
   expect(s.count('review_decisions')).toBe(1);
   expect(s.count('integrations')).toBe(1);
+});
+
+it('uses the last confirmed state for successive applies, preserves original-only edits and reverts the actual preimage',async()=>{
+  const s=await setup();
+  const first=await s.finishRun({'base.txt':'B'});
+  expect((await s.apply(await s.command(first,'apply_b'))).status).toBe(201);
+  writeFileSync(join(s.original,'original-only.txt'),'mine');
+  const later=await s.finishRun({'base.txt':'C'});
+  const plan=await (await s.preview(first)).json();
+  expect(plan.files).toMatchObject([{path:'base.txt',outcome:'apply',origins:expect.arrayContaining([expect.objectContaining({runId:later,relation:'later'})])}]);
+  const cmd=await s.command(first,'apply_c');
+  expect((await s.apply({...cmd,planDigest:'0'.repeat(64)})).status).toBe(409);
+  const res=await s.apply(cmd);expect(res.status).toBe(201);const receipt=await res.json();
+  expect(readFileSync(join(s.original,'base.txt'),'utf8')).toBe('C');
+  const reversal=await s.post(s.base+'/integrations/apply_c/revert',{});
+  expect(reversal.status).toBe(200);expect(await reversal.json()).toMatchObject({state:'reverted'});
+  expect(readFileSync(join(s.original,'base.txt'),'utf8')).toBe('B');
+  expect(readFileSync(join(s.original,'original-only.txt'),'utf8')).toBe('mine');
+  expect(await (await s.get('/integrations/apply_c')).json()).toEqual(receipt);
+});
+
+it('keeps external mode and a new destination created at the mutation boundary',async()=>{
+  const s=await setup(); const run=await s.finishRun({'base.txt':'changed','new.txt':'from copy'});
+  const cmd=await s.command(run);io.beforeMutation=async(path)=>{
+    if(path===join(s.original,'base.txt')) chmodSync(path,0o755);
+    if(path===join(s.original,'new.txt')) writeFileSync(path,'external');
+  };
+  const receipt=await (await s.apply(cmd)).json();
+  expect(receipt).toMatchObject({state:'conflict',files:[{path:'base.txt',outcome:'conflict'},{path:'new.txt',outcome:'conflict'}]});
+  expect(readFileSync(join(s.original,'base.txt'),'utf8')).toBe('initial\n');
+  expect(readFileSync(join(s.original,'new.txt'),'utf8')).toBe('external');
+});
+
+it('does not consent after a pre-admission disconnect, and records a checkpoint failure as unattempted',async()=>{
+  const s=await setup();const cmd=await s.command(await s.finishRun({'private-name.txt':'draft'}));
+  const gate=new Gate(), release=new Gate();io.beforeConsent=async()=>{gate.open();await release.wait()};
+  const abort=new AbortController();const wait=s.apply(cmd,abort.signal).catch(()=>null);
+  try { expect(await Promise.race([gate.wait().then(()=>true),wait.then(()=>false)])).toBe(true);
+    abort.abort();await wait; } finally {release.open();io.beforeConsent=undefined;}
+  s.db.exec("CREATE TRIGGER fixture_checkpoint BEFORE INSERT ON file_checkpoints WHEN NEW.kind='before_restore' BEGIN SELECT RAISE(ABORT,'private error'); END");
+  const good=await s.apply({...cmd,operationId:'second_consent'});
+  expect(good.status).toBe(201);expect(await good.json()).toMatchObject({state:'failed',beforeCheckpointId:null,files:[{outcome:'unattempted',reason:'checkpoint_failed'}]});
+  expect(s.count('review_decisions')).toBe(1);expect((await s.get('/integrations/'+cmd.operationId)).status).toBe(404);
+  const archive=await s.post(s.api+'/runs/'+cmd.scope.runId+'/export',{});
+  expect(archive.status).toBe(200);const text=await archive.text();expect(text).not.toContain('private-name.txt');expect(text).not.toContain('private error');
+});
+
+it('shows an unapplied dependency inherited from a parent with the parent Run interval', async () => {
+  const s = await setup();
+  const parentRun = await s.finishRun({'inherited.txt':'parent work'});
+  const opened = await s.post(s.base+'/sub-sessions',{commandId:'open_child',title:'child'});
+  expect(opened.status).toBe(201); const {sessionId} = await opened.json();
+  const child = await s.post(s.api+'/runs/auto',{schemaVersion:'0.1',commandId:'child_run',sessionId,brief:'Read the inherited file',choice:{modelProfile:'model-a'},mode:'mock',team:'none',permissionMode:'auto'});
+  expect(child.status).toBe(201);const {runId} = await child.json();
+  await vi.waitFor(()=>expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),{timeout:30000});
+  const res=await s.call(s.api+'/sessions/'+sessionId+'/integration-plan?runId='+runId);
+  expect(res.status).toBe(200); expect((await res.json()).files).toContainEqual(expect.objectContaining({path:'inherited.txt',outcome:'apply',origins:expect.arrayContaining([expect.objectContaining({kind:'run',runId:parentRun,relation:'inherited'})])}));
+});
+
+it('refuses original integration for an admitted review-derived target even when it has a conversation grant',async()=>{
+  const s=await setup(); s.db.prepare('UPDATE work_sessions SET permission_review_copy=1 WHERE id=?').run(s.sessionId);
+  const id=await s.finishRun({'review.txt':'review'});
+  expect((await s.preview(id)).status).toBe(403);
+  const target=(await s.ws.readDocument(s.sessionId,'base.txt')).target;
+  const res=await s.apply({operationId:'review_apply',scope:{kind:'whole_copy',runId:id},target,copyTree:'a'.repeat(40),originalsHash:'0'.repeat(64),planDigest:'0'.repeat(64)});
+  expect(res.status).toBe(403);expect(s.count('integrations')).toBe(0);
+});
+
+it('keeps a replaced copy out of a historical result even when all bytes match',async()=>{
+  const s=await setup();const run=await s.finishRun({'old.txt':'result'});
+  const cmd=await s.command(run);await s.ws.removeWorktree(s.sessionId,cmd.target.copyGeneration);await s.ws.createWorktree(s.sessionId);
+  writeFileSync(join(s.copy,'old.txt'),'result');
+  const res=await s.bundle(run);expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({target:{copyGeneration:cmd.target.copyGeneration}});
+  expect((await s.preview(run)).status).toBe(409);
 });

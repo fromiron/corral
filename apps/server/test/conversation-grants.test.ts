@@ -1131,6 +1131,10 @@ it('M2 records a distinct restore point for several instructions delivered in on
     direct: { request: { modelCallId: permit.modelCallId, directiveIds } },
   });
   expect(new Set(points.map((c) => c.checkpointId)).size).toBe(2);
+  await s.finish(runId);
+  const bundle=await s.json('/sessions/'+s.sessionId+'/runs/'+runId+'/result-bundle');
+  expect(bundle).toMatchObject({source:'direct',restorePoint:{checkpointId:points.find(p=>p.kind==='before_run')!.checkpointId},requestRestorePoints:[{checkpointId:points.find(p=>p.kind==='before_request')!.checkpointId,request:{modelCallId:permit.modelCallId,directiveIds}}],changes:{kind:'direct_commands',incomplete:false,files:[{path:'result.txt'}]}});
+
 });
 
 it('M2 asks once without a restore point even for a previously approved command', async () => {
@@ -1159,6 +1163,8 @@ it('M2 asks once without a restore point even for a previously approved command'
   await s.resolve(runId, again.card!, 'once');
   expect(await again.result).toMatchObject({ ok: false, error: { code: 'REVISION_CONFLICT' } });
   expect(s.grants(runId)).toHaveLength(1);
+  await s.finish(runId);
+  expect(await s.json('/sessions/'+s.sessionId+'/runs/'+runId+'/result-bundle')).toMatchObject({source:'direct',restorePoint:null,requestRestorePoints:[],changes:{kind:'direct_commands',incomplete:true}});
 });
 
 it('M2 keeps a cancelled direct call and its late model response out of the next request checkpoint', async () => {

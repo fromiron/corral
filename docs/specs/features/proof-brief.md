@@ -37,6 +37,8 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `captures[]` | 실제 저장된 VisualCapturePair. 같은 세션의 정확한 `baseTree=from, headTree=to`에서 해당 revision에 등록된 시나리오가 같은 viewport·theme로 양쪽 이미지를 완료한 쌍만 싣는다. 당시 revision·캡처 ID·출처를 유지한다. 같은 tree 쌍을 찍은 증거는 그 Run이 직접 캡처했다는 뜻이 아니다. 다른 쌍의 나중 캡처가 앞선 일치 기록을 가리지 않는다. 일치하는 쌍이 없거나 한쪽만 있으면 빈 배열이다. 이미지는 기존 인증된 이미지 조회로 연다. |
 | `restorePoint` | 해당 세션·Run의 준비된 `before_run` 파일 체크포인트에서 `{checkpointId,manifestHash,target:'working_copy'\|'original'}`을 읽는다. 없거나 만료됐으면 null이다. 같은 tree의 다른 Run 지점이나 나중 지시의 before_request를 대신 쓰지 않는다. |
 
+실행을 접수할 때 대상과 계보를 고정한다. 쓰기 실행의 끝을 관찰하는 동안 다음 쓰기 실행은 그 사본을 넘겨받지 않는다. 읽기 전용 실행은 자기 입력 tree만 증명한다. 확인되지 않은 종료·세대 교체·유실된 보존 tree에서는 끝을 추정하지 않는다. PR 검토에서는 당시의 PR 기준·머리 비교도 남긴다. 검사는 configRevision·fingerprint와 끝 tree 일치 여부를 함께 싣는다. 기준 판정은 최종 후보와 같은 기준 판에 연결된 것만 쓴다. `integrations[]`는 이 실행에서 시작한 반영의 operationId·runId·상태, `advice[]`는 adviceId·targetExecutionId·severity·delivery·personRead다. 조언을 열었다고 기록하지 않는다. `requestRestorePoints[]`는 실제 전달된 뒤 지시의 before_request를 원래 before_run과 구분한다.
+
 조회는 새 판단·검사·캡처·체크포인트·공개 proof를 만들지 않고 Run의 상태나 사용량을 바꾸지 않는다. 이 로컬 응답을 공개 이벤트나 내보내기에 복제하지 않는다. 공개 기록에는 로컬 경로, 요청·답변·판단 본문, 검사 출력과 이미지가 들어가지 않는다.
 
 ## 추가 블록의 근거
