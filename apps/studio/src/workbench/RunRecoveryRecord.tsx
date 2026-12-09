@@ -64,7 +64,8 @@ export function useRecoveryRecord(
   const [revision, retry] = useState(0);
   const recorded = projection?.recovery;
   const origin = projection?.recoveryOf;
-  const needsDecision = projection?.status === 'interrupted' && !historical;
+  const interrupted = projection?.status === 'interrupted';
+  const needsDecision = interrupted && !historical;
   const sourceId =
     !recorded && mode === 'server'
       ? ((needsDecision ? projection.runId : origin?.sourceRunId) ?? null)
@@ -72,14 +73,20 @@ export function useRecoveryRecord(
   const read = useRunRecovery(sourceId, revision);
   const answer =
     sourceId && read.value?.recovery?.sourceRunId === sourceId ? read.value.recovery : null;
-  const decision = recorded ?? (needsDecision ? answer : null);
-  const previous = !decision && origin;
+  const decision =
+    recorded ??
+    (needsDecision && (answer?.status !== 'pending' || read.state === 'ready') ? answer : null);
+  const previous = !decision && !interrupted && origin;
   const incoming =
     previous && answer?.status === 'continued' && answer.successorRunId === projection?.runId
       ? answer
       : null;
   const failed =
-    sourceId !== null && read.state === 'failed' && !decision && read.error?.status !== 401;
+    sourceId !== null &&
+    read.state === 'failed' &&
+    !decision &&
+    !incoming &&
+    read.error?.status !== 401;
   const continued = decision?.status === 'continued';
   let message: string | undefined;
   switch (decision?.status) {

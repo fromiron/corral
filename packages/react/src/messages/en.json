@@ -1583,7 +1583,7 @@
     "runStartedMock": "Run started (simulated agents)",
     "runStartedLive": "Run started (live models)",
     "runState": "Run is now {to, select, running {working} pausing {pausing} paused {paused} awaiting_user {waiting for you} cancelling {stopping} succeeded {completed} failed {failed} cancelled {cancelled} interrupted {interrupted} validating {starting} other {{to}}}",
-    "runInterrupted": "Run interrupted by a backend restart",
+    "runInterrupted": "Run interrupted",
     "executionCreated": "{node} started",
     "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {cancelling} ready {starting} queued {starting} watching {watching} other {{to}}}",
     "executionSettled": "{node} {outcome, select, succeeded {finished} failed {failed} cancelled {was cancelled} other {ended ({outcome})}}",
