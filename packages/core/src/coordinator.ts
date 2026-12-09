@@ -52,7 +52,6 @@ import {
   ImageInput,
   type ImportedCliHistory,
   type InputBinding,
-  isHarnessMcpTool,
   isWorkAgent,
   type JoinWorktreeChoice,
   type JoinWorktrees,
@@ -2178,6 +2177,7 @@ export class Coordinator {
     flow?: {
       sessionHarness?: HarnessBindingRef | null;
       meetingHandoff?: RunSnapshot['meetingHandoff'];
+      scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
     },
   ): StartRunResult {
     return this.startRunWithRecovery(
@@ -2188,6 +2188,7 @@ export class Coordinator {
       forkBranch,
       flow?.sessionHarness ?? undefined,
       flow?.meetingHandoff,
+      flow?.scheduledOccurrence,
     );
   }
 
@@ -2258,6 +2259,7 @@ export class Coordinator {
     forkBranch?: ForkBranch,
     sessionHarness?: HarnessBindingRef,
     handoff?: RunSnapshot['meetingHandoff'],
+    scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'],
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -3248,6 +3250,7 @@ export class Coordinator {
           ...(snapshot.providerHandoff ? { providerHandoff: snapshot.providerHandoff } : {}),
           ...(snapshot.autoRoute ? { autoRoute: snapshot.autoRoute } : {}),
           ...(snapshot.meetingHandoff ? { meetingHandoff: snapshot.meetingHandoff } : {}),
+          ...(scheduledOccurrence ? { scheduledOccurrence } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
           ...(snapshot.aside ? { aside: true as const } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
@@ -11212,20 +11215,8 @@ export class Coordinator {
       proposal = JSON.parse(canonicalJson(proposal)) as ToolProposal;
       const questionId = proposal.name === 'reply' ? proposal.args.questionId : null;
       // Checks a pause cannot change run before the safe boundary.
-      const unavailableMcp =
-        harness?.diagnostics.includes('needs_working_copy') &&
-        harness.allowedTools.includes(proposal.name) &&
-        isHarnessMcpTool(proposal.name);
       const early: Refusal | null =
         parentRefusal(proposal) ??
-        (unavailableMcp
-          ? {
-              kind: 'refuse',
-              code: 'CAPABILITY_DENIED',
-              reason: 'needs_working_copy',
-              message: 'Create or select a working copy to use this MCP server.',
-            }
-          : null) ??
         toolRefusal(runGates(this.gates['tool.pre_boundary'], toolView(proposal, automatic)));
       if (early) {
         const error: CommandError = { code: early.code, message: early.message };

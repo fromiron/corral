@@ -391,7 +391,9 @@ export class ExecutionDecisions {
     owner = contentOwner(owner);
     if (!this.ownerCurrent(scope, owner))
       throw new ToolRefusal('REVISION_CONFLICT', 'The reviewed attempt ended.');
-    const ownerKey = hashValue([scope.key, owner]);
+    const ownerKey = hashValue(
+      scope.copyGeneration === 0 ? [scope.key, scope.sessionId, owner] : [scope.key, owner],
+    );
     const existing = this.db
       .prepare<
         [string],

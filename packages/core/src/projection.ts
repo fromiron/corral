@@ -300,6 +300,7 @@ export interface RunProjection {
   startedFrom: { runId: string; artifactVersionId: string } | null;
   /** The finished run and step this run forked from, with the results it copied; null otherwise. */
   meetingHandoff?: EventPayload<'run.started'>['meetingHandoff'];
+  scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
   providerHandoff?: EventPayload<'run.started'>['providerHandoff'];
   forkedFrom: NonNullable<EventPayload<'run.started'>['forkedFrom']> | null;
   branchedFrom: NonNullable<EventPayload<'run.started'>['branchedFrom']> | null;
@@ -491,6 +492,9 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
         ...(event.payload.meetingHandoff ? { meetingHandoff: event.payload.meetingHandoff } : {}),
+        ...(event.payload.scheduledOccurrence
+          ? { scheduledOccurrence: event.payload.scheduledOccurrence }
+          : {}),
         ...(event.payload.providerHandoff
           ? { providerHandoff: event.payload.providerHandoff }
           : {}),
