@@ -396,7 +396,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | 이벤트 | 값 | 뜻 |
 |---|---|---|
 | blocked | `policy_denied` | 유효한 도구 정책이 호출을 막음 |
-| blocked | `approval_declined` | 사람이 이름 붙은 묻기 규칙이나 권한 방식·기본 정책이 요구한 승인을 거절함 |
+| blocked | `approval_declined` | 사람이 이름 붙은 묻기 규칙이나 권한 방식·기본 정책이 요구한 승인을 거절함. 네이티브 호출도 시작 전에 같은 차단을 한 번 기록함 |
 | blocked | `mode_restricted` | 현재 실행 방식에서는 이 도구를 쓰거나 필요한 승인을 물을 수 없음 |
 | blocked | `trust_required` | 필요한 실행 신뢰를 확인할 수 없음 |
 | blocked | `invalid_arguments` | 제안한 인자가 도구 계약에 맞지 않음 |
@@ -406,7 +406,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | blocked, finished | `tool_cancelled`, `tool_timeout` | 호출·범위가 취소됨, 호출·질문·승인의 기한이 끝남 |
 | blocked, finished | `tool_failed` | 작업 또는 결과 전달을 끝내지 못함 |
 | finished | `input_refused`, `input_response_failed`, `input_cancelled`, `input_timeout` | 검색·문서 입력의 발송 전 거절, 발송 후 응답 실패, 취소, 기한 만료 |
-| finished | `check_not_started`, `check_capacity` | 등록 검사가 시작되지 못함, 호스트 용량 부족으로 시작되지 못함(`RESOURCE_CAPACITY`) |
+| finished | `check_not_started`, `check_capacity` | 등록 검사가 시작되지 못함(내용 검토를 기다리다 취소된 호출은 `tool_cancelled`·`TARGET_TERMINAL`), 호스트 용량 부족으로 시작되지 못함(`RESOURCE_CAPACITY`) |
 | finished | `termination_unconfirmed` | 호스트가 프로세스 종료를 확인하지 못함 |
 
 셸이 중지·시간 초과 보고서를 전달하면 `resultRef`는 그 보고서를 가리키고, 종료 까닭은 `tool_cancelled`·`tool_timeout`, 코드는 `TARGET_TERMINAL`이다. 이때 보고서를 전달한 효과는 `succeeded`다. 프로세스의 0이 아닌 종료 코드나 실제로 실행한 검사의 실패 판정은 보고서에 남고 도구 종료의 `error`는 `null`이다. 이미지 요청과 네이티브 도구의 원격 결과를 단정할 수 없으면 효과의 결말을 그대로 기록한다.
