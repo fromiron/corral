@@ -1,6 +1,12 @@
 import type { WholeCopyApply } from '@corral/contracts';
 import { expect, it } from 'vitest';
-import { RunRecoveryApi, SchedulesApi, WorkspacesApi, WorktreeCleanupApi } from '../src/index.ts';
+import {
+  PermissionSettingsApi,
+  RunRecoveryApi,
+  SchedulesApi,
+  WorkspacesApi,
+  WorktreeCleanupApi,
+} from '../src/index.ts';
 
 type Call = { path: string; method: string; body: unknown };
 function endpoint(reply: (call: Call) => Response = () => Response.json({})) {
@@ -109,4 +115,39 @@ it('recovers the same cleanup receipt without changing the selected copy generat
     body: command,
   });
   expect(calls[1]).toEqual(calls[0]);
+});
+
+it('reads each permission scope and sends the displayed revision when saving a conversation override', async () => {
+  const { calls, options } = endpoint((c) =>
+    c.method === 'POST'
+      ? Response.json({ error: { code: 'REVISION_CONFLICT' } }, { status: 409 })
+      : Response.json(
+          c.path.includes('/sessions/')
+            ? { permissionMode: null, revision: 5, effective: { mode: 'auto', source: 'project' } }
+            : c.path.includes('/projects/')
+              ? {
+                  permissionMode: null,
+                  revision: 3,
+                  inherited: { mode: 'auto', source: 'personal' },
+                }
+              : { permissionMode: null, revision: 2 },
+        ),
+  );
+  const api = new PermissionSettingsApi(options);
+  await api.forScope({ kind: 'personal' }).read();
+  expect(await api.forScope({ kind: 'project', projectId: 'project/1' }).read()).toMatchObject({
+    inherited: { source: 'personal' },
+  });
+  const conversation = api.forScope({ kind: 'conversation', sessionId: 's/a', target: 'worktree' });
+  expect(await conversation.read()).toMatchObject({ effective: { source: 'project' } });
+  await expect(
+    conversation.save({ expectedRevision: 5, permissionMode: null }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(calls.map((c) => c.path)).toEqual([
+    '/api/v1/settings/permission-mode',
+    '/api/v1/projects/project%2F1/permission-mode',
+    '/api/v1/sessions/s%2Fa/permission-mode?target=worktree',
+    '/api/v1/sessions/s%2Fa/permission-mode?target=worktree',
+  ]);
+  expect(calls.at(-1)?.body).toEqual({ expectedRevision: 5, permissionMode: null });
 });

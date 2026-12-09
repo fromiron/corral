@@ -208,8 +208,10 @@ import {
   type LspProposalSummary,
   type ManagedHook,
   type McpServerDraft,
+  PermissionSetting,
   type PortCandidate,
   PreviewCandidateList,
+  ProjectPermissionSetting,
   type ProjectToolConfig,
   type ProjectToolConfigRevision,
   type Receipt,
@@ -222,6 +224,7 @@ import {
   type RunCommand,
   RunEvent,
   type RunReference,
+  SessionPermissionSetting,
   type StartFrom,
   type StartRunRequest,
   type StreamFrame,
@@ -2713,6 +2716,46 @@ export interface WorktreeCommandView {
   command: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export type PermissionSettingScope =
+  | { kind: 'personal' }
+  | { kind: 'project'; projectId: string }
+  | { kind: 'conversation'; sessionId: string; target?: 'worktree' };
+export type PermissionSettingView<S extends PermissionSettingScope> = S extends {
+  kind: 'conversation';
+}
+  ? SessionPermissionSetting
+  : S extends { kind: 'project' }
+    ? ProjectPermissionSetting
+    : PermissionSetting;
+export class PermissionSettingsApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  forScope<S extends PermissionSettingScope>(scope: S) {
+    const path =
+      scope.kind === 'personal'
+        ? '/settings/permission-mode'
+        : scope.kind === 'project'
+          ? `/projects/${encodeURIComponent(scope.projectId)}/permission-mode`
+          : `/sessions/${encodeURIComponent(scope.sessionId)}/permission-mode${scope.target ? '?target=worktree' : ''}`;
+    const schema =
+      scope.kind === 'conversation'
+        ? SessionPermissionSetting
+        : scope.kind === 'project'
+          ? ProjectPermissionSetting
+          : PermissionSetting;
+    const request = async (init?: RequestInit) =>
+      schema.parse(await this.http.json(path, init)) as PermissionSettingView<S>;
+    return {
+      path,
+      read: () => request(),
+      save: (input: import('@corral/contracts').SetPermissionMode) =>
+        request({ method: 'POST', body: JSON.stringify(input) }),
+    };
+  }
 }
 
 export type ResumeInterruptedRequest = import('@corral/contracts').ResumeInterruptedWork &
