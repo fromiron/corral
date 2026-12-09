@@ -113,7 +113,7 @@ describe('the demo result of a run', () => {
     expect(demo.applyWholeCopy('session_1', command)).toEqual(receipt);
     expect(demo.runIntegration('session_1', 'op_1')).toEqual(receipt);
     expect(demo.runResultBundle('session_1', 'run_1').integrations).toEqual([
-      { operationId: 'op_1', runId: 'run_1', state: 'applied' },
+      { operationId: 'op_1', runId: 'run_1', state: 'applied', revert: null },
     ]);
     expect(() =>
       demo.applyWholeCopy(
@@ -127,6 +127,9 @@ describe('the demo result of a run', () => {
     const reverted = demo.revertRunIntegration('session_1', 'op_1');
     expect(reverted.state).toBe('reverted');
     expect(demo.runIntegrationRevert('session_1', 'op_1')).toEqual(reverted);
+    expect(demo.runResultBundle('session_1', 'run_1').integrations).toEqual([
+      { operationId: 'op_1', runId: 'run_1', state: 'applied', revert: { state: 'reverted' } },
+    ]);
     expect(original('src/version.ts')).toEqual({
       kind: 'text',
       text: "export const VERSION = '1.3.0';\n",

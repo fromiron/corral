@@ -147,7 +147,7 @@ export class DemoWorkspace implements FileTools {
   })[] = [];
   private readonly runIntegrationsList: (RunIntegrationReceipt & {
     sessionId: string;
-    runId: string;
+    runId: string | null;
     request: string;
     preimages: Record<string, string | null>;
     revert: RunIntegrationRevert | null;
@@ -865,7 +865,12 @@ export class DemoWorkspace implements FileTools {
       requestRestorePoints: [],
       integrations: this.runIntegrationsList
         .filter((i) => i.sessionId === sessionId && i.runId === runId)
-        .map((i) => ({ operationId: i.operationId, runId, state: i.state })),
+        .map((i) => ({
+          operationId: i.operationId,
+          runId,
+          state: i.state,
+          revert: i.revert && { state: i.revert.state },
+        })),
       proposals: [],
       recipeStopReason: recipe?.success ? recipe.data : null,
       sessionReview: this.sessionReview(sessionId, runId),
@@ -884,9 +889,9 @@ export class DemoWorkspace implements FileTools {
     };
   }
 
-  private origins(sessionId: string, selected: string) {
+  private origins(sessionId: string, selected?: string) {
     const runs = [...this.runTrees].filter(([, run]) => run.sessionId === sessionId);
-    const at = runs.findIndex(([runId]) => runId === selected);
+    const at = selected ? runs.findIndex(([runId]) => runId === selected) : runs.length;
     const found = new Map<string, ChangeOrigin[]>();
     for (const [index, [runId, run]] of runs.entries()) {
       if (!run.start || !run.end) continue;
@@ -900,15 +905,20 @@ export class DemoWorkspace implements FileTools {
     return found;
   }
 
-  wholeCopyPlan(sessionId: string, runId: string): WholeCopyPlan {
-    this.finished(sessionId, runId);
-    const entry = this.runTrees.get(runId);
-    if (!entry?.start || !entry.end)
+  wholeCopyPlan(sessionId: string, runId?: string): WholeCopyPlan {
+    if (runId) this.finished(sessionId, runId);
+    const entry = runId ? this.runTrees.get(runId) : undefined;
+    if (runId && (!entry?.start || !entry.end))
       throw refusal(409, 'REVISION_CONFLICT', 'snapshot_unavailable');
     const c = this.copies.get(sessionId);
     const binding = c && this.projectOfCopy(c);
     const target = this.copyTarget(sessionId);
-    if (!c || !binding || !target || canonicalJson(target) !== canonicalJson(entry.target))
+    if (
+      !c ||
+      !binding ||
+      !target ||
+      (entry && canonicalJson(target) !== canonicalJson(entry.target))
+    )
       throw refusal(409, 'REVISION_CONFLICT', 'copy_changed');
     const copyTree = this.keep(c.files);
     const base = this.trees.get(c.baseTree) ?? new Map<string, string>();
@@ -938,7 +948,7 @@ export class DemoWorkspace implements FileTools {
       },
     );
     const shown = {
-      scope: { kind: 'whole_copy' as const, runId },
+      scope: { kind: 'whole_copy' as const, ...(runId ? { runId } : {}) },
       target,
       original: {
         hostId: 'demo',
@@ -974,8 +984,11 @@ export class DemoWorkspace implements FileTools {
   }
 
   applyWholeCopy(sessionId: string, command: WholeCopyApply): RunIntegrationReceipt {
-    const run = this.store.getRun(command.scope.runId);
-    if (command.target.sessionId !== sessionId || run?.sessionId !== sessionId)
+    const { runId } = command.scope;
+    if (
+      command.target.sessionId !== sessionId ||
+      (runId && this.store.getRun(runId)?.sessionId !== sessionId)
+    )
       throw refusal(404, 'TARGET_NOT_FOUND');
     const request = canonicalJson(command);
     const known = this.runIntegrationsList.find((i) => i.operationId === command.operationId);
@@ -984,7 +997,7 @@ export class DemoWorkspace implements FileTools {
       if (known.request !== request) throw refusal(409, 'IDEMPOTENCY_CONFLICT');
       return this.runIntegration(sessionId, command.operationId);
     }
-    const plan = this.wholeCopyPlan(sessionId, command.scope.runId);
+    const plan = this.wholeCopyPlan(sessionId, runId);
     if (
       canonicalJson(command.target) !== canonicalJson(plan.target) ||
       command.copyTree !== plan.copyTree
@@ -1026,7 +1039,7 @@ export class DemoWorkspace implements FileTools {
           : 'conflict',
       files,
       sessionId,
-      runId: command.scope.runId,
+      runId: runId ?? null,
       request,
       preimages,
       revert: null,
