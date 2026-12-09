@@ -395,6 +395,7 @@ export class PullRequestService {
       base: local.base,
       action,
       previous,
+      ...(latest ? this.deleteOffer(sessionId, local, latest) : {}),
       ...(baseOptions.length > 1 ? { baseOptions } : {}),
       ...observed(previous?.number),
       ...lineage,
@@ -415,6 +416,36 @@ export class PullRequestService {
       return {};
     return {
       mergeTarget: {
+        repository: local.repo,
+        number: pr.number,
+        copyGeneration: local.copyGeneration,
+        head: { branch: local.branch, commit: pr.headRefOid },
+        base: { branch: pr.baseRefName, commit: pr.baseRefOid },
+      },
+    };
+  }
+
+  private deleteOffer(sessionId: string, local: Local, pr: RawPr) {
+    if (
+      pr.state !== 'MERGED' ||
+      !pr.headRefOid ||
+      !pr.baseRefOid ||
+      !SHA.test(pr.headRefOid) ||
+      !SHA.test(pr.baseRefOid) ||
+      !isGitBranchName(pr.baseRefName) ||
+      pr.headRefName !== local.branch ||
+      pr.baseRefName === local.branch ||
+      !this.deps.hasPushed?.(
+        sessionId,
+        local.copyGeneration,
+        local.repo,
+        local.branch,
+        pr.headRefOid,
+      )
+    )
+      return {};
+    return {
+      deleteTarget: {
         repository: local.repo,
         number: pr.number,
         copyGeneration: local.copyGeneration,
@@ -550,6 +581,10 @@ export class PullRequestService {
     const listed: unknown = JSON.parse(children.stdout);
     if (!Array.isArray(listed)) return prFailure('PULL_REQUEST_READ_FAILED', 'read_failed');
     if (listed.length) return prFailure('CAPABILITY_DENIED', 'branch_is_base');
+    const heads = await this.list(local, 'open');
+    if (!('prs' in heads)) return prFailure('PULL_REQUEST_READ_FAILED', heads.kind);
+    if (!heads.complete || heads.prs.some((row) => row.number !== pr.number))
+      return prFailure('CAPABILITY_DENIED', 'branch_in_use');
     const query = 'mutation($input:UpdateRefsInput!){updateRefs(input:$input){clientMutationId}}';
     const ref = {
       name: `refs/heads/${local.branch}`,

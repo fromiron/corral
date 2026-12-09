@@ -77,11 +77,18 @@ function harness(
   const logs: [string, string][] = [];
   let fail = options.failStart ?? false;
   let added = 0;
+  let storeOpen = true;
+  const store = () => {
+    if (!storeOpen) throw new TypeError('The database connection is not open');
+  };
   const repository: Pick<
     CorralRepository,
     'getSession' | 'updateSessionEntry' | 'addSessionEntry'
   > = {
-    getSession: async () => structuredClone(session),
+    getSession: async () => {
+      store();
+      return structuredClone(session);
+    },
     // The real plan, so a carried directive is recorded once as the stores record it.
     addSessionEntry: async (sessionId, item) => {
       added += 1;
@@ -93,6 +100,7 @@ function harness(
       return planned;
     },
     updateSessionEntry: async (_sessionId, entryId, change) => {
+      store();
       const found = session.entries.find((item) => item.entryId === entryId);
       if (!found) return { ok: false, error: 'not_found', message: 'none' };
       Object.assign(found, change);
@@ -151,6 +159,7 @@ function harness(
     clock,
     timers,
     setFail: (value: boolean) => (fail = value),
+    closeStore: () => (storeOpen = false),
   };
 }
 
@@ -309,6 +318,19 @@ it('a start that throws is logged by code only and later passes still run', asyn
   await h.queue.onRunEnded('run_b');
   expect(h.starts).toHaveLength(2);
   expect(h.states()).toEqual(['started', 'queued']);
+});
+
+it('after close, a pass in flight and a later wake leave the closed store alone and log nothing', async () => {
+  const h = harness({ startDelayMs: 30 });
+  const inFlight = h.queue.onRunEnded('run_a');
+  await new Promise((r) => setTimeout(r, 5));
+  h.queue.close();
+  h.closeStore();
+  await inFlight;
+  for (const item of h.runs) item.status = 'succeeded';
+  await h.queue.onEntryQueued('s1');
+  expect(h.starts).toHaveLength(1);
+  expect(h.logs).toEqual([]);
 });
 
 it('continues through the ended run that started last, as the screen does', async () => {

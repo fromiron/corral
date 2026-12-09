@@ -181,3 +181,15 @@ it('labels a previously merged head as historical when only the ordinary PR read
   expect(f.container.textContent).not.toContain('Remote branch deleted');
   expect(button('Delete remote branch')).toBeUndefined();
 });
+
+it('deletes the branch of a PR merged on GitHub from the server-issued target with nothing stored', async () => {
+  const f = await setup();
+  await f.render({ ...merged, deleteTarget: target });
+  expect(sessionStorage.length).toBe(0);
+  await click('Delete remote branch');
+  await click('Delete', dialog()!);
+  expect(f.remove).toHaveBeenCalledOnce();
+  expect(f.remove.mock.calls[0]?.[1].target).toEqual(target);
+  expect(f.container.textContent).toContain('Remote branch deleted');
+  expect(button('Delete remote branch')).toBeUndefined();
+});

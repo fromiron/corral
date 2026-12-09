@@ -42,6 +42,7 @@ export function PullRequestSettlement({
           : null
       }
       target={view.kind === 'open' ? view.mergeTarget : undefined}
+      deleteTarget={view.kind === 'none' ? view.deleteTarget : undefined}
       onChanged={onChanged}
     />
   );
@@ -53,6 +54,7 @@ function Actions({
   url,
   historicalHead,
   target,
+  deleteTarget,
   onChanged,
 }: {
   sessionId: string;
@@ -60,6 +62,7 @@ function Actions({
   url: string;
   historicalHead: PullRequestMergeTarget['head'] | null;
   target: PullRequestMergeTarget | undefined;
+  deleteTarget: PullRequestMergeTarget | undefined;
   onChanged(): void;
 }) {
   const t = useTranslations('PullRequests.settlement'),
@@ -78,6 +81,7 @@ function Actions({
     </code>
   );
   const recordHead = record?.merged ? record.target.head : historicalHead;
+  const deletable = record?.merged ? record.target : deleteTarget;
   const confirm = async () => {
     if (!review || stale || busy) return;
     const v = review;
@@ -111,11 +115,11 @@ function Actions({
         >
           {busy ? t('sending') : t('check')}
         </Button>
-      ) : record?.merged && !record.deleted ? (
+      ) : deletable && !record?.deleted ? (
         <Button
           size="compact"
           variant="tertiary"
-          onClick={() => setReview({ action: 'delete', target: record.target })}
+          onClick={() => setReview({ action: 'delete', target: deletable })}
         >
           {t('deleteBranch')}
         </Button>

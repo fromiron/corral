@@ -89,6 +89,7 @@ export const ScheduleReason = z.enum([
 export type ScheduleReason = z.infer<typeof ScheduleReason>;
 export const ScheduledRunOrigin = z.strictObject({
   occurrenceId: Identifier,
+  scheduleId: Identifier,
   dueAt: z.iso.datetime(),
 });
 export type ScheduledRunOrigin = z.infer<typeof ScheduledRunOrigin>;
