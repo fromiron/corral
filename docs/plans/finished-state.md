@@ -63,7 +63,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 | ID | 항목 | 주체 | 고칠 명세 | 의존 | 상태 |
 |---|---|---|---|---|---|
 | M1-1 | 사람을 부른 횟수 재기(신뢰한 워크트리 / 원본 폴더 직접 / 새 프로젝트) | 작업자 P | (테스트 지표) | 없음 | 병합됨 |
-| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 서버 리뷰 통과(리뷰어 1: 수락). 통합에서 깨진 옛 자료·재생 샘플 고치는 중 |
+| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 서버 리뷰 통과(리뷰어 1: 수락). 통합에서 깨진 옛 자료와 재생 샘플 고침, 병합됨 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 병합됨. 리뷰: 다시 시작만 다시 짜기, 고치는 중 |
 | M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 서버 리뷰 통과(남은 지적 7은 받지 않음). 통합에서 깨진 0070 재적용 고치는 중 |
