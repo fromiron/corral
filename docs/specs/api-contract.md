@@ -175,6 +175,9 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | POST /sessions/:id/feedback/text, POST /sessions/:id/feedback | `{commentIds}` / 보낸 결과 | 의견 묶음의 본문과, 지시·새 Run으로 보낸 기록 |
 | GET·POST /sessions/:id/decisions | `{from, to, decision, note}` | 승인·수정 요청. Paddock이 바뀌면 `stale`. Studio는 정확한 from/to가 같은 판단만 현재 비교의 판단으로 표시 |
 | GET /sessions/:id/integration-plan?decisionId= | — | 파일별 apply·skip·conflict |
+| GET /sessions/:id/runs/:runId/result-bundle | — | [끝난 요청의 결과 묶음](features/proof-brief.md#끝난-요청의-결과-묶음) |
+| GET /sessions/:id/integration-plan?runId= | — | 승인 전 [실행 범위의 계획](#실행-범위의-원본-반영) |
+| POST /sessions/:id/integrations · GET /sessions/:id/integrations/:operationId | 실행 범위 명령 / — | 한 번에 승인·반영하고 같은 작업 ID로 결과를 읽음 |
 | GET·POST /sessions/:id/integrations, POST …/:integrationId/revert | `{decisionId}` | 원본 폴더 반영·되돌리기, 파일별 결과 |
 | GET /projects/:id/inbox | — | 사람이 처리할 항목(결정 대기·대기열·결과 모르는 쓰기·반영 문제·검증 실패·검토 뒤 쓰기). `kind: uncertain_terminal`은 현재 세션·binding·사본 세대와 일치하며 종료 미확인 writer를 보유한 터미널이고 `terminalId`를 포함한다. 이 식별자는 제어 화면 탐색용이며 명령 권한이 아니다. 다른 kind는 `terminalId`를 갖지 않는다. |
 | GET /projects/:id/session-evidence | — | 보관하지 않은 세션마다 가장 최근 검사·검토 판단·반영 기록의 요약. 읽기 전용이며 필드와 규칙은 [세션 증거 요약](features/session-evidence.md)이 정한다. 요청 본문·경로·검사 출력·판단 메모를 담지 않는다. |
@@ -230,6 +233,26 @@ SSE는 영속 이벤트(`event: domain`, `id: runSeq`) 외에 모델 출력 조�
 `POST /runs`는 `CreateRunRequest`만 받는다(정의 본문을 직접 보내면 400). 같은 commandId의 재전송은 200과 처음 receipt, 새 Run은 201이다. 두 번째 활성 Run은 409 `RUN_ALREADY_ACTIVE`다. `PUT /corrals/:id`는 `If-Match`에 기준 definition revision이 없으면 400, 다르면 409 `REVISION_CONFLICT`다. 명령 응답의 HTTP 상태는 receipt를 따른다: 거절은 오류 코드의 상태, `accepted`·`queued`는 202, 그 밖은 200이다.
 
 SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 event는 재적용하지 않는다. Last-Event-ID와 after가 충돌하면 서버 계약으로 하나를 선택하고 오류/우선순위를 문서화한다. 첫 구현은 Last-Event-ID가 유효하면 우선한다. 범위 밖 cursor·다른 Run cursor는 400이다.
+
+### 실행 범위의 원본 반영
+
+1. `GET /api/v1/sessions/:id/integration-plan?runId=R`은 결정을 요구하거나 만들지 않는다. query는 runId 또는 기존 decisionId 중 하나다. 200 응답은 `{scope:{kind:'run',runId,from,to},target:WorkspaceTarget,copyTree,originalsHash,files}`이다. from/to는 R의 시작·끝 Git tree, target은 그 사본의 hostId·projectId·bindingId·sessionId·copyGeneration, copyTree는 **이번 미리보기 때** 실제 사본 tree다. 후속 실행이 이미 끝난 경우에도 from/to는 예전 그대로다. 두 snapshot 모두 그 세대의 기록임을 입증해야 한다. 증거가 없는 과거 사본을 현재 세대로 간주하지 않는다.
+2. files는 이 구간에 달라진 전체 경로의 `{path,action:'write'|'delete',outcome:'apply'|'skip'|'conflict',reason:null|'original_changed'|'unsupported'}`이다. 경로는 프로젝트 상대 경로이고 rename은 삭제와 추가다. 일반 파일은 내용 SHA-256, Git 실행 비트와 존재 여부를 비교한다. 끝 상태와 같으면 skip, 시작 상태와 같으면 apply, 그 밖에는 conflict다. 링크·gitlink·지원하지 않는 종류와 경로는 절대 따라가거나 쓰지 않는다. `originalsHash`는 이 경로만 Git 경로 바이트 순으로 정렬한 `{path,kind,hash,mode}[]`의 canonicalJson UTF-8에 대한 SHA-256 소문자 hex다. kind는 file/absent/unsupported, hash는 일반 파일 바이트의 SHA-256, mode는 100644 또는 100755 문자열이며 파일이 아니면 둘 다 null이다. 원본을 읽을 수 없는 실패를 absent로 판정하지 않는다. 호출자는 받은 값을 그대로 돌려준다.
+3. `POST /api/v1/sessions/:id/integrations`의 실행 범위 본문은 `{operationId,scope,target,copyTree,originalsHash}`다. 세션·실행 소속, 신뢰한 원본과 사본 계보를 검증한다. Coordinator의 파일 복원 접수와 같은 사본 및 원본 writer 경계에서 실제 세대·바인딩·실행 tree 두 개·copyTree·대상 원본 지문을 다시 확인한다. 직접 모드의 명령과 다른 세션의 반영도 같은 원본을 쓰면 열린 writer를 확인하고 직렬화한다. 새 쓰기 Run과 반영 중 먼저 접수된 쪽이 그 대상에서 끝나거나 복구될 때까지 다른 쓰기는 진행하지 않는다. 비교가 달라졌으면 해당 충돌을 먼저 돌려준다. 비교가 일치해도 apply 행이 없으면 nothing_to_apply다. 두 경우 모두 승인·체크포인트·파일 쓰기 전에 거절한다. 대상 밖 원본 파일만 바뀐 것은 거절 사유가 아니다.
+4. 새 명령을 받으면 operationId·정규화한 **요청 자체**의 hash, 승인 결정과 그 계획의 모든 행을 한 트랜잭션에 남긴다. 각 행에 동의 때 관측한 원본 상태와 원하는 사후 상태를 보존한다. 동의 증거가 영속화되기 전에는 원본을 쓰지 않는다. 원본의 기존 before_restore 체크포인트를 확보한 뒤 apply 행마다 쓰기 직전 대상 종류·해시·모드를 재확인한다. 예상과 다르면 그 파일은 충돌로 남긴다. Corral 밖의 편집기까지 파일 검사와 rename 사이에서 잠근다는 보장은 없다. 이미 같은 파일과 미리 본 충돌은 쓰지 않는다. 파일은 쓰기 전 pending, 완료를 확인한 뒤 applied로 기록한다. 한 파일이 실패해도 성공한 파일을 숨기거나 자동으로 되돌리지 않는다.
+5. 최초 접수는 201, 동일 ID·동일 본문의 동시 또는 늦은 재전송은 200과 같은 영수증을 준다. 같은 ID로 도착한 명령은 하나만 접수한다. 진행 중인 같은 POST는 최초 호출의 결과를 기다리고 GET은 진행 상태를 돌려준다. 먼저 소속과 원래 요청 hash를 확인한 뒤 저장된 결과를 읽으므로 재전송은 이미 바뀐 원본이나 사본 때문에 새 명령이 되지 않는다. `GET /api/v1/sessions/:id/integrations/:operationId`는 200과 같은 영수증이다. 응답을 잃으면 같은 ID로 조회·재전송한다. 전송 전 취소에는 효과가 없고, 접수 뒤 연결을 끊어도 동의를 취소하거나 새 작업을 만들지 않는다. 중단된 프로세스가 확인을 남기지 못한 파일은 uncertain이며 현재 바이트가 같다는 이유로 그 명령이 썼다고 하지 않는다. 파일 교체 후 결과 기록에 실패한 경우에도 failed나 applied로 단정하지 않는다. 조회·재전송은 쓰기를 다시 실행하지 않는다. 작성자가 종료됐음을 확인한 뒤 실제 원본과 체크포인트를 비교해 새 계획을 선택할 수 있다.
+6. 영수증은 `{operationId,integrationId,approval:{decisionId,scope,target,copyTree,originalsHash,approvedAt,files},state,files,beforeCheckpointId}`다. integrationId는 operationId다. approval.files는 미리 본 행 그대로이며 이후 실패·되돌리기로 바뀌지 않는다. 결과 files는 같은 경로·action 각각의 `{path,action,outcome,reason}`이다. outcome은 pending/applied/skipped/conflict/failed/uncertain, reason은 null 또는 original_changed/unsupported/write_failed/checkpoint_failed/interrupted다. beforeCheckpointId는 확보 전에는 null이다. state는 applying, applied(모두 applied/skipped), partial(쓴 파일과 충돌·실패가 함께 있음), conflict(쓴 파일 없이 충돌만), failed(쓴 파일 없이 확정 실패), uncertain(쓰기 여부 미확인)이다. 승인 후 체크포인트 확보에 실패하면 쓸 예정이던 행은 failed/checkpoint_failed, beforeCheckpointId는 null이다. 실제 쓰기가 실패하면 해당 행은 failed/write_failed다. 어느 경우든 승인과 실패 결과를 함께 읽는다. 기존 되돌리기는 실제 applied 파일의 사후 해시를 검사하며 원래 영수증의 동의·쓰기 증거를 보존한다.
+7. `POST /sessions/:id/decisions`의 승인만 하는 요청은 결정을 남긴다. 묶음에서는 기존 본문에 runId와 expectedCopyGeneration을 함께 보내 실행·tree 두 개·세대를 고정한다. 실행 범위 결정은 기존 `?decisionId=` 또는 `POST /integrations {decisionId}`로 사본 전체 반영에 쓸 수 없다. 기존 세션 범위 승인은 기존 세션 전체 계획을 따른다.
+
+| HTTP · error.code | 조건과 다음 행동 |
+| --- | --- |
+| 400 SCHEMA_INVALID | 잘못된 본문·두 범위를 섞은 query. 요청을 고친다. |
+| 404 TARGET_NOT_FOUND | 세션에 속하지 않는 Run·영수증. 세션의 기록을 다시 읽는다. 분실 응답의 ID가 아직 없으면 같은 본문·ID로 재전송한다. |
+| 403 CAPABILITY_DENIED | 신뢰·쓰기 권한이 없거나 직접 모드·읽기 전용 PR 사본이다. 원래 대상과 권한을 확인한다. |
+| 409 RUN_ALREADY_ACTIVE | 실행 결과가 아직 없거나 쓰기 대상이 사용 중이다. 기존 owner가 있으면 그 상태를 읽고 끝난 뒤 계획을 확인한다. |
+| 409 REVISION_CONFLICT | reason은 copy_changed, original_changed, snapshot_unavailable, nothing_to_apply, scope_mismatch 중 하나다. 대상·계획을 다시 읽고 변경 범위를 확인한다. 기록이 없는 과거 tree를 현재 tree로 대체하지 않는다. 이미 같으면 끝이다. |
+| 409 IDEMPOTENCY_CONFLICT | 같은 ID를 다른 요청에 썼다. 기존 영수증을 읽고 다른 동의에는 새 ID를 쓴다. |
+| 503 STORAGE_UNAVAILABLE | 접수 확정 여부를 알 수 없다. 같은 ID로 영수증을 확인한다. 접수 뒤 확정한 파일 실패·충돌은 위 영수증의 결과다. |
 
 ### 대화 정리·검색과 작업공간 조회
 

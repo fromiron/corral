@@ -22,6 +22,22 @@
 
 PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(head 커밋, base 브랜치·커밋, merge base 커밋, 두 tree)를 보낸다. 호스트는 기록 직전에 이 값들을 현재 사본의 고정 비교와 대조한다. PR 갱신 뒤 앞선 화면의 판단이 도착하면 두 tree가 같아도 `REVISION_CONFLICT`를 반환하고 판단을 기록하지 않는다.
 
+## 끝난 요청의 결과 묶음
+
+인증된 로컬 조회 `GET /api/v1/sessions/:sessionId/runs/:runId/result-bundle`은 한 Run의 기록을 조합한다. 다음 요청이 끝나거나 같은 세션의 사본을 다시 만들어도 그쪽 자료로 채우지 않는다. Coordinator가 기록한 종료 상태가 없으면 409 `RUN_ALREADY_ACTIVE`, 그 세션의 Run이 아니면 404 `TARGET_NOT_FOUND`다. 종료 직후 진행 중인 끝 snapshot 기록을 기다릴 수 있다. 기록이 없으면 지금 폴더를 다시 찍어 과거 결과로 삼지 않는다.
+
+| 필드 | 근거와 값 |
+| --- | --- |
+| `sessionId, runId, status` | 실행의 소속과 Coordinator projection의 종료 상태 `succeeded, failed, cancelled, interrupted`. 실패하거나 취소돼도 그동안 관측한 변경은 보인다. |
+| `source` | 요청 당시의 `worktree, direct, pr_review, none`. Run 접수 때 고정한 대상(사본이면 WorkspaceTarget)과 계보에서 읽는다. 과거 기록으로 대상을 확인할 수 없으면 null이다. 사후에 워크트리가 생겼다는 이유로 직접 모드의 실행을 바꾸지 않는다. |
+| `changes` | 워크트리 및 PR 검토는 `{kind:'snapshot',from,to,files:FileChangeView[]}`. 세션과 실행이 일치하는 시작·끝 snapshot을 기존 실행 범위 diff로 읽는다. 실행 구간 안에서 관측한 변화이며 같은 시간의 사람 편집도 들어갈 수 있다. 같은 두 tree의 빈 배열은 실제 변경 없음이다. 기록을 증명할 수 없으면 `{kind:'unavailable',reason:'no_workspace'\|'snapshot_missing'\|'copy_replaced'\|'direct_evidence_missing'}`이다. 직접 모드는 `{kind:'direct_commands',files:JoinPath[],incomplete:boolean}`으로 해당 Run의 명령이 기록한 `{path,before,after}`만 싣는다. before와 after는 `{mode,oid}`이고 존재하지 않은 쪽은 null이다. 경로별로 처음부터 끝까지 이어지는 증거를 합치고 되돌아간 경로는 뺀다. 끝나지 않았거나 이어지지 않는 경로는 빼고 incomplete로 표시한다. 새 파일 스캔은 하지 않는다. |
+| `checks[]` | 저장된 검사 정의의 이름과 VerificationReport의 `verificationId,commandId,name,tree,state,verdict`, 그리고 `match:'run'\|'end_tree'`. 이 Run 소유의 검사는 실제 검사 tree로 싣고, 수동 검사는 같은 세션의 결과 끝 tree가 정확히 맞을 때만 end_tree로 싣는다. 다른 Run 소유의 검사는 tree가 같아도 제외한다. 합격은 검사한 tree에만 해당한다. 늦게 끝난 해당 검사는 다음 조회에 반영한다. 빈 배열은 해당 기록 없음이다. |
+| `criteria` | `{versionId,rows,latestVerdict}`. 이 Run의 snapshot·정의에서 시작해 해당 실행 또는 반복에 실제 적용된 기준 패치만 순서대로 반영한다. versionId는 그 최종 적용 판(기록이 없으면 null)이다. rows와 latestVerdict는 그 판에 연결된 검토·반대 지적·근거로 만든 기존 CriteriaMatrixBlock의 행과 전체 판정이다. 연결된 검사는 위의 출처 규칙을 따른다. 줄이 없으면 빈 배열, 판정이 없으면 null이다. 기준이 있다는 것만으로 기준별 통과나 목표 달성을 추정하지 않는다. |
+| `captures[]` | 실제 저장된 VisualCapturePair. 같은 세션의 정확한 `baseTree=from, headTree=to`에서 해당 revision에 등록된 시나리오가 같은 viewport·theme로 양쪽 이미지를 완료한 쌍만 싣는다. 당시 revision·캡처 ID·출처를 유지한다. 같은 tree 쌍을 찍은 증거는 그 Run이 직접 캡처했다는 뜻이 아니다. 다른 쌍의 나중 캡처가 앞선 일치 기록을 가리지 않는다. 일치하는 쌍이 없거나 한쪽만 있으면 빈 배열이다. 이미지는 기존 인증된 이미지 조회로 연다. |
+| `restorePoint` | 해당 세션·Run의 준비된 `before_run` 파일 체크포인트에서 `{checkpointId,manifestHash,target:'working_copy'\|'original'}`을 읽는다. 없거나 만료됐으면 null이다. 같은 tree의 다른 Run 지점이나 나중 지시의 before_request를 대신 쓰지 않는다. |
+
+조회는 새 판단·검사·캡처·체크포인트·공개 proof를 만들지 않고 Run의 상태나 사용량을 바꾸지 않는다. 이 로컬 응답을 공개 이벤트나 내보내기에 복제하지 않는다. 공개 기록에는 로컬 경로, 요청·답변·판단 본문, 검사 출력과 이미지가 들어가지 않는다.
+
 ## 추가 블록의 근거
 
 `ProofBriefService.view`는 등록된 검사에서 얻은 지표를 먼저 싣고 최신 실행에서 제출된 텍스트 산출물의 시각 블록을 이어 싣는다. 합계는 12개까지다.
