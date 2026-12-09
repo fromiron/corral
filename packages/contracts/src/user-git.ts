@@ -2,11 +2,34 @@ import { z } from 'zod';
 import type { ErrorCode } from './errors.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
+import { isGitBranchName } from './pull-requests.ts';
 import { type WorkbenchOperation, WorkspaceTarget } from './workbench.ts';
 
 export const GitOid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export type GitOid = z.infer<typeof GitOid>;
 
+export const GitBranchRef = z
+  .string()
+  .max(1024)
+  .refine((ref) => {
+    if (ref.startsWith('refs/heads/')) return isGitBranchName(ref.slice('refs/heads/'.length));
+    if (!ref.startsWith('refs/remotes/')) return false;
+    const name = ref.slice('refs/remotes/'.length);
+    return name.includes('/') && isGitBranchName(name) && !name.endsWith('/HEAD');
+  });
+export const GitRefPageQuery = z.strictObject({
+  offset: z.coerce.number().int().min(0).max(10000).default(0),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export type GitRefPageQuery = z.infer<typeof GitRefPageQuery>;
+export interface GitRefPage {
+  refs: { ref: string; commit: string }[];
+  nextOffset: number | null;
+  truncated: boolean;
+}
+export const CreateSessionWorktree = z
+  .strictObject({ baseRef: GitBranchRef.optional() })
+  .default({});
 export const UserGitTarget = z.discriminatedUnion('kind', [
   WorkspaceTarget.extend({ kind: z.literal('session') }),
   WorkspaceTarget.pick({ hostId: true, projectId: true, bindingId: true }).extend({

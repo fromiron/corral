@@ -24,6 +24,7 @@ import {
   CorralDefinitionDraft,
   CreatePrReviewSessionRequest,
   CreateRunRequest,
+  CreateSessionWorktree,
   canonicalJson,
   currentAutoReasoning,
   type DecisionCancellation,
@@ -32,6 +33,7 @@ import {
   type GitCommitMessageProposal,
   GitCommitMessageProposalRequest,
   GitDiffRequest,
+  GitRefPageQuery,
   GitWriteCommand,
   HarnessBindingRef,
   HunkPlanRequest,
@@ -3144,6 +3146,15 @@ async function createCorralServer(
     ['project', '/api/v1/projects/:id/workspace'],
     ['session', '/api/v1/sessions/:id/worktree'],
   ] as const) {
+    app.get<{ Params: { id: string } }>(`${base}/git/refs`, async (request, reply) => {
+      const query = GitRefPageQuery.safeParse(request.query);
+      if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'invalid_ref_page');
+      try {
+        return await files.gitRefs({ kind, id: request.params.id }, query.data);
+      } catch (error) {
+        return gitFail(reply, error);
+      }
+    });
     app.get<{ Params: { id: string } }>(`${base}/git/status`, async (request, reply) => {
       if (!z.strictObject({}).safeParse(request.query).success)
         return fail(reply, 'SCHEMA_INVALID', 'Git status takes no query parameters');
@@ -3381,8 +3392,10 @@ async function createCorralServer(
   app.post<SessionParams>('/api/v1/sessions/:sessionId/worktree', async (request, reply) => {
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
+    const body = parse(CreateSessionWorktree, request, reply);
+    if (!body) return reply;
     try {
-      await files.createWorktree(session.sessionId, session.projectId);
+      await files.createWorktree(session.sessionId, session.projectId, undefined, body);
       await files.setupNewCopy(session.sessionId);
       return reply.code(201).send({ worktree: files.worktreeView(session.sessionId) });
     } catch (error) {

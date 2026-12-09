@@ -77,6 +77,7 @@ import {
   GitHunksRequest,
   GitHunkWrite,
   type GitOperation,
+  type GitRefPageQuery,
   type GitSequence,
   GitSequenceCommand,
   type GitSequenceState,
@@ -219,6 +220,7 @@ import {
   rebaseStart,
   rewrittenPush,
 } from './user-git-lease.ts';
+import { readGitRefs, resolveGitBranch } from './user-git-refs.ts';
 import {
   planGitSequence,
   readGitConflict,
@@ -1709,7 +1711,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit?: string,
-    options: { branchTitle?: string; draft?: boolean } = {},
+    options: { branchTitle?: string; draft?: boolean; baseRef?: string } = {},
   ): Promise<WorktreeView> {
     await this.prepareWorktree(sessionId, projectId, baseCommit, options);
     return this.worktreeView(sessionId) as WorktreeView;
@@ -1719,7 +1721,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit: string | undefined,
-    options: { branchTitle?: string; draft?: boolean },
+    options: { branchTitle?: string; draft?: boolean; baseRef?: string },
     remember?: (copy: PreparedScheduleCopy) => void,
   ) {
     this.assertReviewWritable(sessionId);
@@ -1736,6 +1738,7 @@ export class WorkspaceService implements FileTools {
       throw new WorkspaceError('REVISION_CONFLICT', 'this session already has a working copy');
     const protectedCheckout = options.draft || hasReviewOrigin(this.db, sessionId);
     const env = protectedCheckout ? await this.draftGitEnvironment(binding.root_path) : undefined;
+    if (options.baseRef) baseCommit = await resolveGitBranch(binding.root_path, options.baseRef);
     let head: string;
     try {
       head = await gitText(
@@ -4810,6 +4813,11 @@ export class WorkspaceService implements FileTools {
       await this.assertCommitMessageTarget(sessionId, request);
       return prompt;
     });
+  }
+
+  async gitRefs(scope: FileBrowseScope, input: GitRefPageQuery) {
+    const root = await this.userGitRoot(scope);
+    return readGitRefs(root, input);
   }
 
   async gitStatus(scope: FileBrowseScope): Promise<GitStatus> {

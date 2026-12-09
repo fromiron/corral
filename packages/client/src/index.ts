@@ -3066,6 +3066,13 @@ export class WorkspacesApi {
     const id = encodeURIComponent(scope.id);
     return scope.kind === 'project' ? `/projects/${id}/workspace` : `/sessions/${id}/worktree`;
   }
+  gitRefs?(
+    scope: FileBrowseScope,
+    offset = 0,
+    limit = 50,
+  ): Promise<import('@corral/contracts').GitRefPage> {
+    return this.send(`${this.browsePath(scope)}/git/refs?offset=${offset}&limit=${limit}`);
+  }
   gitStatus(scope: FileBrowseScope): Promise<GitStatus> {
     return this.send(`${this.browsePath(scope)}/git/status`);
   }
@@ -3409,9 +3416,9 @@ export class WorkspacesApi {
     const s = encodeURIComponent(sessionId);
     return (await this.send<{ worktree: WorktreeView | null }>(`/sessions/${s}/worktree`)).worktree;
   }
-  async createWorktree(sessionId: string): Promise<WorktreeView> {
+  async createWorktree(sessionId: string, options?: { baseRef?: string }): Promise<WorktreeView> {
     const s = encodeURIComponent(sessionId);
-    return (await this.send<{ worktree: WorktreeView }>(`/sessions/${s}/worktree`, 'POST'))
+    return (await this.send<{ worktree: WorktreeView }>(`/sessions/${s}/worktree`, 'POST', options))
       .worktree;
   }
   openSubSession(parentId: string, request: SubSessionRequest): Promise<{ sessionId: string }> {

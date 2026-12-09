@@ -1390,3 +1390,73 @@ it('merges only the observed checked session push and leaves branch deletion to 
   expect((await request('delete-branch', 'delete_once')).body).toEqual({ number, branch });
   expect(writes).toHaveLength(2);
 });
+
+it('lists branch candidates and pins a new copy and its apply baseline to the selected history', async () => {
+  const f = await fixture({ clock: new FakeClock() }, true);
+  const initial = git(f.original, 'rev-parse', 'HEAD').toString().trim();
+  git(f.original, 'switch', '-qc', 'feature-base');
+  writeFileSync(join(f.original, 'feature.txt'), 'feature only\n');
+  git(f.original, 'add', '.');
+  git(f.original, 'commit', '-qm', 'Feature base');
+  const selected = git(f.original, 'rev-parse', 'HEAD').toString().trim(),
+    tree = git(f.original, 'rev-parse', 'HEAD^{tree}').toString().trim();
+  git(f.original, 'update-ref', 'refs/remotes/origin/feature-base', selected);
+  git(f.original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feature-base');
+  git(f.original, 'switch', '--detach', initial);
+  git(f.original, 'tag', 'ambiguous', selected);
+  const result = await f.repository.createSession({ projectId: 'default', title: 'Chosen branch' });
+  assert(result.ok);
+  const id = result.session.sessionId;
+  const post = async (body: unknown) =>
+    f.call(f.server.url + '/api/v1/sessions/' + id + '/worktree', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const refs = await f.request(f.prefix + '/refs?limit=2');
+  expect.soft(refs.status).toBe(200);
+  if (refs.ok) {
+    const rows: { ref: string; commit: string }[] = [];
+    let page = await refs.json();
+    while (true) {
+      expect(page.refs.length).toBeLessThanOrEqual(2);
+      rows.push(...page.refs);
+      if (page.nextOffset === null) break;
+      page = await (await f.request(f.prefix + '/refs?limit=2&offset=' + page.nextOffset)).json();
+    }
+    expect(rows).toContainEqual({ ref: 'refs/heads/feature-base', commit: selected });
+    expect(rows).toContainEqual({ ref: 'refs/remotes/origin/feature-base', commit: selected });
+    expect(rows.some((r) => r.ref.endsWith('/HEAD') || r.ref.startsWith('refs/tags'))).toBe(false);
+  }
+  for (const [ref, code] of [
+    ['HEAD~1', 'SCHEMA_INVALID'],
+    ['refs/tags/ambiguous', 'SCHEMA_INVALID'],
+    ['refs/heads/missing', 'TARGET_NOT_FOUND'],
+  ]) {
+    const invalid = await post({ baseRef: ref });
+    expect(await invalid.json()).toMatchObject({ error: { code } });
+    expect(await f.workspaces.worktree(id)).toBeNull();
+  }
+  const made = await post({ baseRef: 'refs/remotes/origin/feature-base' });
+  expect(made.status).toBe(201);
+  expect(await made.json()).toMatchObject({ worktree: { baseCommit: selected } });
+  const path = join(f.root, 'copies', f.binding.bindingId, id);
+  expect(readFileSync(join(path, 'feature.txt'), 'utf8')).toBe('feature only\n');
+  git(f.original, 'update-ref', 'refs/remotes/origin/feature-base', initial);
+  expect((await f.workspaces.worktree(id))?.baseCommit).toBe(selected);
+  const db = openDatabase(join(f.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    expect(
+      db
+        .prepare('SELECT common_tree,initial_tree FROM result_copy_lineage WHERE session_id=?')
+        .get(id),
+    ).toEqual({
+      initial_tree: tree,
+      common_tree: git(f.original, 'rev-parse', initial + '^{tree}')
+        .toString()
+        .trim(),
+    });
+  } finally {
+    db.close();
+  }
+});
