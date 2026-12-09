@@ -24,11 +24,13 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
   const list = useRef<HTMLUListElement>(null);
   const results = findSettings(query, {
     desktop: Boolean(desktop),
+    server: services.mode === 'server',
     project: Boolean(navigation.projectId && services.workspaces),
     serverVersion: Boolean(services.serverVersion),
     models: Boolean(services.models && services.live),
     tools: Boolean(services.harnesses),
   });
+  const sections = [...new Set(results.map((item) => item.section))];
   const choose = async (item: (typeof results)[number]) => {
     const sameSection = navigation.section === item.section;
     if (
@@ -90,13 +92,13 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
         <div className="absolute inset-x-0 top-full mt-1 max-h-72 overflow-auto rounded-lg border border-border bg-background p-1 shadow-lg">
           {results.length ? (
             <ul ref={list} className="m-0 list-none p-0">
-              {Array.from(
-                Map.groupBy(results, (item) => item.section),
-                ([section, items]) => (
-                  <li key={section}>
-                    <p className="mx-2 my-1 text-caption text-muted-foreground">{label(section)}</p>
-                    <ul className="m-0 list-none p-0">
-                      {items.map((item) => (
+              {sections.map((section) => (
+                <li key={section}>
+                  <p className="mx-2 my-1 text-caption text-muted-foreground">{label(section)}</p>
+                  <ul className="m-0 list-none p-0">
+                    {results
+                      .filter((item) => item.section === section)
+                      .map((item) => (
                         <li key={item.id}>
                           <Button
                             variant="ghost"
@@ -109,10 +111,9 @@ export function SettingsFind({ reopenGeneral }: { reopenGeneral: () => void }) {
                           </Button>
                         </li>
                       ))}
-                    </ul>
-                  </li>
-                ),
-              )}
+                  </ul>
+                </li>
+              ))}
             </ul>
           ) : (
             <p role="status" className="m-2 text-ui text-muted-foreground">

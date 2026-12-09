@@ -12,6 +12,7 @@ interface SettingRow {
 }
 interface Availability {
   desktop: boolean;
+  server: boolean;
   project: boolean;
   serverVersion: boolean;
   models: boolean;
@@ -40,6 +41,16 @@ export function findSettings(query: string, available: Availability): SettingRow
     row('density', 'general', (m) => m.Preferences.density, 'compact spacing 간격 밀도'),
     row('send-key', 'general', (m) => m.Desktop.sendKey, 'enter return composer 줄바꿈 보내기'),
     row('language', 'general', (m) => m.Desktop.language, 'locale english korean 한국어 영어'),
+    ...(available.server
+      ? [
+          row(
+            'personal-permissions',
+            'general',
+            (m) => m.PermissionDefaults.personalTitle,
+            'permissions access trust 권한 신뢰',
+          ),
+        ]
+      : []),
     ...(available.desktop
       ? [
           row('notifications', 'general', (m) => m.Desktop.notifyOn, 'notifications 알림'),
@@ -58,6 +69,16 @@ export function findSettings(query: string, available: Availability): SettingRow
     row('releases', 'about', (m) => m.Desktop.releases, 'update 업데이트'),
     ...(available.project
       ? [
+          ...(available.server
+            ? [
+                row(
+                  'project-permissions',
+                  'workspace',
+                  (m) => m.PermissionDefaults.projectTitle,
+                  'permissions access trust 권한 신뢰',
+                ),
+              ]
+            : []),
           row('folder', 'workspace', (m) => m.Files.pathLabel, 'repository path 저장소 경로'),
           row('reclaim', 'workspace', (m) => m.WorktreeReclaim.title, 'cleanup worktree 사본 정리'),
           row(

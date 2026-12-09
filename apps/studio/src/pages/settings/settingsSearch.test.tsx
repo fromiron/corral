@@ -147,3 +147,30 @@ it('honours the theme editor’s unsaved changes when revealing another general 
     await shell.unmount();
   }
 });
+
+it('opens the project permission row from a Korean search without changing its setting', async () => {
+  const shell = await mountShell(await createShellWorld({ server: true }), [
+    '/projects/default?settings=shortcuts',
+  ]);
+  try {
+    const field = () =>
+      document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
+    await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLInputElement));
+    await enterText(field(), koMessages.PermissionDefaults.projectTitle);
+    const result = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(
+      (b) => b.textContent === enMessages.PermissionDefaults.projectTitle,
+    );
+    assert(result, enMessages.PermissionDefaults.projectTitle);
+    await act(async () => result.click());
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-settings-match')).toBe(
+        'project-permissions',
+      ),
+    );
+    expect(
+      document.activeElement?.querySelector('[data-permission-defaults="project"]'),
+    ).not.toBeNull();
+  } finally {
+    await shell.unmount();
+  }
+});

@@ -97,7 +97,7 @@ export function SettingsPage({
 }) {
   const t = useTranslations('Desktop');
   const tp = useTranslations('Preferences');
-  const { serverVersion } = useServices();
+  const { serverVersion, mode } = useServices();
   const target = useSettingsRowTarget();
   const prefs = usePreferences();
   const { sendKey, notify, density } = prefs;
@@ -195,7 +195,11 @@ export function SettingsPage({
                 />
               </section>
             ) : null}
-            <PermissionDefaults />
+            {mode === 'server' ? (
+              <div {...target('personal-permissions')}>
+                <PermissionDefaults />
+              </div>
+            ) : null}
             <DesktopWorkspace />
           </div>
         ) : section === 'workspace' ? (
@@ -204,7 +208,11 @@ export function SettingsPage({
               <div {...target('folder')}>
                 <WorkFolderSection key={`folder:${project}`} projectId={project} />
               </div>
-              <PermissionDefaults key={`permissions:${project}`} projectId={project} />
+              {mode === 'server' ? (
+                <div {...target('project-permissions')}>
+                  <PermissionDefaults key={`permissions:${project}`} projectId={project} />
+                </div>
+              ) : null}
               <div {...target('reclaim')}>
                 <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               </div>
