@@ -20,7 +20,7 @@
 - `POST /api/v1/schedules/:id/run`은 `{expectedRevision,commandId}`로 회차 하나를 반환한다. 같은 명령과 본문은 편집·삭제·재시작 뒤에도 원래 회차를 돌려준다. 같은 ID로 다른 본문은 `IDEMPOTENCY_CONFLICT`다. 낡은 판은 `REVISION_CONFLICT`, 없는 대상은 `TARGET_NOT_FOUND`, 잘못된 입력은 `SCHEMA_INVALID`다.
 - `GET /api/v1/schedules/:id/occurrences`는 최신 회차부터 `{occurrences,nextCursor}`를 반환한다. `limit`은 1–100(기본 100), `before`는 다음 페이지를 읽을 때 앞 페이지가 준 회차 ID다. 회차에는 예약·판·회차·시작 명령 ID, 수동/자동, 예정 시각 `dueAt`, 발화 시각 `firedAt`, `missedThrough`, `outcome`, `reason`, `errorCode`, `runId`, `sessionId`, `permissionMode`, `permissionModeSource`, 실제 폴더 종류 `target`이 있다. 준비 중에는 결과가 null이다. 시작한 Run의 권한과 출처는 고정된 스냅샷과 일치한다. 시작하지 않았으면 확인할 수 있는 당시 설정만 남기고 실행한 대상·링크·확인할 수 없는 값은 null이다.
 - `started`는 Coordinator가 Run을 수락했다는 뜻이다. `skipped`의 `missed_window`, `previous_running`, `conversation_busy`는 다음 기회를 기다리거나 기존 Run을 여는 경우다. `schedule_paused`, `schedule_edited`, `schedule_deleted`는 변경된 예약을 다시 읽는다. `blocked`의 `project_missing`, `session_missing`, `session_unavailable`, `folder_unavailable`은 대상을 다시 고르고, `folder_untrusted`와 `content_review_required`는 폴더 또는 실행 내용을 검토한다. `setup_failed`, `model_unavailable`, `admission_refused`는 준비 기록·모델 설정·거절 코드를 확인한다. `failed_to_start`의 `host_interrupted`, `start_failed`는 기록을 확인한 뒤 새 명령으로 지금 실행한다.
-- 시각과 판을 함께 확인해 회차를 한 번만 확보한다. 준비가 끝나고 Run을 수락할 때까지 예약 판·대상·점유·신뢰를 다시 확인한다. 호스트가 멈춘 경우 원래 시작 명령에 확정된 Run이 있으면 그 Run과 원래 요청을 연결한다. 시작을 확인할 수 없는 회차는 다시 발사하지 않는다.
+- 시각과 판을 함께 확인해 회차를 한 번만 확보한다. 준비가 끝나고 Run을 수락할 때까지 예약 판·대상·점유·신뢰를 다시 확인한다. 호스트가 멈춘 경우 원래 시작 명령에 확정된 Run이 있으면 그 Run과 원래 요청을 연결한다. 시작을 확인할 수 없는 회차는 다시 발사하지 않는다. Run 수락 뒤 회차 기록을 저장할 수 없으면 `STORAGE_UNAVAILABLE`(503)이다. 저장소가 복구되면 같은 명령이나 호스트 재시작으로 수락된 Run과 원래 대화 항목을 한 번만 연결한다.
 
 ## 수용 시나리오
 

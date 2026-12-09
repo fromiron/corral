@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspacesApi } from '@corral/client';
 import { InProcessTransport, waitForProjection } from '@corral/core';
+import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -41,6 +42,7 @@ async function setup(question = false) {
     ids = new SequentialIdFactory(),
     token = 'schedule_fixture_0123456789abcdef';
   const questionRequested = new Gate();
+  const received = new Gate();
   const open = () =>
     startCorralServer({
       workspace: join(root, 'state'),
@@ -54,6 +56,9 @@ async function setup(question = false) {
         turns: 1,
         collaborate: false,
         appendNotes: false,
+        beforeReply: async () => {
+          received.open();
+        },
         ...(question
           ? {
               script: async (_input, host) => {
@@ -117,6 +122,7 @@ async function setup(question = false) {
     ok,
     call,
     questionRequested,
+    received,
     get server() {
       return server;
     },
@@ -163,7 +169,35 @@ it('publishes fresh worktrees only for accepted runs and records the current pol
     permissionModeSource: 'project',
     target: 'worktree',
   });
-  await s.finish(second.runId);
+  await waitForProjection(new InProcessTransport(s.server.coordinator), second.runId, (p) =>
+    Object.values(p.approvals).some((a) => a.status === 'pending'),
+  );
+  let approvals = 0;
+  const stop = s.server.coordinator.subscribe(second.runId, 0, (event) => {
+    if (event.type !== 'approval.requested') return;
+    const p = s.server.coordinator.getSnapshot(second.runId).projection;
+    if (p.approvals[event.payload.approvalId]?.status !== 'pending') return;
+    const receipt = s.server.coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'approve_' + event.runSeq,
+      runId: second.runId,
+      expectedControlRevision: p.controlRevision,
+      type: 'resolve_approval',
+      payload: {
+        approvalId: event.payload.approvalId,
+        decision: 'approve',
+        subjectVersionId: event.payload.subjectVersionIds[0]!,
+      },
+    });
+    expect(receipt.status).toBe('applied');
+    approvals++;
+  });
+  try {
+    await s.finish(second.runId);
+  } finally {
+    stop();
+  }
+  expect(approvals).toBeGreaterThan(0);
   expect(first.sessionId).not.toBe(second.sessionId);
   expect(s.server.coordinator.getRunSnapshot(second.runId)).toMatchObject({
     permissionMode: 'ask',
@@ -232,8 +266,111 @@ it('an untrusted folder, unreviewed setup and unavailable model produce no fresh
   expect(await s.ok('/sessions?projectId=default')).toEqual([]);
   expect(await s.ok('/sessions?projectId=default&view=titles')).toEqual([]);
   expect(s.server.coordinator.listRuns()).toEqual([]);
-  expect(await s.ok('/projects/default/inbox')).toEqual({ items: [] });
+  expect(await s.ok('/projects/default/inbox')).toEqual([]);
   expect(existsSync(join(s.original, 'ran-setup'))).toBe(false);
+}, 60_000);
+
+it('fires on the injected clock, runs the reviewed setup in its copy and keeps a changed setup out of the next Run', async () => {
+  const s = await setup();
+  await s.files.configure('default', { setupRevision: 0, setupCommand: 'node setup.cjs' });
+  const reviewPath = '/projects/default/shared-config';
+  const review = async () =>
+    s.ok(reviewPath + '/trust', 'POST', { expectedHash: (await s.ok(reviewPath)).diskHash });
+  await review();
+  const sc = await s.ok('/schedules', 'POST', base);
+  const path = '/schedules/' + sc.id;
+  s.clock.advance(60_000);
+  await s.received.wait();
+  const [first] = (await s.ok(path + '/occurrences')).occurrences;
+  expect(first).toMatchObject({
+    manual: false,
+    outcome: 'started',
+    dueAt: s.clock.nowIso(),
+    firedAt: s.clock.nowIso(),
+  });
+  await s.finish(first.runId);
+  const worktrees = () =>
+    execFileSync('git', ['-C', s.original, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => line.slice(9));
+  const copy = worktrees().find((dir) => dir.endsWith(first.sessionId));
+  expect(copy).toBeDefined();
+  expect(existsSync(join(copy!, 'ran-setup'))).toBe(true);
+  expect(existsSync(join(s.original, 'ran-setup'))).toBe(false);
+  const paused = await s.ok(path + '/pause', 'POST', { expectedRevision: sc.revision });
+  s.clock.advance(120_000);
+  expect((await s.ok(path + '/occurrences')).occurrences).toEqual([first]);
+  writeFileSync(
+    join(s.original, 'setup.cjs'),
+    "require('node:fs').writeFileSync('different', 'changed')",
+  );
+  await review();
+  const blocked = await s.ok(path + '/run', 'POST', {
+    expectedRevision: paused.revision,
+    commandId: 'changed_setup',
+  });
+  expect(blocked).toMatchObject({
+    manual: true,
+    outcome: 'blocked',
+    reason: 'content_review_required',
+    runId: null,
+    sessionId: null,
+  });
+  expect(worktrees().sort()).toEqual([s.original, copy].sort());
+  const changed = await s.ok(path, 'PUT', {
+    expectedRevision: paused.revision,
+    draft: { ...base, title: 'Afternoon', destination: { kind: 'new', target: 'direct' } },
+  });
+  const resumed = await s.ok(path + '/resume', 'POST', { expectedRevision: changed.revision });
+  expect(resumed).toMatchObject({
+    enabled: true,
+    title: 'Afternoon',
+    destination: { kind: 'new', target: 'direct' },
+  });
+  expect((await s.call(path, 'DELETE', { expectedRevision: resumed.revision })).status).toBe(204);
+  expect((await s.ok('/schedules')).schedules).toEqual([]);
+  expect((await s.ok(path + '/occurrences')).occurrences).toEqual([blocked, first]);
+  expect(
+    (await s.ok('/sessions?projectId=default')).map((x: { sessionId: string }) => x.sessionId),
+  ).toEqual([first.sessionId]);
+}, 60_000);
+
+it('recovers the admitted Run and its original conversation once when the entry write failed before reopen', async () => {
+  const s = await setup();
+  const sc = await s.ok('/schedules', 'POST', {
+    ...base,
+    destination: { kind: 'new', target: 'direct' },
+  });
+  const db = openDatabase(join(s.root, 'state', '.corral', 'corral.db'));
+  const command = { expectedRevision: 1, commandId: 'interrupted_journal' };
+  try {
+    db.exec(`CREATE TRIGGER pause_schedule_journal BEFORE UPDATE OF entries_json ON work_sessions
+      WHEN json_array_length(NEW.entries_json)>0 BEGIN SELECT RAISE(ABORT,'test_private_write_failure'); END`);
+    const result = await s.call('/schedules/' + sc.id + '/run', 'POST', command);
+    expect(result).toMatchObject({ status: 503, body: { error: { code: 'STORAGE_UNAVAILABLE' } } });
+    expect(JSON.stringify(result)).not.toContain('test_private_write_failure');
+    const [run] = s.server.coordinator.listRuns();
+    expect(run?.sessionId).toBeTruthy();
+    if (!run) throw new Error('The Run was not retained');
+    await s.finish(run.runId);
+    db.exec('DROP TRIGGER pause_schedule_journal');
+    await s.reopen();
+    const original = await s.ok('/schedules/' + sc.id + '/run', 'POST', command);
+    expect(original).toMatchObject({
+      outcome: 'started',
+      runId: run.runId,
+      sessionId: run.sessionId,
+      target: 'direct',
+    });
+    expect((await s.ok('/sessions/' + run.sessionId)).entries).toMatchObject([
+      { runId: run.runId, text: base.request.brief },
+    ]);
+    expect((await s.ok('/schedules/' + sc.id + '/occurrences')).occurrences).toEqual([original]);
+    expect(s.server.coordinator.listRuns()).toHaveLength(1);
+  } finally {
+    db.close();
+  }
 }, 60_000);
 
 it('uses a fixed direct conversation’s own choice, leaves its ordinary question open and skips the next occurrence without touching its queue', async () => {

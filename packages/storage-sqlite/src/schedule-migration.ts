@@ -35,7 +35,10 @@ export const RUN_SCHEDULES_MIGRATION = {
     definition_json TEXT NOT NULL CHECK(json_valid(definition_json)),
     occurrence_json TEXT NOT NULL CHECK(json_valid(occurrence_json)),
     preparation_json TEXT CHECK(json_valid(preparation_json)),
+    admitted_target TEXT CHECK(admitted_target IN ('worktree','direct')),
     UNIQUE(schedule_id,occurrence_key)
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS scheduled_run_history ON scheduled_run_occurrences(schedule_id);`,
+  CREATE INDEX IF NOT EXISTS scheduled_run_history ON scheduled_run_occurrences(schedule_id);
+  CREATE INDEX IF NOT EXISTS scheduled_run_pending ON scheduled_run_occurrences(schedule_id)
+    WHERE json_extract(occurrence_json,'$.outcome') IS NULL;`,
 };

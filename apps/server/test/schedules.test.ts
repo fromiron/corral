@@ -200,6 +200,26 @@ it('records a busy earlier occurrence and an independently occupied conversation
   expect(s.started).toHaveLength(1);
 });
 
+it('records the next due occurrence while an earlier request is still preparing', async () => {
+  const s = fixture();
+  const sc = s.service.create({ ...draft, rule: { kind: 'interval', everyMs: 60_000 } });
+  const gate = s.hold();
+  s.set('2026-10-19T08:01:00.000Z');
+  const first = s.service.tick();
+  s.set('2026-10-19T08:02:00.000Z');
+  const second = s.service.tick();
+  try {
+    expect(s.service.history(sc.id).occurrences).toMatchObject([
+      { reason: 'previous_running', outcome: 'skipped' },
+      { outcome: null },
+    ]);
+  } finally {
+    gate.open();
+    await Promise.all([first, second]);
+  }
+  expect(s.started).toHaveLength(1);
+});
+
 it.each(['pause', 'edit', 'delete'] as const)(
   'does not admit an old request if %s wins while its due fire is preparing',
   async (change) => {
