@@ -82,6 +82,7 @@ export {
   PanelRight,
   PanelRightClose,
   PanelRightOpen,
+  Paperclip,
   Pause,
   Pencil,
   Pin,

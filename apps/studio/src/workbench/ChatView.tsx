@@ -17,6 +17,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 're
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { CenteredEmptyContext } from './centeredEmpty.ts';
+import { FileDropContext, useFileDropArea } from './fileDrop.ts';
 import { READING_TOP_PAD, readingLanding } from './ported/readingLanding.ts';
 import { changePreferences, preferences } from './preferences.ts';
 
@@ -250,6 +251,7 @@ export function ChatView({
   // With a timeline in view, the composer lies over its bottom edge instead of below it.
   const floating = !centered && !expandedHeader;
   const view = useRef<HTMLDivElement>(null);
+  const fileDrop = useFileDropArea();
   const surface = useRef<HTMLDivElement>(null);
   const timeline = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -748,6 +750,7 @@ export function ChatView({
       ref={view}
       data-chat-view
       data-empty-centered={centered || undefined}
+      {...fileDrop.handlers}
       className={`relative flex h-full min-h-0 min-w-0 flex-1 flex-col ${centered ? 'overflow-y-auto' : 'overflow-clip'}`}
     >
       {/* Expanded records read in their own area, and an empty session keeps its notices at
@@ -979,7 +982,7 @@ export function ChatView({
         <div className="-m-1 min-h-0 overflow-y-auto overscroll-contain p-1">
           <div className="mx-auto w-full max-w-(--chat-composer-width)">
             <CenteredEmptyContext.Provider value={centered}>
-              {composer}
+              <FileDropContext.Provider value={fileDrop.drop}>{composer}</FileDropContext.Provider>
             </CenteredEmptyContext.Provider>
           </div>
         </div>

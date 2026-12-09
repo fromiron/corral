@@ -806,7 +806,7 @@
     "apps/studio/src/workbench/session/WorkTab.tsx": 33,
     "apps/studio/src/workbench/session/composer/AdvisorControl.tsx": 20,
     "apps/studio/src/workbench/session/composer/ComposerCard.tsx": 43,
-    "apps/studio/src/workbench/session/composer/ComposerNotices.tsx": 17,
+    "apps/studio/src/workbench/session/composer/ComposerNotices.tsx": 14,
     "apps/studio/src/workbench/session/composer/ComposerTools.tsx": 15,
     "apps/studio/src/workbench/session/composer/SendControls.tsx": 46,
     "apps/studio/src/workbench/session/composer/availability.ts": 14,
