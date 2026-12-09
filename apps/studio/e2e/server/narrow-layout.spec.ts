@@ -307,14 +307,10 @@ test('line navigation reveals the selection above the bottom dock', async ({
   await page.getByRole('option', { name: 'Contents', exact: true }).click();
   for (const line of [7, 9]) {
     await showTree(page);
-    await page
-      .getByRole('textbox', { name: 'Find text in files', exact: true })
-      .fill(`layout marker ${line}`);
-    await page
-      .getByTestId('file-panel')
-      .getByRole('button', { name: 'Search', exact: true })
-      .click();
-    await page.getByRole('button', { name: `Open README.md:${line}`, exact: true }).click();
+    const query = page.getByRole('combobox', { name: 'Find text in files', exact: true });
+    await query.fill(`layout marker ${line}`);
+    await query.press('Enter');
+    await page.getByRole('option', { name: `Open README.md:${line}`, exact: true }).click();
     await expectLine(line);
   }
   // Go to lines lives in the document's more menu and opens a small range popover.

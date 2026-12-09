@@ -369,12 +369,15 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
   await expect(runGoing(page)).toBeVisible({ timeout: 20_000 });
   await openActivity(page);
   const rows = page.getByTestId('activity-bar').locator('[data-activity-role]');
-  // Two open executions of one role are told apart by their place.
+  // Two open executions of one role are told apart by their place: the task's name, or its number.
   await expect
     .poll(
       () =>
         rows.evaluateAll(
-          (items) => items.filter((row) => /· #\d/.test(row.textContent ?? '')).length,
+          (items) =>
+            items.filter(
+              (row) => (row.querySelector('[data-activity-name]')?.children.length ?? 0) > 1,
+            ).length,
         ),
       {
         timeout: 30_000,
@@ -421,7 +424,11 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
           actions,
           view: actions.find((action) => action.text === 'View')?.left ?? null,
           place: place
-            ? { text: place.textContent, whole: place.scrollWidth <= place.clientWidth + 0.5 }
+            ? {
+                text: place.textContent,
+                whole: place.scrollWidth <= place.clientWidth + 0.5,
+                seen: place.getBoundingClientRect().width > 0,
+              }
             : null,
           clockSeen: seen(clock),
           activity: activity
@@ -453,17 +460,21 @@ test('the open activity panel keeps each role row’s actions whole at 320px', a
     for (const action of row.actions)
       expect(action, action.text).toMatchObject({ inside: true, whole: true });
   }
-  // The joinable rows and the join target show their join place whole beside View.
-  expect(before.filter((row) => row.actions.length === 2).length).toBeGreaterThanOrEqual(2);
+  // The joinable rows and the join target show their join place whole beside View; a delegated
+  // row also has its own Cancel at the end.
+  expect(before.filter((row) => row.actions.length >= 2).length).toBeGreaterThanOrEqual(2);
   // View stands at the same spot in every row.
   expect(
     new Set(before.map((row) => row.view)).size,
     JSON.stringify(before.map((row) => row.view)),
   ).toBe(1);
-  // Same-role rows read differently: each place is whole, and no two are alike.
+  // Same-role rows read differently: each place is drawn, a number whole, and no two are alike.
   const places = before.flatMap((row) => (row.place ? [row.place] : []));
   expect(places.length).toBeGreaterThanOrEqual(2);
-  for (const place of places) expect(place.whole, place.text ?? '').toBe(true);
+  for (const place of places) {
+    expect(place.seen, place.text ?? '').toBe(true);
+    if (/^\s*· #\d+$/.test(place.text ?? '')) expect(place.whole, place.text ?? '').toBe(true);
+  }
   expect(new Set(places.map((place) => place.text)).size).toBe(places.length);
   // In this narrow panel no row draws its clock, and the lead's activity (it waits for the
   // agents) is not drawn either, though assistive technology still reads it.
