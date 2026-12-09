@@ -1,8 +1,10 @@
+import { ProjectClonesApi } from '@corral/client';
 import { failureSentence, useFailureText } from '@corral/react';
 import { Button, cn, fontWeights, Input } from '@corral/react/components';
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { type CloneOperation, projectRequest } from '../projects-api.ts';
+import { useProjectClones } from './projectCloneData.ts';
+import { useServerApi } from './useServerApi.ts';
 
 const ABOUT_THE_FOLDER = new Set(['cloneExists', 'cloneUnwritable']);
 
@@ -37,8 +39,13 @@ export function GitCloneFolder({
   const [own, setOwn] = useState<GitCloneDraft>({ source: '', destination: '' });
   const { source, destination } = draft && onDraftChange ? draft : own;
   const change = draft && onDraftChange ? onDraftChange : setOwn;
-  const [operations, setOperations] = useState<CloneOperation[]>([]);
-  const [error, setError] = useState('');
+  const api = useServerApi(ProjectClonesApi);
+  const [version, setVersion] = useState(0);
+  const clones = useProjectClones(version);
+  const operations = clones.value?.operations ?? [];
+  const [failed, setError] = useState('');
+  const error =
+    failed || (clones.state === 'failed' ? failureText(clones.error, t('loadFailed')) : '');
   const [folderRefusal, setFolderRefusal] = useState('');
   const [busy, setBusy] = useState(false);
   const setSource = (value: string) => change({ source: value, destination });
@@ -46,24 +53,7 @@ export function GitCloneFolder({
     setFolderRefusal('');
     change({ source, destination: value });
   };
-  const refresh = useCallback(async () => {
-    try {
-      setOperations(
-        (await projectRequest<{ operations: CloneOperation[] }>('/project-clones')).operations,
-      );
-    } catch (e) {
-      setError(failureText(e, t('loadFailed')));
-    }
-  }, [t, failureText]);
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-  const running = operations.some((op) => op.state === 'running');
-  useEffect(() => {
-    if (!running) return;
-    const interval = setInterval(() => void refresh(), 1000);
-    return () => clearInterval(interval);
-  }, [running, refresh]);
+  const refresh = () => setVersion((value) => value + 1);
   return (
     <details className="fill-group p-3 text-body">
       <summary className="cursor-pointer" style={{ fontVariationSettings: fontWeights.semibold }}>
@@ -99,18 +89,19 @@ export function GitCloneFolder({
           type="button"
           size="compact"
           className="self-start"
-          disabled={busy || !source.trim() || !destination.trim()}
+          disabled={!api || busy || !source.trim() || !destination.trim()}
           onClick={async () => {
+            if (!api) return;
             setBusy(true);
             setError('');
             setFolderRefusal('');
             try {
-              await projectRequest('/project-clones', {
+              await api.start({
                 commandId: `clone_${crypto.randomUUID()}`,
                 source: source.trim(),
                 destination: destination.trim(),
               });
-              await refresh();
+              refresh();
             } catch (e) {
               const said = failureText(e, t('startFailed'));
               if (ABOUT_THE_FOLDER.has(failureSentence(e))) setFolderRefusal(said);
@@ -167,8 +158,8 @@ export function GitCloneFolder({
                     size="compact"
                     onClick={async () => {
                       try {
-                        await projectRequest(`/project-clones/${op.id}/cancel`, {});
-                        await refresh();
+                        await api?.cancel(op.id);
+                        refresh();
                       } catch (e) {
                         setError(failureText(e, t('cancelFailed')));
                       }
@@ -197,8 +188,8 @@ export function GitCloneFolder({
                     size="compact"
                     onClick={async () => {
                       try {
-                        await projectRequest(`/project-clones/${op.id}/remove-partial`, {});
-                        await refresh();
+                        await api?.removePartial(op.id);
+                        refresh();
                       } catch (e) {
                         setError(failureText(e, t('cleanupFailed')));
                       }

@@ -1,10 +1,6 @@
 import type { AdviceSeverity } from '@corral/contracts';
 import type { RunProjection } from '../projection.ts';
 
-// The advice a person should still see (features/inbox.md, `advice`): advice kept because its
-// target had ended, and a concern or blocker whose target ended before it read it. A note that
-// went unread is dropped; delivered advice is not listed.
-
 export interface UnreadAdvice {
   adviceId: string;
   observerExecutionId: string;

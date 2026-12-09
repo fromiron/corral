@@ -1,5 +1,6 @@
 import type { RunStore } from '@corral/core';
 import { describe, expect, it } from 'vitest';
+import { applyCommand } from '../workbench/runResult.ts';
 import { DemoWorkspace } from './workspace.ts';
 
 const cancellation = { aborted: false, onCancel: () => () => {} };
@@ -38,5 +39,119 @@ describe('the demo file broker', () => {
       code: 'SCHEMA_INVALID',
       message: 'the path names no file',
     });
+  });
+});
+
+describe('the demo result of a run', () => {
+  function finishedRun() {
+    const run = {
+      runId: 'run_1',
+      sessionId: 'session_1',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      status: 'running',
+      projection: { status: 'running', advice: {}, directives: {}, statusReason: null },
+    };
+    const store = {
+      getRun: (id: string) => (id === run.runId ? run : null),
+      listRuns: () => [run],
+    } as unknown as RunStore;
+    const demo = new DemoWorkspace(store);
+    demo.bind('default', 'demo://example-repo');
+    demo.configure('default', { trusted: true });
+    demo.createWorktree('session_1', 'default');
+    demo.runStarted('run_1', 'session_1', demo.runStarting('session_1') as string);
+    let calls = 0;
+    const tool = (name: 'read_file' | 'write_file', args: Record<string, unknown>) =>
+      demo.execute(
+        { name, args, runId: 'run_1', executionId: 'exec_1', toolCallId: `tool_${++calls}` },
+        cancellation,
+      );
+    const write = async (path: string, content: string) => {
+      await tool('read_file', { path }).catch(() => null);
+      return tool('write_file', { path, text: content });
+    };
+    const end = () => {
+      run.status = 'succeeded';
+      run.projection.status = 'succeeded';
+      demo.runEnded('run_1');
+    };
+    const original = (path: string) =>
+      demo.readFile({ kind: 'project', id: 'default' }, path).content;
+    return { demo, write, end, original };
+  }
+
+  it('reads what the run changed, applies the whole copy to the folder and reverts it', async () => {
+    const { demo, write, end, original } = finishedRun();
+    expect(() => demo.runResultBundle('session_1', 'run_1')).toThrow(
+      expect.objectContaining({ code: 'RUN_ALREADY_ACTIVE' }),
+    );
+    await write('src/version.ts', "export const VERSION = '1.4.0';\n");
+    await write('notes/1.4.md', '# 1.4\n');
+    end();
+    const bundle = demo.runResultBundle('session_1', 'run_1');
+    expect(bundle).toMatchObject({ status: 'succeeded', source: 'worktree', integrations: [] });
+    expect(bundle.changes.kind === 'snapshot' && bundle.changes.files.map((f) => f.path)).toEqual([
+      'notes/1.4.md',
+      'src/version.ts',
+    ]);
+    expect(bundle.sessionReview).toEqual({ check: null, integration: null, pullRequest: null });
+    const plan = demo.wholeCopyPlan('session_1', 'run_1');
+    expect(plan.files.map((f) => [f.path, f.outcome, f.origins])).toEqual(
+      ['notes/1.4.md', 'src/version.ts'].map((path) => [
+        path,
+        'apply',
+        [{ kind: 'run', sessionId: 'session_1', runId: 'run_1', relation: 'selected' }],
+      ]),
+    );
+    const command = applyCommand(plan, 'op_1');
+    const receipt = demo.applyWholeCopy('session_1', command);
+    expect(receipt).toMatchObject({ operationId: 'op_1', state: 'applied' });
+    expect(original('src/version.ts')).toEqual({
+      kind: 'text',
+      text: "export const VERSION = '1.4.0';\n",
+    });
+    expect(demo.applyWholeCopy('session_1', command)).toEqual(receipt);
+    expect(demo.runIntegration('session_1', 'op_1')).toEqual(receipt);
+    expect(demo.runResultBundle('session_1', 'run_1').integrations).toEqual([
+      { operationId: 'op_1', runId: 'run_1', state: 'applied', revert: null },
+    ]);
+    expect(() =>
+      demo.applyWholeCopy(
+        'session_1',
+        applyCommand(demo.wholeCopyPlan('session_1', 'run_1'), 'op_2'),
+      ),
+    ).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT', reason: 'nothing_to_apply' }));
+    expect(() => demo.runIntegrationRevert('session_1', 'op_1')).toThrow(
+      expect.objectContaining({ code: 'TARGET_NOT_FOUND' }),
+    );
+    const reverted = demo.revertRunIntegration('session_1', 'op_1');
+    expect(reverted.state).toBe('reverted');
+    expect(demo.runIntegrationRevert('session_1', 'op_1')).toEqual(reverted);
+    expect(demo.runResultBundle('session_1', 'run_1').integrations).toEqual([
+      { operationId: 'op_1', runId: 'run_1', state: 'applied', revert: { state: 'reverted' } },
+    ]);
+    expect(original('src/version.ts')).toEqual({
+      kind: 'text',
+      text: "export const VERSION = '1.3.0';\n",
+    });
+    expect(() => original('notes/1.4.md')).toThrow();
+  });
+
+  it('refuses a plan the copy no longer matches, as the server does', async () => {
+    const { demo, write, end } = finishedRun();
+    await write('src/version.ts', "export const VERSION = '1.4.0';\n");
+    end();
+    const stale = applyCommand(demo.wholeCopyPlan('session_1', 'run_1'), 'op_1');
+    await write('README.md', '# Changed after the plan was read\n');
+    expect(() => demo.applyWholeCopy('session_1', stale)).toThrow(
+      expect.objectContaining({ code: 'REVISION_CONFLICT', reason: 'copy_changed' }),
+    );
+    demo.removeWorktree('session_1');
+    expect(() => demo.wholeCopyPlan('session_1', 'run_1')).toThrow(
+      expect.objectContaining({ code: 'REVISION_CONFLICT', reason: 'copy_changed' }),
+    );
+    expect(() => demo.runIntegration('session_1', 'op_missing')).toThrow(
+      expect.objectContaining({ code: 'TARGET_NOT_FOUND' }),
+    );
   });
 });

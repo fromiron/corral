@@ -402,6 +402,7 @@ it('a run row reads its check again when a check starts or ends, without a reloa
         runId="run_1"
         held={false}
         onOpenBrief={() => {}}
+        onOpenPanel={() => {}}
       />
     </output>
   );

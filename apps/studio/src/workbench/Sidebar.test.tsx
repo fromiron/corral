@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { ApiError, type InboxItemView, RestCorralRepository } from '@corral/client';
+import { ApiError, RestCorralRepository } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 import { DesignKitProvider, fontWeights, SidebarProvider } from '@corral/react/components';
 import { act, type ComponentProps, useMemo, useRef, useState } from 'react';
@@ -331,7 +332,8 @@ const run = (sessionId: string, status: RunSummary['status'], startedAt: string)
   status,
   startedAt,
 });
-const attention = (kind: InboxItemView['kind'], sessionId: string): InboxItemView => ({
+const attention = (kind: NeedsYouItem['kind'], sessionId: string): NeedsYouItem => ({
+  projectId: 'alpha',
   kind,
   sessionId,
   sessionTitle: sessionId,
@@ -377,30 +379,31 @@ it('shows exactly the three primary entries without a group name, and drops the 
     expect(sidebar?.textContent).not.toContain(removed);
 });
 
-it('counts a waiting run and a terminal to check in the Needs you badge, not queued or unreviewed items', async () => {
+it('puts the number of Needs you items on its badge, never a count of its own', async () => {
   const container = await mount({
     runs: [
       run('session_0', 'awaiting_user', '2026-11-01T00:00:00Z'),
       run('session_1', 'running', '2026-11-01T00:00:00Z'),
     ],
-    terminalAttention: [
-      attention('uncertain_terminal', 'session_499'),
-      attention('queued', 'session_2'),
-      attention('unreviewed', 'session_3'),
-    ],
-    // The current project's inbox also holds a queued request and an unreviewed file.
-    inbox: 4,
+    terminalAttention: [attention('uncertain_terminal', 'session_499')],
+    // Every project's items: the run, the terminal and a request queued in another project.
+    inbox: 3,
   });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(visibleText(needsYou)).toBe('Needs you');
   const badge = needsYou
     ?.closest('[data-sidebar="menu-item"]')
     ?.querySelector('[data-sidebar="menu-badge"]');
-  expect(badge?.textContent).toBe('2');
+  expect(badge?.textContent).toBe('3');
 });
 
-it('keeps Needs you without a number when nothing waits', async () => {
-  const container = await mount({ inbox: 3 });
+it('keeps Needs you without a number when it holds nothing, whatever the runs', async () => {
+  const container = await mount({
+    runs: [
+      run('session_0', 'awaiting_user', '2026-11-01T00:00:00Z'),
+      run('session_1', 'failed', '2026-11-01T00:00:00Z'),
+    ],
+  });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(needsYou).not.toBeNull();
   expect(
@@ -947,25 +950,22 @@ describe('session row presence', () => {
     timers.mockRestore();
   });
 
-  it('shows a run that waits for the person, fails or is paused at once, and counts it at once', async () => {
-    for (const [index, status] of (
-      ['awaiting_user', 'failed', 'interrupted', 'paused'] as const
+  it('shows a run that waits for the person, fails or is paused at once', async () => {
+    for (const [index, [status, shown]] of (
+      [
+        ['awaiting_user', 'attention'],
+        ['failed', 'completed'],
+        ['interrupted', 'completed'],
+        ['paused', 'attention'],
+      ] as const
     ).entries()) {
       // A run of its own each time: one seen ended never shows running again.
       const startedAt = `2026-11-13T00:00:0${index}Z`;
       const container = await mount({ runs: [run('session_0', 'running', startedAt)] });
       await redraw({ runs: [run('session_0', status, startedAt)] });
-      expect([status, group(container)]).toEqual([status, 'attention']);
+      expect([status, group(container)]).toEqual([status, shown]);
       // These four Run states share their presence kind's name.
       expect(label(container)).toEqual([messages.Presence.state[status]]);
-      const badge = container
-        .querySelector('a[href="/inbox"]')
-        ?.closest('[data-sidebar="menu-item"]')
-        ?.querySelector('[data-sidebar="menu-badge"]');
-      expect([status, badge?.textContent ?? null]).toEqual([
-        status,
-        status === 'awaiting_user' ? '1' : null,
-      ]);
       for (const dispose of disposals.splice(0)) await dispose();
     }
   });

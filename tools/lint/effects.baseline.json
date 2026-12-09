@@ -131,7 +131,6 @@
     "apps/studio/src/workbench/FilePanel.tsx": 6,
     "apps/studio/src/workbench/FilePreview.tsx": 1,
     "apps/studio/src/workbench/FileTree.tsx": 3,
-    "apps/studio/src/workbench/GitCloneFolder.tsx": 2,
     "apps/studio/src/workbench/GitConflicts.tsx": 1,
     "apps/studio/src/workbench/GitHunks.tsx": 1,
     "apps/studio/src/workbench/GitPanel.tsx": 6,

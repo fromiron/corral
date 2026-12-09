@@ -39,6 +39,10 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 
 실행을 접수할 때 대상과 계보를 고정한다. 결과 묶음은 이 종료 관찰을 사용하며 다른 서버 기능도 같은 기록을 읽을 수 있다. 시작과 종료 지점은 각각 보존된 참조로 검증한다. 종료 근거가 없어도 검증한 시작 tree와 before_run은 요청 분기에 쓸 수 있다. 종료 tree는 보존됐지만 after_run이 만료되면 종료 tree를 돌려주고 after만 null이다. Coordinator는 종료를 마감하는 동안 사본을 보유하고, 확인된 종료 tree와 실행의 종료를 함께 기록한 뒤 다음 쓰기 실행을 깨운다. 이 사이에 도착한 새 제어 명령은 종료된 실행으로 처리하고 기존 명령 ID의 영수증은 다시 읽을 수 있다. 읽기 전용 실행은 자기 입력 tree만 증명한다. 확인되지 않은 종료·세대 교체·유실된 보존 tree에서는 끝을 추정하지 않는다. PR 검토에서는 당시의 PR 기준·머리 비교도 남긴다. 검사는 configRevision·fingerprint와 끝 tree 일치 여부를 함께 싣는다. 기준 판정은 최종 후보와 같은 기준 판에 연결된 것만 쓴다. `integrations[]`는 이 실행에서 시작한 반영의 operationId·runId·상태와 revert(되돌리기 영수증이 있으면 {state}, 없으면 null), `advice[]`는 adviceId·targetExecutionId·severity·delivery·personRead다. 조언을 열었다고 기록하지 않는다. `requestRestorePoints[]`는 실제 전달된 뒤 지시의 before_request를 원래 before_run과 구분한다.
 
+변경한 파일은 `changes`에서 읽고, `proposals[]`에는 이 Run에서 만든 언어 서버 제안의 proposalId·executionId·title·hash·state가 남는다. 제안 전문과 파일별 결과는 해당 제안 ID로 연다. `advice[].note`는 보존된 조언이나 그 지시의 글이며 기록이 없으면 null이다. `recipeStopReason`은 실패한 Run에 기록된 레시피 중단 사유이고 그 외에는 null이다.
+
+대화의 요청 순서에서 가장 최근에 있는 종료된 일반 Run의 묶음에는 현재 세션의 검토 기록 `sessionReview`가 있다. 다른 Run의 묶음은 이 필드가 null이다. `check`는 Run 소유가 없는 가장 최근 수동 또는 소유 기록 없는 검사의 verificationId·name·tree·state다. `integration`은 Run에서 시작한 반영을 제외한 가장 최근 반영의 integrationId·state다. `pullRequest`는 세션에서 열린 채로 마지막 관측한 감시 PR의 number·headSha·url·reason이다. reason은 review·remarks·wakes_stopped·no_start 중 하나이거나 null이다. 각 기록이 없으면 null이다. 이 자료는 선택한 Run의 성과나 종료 tree의 증거로 쓰지 않는다. 결과 조회는 GitHub를 읽거나 PR·조언을 읽음으로 처리하지 않는다.
+
 보존된 종료 관찰은 다음 서버 내부 조회로 읽을 수 있다. 이 연산은 공개 전송 계약에 추가되지 않는다.
 
 | 연산 | 보존된 근거와 범위 |

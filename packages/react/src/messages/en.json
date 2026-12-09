@@ -1293,42 +1293,20 @@
     "back": "Back",
     "groups": {
       "response": "Waiting for you",
-      "review": "Review",
-      "waiting": "Waiting & stopped"
+      "waiting": "Queued requests"
     },
     "kind": {
       "uncertain_write": "File writes with unknown outcome",
-      "uncertain_terminal": "Terminal exit needs checking",
-      "unreviewed": "Unread file writes",
-      "check_failed": "Check failed",
-      "lsp_proposal": "Language server proposals",
-      "integration": "Applying did not finish cleanly",
-      "queued": "Queued request",
-      "recipe_stopped": "Review stopped: {reason}",
-      "advice": "Advice",
-      "pull_request": "Pull request"
+      "uncertain_terminal": "Terminal exit needs checking"
     },
     "open": {
       "run": "Open run",
       "review": "Open changes",
-      "checks": "Open checks",
       "session": "Open conversation",
-      "terminal": "Open terminal",
-      "advice": "Open advice",
-      "changes": "Open pull request"
+      "terminal": "Open terminal"
     },
     "summary": {
-      "check_failed": "Check failed: {name}",
-      "uncertain_write": "{count, plural, one {# file write with an unknown outcome} other {# file writes with unknown outcomes}}",
-      "unreviewed": "{count, plural, one {# unreviewed file write} other {# unreviewed file writes}}",
-      "lsp_proposal": "{count, plural, one {# language server proposal} other {# language server proposals}}",
-      "advice": "{severity} · <line>{detail}</line>",
-      "pull_request": {
-        "review": "PR #{number}: review changed",
-        "remarks": "PR #{number}: new comments",
-        "wakes_stopped": "PR #{number}: automatic wakes stopped",
-        "no_start": "PR #{number}: no request to wake the agent with"
-      }
+      "uncertain_write": "{count, plural, one {# file write with an unknown outcome} other {# file writes with unknown outcomes}}"
     },
     "close": "Close",
     "backToList": "Back to list",
@@ -2559,7 +2537,7 @@
     "reviewChanges": "Review changes",
     "connectionLost": "The server cannot be reached, so run states are unknown. They are not assumed finished or cancelled.",
     "retry": "Try again",
-    "reviewLoadFailed": "Couldn't load items to review.",
+    "reviewLoadFailed": "Couldn't load what needs you.",
     "notChecked": "Not checked",
     "intentShort": {
       "explain": "Question"
@@ -2613,7 +2591,6 @@
     "keyboardHint": "Use ↑ and ↓ to move between conversations.",
     "listState": {
       "attention": "Needs attention",
-      "review": "Review",
       "running": "In progress",
       "ready": "No run yet",
       "completed": "Completed",
@@ -2645,7 +2622,7 @@
       "applied": "Applied"
     },
     "evidenceLoadFailed": "Couldn't load checks, decisions and applying.",
-    "reviewAndEvidenceLoadFailed": "Couldn't load items to review, checks, decisions or applying.",
+    "reviewAndEvidenceLoadFailed": "Couldn't load what needs you, checks, decisions or applying.",
     "criteria": {
       "label": "Completion criteria",
       "placeholder": "Example: all tests pass",
@@ -2965,6 +2942,8 @@
     },
     "criteria": "{count, plural, one {# criterion} other {# criteria}}",
     "captures": "{count, plural, one {# capture pair} other {# capture pairs}}",
+    "proposals": "{count, plural, one {# proposal to review} other {# proposals to review}}",
+    "manualFailed": "Manual check failed: {name}",
     "state": {
       "applying": "Applying to the source folder",
       "applied": "Applied to the source folder",
@@ -2978,10 +2957,30 @@
       "revert_failed": "Revert failed",
       "revert_uncertain": "Revert not confirmed"
     },
+    "reviewApply": {
+      "applying": "Applying the review",
+      "applied": "Review applied",
+      "partial": "Review partly applied",
+      "conflict": "Review not applied: conflicts",
+      "reverted": "Review apply reverted",
+      "failed": "Applying the review failed"
+    },
+    "pullRequest": {
+      "open": "PR #{number}",
+      "review": "PR #{number}: review changed",
+      "remarks": "PR #{number}: new comments",
+      "wakes_stopped": "PR #{number}: automatic wakes stopped",
+      "no_start": "PR #{number}: no request to wake the agent with"
+    },
+    "conversation": {
+      "check": "Manual check: {name}"
+    },
     "group": {
       "files": "Changed files",
       "captures": "Before and after captures",
-      "criteria": "Completion criteria"
+      "criteria": "Completion criteria",
+      "proposals": "Language server proposals",
+      "conversation": "This conversation's review"
     },
     "more": "{count, number} more",
     "unread": "Changes cannot be read",
@@ -3069,6 +3068,39 @@
       "failed": "The apply could not be reverted.",
       "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the source folder."
     }
+  },
+  "Goal": {
+    "name": "Goal",
+    "more": "+{count, number}",
+    "record": "Goal record",
+    "criteria": "Criteria",
+    "rounds": "Rounds",
+    "round": "Round {round, number}",
+    "roundOf": "{round, number}/{total, number}",
+    "roundsLabel": "Round {round, number} of {total, number}",
+    "state": {
+      "working": "Working",
+      "judging": "Judging",
+      "queued": "Next round queued",
+      "met": "Met",
+      "continuation_limit": "Out of rounds",
+      "judgement_unavailable": "Not judged",
+      "work_failed": "Work failed",
+      "stopped": "Stopped",
+      "cleared": "Cleared"
+    },
+    "verdict": {
+      "met": "Met",
+      "unmet": "Not met",
+      "undetermined": "Undetermined"
+    },
+    "stop": "Stop",
+    "stopLabel": "Stop goal",
+    "clearLabel": "Clear goal",
+    "refused": "The goal did not take that. Try again.",
+    "none": "No goal is set",
+    "command": "Set a goal",
+    "newRequestOnly": "A goal starts as a new request. Send it when the run ends."
   },
   "Workbench": {
     "sidebar": "Projects and conversations",
@@ -3217,7 +3249,7 @@
     "agentsWorking": "{count, plural, one {# agent working} other {# agents working}}",
     "writing": "{name} is writing…",
     "notifyTitle": "Corral needs you",
-    "notifyBody": "{count, plural, one {# item needs} other {# items need}} you in this project.",
+    "notifyBody": "{count, plural, one {# item needs} other {# items need}} you.",
     "notifyOn": "Notify me when a decision or review is waiting",
     "agents": {
       "working": "{count} working",

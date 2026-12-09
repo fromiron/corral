@@ -52,7 +52,15 @@ function server(bundle: () => Promise<RunResultBundle>) {
   };
 }
 
-function Ended({ onOpenBrief, held }: { onOpenBrief: () => void; held: boolean }) {
+function Ended({
+  onOpenBrief,
+  onOpenPanel,
+  held,
+}: {
+  onOpenBrief: () => void;
+  onOpenPanel: (panel: 'checks' | 'changes') => void;
+  held: boolean;
+}) {
   const result = useRunResult('session', 'run_2', 'succeeded');
   return (
     <div data-counts-files={String(countsChangedFiles(result))}>
@@ -63,6 +71,7 @@ function Ended({ onOpenBrief, held }: { onOpenBrief: () => void; held: boolean }
         held={held}
         runNumber={() => 2}
         onOpenBrief={onOpenBrief}
+        onOpenPanel={onOpenPanel}
       />
     </div>
   );
@@ -71,7 +80,7 @@ function Ended({ onOpenBrief, held }: { onOpenBrief: () => void; held: boolean }
 async function mount(
   workspaces: ReturnType<typeof server>,
   onOpenBrief = vi.fn(),
-  { held = false } = {},
+  { held = false, onOpenPanel = vi.fn() } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.services = { workspaces };
@@ -82,9 +91,11 @@ async function mount(
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () => root.render(<Ended onOpenBrief={onOpenBrief} held={held} />));
+  await act(async () =>
+    root.render(<Ended onOpenBrief={onOpenBrief} onOpenPanel={onOpenPanel} held={held} />),
+  );
   await act(async () => {});
-  return { container, onOpenBrief };
+  return { container, onOpenBrief, onOpenPanel };
 }
 
 const countsFiles = (view: HTMLElement) =>
@@ -354,4 +365,108 @@ it.each([
   await open(container);
   expect(line(container)).not.toBeNull();
   expect(restores(container)).toHaveLength(0);
+});
+
+const proposal = (
+  proposalId: string,
+  state: RunResultBundle['proposals'][number]['state'],
+): RunResultBundle['proposals'][number] => ({
+  proposalId,
+  executionId: 'execution_1',
+  title: `Fix ${proposalId}`,
+  hash: 'c'.repeat(64),
+  state,
+});
+const review = (
+  more: Partial<NonNullable<RunResultBundle['sessionReview']>> = {},
+): RunResultBundle['sessionReview'] => ({
+  check: null,
+  integration: null,
+  pullRequest: null,
+  ...more,
+});
+
+it('carries what left Needs you: proposals waiting and the conversation’s review records that need a hand', async () => {
+  const onOpenPanel = vi.fn();
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        proposals: [proposal('p1', 'pending'), proposal('p2', 'applied')],
+        sessionReview: review({
+          check: { verificationId: 'v', name: 'e2e', tree: 'a'.repeat(40), state: 'failed' },
+          integration: { integrationId: 'i', state: 'partial' },
+          pullRequest: { number: 12, headSha: 'h', url: 'https://x/12', reason: 'remarks' },
+        }),
+      }),
+    ),
+    vi.fn(),
+    { onOpenPanel },
+  );
+  expect(line(container)?.textContent).toBe(
+    [
+      'Workbench.changeCount{"count":2}+42 −7',
+      'Sessions.notChecked',
+      'RunResult.proposals{"count":1}',
+      'RunResult.manualFailed{"name":"e2e"}',
+      'RunResult.reviewApply.partial',
+      'RunResult.pullRequest.remarks{"number":12}',
+    ].join('·'),
+  );
+  await open(container);
+  expect(
+    [...container.querySelectorAll('[data-testid="run-result-proposals"] a')].map((row) => [
+      row.textContent,
+      row.getAttribute('href'),
+    ]),
+  ).toEqual([
+    ['Fix p1LspProposals.states.pending', '/sessions/$sessionId/review?'],
+    ['Fix p2LspProposals.states.applied', '/sessions/$sessionId/review?'],
+  ]);
+  const records = [
+    ...container.querySelectorAll<HTMLElement>('[data-testid="run-result-conversation"] li > *'),
+  ];
+  expect(records.map((row) => row.textContent)).toEqual([
+    'RunResult.conversation.check{"name":"e2e"}RunResult.tone.fail',
+    'RunResult.reviewApply.partial',
+    'RunResult.pullRequest.remarks{"number":12}',
+  ]);
+  expect(records[1]?.getAttribute('href')).toBe('/sessions/$sessionId/review?');
+  await act(async () => records[0]?.click());
+  await act(async () => records[2]?.click());
+  expect(onOpenPanel.mock.calls).toEqual([['checks'], ['changes']]);
+});
+
+it('draws a line for a run without a folder when the conversation’s review needs a hand, and none when it does not', async () => {
+  const quiet = {
+    source: 'none',
+    changes: { kind: 'unavailable', reason: 'no_workspace' },
+  } as const;
+  const calm = await mount(
+    server(async () =>
+      resultBundle({
+        ...quiet,
+        sessionReview: review({
+          check: { verificationId: 'v', name: 'lint', tree: 'a'.repeat(40), state: 'passed' },
+          integration: { integrationId: 'i', state: 'applied' },
+          pullRequest: { number: 3, headSha: 'h', url: 'https://x/3', reason: null },
+        }),
+      }),
+    ),
+  );
+  expect(calm.container.textContent).toBe('');
+  const waiting = await mount(
+    server(async () =>
+      resultBundle({
+        ...quiet,
+        sessionReview: review({
+          pullRequest: { number: 3, headSha: 'h', url: 'https://x/3', reason: 'review' },
+        }),
+      }),
+    ),
+  );
+  expect(line(waiting.container)?.textContent).toBe('RunResult.pullRequest.review{"number":3}');
+  await open(waiting.container);
+  expect(
+    waiting.container.querySelector('[data-testid="run-result-conversation"]')?.textContent,
+  ).toBe('RunResult.pullRequest.review{"number":3}');
 });

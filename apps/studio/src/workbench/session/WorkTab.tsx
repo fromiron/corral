@@ -19,6 +19,7 @@ import { ChatView, placeChatRow } from '../ChatView.tsx';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
 import type { FileReference } from '../FilePanel.tsx';
+import { GoalHead } from '../GoalHead.tsx';
 import { IMPORTED_HISTORY_ROW, ImportedHistory } from '../ImportedHistory.tsx';
 import { MeetingHandoffLinks } from '../MeetingHandoff.tsx';
 import type { SeenMemory } from '../panel/memory.ts';
@@ -165,6 +166,7 @@ export function WorkTab({
   // Nothing asked and nothing run: the conversation is the kit home composition.
   const home = !branch && !session.imported && session.entries.length === 0 && loose.length === 0;
   const [sent, setSent] = useState(0);
+  const [goalOpen, setGoalOpen] = useState(false);
   const folder = useFolderAccess(
     session.sessionId,
     session.projectId,
@@ -246,6 +248,18 @@ export function WorkTab({
       >
         <ChatView
           centerEmpty={!branch}
+          head={
+            session.goal ? (
+              <GoalHead
+                sessionId={session.sessionId}
+                goal={session.goal}
+                revision={session.goalRevision ?? 0}
+                open={goalOpen}
+                onOpenChange={setGoalOpen}
+                onChange={onChange}
+              />
+            ) : undefined
+          }
           key={session.sessionId}
           sessionId={session.sessionId}
           messageId={messageId}
@@ -388,6 +402,7 @@ export function WorkTab({
               queued={queued}
               onChange={onChange}
               onSent={() => setSent((count) => count + 1)}
+              onGoalShown={() => setGoalOpen(true)}
               onRunStarted={onRunStarted}
               reference={reference}
               onReferenceUsed={onReferenceUsed}

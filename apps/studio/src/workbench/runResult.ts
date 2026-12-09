@@ -29,6 +29,30 @@ export function latestChecks(checks: readonly BundleCheck[]): BundleCheck[] {
   return [...latest.values()];
 }
 
+type SessionReview = NonNullable<RunResultBundle['sessionReview']>;
+
+export interface ReviewNeeds {
+  check: SessionReview['check'];
+  integration: SessionReview['integration'];
+  pullRequest: SessionReview['pullRequest'];
+}
+
+const UNFINISHED_APPLY = new Set(['partial', 'conflict', 'failed']);
+
+export function reviewNeeds(review: RunResultBundle['sessionReview']): ReviewNeeds {
+  return {
+    check:
+      review?.check && (review.check.state === 'failed' || review.check.state === 'error')
+        ? review.check
+        : null,
+    integration:
+      review?.integration && UNFINISHED_APPLY.has(review.integration.state)
+        ? review.integration
+        : null,
+    pullRequest: review?.pullRequest?.reason ? review.pullRequest : null,
+  };
+}
+
 export interface ResultSummary {
   files: { count: number; additions: number; deletions: number; counted: boolean } | null;
   checks: { tone: CheckTone; count: number } | 'none' | null;
@@ -36,6 +60,8 @@ export interface ResultSummary {
   criteria: number;
   captures: number;
   integration: IntegrationState | null;
+  proposals: number;
+  review: ReviewNeeds;
 }
 
 function checkSummary(bundle: RunResultBundle): ResultSummary['checks'] {
@@ -67,6 +93,8 @@ export function resultSummary(bundle: RunResultBundle): ResultSummary {
     criteria: bundle.criteria.rows.length,
     captures: bundle.captures.length,
     integration: bundle.integrations.at(-1)?.state ?? null,
+    proposals: bundle.proposals.filter((proposal) => proposal.state === 'pending').length,
+    review: reviewNeeds(bundle.sessionReview),
   };
 }
 
@@ -77,7 +105,9 @@ export function hasResult(bundle: RunResultBundle): boolean {
     bundle.checks.length > 0 ||
     bundle.criteria.rows.length > 0 ||
     bundle.captures.length > 0 ||
-    bundle.integrations.length > 0
+    bundle.integrations.length > 0 ||
+    bundle.proposals.length > 0 ||
+    Object.values(reviewNeeds(bundle.sessionReview)).some(Boolean)
   );
 }
 

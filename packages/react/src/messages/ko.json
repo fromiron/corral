@@ -858,7 +858,7 @@
     "newConversation": "새 대화",
     "newConversationMenu": "새 대화 시작 방법 더 보기",
     "detailsFirst": "이름·목적·크루 먼저 정하기…",
-    "pending": "확인 필요 {count}개",
+    "pending": "{count}건 대기 중",
     "folder": {
       "loading": "원본 폴더 확인 중…",
       "none": "원본 폴더 없음",
@@ -1293,42 +1293,20 @@
     "back": "돌아가기",
     "groups": {
       "response": "응답 대기",
-      "review": "검토",
-      "waiting": "대기·중단"
+      "waiting": "대기 요청"
     },
     "kind": {
       "uncertain_write": "결과를 모르는 파일 쓰기",
-      "uncertain_terminal": "터미널 종료 확인 필요",
-      "unreviewed": "읽지 않은 파일 쓰기",
-      "check_failed": "검사 실패",
-      "lsp_proposal": "언어 서버 제안",
-      "integration": "반영이 깔끔하게 끝나지 않음",
-      "queued": "대기 요청",
-      "recipe_stopped": "검토 중단: {reason}",
-      "advice": "조언",
-      "pull_request": "풀 리퀘스트"
+      "uncertain_terminal": "터미널 종료 확인 필요"
     },
     "open": {
       "run": "실행 열기",
       "review": "변경 열기",
-      "checks": "검사 열기",
       "session": "대화 열기",
-      "terminal": "터미널 열기",
-      "advice": "조언 열기",
-      "changes": "PR 열기"
+      "terminal": "터미널 열기"
     },
     "summary": {
-      "check_failed": "검사 실패: {name}",
-      "uncertain_write": "{count, plural, other {결과를 모르는 파일 쓰기 #개}}",
-      "unreviewed": "{count, plural, other {확인하지 않은 파일 쓰기 #개}}",
-      "lsp_proposal": "{count, plural, other {언어 서버 제안 #개}}",
-      "advice": "{severity} · <line>{detail}</line>",
-      "pull_request": {
-        "review": "PR #{number}: 리뷰 결정이 바뀜",
-        "remarks": "PR #{number}: 새 댓글",
-        "wakes_stopped": "PR #{number}: 자동 깨우기 멈춤",
-        "no_start": "PR #{number}: 에이전트를 깨울 요청이 없음"
-      }
+      "uncertain_write": "{count, plural, other {결과를 모르는 파일 쓰기 #개}}"
     },
     "close": "닫기",
     "backToList": "목록으로",
@@ -2559,7 +2537,7 @@
     "reviewChanges": "변경 검토",
     "connectionLost": "서버에 연결할 수 없어 실행 상태를 모릅니다. 끝났거나 취소된 것으로 보지 않습니다.",
     "retry": "다시 시도",
-    "reviewLoadFailed": "검토할 항목을 불러오지 못했습니다.",
+    "reviewLoadFailed": "확인할 항목을 불러오지 못했습니다.",
     "notChecked": "검사 안 함",
     "intentShort": {
       "explain": "질문"
@@ -2613,7 +2591,6 @@
     "keyboardHint": "↑·↓ 키로 대화 사이를 이동합니다.",
     "listState": {
       "attention": "확인 필요",
-      "review": "검토",
       "running": "진행 중",
       "ready": "실행 전",
       "completed": "완료",
@@ -2645,7 +2622,7 @@
       "applied": "반영함"
     },
     "evidenceLoadFailed": "검사·판단·반영 기록을 불러오지 못했습니다.",
-    "reviewAndEvidenceLoadFailed": "검토할 항목과 검사·판단·반영 기록을 불러오지 못했습니다.",
+    "reviewAndEvidenceLoadFailed": "확인할 항목과 검사·판단·반영 기록을 불러오지 못했습니다.",
     "criteria": {
       "label": "완료 기준",
       "placeholder": "예: 모든 테스트가 통과합니다",
@@ -2965,6 +2942,8 @@
     },
     "criteria": "기준 {count, number}개",
     "captures": "캡처 {count, number}쌍",
+    "proposals": "{count, plural, other {검토할 제안 #개}}",
+    "manualFailed": "수동 검사 실패: {name}",
     "state": {
       "applying": "원본에 반영 중",
       "applied": "원본에 반영함",
@@ -2978,10 +2957,30 @@
       "revert_failed": "반영 되돌리기 실패",
       "revert_uncertain": "반영 되돌리기 확인 못 함"
     },
+    "reviewApply": {
+      "applying": "검토 반영 중",
+      "applied": "검토 반영됨",
+      "partial": "검토 일부만 반영됨",
+      "conflict": "검토 반영 안 됨: 충돌",
+      "reverted": "검토 반영 되돌림",
+      "failed": "검토 반영 실패"
+    },
+    "pullRequest": {
+      "open": "PR #{number}",
+      "review": "PR #{number}: 리뷰 결정이 바뀜",
+      "remarks": "PR #{number}: 새 댓글",
+      "wakes_stopped": "PR #{number}: 자동 깨우기 멈춤",
+      "no_start": "PR #{number}: 에이전트를 깨울 요청이 없음"
+    },
+    "conversation": {
+      "check": "수동 검사: {name}"
+    },
     "group": {
       "files": "바뀐 파일",
       "captures": "전후 캡처",
-      "criteria": "완료 기준"
+      "criteria": "완료 기준",
+      "proposals": "언어 서버 제안",
+      "conversation": "이 대화의 검토 기록"
     },
     "more": "외 {count, number}개",
     "unread": "변경을 읽을 수 없음",
@@ -3069,6 +3068,39 @@
       "failed": "반영을 되돌리지 못했습니다.",
       "uncertain": "파일 {count, number}개는 되돌렸는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
     }
+  },
+  "Goal": {
+    "name": "목표",
+    "more": "+{count, number}",
+    "record": "목표 기록",
+    "criteria": "기준",
+    "rounds": "회차",
+    "round": "{round, number}회차",
+    "roundOf": "{round, number}/{total, number}",
+    "roundsLabel": "{round, number}회차, 최대 {total, number}회차",
+    "state": {
+      "working": "진행 중",
+      "judging": "판정 중",
+      "queued": "다음 회차 대기",
+      "met": "달성",
+      "continuation_limit": "횟수를 다 씀",
+      "judgement_unavailable": "판정 못 함",
+      "work_failed": "작업 실패",
+      "stopped": "멈춤",
+      "cleared": "지움"
+    },
+    "verdict": {
+      "met": "달성",
+      "unmet": "미달",
+      "undetermined": "판정 불가"
+    },
+    "stop": "중지",
+    "stopLabel": "목표 중지",
+    "clearLabel": "목표 지우기",
+    "refused": "목표가 받아들이지 못했습니다. 다시 해 보세요.",
+    "none": "목표가 없습니다",
+    "command": "목표 정하기",
+    "newRequestOnly": "목표는 새 요청으로 시작합니다. 실행이 끝난 뒤에 보내세요."
   },
   "Workbench": {
     "sidebar": "프로젝트와 대화",
@@ -3217,7 +3249,7 @@
     "agentsWorking": "에이전트 {count}명 작업 중",
     "writing": "{name} 작성 중…",
     "notifyTitle": "Corral에서 확인이 필요합니다",
-    "notifyBody": "이 프로젝트에 확인할 항목이 {count}개 있습니다.",
+    "notifyBody": "확인할 항목이 {count}개 있습니다.",
     "notifyOn": "결정이나 검토가 기다리면 알림 받기",
     "agents": {
       "working": "작업 중 {count}",

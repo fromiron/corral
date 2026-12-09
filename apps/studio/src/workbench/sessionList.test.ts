@@ -1,10 +1,9 @@
-import type { InboxItemView, SessionEvidenceView } from '@corral/client';
-import { RunStatus } from '@corral/contracts';
+import type { SessionEvidenceView } from '@corral/client';
+import { type NeedsYouItem, RunStatus } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { runPresence } from '@corral/react';
 import { describe, expect, it } from 'vitest';
 import {
-  needsYouCount,
   SESSION_GROUPS,
   sessionFacts,
   sessionGroups,
@@ -23,7 +22,8 @@ const run = (sessionId: string, status: RunSummary['status'], startedAt: string)
   status,
   startedAt,
 });
-const item = (kind: InboxItemView['kind'], sessionId: string): InboxItemView => ({
+const item = (kind: NeedsYouItem['kind'], sessionId: string): NeedsYouItem => ({
+  projectId: 'alpha',
   kind,
   sessionId,
   sessionTitle: sessionId,
@@ -32,51 +32,9 @@ const item = (kind: InboxItemView['kind'], sessionId: string): InboxItemView => 
   ...(kind === 'uncertain_terminal' ? { terminalId: `${sessionId}_pty` } : {}),
 });
 
-it('counts runs awaiting the person and terminals to check, across projects', () => {
-  const sessions = [session('asks'), session('elsewhere', 'beta'), session('done')];
-  const runs = [
-    run('asks', 'awaiting_user', '2026-11-01T00:00:00Z'),
-    run('elsewhere', 'awaiting_user', '2026-11-02T00:00:00Z'),
-    run('done', 'succeeded', '2026-11-02T00:00:00Z'),
-  ];
-  expect(needsYouCount(sessions, runs, [item('uncertain_terminal', 'done')])).toBe(3);
-});
-
-it('leaves queued requests, unreviewed files and runs that do not wait out of the badge', () => {
-  const sessions = [session('answered'), session('quiet')];
-  const runs = [
-    run('answered', 'succeeded', '2026-11-01T00:00:00Z'),
-    run('answered', 'running', '2026-11-02T00:00:00Z'),
-    run('quiet', 'paused', '2026-11-01T00:00:00Z'),
-  ];
-  const attention = [item('queued', 'quiet'), item('unreviewed', 'quiet')];
-  expect(needsYouCount(sessions, runs, attention)).toBe(0);
-});
-
-it('counts an older run that still waits although a newer run of its session ended', () => {
-  const runs = [
-    run('asks', 'awaiting_user', '2026-11-01T00:00:00Z'),
-    run('asks', 'succeeded', '2026-11-02T00:00:00Z'),
-  ];
-  expect(needsYouCount([session('asks')], runs, [])).toBe(1);
-});
-
-it('counts each waiting run of a session, not the session once', () => {
-  const runs = [
-    run('asks', 'awaiting_user', '2026-11-01T00:00:00Z'),
-    run('asks', 'awaiting_user', '2026-11-02T00:00:00Z'),
-  ];
-  expect(needsYouCount([session('asks')], runs, [item('uncertain_terminal', 'asks')])).toBe(3);
-});
-
-it('takes the state of a run a view on screen follows over the list’s: the badge and the row change with that view, and its end is not held unless a queued request is about to start', () => {
+it('takes the state of a run a view on screen follows over the list’s, and its end is not held unless a queued request is about to start', () => {
   const listed = run('open', 'awaiting_user', '2026-11-01T00:00:00Z');
-  const working = runPresence({ status: 'running' }, [], []);
   const done = runPresence({ status: 'succeeded' }, [], []);
-  expect(needsYouCount([session('open')], [listed], [])).toBe(1);
-  expect(needsYouCount([session('open')], [listed], [], new Map([[listed.runId, working]]))).toBe(
-    0,
-  );
   const state = (followed: Map<string, typeof done>, of = session('open')) =>
     sessionLiveStates([of], [listed], followed).get('open');
   expect(state(new Map())).toMatchObject({ presence: { kind: 'awaiting_user' }, unheld: false });
@@ -90,11 +48,6 @@ it('takes the state of a run a view on screen follows over the list’s: the bad
     entries: [{ state: 'queued' }],
   } as unknown as WorkSession;
   expect(state(new Map([[listed.runId, done]]), queued)).toMatchObject({ unheld: false });
-});
-
-it('does not count a waiting run whose session the sidebar does not list', () => {
-  const runs = [run('archived', 'awaiting_user', '2026-11-01T00:00:00Z')];
-  expect(needsYouCount([session('other')], runs, [])).toBe(0);
 });
 
 it('lists a session that contains only an imported transcript as ready', () => {
@@ -134,8 +87,7 @@ describe('sessionGroups', () => {
   const ids = (groups: ReturnType<typeof sessionGroups>) =>
     groups.map((group) => [group.id, group.rows.map((row) => row.session.sessionId)]);
 
-  // A waits for the person, B finished with an unreviewed write, C runs, D has only a purpose,
-  // E finished.
+  // A waits for the person, B failed, C runs, D has only a purpose, E finished.
   const sessions = [
     listed('A'),
     listed('B'),
@@ -145,16 +97,15 @@ describe('sessionGroups', () => {
   ];
   const runs = [
     run('A', 'awaiting_user', '2026-11-01T00:00:00Z'),
-    run('B', 'succeeded', '2026-11-01T00:00:00Z'),
+    run('B', 'failed', '2026-11-01T00:00:00Z'),
     run('C', 'running', '2026-11-01T00:00:00Z'),
     run('E', 'succeeded', '2026-11-01T00:00:00Z'),
   ];
-  const attention = [item('unreviewed', 'B')];
+  const attention = [item('decision', 'A')];
 
   it('orders the activity groups with settled conversations last', () => {
     expect(SESSION_GROUPS).toEqual([
       'attention',
-      'review',
       'running',
       'ready',
       'completed',
@@ -164,10 +115,9 @@ describe('sessionGroups', () => {
     ]);
     expect(ids(sessionGroups(sessions, runs, attention))).toEqual([
       ['attention', ['A']],
-      ['review', ['B']],
       ['running', ['C']],
       ['ready', ['D']],
-      ['completed', ['E']],
+      ['completed', ['B', 'E']],
     ]);
   });
 
@@ -191,7 +141,7 @@ describe('sessionGroups', () => {
     ]);
   });
 
-  it('puts a session with a new run in progress only in running, even with items to review', () => {
+  it('puts a session with a new run in progress only in running, though its last run failed', () => {
     const later = [...runs, run('B', 'running', '2026-11-02T00:00:00Z')];
     expect(ids(sessionGroups(sessions, later, attention))).toEqual([
       ['attention', ['A']],
@@ -201,31 +151,21 @@ describe('sessionGroups', () => {
     ]);
   });
 
-  it('needs attention for a response item even without a run, before review', () => {
+  it('needs attention for a response item even without a run', () => {
     expect(ids(sessionGroups([listed('F')], [], [item('uncertain_write', 'F')]))).toEqual([
       ['attention', ['F']],
     ]);
-    const both = [item('unreviewed', 'B'), item('decision', 'B')];
+    const both = [item('queued', 'B'), item('decision', 'B')];
     expect(ids(sessionGroups([listed('B')], runs, both))).toEqual([['attention', ['B']]]);
     expect(ids(sessionGroups([listed('G')], [], [item('uncertain_terminal', 'G')]))).toEqual([
       ['attention', ['G']],
     ]);
   });
 
-  it('reviews a session for every review kind, and leaves waiting kinds to the run state', () => {
-    // An advice its target never read sends an ended session to review (workbench.md).
-    for (const kind of [
-      'unreviewed',
-      'check_failed',
-      'lsp_proposal',
-      'integration',
-      'advice',
-    ] as const)
-      expect(ids(sessionGroups([listed('B')], runs, [item(kind, 'B')]))).toEqual([
-        ['review', ['B']],
-      ]);
-    const waiting = [item('queued', 'B'), item('recipe_stopped', 'B')];
-    expect(ids(sessionGroups([listed('B')], runs, waiting))).toEqual([['completed', ['B']]]);
+  it('leaves a queued request to the run state, and a finished run’s results out of the groups', () => {
+    expect(ids(sessionGroups([listed('B')], runs, [item('queued', 'B')]))).toEqual([
+      ['completed', ['B']],
+    ]);
   });
 
   it('follows the latest run otherwise, and drops groups without sessions', () => {
@@ -237,23 +177,17 @@ describe('sessionGroups', () => {
     expect(sessionGroups([], runs, attention)).toEqual([]);
   });
 
-  it('names the review kinds a reviewed row has, once each, in the Needs you order', () => {
-    const items = [
-      item('check_failed', 'B'),
-      item('unreviewed', 'B'),
-      item('check_failed', 'B'),
-      item('queued', 'B'),
-      item('lsp_proposal', 'other'),
-    ];
-    const groups = sessionGroups([listed('B'), listed('E')], runs, items);
-    expect(groups.find((group) => group.id === 'review')?.rows[0]?.review).toEqual([
-      'unreviewed',
-      'check_failed',
-    ]);
-    // Only the review group names them.
-    expect(groups.find((group) => group.id === 'completed')?.rows[0]?.review).toEqual([]);
-    const waiting = sessionGroups([listed('B')], runs, [...items, item('decision', 'B')]);
-    expect(waiting[0]?.rows[0]?.review).toEqual([]);
+  it('keeps a failed or interrupted run’s own state on its Completed row', () => {
+    for (const status of ['failed', 'interrupted'] as const) {
+      const [group] = sessionGroups([listed('B')], [run('B', status, '2026-11-01T00:00:00Z')], []);
+      expect([group?.id, group?.rows[0]?.state]).toEqual(['completed', status]);
+    }
+    const [done] = sessionGroups(
+      [listed('E')],
+      [run('E', 'succeeded', '2026-11-01T00:00:00Z')],
+      [],
+    );
+    expect([done?.id, done?.rows[0]?.state]).toEqual(['completed', null]);
   });
 
   it('keeps pinned sessions first, then the most recently updated, inside a group', () => {
@@ -271,27 +205,28 @@ describe('sessionGroups', () => {
     expect(ids(groups)).toEqual([['completed', ['Q', 'P', 'new', 'old']]]);
   });
 
-  it('leaves the sidebar state as it was: review is not one of its states', () => {
+  it('leaves the sidebar state to the run and the terminal', () => {
     const reviewed = sessions[1] as WorkSession;
     expect(sessionListState(reviewed, runs, attention)).toBe('completed');
     expect(sessionListState(listed('F'), [], [item('uncertain_write', 'F')])).toBe('empty');
   });
 
   // A row says only why it is in Needs attention; the group already says the rest.
-  const reasons = (
-    session: WorkSession,
-    sessionRuns: RunSummary[],
-    items: InboxItemView[] = [],
-  ) => {
+  const reasons = (session: WorkSession, sessionRuns: RunSummary[], items: NeedsYouItem[] = []) => {
     const [group] = sessionGroups([session], sessionRuns, items);
     return [group?.id, group?.rows[0]?.attention];
   };
 
   it('gives a Needs attention row the latest run state that put it there', () => {
-    for (const status of ['awaiting_user', 'failed', 'interrupted', 'paused'] as const)
+    for (const status of ['awaiting_user', 'paused'] as const)
       expect(reasons(listed('A'), [run('A', status, '2026-11-01T00:00:00Z')])).toEqual([
         'attention',
         [status],
+      ]);
+    for (const status of ['failed', 'interrupted'] as const)
+      expect(reasons(listed('A'), [run('A', status, '2026-11-01T00:00:00Z')])).toEqual([
+        'completed',
+        [],
       ]);
     // The latest run decides; an older failure is not a reason.
     const older = [
@@ -313,14 +248,20 @@ describe('sessionGroups', () => {
       'attention',
       ['awaiting_user'],
     ]);
-    const both = [item('decision', 'F'), item('uncertain_write', 'F'), item('unreviewed', 'F')];
+    const both = [item('decision', 'F'), item('uncertain_write', 'F')];
     expect(reasons(listed('F'), running, both)).toEqual([
       'attention',
       ['awaiting_user', 'uncertain_write'],
     ]);
     // A run that waits already says it; the items do not repeat it.
+    const paused = [run('F', 'paused', '2026-11-01T00:00:00Z')];
+    expect(reasons(listed('F'), paused, both)).toEqual(['attention', ['paused']]);
+    // A failed run is not a reason: the items are.
     const failed = [run('F', 'failed', '2026-11-01T00:00:00Z')];
-    expect(reasons(listed('F'), failed, both)).toEqual(['attention', ['failed']]);
+    expect(reasons(listed('F'), failed, both)).toEqual([
+      'attention',
+      ['awaiting_user', 'uncertain_write'],
+    ]);
   });
 
   it('names a terminal to check, beside a run that needs the person', () => {
@@ -333,10 +274,10 @@ describe('sessionGroups', () => {
       'attention',
       ['uncertain_terminal'],
     ]);
-    const failed = [run('G', 'failed', '2026-11-01T00:00:00Z')];
-    expect(reasons(listed('G'), failed, [item('uncertain_terminal', 'G')])).toEqual([
+    const paused = [run('G', 'paused', '2026-11-01T00:00:00Z')];
+    expect(reasons(listed('G'), paused, [item('uncertain_terminal', 'G')])).toEqual([
       'attention',
-      ['uncertain_terminal', 'failed'],
+      ['uncertain_terminal', 'paused'],
     ]);
   });
 
@@ -349,8 +290,8 @@ describe('sessionGroups', () => {
       pausing: 'running',
       cancelling: 'running',
       awaiting_user: 'attention',
-      failed: 'attention',
-      interrupted: 'attention',
+      failed: 'completed',
+      interrupted: 'completed',
       paused: 'attention',
       succeeded: 'completed',
       cancelled: 'cancelled',
@@ -438,7 +379,7 @@ describe('sessionFacts', () => {
     expect(
       sessionFacts(evidence({ decision: { decision: 'changes_requested', writesSince: false } })),
     ).toEqual(['changes_requested']);
-    // A write after it is the Review group's unreviewed writes.
+    // A write after it is read in its run's result.
     for (const decision of ['approved', 'changes_requested'] as const)
       expect(sessionFacts(evidence({ decision: { decision, writesSince: true } }))).toEqual([]);
   });

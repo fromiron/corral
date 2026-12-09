@@ -203,51 +203,22 @@ export function notificationTarget(value: unknown): {
   sessionId: string;
   runId: string | null;
   terminalId?: string;
-  executionId?: string;
 } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (
-    Object.keys(value).some(
-      (key) => !['kind', 'sessionId', 'runId', 'terminalId', 'executionId'].includes(key),
-    )
-  )
+  if (Object.keys(value).some((key) => !['kind', 'sessionId', 'runId', 'terminalId'].includes(key)))
     return null;
-  const { kind, sessionId, runId, terminalId, executionId } = value as Record<string, unknown>;
+  const { kind, sessionId, runId, terminalId } = value as Record<string, unknown>;
   const identifier = (id: unknown): id is string =>
     typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id);
-  if (
-    typeof kind !== 'string' ||
-    ![
-      'decision',
-      'completion',
-      'queued',
-      'uncertain_write',
-      'uncertain_terminal',
-      'integration',
-      'check_failed',
-      'unreviewed',
-      'recipe_stopped',
-      'lsp_proposal',
-      'advice',
-      'pull_request',
-    ].includes(kind) ||
-    !identifier(sessionId) ||
-    !(runId === null || identifier(runId)) ||
-    (['decision', 'recipe_stopped', 'advice', 'completion'].includes(kind) && !runId) ||
-    (kind === 'uncertain_terminal'
-      ? !identifier(terminalId) || runId !== null
-      : Object.hasOwn(value, 'terminalId')) ||
-    // An advice names the execution row it was for; no other kind carries one.
-    (kind === 'advice' ? !identifier(executionId) : Object.hasOwn(value, 'executionId'))
-  )
-    return null;
-  return {
-    kind,
-    sessionId,
-    runId,
-    ...(kind === 'uncertain_terminal' ? { terminalId: terminalId as string } : {}),
-    ...(kind === 'advice' ? { executionId: executionId as string } : {}),
-  };
+  if (!identifier(sessionId) || typeof kind !== 'string') return null;
+  if (kind === 'uncertain_terminal')
+    return runId === null && identifier(terminalId) ? { kind, sessionId, runId, terminalId } : null;
+  if (Object.hasOwn(value, 'terminalId')) return null;
+  if ((kind === 'decision' || kind === 'completion') && identifier(runId))
+    return { kind, sessionId, runId };
+  if ((kind === 'queued' || kind === 'uncertain_write') && runId === null)
+    return { kind, sessionId, runId };
+  return null;
 }
 
 /** Up to five absolute workspace paths, the newest first, without repeats. */

@@ -1,5 +1,5 @@
 import { type ProjectSummary, pendingInteractions, type RunSummary } from '@corral/core';
-import { AnswerDraftTarget, type RunSessionState, useSeverityName } from '@corral/react';
+import { AnswerDraftTarget, type RunSessionState } from '@corral/react';
 import {
   Banner,
   BannerActions,
@@ -17,17 +17,9 @@ import {
   Page,
   SectionLabel,
 } from '@corral/react/components';
-import { ArrowLeft, X } from '@corral/react/icons';
+import { ArrowLeft, Play, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { projectName } from '../../projects.ts';
@@ -68,9 +60,7 @@ export function InboxPage() {
   const t = useTranslations('Inbox');
   const tp = useTranslations('Projects');
   const tw = useTranslations('Workbench');
-  const tr = useTranslations('Recipe');
-  const tv = useTranslations('Review');
-  const severityName = useSeverityName();
+  const tpr = useTranslations('Presence');
   const { repository, transport, workspaces } = useServices();
   const navigate = useNavigate();
   const returnTo = workHref(
@@ -246,81 +236,25 @@ export function InboxPage() {
     const run = runId ? runs.find((item) => item.runId === runId) : undefined;
     return run ? runIdentity(run, runs, []).number : null;
   };
-  /**
-   * What the item is, never its body: the row's line, and the only place the item is named. A
-   * decision's group already names its state, so its line is only the run (and it is not guessed
-   * as a question or an approval). Other kinds say it as precisely as the server's summary
-   * allows, else by their kind.
-   */
-  const kindLine = (entry: InboxEntry): string | null => {
-    const { item } = entry;
-    const number = runNumber(item.runId);
-    const run = number ? tw('runNumber', { number }) : null;
-    if (item.kind === 'decision') return run;
-    const kind =
-      summaryLine(entry) ??
-      (item.kind === 'recipe_stopped'
-        ? t('kind.recipe_stopped', {
-            reason:
-              item.detail && tr.has(`reasons.${item.detail}`) ? tr(`reasons.${item.detail}`) : '',
-          })
-        : t(`kind.${item.kind}`));
-    return run ? `${kind} · ${run}` : kind;
-  };
   const joined = (...parts: (string | null)[]) => parts.filter(Boolean).join(' · ');
   /**
-   * The server's one-line summary of a non-decision item: the failed check's name, how many writes
-   * or proposals wait, or the applying state. What this screen cannot name is left out, and a
-   * queued request's body is never shown.
+   * What the item is, never its body: the row's line, and the only place the item is named. A
+   * decision's group already names its state, so its line is only the run, and a paused run's
+   * says it is paused. A queued request's group names it. Writes with an unknown outcome say how
+   * many when the server's count can be read, else their kind.
    */
-  const summaryLine = ({ item }: InboxEntry): string | null => {
-    const detail = item.detail;
-    // An advice by its severity's name, never its colour alone, and its first line as text; an
-    // advice whose first line is empty still says how serious it is.
-    if (item.kind === 'advice' && item.severity) {
-      const severity = severityName(item.severity);
-      return detail
-        ? t.markup('summary.advice', { severity, detail, line: (chunks) => chunks })
-        : severity;
-    }
-    if (!detail) return null;
-    if (item.kind === 'check_failed') return t('summary.check_failed', { name: detail });
-    if (item.kind === 'pull_request') {
-      const match = /^#(\d+) (review|remarks|wakes_stopped|no_start)$/.exec(detail);
-      return match ? t(`summary.pull_request.${match[2]}`, { number: Number(match[1]) }) : null;
-    }
-    if (
-      item.kind === 'uncertain_write' ||
-      item.kind === 'unreviewed' ||
-      item.kind === 'lsp_proposal'
-    ) {
-      const count = /^\d+$/.test(detail) ? Number(detail) : Number.NaN;
-      return Number.isSafeInteger(count) && count > 0 ? t(`summary.${item.kind}`, { count }) : null;
-    }
-    if (item.kind === 'integration' && tv.has(`integrationState.${detail}`))
-      return tv(`integrationState.${detail}`);
-    return null;
-  };
-  /**
-   * The line as shown: `kindLine`, with an advice's model-written first line isolated so a
-   * direction mark in it cannot turn the rest of the line around. The row's name keeps the text.
-   */
-  const lineView = (entry: InboxEntry): ReactNode => {
-    const { item } = entry;
-    if (item.kind !== 'advice' || !item.severity || !item.detail) return kindLine(entry);
+  const kindLine = ({ item }: InboxEntry): string | null => {
+    if (item.kind === 'queued') return null;
     const number = runNumber(item.runId);
-    const summary = t.rich('summary.advice', {
-      severity: severityName(item.severity),
-      detail: item.detail,
-      line: (chunks) => <bdi>{chunks}</bdi>,
-    });
-    return number ? (
-      <>
-        {summary} · {tw('runNumber', { number })}
-      </>
-    ) : (
-      summary
-    );
+    const run = number ? tw('runNumber', { number }) : null;
+    if (item.kind === 'decision')
+      return item.detail === 'paused' ? joined(tpr('state.paused'), run) : run;
+    const count = item.detail && /^\d+$/.test(item.detail) ? Number(item.detail) : Number.NaN;
+    const kind =
+      item.kind === 'uncertain_write' && Number.isSafeInteger(count) && count > 0
+        ? t('summary.uncertain_write', { count })
+        : t(`kind.${item.kind}`);
+    return joined(kind, run) || null;
   };
 
   const choose = (entry: InboxEntry) => {
@@ -389,14 +323,7 @@ export function InboxPage() {
   // The chosen row's line, for the narrow layout where the row is not on screen.
   const narrowKind = current ? kindLine(current) : null;
   const narrowProject = current && manyProjects ? projectLabel(current.projectId) : null;
-  const narrowLine =
-    narrowKind || narrowProject ? (
-      <>
-        {current && narrowKind ? lineView(current) : null}
-        {narrowKind && narrowProject ? ' · ' : null}
-        {narrowProject}
-      </>
-    ) : null;
+  const narrowLine = joined(narrowKind, narrowProject) || null;
 
   return (
     <main ref={main} className="flex min-h-0 flex-1 flex-col">
@@ -478,7 +405,7 @@ export function InboxPage() {
                           <CardTitle className="[&>span]:overflow-visible">
                             {entry.item.sessionTitle}
                           </CardTitle>
-                          {line ? <CardDescription>{lineView(entry)}</CardDescription> : null}
+                          {line ? <CardDescription>{line}</CardDescription> : null}
                         </CardHeader>
                         {project ? (
                           <CardFooter className="max-w-1/3 min-w-0">
@@ -588,7 +515,6 @@ export function InboxPage() {
                 />
               ) : destination ? (
                 // Every other kind: its row says what it is; the detail is the way to it.
-                // An advice's link only goes to it: it is read, and cleared, where it is drawn.
                 <Button className="justify-self-start" render={destinationLink(destination)}>
                   {t(`open.${destinationKind(destination)}`)}
                 </Button>
@@ -612,7 +538,6 @@ function destinationLink(destination: InboxDestination) {
 
 function destinationKind(destination: InboxDestination) {
   if (destination.to === '/sessions/$sessionId/review') return 'review';
-  if (destination.search.advice) return 'advice';
   return destination.search.panel ?? 'session';
 }
 
@@ -631,6 +556,7 @@ function DecisionResponse({
   onHandled: () => void;
 }) {
   const t = useTranslations('Inbox');
+  const tr = useTranslations('Reins');
   const navigate = useNavigate();
   const { runFor, retainRun } = useServices();
   const session = runFor(runId);
@@ -645,6 +571,8 @@ function DecisionResponse({
   const events = useStore(session, (s) => s.events);
   const projection = useStore(session, (s) => s.projection);
   const receipts = useStore(session, (s) => s.receipts);
+  const paused = useStore(session, (s) => s.runId === runId && s.projection?.status === 'paused');
+  const busy = useStore(session, (s) => s.pendingCommandIds.length > 0);
   const [sent, setSent] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     const track = (state: RunSessionState) =>
@@ -700,7 +628,21 @@ function DecisionResponse({
           }
         />
       </AnswerDraftTarget.Provider>
-      {pending === 0 && !answered ? (
+      {paused ? (
+        <Button
+          className="justify-self-start"
+          disabled={busy}
+          onClick={() =>
+            void session
+              .getState()
+              .sendCommand({ type: 'resume', payload: { scope: 'run' } })
+              .catch(() => undefined)
+          }
+        >
+          <Play aria-hidden />
+          {tr('resume')}
+        </Button>
+      ) : pending === 0 && !answered ? (
         <p role="status" className="text-body text-muted-foreground">
           {t('nothingWaiting')}
         </p>

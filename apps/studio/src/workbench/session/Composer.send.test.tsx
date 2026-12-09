@@ -162,6 +162,7 @@ async function mount({
   models = null,
   harnesses = null,
   permission = null,
+  onGoalShown,
 }: {
   active?: RunSummary | null;
   executions?: Record<string, string>;
@@ -180,6 +181,7 @@ async function mount({
   harnesses?: Record<string, unknown> | null;
   /** The mode the conversation remembers; none follows the default. */
   permission?: PermissionMode | null;
+  onGoalShown?: () => void;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async (path: string) => {
@@ -311,6 +313,7 @@ async function mount({
             reference={null}
             onReferenceUsed={() => {}}
             {...(folder ? { folder } : {})}
+            {...(onGoalShown ? { onGoalShown } : {})}
           />
         </IntlProvider>,
       ),
@@ -713,6 +716,81 @@ describe('the target', () => {
     await g.render(ended);
     await g.press();
     expect(g.startAuto).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('/goal with nothing after it', () => {
+  it('says the conversation has no goal, and starts nothing', async () => {
+    const onGoalShown = vi.fn();
+    const f = await mount({ active: null, onGoalShown });
+    await f.type('/goal');
+    await f.press();
+    await vi.waitFor(() => expect(f.container.textContent).toContain(messages.Goal.none));
+    expect(onGoalShown).not.toHaveBeenCalled();
+    expect(f.startAuto).not.toHaveBeenCalled();
+  });
+
+  it('opens the goal the conversation has', async () => {
+    const onGoalShown = vi.fn();
+    const f = await mount({
+      active: null,
+      onGoalShown,
+      session: {
+        ...baseSession,
+        goalRevision: 2,
+        goal: {
+          goalId: 'goal_1',
+          criteria: ['Every test passes'],
+          maxContinuations: 5,
+          roundNo: 1,
+          phase: 'stopped',
+          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          currentRunId: null,
+          latestResultRunId: 'run_1',
+          lastJudgement: null,
+          stopReason: 'met',
+        },
+      },
+    });
+    await f.type('/goal');
+    await f.press();
+    await vi.waitFor(() => expect(onGoalShown).toHaveBeenCalledTimes(1));
+    expect(f.container.textContent).not.toContain(messages.Goal.none);
+    expect(f.startAuto).not.toHaveBeenCalled();
+  });
+
+  it('while a run goes, keeps a goal to set in the box and says why, and still opens the goal', async () => {
+    const onGoalShown = vi.fn();
+    const f = await mount({
+      onGoalShown,
+      session: {
+        ...baseSession,
+        goalRevision: 2,
+        goal: {
+          goalId: 'goal_1',
+          criteria: ['Every test passes'],
+          maxContinuations: 5,
+          roundNo: 1,
+          phase: 'working',
+          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          currentRunId: 'run_live',
+          latestResultRunId: null,
+          lastJudgement: null,
+          stopReason: null,
+        },
+      },
+    });
+    await f.type('/goal Ship another thing');
+    await f.press();
+    await vi.waitFor(() => expect(f.container.textContent).toContain(messages.Goal.newRequestOnly));
+    expect(f.box().value).toBe('/goal Ship another thing');
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    await f.type('/goal');
+    await f.press();
+    await vi.waitFor(() => expect(onGoalShown).toHaveBeenCalledTimes(1));
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
   });
 });
 

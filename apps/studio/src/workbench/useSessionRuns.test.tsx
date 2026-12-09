@@ -110,6 +110,30 @@ it('refreshes appended and settled entries with unchanged revision and timestamp
   expect(fixture.invalidate).toHaveBeenCalledTimes(2);
 });
 
+it('reads the conversation again when only its goal moved', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const initial = { revision: 3, entries: [], goalRevision: 2 };
+  let session: unknown = initial;
+  fixture.listRuns.mockResolvedValue([]);
+  fixture.getSession.mockImplementation(async () => session);
+  function View() {
+    useSessionRuns('goal', undefined, initial.revision, initial.entries, initial.goalRevision);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  disposals.push(async () => {
+    await act(async () => root.unmount());
+  });
+  await act(async () => root.render(<View />));
+  expect(fixture.invalidate).not.toHaveBeenCalled();
+  session = { ...initial, goalRevision: 3 };
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500);
+  });
+  expect(fixture.invalidate).toHaveBeenCalledTimes(1);
+});
+
 // A meta line holding an instruction seen to expire waits for a session read asked after it
 // (features/composer-flow.md "보낸 메시지의 메타 줄"). A read that found the session changed
 // counts once the page shows what it found, not while the page still shows the session before.

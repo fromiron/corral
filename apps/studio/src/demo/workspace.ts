@@ -1,21 +1,36 @@
-import type {
-  ChangeScopeQuery,
-  ChangeSetView,
-  CopyRemovalPlan,
-  FileBrowseScope,
-  FileChangeView,
-  FileOperationView,
-  FileSideView,
-  InboxItemView,
-  IntegrationPlanFile,
-  IntegrationResultView,
-  ReviewCommentView,
-  ReviewDecisionView,
-  VerificationResultView,
-  WorkspaceBindingView,
-  WorktreeView,
+import {
+  ApiError,
+  type ChangeScopeQuery,
+  type ChangeSetView,
+  type CopyRemovalPlan,
+  type FileBrowseScope,
+  type FileChangeView,
+  type FileOperationView,
+  type FileSideView,
+  type IntegrationPlanFile,
+  type IntegrationResultView,
+  type ReviewCommentView,
+  type ReviewDecisionView,
+  type VerificationResultView,
+  type WorkspaceBindingView,
+  type WorktreeView,
 } from '@corral/client';
 import {
+  type ChangeOrigin,
+  type FileImage,
+  RecipeStopReason,
+  type RunIntegrationReceipt,
+  type RunIntegrationRevert,
+  type RunResultBundle,
+  type SessionResultReview,
+  TERMINAL_RUN_STATUSES,
+  type WholeCopyApply,
+  type WholeCopyPlan,
+  type WholeCopyPlanFile,
+  type WorkspaceTarget,
+} from '@corral/contracts';
+import {
+  canonicalJson,
   exportRunArchive,
   type FileTools,
   type RunStore,
@@ -65,6 +80,18 @@ function contentId(text: string): string {
   return out;
 }
 
+const hash64 = (text: string) => (contentId(text) + contentId(`\u0001${text}`)).slice(0, 64);
+
+const image = (text: string | undefined): FileImage =>
+  text === undefined
+    ? { kind: 'absent', hash: null, mode: null }
+    : { kind: 'file', hash: contentId(text), mode: '100644' };
+
+const sameImage = (a: FileImage, b: FileImage) => a.kind === b.kind && a.hash === b.hash;
+
+const refusal = (status: number, code: ApiError['code'], reason?: string) =>
+  new ApiError(status, code, code, reason ? { reason } : {});
+
 const treeId = (files: Files) =>
   contentId(
     [...files.entries()]
@@ -105,7 +132,7 @@ export class DemoWorkspace implements FileTools {
   private readonly trees = new Map<string, Files>();
   private readonly runTrees = new Map<
     string,
-    { sessionId: string; start?: string; end?: string }
+    { sessionId: string; target: WorkspaceTarget | null; start?: string; end?: string }
   >();
   private readonly reads = new Map<string, Map<string, string>>();
   private readonly ops: (FileOperationView & { sessionId: string })[] = [];
@@ -116,6 +143,13 @@ export class DemoWorkspace implements FileTools {
     sessionId: string;
     from: string;
     to: string;
+  })[] = [];
+  private readonly runIntegrationsList: (RunIntegrationReceipt & {
+    sessionId: string;
+    runId: string | null;
+    request: string;
+    preimages: Record<string, string | null>;
+    revert: RunIntegrationRevert | null;
   })[] = [];
   private next = 0;
 
@@ -264,7 +298,21 @@ export class DemoWorkspace implements FileTools {
   }
 
   runStarted(runId: string, sessionId: string, startTree: string) {
-    this.runTrees.set(runId, { sessionId, start: startTree });
+    this.runTrees.set(runId, { sessionId, target: this.copyTarget(sessionId), start: startTree });
+  }
+
+  private copyTarget(sessionId: string): WorkspaceTarget | null {
+    const c = this.copies.get(sessionId);
+    const b = c && this.projectOfCopy(c);
+    return c && b
+      ? {
+          hostId: 'demo',
+          projectId: b.projectId,
+          bindingId: c.bindingId,
+          sessionId,
+          copyGeneration: c.copyGeneration,
+        }
+      : null;
   }
 
   runEnded(runId: string) {
@@ -312,19 +360,23 @@ export class DemoWorkspace implements FileTools {
     });
   }
 
-  changes(sessionId: string, scope: ChangeScopeQuery): ChangeSetView {
-    const c = this.copy(sessionId);
-    const now = this.keep(c.files);
-    const managed = new Set(
+  private managed(sessionId: string, runId: string | null) {
+    return new Set(
       this.ops
         .filter(
           (o) =>
             o.sessionId === sessionId &&
             o.state === 'applied' &&
-            (scope.kind !== 'run' || o.run_id === scope.runId),
+            (runId === null || o.run_id === runId),
         )
         .flatMap((o) => (o.to_path ? [o.path, o.to_path] : [o.path])),
     );
+  }
+
+  changes(sessionId: string, scope: ChangeScopeQuery): ChangeSetView {
+    const c = this.copy(sessionId);
+    const now = this.keep(c.files);
+    const managed = this.managed(sessionId, scope.kind === 'run' ? scope.runId : null);
     if (scope.kind === 'run') {
       const run = this.runTrees.get(scope.runId);
       if (!run?.start)
@@ -756,33 +808,278 @@ export class DemoWorkspace implements FileTools {
     return view;
   }
 
-  /** What needs a person in these sessions, by the same rules as the server. */
-  inboxFacts(sessions: { sessionId: string; title: string }[]): InboxItemView[] {
-    const items: InboxItemView[] = [];
-    for (const s of sessions) {
-      const last = this.integrationsList.filter((i) => i.sessionId === s.sessionId).at(-1);
-      if (last && ['partial', 'conflict', 'failed'].includes(last.state))
-        items.push({
-          kind: 'integration',
-          sessionId: s.sessionId,
-          sessionTitle: s.title,
-          runId: null,
-          detail: last.state,
-        });
-      const c = this.copies.get(s.sessionId);
-      if (!c) continue;
-      const since = this.ops.filter(
-        (o) => o.sessionId === s.sessionId && (!c.reviewedAt || o.created_at > c.reviewedAt),
-      ).length;
-      if (since > 0)
-        items.push({
-          kind: 'unreviewed',
-          sessionId: s.sessionId,
-          sessionTitle: s.title,
-          runId: null,
-          detail: String(since),
-        });
+  private finished(sessionId: string, runId: string) {
+    const run = this.store.getRun(runId);
+    if (!run || run.sessionId !== sessionId) throw refusal(404, 'TARGET_NOT_FOUND');
+    if (!TERMINAL_RUN_STATUSES.has(run.projection.status)) throw refusal(409, 'RUN_ALREADY_ACTIVE');
+    return run;
+  }
+
+  private sessionReview(sessionId: string, runId: string): SessionResultReview | null {
+    const latest = this.store
+      .listRuns()
+      .filter((r) => r.sessionId === sessionId && !r.aside && TERMINAL_RUN_STATUSES.has(r.status))
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+      .at(-1);
+    if (latest?.runId !== runId) return null;
+    const last = this.integrationsList.filter((i) => i.sessionId === sessionId).at(-1);
+    return {
+      check: null,
+      integration:
+        last && last.state !== 'uncertain'
+          ? { integrationId: last.integrationId, state: last.state }
+          : null,
+      pullRequest: null,
+    };
+  }
+
+  runResultBundle(sessionId: string, runId: string): RunResultBundle {
+    const { projection } = this.finished(sessionId, runId);
+    const entry = this.runTrees.get(runId);
+    const recipe =
+      projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
+        ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
+        : null;
+    return {
+      sessionId,
+      runId,
+      status: projection.status as RunResultBundle['status'],
+      source: entry ? 'worktree' : null,
+      target: entry?.target ?? null,
+      lineage: [],
+      reviewComparison: null,
+      changes:
+        entry?.start && entry.end
+          ? {
+              kind: 'snapshot',
+              from: entry.start,
+              to: entry.end,
+              files: this.compare(entry.start, entry.end, this.managed(sessionId, runId)),
+            }
+          : { kind: 'unavailable', reason: entry ? 'snapshot_missing' : 'no_workspace' },
+      checks: [],
+      criteria: { versionId: null, candidateVersionId: null, rows: [], latestVerdict: null },
+      captures: [],
+      restorePoint: null,
+      requestRestorePoints: [],
+      integrations: this.runIntegrationsList
+        .filter((i) => i.sessionId === sessionId && i.runId === runId)
+        .map((i) => ({
+          operationId: i.operationId,
+          runId,
+          state: i.state,
+          revert: i.revert && { state: i.revert.state },
+        })),
+      proposals: [],
+      recipeStopReason: recipe?.success ? recipe.data : null,
+      sessionReview: this.sessionReview(sessionId, runId),
+      advice: Object.values(projection.advice ?? {}).map((a) => {
+        const directive = a.directiveId ? projection.directives[a.directiveId] : null;
+        return {
+          adviceId: a.adviceId,
+          targetExecutionId: a.targetExecutionId,
+          severity: a.severity,
+          delivery: a.delivery,
+          directiveStatus: directive?.status ?? null,
+          note: a.note ?? directive?.text ?? null,
+          personRead: false,
+        };
+      }),
+    };
+  }
+
+  private origins(sessionId: string, selected?: string) {
+    const runs = [...this.runTrees].filter(([, run]) => run.sessionId === sessionId);
+    const at = selected ? runs.findIndex(([runId]) => runId === selected) : runs.length;
+    const found = new Map<string, ChangeOrigin[]>();
+    for (const [index, [runId, run]] of runs.entries()) {
+      if (!run.start || !run.end) continue;
+      const relation = index < at ? 'earlier' : index === at ? 'selected' : 'later';
+      for (const change of this.compare(run.start, run.end, new Set()))
+        found.set(change.path, [
+          ...(found.get(change.path) ?? []),
+          { kind: 'run', sessionId, runId, relation },
+        ]);
     }
-    return items;
+    return found;
+  }
+
+  wholeCopyPlan(sessionId: string, runId?: string): WholeCopyPlan {
+    if (runId) this.finished(sessionId, runId);
+    const entry = runId ? this.runTrees.get(runId) : undefined;
+    if (runId && (!entry?.start || !entry.end))
+      throw refusal(409, 'REVISION_CONFLICT', 'snapshot_unavailable');
+    const c = this.copies.get(sessionId);
+    const binding = c && this.projectOfCopy(c);
+    const target = this.copyTarget(sessionId);
+    if (
+      !c ||
+      !binding ||
+      !target ||
+      (entry && canonicalJson(target) !== canonicalJson(entry.target))
+    )
+      throw refusal(409, 'REVISION_CONFLICT', 'copy_changed');
+    const copyTree = this.keep(c.files);
+    const base = this.trees.get(c.baseTree) ?? new Map<string, string>();
+    const origins = this.origins(sessionId, runId);
+    const files = this.compare(c.baseTree, copyTree, new Set()).flatMap(
+      ({ path }): WholeCopyPlanFile[] => {
+        const baseline = image(base.get(path));
+        const before = image(binding.folder.get(path));
+        const after = image(c.files.get(path));
+        const outcome = sameImage(before, after)
+          ? 'skip'
+          : sameImage(baseline, before)
+            ? 'apply'
+            : 'conflict';
+        return [
+          {
+            path,
+            action: after.kind === 'absent' ? 'delete' : 'write',
+            baseline,
+            before,
+            after,
+            outcome,
+            reason: outcome === 'conflict' ? 'original_changed' : null,
+            origins: origins.get(path) ?? [{ kind: 'outside_run' }],
+          },
+        ];
+      },
+    );
+    const shown = {
+      scope: { kind: 'whole_copy' as const, ...(runId ? { runId } : {}) },
+      target,
+      original: {
+        hostId: 'demo',
+        projectId: binding.projectId,
+        bindingId: binding.bindingId,
+        identity: binding.bindingId,
+      },
+      sourceIdentity: `${sessionId}:${c.copyGeneration}`,
+      baseline: c.baseTree,
+      copyTree,
+      originalsHash: hash64(canonicalJson(files.map((f) => ({ path: f.path, ...f.before })))),
+      files,
+    };
+    return { ...shown, planDigest: hash64(canonicalJson(shown)) };
+  }
+
+  private runIntegrationOf(sessionId: string, operationId: string) {
+    const found = this.runIntegrationsList.find((i) => i.operationId === operationId);
+    if (!found || found.sessionId !== sessionId) throw refusal(404, 'TARGET_NOT_FOUND');
+    return found;
+  }
+
+  runIntegration(sessionId: string, operationId: string): RunIntegrationReceipt {
+    const {
+      sessionId: _s,
+      runId: _r,
+      request: _q,
+      preimages: _p,
+      revert: _v,
+      ...receipt
+    } = this.runIntegrationOf(sessionId, operationId);
+    return receipt;
+  }
+
+  applyWholeCopy(sessionId: string, command: WholeCopyApply): RunIntegrationReceipt {
+    const { runId } = command.scope;
+    if (
+      command.target.sessionId !== sessionId ||
+      (runId && this.store.getRun(runId)?.sessionId !== sessionId)
+    )
+      throw refusal(404, 'TARGET_NOT_FOUND');
+    const request = canonicalJson(command);
+    const known = this.runIntegrationsList.find((i) => i.operationId === command.operationId);
+    if (known) {
+      if (known.sessionId !== sessionId) throw refusal(404, 'TARGET_NOT_FOUND');
+      if (known.request !== request) throw refusal(409, 'IDEMPOTENCY_CONFLICT');
+      return this.runIntegration(sessionId, command.operationId);
+    }
+    const plan = this.wholeCopyPlan(sessionId, runId);
+    if (
+      canonicalJson(command.target) !== canonicalJson(plan.target) ||
+      command.copyTree !== plan.copyTree
+    )
+      throw refusal(409, 'REVISION_CONFLICT', 'copy_changed');
+    if (command.originalsHash !== plan.originalsHash)
+      throw refusal(409, 'REVISION_CONFLICT', 'original_changed');
+    if (command.planDigest !== plan.planDigest)
+      throw refusal(409, 'REVISION_CONFLICT', 'scope_mismatch');
+    if (plan.files.every((f) => f.outcome === 'skip'))
+      throw refusal(409, 'REVISION_CONFLICT', 'nothing_to_apply');
+    const c = this.copy(sessionId);
+    const folder = (this.projectOfCopy(c) as Binding).folder;
+    const preimages: Record<string, string | null> = {};
+    const files = plan.files.map((f): RunIntegrationReceipt['files'][number] => {
+      if (f.outcome !== 'apply')
+        return {
+          path: f.path,
+          action: f.action,
+          outcome: f.outcome === 'skip' ? 'skipped' : 'conflict',
+          reason: f.reason,
+        };
+      preimages[f.path] = folder.get(f.path) ?? null;
+      const text = c.files.get(f.path);
+      if (text === undefined) folder.delete(f.path);
+      else folder.set(f.path, text);
+      return { path: f.path, action: f.action, outcome: 'applied', reason: null };
+    });
+    const outcomes = files.map((f) => f.outcome);
+    this.runIntegrationsList.push({
+      operationId: command.operationId,
+      integrationId: command.operationId,
+      approval: { ...plan, decisionId: this.id('decision'), approvedAt: new Date().toISOString() },
+      beforeCheckpointId: null,
+      state: outcomes.every((o) => o === 'applied' || o === 'skipped')
+        ? 'applied'
+        : outcomes.includes('applied')
+          ? 'partial'
+          : 'conflict',
+      files,
+      sessionId,
+      runId: runId ?? null,
+      request,
+      preimages,
+      revert: null,
+    });
+    return this.runIntegration(sessionId, command.operationId);
+  }
+
+  runIntegrationRevert(sessionId: string, operationId: string): RunIntegrationRevert {
+    const { revert } = this.runIntegrationOf(sessionId, operationId);
+    if (!revert) throw refusal(404, 'TARGET_NOT_FOUND');
+    return revert;
+  }
+
+  revertRunIntegration(sessionId: string, operationId: string): RunIntegrationRevert {
+    const entry = this.runIntegrationOf(sessionId, operationId);
+    if (entry.revert) return entry.revert;
+    if (!entry.files.some((f) => f.outcome === 'applied'))
+      throw refusal(409, 'REVISION_CONFLICT', 'nothing_to_revert');
+    const folder = [...this.bindings.values()].find(
+      (b) => b.bindingId === entry.approval.original.bindingId,
+    )?.folder;
+    if (!folder) throw refusal(409, 'REVISION_CONFLICT', 'copy_changed');
+    const planned = new Map(entry.approval.files.map((f) => [f.path, f]));
+    const files = entry.files.map((f): RunIntegrationRevert['files'][number] => {
+      if (f.outcome !== 'applied') return { path: f.path, outcome: 'skipped', reason: null };
+      if (!sameImage(image(folder.get(f.path)), (planned.get(f.path) as WholeCopyPlanFile).after))
+        return { path: f.path, outcome: 'conflict', reason: 'original_changed' };
+      const before = entry.preimages[f.path];
+      if (before === null || before === undefined) folder.delete(f.path);
+      else folder.set(f.path, before);
+      return { path: f.path, outcome: 'reverted', reason: null };
+    });
+    entry.revert = {
+      integrationId: entry.integrationId,
+      state: files.every((f) => f.outcome === 'skipped' || f.outcome === 'reverted')
+        ? 'reverted'
+        : files.some((f) => f.outcome === 'reverted')
+          ? 'partial'
+          : 'failed',
+      files,
+    };
+    return entry.revert;
   }
 }

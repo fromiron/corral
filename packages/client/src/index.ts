@@ -58,6 +58,7 @@ import type {
   MeetingRoundRequest,
   MeetingView,
   MeetingWithdrawDecisionRequest,
+  NeedsYouItem,
   OpenPullRequest,
   ProfileContextOverrides,
   ProfileContextPolicy,
@@ -361,7 +362,7 @@ const navigationReads = new WeakMap<
   WeakMap<typeof fetch, Map<string, NavigationRead>>
 >();
 const navigationPath =
-  /^\/(?:projects|corrals|runs|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
+  /^\/(?:projects|corrals|runs|inbox|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
 
 function callerError(failure: unknown) {
   if (failure instanceof DOMException) return new DOMException(failure.message, failure.name);
@@ -1280,7 +1281,7 @@ export class TerminalsApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
-  attention(): Promise<InboxItemView[]> {
+  attention(): Promise<NeedsYouItem[]> {
     return this.http.json('/terminals/attention');
   }
   private path(sessionId: string, terminalId?: string) {
@@ -4176,10 +4177,12 @@ export class WorkspacesApi {
   ): Promise<{ runId: string; phase: 'start' | 'end'; tree: string }[]> {
     return this.send(`${this.s(sessionId)}/run-snapshots`);
   }
-  inbox(projectId: string): Promise<InboxItemView[]> {
+  inbox(projectId: string): Promise<NeedsYouItem[]> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/inbox`);
   }
-  /** The person opened this execution row; its unread advice leaves the inbox (inbox.md). */
+  allInbox?(): Promise<NeedsYouItem[]> {
+    return this.send('/inbox');
+  }
   async executionOpened(runId: string, executionId: string): Promise<void> {
     await this.send(
       `/runs/${encodeURIComponent(runId)}/executions/${encodeURIComponent(executionId)}/opened`,
@@ -4230,31 +4233,6 @@ export interface IntegrationResultView {
   state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
-}
-
-export interface InboxItemView {
-  kind:
-    | 'decision'
-    | 'queued'
-    | 'uncertain_write'
-    | 'uncertain_terminal'
-    | 'integration'
-    | 'check_failed'
-    | 'unreviewed'
-    | 'recipe_stopped'
-    | 'lsp_proposal'
-    | 'advice'
-    | 'pull_request';
-  sessionId: string;
-  sessionTitle: string;
-  runId: string | null;
-  detail: string | null;
-  /** Present only for an uncertain terminal's read-only recovery link. */
-  terminalId?: string;
-  /** `advice` only: the execution row the advice was for, which the item opens. */
-  executionId?: string;
-  /** `advice` only; `detail` is the advice's first line. */
-  severity?: import('@corral/contracts').AdviceSeverity;
 }
 
 /** A session's latest recorded check, decision and applying, without text, paths or output. */
