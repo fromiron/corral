@@ -100,6 +100,11 @@ export function SettingsLifecycle({ children }: { children: ReactNode }) {
   return <Context value={{ tasks, forms, confirm, prompt, finish }}>{children}</Context>;
 }
 
+export function useConfirmSettingsLeave() {
+  const lifecycle = useContext(Context);
+  return () => lifecycle?.confirm() ?? Promise.resolve(true);
+}
+
 export function useSettingsForm(form: Form) {
   const context = useContext(Context);
   const active = useRouterState({

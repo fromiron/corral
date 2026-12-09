@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { RestCorralRepository } from '@corral/client';
 import type {
   ImageAttachment,
   PermissionMode,
@@ -157,6 +158,7 @@ async function mount({
   folder,
   workspaces = null,
   models = null,
+  harnesses = null,
   permission = null,
 }: {
   active?: RunSummary | null;
@@ -172,6 +174,7 @@ async function mount({
   workspaces?: Record<string, unknown> | null;
   /** The server's model settings; none unless a test reads them. */
   models?: Record<string, unknown> | null;
+  harnesses?: Record<string, unknown> | null;
   /** The mode the conversation remembers; none follows the default. */
   permission?: PermissionMode | null;
 } = {}) {
@@ -181,6 +184,7 @@ async function mount({
     return Response.json({
       permissionMode: permission,
       revision: 1,
+      default: { mode: 'auto', source: 'builtin' },
       effective: permission
         ? { mode: permission, source: 'conversation' }
         : { mode: 'auto', source: 'builtin' },
@@ -276,6 +280,7 @@ async function mount({
     workspaces,
     startAuto,
     models,
+    harnesses,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -370,6 +375,122 @@ async function mount({
 
 const steerPayload = (sendCommand: ReturnType<typeof vi.fn>) =>
   (sendCommand.mock.calls.at(-1)?.[0] as { payload: Record<string, unknown> } | undefined)?.payload;
+
+async function pickerOption(label: string) {
+  return vi.waitFor(() => {
+    const option = [
+      ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+    ].find((row) => row.textContent?.includes(label));
+    expect(option, label).toBeDefined();
+    return option!;
+  });
+}
+
+it('opens recent issues and PRs at # and pins only the filtered choice', async () => {
+  const recent = vi
+    .spyOn(RestCorralRepository.prototype, 'githubCandidates')
+    .mockImplementation(async (_id, q) => ({
+      items: q
+        ? [{ number: 22, title: 'Fix parser', kind: 'pull_request' }]
+        : [
+            { number: 17, title: 'Build hangs', kind: 'issue' },
+            { number: 22, title: 'Fix parser', kind: 'pull_request' },
+          ],
+    }));
+  const attachment = createTextAttachment('parser.md', 'text/markdown', 'Pull request');
+  const pinContext = vi.fn(async () => ({ attachment }));
+  try {
+    const f = await mount({ active: null, workspaces: { worktree: async () => null, pinContext } });
+    await f.type('#');
+    expect((await pickerOption('Build hangs')).textContent).toContain('Issue');
+    expect((await pickerOption('Fix parser')).textContent).toContain('PR');
+    expect(pinContext).not.toHaveBeenCalled();
+    recent.mockResolvedValueOnce({ items: [] });
+    await f.type('#unknown');
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="listbox"]')?.textContent).toBe(
+        messages.Composer.noGitHub,
+      ),
+    );
+    await f.type('#par');
+    await vi.waitFor(() => expect(recent).toHaveBeenCalledWith('session', 'par'));
+    expect(document.querySelector('[role="listbox"]')?.textContent).not.toContain('Build hangs');
+    await pickerOption('Fix parser');
+    await f.press();
+    expect(pinContext).toHaveBeenCalledWith('session', { kind: 'github_number', number: 22 });
+    expect(f.box().value).toBe('#22 ');
+  } finally {
+    recent.mockRestore();
+  }
+});
+
+it.each([true, false])(
+  'picks one skill in the existing slash menu and sends its exact version (running=%s)',
+  async (active) => {
+    const skills = ['Draft', 'Verify'].map((name, i) => ({
+      kind: 'skill',
+      name,
+      resourceHash: (i ? 'b' : 'a').repeat(64),
+      entry: name + '/SKILL.md',
+      resource: { trustedAt: '2026-01-01' },
+    }));
+    const harnesses = { entries: async () => skills, packages: async () => [] };
+    const f = await mount({ active: active ? running : null, harnesses });
+    for (const name of ['Draft', 'Verify']) {
+      await f.type('/skill:' + name.toLowerCase());
+      await pickerOption(name);
+      await f.press();
+      expect(f.box().value.trim()).toBe('');
+      expect(f.container.querySelector(`button[aria-label="Remove ${name}"]`)).toBeTruthy();
+    }
+    expect(f.container.querySelector('button[aria-label="Remove Draft"]')).toBeNull();
+    if (!active) {
+      await act(async () =>
+        f.container.querySelector<HTMLButtonElement>('button[aria-label="Remove Verify"]')!.click(),
+      );
+      expect(readComposerDraft('session').skill).toBeUndefined();
+      await f.type('/skill:nosuchskill');
+      await vi.waitFor(() =>
+        expect(document.querySelector('[role="listbox"]')?.textContent).toBe(
+          messages.Composer.noSkill,
+        ),
+      );
+      await f.type('/skill:verify');
+      await pickerOption('Verify');
+      await f.press();
+    }
+    await f.type('Check the build');
+    if (active)
+      expect(
+        f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-description'),
+      ).toBe(messages.Composer.sendAs.queue);
+    if (!active) {
+      f.startAuto.mockRejectedValueOnce(new Error('lost response'));
+      await f.press();
+      expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeTruthy();
+      expect(f.box().value).toBe('Check the build');
+    }
+    await f.press();
+    const invokedSkill = { resourceHash: skills[1]!.resourceHash, entry: skills[1]!.entry };
+    if (active) {
+      expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
+        'session',
+        expect.objectContaining({
+          intent: 'queue',
+          start: expect.objectContaining({ invokedSkill }),
+        }),
+      );
+      expect(f.sendCommand).not.toHaveBeenCalled();
+    } else {
+      expect(f.startAuto).toHaveBeenCalledWith(
+        expect.objectContaining({ brief: 'Check the build', invokedSkill }),
+        expect.anything(),
+      );
+      expect(f.startAuto.mock.calls[1]?.[0]).toEqual(f.startAuto.mock.calls[0]?.[0]);
+    }
+    expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeNull();
+  },
+);
 
 describe('sending while a run goes', () => {
   it('the send key joins the execution writing the answer at its next request', async () => {

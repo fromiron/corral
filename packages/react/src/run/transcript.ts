@@ -246,7 +246,11 @@ export function buildTranscript(
   // A call stopped with its scope reads as cancelled everywhere, not as a failure or as running.
   for (const tool of tools.values()) {
     const effectId = projection.toolCalls[tool.toolCallId]?.effectId;
-    if (effectId && projection.effects[effectId]?.outcome === 'cancelled')
+    if (
+      tool.status !== 'blocked' &&
+      effectId &&
+      projection.effects[effectId]?.outcome === 'cancelled'
+    )
       tool.status = 'cancelled';
   }
   for (const approval of Object.values(projection.approvals)) {

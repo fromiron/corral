@@ -52,6 +52,7 @@ export const CommandPlan = z.strictObject({
   copyGeneration: z.int().nonnegative().optional(),
   requiredSecretEnvVars: SecretEnvSlots.optional(),
   workspaceBindingId: Identifier,
+  workspaceKind: z.enum(['project_folder', 'worktree']).optional(),
   worktreeId: Identifier,
   rootIdentity: ContentHash,
   restorePointUnavailable: RestorePointUnavailable.optional(),

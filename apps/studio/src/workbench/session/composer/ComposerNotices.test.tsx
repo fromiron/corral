@@ -35,6 +35,8 @@ it('opens the simulation demo in this window, not a new one', async () => {
     container.remove();
   });
   const draft = {
+    skill: undefined,
+    setSkill: () => {},
     text: '',
     attachmentEpoch: 0,
     images: [],

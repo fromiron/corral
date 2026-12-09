@@ -48,12 +48,30 @@ const picker = (
 ) => shown(<PermissionModePicker variant={variant} value={value} onChange={onChange} />);
 
 async function open(chip: HTMLElement) {
+  await vi.waitFor(
+    () => {
+      expect(chip.getAttribute('aria-expanded')).not.toBe('true');
+      expect(document.querySelector('[role="listbox"]:not([data-closed])')).toBeNull();
+    },
+    { timeout: 10000 },
+  );
   await act(async () => {
     chip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     chip.click();
   });
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-  return [...document.querySelectorAll<HTMLElement>('[role="listbox"] [data-value]')];
+  return vi.waitFor(
+    () => {
+      expect(chip.getAttribute('aria-expanded')).toBe('true');
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[role="listbox"]:not([data-closed]) [data-value]',
+        ),
+      ];
+      expect(rows.length).toBeGreaterThan(0);
+      return rows;
+    },
+    { timeout: 10000 },
+  );
 }
 
 async function pick(chip: HTMLElement, value: string) {
@@ -117,6 +135,7 @@ it('sends the default policy by its name and Default as no choice', async () => 
 function permission(given: Partial<ConversationPermission> = {}): ConversationPermission {
   return {
     sessionId: 'session',
+    default: { mode: 'auto', source: 'project' },
     effective: { mode: 'auto', source: 'project' },
     mode: 'auto',
     chosen: false,

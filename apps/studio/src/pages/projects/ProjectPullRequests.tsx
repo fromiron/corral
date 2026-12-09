@@ -12,7 +12,7 @@ import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { READ_TIME } from '../../workbench/PullRequestLineage.tsx';
 import { openPrReview, prReviewFailure } from '../../workbench/prReview.ts';
-import { useReading } from '../../workbench/reading.ts';
+import { useProjectPullRequests } from '../../workbench/pullRequestData.ts';
 import { useRemembered } from '../Workbench.tsx';
 
 const FILTERS: ProjectPullRequestFilter[] = ['all', 'review_requested', 'mine'];
@@ -28,7 +28,6 @@ export function ProjectPullRequests({ projectId }: { projectId: string }) {
   const t = useTranslations('PullRequests.list');
   const tw = useTranslations('Workspace.environment');
   const tl = useTranslations('PullRequests.lineage');
-  const { automation } = useServices();
   const format = useFormatter();
   const size = useSize();
   const today = useNow().toDateString();
@@ -38,11 +37,7 @@ export function ProjectPullRequests({ projectId }: { projectId: string }) {
   );
   const filter = FILTERS.includes(saved) ? saved : 'all';
   const [round, setRound] = useState(0);
-  const read = useReading(`project-prs:${projectId}:${filter}`, String(round), () =>
-    automation
-      ? automation.listProjectPullRequests(projectId, filter)
-      : Promise.reject(new Error('no server')),
-  );
+  const read = useProjectPullRequests(projectId, filter, round);
   const list = read.value;
   const observation: Extract<ProjectPullRequestList, { kind: 'ready' }> | null =
     list?.kind === 'ready' ? list : (list?.lastObserved ?? null);

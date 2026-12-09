@@ -1,4 +1,4 @@
-import type { FileChangeView } from '@corral/client';
+import { ApiError, type FileChangeView } from '@corral/client';
 import type { CorralSummary, WorkSession } from '@corral/core';
 import {
   Button,
@@ -14,7 +14,15 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { Copy, Ellipsis, FileDiff, PanelBottom, PanelRight, ScanEye } from '@corral/react/icons';
+import {
+  Check,
+  Copy,
+  Ellipsis,
+  FileDiff,
+  PanelBottom,
+  PanelRight,
+  ScanEye,
+} from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -26,8 +34,10 @@ import { newCommandId } from '../../sessionActions.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
+import { useRegenerateTitle } from '../conversationToolsData.ts';
 import { forgetDeletedTree } from '../fileTreeState.ts';
 import { type LivePreviews, shownCandidates, useCandidateOwner } from '../livePreviews.tsx';
+import { useSettingsNavigation } from '../navigation.ts';
 import { OpenInEditorControl } from '../OpenInEditorControl.tsx';
 import { deviceStorage, forgetPanelMemory } from '../panel/memory.ts';
 import type { CopyIdentity } from '../panel/tabs.ts';
@@ -35,6 +45,7 @@ import { PANE_CATALOG, type SessionPanel } from '../panels/registry.ts';
 import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../SessionDeletionDialog.tsx';
 import { TopbarActions } from '../TopbarSlot.tsx';
+import { useModelProfiles } from '../useModels.ts';
 import { type CriteriaSave, SessionCriteriaDialog } from './SessionCriteriaDialog.tsx';
 
 const sameLines = (a: readonly string[], b: readonly string[]) =>
@@ -108,11 +119,79 @@ export function SessionActions({
   const td = useTranslations('Desktop');
   const tTriage = useTranslations('SessionTriage');
   const chatDensityRow = useChatDensityRow();
-  const { repository, sessionDeletion } = useServices();
+  const { repository, sessionDeletion, models, live } = useServices();
   const router = useRouter();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const regenerate = useRegenerateTitle(session.sessionId);
+  const profiles = useModelProfiles();
+  const settings = useSettingsNavigation();
+  const modelLabel = useTranslations('RunStatus');
+  const copyLabel = useTranslations('MessageBody');
+  const shell = useTranslations('Shell');
+  const selectedProfile = session.auto?.modelProfile;
+  const hasModel =
+    live &&
+    profiles?.some(
+      (profile) => profile.available && (!selectedProfile || profile.profileId === selectedProfile),
+    );
+  const noModel = !live || !models || (profiles !== null && !hasModel);
+  const [generating, setGenerating] = useState(false);
+  const titleCommand = useRef<{ sessionId: string; operationId: string; revision: number } | null>(
+    null,
+  );
+  const [copied, setCopied] = useState<{ sessionId: string; what: 'link' | 'id' } | null>(null);
+  const copiedItem = copied?.sessionId === session.sessionId ? copied.what : null;
+  async function regenerateTitle() {
+    if (generating || !hasModel || session.archivedAt) return;
+    setGenerating(true);
+    setError(null);
+    if (titleCommand.current?.sessionId !== session.sessionId) {
+      titleCommand.current = {
+        sessionId: session.sessionId,
+        operationId: newCommandId(),
+        revision: session.revision,
+      };
+    }
+    const { operationId, revision } = titleCommand.current;
+    try {
+      await regenerate(operationId, revision);
+      titleCommand.current = null;
+      projectsChanged();
+      await router.invalidate();
+    } catch (failure) {
+      if (failure instanceof ApiError) {
+        if (failure.code !== 'REQUEST_OUTCOME_UNKNOWN') titleCommand.current = null;
+        if (failure.reason === 'no_messages') return setError(t('titleActions.noMessages'));
+        if (failure.code === 'REVISION_CONFLICT') {
+          setError(t('titleActions.changed'));
+          await router.invalidate();
+          return;
+        }
+        if (failure.reason === 'no_model') return setError(shell('noModel'));
+        if (failure.code === 'TARGET_NOT_FOUND') return setError(t('notFound'));
+      }
+      setError(t('titleActions.failed'));
+    } finally {
+      setGenerating(false);
+    }
+  }
+  async function copy(what: 'link' | 'id') {
+    setError(null);
+    const id = session.sessionId;
+    try {
+      await navigator.clipboard.writeText(
+        what === 'id'
+          ? id
+          : new URL('/sessions/' + encodeURIComponent(id), window.location.origin).href,
+      );
+      setCopied({ sessionId: id, what });
+    } catch {
+      setCopied(null);
+      setError(t('titleActions.copyFailed'));
+    }
+  }
   const [deleting, setDeleting] = useState(false);
   // The saved lines the criteria dialog opened with, while it is open; the control it was opened
   // from outlasts it, to take focus back. `criteriaBase` is what a save is checked against: the
@@ -389,6 +468,9 @@ export function SessionActions({
     // The selected team is read from the composer's chip and this menu's team line, not the bar.
     <TopbarActions>
       <OpenInEditorControl sessionId={session.sessionId} copy={activeCopy} />
+      <span role="status" className="sr-only">
+        {copiedItem ? copyLabel('copied') : ''}
+      </span>
       {error ? (
         <p role="alert" className="max-w-64 truncate text-caption text-danger" title={error}>
           {error}
@@ -470,6 +552,25 @@ export function SessionActions({
           {chatDensityRow()}
           <MenuSeparator />
           <MenuItem onClick={() => setRenaming(session.title)}>{td('rename')}</MenuItem>
+          <MenuItem
+            disabled={!hasModel || generating || Boolean(session.archivedAt)}
+            onClick={() => void regenerateTitle()}
+          >
+            {t(generating ? 'titleActions.pending' : 'titleActions.regenerate')}
+          </MenuItem>
+          {noModel && !session.archivedAt ? (
+            <MenuItem onClick={() => void navigate(settings.link('models', session.projectId))}>
+              {modelLabel('modelSettings')}
+            </MenuItem>
+          ) : null}
+          <MenuItem onClick={() => void copy('link')}>
+            {copiedItem === 'link' ? <Check aria-hidden /> : <Copy aria-hidden />}
+            {t('titleActions.copyLink')}
+          </MenuItem>
+          <MenuItem onClick={() => void copy('id')}>
+            {copiedItem === 'id' ? <Check aria-hidden /> : <Copy aria-hidden />}
+            {t('titleActions.copyId')}
+          </MenuItem>
           <MenuItem onClick={editCriteria}>{t('criteria.label')}</MenuItem>
           <MenuSub>
             <MenuSubTrigger>

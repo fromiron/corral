@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Chord, ShortcutId } from './shortcuts.ts';
 
-export type ShortcutBindings = Partial<Record<ShortcutId, Chord>>;
+export type ShortcutBindings = Partial<Record<ShortcutId, Chord | null>>;
 const EVENT = 'corral:shortcut-bindings';
 const key = () =>
   `corral:shortcuts:v1:${(globalThis as { corralDesktop?: unknown }).corralDesktop ? 'desktop' : 'web'}`;

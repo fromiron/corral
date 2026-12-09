@@ -579,12 +579,24 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       expect(result.ok).toBe(false);
       expect(s.runCommand).not.toHaveBeenCalled();
       expect(s.events().filter((e) => e.type === 'tool.authorized')).toEqual([]);
-      expect(
-        s
-          .events()
-          .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === result.toolCallId)
-          ?.payload,
-      ).toMatchObject({ error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' });
+      const terminal = s
+        .events()
+        .filter(
+          (e) =>
+            (e.type === 'tool.blocked' || e.type === 'tool.finished') &&
+            e.payload.toolCallId === result.toolCallId,
+        );
+      expect(terminal).toMatchObject([
+        action === 'ask'
+          ? {
+              type: 'tool.blocked',
+              payload: { reason: 'approval_declined', errorCode: 'CAPABILITY_DENIED' },
+            }
+          : {
+              type: 'tool.finished',
+              payload: { error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' },
+            },
+      ]);
       s.done.open();
     },
   );

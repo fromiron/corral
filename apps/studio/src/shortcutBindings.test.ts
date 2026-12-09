@@ -38,6 +38,17 @@ it('saves keybindings per surface and uses the same chord for labels and dispatc
   expect(shortcutLabel('palette')).toBe('Ctrl+K');
 });
 
+it('unbinds a shortcut, releases its chord for another action and restores the defaults', () => {
+  storage();
+  writeShortcutBindings({ help: { mod: true, key: 'k' }, palette: null });
+  expect(shortcutLabel('palette')).toBeUndefined();
+  expect(shortcutLabel('help')).toBe('Ctrl+K');
+  expect(shortcutFor(press({ shiftKey: false }))?.id).toBe('help');
+  expect(readShortcutBindings().palette).toBeNull();
+  writeShortcutBindings({});
+  expect(shortcutFor(press({ shiftKey: false }))?.id).toBe('palette');
+});
+
 it('rejects conflicting, editing, OS/browser and corrupt saved shortcuts', () => {
   const values = storage();
   expect(bindingError('palette', { mod: true, key: 'b' }, effectiveShortcuts(), false)).toBe(

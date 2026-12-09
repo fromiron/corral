@@ -18,6 +18,7 @@ import {
 import { useModelSettings } from '../../workbench/modelSettings.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { SettingsLayout } from './SettingsPage.tsx';
@@ -58,6 +59,7 @@ export function DiagnosticsSettingsPage() {
     pathEngine: readPathEngine,
   } = useServices();
   const navigation = useSettingsNavigation();
+  const target = useSettingsRowTarget();
   const router = useRouter();
   const projectId = navigation.projectId;
   const serverModels = mode === 'server' ? models : null;
@@ -218,6 +220,7 @@ export function DiagnosticsSettingsPage() {
           {rows.map((row) => (
             <section
               key={row.id}
+              {...target(`diagnostic:${row.id}`)}
               data-diagnostic={row.id}
               aria-labelledby={`diagnostic-${row.id}`}
               className="settings-row"

@@ -642,15 +642,15 @@ export function toolRows(
     const tone =
       call.effect === 'unknown'
         ? 'unknown'
-        : call.effect === 'cancelled'
-          ? 'cancelled'
-          : call.effect === 'failed' || call.phase === 'failed' || call.phase === 'blocked'
-            ? call.phase === 'blocked'
-              ? 'blocked'
-              : 'failed'
-            : call.effect === 'succeeded' || call.phase === 'finished'
-              ? 'ok'
-              : 'running';
+        : call.phase === 'blocked'
+          ? 'blocked'
+          : call.effect === 'cancelled'
+            ? 'cancelled'
+            : call.effect === 'failed' || call.phase === 'failed'
+              ? 'failed'
+              : call.effect === 'succeeded' || call.phase === 'finished'
+                ? 'ok'
+                : 'running';
     rows.set(call.toolCallId, { id: call.toolCallId, name: call.name, tone });
   }
   return [...rows.values()];

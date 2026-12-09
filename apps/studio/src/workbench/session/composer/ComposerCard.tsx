@@ -10,7 +10,13 @@ import type { AppCommand } from '../../../commandRegistry.ts';
 import { sendKeyLabel } from '../../../shortcuts.ts';
 import { ComposerInput } from '../../ComposerInput.tsx';
 import type { SendKeyRole } from '../../composerIntent.ts';
-import type { MentionItem, MentionSearch, PinItem } from '../../composerMenu.ts';
+import type {
+  ComposerSkill,
+  ComposerSources,
+  MentionItem,
+  MentionSearch,
+  PinItem,
+} from '../../composerMenu.ts';
 import type { Preferences } from '../../preferences.ts';
 import { KeyHint, type KeyMeaning, type SendRow } from './SendControls.tsx';
 
@@ -45,6 +51,8 @@ export interface SendTarget {
 
 /** The input's `/` command and `@` reference menu, where the place offers them. */
 export interface ComposerMenus {
+  sources?: ComposerSources | undefined;
+  onSkill?: (item: ComposerSkill) => void;
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   onMention: (item: MentionItem) => MentionItem;
@@ -217,6 +225,8 @@ export function ComposerCard({
           menus={menus !== null}
           commands={menus?.commands ?? []}
           searchMentions={menus?.searchMentions ?? noMentions}
+          sources={menus?.sources}
+          onSkill={menus?.onSkill}
           onMention={menus?.onMention ?? same}
           onPin={menus?.onPin}
         />

@@ -1,6 +1,6 @@
 // One table of keyboard shortcuts (Workbench polish P4). Tooltips, the ? help, Settings ›
 // Shortcuts and the global key handler all read it, so what is shown is what works.
-import { bindingError, readShortcutBindings, type ShortcutBindings } from './shortcutBindings.ts';
+import { bindingError, readShortcutBindings } from './shortcutBindings.ts';
 
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
 /** The desktop app owns its keys; a browser keeps Ctrl+N/W/T and digit keys for itself. */
@@ -129,14 +129,16 @@ export function chordOf(id: ShortcutId): Chord | null {
   return effectiveShortcuts()[id] ?? null;
 }
 
-export function effectiveShortcuts(serialized?: string): ShortcutBindings {
-  const bindings: ShortcutBindings = {};
+export function effectiveShortcuts(serialized?: string): Partial<Record<ShortcutId, Chord>> {
+  const overrides = readShortcutBindings(serialized);
+  const bindings: Partial<Record<ShortcutId, Chord>> = {};
   for (const shortcut of SHORTCUTS) {
     const chord = isDesktop() || shortcut.web === undefined ? shortcut.chord : shortcut.web;
-    if (chord) bindings[shortcut.id] = chord;
+    if (chord && overrides[shortcut.id] !== null) bindings[shortcut.id] = chord;
   }
-  for (const [id, chord] of Object.entries(readShortcutBindings(serialized))) {
+  for (const [id, chord] of Object.entries(overrides)) {
     if (
+      chord &&
       SHORTCUTS.some((shortcut) => shortcut.id === id) &&
       !bindingError(id as ShortcutId, chord, bindings, isDesktop())
     )

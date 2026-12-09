@@ -5,7 +5,7 @@ import {
   ResolvedPermissionMode,
   SetPermissionMode,
 } from '@corral/contracts';
-import type { Coordinator, CoordinatorDeps } from '@corral/core';
+import { type Coordinator, type CoordinatorDeps, resolvePermissionMode } from '@corral/core';
 import { type Db, hasReviewOrigin } from '@corral/storage-sqlite';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -169,20 +169,19 @@ export function registerPermissionSettings(
         try {
           if (input?.success) settings.save(scope, id, input.data);
           const setting = settings.read(scope, id);
-          if (scope === 'conversation')
+          if (scope === 'conversation') {
+            const defaults = settings.defaults(request.params.id, 'target' in target.data);
             return {
               ...setting,
-              effective: coordinator.resolvePermissionMode(
-                request.params.id,
-                undefined,
-                'target' in target.data,
-              ),
+              effective: resolvePermissionMode(defaults),
+              default: resolvePermissionMode({ ...defaults, conversation: null }),
             };
+          }
           if (scope === 'project') {
             const personal = settings.read('personal', 1).permissionMode;
             return { ...setting, inherited: coordinator.inheritedWorktreePermission(personal) };
           }
-          return setting;
+          return { ...setting, inherited: coordinator.inheritedWorktreePermission(null) };
         } catch (error) {
           if (!(error instanceof WorkspaceError)) throw error;
           return reply

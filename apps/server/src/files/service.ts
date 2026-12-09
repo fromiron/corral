@@ -7764,6 +7764,7 @@ export class WorkspaceService implements FileTools {
       command: confined ?? shell,
       plan: CommandPlan.parse({
         ...plan,
+        workspaceKind: folderKey ? 'project_folder' : 'worktree',
         launchFingerprint: hash({
           ...launch,
           executableHash,

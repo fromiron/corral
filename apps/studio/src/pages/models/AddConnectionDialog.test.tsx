@@ -30,7 +30,18 @@ const fixture = vi.hoisted(() => ({
   models: {} as Partial<ModelsApi>,
   refresh: vi.fn(),
   unsaved: false,
+  firstModel: vi.fn(),
 }));
+vi.mock('../../workbench/navigation.ts', async (load) => {
+  const original = await load<typeof import('../../workbench/navigation.ts')>();
+  return {
+    ...original,
+    useSettingsNavigation: () => ({
+      ...original.useSettingsNavigation(),
+      finishFirstModel: fixture.firstModel,
+    }),
+  };
+});
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({ mode: 'server', live: true, models: fixture.models }),
 }));
@@ -295,6 +306,7 @@ describe('Add provider', () => {
     await click(control('Done'));
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(fixture.models.cancelLogin).not.toHaveBeenCalled();
+    expect(fixture.firstModel).toHaveBeenCalledOnce();
   });
 
   it('starts nothing for a provider with two methods until the person picks one', async () => {
