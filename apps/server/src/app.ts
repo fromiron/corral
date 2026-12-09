@@ -3612,10 +3612,12 @@ async function createCorralServer(
                 )
                 .catch(() => null);
               signal.throwIfAborted();
-              if (!answer?.ok)
+              if (!answer || (!answer.ok && answer.code === 'REQUEST_OUTCOME_UNKNOWN'))
+                return refused('REQUEST_OUTCOME_UNKNOWN');
+              if (!answer.ok)
                 return refused(
                   'MODEL_UNAVAILABLE',
-                  answer?.code === 'CAPABILITY_DENIED' ? 'no_model' : 'generation_failed',
+                  answer.code === 'CAPABILITY_DENIED' ? 'no_model' : 'generation_failed',
                 );
               const message =
                 answer.stopReason === 'stop' ? proposedCommitMessage(answer.text) : null;
