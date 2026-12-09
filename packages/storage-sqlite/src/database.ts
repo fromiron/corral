@@ -1211,6 +1211,14 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
         WHERE session_id=OLD.id;
     END;`,
   },
+  {
+    name: '0076_conversation_goals',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_goals(
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      goal_id TEXT NOT NULL, record TEXT NOT NULL CHECK(json_valid(record)),
+      PRIMARY KEY(session_id,goal_id)
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

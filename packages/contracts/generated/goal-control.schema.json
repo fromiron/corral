@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "type": {
+      "type": "string",
+      "enum": [
+        "stop_goal",
+        "clear_goal"
+      ]
+    },
+    "commandId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "goalId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "expectedGoalRevision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "type",
+    "commandId",
+    "goalId",
+    "expectedGoalRevision"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:goal-control:1",
+  "title": "GoalControl"
+}

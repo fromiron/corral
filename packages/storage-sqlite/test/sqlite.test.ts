@@ -290,6 +290,34 @@ describe('SQLite database', () => {
     db.close();
   });
 
+  it('reapplies the conversation goal step with a saved goal and its round history', async () => {
+    const file = tempFile();
+    const db = openDatabase(file);
+    const created = await repository(db).createSession({ projectId: 'default', title: 'Goal' });
+    if (!created.ok) throw new Error(created.error);
+    const record = JSON.stringify({
+      head: { phase: 'stopped', roundNo: 1 },
+      events: [{ type: 'goal.round_finished', payload: { verdict: 'met' } }],
+    });
+    db.prepare('INSERT INTO conversation_goals(session_id,goal_id,record) VALUES(?,?,?)').run(
+      created.session.sessionId,
+      'goal',
+      record,
+    );
+    const step = MIGRATIONS.findIndex((m) => m.name === '0076_conversation_goals');
+    expect(step).toBeGreaterThan(0);
+    db.pragma(`user_version = ${step}`);
+    db.close();
+    const reopened = openDatabase(file);
+    expect(reopened.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    expect(
+      reopened
+        .prepare('SELECT record FROM conversation_goals WHERE session_id=?')
+        .pluck()
+        .get(created.session.sessionId),
+    ).toBe(record);
+  });
+
   it('reopens an existing file without migrating again', () => {
     const file = tempFile();
     openDatabase(file).close();

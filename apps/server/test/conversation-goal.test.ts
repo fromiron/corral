@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentStartInput } from '@corral/contracts';
+import type { AgentHost, AgentStartInput } from '@corral/contracts';
 import { SPEC_HARD_CAPS, usageTotals } from '@corral/core';
 import {
   FakeClock,
@@ -29,6 +29,27 @@ function gate() {
   const g = new Gate();
   closes.push(() => g.open());
   return g;
+}
+async function finalReply(input: AgentStartInput, host: AgentHost, text: string) {
+  const permit = await host.prepareModelRequest(
+    input.harness
+      ? {
+          purpose: 'turn',
+          directiveIds: [],
+          contextHash: 'c'.repeat(64),
+          contextBytes: 10,
+          sections: [],
+        }
+      : undefined,
+  );
+  await host.modelRequestDispatched?.(permit.modelCallId);
+  await host.observe({
+    kind: 'model_completed',
+    modelCallId: permit.modelCallId,
+    text,
+    usage: { inputTokens: 7, outputTokens: 3 },
+  });
+  return { outcome: 'succeeded' as const, finalTextModelCallId: permit.modelCallId };
 }
 async function setup(
   opts: {
@@ -359,13 +380,13 @@ it('supplies the submitted result and a bounded existing changed-file list to th
   ]);
   let worktree = '';
   const s = await setup({
-      script: async () => {
+      script: async (input, host) => {
         for (let i = 0; i < 50; i++)
           writeFileSync(
             join(worktree, `change-${i.toString().padStart(2, '0')}.txt`),
             'private file body',
           );
-        return null;
+        return finalReply(input, host, 'Submitted result for ' + input.runId);
       },
     }),
     id = await s.session();
@@ -375,7 +396,8 @@ it('supplies the submitted result and a bounded existing changed-file list to th
   expect(copy.ok).toBe(true);
   worktree = join(s.root, 'copies', copy.body.worktree.bindingId, id);
   const run = await admitted(s, id);
-  await s.phase(id, 'stopped');
+  const final = await s.phase(id, 'stopped');
+  expect(final.stopReason).toBe('met');
   const prompt = s.calls[0]!.text;
   expect(prompt).toContain('Submitted result for ' + run);
   expect(prompt).toContain('change-00.txt');
@@ -422,7 +444,7 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
   expect(end).toMatchObject({ roundNo: 2, stopReason: 'met' });
   expect(s.server.coordinator.getRunSnapshot(end.latestResultRunId)).toMatchObject({
     permissionMode: 'ask',
-    permissionModeSource: 'session',
+    permissionModeSource: 'conversation',
   });
   await vi.waitFor(() => expect(s.runs(id)).toHaveLength(5), wait);
   const order = s.inputs.map((i) => i.runId);
@@ -519,15 +541,10 @@ it('ends failed work with its cause and no judge call', async () => {
 it('counts slot wait towards a five-minute judge deadline', async () => {
   const finish = gate(),
     s = await setup({
-      script: async (_i, host) => {
+      script: async (input, host) => {
+        const answer = await finalReply(input, host, 'Completed work');
         await finish.wait();
-        const out = await host.invokeTool({ name: 'write_artifact', args: { text: 'done' } });
-        if (out.ok)
-          await host.invokeTool({
-            name: 'submit_result',
-            args: { artifactVersionIds: [out.result.artifactVersionId] },
-          });
-        return { outcome: 'succeeded' };
+        return answer;
       },
     }),
     id = await s.session();
@@ -574,4 +591,110 @@ it('asks once on reopening the same workspace when a goal was waiting for judgem
   expect(
     (await after.events(id, head.goalId)).filter((e) => e.type === 'goal.round_finished'),
   ).toHaveLength(1);
+});
+
+it('stops the working Run through the goal command without judging its late result', async () => {
+  const hold = gate(),
+    s = await setup({
+      script: async () => {
+        await hold.wait();
+        return null;
+      },
+    }),
+    id = await s.session();
+  const run = await admitted(s, id);
+  await vi.waitFor(() => expect(hold.waiting).toBe(1), wait);
+  expect((await s.control(id, 'stop_goal', 'person_stop')).ok).toBe(true);
+  hold.open();
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('cancelled'),
+    wait,
+  );
+  const h = await s.phase(id, 'stopped');
+  expect(h.stopReason).toBe('stopped');
+  expect(
+    (await s.events(id, h.goalId)).filter((e) => e.type === 'goal.round_finished'),
+  ).toMatchObject([{ payload: { stopReason: 'stopped', runId: run, verdict: null } }]);
+  expect(s.calls).toHaveLength(0);
+});
+
+it('can clear a queued continuation and still start ordinary requests afterwards', async () => {
+  const s = await setup({ reply: () => assessment('unmet') }),
+    id = await s.session();
+  const changed = await s.send('PATCH', '/sessions/' + id, {
+    expectedRevision: (await s.read(id)).revision,
+    autoStart: false,
+  });
+  expect(changed.ok).toBe(true);
+  const first = await admitted(s, id);
+  await s.phase(id, 'queued');
+  const pending = (await s.read(id)).entries.find(
+    (e: { goalContinuation?: string }) => e.goalContinuation === first,
+  );
+  expect(pending.state).toBe('queued');
+  expect((await s.control(id, 'clear_goal', 'clear_waiting')).ok).toBe(true);
+  const state = await s.read(id);
+  expect(state.goal).toBeNull();
+  expect(state.entries.find((e: { entryId: string }) => e.entryId === pending.entryId).state).toBe(
+    'dismissed',
+  );
+  expect((await s.work(id, 'ordinary_after', 'New ordinary request')).body.runId).toBeTruthy();
+  expect(s.runs(id)).toHaveLength(2);
+  expect(s.calls).toHaveLength(1);
+});
+
+it('closes interrupted work with its recorded cause when startup has no recovery successor', async () => {
+  const hold = gate(),
+    before = await setup({
+      script: async () => {
+        await hold.wait();
+        return { outcome: 'cancelled' };
+      },
+    }),
+    id = await before.session();
+  const first = await admitted(before, id);
+  await vi.waitFor(() => expect(hold.waiting).toBe(1), wait);
+  await before.close();
+  const after = await setup({ root: before.root, clock: before.clock, namespace: 'restart' });
+  const h = await after.phase(id, 'stopped');
+  expect(h).toMatchObject({ roundNo: 1, latestResultRunId: first, stopReason: 'work_failed' });
+  const projection = after.server.coordinator.getSnapshot(first).projection;
+  expect(projection.status).toBe('interrupted');
+  expect(
+    (await after.events(id, h.goalId)).filter((e) => e.type === 'goal.round_finished'),
+  ).toMatchObject([
+    {
+      payload: {
+        cause: projection.statusReason ?? projection.status,
+        stopReason: 'work_failed',
+        verdict: null,
+      },
+    },
+  ]);
+  expect(after.runs(id)).toHaveLength(1);
+  expect(after.calls).toHaveLength(0);
+});
+
+it('refuses a stale or foreign control without stopping active work', async () => {
+  const hold = gate(),
+    s = await setup({
+      reply: async () => {
+        await hold.wait();
+        return assessment('met');
+      },
+    }),
+    id = await s.session();
+  const other = await s.session();
+  const goalId = await admitted(s, id);
+  await s.phase(id, 'judging');
+  const command = { type: 'clear_goal', goalId, commandId: 'stale', expectedGoalRevision: 0 };
+  expect(reason(await s.send('POST', '/sessions/' + id + '/goal/commands', command))).toBe(
+    'REVISION_CONFLICT',
+  );
+  expect(reason(await s.send('POST', '/sessions/' + other + '/goal/commands', command))).toBe(
+    'TARGET_NOT_FOUND',
+  );
+  expect((await s.read(id)).goal.phase).toBe('judging');
+  hold.open();
+  expect((await s.phase(id, 'stopped')).stopReason).toBe('met');
 });

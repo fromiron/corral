@@ -120,6 +120,7 @@ export type SessionEntrySteering = QueuedSteeringReceipt & { runId: string; comm
   );
 
 export interface SessionEntry {
+  goalContinuation?: string;
   steering?: SessionEntrySteering;
   dismissal?: SessionEntryDismissal;
   /** A handoff can only be launched through its pinned receipt, never generic entry retry. */
@@ -211,6 +212,8 @@ export interface SessionEntryChange {
 }
 
 export interface WorkSession {
+  goalRevision?: number;
+  goal?: import('@corral/contracts').ConversationGoalHead | null;
   queueSteeringOffers?: Record<string, QueueSteeringOffer>;
   sessionId: string;
   projectId: string;
@@ -796,13 +799,11 @@ export function planSessionEntry(
   };
 }
 
-/**
- * The queued requests in the order they start: a resend after a usage limit, carried requests,
- * then the rest in the order queued. The server and a screen use this one order.
- */
 export function queuedEntriesInStartOrder(session: WorkSession): SessionEntry[] {
-  const queued = session.entries.filter((entry) => entry.state === 'queued');
+  const all = session.entries.filter((entry) => entry.state === 'queued');
+  const queued = all.filter((entry) => !entry.goalContinuation);
   return [
+    ...all.filter((entry) => entry.goalContinuation),
     ...queued.filter((entry) => entry.resend),
     ...queued.filter((entry) => !entry.resend && entry.carriedFrom),
     ...queued.filter((entry) => !entry.resend && !entry.carriedFrom && entry.afterSetup),

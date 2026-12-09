@@ -5,6 +5,7 @@ import {
   ConversationBranchDraft,
   OpenBranchDraft,
 } from './conversation-draft.ts';
+import { ConversationGoalInput, GoalControl } from './conversation-goal.ts';
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
@@ -35,6 +36,12 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
+  'conversation-goal-input.schema.json': [
+    ConversationGoalInput,
+    'urn:corral:conversation-goal-input:1',
+    'ConversationGoalInput',
+  ],
+  'goal-control.schema.json': [GoalControl, 'urn:corral:goal-control:1', 'GoalControl'],
   'open-branch-draft.schema.json': [
     OpenBranchDraft,
     'urn:corral:open-branch-draft:1',
