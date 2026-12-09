@@ -8,20 +8,17 @@ export type Read<T> =
   | { state: 'failed'; message: string; error?: ApiError; value?: T };
 
 interface Source<T> {
-  key: string;
-  subject: string;
   read: () => Read<T>;
   subscribe: (listener: () => void) => () => void;
 }
 
 const kept = <T>(value: T | undefined) => (value === undefined ? {} : { value });
 
-function source<T>(
-  key: string,
-  subject: string,
+export function observeReading<T>(
   load: () => Promise<T>,
-  previous: T | undefined,
+  previous?: T,
   pollWhile?: (value: T) => boolean,
+  refreshEvents: string[] = [],
 ): Source<T> {
   let snapshot: Read<T> = { state: 'loading', ...kept(previous) };
   let started = false;
@@ -47,13 +44,11 @@ function source<T>(
     }
   };
   return {
-    key,
-    subject,
     read: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
       if (pollWhile) {
-        watcher ??= watchRefresh(read, 5_000);
+        watcher ??= watchRefresh(read, 5_000, refreshEvents);
       } else if (!started) {
         started = true;
         void read(() => true, true);
@@ -76,17 +71,12 @@ export function useReading<T>(
   pollWhile?: (value: T) => boolean,
 ): Read<T> {
   const key = `${subject}\n${version}`;
-  const [held, setHeld] = useState(() => source(key, subject, load, undefined, pollWhile));
+  const select = (previous?: T) => ({ key, subject, ...observeReading(load, previous, pollWhile) });
+  const [held, setHeld] = useState(() => select());
   let current = held;
   if (held.key !== key) {
     const before = held.read();
-    current = source(
-      key,
-      subject,
-      load,
-      held.subject === subject && 'value' in before ? before.value : undefined,
-      pollWhile,
-    );
+    current = select(held.subject === subject ? before.value : undefined);
     setHeld(current);
   }
   return useSyncExternalStore(current.subscribe, current.read, current.read);

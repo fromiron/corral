@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
+import type { LspProposalSummary } from './lsp.ts';
 import type { CriteriaMatrixBlock, VisualCapturePair } from './proof-brief.ts';
+import type { RecipeStopReason } from './review-recipe.ts';
 import type { VerificationReport } from './verification.ts';
 import { WorkspaceTarget } from './workbench.ts';
 
@@ -100,6 +102,24 @@ export interface BundlePoint {
   manifestHash: string;
   target: 'working_copy' | 'original';
 }
+export interface SessionResultReview {
+  check: {
+    verificationId: string;
+    name: string;
+    tree: string;
+    state: 'running' | 'passed' | 'failed' | 'error';
+  } | null;
+  integration: {
+    integrationId: string;
+    state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed';
+  } | null;
+  pullRequest: {
+    number: number;
+    headSha: string;
+    url: string;
+    reason: 'review' | 'remarks' | 'wakes_stopped' | 'no_start' | null;
+  } | null;
+}
 export interface RunResultBundle {
   sessionId: string;
   runId: string;
@@ -158,12 +178,16 @@ export interface RunResultBundle {
     request: { modelCallId: string; directiveIds: string[] };
   })[];
   integrations: { operationId: string; runId: string; state: RunIntegrationReceipt['state'] }[];
+  proposals: Pick<LspProposalSummary, 'proposalId' | 'executionId' | 'title' | 'hash' | 'state'>[];
+  recipeStopReason: RecipeStopReason | null;
+  sessionReview: SessionResultReview | null;
   advice: {
     adviceId: string;
     targetExecutionId: string;
     severity: 'nit' | 'concern' | 'blocker';
     delivery: 'next_request' | 'interrupt' | 'preserve';
     personRead: boolean;
+    note: string | null;
     directiveStatus: string | null;
   }[];
 }

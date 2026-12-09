@@ -12,7 +12,7 @@ import {
   type PullRequestEvidence,
   PullRequestService,
 } from '../src/pull-requests/service.ts';
-import { PullRequestWatcher } from '../src/pull-requests/watch.ts';
+import { PullRequestWatcher, readWatchedPullRequest } from '../src/pull-requests/watch.ts';
 
 // docs/specs/features/pull-requests.md: the PR row's facts, the draft and the open command, with
 // real Git copies and an injected gh.
@@ -1323,8 +1323,7 @@ describe('opening', () => {
   });
 });
 
-// features/pull-requests.md 확인 필요: opening the conversation is not reading the PR.
-it('leaves the review and remarks item after a passive read, and clears it after a screen read', async () => {
+it('keeps the PR observation in the result on a passive read and clears its reason on a screen read', async () => {
   const db = openDatabase(':memory:');
   const repository = new SqliteCorralRepository(db, {
     clock: new FakeClock(),
@@ -1358,13 +1357,12 @@ it('leaves the review and remarks item after a passive read, and clears it after
   await watcher.onRunEnded(sessionId);
   f.setPrs([pr('OPEN', 12, { headRefOid: head, comments: [{}] })]);
   await watcher.onRunEnded(sessionId);
-  const session = async () => [(await repository.getSession(sessionId))!];
-  expect(watcher.inboxItems(await session())).toMatchObject([{ detail: '#12 remarks' }]);
+  expect(readWatchedPullRequest(db, sessionId)).toMatchObject({ number: 12, reason: 'remarks' });
   f.restart();
   await f.service.view(sessionId, false, 'passive');
-  expect(watcher.inboxItems(await session())).toMatchObject([{ detail: '#12 remarks' }]);
+  expect(readWatchedPullRequest(db, sessionId)).toMatchObject({ number: 12, reason: 'remarks' });
   await f.service.view(sessionId, true);
-  expect(watcher.inboxItems(await session())).toEqual([]);
+  expect(readWatchedPullRequest(db, sessionId)).toMatchObject({ number: 12, reason: null });
 });
 
 it('keeps watching the PR it opened after the server starts again, beside a newer PR into another base', async () => {

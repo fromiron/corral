@@ -138,7 +138,6 @@ import {
   SessionEntryStart,
   type SessionResult,
   ToolRefusal,
-  unreadAdvice,
   type WorkSession,
   withRouteAdvisor,
 } from '@corral/core';
@@ -268,6 +267,7 @@ import {
   prepareBranchSession,
   recoverRequestWorkers,
 } from './session-branches.ts';
+import { readInbox } from './session-inbox.ts';
 import { conversationRun, createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
 import { TITLE_PROMPT, titleMessages, titleTurn } from './session-title.ts';
@@ -1872,31 +1872,12 @@ async function createCorralServer(
   const pullRequestData = join(workspace.root, '.corral', 'pull-requests');
   mkdirSync(pullRequestData, { recursive: true, mode: 0o700 });
   let pullRequestWatch: PullRequestWatcher | null = null;
-  const sessionInbox = (sessions: WorkSession[]) => {
-    const listed = sessions.filter((session) => !session.archivedAt);
-    const advised = review.runsWithAdvice();
-    return [
-      ...review.inbox(listed, coordinator.listRuns(), (runId) => {
-        const projection = advised.has(runId) ? coordinator.findSnapshot(runId)?.projection : null;
-        return projection ? unreadAdvice(projection) : [];
-      }),
-      ...(pullRequestWatch?.inboxItems(listed) ?? []),
-    ];
-  };
   const signals = new ConversationSignals(db, clock);
-  const sessionTriage = new SessionTriage(
-    db,
-    clock,
-    (id) => {
-      const session = corrals.session(id);
-      return session !== null && sessionInbox([session]).length > 0;
-    },
-    async (id, target) => {
-      if (target.reason === 'pr_merged') return files.verifyMergeEvidence(id, target);
-      const parent = corrals.session(id)?.parentSessionId;
-      return parent ? files.verifyMergeEvidence(id, target, parent) : 'stale';
-    },
-  );
+  const sessionTriage = new SessionTriage(db, clock, async (id, target) => {
+    if (target.reason === 'pr_merged') return files.verifyMergeEvidence(id, target);
+    const parent = corrals.session(id)?.parentSessionId;
+    return parent ? files.verifyMergeEvidence(id, target, parent) : 'stale';
+  });
   const gh = options.gh ?? ghRunner({ cwd: pullRequestData });
   const githubProject = async (projectId: string) => {
     const binding = db
@@ -4414,11 +4395,11 @@ async function createCorralServer(
       }
     },
   );
-  app.get('/api/v1/terminals/attention', async () => review.terminalAttention());
+  app.get('/api/v1/terminals/attention', async () => readInbox(db, { terminalsOnly: true }));
+  app.get('/api/v1/inbox', async () => readInbox(db));
   app.get<ProjectParams>('/api/v1/projects/:projectId/inbox', async (request) =>
-    sessionInbox(await corrals.listSessions(request.params.projectId)),
+    readInbox(db, { projectId: request.params.projectId }),
   );
-  // The person opened an execution row (features/inbox.md, `advice`).
   app.post<{ Params: { runId: string; executionId: string } }>(
     '/api/v1/runs/:runId/executions/:executionId/opened',
     async (request, reply) => {

@@ -2,7 +2,9 @@ import {
   type BundleLineage,
   canonicalJson,
   type ErrorCode,
+  RecipeStopReason,
   type RunResultBundle,
+  type SessionResultReview,
   TERMINAL_RUN_STATUSES,
   VerificationReport,
   VisualCompareBlock,
@@ -10,6 +12,7 @@ import {
 import type { RunStore } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
+import { readWatchedPullRequest } from '../pull-requests/watch.ts';
 import type { JoinPath } from './join-apply.ts';
 import { qualifiedEndCheck, type RunEvidenceRow, retainedRunStart } from './run-end-evidence.ts';
 import type { WorkspaceService } from './service.ts';
@@ -69,6 +72,35 @@ export class ResultBundles {
       kind: 'direct_commands',
       incomplete: stored.incomplete,
       files: stored.files.filter((p) => canonicalJson(p.before) !== canonicalJson(p.after)),
+    };
+  }
+  private sessionReview(sessionId: string, runId: string): SessionResultReview | null {
+    const latest = this.db
+      .prepare<[string], { id: string }>(`
+      SELECT id FROM runs WHERE session_id=? AND NOT coalesce(json_extract(snapshot_json,'$.aside'),0)
+      AND status IN ('succeeded','failed','cancelled','interrupted')
+      ORDER BY started_at DESC, rowid DESC LIMIT 1
+    `)
+      .get(sessionId);
+    if (latest?.id !== runId) return null;
+    const check = this.db
+      .prepare<[string], NonNullable<SessionResultReview['check']>>(`
+      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree, state
+      FROM verifications WHERE session_id=? AND (report_json IS NULL OR json_extract(report_json,'$.owner.kind')='manual')
+      ORDER BY started_at DESC, rowid DESC LIMIT 1
+    `)
+      .get(sessionId);
+    const integration = this.db
+      .prepare<[string], NonNullable<SessionResultReview['integration']>>(`
+      SELECT i.id AS integrationId, i.state FROM integrations i WHERE i.session_id=?
+        AND NOT EXISTS (SELECT 1 FROM run_integrations r WHERE r.id=i.id)
+      ORDER BY i.created_at DESC, i.rowid DESC LIMIT 1
+    `)
+      .get(sessionId);
+    return {
+      check: check ?? null,
+      integration: integration ?? null,
+      pullRequest: readWatchedPullRequest(this.db, sessionId),
     };
   }
   async read(sessionId: string, runId: string): Promise<RunResultBundle> {
@@ -199,6 +231,17 @@ export class ResultBundles {
         'SELECT id AS operationId,run_id AS runId,state FROM run_integrations WHERE session_id=? AND run_id=? ORDER BY rowid',
       )
       .all(sessionId, runId);
+    const proposals = this.db
+      .prepare<[string, string], RunResultBundle['proposals'][number]>(`
+      SELECT id AS proposalId, json_extract(summary_json,'$.executionId') AS executionId,
+        json_extract(summary_json,'$.title') AS title, content_hash AS hash, state FROM lsp_proposals
+      WHERE session_id=? AND json_extract(summary_json,'$.runId')=? ORDER BY created_at, rowid
+    `)
+      .all(sessionId, runId);
+    const recipe =
+      projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
+        ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
+        : null;
     const advice = Object.values(projection.advice ?? {}).map((a) => {
       const event = this.store.readEvents(runId, a.acceptedSeq - 1, 1)[0];
       const read = this.db
@@ -206,14 +249,14 @@ export class ResultBundles {
           'SELECT opened_at FROM execution_views WHERE run_id=? AND execution_id=?',
         )
         .get(runId, a.targetExecutionId);
+      const directive = a.directiveId ? projection.directives[a.directiveId] : null;
       return {
         adviceId: a.adviceId,
         targetExecutionId: a.targetExecutionId,
         severity: a.severity,
         delivery: a.delivery,
-        directiveStatus: a.directiveId
-          ? (projection.directives[a.directiveId]?.status ?? null)
-          : null,
+        directiveStatus: directive?.status ?? null,
+        note: a.note ?? directive?.text ?? null,
         personRead: Boolean(
           read && event && Date.parse(read.opened_at) >= Date.parse(event.recordedAt),
         ),
@@ -243,6 +286,9 @@ export class ResultBundles {
           : [],
       ),
       integrations,
+      proposals,
+      recipeStopReason: recipe?.success ? recipe.data : null,
+      sessionReview: this.sessionReview(sessionId, runId),
       advice,
     };
   }
