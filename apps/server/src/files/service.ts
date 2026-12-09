@@ -7788,11 +7788,11 @@ export class WorkspaceService implements FileTools {
     }));
   }
 
-  async verifiedBranchArms(runId: string, splitId: string, winner: number | null) {
+  async verifiedBranchArms(runId: string, splitId: string) {
     const { row } = this.branchSession(runId, false);
     const result: { armIndex: number; treeHash: string }[] = [];
     for (const arm of this.branchRows(runId, splitId)) {
-      if (!arm.commit_hash || (winner !== null && arm.arm_index !== winner)) continue;
+      if (!arm.commit_hash) continue;
       const ref = `refs/corral/run/${runId}/arm/${splitId}/${arm.arm_index}`;
       const commit = await gitText(row.worktree_path, ['rev-parse', '--verify', ref]).catch(
         () => null,

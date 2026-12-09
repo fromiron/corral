@@ -441,7 +441,6 @@ export interface FileTools {
   verifiedBranchArms?(
     runId: string,
     splitId: string,
-    winner: number | null,
   ): Promise<{ armIndex: number; treeHash: string }[]>;
   branchApplyReceipt?(runId: string, operationId: string): Receipt['joinApply'];
   stopBranchSetup?(runId: string, splitId?: string): Promise<void>;
@@ -6739,6 +6738,7 @@ export class Coordinator {
             },
           },
         ]);
+        if (decision.defaultDraft?.payload.action === 'take_revise') run.rechecked.add(nodeId);
         return decision.branch;
       },
       loopCheck: (loopId, no) => {
@@ -6918,11 +6918,11 @@ export class Coordinator {
               error instanceof JoinApplyRefusal
                 ? error.result
                 : this.files?.branchApplyReceipt?.(run.runId, operationId);
-            if (this.files?.verifiedBranchArms)
-              arms = await this.files
-                .verifiedBranchArms(run.runId, fork.splitActivationId, fork.winningArmIndex)
-                .catch(() => []);
           }
+          if (this.files?.verifiedBranchArms)
+            arms = await this.files
+              .verifiedBranchArms(run.runId, fork.splitActivationId)
+              .catch(() => []);
           await this.boundary(run);
           current();
           if (
@@ -8866,38 +8866,38 @@ export class Coordinator {
             )
           : [];
       const currentArm = run.stepArms.get(nodeId);
-      const relevant = (id: string) => {
+      const visible = (id: string) => {
         const execution = p.executions[id];
-        if (
-          !execution ||
-          this.lostExecution(run, id) ||
-          run.advisors.advisors.has(execution.nodeId)
-        )
-          return false;
+        if (!execution || !this.requiredTask(run, id) || this.lostExecution(run, id)) return false;
         if (round && !this.sameRound(run, execution.iterationId, round)) return false;
-        if (
-          currentArm?.lineage?.some((scope) =>
-            run.executionArms
-              .get(id)
-              ?.lineage?.some(
-                (other) =>
-                  other.splitActivationId === scope.splitActivationId &&
-                  other.armIndex !== scope.armIndex,
-              ),
-          )
-        )
-          return false;
-        for (
-          let owner: typeof execution | undefined = execution;
-          owner;
-          owner = owner.parentExecutionId ? p.executions[owner.parentExecutionId] : undefined
-        )
-          if (!sources.length || sources.includes(owner.nodeId)) return true;
-        return false;
+        const lineage = run.executionArms.get(id)?.lineage;
+        return !currentArm?.lineage?.some((scope) =>
+          lineage?.some(
+            (other) =>
+              other.splitActivationId === scope.splitActivationId &&
+              other.armIndex !== scope.armIndex,
+          ),
+        );
       };
+      const producers = new Set<string>();
+      for (const [source, attempts] of Object.entries(p.nodeExecutions)) {
+        if (sources.length && !sources.includes(source)) continue;
+        const current = attempts.findLast(
+          (id) => visible(id) && (sources.length > 0 || !p.executions[id]?.parentExecutionId),
+        );
+        if (current) producers.add(current);
+      }
       const required = Object.values(p.tasks).filter((task) => {
         const id = this.latestTaskExecution(run, task.taskId);
-        return id && relevant(id);
+        if (!id || !visible(id)) return false;
+        for (
+          let owner = p.executions[id];
+          owner;
+          owner = owner.parentExecutionId ? p.executions[owner.parentExecutionId] : undefined
+        ) {
+          if (producers.has(owner.executionId)) return true;
+        }
+        return false;
       });
       const unfinished =
         required.some((t) => t.status !== 'completed' || !t.submittedArtifactVersionIds.length) ||
@@ -9099,7 +9099,6 @@ export class Coordinator {
       run.projection.artifacts[reviewVersionId]?.authorExecutionId,
     );
     if (detail.action === 'stop_branch') return this.stopDefault(run, draft);
-    run.rechecked.add(nodeId);
     return { ...choice('revise', detail.reasonCode, refs), defaultDraft: draft };
   }
 
