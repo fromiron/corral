@@ -114,6 +114,29 @@ export async function openSubSession(
   return { sessionId, created: !prior && !linked };
 }
 
+export function reserveDraftSession(
+  db: Db,
+  clock: Clock,
+  parentId: string,
+  commandId: string,
+  title: string | undefined,
+  requestHash: string,
+) {
+  const parent = readParent(db, parentId);
+  if (parent.meeting_json) throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+  return insert(
+    db,
+    clock,
+    parentId,
+    parent,
+    {
+      commandId: 'draft/' + commandId,
+      title: title ?? parent.title.slice(0, 100) + ' · branch',
+    },
+    requestHash,
+  );
+}
+
 function linkExistingDelegation(
   db: Db,
   parentId: string,

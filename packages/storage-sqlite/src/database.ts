@@ -1194,6 +1194,16 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       (session_id, fingerprint, policy_identity, target_identity) WHERE state='active';`,
   },
   EXECUTION_REVIEW_MIGRATION,
+  {
+    name: '0073_conversation_branch_drafts',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_branch_drafts (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      command_id TEXT NOT NULL UNIQUE, request_hash TEXT NOT NULL,
+      draft_json TEXT NOT NULL CHECK(json_valid(draft_json)),
+      context_json TEXT NOT NULL CHECK(json_valid(context_json)),
+      binding_id TEXT, ready INTEGER NOT NULL CHECK(ready IN (0,1))
+    ) STRICT;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

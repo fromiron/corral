@@ -237,6 +237,7 @@ import {
 import { isAsideRun } from './session-runs.ts';
 import {
   type ConversationGrantKey,
+  type DraftConversationContext,
   InMemoryRunStore,
   type RunSnapshot,
   type RunStore,
@@ -615,6 +616,9 @@ export interface CoordinatorDeps {
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
   externalContinuationTarget?: ExternalContinuationTarget;
   importedHistory?(sessionId: string): ImportedCliHistory | null;
+  draftConversation?(
+    sessionId: string,
+  ): { ready: boolean; context: DraftConversationContext } | null;
   admitExternalRoles?(
     roles: readonly AgentRole[],
     sessionId: string | undefined,
@@ -1171,6 +1175,7 @@ export class Coordinator {
   private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
   private readonly externalContinuationTarget: CoordinatorDeps['externalContinuationTarget'];
   private readonly importedHistory: CoordinatorDeps['importedHistory'];
+  private readonly draftConversation: CoordinatorDeps['draftConversation'];
   private readonly clock: Clock;
   private readonly ids: IdFactory;
   private readonly agents: AgentAdapter;
@@ -1231,6 +1236,7 @@ export class Coordinator {
     this.admitExternalRoles = deps.admitExternalRoles;
     this.externalContinuationTarget = deps.externalContinuationTarget;
     this.importedHistory = deps.importedHistory;
+    this.draftConversation = deps.draftConversation;
     this.clock = deps.clock;
     this.ids = deps.ids;
     this.agents = deps.agents;
@@ -1647,6 +1653,53 @@ export class Coordinator {
     }
   }
 
+  requireSettledBranchSource(source: StoredRun, sessionId: string) {
+    if (source.sessionId !== sessionId)
+      throw new ToolRefusal('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+    const active =
+      !TERMINAL_RUN_STATUSES.has(source.projection.status) ||
+      Object.values(source.projection.executions).some(
+        (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status),
+      );
+    const settled =
+      !active && source.snapshot.mode === 'live'
+        ? new Set(
+            this.store
+              .readEvents(source.runId, 0)
+              .flatMap((event) =>
+                event.type === 'execution.settled' &&
+                event.payload.terminationMode !== 'unconfirmed'
+                  ? [event.payload.executionId]
+                  : [],
+              ),
+          )
+        : null;
+    const unconfirmed = settled
+      ? source.projection.executionOrder.filter((id) => !settled.has(id))
+      : [];
+    const recovered = settled
+      ? this.runtimeRecovery?.requestSourceState?.(source, unconfirmed)
+      : undefined;
+    const unresolved =
+      source.snapshot.mode === 'live' &&
+      Object.values(source.projection.effects).some(
+        (effect) =>
+          effect.kind !== 'spawn' && (effect.status === 'admitted' || effect.outcome === 'unknown'),
+      );
+    if (
+      active ||
+      unresolved ||
+      recovered === 'uncertain' ||
+      (unconfirmed.length && recovered !== 'confirmed')
+    )
+      throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', {
+        kind: 'run',
+        id: source.runId,
+        sessionId,
+        state: active ? 'active' : 'uncertain',
+      });
+  }
+
   private prepareMessageBranch(raw: MessageBranchPoint) {
     const point = MessageBranchPoint.parse(raw),
       source = this.store.getRun(point.sourceRunId);
@@ -1657,49 +1710,7 @@ export class Coordinator {
           'CAPABILITY_DENIED',
           'a request runs again from the conversation it was sent in',
         );
-      const active =
-        !TERMINAL_RUN_STATUSES.has(source.projection.status) ||
-        Object.values(source.projection.executions).some(
-          (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status),
-        );
-      const settled =
-        !active && source.snapshot.mode === 'live'
-          ? new Set(
-              this.store
-                .readEvents(source.runId, 0)
-                .flatMap((event) =>
-                  event.type === 'execution.settled' &&
-                  event.payload.terminationMode !== 'unconfirmed'
-                    ? [event.payload.executionId]
-                    : [],
-                ),
-            )
-          : null;
-      const unconfirmed = settled
-        ? source.projection.executionOrder.filter((id) => !settled.has(id))
-        : [];
-      const recovered = settled
-        ? this.runtimeRecovery?.requestSourceState?.(source, unconfirmed)
-        : undefined;
-      const unresolved =
-        source.snapshot.mode === 'live' &&
-        Object.values(source.projection.effects).some(
-          (effect) =>
-            effect.kind !== 'spawn' &&
-            (effect.status === 'admitted' || effect.outcome === 'unknown'),
-        );
-      if (
-        active ||
-        unresolved ||
-        recovered === 'uncertain' ||
-        (unconfirmed.length && recovered !== 'confirmed')
-      )
-        throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', {
-          kind: 'run',
-          id: source.runId,
-          sessionId: source.sessionId,
-          state: active ? 'active' : 'uncertain',
-        });
+      this.requireSettledBranchSource(source, source.sessionId);
       const route = source.snapshot.autoRoute;
       if (route && ('qualityPreset' in route || 'ultra' in route))
         throw new ToolRefusal(
@@ -2404,8 +2415,11 @@ export class Coordinator {
           : undefined;
     if (inheritedConversation && 'error' in inheritedConversation)
       return refuse(inheritedConversation.error);
+    const draft = sent.sessionId ? this.draftConversation?.(sent.sessionId) : null;
+    if (draft && !draft.ready)
+      return refuse({ code: 'RUN_ALREADY_ACTIVE', message: 'RUN_ALREADY_ACTIVE' });
     const referenced = request.references?.length
-      ? this.withReferences(seeded.definition, request.references)
+      ? this.withReferences(seeded.definition, request.references, draft?.context)
       : seeded;
     if ('error' in referenced) return refuse(referenced.error);
     const copiedImages = new Map<string, ImageInput>();
@@ -2596,10 +2610,22 @@ export class Coordinator {
           );
       }
     }
+    const draftTurns = draft?.context.turns;
+    const lastDraftTurn = draftTurns?.at(-1);
+    const initialDraft =
+      lastDraftTurn &&
+      !through &&
+      !original &&
+      !meeting &&
+      !aside &&
+      !handoffPacket &&
+      !this.store.listRuns().some((r) => r.sessionId === sessionId && !isAsideRun(r));
     const conversation =
       through && sessionId && !handoffPacket
         ? this.sessionConversation(sessionId, through.runId, targetState)
-        : inheritedConversation;
+        : initialDraft
+          ? this.boundedConversation(lastDraftTurn.runId, [...draftTurns!], 0)
+          : inheritedConversation;
     if (conversation && 'error' in conversation) return refuse(conversation.error);
     const images: ImageInput[] = [];
     if (planned.definition.input.images?.length) {
@@ -2990,6 +3016,11 @@ export class Coordinator {
         : {}),
       ...(conversation ? { conversation: conversation.provenance } : {}),
       ...(request.sessionId && typeof authoredRequest === 'string' ? { authoredRequest } : {}),
+      ...(original?.snapshot.requestReferences?.length
+        ? { requestReferences: original.snapshot.requestReferences }
+        : request.references?.length
+          ? { requestReferences: request.references }
+          : {}),
       ...(target ? { continuationTarget: target } : {}),
       ...(handoffPacket ? { providerHandoff: handoffPacket.metadata } : {}),
       ...(recovery
@@ -3431,15 +3462,17 @@ export class Coordinator {
   private recordedTurns(
     began: ContinuedConversation,
     portable = false,
+    frozen?: readonly StoredConversationTurn[],
   ): {
     turns: StoredConversationTurn[];
     missing: number;
   } {
     const turns: StoredConversationTurn[] = [];
     for (const { runId, artifactVersionId } of began.turns) {
-      const run = this.store.getRun(runId);
-      if (!run) continue;
-      const turn = this.sessionTurn(run, portable);
+      const saved = frozen?.find((t) => t.runId === runId);
+      const run = saved ? null : this.store.getRun(runId);
+      const turn = saved ?? (run ? this.sessionTurn(run, portable) : null);
+      if (!turn) continue;
       turns.push(
         artifactVersionId === null && turn.answer !== null
           ? { ...turn, answer: null, answerOmitted: true, artifactVersionId: null }
@@ -3554,7 +3587,11 @@ export class Coordinator {
       return {
         error: { code: 'CAPABILITY_DENIED', message: 'the conversation handoff is unavailable' },
       };
-    const { turns, missing } = this.recordedTurns(began);
+    const { turns, missing } = this.recordedTurns(
+      began,
+      false,
+      source.sessionId ? this.draftConversation?.(source.sessionId)?.context.turns : undefined,
+    );
     const conversation: SessionConversation = {
       turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
       omittedTurns: began.omittedTurns,
@@ -3617,7 +3654,7 @@ export class Coordinator {
     const began = !boundary && !start ? runs[0]?.snapshot.conversation : undefined;
     const inherited =
       began && this.store.getRun(began.throughRunId)?.sessionId !== sessionId
-        ? this.recordedTurns(began, portable)
+        ? this.recordedTurns(began, portable, this.draftConversation?.(sessionId)?.context.turns)
         : null;
     const handoff =
       boundary?.snapshot.providerHandoff?.portableVersion === 1
@@ -3662,11 +3699,20 @@ export class Coordinator {
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
     const { turns, omitted, handoff } = this.sessionTurns(sessionId, throughRunId, false, expected);
+    return this.boundedConversation(throughRunId, turns, omitted, handoff);
+  }
+
+  private boundedConversation(
+    throughRunId: string,
+    turns: StoredConversationTurn[],
+    omitted: number,
+    handoff?: ContinuedConversation['handoff'],
+  ) {
     const packet = handoff ? this.continuedHandoff(handoff) : null;
     if (handoff && (!packet || packet.metadata.byteCount > this.policy.maxArtifactBytes))
       return {
         error: {
-          code: 'CAPABILITY_DENIED',
+          code: 'CAPABILITY_DENIED' as const,
           message: 'the conversation handoff is unavailable at this budget',
         },
       };
@@ -3718,6 +3764,7 @@ export class Coordinator {
   private withReferences(
     definition: unknown,
     references: readonly RunReference[],
+    draft?: DraftConversationContext,
   ): { definition: unknown } | { error: CommandError } {
     const parsed = definition as CorralDefinition;
     if (!parsed?.input || typeof parsed.input.brief !== 'string') return { definition };
@@ -3755,18 +3802,26 @@ export class Coordinator {
         lines.push(`- folder ${reference.path.replace(/\/+$/, '')}/`);
       } else if (reference.kind === 'run') {
         const source = this.findSnapshot(reference.runId);
-        if (!source) return missing(`run ${reference.runId} does not exist`);
-        lines.push(`- run ${reference.runId} (${source.projection.status})`);
+        const status =
+          draft?.runReferences.find((r) => r.runId === reference.runId)?.status ??
+          source?.projection.status;
+        if (!status) return missing(`run ${reference.runId} does not exist`);
+        lines.push(`- run ${reference.runId} (${status})`);
       } else if (reference.kind === 'role') {
         const role = parsed.roles?.find((r) => r.id === reference.roleId);
         if (!role) return missing(`this team has no role ${reference.roleId}`);
         lines.push(`- role ${role.id} (${role.name})`);
       } else {
         const source = this.findSnapshot(reference.runId);
-        const version = source?.projection.artifacts[reference.artifactVersionId];
-        const text = version
-          ? this.store.getArtifactText(reference.runId, reference.artifactVersionId)
-          : null;
+        const saved = draft?.results.find(
+          (r) => r.runId === reference.runId && r.artifactVersionId === reference.artifactVersionId,
+        );
+        const version = saved ?? source?.projection.artifacts[reference.artifactVersionId];
+        const text =
+          saved?.text ??
+          (version
+            ? this.store.getArtifactText(reference.runId, reference.artifactVersionId)
+            : null);
         if (!version || text === null)
           return missing(`run ${reference.runId} has no version ${reference.artifactVersionId}`);
         bytes += utf8ToBytes(text).length;

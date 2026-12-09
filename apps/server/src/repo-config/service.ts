@@ -73,6 +73,7 @@ export class SharedConfig {
         [string],
         {
           project_id: string;
+          independent_review: number;
           copy_generation: number;
           worktree_path: string;
           binding_id: string;
@@ -82,7 +83,7 @@ export class SharedConfig {
           review_config_json: string | null;
         }
       >(
-        `SELECT s.project_id,s.review_pr_origin_json,w.binding_id,w.copy_generation,w.worktree_path,w.review_config_json,w.pinned_head_tree,w.base_tree FROM work_sessions s LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.removed_at IS NULL WHERE s.id=?`,
+        `SELECT s.project_id,EXISTS(SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=s.id) AS independent_review,s.review_pr_origin_json,w.binding_id,w.copy_generation,w.worktree_path,w.review_config_json,w.pinned_head_tree,w.base_tree FROM work_sessions s LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.removed_at IS NULL WHERE s.id=?`,
       )
       .get(sessionId);
     if (!row?.worktree_path)
@@ -101,6 +102,7 @@ export class SharedConfig {
       baseTree: row.base_tree ?? undefined,
       root: actualRoot ?? row.worktree_path,
       reviewOrigin,
+      ...(row.independent_review ? { independentReview: true } : {}),
       reviewTree,
       arm,
       key: hashValue([
@@ -662,6 +664,7 @@ export class SharedConfig {
     let pin = this.decisions.active(scope.key);
     if (
       !scope.reviewOrigin &&
+      !scope.independentReview &&
       !pin &&
       scope.sessionId &&
       this.decisions.revision(scope.key) === 0
