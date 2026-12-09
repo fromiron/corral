@@ -320,6 +320,10 @@ function pinnedOverride(snapshot: EffectiveHarnessSnapshot | undefined) {
   return snapshot?.layers?.find((layer) => layer.scope === 'run')?.binding;
 }
 
+export type RegisteredDispatch = (
+  evidence?: ExecutionContentEvidence,
+  consume?: () => void,
+) => void;
 type DispatchTarget = PolicyDispatchTarget & { contentEvidence?: ExecutionContentEvidence };
 
 type Actor = { kind: 'user' | 'runtime' | 'agent'; id: string };
@@ -461,7 +465,7 @@ export interface FileTools {
     registration: PreviewServiceRegistration,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
-    authorizeDispatch?: () => void,
+    authorizeDispatch?: RegisteredDispatch,
   ): Promise<CommandReport>;
   planCommand?(input: CommandExecution, cancellation: ToolCancellation): Promise<CommandPlan>;
   runCommand?(
@@ -507,7 +511,7 @@ export interface FileTools {
     plan: import('@corral/contracts').CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
-    authorizeDispatch?: () => void,
+    authorizeDispatch?: RegisteredDispatch,
   ): Promise<import('@corral/contracts').LspReport>;
   planCheck?(
     input: import('@corral/contracts').CheckExecution,
@@ -518,7 +522,7 @@ export interface FileTools {
     plan: import('@corral/contracts').CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
-    authorizeDispatch?: () => void,
+    authorizeDispatch?: RegisteredDispatch,
   ): Promise<import('@corral/contracts').VerificationReport & { stale: boolean }>;
   execute(
     input: {
@@ -556,6 +560,12 @@ export class ToolRefusal extends Error {
     super(message);
     this.code = code;
     this.owner = owner;
+  }
+}
+
+export class RegisteredLaunchExpired extends ToolRefusal {
+  constructor() {
+    super('REVISION_CONFLICT', 'The reviewed launch is no longer available.');
   }
 }
 
@@ -6350,7 +6360,11 @@ export class Coordinator {
     try {
       this.store.transaction(write);
     } catch (error) {
-      if (error instanceof ConversationGrantExpired || error instanceof QueueSteeringRefusal)
+      if (
+        error instanceof ConversationGrantExpired ||
+        error instanceof QueueSteeringRefusal ||
+        error instanceof RegisteredLaunchExpired
+      )
         throw error;
       this.closeAdmission(error);
       throw new StorageUnavailableError(this.storageError ?? 'storage failed');
@@ -13965,10 +13979,10 @@ export class Coordinator {
     let cancelTimer = this.timers.after(30_000, timeout);
     this.commit(run, tool.opening);
     try {
-      const authorize = (target: DispatchTarget) => {
+      const authorize = (target: DispatchTarget, consume?: () => void) => {
         if (cancellation.aborted || !tool.stillAuthorized?.())
           throw new ToolRefusal('TARGET_TERMINAL', 'tool dispatch is no longer authorized');
-        this.commit(run, [tool.grant(target)]);
+        this.commit(run, [tool.grant(target)], consume);
         launchDispatched = true;
       };
       const fileTarget = (): DispatchTarget => {
@@ -14196,10 +14210,10 @@ export class Coordinator {
             throw new ToolRefusal('TARGET_TERMINAL', 'service launch cancelled');
           this.serviceRuns.add(run);
         }
-        const dispatch = () => {
+        const dispatch: RegisteredDispatch = (evidence, consume) => {
           if (plan.copyGeneration === 0 && tool.requestCurrent?.() === false)
             throw new ToolRefusal('REVISION_CONFLICT', 'direct command request changed');
-          authorize({
+          const target: DispatchTarget = {
             kind: plan.copyGeneration === 0 ? 'project_folder' : 'worktree',
             id: plan.copyGeneration === 0 ? plan.workspaceBindingId : plan.worktreeId,
             ...(registration
@@ -14207,6 +14221,7 @@ export class Coordinator {
               : {}),
             ...(lease ? { targetLease: lease } : {}),
             fingerprint: plan.fingerprint,
+            ...(evidence ? { contentEvidence: evidence } : {}),
             matches: decisions
               .flatMap((d) => d.matches)
               .filter(
@@ -14216,7 +14231,8 @@ export class Coordinator {
                   ) === index,
               ),
             ...(approvalGrant ? { approval: approvalGrant } : {}),
-          });
+          };
+          authorize(target, consume);
         };
         result = (secretEnvironment ? SecretCommandReport : CommandReport).parse(
           registration
@@ -14260,7 +14276,7 @@ export class Coordinator {
         let plan: CheckPlan;
         let execute: (
           approved: string | null,
-          dispatch: () => void,
+          dispatch: RegisteredDispatch,
         ) => Promise<Record<string, unknown>>;
         if (proposal.name === 'run_check') {
           if (!files.planCheck || !files.runCheck)
@@ -14315,19 +14331,18 @@ export class Coordinator {
             throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
         }
         cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
-        result = await execute(approved, () =>
-          authorize({
-            kind: 'project_tool',
-            id: plan.commandId,
-            name: plan.commandId,
-            fingerprint: plan.fingerprint,
-            configRevision: plan.configRevision,
-            trusted: pinnedTrust,
-            ...(plan.contentReview ? { contentEvidence: plan.contentReview } : {}),
-            ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
-            ...(approvalGrant ? { approval: approvalGrant } : {}),
-          }),
-        );
+        const target: DispatchTarget = {
+          kind: 'project_tool',
+          id: plan.commandId,
+          name: plan.commandId,
+          fingerprint: plan.fingerprint,
+          configRevision: plan.configRevision,
+          trusted: pinnedTrust,
+          ...(plan.contentReview ? { contentEvidence: plan.contentReview } : {}),
+          ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
+          ...(approvalGrant ? { approval: approvalGrant } : {}),
+        };
+        result = await execute(approved, (_evidence, consume) => authorize(target, consume));
       } else if (proposal.name === 'read') {
         const path = String(proposal.args.path);
         if (path.startsWith('skills/')) {
