@@ -12,7 +12,7 @@ import {
 import { expect, test } from './harness.ts';
 
 const picker = (page: Page) =>
-  page.getByRole('combobox', { name: 'Permissions for next request', exact: true });
+  page.getByRole('combobox', { name: 'Permissions in this conversation', exact: true });
 
 async function choose(page: Page, name: string) {
   await picker(page).click();
@@ -58,7 +58,7 @@ test('the conversation keeps the permission chosen in the composer, starts with 
   });
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
   await expect(picker(page)).toContainText('Accept edits & checks');
-  await choose(page, 'Default');
+  await choose(page, 'Follow defaults');
   await expect(picker(page)).toContainText('Default policy');
   await page.reload();
   await expect(picker(page)).toContainText('Default policy');

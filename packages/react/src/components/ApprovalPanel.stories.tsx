@@ -167,6 +167,74 @@ export const ToolPermission: Story = {
   },
 };
 
+const buildPermission = toolPermissionPlan(
+  { snapshotHash: 'c'.repeat(64), policyRevision: 1 },
+  {
+    name: 'run_command',
+    source: 'corral',
+    schemaHash: 'd'.repeat(64),
+    exposure: 'direct',
+    sideEffect: 'external',
+  },
+  {
+    operationId: 'command_2',
+    hostId: 'local',
+    sessionId: 'session_1',
+    workspaceBindingId: 'binding_1',
+    worktreeId: 'worktree_1',
+    rootIdentity: 'a'.repeat(64),
+    tree: 'b'.repeat(40),
+    shellId: 'bash',
+    command: 'npm run build',
+    executable: 'bash',
+    argv: ['-lc', 'npm run build'],
+    cwd: '.',
+    environmentHash: 'c'.repeat(64),
+    timeoutMs: 120000,
+    mode: 'foreground',
+    launchFingerprint: 'f'.repeat(64),
+    fingerprint: 'e'.repeat(64),
+    request: { command: 'npm run build' },
+  },
+);
+
+/** Two calls asked at once: the one allowed for the conversation folds into its line. */
+export const DecidedForConversation: Story = {
+  args: {
+    session: sessionStore({
+      projection: projectionWith({
+        status: 'awaiting_user',
+        approvals: {
+          approval_tool: { ...toolApproval, status: 'approved', scope: 'conversation' },
+          approval_build: {
+            ...toolApproval,
+            approvalId: 'approval_build',
+            subjectVersionIds: ['build_body'],
+            tool: {
+              ...toolApproval.tool!,
+              toolCallId: 'tool_3',
+              bodyRef: 'build_body',
+              fingerprint: buildPermission.fingerprint,
+            },
+          },
+        },
+      }),
+      artifactTexts: {
+        tool_body: JSON.stringify(commandPermission),
+        build_body: JSON.stringify(buildPermission),
+      },
+    }),
+    headed: false,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByTestId('approved-approval_tool')).toHaveTextContent(
+      'Allowed for this conversation: Run command · npm test',
+    );
+    await expect(await canvas.findByText('npm run build')).toBeVisible();
+  },
+};
+
 /** The one-row strip beside the results view. */
 export const Compact: Story = {
   args: { compact: true },

@@ -1209,7 +1209,12 @@ function RunWorkspace({
                       </TabsList>
                     </div>
                     <TabPanel value="overview" keepMounted className="space-y-3 pt-3">
-                      <RunFacts session={session} definition={definition} request={request} />
+                      <RunFacts
+                        session={session}
+                        definition={definition}
+                        request={request}
+                        beside={operable}
+                      />
                       {/* Run info's parts open independently, as one kind of row. */}
                       <Accordion type="multiple" className="w-full">
                         <RunCriteria
@@ -1638,10 +1643,12 @@ function RunFacts({
   session,
   definition,
   request,
+  beside,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
   request: string | null;
+  beside: boolean;
 }) {
   const t = useTranslations('RunPage');
   const tr = useTranslations('Run');
@@ -1769,7 +1776,7 @@ function RunFacts({
         <span>{t('stats.toolCalls', { count: calls.length })}</span>
         <span>{t('stats.modelRequests', { count: requests.length })}</span>
       </p>
-      <RunPermission events={events} className="text-foreground" />
+      {beside ? null : <RunPermission events={events} className="text-foreground" />}
       <MetaLine items={progress} />
       <MetaLine items={facts} />
     </div>

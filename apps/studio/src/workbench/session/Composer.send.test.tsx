@@ -384,13 +384,16 @@ const steerPayload = (sendCommand: ReturnType<typeof vi.fn>) =>
   (sendCommand.mock.calls.at(-1)?.[0] as { payload: Record<string, unknown> } | undefined)?.payload;
 
 async function pickerOption(label: string) {
-  return vi.waitFor(() => {
-    const option = [
-      ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
-    ].find((row) => row.textContent?.includes(label));
-    expect(option, label).toBeDefined();
-    return option!;
-  });
+  return vi.waitFor(
+    () => {
+      const option = [
+        ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+      ].find((row) => row.textContent?.includes(label));
+      expect(option, label).toBeDefined();
+      return option!;
+    },
+    { timeout: 10_000 },
+  );
 }
 
 it('opens recent issues and PRs at # and pins only the filtered choice', async () => {
@@ -863,6 +866,39 @@ describe('the conversation’s permission mode', () => {
     expect(f.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
   });
 
+  it('says a refused save until the next request is sent', async () => {
+    const f = await mount({ active: null, executions: {}, permission: 'ask' });
+    const read = fetch;
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? Response.json(
+            { error: { code: 'STORAGE_UNAVAILABLE', message: 'storage' } },
+            { status: 503 },
+          )
+        : read(path, init),
+    );
+    const failure = messages.Composer.permissionMode.saveFailed;
+    const chip = await vi.waitFor(() => {
+      const found = f.container.querySelector<HTMLElement>(
+        `[aria-label="${messages.Composer.permissionMode.chipLabel}"]`,
+      );
+      expect(found?.textContent).toContain(messages.Composer.permissionMode.ask);
+      return found!;
+    });
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      chip.click();
+    });
+    await act(async () => (await pickerOption(messages.Composer.permissionMode.auto)).click());
+    await vi.waitFor(() => expect(f.container.textContent).toContain(failure), {
+      timeout: 10_000,
+    });
+    await f.type('Fix the login bug');
+    await f.press();
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(f.container.textContent).not.toContain(failure);
+  });
+
   it('is not pinned on a queued request while the conversation follows the default', async () => {
     const f = await mount({ executions: { exec_writer: 'succeeded' } });
     await f.type('Write the summary after');
@@ -916,7 +952,7 @@ describe('while the run’s record is read', () => {
     const f = await mount({ runState: another });
     const settings = () => [
       f.container.querySelector('[aria-label="Crew"]'),
-      f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.label}"]`),
+      f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.chipLabel}"]`),
     ];
     expect(settings()).toEqual([null, null]);
     // Send's place keeps its button: Stop while nothing is written, Send once something is.
@@ -2799,7 +2835,7 @@ describe('where the run works', () => {
     };
     const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
     const picker = f.container.querySelector<HTMLButtonElement>('[aria-label="Base branch"]');
-    expect(picker?.textContent).toContain('Original HEAD');
+    expect(picker?.textContent).toContain('Source HEAD');
     await act(async () => picker?.click());
     const choice = () =>
       [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(

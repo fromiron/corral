@@ -421,7 +421,7 @@ export function RequestTools({
   permission: ConversationPermission;
   grantCount: number;
   onPermissionOpen: () => void;
-  onOpenGrants?: () => void;
+  onOpenGrants?: (from: HTMLElement | null) => void;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');

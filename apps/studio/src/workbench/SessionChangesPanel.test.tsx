@@ -47,8 +47,26 @@ vi.mock('../pages/FilesViews.tsx', () => ({
 }));
 vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => <input aria-label="commit message" /> }));
 vi.mock('./CheckpointPanel.tsx', () => ({
-  CheckpointPanel: ({ copy = true }: { copy?: boolean }) =>
-    copy ? <input aria-label="checkpoint name" /> : <p>original folder checkpoints</p>,
+  CheckpointPanel: ({
+    copy = true,
+    onRead,
+  }: {
+    copy?: boolean;
+    onRead?: (listed: boolean) => void;
+  }) =>
+    copy ? (
+      <input aria-label="checkpoint name" />
+    ) : (
+      <p>
+        original folder checkpoints
+        <button type="button" onClick={() => onRead?.(true)}>
+          lists some
+        </button>
+        <button type="button" onClick={() => onRead?.(false)}>
+          lists none
+        </button>
+      </p>
+    ),
 }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: ({
@@ -374,7 +392,18 @@ it("shows the setup and only the original folder's checkpoints on Checkpoints wh
   const checkpointForm = () => view.container.querySelector('input[aria-label="checkpoint name"]');
   await view.choose('Checkpoints.tab');
   expect(view.selected()).toBe('Checkpoints.tab');
-  expect(view.container.textContent).toContain('copy preparation');
+  // The setup stands over this view only once the view has read that it has nothing to list.
+  const press = (name: string) =>
+    act(async () =>
+      [...view.container.querySelectorAll('button')]
+        .find((button) => button.textContent === name)
+        ?.click(),
+    );
+  expect(view.container.textContent).not.toContain('copy preparation');
+  await press('lists none');
+  expect(view.container.textContent?.split('copy preparation')).toHaveLength(2);
+  await press('lists some');
+  expect(view.container.textContent).not.toContain('copy preparation');
   expect(view.container.textContent).toContain('original folder checkpoints');
   expect(checkpointForm()).toBeNull();
   expect(view.tabs()).toHaveLength(5);
@@ -395,7 +424,7 @@ it('shows the working copy setup once, whichever sub-view is open, while there i
   expect(setups()).toBe(2);
   // The review has nothing to compare, so it does not show an empty state of its own.
   expect(view.container.querySelector('textarea')).toBeNull();
-  for (const tab of ['Git.title', 'Checkpoints.tab', 'Checks.title']) {
+  for (const tab of ['Git.title', 'Checks.title']) {
     await view.choose(tab);
     expect(setups()).toBe(2);
   }

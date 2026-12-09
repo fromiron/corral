@@ -1249,7 +1249,8 @@
       "service": "Service",
       "foreground": "Foreground",
       "timeout": "Timeout",
-      "editFile": "Edit file"
+      "editFile": "Edit file",
+      "sourceFolder": "Source folder"
     },
     "continueHeading": "{count, plural, one {# decision} other {# decisions}}",
     "continueAnswered": "Answered",
@@ -1563,18 +1564,6 @@
       "failedCount": "{count} failed"
     },
     "toolReason": {
-      "arguments": "The arguments the agent sent do not fit this tool.",
-      "refused": "The call was outside what is allowed, so it did not run.",
-      "targetChanged": "The target changed or went away in the meantime, so it did not run.",
-      "capacity": "Something else was using what this call needs, so it did not start.",
-      "cancelled": "It was cancelled before it finished.",
-      "timeout": "It did not finish in time.",
-      "failed": "The tool could not finish the work.",
-      "inputRefused": "This search or document request was not accepted, so it was not sent.",
-      "inputFailed": "The request went out, but no usable response came back.",
-      "checkCapacity": "There was no capacity free to run the check, so it did not start.",
-      "checkNotStarted": "The check could not start.",
-      "terminationUnconfirmed": "Corral could not confirm that the process ended.",
       "other": "This call did not run to the end."
     },
     "retiredBody": "Response body is no longer retained."
@@ -2725,7 +2714,7 @@
     "setupOutputUnread": "Could not read the setup output: {message}",
     "review": "Review changes",
     "remove": "Remove worktree",
-    "removeConfirm": "Its files are deleted. Your original folder and the recorded changes stay. Archiving a conversation never does this.",
+    "removeConfirm": "Its files are deleted. Your source folder and the recorded changes stay. Archiving a conversation never does this.",
     "reviewHeading": "Review changes",
     "scope": "Compare",
     "scopes": {
@@ -2977,9 +2966,9 @@
     "criteria": "{count, plural, one {# criterion} other {# criteria}}",
     "captures": "{count, plural, one {# capture pair} other {# capture pairs}}",
     "state": {
-      "applying": "Applying to the original",
-      "applied": "Applied to the original",
-      "partial": "Partly applied to the original",
+      "applying": "Applying to the source folder",
+      "applied": "Applied to the source folder",
+      "partial": "Partly applied to the source folder",
       "conflict": "Not applied: conflicts",
       "failed": "Applying failed",
       "uncertain": "Apply not confirmed",
@@ -2996,9 +2985,9 @@
     },
     "more": "{count, number} more",
     "unread": "Changes cannot be read",
-    "direct": "This run changed the original folder directly.",
+    "direct": "This run changed the source folder directly.",
     "incomplete": "Some paths are left out because their observation was not continuous.",
-    "review": "A PR review worktree is not applied to the original folder.",
+    "review": "A PR review worktree is not applied to the source folder.",
     "unavailable": {
       "snapshot_missing": "This run has no start and end record, so its changes cannot be compared.",
       "copy_replaced": "The worktree was made again since this run, so its changes cannot be read.",
@@ -3020,8 +3009,8 @@
       "after": "After"
     },
     "openBrief": "Open Brief",
-    "apply": "Apply {count, plural, one {# file} other {# files}} to the original folder",
-    "nothing": "Nothing to apply to the original folder.",
+    "apply": "Apply {count, plural, one {# file} other {# files}} to the source folder",
+    "nothing": "Nothing to apply to the source folder.",
     "held": "Apply after the run ends.",
     "planChanged": "Things changed meanwhile, so the plan was read again. Check it, then apply again.",
     "planFailed": "The apply plan could not be read.",
@@ -3032,14 +3021,14 @@
     "unconfirmed": "The apply could not be confirmed.",
     "checkAgain": "Check again",
     "own": "{count, plural, one {# file} other {# files}} changed by this run",
-    "same": "{count, plural, one {# file is} other {# files are}} already the same in the original",
+    "same": "{count, plural, one {# file is} other {# files are}} already the same in the source folder",
     "action": {
       "write": "Will write",
       "delete": "Will delete"
     },
     "conflict": "Not written",
     "reason": {
-      "original_changed": "the original changed meanwhile",
+      "original_changed": "the source folder changed meanwhile",
       "unsupported": "unsupported kind of file",
       "baseline_unknown": "no known common base",
       "write_failed": "could not be written",
@@ -3059,12 +3048,12 @@
     },
     "receiptFailed": "The apply record could not be read.",
     "receipt": {
-      "applying": "Applying to the original folder",
-      "applied": "Applied {count, plural, one {# file} other {# files}} to the original folder.",
+      "applying": "Applying to the source folder",
+      "applied": "Applied {count, plural, one {# file} other {# files}} to the source folder.",
       "partial": "Applied {applied, plural, one {# file} other {# files}}; {missed, plural, one {# was} other {# were}} not applied.",
       "conflict": "There were conflicts, so nothing was applied.",
-      "failed": "Could not apply to the original folder.",
-      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed. Check the original folder."
+      "failed": "Could not apply to the source folder.",
+      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed. Check the source folder."
     },
     "outcome": {
       "conflict": "Conflict",
@@ -3078,7 +3067,7 @@
       "reverted": "The apply was reverted.",
       "partial": "Reverted {reverted, plural, one {# file} other {# files}}; {kept, plural, one {# was} other {# were}} left as is.",
       "failed": "The apply could not be reverted.",
-      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the original folder."
+      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the source folder."
     }
   },
   "Workbench": {
@@ -3467,7 +3456,10 @@
         "project": "Project",
         "personal": "My settings",
         "builtin": "Corral"
-      }
+      },
+      "chipLabel": "Permissions in this conversation",
+      "chipTip": "Permissions in this conversation: {value}",
+      "follow": "Follow defaults"
     },
     "autoHarnessDefault": "Use defaults · project over personal",
     "requestOptions": "Request options",
@@ -3966,7 +3958,7 @@
     "review": "Review {title}",
     "files": "{count, plural, one {# file} other {# files}}",
     "loadFailed": "The proposal could not be loaded. Refresh and try again.",
-    "applyHint": "Review the proposed bytes for every file. Apply these changes to this conversation's worktree after its runs finish. Original files are unchanged. If an external change or write fails midway, the completed files remain and the rest stop.",
+    "applyHint": "Review the proposed bytes for every file. Apply these changes to this conversation's worktree after its runs finish. The source folder's files are unchanged. If an external change or write fails midway, the completed files remain and the rest stop.",
     "loading": "Loading proposal…",
     "source": "{server} · config r{revision}",
     "file": "Proposed file",
@@ -4577,9 +4569,9 @@
       "refused": "Refused · no restore applied"
     },
     "localOnly": "File checkpoints are available in the local app.",
-    "original": "Original folder",
+    "original": "Source folder",
     "workingCopy": "Worktree",
-    "restoreOriginal": "Restore original folder",
+    "restoreOriginal": "Restore source folder",
     "requestUnavailable": "Original request unavailable",
     "unchanged": "No changes since the previous checkpoint",
     "alreadyMatches": "Already matches this checkpoint. There is nothing to restore.",
@@ -4611,16 +4603,17 @@
       "matches": "Already as it was before this run.",
       "confirm": {
         "workingCopy": "Restore worktree",
-        "original": "Restore original folder"
+        "original": "Restore source folder"
       },
       "done": {
         "workingCopy": "The worktree is back to before {run}.",
-        "original": "The original folder is back to before {run}."
+        "original": "The source folder is back to before {run}."
       },
       "unread": "Could not read what a restore would change.",
       "reread": "Read again",
       "changed": "Files changed after this list was read, so nothing was restored.",
-      "failed": "Could not restore."
+      "failed": "Could not restore.",
+      "excluded": "{count, plural, one {# file is not restored} other {# files are not restored}}"
     }
   },
   "RunStatus": {
@@ -4685,7 +4678,7 @@
     "showPatch": "Show the change",
     "planOriginal": "Preview applying to the folder",
     "planRevert": "Preview revert in the worktree",
-    "original": "Target: original folder",
+    "original": "Target: source folder",
     "workingCopy": "Target: worktree",
     "approval": "Apply {count} selected parts of {path}. User edits after this preview cause a conflict.",
     "applyOriginal": "Approve and apply to the folder",
@@ -5828,7 +5821,7 @@
     "retry": "Retry",
     "baseMissing": "That branch is no longer available. Choose another base branch.",
     "baseBranch": "Base branch",
-    "originalHead": "Original HEAD",
+    "originalHead": "Source HEAD",
     "moreBranches": "More branches",
     "title": "Git",
     "source": "Repository source",
@@ -5890,7 +5883,7 @@
     "fetch": "Fetch",
     "pull": "Pull",
     "push": "Push",
-    "branchInUse": "That branch is checked out in another worktree or the original folder.",
+    "branchInUse": "That branch is checked out in another worktree or the source folder.",
     "dirtyTree": "Commit or unstage the tracked changes before switching branch.",
     "nonFastForward": "The branches have diverged. Only fast-forward is done here; nothing was forced.",
     "remoteUnavailable": "The remote could not be reached or refused the sign-in. Check the connection and your Git credentials, then try again.",
@@ -6854,7 +6847,7 @@
       "edit": "Edit",
       "edit_hashline": "Edit",
       "read_hashline": "Read",
-      "run_command": "Run",
+      "run_command": "Run command",
       "search": "Search",
       "read_document": "Read",
       "read_artifact": "Read",
@@ -8599,7 +8592,7 @@
     "where": {
       "execution": "This task",
       "worktree": "Worktree",
-      "project_folder": "Original folder",
+      "project_folder": "Source folder",
       "preview": "Preview",
       "project_tool": "Project tool",
       "image_profile": "Image model",
@@ -8639,7 +8632,7 @@
     },
     "reason": {
       "policy_denied": "A rule blocked it",
-      "approval_declined": "You declined it",
+      "approval_declined": "Declined by you",
       "mode_restricted": "Not available in this run's mode",
       "trust_required": "Needs trust first",
       "needs_working_copy": "Needs a worktree",
@@ -8656,15 +8649,13 @@
       "input_timeout": "The input timed out",
       "check_not_started": "The check could not start",
       "check_capacity": "No capacity to run the check",
-      "termination_unconfirmed": "Could not confirm the process ended",
-      "unknown": "Could not finish"
+      "termination_unconfirmed": "Could not confirm the process ended"
     }
   },
   "PermissionDefaults": {
     "personalTitle": "Permissions for new conversations in trusted projects",
-    "projectTitle": "Permissions for this project's new conversations, while trusted",
+    "projectTitle": "Permissions for new conversations in this project, when trusted",
     "corral": "Corral default",
-    "followsCorral": "Follows Corral's default.",
     "unread": "Could not read the default.",
     "reload": "Read again",
     "saveFailed": "Could not save the default."

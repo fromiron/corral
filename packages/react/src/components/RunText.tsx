@@ -210,13 +210,16 @@ export function EventText({
   context?: EventContext;
 }) {
   const t = useTranslations('Events');
+  const why = useTranslations('Permission.reason');
   const described = describeEvent(event, labelOf, nodeLabel, context);
+  const reason = described?.key === 'toolBlocked' ? String(described.values.reason) : '';
   // Names a model or a person wrote are isolated, so their direction stays inside them.
   return (
     <>
       {described
         ? t.rich(described.key, {
             ...described.values,
+            ...(reason && why.has(reason) ? { reason: why(reason) } : {}),
             isolate: (chunks) => <bdi>{chunks}</bdi>,
           })
         : event.type}

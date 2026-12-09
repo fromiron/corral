@@ -234,9 +234,10 @@ it.each(['en', 'ko'] as const)(
     );
     expect(rows[1]?.split(messages.Permission.detail.conversation_grantEarlier)).toHaveLength(2);
     expect(rows[2]).toContain(`npm test · ${messages.Permission.reason.approval_declined}`);
-    // A command the person declined after it started is recorded as a refused finish.
-    expect(rows[3]).toContain(`npm test · ${messages.Permission.reason.approval_declined}`);
-    expect(rows[3]).not.toContain(`npm test · ${messages.Transcript.tool.failed}`);
+    // A run recorded before declines ended as blocked keeps the refused finish it recorded.
+    expect(rows[3]).toContain(
+      `npm test · ${messages.Transcript.tool.failed} · ${messages.Permission.reason.tool_refused}`,
+    );
     expect(rows[4]).toContain(`npm test · ${messages.Permission.asking}`);
     const allowed = `npm test · ${done} · ${messages.Permission.basis.approval}`;
     expect(rows[5]).toContain(`${allowed}${messages.Permission.detail.approval}`);

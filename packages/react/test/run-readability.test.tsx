@@ -111,6 +111,23 @@ describe('event sentences (UX-A4)', () => {
     expect(resolved('runtime', 'approve', 'allowed_for_run')).toBe('You approved');
   });
 
+  it('a refused call says why in words; a reason without words is shown as it is', () => {
+    const refused = (reason: string) => {
+      const event = {
+        type: 'tool.blocked',
+        runSeq: 1,
+        payload: { toolCallId: 'tool_1', reason, errorCode: 'CAPABILITY_DENIED' },
+      } as unknown as RunEvent;
+      const view = intl(<EventText event={event} labelOf={() => ''} nodeLabel={(id) => id} />);
+      const out = view.container.textContent ?? '';
+      view.unmount();
+      return out;
+    };
+    expect(refused('approval_declined')).toBe('Tool call refused: Declined by you');
+    expect(refused('policy_denied')).toBe('Tool call refused: A rule blocked it');
+    expect(refused('recorded later')).toBe('Tool call refused: recorded later');
+  });
+
   it('an event without a sentence still shows its type, never an empty row', async () => {
     const event = {
       type: 'future.event',
