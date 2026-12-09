@@ -7,7 +7,12 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { expect, it } from 'vitest';
-import { Coordinator, InProcessTransport, waitForProjection } from '../src/index.ts';
+import {
+  Coordinator,
+  InMemoryRunStore,
+  InProcessTransport,
+  waitForProjection,
+} from '../src/index.ts';
 
 const ended = (p: { status: string }) => ['succeeded', 'failed', 'cancelled'].includes(p.status);
 const tasks = [
@@ -93,8 +98,10 @@ function setup(
     },
   });
   const clock = new FakeClock();
+  const store = new InMemoryRunStore();
   const transport = new InProcessTransport(
     new Coordinator({
+      store,
       clock,
       timers: clock,
       ids: new SequentialIdFactory(),
@@ -136,7 +143,7 @@ function setup(
       },
     }),
   );
-  return { transport, definition, started, outcomes };
+  return { store, transport, definition, started, outcomes };
 }
 it('rechecks each item against the loaded harness tool registry', async () => {
   const s = setup({ harness: true });
@@ -206,6 +213,17 @@ it('parent cancellation during an item never starts the next item', async () => 
   const p = await waitForProjection(s.transport, id, ended);
   expect(p.status).toBe('cancelled');
   expect(s.started.filter((i) => i.nodeId === 'helper')).toHaveLength(1);
+  expect(s.outcomes[0]).toMatchObject({
+    ok: false,
+    error: { code: 'TARGET_TERMINAL', message: 'scope cancelled' },
+  });
+  expect(
+    s.store
+      .readEvents(id, 0)
+      .filter(
+        (e) => e.type === 'tool.finished' && e.payload.toolCallId === s.outcomes[0]!.toolCallId,
+      ),
+  ).toMatchObject([{ payload: { error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL' } }]);
 });
 it('pause prevents the next item until a revision-matched resume', async () => {
   const gate = new Gate(),

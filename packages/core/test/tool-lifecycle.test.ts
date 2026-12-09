@@ -1,6 +1,6 @@
 import type { AgentHost, AgentSettlement, ToolOutcome } from '@corral/contracts';
 import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   Coordinator,
   InMemoryRunStore,
@@ -137,6 +137,20 @@ it('large tool results keep a scoped immutable source that can be read in ranges
         })
       ).ok,
     ).toBe(false);
+    vi.spyOn(s.store, 'getArtifactText').mockReturnValueOnce(null);
+    const missing = await s.host.invokeTool({
+      name: 'read_artifact',
+      args: { toolCallId: result.toolCallId },
+    });
+    expect(missing).toMatchObject({
+      ok: false,
+      error: { code: 'TARGET_NOT_FOUND', message: 'original source unavailable' },
+    });
+    expect(
+      s.store
+        .readEvents(s.runId, 0)
+        .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === missing.toolCallId),
+    ).toMatchObject([{ payload: { error: 'tool_target_changed', errorCode: 'TARGET_NOT_FOUND' } }]);
   } finally {
     s.finish.open();
     await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');

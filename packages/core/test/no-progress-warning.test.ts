@@ -178,7 +178,8 @@ it('the sixth identical call gets a second note, and the ninth ends the executio
   const repeated = events.filter(
     (e) =>
       e.type === 'tool.blocked' &&
-      String((e.payload as { reason?: string }).reason).startsWith('LIMIT_REACHED'),
+      (e.payload as { reason?: string }).reason === 'tool_refused' &&
+      (e.payload as { errorCode?: string }).errorCode === 'LIMIT_REACHED',
   );
   expect(repeated).toHaveLength(1);
   const settled = events.find((e) => e.type === 'execution.settled');
@@ -202,7 +203,8 @@ it('eight identical calls do not end the execution', async () => {
     events.some(
       (e) =>
         e.type === 'tool.blocked' &&
-        String((e.payload as { reason?: string }).reason).startsWith('LIMIT_REACHED'),
+        (e.payload as { reason?: string }).reason === 'tool_refused' &&
+        (e.payload as { errorCode?: string }).errorCode === 'LIMIT_REACHED',
     ),
   ).toBe(false);
   expect(events.find((e) => e.type === 'execution.settled')?.payload).toMatchObject({

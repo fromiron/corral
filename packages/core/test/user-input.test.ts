@@ -251,7 +251,13 @@ it('answering does not undo a user pause, and cancellation closes the owned ques
     type: 'cancel',
     payload: { scope: { kind: 'run' }, reason: 'cancel fixture' },
   });
-  expect(await c.waiting).toMatchObject({ ok: true, result: { status: 'cancelled' } });
+  const cancelled = await c.waiting;
+  expect(cancelled).toMatchObject({ ok: true, result: { status: 'cancelled' } });
+  expect(
+    c
+      .events()
+      .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === cancelled.toolCallId),
+  ).toMatchObject([{ payload: { error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL' } }]);
   expect(c.coordinator.submit(c.command).status).toBe('rejected');
   expect(c.events().filter((e) => e.type === 'user_input.closed')).toHaveLength(1);
 });

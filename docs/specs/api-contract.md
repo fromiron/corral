@@ -303,7 +303,7 @@ provider/network error는 사용자 키 원문·응답 헤더를 포함하지 �
 
 ### 도구 종료 오류 진단
 
-`tool.finished`의 선택적 `errorCode`는 도구 경계가 확인한 계약 오류 코드다. `error`는 기존 안전한 진단 문구를 유지하며, 일반 예외의 메시지·경로·비밀을 기록하는 용도로 사용하지 않는다. 파일 목록의 없는 디렉터리는 `TARGET_NOT_FOUND`와 경로 없는 고정 사유로 변환한다. 예전 이벤트에 코드가 없으면 화면은 일반 실패 안내와 기존 진단을 사용한다.
+도구 응답의 진단은 에이전트에게 전달한다. 실행 기록의 까닭과 계약 오류 코드는 [도구 이벤트의 까닭](#도구-이벤트의-까닭)을 따른다.
 
 ## 4. 이벤트 payload 목록
 
@@ -351,7 +351,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `effect.settled` | effectId,outcome |
 | `tool.requested` | toolCallId,name,validatedArgs |
 | `tool.allowed` | toolCallId,policyVersion |
-| `tool.blocked` | toolCallId,reason |
+| `tool.blocked` | toolCallId,reason,errorCode? |
 | `tool.authorized` | executionId, attemptNo, toolCallId, fingerprint, target과 허용 근거. 자동 허용은 방식·출처·일치한 규칙을 담는다. [사람이 준 허용의 근거](#도구-승인의-범위)는 그것을 준 승인을 가리킨다 |
 | `tool.started` | effectId,toolCallId |
 | `tool.finished` | resultRef,error,errorCode? |
@@ -365,18 +365,27 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `observation.late` | originalEvent,whyIgnored |
 | `output.finalized` | artifactVersionIds,approvalId |
 
-브로커가 효과를 접수한 호출의 `tool.finished.error`에는 아래의 정해진 까닭만 기록한다. 접수 전 정책 거절은 `tool.blocked`로 알리며 종료 이벤트를 만들지 않는다. 접수 전 파일·미리보기 권한 요청을 거절한 경우에도 종료 이벤트를 만들지 않는다. 에이전트에게 돌려주는 도구 응답에는 문제를 고칠 진단을 줄 수 있다. 종료 이벤트의 `error`에는 예외 문장, 경로, URL, 요청 내용을 싣지 않는다.
+### 도구 이벤트의 까닭
 
-| 도구 | `tool.finished.error` | 뜻 |
+효과를 접수하기 전에 거절한 호출은 `tool.blocked.reason`에, 접수한 호출의 종료 문제는 `tool.finished.error`에 정해진 값 하나를 기록한다. 새 거절·실패 기록은 `errorCode`에 그 경계의 계약 오류 코드를 함께 싣는다. 성공의 `error`는 `null`이다. 에이전트에게는 기존 진단이나 구조화된 결과가 전달된다. 이벤트의 까닭에는 예외 문장, 내부 ID, 경로, URL, 요청 내용을 넣지 않는다. 승인에 답한 사람이 누구인지는 승인 결정 기록이 정한다. 용량이나 신뢰를 다시 확인할 수 있는 네이티브 시작 점검은 같은 호출로 재시도할 수 있다. 이미 끝난 질문에 뒤늦게 도착한 새 응답은 늦은 관측으로 남긴다.
+
+| 이벤트 | 값 | 뜻 |
 |---|---|---|
-| 검색·문서 읽기 | `input_refused`, `input_response_failed`, `input_cancelled`, `input_timeout` | 차례로 실행 전 거절, 발송 후 응답 실패, 취소, 시간 초과 |
-| 등록 검사 | `check_not_started`, `check_capacity` | 검사를 시작하지 못함, 호스트 프로세스 용량 부족으로 시작하지 못함 |
-| 셸·LSP·미리보기·관리형 파일 | `tool_refused` | 정책이나 허락, 인자 또는 사용 한도 때문에 요청을 수행할 수 없음 |
-| 같은 네 종류 | `tool_target_changed` | 계획·승인·작업 사본 또는 대상이 바뀌었거나 사라져 다시 확인해야 함 |
-| 같은 네 종류 | `tool_capacity` | 다른 작업이 자원을 사용 중이거나 호스트의 동시 실행 한도에 도달함 |
-| 같은 네 종류 | `tool_cancelled`, `tool_timeout` | 호출이 취소됨, 호출이나 승인을 기다리던 시간이 만료됨. Coordinator 범위가 닫혀 결과를 받지 못하면 `resultRef`는 `null`이다. 범위가 살아 있는 셸이 작업 패널의 중지나 프로세스 자체 기한 만료를 보고하면 같은 까닭과 `TARGET_TERMINAL`을 싣고 `resultRef`가 원래 명령 보고서를 가리킨다. 이때 `effect.settled.outcome`은 보고서를 전달했으므로 `succeeded`다. |
-| 같은 네 종류 | `tool_failed` | 브로커가 작업을 마치거나 결과를 전달하지 못함 |
-| 셸·LSP | `termination_unconfirmed` | 프로세스 종료를 확인하지 못해 효과가 미확정으로 남음 |
+| blocked | `policy_denied` | 유효한 도구 정책이 호출을 막음 |
+| blocked | `approval_declined` | 사람이 이름 붙은 묻기 규칙이나 권한 방식·기본 정책이 요구한 승인을 거절함 |
+| blocked | `mode_restricted` | 현재 실행 방식에서는 이 도구를 쓰거나 필요한 승인을 물을 수 없음 |
+| blocked | `trust_required` | 필요한 실행 신뢰를 확인할 수 없음 |
+| blocked | `invalid_arguments` | 제안한 인자가 도구 계약에 맞지 않음 |
+| blocked, finished | `tool_refused` | 역할·대상 범위·정책·승인·사용 한도 또는 제출 조건에서 거절함 |
+| blocked, finished | `tool_target_changed` | 대상·계획·등록·승인·실행 소유권이 달라졌거나 대상이 사라짐 |
+| blocked, finished | `tool_capacity` | 자원·사본·대기 작업이 이미 사용 중이거나 동시 실행 용량에 도달함 |
+| blocked, finished | `tool_cancelled`, `tool_timeout` | 호출·범위가 취소됨, 호출·질문·승인의 기한이 끝남 |
+| blocked, finished | `tool_failed` | 작업 또는 결과 전달을 끝내지 못함 |
+| finished | `input_refused`, `input_response_failed`, `input_cancelled`, `input_timeout` | 검색·문서 입력의 발송 전 거절, 발송 후 응답 실패, 취소, 기한 만료 |
+| finished | `check_not_started`, `check_capacity` | 등록 검사가 시작되지 못함, 호스트 용량 부족으로 시작되지 못함(`RESOURCE_CAPACITY`) |
+| finished | `termination_unconfirmed` | 호스트가 프로세스 종료를 확인하지 못함 |
+
+셸이 중지·시간 초과 보고서를 전달하면 `resultRef`는 그 보고서를 가리키고, 종료 까닭은 `tool_cancelled`·`tool_timeout`, 코드는 `TARGET_TERMINAL`이다. 이때 보고서를 전달한 효과는 `succeeded`다. 프로세스의 0이 아닌 종료 코드나 실제로 실행한 검사의 실패 판정은 보고서에 남고 도구 종료의 `error`는 `null`이다. 이미지 요청과 네이티브 도구의 원격 결과를 단정할 수 없으면 효과의 결말을 그대로 기록한다.
 
 `errorCode`는 해당 거절의 계약 오류 코드를 유지한다. 호스트 용량 부족은 `RESOURCE_CAPACITY`다. 셸의 0이 아닌 종료 코드나 검사의 `fail` 판정처럼 도구가 내놓은 실행 결과는 `resultRef`로 전달하고 `error`는 `null`이다.
 
