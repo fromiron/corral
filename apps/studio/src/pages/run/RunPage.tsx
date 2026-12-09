@@ -108,6 +108,7 @@ import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
 import { RunPlanStrip } from '../../workbench/RunActivity.tsx';
 import { breakpointSteps } from '../../workbench/RunBreakpoints.tsx';
 import { RunCriteria } from '../../workbench/RunCriteria.tsx';
+import { useRecoveryRecord } from '../../workbench/RunRecoveryRecord.tsx';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
@@ -726,10 +727,20 @@ function RunWorkspace({
     setPanel('approval');
     requestAnimationFrame(() => response.current?.focus({ preventScroll: true }));
   };
+  const recoveryRecord = useRecoveryRecord(
+    tabSelected
+      ? search.atSeq === undefined
+        ? projection
+        : (past?.snapshot.projection ?? null)
+      : null,
+    search.atSeq !== undefined,
+    embedded ? sessionId : null,
+  );
   return (
     <div ref={root} className="@container flex h-full min-h-0 flex-col" data-testid="run-monitor">
       {notice}
       <RunHeader
+        recoveryLine={recoveryRecord.line}
         session={session}
         definition={definition}
         request={request}
@@ -796,6 +807,7 @@ function RunWorkspace({
               </div>
             ) : null}
             {projection?.status === 'interrupted' &&
+            !recoveryRecord.continued &&
             projection.mode === 'live' &&
             workspaces &&
             !past ? (
@@ -1352,6 +1364,7 @@ function useSavedTeam(corralId: string | null | undefined) {
 
 /** A compact, bounded run heading; optional diagnostics belong to the run inspector. */
 function RunHeader({
+  recoveryLine,
   session,
   definition,
   request,
@@ -1364,6 +1377,7 @@ function RunHeader({
   onOpenRecord,
   openRecordId,
 }: {
+  recoveryLine: ReactNode;
   session: RunSessionStore;
   definition: CorralDefinition;
   request: string | null;
@@ -1520,16 +1534,17 @@ function RunHeader({
   if (operable) {
     // What the conversation's answer row and activity bar say (the request, the state, the clock)
     // is not said again.
-    if (!respond && !failure && !recipe && !receiptsOpen) return null;
+    if (!respond && !failure && !recipe && !receiptsOpen && !recoveryLine) return null;
     return (
       <section
         data-testid="run-header"
         aria-label={t('summary')}
         className="@container/run-head max-h-[40%] shrink-0 overflow-auto border-b border-border px-4 py-2"
       >
-        {respond || failure || receiptsOpen ? (
+        {respond || failure || receiptsOpen || recoveryLine ? (
           <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             {respond}
+            {recoveryLine}
             {failure}
             {receiptsOpen ? (
               // Alone on the row they start at the left; after Respond or the failure they follow
@@ -1575,6 +1590,7 @@ function RunHeader({
             />
           </span>
         </div>
+        {recoveryLine}
         {failure}
         <div
           className={cn(

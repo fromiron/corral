@@ -55,6 +55,12 @@ export function findSettings(query: string, available: Availability): SettingRow
     row('language', 'general', (m) => m.Desktop.language, 'locale english korean 한국어 영어'),
     ...(available.server
       ? [
+          row(
+            'auto-resume',
+            'general',
+            (m) => m.InterruptedWork.setting,
+            'restart recovery interruption reconnect 재시작 복구 중단 이어가기 이어 가기',
+          ),
           row('worktree-cleanup', 'general', (m) => m.WorktreeCleanup.automatic),
           ...(
             Object.keys(

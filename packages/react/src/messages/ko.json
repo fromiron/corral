@@ -1583,7 +1583,7 @@
     "runStartedMock": "실행 시작(시뮬레이션 에이전트)",
     "runStartedLive": "실행 시작(실제 모델)",
     "runState": "실행 상태: {to, select, running {작업 중} pausing {일시정지하는 중} paused {일시정지됨} awaiting_user {응답 대기} cancelling {중지하는 중} succeeded {완료} failed {실패} cancelled {취소됨} interrupted {중단됨} validating {시작하는 중} other {{to}}}",
-    "runInterrupted": "백엔드 재시작으로 실행 중단",
+    "runInterrupted": "실행 중단",
     "executionCreated": "{node} 시작",
     "executionState": "{node}: {to, select, active {작업 중} waiting_children {하위 에이전트 대기} waiting_message {답 대기} waiting_approval {승인 대기} paused {일시정지됨} cancelling {취소하는 중} ready {시작하는 중} queued {시작하는 중} watching {지켜보는 중} other {{to}}}",
     "executionSettled": "{node} {outcome, select, succeeded {완료} failed {실패} cancelled {취소됨} other {종료({outcome})}}",
@@ -1678,7 +1678,7 @@
     "resumed": "실행을 재개함",
     "cancel_requested": "취소를 요청함",
     "cancel_confirmed": "취소가 확정됨",
-    "backend_restarted": "로컬 서버가 재시작됨. 자동으로 재개한 것은 없습니다",
+    "backend_restarted": "로컬 서버가 재시작됐습니다",
     "required_task_cancelling": "필수 작업을 취소하는 중",
     "cancellation_cleanup_failed": "취소 정리를 마치지 못함",
     "termination_unconfirmed": "종료를 확인하지 못함",
@@ -4699,6 +4699,36 @@
       "refused": "변경하지 않았습니다. 새 미리보기를 준비하세요."
     },
     "attachSelected": "선택한 변경 첨부"
+  },
+  "InterruptedWork": {
+    "setting": "중단된 실행 자동으로 이어 가기",
+    "pending": "실행을 이어 갈 수 있는지 확인 중…",
+    "resumed": "이어짐",
+    "notResumed": "이어지지 않음",
+    "decision": "{status} · {reason}",
+    "openPrevious": "이전 실행 열기",
+    "openContinued": "이어진 실행 열기",
+    "readFailed": "이어 가기 기록을 읽지 못했습니다",
+    "conflict": "다른 곳에서 설정이 바뀌었습니다",
+    "triggers": {
+      "server_restart": "서버 재시작",
+      "provider_stream_cut": "모델 응답이 끊김",
+      "adapter_worker_lost": "에이전트 작업자가 멈춤",
+      "host_slot_lost": "실행 환경 연결이 끊김"
+    },
+    "reasons": {
+      "disabled": "자동 이어 가기 꺼짐",
+      "waiting_for_person": "사람을 기다리던 실행",
+      "stop_requested": "중지 요청이 있었음",
+      "conversation_settled": "정리된 대화",
+      "conversation_archived": "보관된 대화",
+      "superseded": "대화에 더 새 요청이 있음",
+      "retry_owned": "별도 재시도에서 처리",
+      "recovery_limit": "5분 안에 세 번 이어짐",
+      "unsupported_interruption": "새 요청이 필요한 중단",
+      "target_gone": "대화나 작업 폴더를 찾을 수 없음",
+      "admission_refused": "새 실행을 시작할 수 없었음"
+    }
   },
   "RuntimeRecovery": {
     "title": "실행 복구",
