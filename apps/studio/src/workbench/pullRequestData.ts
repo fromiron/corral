@@ -22,16 +22,18 @@ export function useProjectPullRequests(
   );
 }
 export function useSessionPullRequest(
-  sessionId: string,
+  sessionId: string | null,
   mode: 'passive' | 'local' | 'remote',
   revision: string | number = 0,
 ) {
   const { workspaces } = useServices();
-  return useWorkspaceReading(['session-pr', sessionId, mode], revision, () =>
-    serverResult(
-      mode === 'passive'
-        ? workspaces?.pullRequestPassive(sessionId)
-        : workspaces?.pullRequest(sessionId, mode === 'remote'),
-    ),
+  return useWorkspaceReading(['session-pr', sessionId ?? '', mode], revision, () =>
+    sessionId === null
+      ? Promise.resolve(null)
+      : serverResult(
+          mode === 'passive'
+            ? workspaces?.pullRequestPassive(sessionId)
+            : workspaces?.pullRequest(sessionId, mode === 'remote'),
+        ),
   );
 }

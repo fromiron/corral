@@ -11,24 +11,22 @@ import {
 } from '@corral/react/components';
 import { CircleAlert, ExternalLink, GitBranch, GitPullRequest, History } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
+import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { usePullRequestDialog } from '../PullRequestDialog.tsx';
 import { PullRequestFacts, PullRequestHeadMark } from '../PullRequestRow.tsx';
-import { useReading } from '../reading.ts';
-import { readWorkspaceAgain, useWorkspaceVersion } from '../workspaceEvents.ts';
+import { useSessionPullRequest } from '../pullRequestData.ts';
+import { ShipChanges } from '../ShipChanges.tsx';
+import { readWorkspaceAgain } from '../workspaceEvents.ts';
 
 export type WorkView = (PullRequestView & { branch: string }) | { kind: 'unavailable' };
 
 const TAIL = 7;
 
-export function useWorkView(sessionId: string, shown: boolean, version: string): WorkView | null {
+export function useWorkView(sessionId: string | null, version: string): WorkView | null {
   const { workspaces } = useServices();
-  const changed = useWorkspaceVersion();
-  const reader = shown ? workspaces : null;
-  const read = useReading(reader ? `work:${sessionId}` : '', `${changed}\n${version}`, () =>
-    reader ? reader.pullRequestPassive(sessionId) : Promise.resolve(null),
-  );
+  const read = useSessionPullRequest(workspaces ? sessionId : null, 'passive', version);
   const view = 'value' in read ? read.value : null;
   if (view?.kind === 'read_failed' && !view.branch) return { kind: 'unavailable' };
   if (!view?.branch) return null;
@@ -65,6 +63,8 @@ export function WorkEntry({
 }) {
   const t = useTranslations('PullRequests');
   const labels = useProvenanceLabels();
+  const { workspaces } = useServices();
+  const [shown, setShown] = useState(false);
   const dialog = usePullRequestDialog(sessionId, readWorkspaceAgain);
   const trigger = cn(chipClass, leading && 'relative -left-2.5');
   if (view.kind === 'unavailable')
@@ -106,7 +106,7 @@ export function WorkEntry({
       : null;
   return (
     <>
-      <Popover>
+      <Popover open={shown} onOpenChange={setShown}>
         <Tooltip content={view.branch}>
           <PopoverTrigger
             data-work-entry=""
@@ -152,6 +152,15 @@ export function WorkEntry({
               </div>
             ) : null}
             {reason ? <p className="m-0">{reason}</p> : null}
+            {shown &&
+            workspaces?.gitShipProgress &&
+            !reason &&
+            (view.kind === 'none' ||
+              (view.kind === 'open' && !view.reviewObservation) ||
+              (view.kind === 'hidden' &&
+                (view.reason === 'default_branch' || view.reason === 'nothing_to_open'))) ? (
+              <ShipChanges sessionId={sessionId} view={view} />
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant="tertiary"

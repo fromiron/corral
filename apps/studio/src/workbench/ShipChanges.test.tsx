@@ -14,6 +14,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { ShipChanges } from './ShipChanges.tsx';
+import { WorkEntry, type WorkView } from './session/WorkEntry.tsx';
 
 const f = vi.hoisted(() => ({ services: {} as object }));
 vi.mock('../services.tsx', () => ({ useServices: () => f.services }));
@@ -46,7 +47,7 @@ async function click(label: string) {
   await act(async () => button(label)?.click());
 }
 
-async function setup(branch = 'feature', unknown = false) {
+async function setup(branch = 'feature', unknown = false, insideChip = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -195,7 +196,11 @@ async function setup(branch = 'feature', unknown = false) {
     await act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages}>
-          <ShipChanges sessionId="session" view={view()} />
+          {insideChip ? (
+            <WorkEntry sessionId="session" view={view() as WorkView} />
+          ) : (
+            <ShipChanges sessionId="session" view={view()} />
+          )}
         </IntlProvider>,
       ),
     );
@@ -314,4 +319,22 @@ it('continues at push after a lost commit response is confirmed by its receipt',
   await click('Push');
   expect(f.gitChange.mock.calls.map(([, cmd]) => cmd.kind)).toEqual(['commit', 'push']);
   expect(f.open).toHaveBeenCalledOnce();
+});
+
+it('keeps the default-branch confirmation usable from the work-chip popover', async () => {
+  const f = await setup('main', false, true);
+  expect(f.gitChange).not.toHaveBeenCalled();
+  const chip = document.querySelector<HTMLButtonElement>('[data-work-entry]');
+  expect(chip).not.toBeNull();
+  await act(async () => chip?.click());
+  await click('Commit and push');
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find((node) =>
+    node.querySelector('h2')?.textContent?.includes('origin/main'),
+  );
+  expect(dialog?.textContent).toContain('origin/main');
+  const send = [...dialog!.querySelectorAll('button')].find((b) => b.textContent === 'Push');
+  expect(send).toBeDefined();
+  await act(async () => send?.click());
+  expect(f.gitChange.mock.calls.map(([, cmd]) => cmd.kind)).toEqual(['commit', 'push']);
+  expect(f.open).not.toHaveBeenCalled();
 });

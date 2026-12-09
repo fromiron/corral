@@ -62,7 +62,7 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
     a = useTranslations('Git.author');
   const flow = useShipChanges(sessionId, view),
     status = flow.status.value;
-  const projectId = status?.target.projectId ?? '';
+  const projectId = status && shipPaths(status).length ? status.target.projectId : '';
   const known = useShipAuthor(projectId);
   const author = useGitAuthor(
     projectId,
@@ -160,7 +160,7 @@ function ShipForm({ sessionId, view }: { sessionId: string; view: PullRequestVie
               {t(skip ? 'commitPush' : 'commitPushPr')}
             </Button>
           </>
-        ) : !group ? (
+        ) : (!group || complete) && status.entries.length > 0 ? (
           <Button
             size="compact"
             variant="tertiary"
