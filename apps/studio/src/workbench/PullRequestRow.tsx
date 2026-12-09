@@ -28,6 +28,7 @@ import {
   usePullRequestDialog,
 } from './PullRequestDialog.tsx';
 import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
+import { PullRequestSettlement } from './PullRequestSettlement.tsx';
 import { useGitHubTerminalLogin } from './pullRequestData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
@@ -357,6 +358,9 @@ export function PullRequestRow({
           </Button>
         ) : null}
         {own ? <PullRequestWakeLog wakes={wakes} /> : null}
+        {own && summary ? (
+          <PullRequestSettlement sessionId={sessionId} view={view} onChanged={onChanged} />
+        ) : null}
         {summary ? (
           <a
             href={summary.url}

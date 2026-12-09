@@ -19,6 +19,8 @@ import { shortHash } from '../workbench/automation.ts';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
 import { useWorktreeCleanupReceipts } from '../workbench/cleanupData.ts';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
+import { GitBranchPicker } from '../workbench/GitBranchPicker.tsx';
+import { createFromBranch, unavailableBase } from '../workbench/gitBrowseData.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../workbench/SettingsLifecycle.tsx';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../workbench/workspaceEvents.ts';
@@ -362,6 +364,7 @@ export function WorkingCopyPanel({
 }) {
   const t = useTranslations('Files');
   const tc = useTranslations('Commands');
+  const tg = useTranslations('Git');
   const { workspaces, mode } = useServices();
   const folder = useBinding(projectId);
   const { binding } = folder;
@@ -370,6 +373,8 @@ export function WorkingCopyPanel({
   const [copyFailed, setCopyFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedBase, setSelectedBase] = useState({ sessionId, ref: '' });
+  const baseRef = selectedBase.sessionId === sessionId ? selectedBase.ref : '';
   const [removing, setRemoving] = useState(false);
   const reload = useCallback(async () => {
     if (!workspaces) return setWorktree(null);
@@ -419,7 +424,9 @@ export function WorkingCopyPanel({
       window.dispatchEvent(new Event(WORKSPACE_CHANGED));
     } catch (failure) {
       setError(
-        t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
+        !worktree && unavailableBase(baseRef, failure)
+          ? tg('baseMissing')
+          : t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
       );
     } finally {
       setBusy(false);
@@ -441,9 +448,24 @@ export function WorkingCopyPanel({
           : {
               ...(left > 0 ? { text: t('createHint', { changed: left }) } : {}),
               action: {
-                label: t('create', { head: binding.status?.head ?? 'HEAD' }),
+                label: baseRef
+                  ? tc('makeCopy')
+                  : t('create', { head: binding.status?.head ?? 'HEAD' }),
+                before: (
+                  <GitBranchPicker
+                    key={sessionId}
+                    scope={{ kind: 'project', id: projectId }}
+                    value={baseRef}
+                    onChange={(ref) => {
+                      setSelectedBase({ sessionId, ref });
+                      setError(null);
+                    }}
+                    original
+                    disabled={busy}
+                  />
+                ),
                 disabled: busy,
-                onClick: () => void act(() => workspaces.createWorktree(sessionId)),
+                onClick: () => void act(() => createFromBranch(workspaces, sessionId, baseRef)),
               },
             };
     const view = {

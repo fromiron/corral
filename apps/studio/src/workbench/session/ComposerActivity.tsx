@@ -150,8 +150,7 @@ export function ComposerActivity({
       (model.changesLabel === 'error' || model.changeFiles !== 0),
   );
   const work = useWorkView(
-    sessionId,
-    !changesTabShown,
+    changesTabShown ? null : sessionId,
     `${ownActive?.runId ?? ''}\n${model?.runId ?? ''}`,
   );
   const parts =

@@ -31,6 +31,39 @@ it('the browser runtime continues a held chain through its meeting service', asy
   services.disposeRuns();
 });
 
+it('answers local meeting commands without a Run listing when there is no chain to resume', async () => {
+  window.history.replaceState(null, '', '/demo');
+  const services = await createStudioServices();
+  try {
+    const project = await services.repository.createProject({ name: 'Local meeting' });
+    if (!project.ok) throw new Error(project.message);
+    const meeting = await services.repository.createSession({
+      projectId: project.project.projectId,
+      title: 'Meeting',
+      meeting: {
+        version: 1,
+        participants: ['writer', 'reader'].map((name) => ({
+          participantId: name,
+          name,
+          prompt: '',
+          modelProfile: 'mock',
+        })),
+        secretary: { modelProfile: 'mock' },
+      },
+    });
+    if (!meeting.ok) throw new Error(meeting.message);
+    vi.spyOn(services.transport, 'listRuns').mockRejectedValue(
+      new Error('The run worker is unavailable'),
+    );
+    await expect(
+      services.meetings.continueChain(meeting.session.sessionId, { commandId: 'continue_local' }),
+    ).resolves.toEqual({ ok: true, outcome: 'updated' });
+    await expect(services.repository.getSession('session_missing')).resolves.toBeNull();
+  } finally {
+    services.disposeRuns();
+  }
+});
+
 it.each([
   ['/', true],
   ['/demo', false],

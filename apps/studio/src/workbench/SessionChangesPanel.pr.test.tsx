@@ -1345,3 +1345,26 @@ it('fetches again under the same operation until a final answer, across a remoun
   expect(operations[3]).not.toBe(operations[2]);
   expect(operations[4]).not.toBe(operations[3]);
 });
+
+it('opens the pinned merge confirmation and copies the PR link from the session changes row', async () => {
+  const target = {
+    repository: 'acme/widgets',
+    number: 12,
+    copyGeneration: 1,
+    head: { branch: 'corral/fix-abc123', commit: PR_HEAD },
+    base: { branch: 'main', commit: 'd'.repeat(40) },
+  };
+  const changed = vi.fn();
+  const f = await render({ ...open, kind: 'open', mergeTarget: target } as PullRequestView, {
+    mergePullRequest: changed,
+  });
+  const cluster = f.row()?.querySelector('[data-pull-request-actions]');
+  const merge = [...cluster!.querySelectorAll('button')].find(
+    (b) => b.textContent === 'PullRequests.settlement.mergePr',
+  );
+  expect(merge).toBeDefined();
+  expect(cluster?.querySelector('[aria-label="PullRequests.settlement.copy"]')).not.toBeNull();
+  await act(async () => merge?.click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(target.head.branch);
+  expect(changed).not.toHaveBeenCalled();
+});
