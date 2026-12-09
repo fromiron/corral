@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { ApiError, ConversationBranchesApi } from '@corral/client';
+import type { BranchMessageAnchor, ConversationBranchDraft } from '@corral/contracts';
 import {
   createTextAttachment,
   emptyProjection,
@@ -21,11 +23,12 @@ import { EntryCard, RunCard, RunChecks } from './SessionEntries.tsx';
 const fixture = vi.hoisted(() => ({
   store: null as unknown,
   editRequest: vi.fn(),
+  navigate: vi.fn(async () => {}),
 }));
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({
     workspaces: null,
-    mode: 'browser',
+    mode: 'server',
     transport: {
       getSnapshot: async () => ({
         projection: { executions: {}, executionOrder: [], directives: {} },
@@ -72,12 +75,16 @@ vi.mock('../RefusalHelp.tsx', async (original) => ({
 vi.mock('../navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/settings' }) }),
 }));
-vi.mock('../MessageBranch.tsx', () => ({
-  MessageBranch: ({ request }: { request: string }) => (
-    <button type="button" aria-label="Run this request again" data-request={request} />
-  ),
-}));
+vi.mock('../MessageBranch.tsx', async (original) => {
+  const { MessageBranch } = await original<typeof import('../MessageBranch.tsx')>();
+  return {
+    MessageBranch: (props: Parameters<typeof MessageBranch>[0]) =>
+      'request' in props ? <button type="button" aria-label="Run this request again" data-request={props.request} /> : <MessageBranch {...props} />,
+  };
+});
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => fixture.navigate,
+  useRouter: () => ({ invalidate: async () => {} }),
   Link: ({ children, ...props }: { children?: ReactNode; 'aria-label'?: string }) => (
     <a href="#link" aria-label={props['aria-label']}>
       {children}
@@ -85,6 +92,14 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
+const requestAnchor = { kind: 'request', runId: 'run_turn' } as const;
+const answerAnchor = { kind: 'answer', runId: 'run_turn', artifactVersionId: 'answer' } as const;
+const branch = (anchor: BranchMessageAnchor): ConversationBranchDraft => ({
+  sessionId: 'child', projectId: 'project', title: 'Child', sourceSessionId: 'session_turn',
+  anchor, inclusive: anchor.kind === 'answer', turns: [],
+  composer: anchor.kind === 'request' ? { text: 'Please tidy the conversation', references: [] } : null,
+  files: { kind: 'current', source: 'none', tree: null, head: null },
+});
 const cleanup: (() => void)[] = [];
 Element.prototype.getAnimations ??= () => [];
 beforeEach(() => {
@@ -103,6 +118,12 @@ beforeEach(() => {
     },
   );
   fixture.editRequest.mockClear();
+  fixture.navigate.mockClear();
+  vi.spyOn(ConversationBranchesApi.prototype, 'points').mockResolvedValue({
+    request: { anchor: requestAnchor, checkpoint: null },
+    answer: { anchor: answerAnchor, checkpoint: null },
+  });
+  vi.spyOn(ConversationBranchesApi.prototype, 'open').mockImplementation(async (_source, body) => branch(body.anchor));
   const projection = emptyProjection('run_turn');
   projection.status = 'succeeded';
   projection.artifacts.answer = {
@@ -132,6 +153,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const entry = (patch: Partial<SessionEntry> = {}): SessionEntry => ({
@@ -208,7 +230,7 @@ it('a sent message is a plain bubble; copy, edit and branch are named icon butto
     (node) => node.textContent === value.text,
   );
   expect(text).toBeDefined();
-  for (const name of [messages.MessageBody.copyMessage, messages.MessageBody.editAsNew]) {
+  for (const name of [messages.MessageBody.copyMessage, 'Edit in a branch']) {
     const action = f.button(name);
     expect(action, name).toBeDefined();
     // An icon, never a text button, and outside the bubble that holds the text.
@@ -223,8 +245,60 @@ it('a sent message is a plain bubble; copy, edit and branch are named icon butto
   expect(f.button('Run this request again')?.dataset.request).toBe(value.text);
   await act(async () => f.button(messages.MessageBody.copyMessage)?.click());
   expect(writeText).toHaveBeenCalledWith(value.text);
-  await act(async () => f.button(messages.MessageBody.editAsNew)?.click());
-  expect(fixture.editRequest).toHaveBeenCalledWith(value.text, value);
+  await act(async () => f.button('Edit in a branch')?.click());
+  expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledWith('session_turn', expect.objectContaining({ anchor: requestAnchor }));
+  expect(fixture.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { sessionId: 'child' } }));
+  expect(fixture.editRequest).not.toHaveBeenCalled();
+});
+
+it('branches only at the submitted answer and offers the recorded checkpoint on that row', async () => {
+  const checkpoint = { checkpointId: 'cp', manifestHash: 'b'.repeat(64), tree: 'a'.repeat(40) };
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: { anchor: requestAnchor, checkpoint: null }, answer: { anchor: answerAnchor, checkpoint },
+  });
+  const f = await show(entry());
+  const open = f.button('Branch here');
+  expect(open).toBeDefined();
+  await act(async () => open?.click());
+  const choices = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(choices.map(item => item.textContent)).toEqual([messages.MessageBranch.now.label, messages.MessageBranch.then.label]);
+  await act(async () => choices[1]?.click());
+  expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledWith('session_turn', expect.objectContaining({
+    anchor: answerAnchor, files: {kind: 'checkpoint', checkpointId: 'cp', manifestHash: checkpoint.manifestHash},
+  }));
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: { anchor: requestAnchor, checkpoint: null },
+    answer: { anchor: { ...answerAnchor, artifactVersionId: 'different' }, checkpoint: null },
+  });
+  const other = await show(entry());
+  expect(other.button('Branch here')).toBeUndefined();
+});
+
+it('keeps the original command on lost branch response and leaves the source in place', async () => {
+  const opening = vi.mocked(ConversationBranchesApi.prototype.open).mockRejectedValueOnce(new TypeError('lost response'));
+  const f = await show(entry());
+  const action = f.button('Edit in a branch');
+  expect(action).toBeDefined();
+  await act(async () => action?.click());
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('Couldn’t open the branch.');
+  expect(fixture.navigate).not.toHaveBeenCalled();
+  await act(async () => f.button('Edit in a branch')?.click());
+  expect(opening.mock.calls[1]).toEqual(opening.mock.calls[0]);
+  expect(fixture.navigate).toHaveBeenCalledOnce();
+});
+
+it('shows a changed checkpoint as a refusal while preserving the original conversation', async () => {
+  vi.mocked(ConversationBranchesApi.prototype.open).mockRejectedValue(new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'));
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: {anchor: requestAnchor, checkpoint: {checkpointId:'cp',manifestHash:'b'.repeat(64),tree:'a'.repeat(40)}}, answer:null,
+  });
+  const f = await show(entry());
+  await act(async () => f.button('Edit in a branch')?.click());
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row => row.textContent === messages.MessageBranch.then.label);
+  expect(choice).toBeDefined();
+  await act(async () => choice?.click());
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('The checkpoint changed. Choose the files again.');
+  expect(fixture.navigate).not.toHaveBeenCalled();
 });
 
 it('a refused request is edited with everything it was sent with, as the pencil edits it', async () => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ConversationBranchesApi } from '@corral/client';
 import type { RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { act, createContext } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -20,6 +21,7 @@ type ComposerProps = {
 };
 const fixture = vi.hoisted(() => ({
   composer: [] as ComposerProps[],
+  mode: 'browser',
   connection: [] as (SessionConnection | null)[],
   workspaces: null as object | null,
   access: 'unknown' as 'unknown' | 'unlinked' | 'copy',
@@ -39,6 +41,9 @@ vi.mock('../../services.tsx', async () => {
   });
   return {
     useServices: () => ({
+      mode: fixture.mode,
+      repository: { getSession: async () => null },
+      transport: { listRuns: async () => [] },
       runFor: () => store,
       sessionFor: () => store,
       retainRun: (runId: string) => {
@@ -78,6 +83,7 @@ vi.mock('./Composer.tsx', async () => {
 
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
+  fixture.mode = 'browser';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -340,4 +346,24 @@ it("brings a run's item into the conversation's window: its request, or the run 
   // Done: the place is let go, so the next View goes there again.
   reveal?.(null);
   expect(onPlace).toHaveBeenLastCalledWith(undefined);
+});
+
+it('reopens a branch after parent deletion with its fixed history and a single origin without identifiers', async () => {
+  fixture.mode = 'server';
+  const child = session();
+  vi.spyOn(ConversationBranchesApi.prototype, 'read').mockResolvedValue({
+    sessionId: child.sessionId, projectId: child.projectId, title: child.title, sourceSessionId: 'deleted_parent_id',
+    anchor: {kind: 'answer', runId: 'opaque_parent_run', artifactVersionId: 'opaque_answer'}, inclusive: true,
+    turns: [{runId:'opaque_parent_run',request:'Fix the list',answer:'The list is fixed.',artifactVersionId:'opaque_answer',status:'succeeded', references:[]}],
+    composer: null, files:{kind:'current',source:'none',head:null,tree:null},
+  });
+  const screen = await show(child);
+  expect(screen.textContent).toContain('Fix the list');
+  expect(screen.textContent).toContain('The list is fixed.');
+  expect(screen.textContent?.match(/Through this answer/g)).toHaveLength(1);
+  expect(screen.textContent).toContain('No files');
+  expect(screen.textContent).not.toContain('deleted_parent_id');
+  expect(screen.textContent).not.toContain('opaque_parent_run');
+  expect(screen.querySelector('h2')).toBeNull();
+  vi.restoreAllMocks();
 });

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { RestCorralRepository } from '@corral/client';
 import type {
+  ConversationBranchDraft,
   ImageAttachment,
   PermissionMode,
   RunReference,
@@ -155,6 +156,7 @@ async function mount({
   sendKey,
   mode = 'server',
   runState = {},
+  branchDraft,
   folder,
   workspaces = null,
   models = null,
@@ -169,6 +171,7 @@ async function mount({
   mode?: 'server' | 'browser';
   /** The run's record as the store holds it at first. */
   runState?: Partial<RunState>;
+  branchDraft?: ConversationBranchDraft;
   folder?: FolderState;
   /** The server's files and images; none in a browser demo. */
   workspaces?: Record<string, unknown> | null;
@@ -264,11 +267,13 @@ async function mount({
     receipt: { commandId: 'x', accepted: true },
     autoRoute: null,
   }));
+  const getReceipt = vi.fn(async (_runId: string, _commandId: string) => null as unknown);
   fixture.services = {
     promptStash: memoryPromptStash().stash,
     repository,
     transport: {
       sendCommand,
+      getReceipt,
       getSnapshot: vi.fn(async () => ({ projection: store.getState().projection, seq: 1 })),
       getRunDefinition: vi.fn(async () => definition()),
     },
@@ -296,6 +301,7 @@ async function mount({
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <Composer
             session={next}
+            {...(branchDraft ? {branchDraft} : {})}
             team={null}
             corrals={[]}
             runs={run ? [run] : []}
@@ -355,6 +361,7 @@ async function mount({
   return {
     container,
     store,
+    getReceipt,
     sendCommand,
     storeSend,
     repository,
@@ -2964,4 +2971,41 @@ describe('where the run works', () => {
       if (lastMs === null) expect(worktree?.textContent).not.toContain('1:24');
     },
   );
+});
+
+it('seeds the request branch composer once with the child inputs and preserves an intentional clear on reopening', async () => {
+  const branchDraft: ConversationBranchDraft = {
+    sessionId: 'session', projectId: 'project', title: 'Child', sourceSessionId: 'parent',
+    anchor: {kind:'request',runId:'source'},inclusive:false, turns:[],
+    composer:{text:'Look at @src/main.ts',references:[NOTE,{kind:'file',path:'src/main.ts'}], unavailableReferences:[{kind:'role',roleId:'gone'}]},
+    files:{kind:'current',source:'none',head:null,tree:null},
+  };
+  const f = await mount({active:null,branchDraft});
+  expect(f.box().value).toBe('Look at @src/main.ts');
+  expect(f.container.textContent).toContain(NOTE.name);
+  expect(f.container.textContent).toContain('Some inputs are unavailable.');
+  expect(readComposerDraft('session').references.map(x => x.reference)).toContainEqual({kind:'file',path:'src/main.ts'});
+  await f.type('');
+  const opened = await mount({active:null,branchDraft});
+  expect(opened.box().value).toBe('');
+  expect(opened.startAuto).not.toHaveBeenCalled();
+});
+
+it('sends only an offered queued request to the displayed attempt, reads its lost receipt and starts no Run', async () => {
+  const entries = [saved,{...saved,entryId:'images',text:'Wait for a new Run',images:[IMAGE]}];
+  const session = {...baseSession, queueSteeringOffers:{[saved.entryId]:{entryRevision:'rev1',reason:null},images:{entryRevision:'rev2',reason:'images_not_supported' as const}}};
+  const f = await mount({session,queued:entries});
+  const send = [...f.container.querySelectorAll<HTMLButtonElement>('button')].filter(el => el.textContent === 'Send now');
+  expect(send).toHaveLength(1);
+  f.sendCommand.mockRejectedValueOnce(new TypeError('lost response'));
+  f.getReceipt.mockImplementation(async (_run,commandId) => ({commandId,runId:'run_live',status:'accepted',relatedEventIds:[]}));
+  await act(async () => send[0]?.click());
+  expect(f.sendCommand).toHaveBeenCalledWith(expect.objectContaining({runId:'run_live',type:'steer_queued_entry',payload:{
+    entryId:saved.entryId,expectedEntryRevision:'rev1',targetExecutionId:'exec_writer',attemptNo:1,
+  }}));
+  const id = f.sendCommand.mock.calls[0]?.[0].commandId;
+  expect(f.getReceipt).toHaveBeenCalledWith('run_live',id);
+  expect(f.sendCommand).toHaveBeenCalledTimes(1);
+  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
 });

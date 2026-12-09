@@ -848,3 +848,9 @@ it('a cancelled run’s retry and restore go once a later request has started', 
   expect(earlier.button(messages.Sessions.retryRequest)).toBeUndefined();
   expect(earlier.button(messages.Sessions.restoreRequest)).toBeUndefined();
 });
+
+it.each([['accepted','Accepted'],['delivered','Delivered']] as const)('shows the promoted request’s %s in its single status slot', async (status, label) => {
+  const steering = {status,sessionId:'session_meta',entryId:'queued',entryRevision:'rev',executionId:'exec_writer',attemptNo:1,directiveId:'directive',runId:'run_live',commandId:'cmd',modelCallId:'call'};
+  const f = await show(entry({state:'sent',intent:'queue',steering}));
+  expect(f.status()?.textContent).toBe(label);
+});
