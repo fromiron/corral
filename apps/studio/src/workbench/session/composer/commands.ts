@@ -75,7 +75,14 @@ export async function runCommand(
   deps.onChange();
 }
 
-/** Compacts the context of the run's open execution, or says why it cannot now. */
+const compactRefusals: Readonly<Record<string, string>> = {
+  compact_idle: 'compactNoExecution',
+  stale_attempt: 'compactChanged',
+  stale_revision: 'compactChanged',
+  compact_unavailable: 'compactUnsupported',
+  compact_pending: 'compactPending',
+};
+
 export async function compactContext(
   deps: Omit<RunCommandDeps, 'onChange' | 'onResult'> & {
     ownActive: RunSummary | null;
@@ -91,12 +98,10 @@ export async function compactContext(
     setError(tStatus('compactCancelling'));
     return;
   }
-  const snapshot = await deps.services.transport
-    .getSnapshot(ownActive.runId)
-    .catch((failure: unknown) => {
-      setError(failure instanceof Error ? failure.message : tStatus('compactUnavailable'));
-      return null;
-    });
+  const snapshot = await deps.services.transport.getSnapshot(ownActive.runId).catch(() => {
+    setError(tStatus('compactUnavailable'));
+    return null;
+  });
   if (!snapshot || snapshot.projection.runId !== ownActive.runId) return;
   const decision = compactTarget(snapshot.projection, null);
   if (!decision.ok) {
@@ -104,7 +109,7 @@ export async function compactContext(
     return;
   }
   if (decision.pending) {
-    setError(tStatus('compactPhase.queued'));
+    setError(tStatus('compactPending'));
     return;
   }
   const receipt = await deps.services.transport
@@ -116,10 +121,9 @@ export async function compactContext(
       expectedControlRevision: decision.expectedControlRevision,
       payload: { executionId: decision.executionId, attemptNo: decision.attemptNo },
     })
-    .catch((failure: unknown) => ({
-      error: { message: failure instanceof Error ? failure.message : String(failure) },
-    }));
-  if (receipt.error) setError(receipt.error.message);
+    .catch(() => null);
+  if (!receipt || receipt.error)
+    setError(tStatus(compactRefusals[receipt?.error?.reason ?? ''] ?? 'compactUnavailable'));
 }
 
 export async function autoCompaction(
