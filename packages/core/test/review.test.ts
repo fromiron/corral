@@ -164,7 +164,8 @@ describe('review loop and approvals', () => {
         expect(events.find((event) => event.type === 'review.recorded')?.payload).toMatchObject({
           design: { scope: 'targeted', releaseReady: false },
         });
-      await resolve(transport, runId, 'reject');
+      if (scope === 'targeted') await resolve(transport, runId, 'reject');
+      else expect(p.statusReason).toBe('review_unverified');
       await waitForProjection(transport, runId, done);
     }
   });
@@ -452,13 +453,14 @@ describe('review loop and approvals', () => {
       expect(recorded.map((e) => e.type === 'review.recorded' && e.payload.verdict)).toEqual([
         'inconclusive',
       ]);
-      // An inconclusive review goes to the person, not to the next step.
-      expect(pending(asked)?.kind).toBe('user_action');
+      expect(recorded[0]?.payload).toMatchObject({ valid: false });
+      expect(pending(asked)).toBeNull();
       expect(executionsOf(asked, 'write')).toHaveLength(1);
-      await resolve(transport, runId, 'reject');
-      const final = await waitForProjection(transport, runId, done);
-      expect(final.output).toBeNull();
-      expect(final.status).toBe('cancelled');
+      expect(asked).toMatchObject({
+        output: null,
+        status: 'failed',
+        statusReason: 'review_unverified',
+      });
     }
   });
 

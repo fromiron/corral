@@ -1,14 +1,13 @@
+import type { RunProjection } from '@corral/core';
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { keepInput, keptInput } from '../keptInputs.ts';
-import { taskRestartable } from '../run/executionControl.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
 import { CancelExecutionButton } from './ExecutionCancel.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
 import { Badge, Button, cn, fontWeights, Textarea } from './index.ts';
-import { RestartTaskFields } from './RestartTask.tsx';
 import { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 import { TermHint } from './TermHint.tsx';
 
@@ -24,6 +23,25 @@ export interface SteerTarget {
  * says who receives the instruction, when it takes effect and how far it reaches. Directive badges
  * change only on committed events.
  */
+function TargetLine({
+  projection,
+  executionId,
+}: {
+  projection: RunProjection | null;
+  executionId: string;
+}) {
+  const t = useTranslations('Reins');
+  const run = useTranslations('Run');
+  const number = (projection?.executionOrder.indexOf(executionId) ?? -1) + 1;
+  const attemptNo = projection?.executions[executionId]?.attemptNo ?? 1;
+  return (
+    <p className="text-body">
+      {number ? t('executionNumber', { number }) : executionId}
+      {attemptNo > 1 ? ` · ${run('attempt', { no: attemptNo })}` : null}
+    </p>
+  );
+}
+
 interface Draft {
   runId: string | null;
   executionId: string;
@@ -186,8 +204,7 @@ export function ReinsPanel({
 
   const execution = projection?.executions?.[target.executionId];
   const taskLabel = execution ? projection?.tasks?.[execution.taskId]?.label : null;
-  const restartable = taskRestartable(projection, target.executionId);
-  const ended = target.finished && !restartable;
+  const ended = target.finished;
 
   const compose =
     !target.finished || draft ? (
@@ -266,32 +283,24 @@ export function ReinsPanel({
         // When the instruction arrives and what it reaches sit beside the heading as chips.
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {heading}
-          {restartable
-            ? null
-            : (
-                [
-                  ['delivery', 'deliveryValue'],
-                  ['scope', 'scopeValue'],
-                ] as const
-              ).map(([name, value]) => (
-                <Badge key={name} data-reins-chip>
-                  <span className="sr-only">{t(name)}: </span>
-                  {t(value)}
-                </Badge>
-              ))}
+          {(
+            [
+              ['delivery', 'deliveryValue'],
+              ['scope', 'scopeValue'],
+            ] as const
+          ).map(([name, value]) => (
+            <Badge key={name} data-reins-chip>
+              <span className="sr-only">{t(name)}: </span>
+              {t(value)}
+            </Badge>
+          ))}
         </div>
       ) : (
         heading
       )}
       {compact ? (
         <>
-          <p className="text-body">
-            {projection?.executionOrder.includes(target.executionId)
-              ? t('executionNumber', {
-                  number: projection.executionOrder.indexOf(target.executionId) + 1,
-                })
-              : target.executionId}
-          </p>
+          <TargetLine projection={projection} executionId={target.executionId} />
           {compose}
           {ended ? <p className="text-body text-muted-foreground">{t('finished')}</p> : null}
           {(projection?.directiveOrder ?? []).some(
@@ -311,14 +320,12 @@ export function ReinsPanel({
               <dd>
                 {target.nodeLabel} · execution {target.executionId}
               </dd>
-              {restartable ? null : (
-                <>
-                  <dt className="text-muted-foreground">{t('delivery')}</dt>
-                  <dd>{t('deliveryValue')}</dd>
-                  <dt className="text-muted-foreground">{t('scope')}</dt>
-                  <dd>{t('scopeValue')}</dd>
-                </>
-              )}
+              <>
+                <dt className="text-muted-foreground">{t('delivery')}</dt>
+                <dd>{t('deliveryValue')}</dd>
+                <dt className="text-muted-foreground">{t('scope')}</dt>
+                <dd>{t('scopeValue')}</dd>
+              </>
             </dl>
 
             {ended ? <p className="text-caption text-muted-foreground">{t('finished')}</p> : null}
@@ -334,7 +341,6 @@ export function ReinsPanel({
           className="self-start"
         />
       )}
-      <RestartTaskFields session={session} executionId={target.executionId} />
       <CommandReceipts session={session} target={`execution:${target.executionId}`} />
       <SettingsPatchPanel
         key={`${projection?.runId}:${execution?.nodeId}`}

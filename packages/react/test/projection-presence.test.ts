@@ -157,9 +157,9 @@ describe('a completed run’s loops', () => {
 });
 
 describe('a required task the person cancelled', () => {
-  function parked(child: Partial<ExecutionView>, task: 'in_progress' | 'blocked') {
+  function parentWaiting(child: Partial<ExecutionView>, task: 'in_progress' | 'cancelled') {
     const projection = emptyProjection('run');
-    projection.status = 'awaiting_user';
+    projection.status = 'running';
     projection.executions.lead = execution('lead', {
       status: 'waiting_children',
       waitingOn: { kind: 'children', targetIds: ['d1', 'd2'] } as ExecutionView['waitingOn'],
@@ -170,7 +170,7 @@ describe('a required task the person cancelled', () => {
     projection.tasks.task_d1 = {
       taskId: 'task_d1',
       status: task,
-      activeExecutionId: task === 'blocked' ? null : 'd1',
+      activeExecutionId: task === 'cancelled' ? null : 'd1',
       attemptCount: 1,
     } as RunProjection['tasks'][string];
     return projection;
@@ -179,23 +179,20 @@ describe('a required task the person cancelled', () => {
     executionViewPresence(projection.executions.lead as ExecutionView, projection);
 
   it('does not wait for the person while the cancel still settles: the run works and its lead waits for the agent', () => {
-    const settling = parked({ status: 'cancelling' }, 'in_progress');
+    const settling = parentWaiting({ status: 'cancelling' }, 'in_progress');
     expect(projectionPresence(settling, [])).toMatchObject({ kind: 'working' });
     expect(lead(settling)).toMatchObject({ kind: 'working', detail: 'waiting_agents' });
   });
 
-  it('waits for the person once the task can be restarted, and no longer says it waits for agents', () => {
-    const waits = parked({ status: 'cancelled' }, 'blocked');
-    expect(projectionPresence(waits, [])).toMatchObject({
-      kind: 'awaiting_user',
-      need: 'continue',
-    });
-    expect(lead(waits)).toMatchObject({ kind: 'awaiting_user', need: 'continue' });
-    expect(lead(waits).detail).toBeUndefined();
+  it('clears the child wait when the cancellation is confirmed', () => {
+    const done = parentWaiting({ status: 'cancelled' }, 'cancelled');
+    expect(projectionPresence(done, []).kind).toBe('working');
+    expect(lead(done)).toMatchObject({ kind: 'working' });
+    expect(lead(done).detail).toBeUndefined();
   });
 
-  it('says only that it works when nothing it waited for is left and nothing can be restarted', () => {
-    const done = parked({ status: 'succeeded' }, 'in_progress');
+  it('says only that it works when nothing it waited for is left', () => {
+    const done = parentWaiting({ status: 'succeeded' }, 'in_progress');
     expect(lead(done)).toMatchObject({ kind: 'working' });
     expect(lead(done).detail).toBeUndefined();
   });

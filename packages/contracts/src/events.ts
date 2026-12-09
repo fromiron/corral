@@ -151,7 +151,24 @@ export const RunStarted = event(
 );
 export const RunStateChanged = event(
   'run.state_changed',
-  z.strictObject({ from: RunStatus, to: RunStatus, reasonCode: z.string().min(1) }),
+  z.strictObject({
+    from: RunStatus,
+    to: RunStatus,
+    defaultEventId: Identifier.optional(),
+    reasonCode: z.union([
+      z.enum([
+        'router_unresolved',
+        'join_conflict',
+        'join_seal_unconfirmed',
+        'join_apply_unconfirmed',
+        'check_unverified',
+        'review_unverified',
+        'criteria_unverified',
+        'required_task_stopped',
+      ]),
+      z.string().min(1),
+    ]),
+  }),
 );
 export const RunInterrupted = event(
   'run.interrupted',
@@ -231,7 +248,6 @@ export const TaskAttemptAssigned = event(
     taskId: Identifier,
     executionId: Identifier,
     attemptNo: z.int().min(1),
-    restartInstructionAdded: z.boolean().optional(),
   }),
 );
 export const TaskSubmitted = event(
@@ -242,16 +258,6 @@ export const TaskCompleted = event(
   'task.completed',
   z.strictObject({ taskId: Identifier, completionEvidence: z.string().min(1) }),
 );
-export const TaskBlocked = event(
-  'task.blocked',
-  z.strictObject({
-    taskId: Identifier,
-    cause: z.string().min(1),
-    requiredUserAction: z.enum(['restart_or_cancel', 'approve', 'none']),
-  }),
-);
-
-// ── collaboration ────────────────────────────────────────────────────────────
 export const QuestionCreated = event(
   'message.question_created',
   z.strictObject({
@@ -328,6 +334,7 @@ export const ArtifactRead = event(
 export const ReviewRecorded = event(
   'review.recorded',
   z.strictObject({
+    valid: z.boolean().optional(),
     reviewVersionId: Identifier,
     targetVersionId: Identifier,
     criteriaVersionId: Identifier,
@@ -535,6 +542,117 @@ export const WorkflowJoined = event(
     cancelledNodeIds: z.array(Identifier).max(1000),
   }),
 );
+const defaultScope = {
+  activationId: Identifier,
+  nodeId: Identifier,
+  iterationId: Identifier.nullable(),
+  splitActivationId: Identifier.nullable(),
+  armIndex: z.int().nonnegative().nullable(),
+  attemptNo: z.int().positive().nullable(),
+  controlRevision: Count,
+  evidenceRefs: z
+    .array(
+      z.strictObject({
+        kind: z.enum([
+          'artifact',
+          'review',
+          'check',
+          'check_result',
+          'criteria_before',
+          'criteria_after',
+        ]),
+        id: Identifier,
+      }),
+    )
+    .max(1000),
+};
+const joinDefault = {
+  ...defaultScope,
+  site: z.literal('isolated_join'),
+  splitActivationId: Identifier,
+  operationId: Identifier,
+  mergeStatus: z.enum(['clean', 'conflict', 'indeterminate']),
+  applyState: z.enum(['applied', 'partial', 'uncertain', 'refused', 'not_attempted']),
+  beforeCheckpointId: Identifier.nullable(),
+  mergedTreeHash: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .nullable(),
+  recoverableArms: z.array(
+    z.strictObject({
+      armIndex: Count,
+      treeHash: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    }),
+  ),
+  winningArmIndex: Count.nullable(),
+};
+export const WorkflowDefaultSelected = event(
+  'workflow.default_selected',
+  z.union([
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('router'),
+      reasonCode: z.literal('router_unresolved'),
+      action: z.literal('stop_branch'),
+      connectedRouteIds: Ids,
+    }),
+    z.strictObject({
+      ...joinDefault,
+      reasonCode: z.literal('join_applied'),
+      action: z.literal('apply_and_continue'),
+      applyState: z.literal('applied'),
+    }),
+    z.strictObject({
+      ...joinDefault,
+      reasonCode: z.enum(['join_conflict', 'join_seal_unconfirmed', 'join_apply_unconfirmed']),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('check'),
+      reasonCode: z.literal('check_unverified'),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('review'),
+      reasonCode: z.literal('review_recheck_once'),
+      action: z.literal('take_revise'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('review'),
+      reasonCode: z.literal('review_unverified'),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('criteria'),
+      reasonCode: z.literal('criteria_recheck_once'),
+      action: z.literal('take_revise'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('criteria'),
+      reasonCode: z.literal('criteria_unverified'),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('required_task'),
+      reasonCode: z.literal('required_child_cancelled'),
+      action: z.literal('return_cancelled'),
+      confirmationEventId: Identifier,
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('required_task'),
+      reasonCode: z.literal('required_task_stopped'),
+      action: z.literal('stop_branch'),
+      confirmationEventId: Identifier,
+    }),
+  ]),
+);
 export const WorkflowBranchSelected = event(
   'workflow.branch_selected',
   z
@@ -554,6 +672,8 @@ export const WorkflowBranchSelected = event(
         'review_checks_failed',
         'criteria_changed',
         'inconclusive_review_approval',
+        'review_recheck_once',
+        'criteria_recheck_once',
         'external_policy',
         'model_route',
         'human_route',
@@ -1102,7 +1222,6 @@ export const RunEvent = z.discriminatedUnion('type', [
   TaskAttemptAssigned,
   TaskSubmitted,
   TaskCompleted,
-  TaskBlocked,
   QuestionCreated,
   AnswerCommitted,
   MessageClosed,
@@ -1149,6 +1268,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   event('preview.control_released', PreviewControlReleased),
   OutputFinalized,
   WorkflowBranchSelected,
+  WorkflowDefaultSelected,
   WorkflowJoined,
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;

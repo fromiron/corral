@@ -17,7 +17,7 @@ export function MetaLine({ values }: { values: { key: string; node: ReactNode }[
 
 /**
  * The head: one line of fixed height that never wraps. Its values sit on the left and the run's
- * number on the right; when the line is too narrow, the values in the middle give way. The
+ * number on the right; when the line is too narrow, the later values give way whole. The
  * composer's region announces the run, so the line says nothing on its own.
  */
 export function RunHead({ children, trailing }: { children?: ReactNode; trailing?: ReactNode }) {

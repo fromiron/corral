@@ -218,13 +218,19 @@ export class SqliteRunStore implements RunStore {
     );
   }
 
-  settleJoinCommand(command: StoredCommand) {
+  confirmCancelCommand(command: StoredCommand) {
     const updated = this.db
       .prepare(
-        "UPDATE commands SET receipt_json=? WHERE scope=? AND command_id=? AND payload_hash=? AND json_extract(receipt_json,'$.status')='accepted' AND json_extract(receipt_json,'$.target') LIKE 'join:%'",
+        "UPDATE commands SET receipt_json=? WHERE scope=? AND command_id=? AND payload_hash=? AND json_extract(receipt_json,'$.status')='accepted' AND json_extract(receipt_json,'$.commandType')='cancel' AND json_extract(receipt_json,'$.target')=?",
       )
-      .run(JSON.stringify(command.receipt), command.scope, command.commandId, command.payloadHash);
-    if (updated.changes !== 1) throw new Error('Join receipt changed');
+      .run(
+        JSON.stringify(command.receipt),
+        command.scope,
+        command.commandId,
+        command.payloadHash,
+        command.receipt.target,
+      );
+    if (updated.changes !== 1) throw new Error('Cancel receipt changed');
   }
 
   getPublicProof(runId: string) {

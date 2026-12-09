@@ -25,27 +25,14 @@ type Holder = NonNullable<CommandError['owner']>;
 export class WorkspaceAccessStore {
   private readonly db: Db;
   private readonly shares: boolean;
-  private readonly lends: (runId: string) => boolean;
-  constructor(db: Db, shares = false, lends: (runId: string) => boolean = () => false) {
+  constructor(db: Db, shares = false) {
     this.db = db;
     this.shares = shares;
-    this.lends = lends;
   }
 
-  private lent(access: WorkspaceAccess, sessionId: string) {
-    return (
-      access.owner_kind === 'run' &&
-      access.state === 'active' &&
-      access.session_id === sessionId &&
-      this.lends(access.owner_id)
-    );
-  }
-
-  userWriteBlocker(key: string, sessionId: string, owners = this.ownersAt(key)) {
+  userWriteBlocker(key: string, owners = this.ownersAt(key)) {
     return owners.find((access) =>
-      this.shares
-        ? access.state === 'uncertain'
-        : access.writer === 1 && !this.lent(access, sessionId),
+      this.shares ? access.state === 'uncertain' : access.writer === 1,
     );
   }
 
@@ -156,7 +143,7 @@ export class WorkspaceAccessStore {
           !writer || !held
             ? undefined
             : owner.kind === 'user'
-              ? this.userWriteBlocker(key, sessionId, writers)
+              ? this.userWriteBlocker(key, writers)
               : held;
         if (blocking) {
           const holder = this.holder(blocking);
