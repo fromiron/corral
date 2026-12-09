@@ -1569,6 +1569,16 @@ export class RestCorralRepository implements CorralRepository {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
   }
 
+  regenerateTitle(
+    sessionId: string,
+    command: { operationId: string; expectedRevision: number },
+  ): Promise<{ title: string; revision: number }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/regenerate-title`, {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
+  }
+
   async getSession(sessionId: string): Promise<WorkSession | null> {
     const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`);
     if (response.status === 404) return null;

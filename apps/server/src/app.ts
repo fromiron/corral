@@ -77,6 +77,7 @@ import {
   SCHEMA_VERSION,
   type Scheduler,
   SchemaVersion,
+  SESSION_TITLE_MAX,
   SecretResponseSubmission,
   SessionSearchRequest,
   StartFrom,
@@ -252,6 +253,7 @@ import {
 } from './session-branches.ts';
 import { conversationRun, createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
+import { TITLE_PROMPT, titleMessages, titleTurn } from './session-title.ts';
 import { SessionTriage } from './session-triage.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
@@ -4536,6 +4538,92 @@ async function createCorralServer(
       if (saved.ok && body.autoStart === true)
         void sessionQueue?.onAutoStartOn(request.params.sessionId);
       return sessionReply(reply, saved, false);
+    },
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/regenerate-title',
+    async (request, reply) => {
+      const body = parse(
+        z.strictObject({ operationId: Identifier, expectedRevision: z.int().positive() }),
+        request,
+        reply,
+      );
+      if (!body) return reply;
+      const id = request.params.sessionId;
+      return modelOperation<{ ok: true; title: string; revision: number }>(
+        reply,
+        body.operationId,
+        canonicalJson(['session_title', id, body.expectedRevision]),
+        async (signal) => {
+          const session = corrals.session(id);
+          const refuse = (code: ErrorCode, reason?: string): ModelFailure => ({
+            ok: false,
+            code,
+            message: code,
+            reason,
+          });
+          if (!session) return refuse('TARGET_NOT_FOUND');
+          if (session.archivedAt) return refuse('TARGET_TERMINAL');
+          if (session.revision !== body.expectedRevision) return refuse('REVISION_CONFLICT');
+          const inherited = drafts.context(id)?.context.turns ?? [];
+          const runs = coordinator
+            .listRuns()
+            .filter((r) => r.sessionId === id)
+            .slice(0, 24)
+            .reverse();
+          const messages = titleMessages([
+            ...(corrals.importedHistory(id)?.messages ?? []),
+            ...inherited.flatMap(titleTurn),
+            ...runs.flatMap((run) => {
+              const snap = coordinator.getRunSnapshot(run.runId);
+              if (!snap || snap.aside) return [];
+              return titleTurn(
+                coordinator.getConversationTurn(run.runId) ?? {
+                  request: snap.definition.input.brief,
+                  answer: null,
+                },
+              );
+            }),
+          ]);
+          if (!messages.length) return refuse('TARGET_NOT_FOUND', 'no_messages');
+          const profileId = commitMessageProfile(session);
+          if (!registry || !profileId) return refuse('MODEL_UNAVAILABLE', 'no_model');
+          const response = await registry
+            .requestOneText(
+              {
+                systemPrompt: TITLE_PROMPT,
+                content: JSON.stringify({ currentTitle: session.title, messages }),
+                operationId: body.operationId,
+                profileId,
+                exactProfile: true,
+                sessionId: id,
+                maxTokens: 128,
+              },
+              signal,
+            )
+            .catch(() => null);
+          if (signal.aborted) return refuse('TARGET_TERMINAL');
+          if (!response?.ok)
+            return response?.code === 'REQUEST_OUTCOME_UNKNOWN'
+              ? refuse(response.code)
+              : refuse('MODEL_UNAVAILABLE', 'generation_failed');
+          const title = response.text.trim();
+          if (!title || title.length > SESSION_TITLE_MAX || /[\r\n]/.test(title))
+            return refuse('MODEL_UNAVAILABLE', 'generation_failed');
+          const current = corrals.session(id);
+          if (!current || current.revision !== body.expectedRevision)
+            return refuse('REVISION_CONFLICT');
+          if (title === current.title) return { ok: true, title, revision: current.revision };
+          const saved = await corrals.updateSession(id, {
+            expectedRevision: body.expectedRevision,
+            title,
+          });
+          return saved.ok
+            ? { ok: true, title, revision: saved.session.revision }
+            : refuse(saved.error === 'not_found' ? 'TARGET_NOT_FOUND' : 'REVISION_CONFLICT');
+        },
+        ({ title, revision }) => ({ title, revision }),
+      );
     },
   );
   app.patch<SessionParams>('/api/v1/sessions/:sessionId/triage', async (request, reply) => {
