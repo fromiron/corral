@@ -5,12 +5,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
-import {
-  bundleCheck,
-  planFile,
-  resultBundle,
-  wholeCopyPlan,
-} from './runResult.fixture.ts';
+import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
 import { CHECKS_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
