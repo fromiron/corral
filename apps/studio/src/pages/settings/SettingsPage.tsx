@@ -51,7 +51,7 @@ export function SettingsLayout({
   const { projectId } = useSettingsNavigation();
   const n = useTranslations('Navigation');
   const label = useSettingsSectionLabel();
-  const projectSection = ['workspace', 'mcp', 'project-defaults'].includes(active);
+  const projectSection = ['workspace', 'mcp', 'project-defaults', 'schedules'].includes(active);
   const needsProject = projectSection && !projectId;
   return (
     <div className="settings-layout flex h-full min-h-0 flex-col" data-settings-section={active}>
