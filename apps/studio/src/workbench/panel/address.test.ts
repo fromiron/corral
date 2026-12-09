@@ -85,6 +85,7 @@ describe('reading the session address (주소와 기억)', () => {
         'execution',
         'artifact',
         'atSeq',
+        'event',
         'terminal',
         'review',
         'brief',
@@ -220,6 +221,7 @@ describe('the whole search the frame writes', () => {
       execution: 'ex_1',
       artifact: 'art_1',
       atSeq: 4,
+      event: 'evt_1',
     };
     const waiting = reducePanel(EMPTY_PANEL, enter(current, null, 'address'), unlisted()).state;
     expect(write(current, waiting, context, ctx())).toEqual({ panel: 'run', run: 'run_2' });

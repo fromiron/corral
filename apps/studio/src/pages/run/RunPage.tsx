@@ -15,6 +15,8 @@ import {
   type RunProjection,
 } from '@corral/core';
 import {
+  type DefaultPath,
+  defaultPaths,
   executionViewPresence,
   projectionPresence,
   RunDisplayProvider,
@@ -34,6 +36,7 @@ import {
   answeredExtensionNotices,
   Button,
   cn,
+  DefaultPathLines,
   ExecutionTranscript,
   ExecutionTree,
   FailureNotice,
@@ -379,6 +382,7 @@ function RunWorkspace({
   }, [workspaces, sessionId, runId, checkReferences, checkOwner]);
   const checks = !past && loadedChecks?.key === checkOwner ? loadedChecks.values : [];
   const [view, setView] = useState<string | undefined>(undefined);
+  const [addressedEvent, setAddressedEvent] = useState<string | undefined>(undefined);
   const prices = useModelPrices();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [listedNodeId, setListedNodeId] = useState<string | null>(null);
@@ -396,6 +400,25 @@ function RunWorkspace({
   );
   const [steeringId, setSteeringId] = useState<string | null>(null);
   const [steeringOpen, setSteeringOpen] = useState(false);
+  if (search.event !== addressedEvent) {
+    setAddressedEvent(search.event);
+    if (search.event) {
+      setView('events');
+      setPanel('closed');
+      setSteeringOpen(false);
+    }
+  }
+  const eventSeq = search.event
+    ? events.find((event) => event.eventId === search.event)?.runSeq
+    : undefined;
+  const openRecord = (eventId: string) =>
+    setSearch({
+      event: eventId,
+      execution: undefined,
+      artifact: undefined,
+      result: undefined,
+      view: undefined,
+    });
   const [steeringTargets, setSteeringTargets] = useState<Set<string>>(() => new Set());
   const documentTrigger = useRef<HTMLElement | null>(null);
   const steeringTrigger = useRef<HTMLElement | null>(null);
@@ -717,6 +740,8 @@ function RunWorkspace({
           chooseExecution(id);
         }}
         onOpenArtifact={(id) => openArtifact(id)}
+        onOpenRecord={openRecord}
+        openRecordId={search.event}
       />
       {projection && !TERMINAL_RUN_STATUSES.has(projection.status) && streamError ? (
         <div role="status" className="flex flex-wrap items-center gap-2 px-4 py-1 text-caption">
@@ -797,7 +822,11 @@ function RunWorkspace({
               <RunViews
                 {...(past ? {} : { runId })}
                 view={view}
-                onViewChange={setView}
+                onViewChange={(id) => {
+                  setView(id);
+                  if (search.event && id !== 'events')
+                    setSearch({ event: undefined }, { replace: true });
+                }}
                 visible={!documentOpen && !steeringOpen && (wide || !sideShown)}
                 trailing={runInfo}
                 // A result or a step result is read under the view row, Results shown as chosen;
@@ -1007,11 +1036,20 @@ function RunWorkspace({
                           fill
                           headed={false}
                           cursorSeq={past ? search.atSeq : undefined}
+                          selectedSeq={eventSeq}
+                          onSelectSeq={(seq) => {
+                            if (search.event && seq !== eventSeq)
+                              setSearch({ event: undefined }, { replace: true });
+                          }}
                           onViewAt={(atSeq) => {
                             setView('flow');
-                            setSearch({ atSeq }, past ? { replace: true } : undefined);
+                            setSearch(
+                              { atSeq, event: undefined },
+                              past ? { replace: true } : undefined,
+                            );
                           }}
                           onOpenExecution={(id) => chooseExecution(id)}
+                          onOpenArtifact={(id) => openArtifact(id)}
                         />
                       </RunDisplayProvider>
                     ),
@@ -1321,6 +1359,8 @@ function RunHeader({
   onRespond,
   onOpenExecution,
   onOpenArtifact,
+  onOpenRecord,
+  openRecordId,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
@@ -1340,10 +1380,14 @@ function RunHeader({
   onOpenExecution?: (executionId: string) => void;
   /** Opens a version the review recipe evaluated. */
   onOpenArtifact?: (artifactVersionId: string) => void;
+  onOpenRecord?: (eventId: string) => void;
+  openRecordId?: string | undefined;
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
   const tp = useTranslations('Presence');
+  const td = useTranslations('DefaultPath');
+  const pathsLabel = useId();
   const nameOf = useAgentName(definition);
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
@@ -1387,6 +1431,35 @@ function RunHeader({
       ? projection.statusReason
       : null;
   const labelOf = nameOf;
+  const paths = defaultPaths(projection);
+  const record = (path: DefaultPath) =>
+    onOpenRecord && path.eventId !== openRecordId ? (
+      <Button
+        variant="tertiary"
+        size="compact"
+        className="shrink-0"
+        onClick={() => onOpenRecord(path.eventId)}
+      >
+        {td('openRecord')}
+      </Button>
+    ) : null;
+  const tookDefaults = paths.said.length ? (
+    <div
+      data-testid="run-default-paths"
+      className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 py-1 text-caption"
+    >
+      <span id={pathsLabel} className="shrink-0 text-muted-foreground">
+        {td('label')}
+      </span>
+      <DefaultPathLines
+        labelledBy={pathsLabel}
+        paths={paths.said}
+        nodeLabel={nameOf}
+        action={record}
+        className="flex-1 basis-64"
+      />
+    </div>
+  ) : null;
   // The path bar names the run by its number; the header is its request.
   const title = request ?? definition.name;
   const failure =
@@ -1400,7 +1473,9 @@ function RunHeader({
             <RunReason code={endReason} nodeLabel={labelOf} />
           </span>
         ) : null}
-        {failedExecution && onOpenExecution ? (
+        {paths.ending ? (
+          record(paths.ending)
+        ) : failedExecution && onOpenExecution ? (
           <Button
             variant="tertiary"
             size="compact"
@@ -1510,6 +1585,7 @@ function RunHeader({
           <RunActions session={session} compact narrowIcons receiptsOnly={receiptsOnly} />
         </div>
       </div>
+      {tookDefaults}
       {recipe}
     </section>
   );

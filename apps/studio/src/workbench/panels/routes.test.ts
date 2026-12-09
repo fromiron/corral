@@ -230,6 +230,19 @@ it('leaving run history clears its cursor while selecting another detail preserv
   expect(patchSessionSearch(history, { execution: 'exec_old' }).atSeq).toBe(9);
 });
 
+it('a chosen event record stays with its run and leaves with the run tab', () => {
+  const record = { panel: 'run' as const, run: 'run_old', event: 'evt_54' };
+  expect(validateSessionSearch(record)).toEqual(record);
+  expect(validateRunSearch({ event: 'evt_54' })).toEqual({ event: 'evt_54' });
+  expect(validateRunSearch({ event: '' })).toEqual({});
+  expect(validateRunSearch({ event: 54 })).toEqual({});
+  expect(runSessionSearch('run_old', { event: 'evt_54' })).toEqual(record);
+  expect(patchSessionSearch(record, { execution: 'exec_old' }).event).toBe('evt_54');
+  expect(patchSessionSearch(record, { run: 'run_new' }).event).toBeUndefined();
+  expect(patchSessionSearch(record, { panel: 'files' }).event).toBeUndefined();
+  expect(patchSessionSearch(record, { panel: undefined }).event).toBeUndefined();
+});
+
 it('a request to respond reaches the run history once and no later change carries it', () => {
   const respond = { panel: 'run', run: 'run_waiting', view: 'run', respond: true } as const;
   expect(validateSessionSearch(respond)).toEqual(respond);
