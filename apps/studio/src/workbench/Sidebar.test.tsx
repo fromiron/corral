@@ -1608,20 +1608,30 @@ it('keeps the focused settle action and undo in the same row, and offers the mat
   expect(button('Settle')).toBe(document.activeElement);
   expect(api.undoSessionSettle).toHaveBeenCalledWith(item.sessionId, 2);
   await redraw({ sessions: [{ ...item, revision: 3 }, beside] });
-  const trigger = locate().querySelector<HTMLButtonElement>('[data-session-menu]')!;
-  await act(async () => {
-    trigger.focus();
-    trigger.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
-    );
-  });
   const menu = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  const read = await vi.waitFor(() => {
-    const e = menu().find((x) => visibleText(x) === 'Mark read');
-    expect(e).toBeTruthy();
-    return e!;
-  });
-  expect(menu().some((x) => x.textContent === 'Mark unread')).toBe(false);
-  await act(async () => read.click());
+  const openMenu = async (row: HTMLElement) => {
+    const trigger = row.querySelector<HTMLButtonElement>('[data-session-menu]')!;
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    await vi.waitFor(() => expect(menu().length).toBeGreaterThan(0));
+  };
+  const itemNamed = (name: string) => menu().find((element) => visibleText(element) === name);
+  await openMenu(locate());
+  expect(itemNamed('Mark unread')).toBeUndefined();
+  await act(async () => itemNamed('Mark read')!.click());
   expect(api.markSessionOpened).toHaveBeenCalledWith(item.sessionId, 'run_one');
+  await redraw({
+    sessions: [{ ...item, revision: 3, readState: { ...item.readState, unread: false } }, beside],
+  });
+  await openMenu(locate());
+  expect(itemNamed('Mark read')).toBeUndefined();
+  await act(async () => itemNamed('Mark unread')!.click());
+  expect(api.markSessionUnread).toHaveBeenCalledWith(item.sessionId, 'run_one');
+  await openMenu(c.querySelector<HTMLElement>(`[data-session-row="${beside.sessionId}"]`)!);
+  expect(itemNamed('Mark unread')).toBeUndefined();
+  expect(itemNamed('Mark read')).toBeUndefined();
 });

@@ -3,6 +3,7 @@ import type {
   RunCompletionFact,
   RunNotificationMode,
   RunNotificationSettings,
+  UndoneSettle,
 } from '@corral/contracts';
 import type { CorralRepository } from '@corral/core';
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
@@ -84,7 +85,8 @@ export function useMeetingAnswersRead(
   }, [repository, sessionId, markRead]);
 }
 
-const undos = new WeakMap<SettleApi, Map<string, number>>();
+type SettleReceipt = UndoneSettle & { undoRevision?: number };
+const receipts = new WeakMap<SettleApi, Map<string, SettleReceipt>>();
 const listeners = new Set<() => void>();
 const subscribeUndo = (listener: () => void) => {
   listeners.add(listener);
@@ -92,55 +94,63 @@ const subscribeUndo = (listener: () => void) => {
     listeners.delete(listener);
   };
 };
-function updateUndo(api: SettleApi, id: string, rev: number | undefined) {
-  const tokens = new Map(undos.get(api));
-  if (rev === undefined) tokens.delete(id);
-  else tokens.set(id, rev);
-  undos.set(api, tokens);
+function recordSettle(api: SettleApi, id: string, receipt?: SettleReceipt) {
+  const rows = new Map(receipts.get(api));
+  if (receipt) rows.set(id, receipt);
+  else rows.delete(id);
+  receipts.set(api, rows);
   for (const listener of listeners) listener();
   projectsChanged();
 }
-export function useSessionUndoRevisions(api: SettleApi | null) {
+
+export function useSessionSettleReceipts(api: SettleApi | null) {
   return useSyncExternalStore(
     subscribeUndo,
-    () => (api ? undos.get(api) : undefined),
+    () => (api ? receipts.get(api) : undefined),
     () => undefined,
   );
 }
 
 export function useSessionSettle(api: SettleApi, sessionId: string, revision: number) {
-  const token = useSyncExternalStore(
+  const receipt = useSyncExternalStore(
     subscribeUndo,
-    () => undos.get(api)?.get(sessionId),
+    () => receipts.get(api)?.get(sessionId),
     () => undefined,
   );
+  const token = receipt?.undoRevision;
   const undoRevision = token !== undefined && revision <= token ? token : null;
+  const set = async (settled: boolean) => {
+    const expectedRevision = Math.max(revision, receipt?.revision ?? 0);
+    const { undoRevision: newToken, ...triage } = await api.settleSession(sessionId, {
+      settled,
+      expectedRevision,
+    });
+    if (newToken !== undefined || !settled)
+      recordSettle(api, sessionId, {
+        revision: newToken ?? expectedRevision + 1,
+        triage,
+        undoRevision: newToken,
+      });
+    return { ...triage, undoRevision: newToken };
+  };
   return {
     undoRevision,
-    async settle() {
-      const result = await api.settleSession(sessionId, {
-        settled: true,
-        expectedRevision: revision,
-      });
-      updateUndo(api, sessionId, result.undoRevision);
-      return result;
-    },
+    settle: () => set(true),
+    activate: () => set(false),
     async undo() {
       if (undoRevision === null)
         throw new ApiError(409, 'REVISION_CONFLICT', 'Settle undo is no longer available');
-      const clear = () => {
-        if (undos.get(api)?.get(sessionId) === undoRevision) updateUndo(api, sessionId, undefined);
-      };
       try {
         const result = await api.undoSessionSettle(sessionId, undoRevision);
-        clear();
+        if (receipts.get(api)?.get(sessionId) === receipt) recordSettle(api, sessionId, result);
         return result;
       } catch (error) {
         if (
           error instanceof ApiError &&
-          (error.code === 'REVISION_CONFLICT' || error.code === 'TARGET_NOT_FOUND')
+          (error.code === 'REVISION_CONFLICT' || error.code === 'TARGET_NOT_FOUND') &&
+          receipts.get(api)?.get(sessionId) === receipt
         )
-          clear();
+          recordSettle(api, sessionId);
         throw error;
       }
     },

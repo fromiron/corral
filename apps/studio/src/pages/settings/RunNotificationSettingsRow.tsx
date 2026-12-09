@@ -2,7 +2,7 @@ import type { WorkspacesApi } from '@corral/client';
 import type { RunNotificationMode } from '@corral/contracts';
 import { useFailureText } from '@corral/react';
 import { Select } from '@corral/react/components';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { desktop } from '../../desktop.tsx';
 import { notificationSound, notificationVisible } from '../../workbench/notifications.ts';
@@ -30,6 +30,7 @@ export function RunNotificationSettingsRow({
   const target = useSettingsRowTarget();
   const { settings, error, save } = useRunNotifications(api);
   const describe = useFailureText();
+  const errorId = useId();
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const change = async (mode: RunNotificationMode) => {
@@ -58,13 +59,16 @@ export function RunNotificationSettingsRow({
       <div>
         <h3>{t('title')}</h3>
         {message ? (
-          <p role="alert" className="text-danger">
+          <p id={errorId} role="alert" className="text-danger">
             {message}
           </p>
         ) : null}
       </div>
       <Select
         label={t('title')}
+        size="compact"
+        align="end"
+        describedBy={message ? errorId : undefined}
         value={settings?.mode ?? 'off'}
         disabled={busy || !settings}
         onValueChange={change}

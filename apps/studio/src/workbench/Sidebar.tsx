@@ -109,8 +109,8 @@ import {
 import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
   useRunNotifications,
+  useSessionSettleReceipts,
   useSessionSidebar,
-  useSessionUndoRevisions,
 } from './useConversationSignals.ts';
 import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
@@ -157,10 +157,12 @@ export function useCorralSidebar() {
             sessions.find((s) => s.sessionId === fact.sessionId) ??
             (await repository.getSession(fact.sessionId));
           if (!session || session.archivedAt) return null;
+          const title = completionBody(session);
+          if (title) return title;
           const project =
             projects.find((p) => p.projectId === session.projectId) ??
             (await repository.listProjects()).find((p) => p.projectId === session.projectId);
-          return completionBody(session, project && projectName(project, tp('defaultName')));
+          return completionBody(session, project && projectName(project, tp('defaultName'))) ?? '';
         },
         open: (target) => {
           window.focus();
@@ -352,7 +354,7 @@ export const Sidebar = memo(function Sidebar({
   const profiles = useModelProfiles();
   const connected = Boolean(profiles?.some((p) => p.available));
   const { repository, mode, live, sessionDeletion, leaveDemo, workspaces } = useServices();
-  const undoRows = useSessionUndoRevisions(workspaces);
+  const receipts = useSessionSettleReceipts(workspaces);
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -394,10 +396,16 @@ export const Sidebar = memo(function Sidebar({
       | { kind: 'session'; session: WorkSession; depth: number }
       | { kind: 'empty'; id: string }
     )[] = [];
+    const currentSessions = model.sessions.map((session) => {
+      const receipt = receipts?.get(session.sessionId);
+      return receipt && session.revision < receipt.revision
+        ? { ...session, revision: receipt.revision, triage: receipt.triage ?? undefined }
+        : session;
+    });
     for (const { project, sessions } of projectSessions(
       model.projects,
-      model.sessions,
-      (s) => undoRows?.get(s.sessionId) === s.revision,
+      currentSessions,
+      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision,
     )) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
@@ -405,7 +413,7 @@ export const Sidebar = memo(function Sidebar({
       if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
     }
     return result;
-  }, [model.projects, model.sessions, collapsed, undoRows]);
+  }, [model.projects, model.sessions, collapsed, receipts]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -1019,7 +1027,8 @@ export const Sidebar = memo(function Sidebar({
                             !working &&
                             !terminal &&
                             !model.waiting.includes(session.sessionId);
-                          const retained = undoRows?.get(session.sessionId) === session.revision;
+                          const retained =
+                            receipts?.get(session.sessionId)?.undoRevision === session.revision;
                           return (
                             <SidebarMenuSubItem
                               key={item.key}

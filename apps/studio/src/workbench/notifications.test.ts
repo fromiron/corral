@@ -191,7 +191,13 @@ it('presents success and failure with the conversation title, a silent OS alert 
 });
 
 it('uses the project name if the title is missing or a local path, and never uses a raw ID as the notification body', () => {
-  for (const title of ['', 'session_a', '/home/person/private', 'Open C:\\private\\notes.txt']) {
+  for (const title of [
+    '',
+    'session_a',
+    '/home/person/private',
+    'file:///home/person/private',
+    'Open C:\\private\\notes.txt',
+  ]) {
     expect(completionBody({ ...session, title }, 'Design')).toBe('Design');
   }
   expect(completionBody({ ...session, title: 'Design review' }, 'Design')).toBe('Design review');

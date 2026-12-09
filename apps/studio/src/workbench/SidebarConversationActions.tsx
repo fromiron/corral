@@ -27,7 +27,11 @@ export function SidebarConversationActions({
 }) {
   const t = useTranslations('Sessions');
   const [busy, setBusy] = useState(false);
-  const { settle, undo, undoRevision } = useSessionSettle(api, session.sessionId, session.revision);
+  const { settle, activate, undo, undoRevision } = useSessionSettle(
+    api,
+    session.sessionId,
+    session.revision,
+  );
   const action = async (operation: () => Promise<unknown>, focus = false) => {
     if (busy) return;
     setBusy(true);
@@ -74,13 +78,6 @@ export function SidebarConversationActions({
     if (!runId) return;
     if (state?.unread) await api.markSessionOpened(session.sessionId, runId);
     else await api.markSessionUnread(session.sessionId, runId);
-    projectsChanged();
-  };
-  const activate = async () => {
-    await api.settleSession(session.sessionId, {
-      settled: false,
-      expectedRevision: undoRevision ?? session.revision,
-    });
     projectsChanged();
   };
   return (

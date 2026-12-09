@@ -161,7 +161,7 @@ export async function presentRunCompletion(
   )
     return;
   const body = await surface.name();
-  if (!body || surface.focused()) return;
+  if (body === null || surface.focused()) return;
   const target: CompletionTarget = {
     kind: 'completion',
     sessionId: fact.sessionId,
@@ -181,14 +181,14 @@ export async function presentRunCompletion(
 
 export function completionBody(
   session: { sessionId: string; title: string; projectId: string },
-  projectName: string | undefined,
+  projectName?: string,
 ) {
   const safeName = (value: string | undefined) => {
     const name = value?.trim();
     return name &&
       name !== session.sessionId &&
       name !== session.projectId &&
-      !/(?:^|[\s("'=])(?:\/[^/\s]|~\/|[A-Za-z]:[\\/]|\\\\)/u.test(name)
+      !/(?:file:\/\/|(?:^|[\s("'=])(?:\/(?!\/)|~\/|[A-Za-z]:[\\/]|\\\\))/iu.test(name)
       ? name
       : null;
   };
