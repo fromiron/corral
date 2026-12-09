@@ -100,12 +100,6 @@ export interface BundlePoint {
   manifestHash: string;
   target: 'working_copy' | 'original';
 }
-export interface SealedRunEnd {
-  target: WorkspaceTarget;
-  tree: string;
-  checkpointId: string | null;
-  manifestHash: string | null;
-}
 export interface RunResultBundle {
   sessionId: string;
   runId: string;

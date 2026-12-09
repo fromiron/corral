@@ -1121,6 +1121,17 @@ it('refuses original integration for an admitted review-derived target even when
     planDigest: '0'.repeat(64),
   });
   expect(res.status).toBe(403);
+  const changes = await s.ws.changes(s.sessionId, { kind: 'run', runId: id });
+  assert(changes.from && changes.to);
+  const { decisionId } = await s.ws.decide(s.sessionId, {
+    from: changes.from,
+    to: changes.to,
+    decision: 'approved',
+    note: '',
+  });
+  const legacy = await s.get('/integration-plan?decisionId=' + decisionId);
+  expect(legacy.status).toBe(403);
+  expect((await s.post(s.base + '/integrations', { decisionId })).status).toBe(403);
   expect(s.count('integrations')).toBe(0);
 });
 
@@ -1633,6 +1644,22 @@ it('leaves the end unavailable if the admitted copy is replaced during the Run w
     { timeout: 10000 },
   );
   expect(await service.sealedRunEnd(s.sessionId, runId)).toBeNull();
+  const historical = await service.runEndEvidence.readRunEndEvidence({
+    sessionId: s.sessionId,
+    runId,
+  });
+  expect(historical).toMatchObject({
+    availability: 'unavailable',
+    baseTree: expect.any(String),
+    endTree: null,
+    before: {
+      kind: 'before_run',
+      checkpointId: expect.any(String),
+      manifestHash: expect.any(String),
+      ref: expect.any(String),
+    },
+    after: null,
+  });
   expect(await (await s.bundle(runId)).json()).toMatchObject({
     changes: { kind: 'unavailable', reason: 'snapshot_missing' },
   });

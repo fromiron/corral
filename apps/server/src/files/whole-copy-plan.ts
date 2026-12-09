@@ -70,7 +70,7 @@ export class WholeCopyPlanner {
       let names = diffs.get(key);
       if (!names) {
         try {
-          names = (await this.files.changedPaths(root, from, to)).map((f) => f.path);
+          names = (await this.files.changedPaths(root, from, to, treeEnv)).map((f) => f.path);
           diffs.set(key, names);
         } catch {
           names = [...paths];

@@ -1897,7 +1897,12 @@ export class WorkspaceService implements FileTools {
   async sealedRunEnd(
     sessionId: string,
     runId: string,
-  ): Promise<import('@corral/contracts').SealedRunEnd | null> {
+  ): Promise<{
+    target: WorkspaceTarget;
+    tree: string;
+    checkpointId: string | null;
+    manifestHash: string | null;
+  } | null> {
     await this.waitRunEnd(runId)?.catch(() => null);
     const saved = this.db
       .prepare<[string, string], { tree: string; target_json: string; original_id: string }>(
@@ -3058,10 +3063,13 @@ export class WorkspaceService implements FileTools {
     return { ...row, worktree_path: root };
   }
 
-  async integrationWorkspace(sessionId: string) {
-    const row = await this.checkpointTarget(sessionId, 'original');
+  assertOriginalIntegration(sessionId: string) {
     if (hasReviewOrigin(this.db, sessionId))
       throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+  }
+  async integrationWorkspace(sessionId: string) {
+    this.assertOriginalIntegration(sessionId);
+    const row = await this.checkpointTarget(sessionId, 'original');
     const { target, row: copy } = this.documentTarget(sessionId, undefined, true);
     const root = row.worktree_path;
     return {
@@ -10611,9 +10619,11 @@ export class WorkspaceService implements FileTools {
   }
 
   /** Paths that differ between two trees, with what happened to each. */
-  async changedPaths(worktree: string, from: string, to: string) {
+  async changedPaths(worktree: string, from: string, to: string, env?: Record<string, string>) {
     const raw = (
-      await git(worktree, ['diff-tree', '-r', '-z', '--no-renames', '--name-status', from, to])
+      await git(worktree, ['diff-tree', '-r', '-z', '--no-renames', '--name-status', from, to], {
+        env,
+      })
     ).stdout
       .toString('utf8')
       .split('\0');

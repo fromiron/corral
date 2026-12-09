@@ -10,9 +10,8 @@ import {
 import type { RunStore } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
-import { gitText } from './git.ts';
 import type { JoinPath } from './join-apply.ts';
-import { qualifiedEndCheck, type RunEvidenceRow } from './run-end-evidence.ts';
+import { qualifiedEndCheck, type RunEvidenceRow, retainedRunStart } from './run-end-evidence.ts';
 import type { WorkspaceService } from './service.ts';
 
 export class ResultRefusal extends Error {
@@ -58,23 +57,8 @@ export class ResultBundles {
     const root = this.files.retainedDirectory(row.session_id, row.original_id);
     if (!root || !row.start_tree || !row.end_tree) return null;
     const seal = await this.files.sealedRunEnd(row.session_id, row.run_id);
-    const start = this.db
-      .prepare<[string, string], { tree: string }>(
-        "SELECT tree FROM run_snapshots WHERE session_id=? AND run_id=? AND phase='start'",
-      )
-      .get(row.session_id, row.run_id);
-    if (!seal || start?.tree !== row.start_tree) return null;
-    const observed = await gitText(
-      root,
-      [
-        '--no-replace-objects',
-        'rev-parse',
-        '--verify',
-        `refs/corral/${row.session_id}/runs/${row.run_id}/start^{tree}`,
-      ],
-      { GIT_NO_LAZY_FETCH: '1' },
-    ).catch(() => null);
-    if (observed !== start.tree) return null;
+    const start = await retainedRunStart(this.db, row, root);
+    if (!seal || !start) return null;
     return { root, from: row.start_tree, to: row.end_tree };
   }
   private direct(row: RunEvidenceRow | undefined): RunResultBundle['changes'] {

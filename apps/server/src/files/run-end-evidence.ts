@@ -33,6 +33,22 @@ export interface RunEvidenceRow {
   end_confirmed: number;
   direct_json: string | null;
 }
+export async function retainedRunStart(db: Db, row: RunEvidenceRow, root: string | null) {
+  if (!root || !row.start_tree) return null;
+  const saved = db
+    .prepare(
+      "SELECT 1 FROM run_snapshots WHERE run_id=? AND session_id=? AND phase='start' AND tree=?",
+    )
+    .get(row.run_id, row.session_id, row.start_tree);
+  if (!saved) return null;
+  const actual = await gitText(
+    root,
+    ['rev-parse', '--verify', `refs/corral/${row.session_id}/runs/${row.run_id}/start^{tree}`],
+    treeEnv,
+  ).catch(() => null);
+  return actual === row.start_tree ? actual : null;
+}
+
 type DirectPaths = { incomplete: boolean; files: JoinPath[] };
 export function readDirectObservations(db: Db, row: RunEvidenceRow): DirectPaths {
   const commands = db
@@ -318,6 +334,14 @@ export class RunEndEvidence {
       review: row.comparison_json ? JSON.parse(row.comparison_json) : null,
     };
     const projection = JSON.parse(stored.projection_json) as RunProjection;
+    const root =
+      row.source === 'direct'
+        ? directCheckpointDirectory(this.copiesRoot, sessionId)
+        : row.copy_identity
+          ? this.files.retainedDirectory(sessionId, row.original_id)
+          : null;
+    result.baseTree = await retainedRunStart(this.db, row, root);
+    result.before = await this.point(row, 'before_run', result.baseTree, root);
     if (!TERMINAL_RUN_STATUSES.has(projection.status)) {
       result.reason = 'not_finished';
       return result;
@@ -331,12 +355,6 @@ export class RunEndEvidence {
       const direct: DirectPaths = row.direct_json
         ? JSON.parse(row.direct_json)
         : { incomplete: true, files: [] };
-      result.before = await this.point(
-        row,
-        'before_run',
-        null,
-        directCheckpointDirectory(this.copiesRoot, sessionId),
-      );
       return {
         ...result,
         availability: direct.incomplete ? 'partial' : 'available',
@@ -344,28 +362,25 @@ export class RunEndEvidence {
         observedPaths: direct.files,
       };
     }
-    const root = this.files.retainedDirectory(sessionId, row.original_id);
-    if (!root || !row.start_tree || !row.end_tree) {
+    const sealed = await this.files.sealedRunEnd(sessionId, runId);
+    if (sealed) {
+      result.endTree = sealed.tree;
+      if (sealed.checkpointId && sealed.manifestHash)
+        result.after = {
+          kind: 'after_run',
+          checkpointId: sealed.checkpointId,
+          manifestHash: sealed.manifestHash,
+          ref: this.files.checkpointRef(sessionId, sealed.checkpointId),
+          tree: sealed.tree,
+        };
+    }
+    const end = result.endTree;
+    if (!result.baseTree || !end) {
       result.reason = 'snapshot_missing';
       return result;
     }
-    const [start, end] = await Promise.all(
-      ['start', 'end'].map((phase) =>
-        this.retained(root, `refs/corral/${sessionId}/runs/${runId}/${phase}`),
-      ),
-    );
-    if (start !== row.start_tree || end !== row.end_tree) {
-      result.reason = 'snapshot_missing';
-      return result;
-    }
-    result.baseTree = start;
-    result.endTree = end;
     result.availability = 'available';
     result.reason = null;
-    [result.before, result.after] = await Promise.all([
-      this.point(row, 'before_run', start, root),
-      this.point(row, 'after_run', end, root),
-    ]);
     const reports = this.db
       .prepare<
         [string, string, string],

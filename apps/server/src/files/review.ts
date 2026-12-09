@@ -437,6 +437,7 @@ export class ReviewService {
 
   /** What applying would do, file by file, judged against the folder as it is now. */
   async plan(sessionId: string, decisionId: string): Promise<PlanFile[]> {
+    this.files.assertOriginalIntegration(sessionId);
     const copy = this.copy(sessionId);
     const decision = this.decision(sessionId, decisionId);
     // The whole session's change: from the copy's starting point to the approved tree.
@@ -480,7 +481,7 @@ export class ReviewService {
   }
 
   async integrate(sessionId: string, decisionId: string): Promise<IntegrationView> {
-    this.files.assertReviewWritable(sessionId);
+    this.files.assertOriginalIntegration(sessionId);
     this.decision(sessionId, decisionId);
     return this.files.withOriginalCheckpoint(
       sessionId,
