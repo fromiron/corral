@@ -1178,6 +1178,20 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     END;`);
     },
   },
+  {
+    name: '0071_conversation_grants',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_grants (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      origin_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      approval_id TEXT NOT NULL, origin_event_id TEXT NOT NULL REFERENCES run_events(event_id) ON DELETE CASCADE,
+      role_id TEXT NOT NULL, policy_identity TEXT NOT NULL, target_identity TEXT NOT NULL,
+      fingerprint TEXT NOT NULL, target_json TEXT NOT NULL CHECK(json_valid(target_json)),
+      granted_at TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','superseded','revoked')),
+      PRIMARY KEY(session_id, origin_run_id, approval_id)
+    ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS active_conversation_grant ON conversation_grants
+      (session_id, fingerprint, policy_identity, target_identity) WHERE state='active';`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

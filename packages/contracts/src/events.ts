@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
 import { AutoRoute } from './auto-team.ts';
+import { RestorePointUnavailable } from './checkpoints.ts';
 import { AdviceCriterionId, AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
 import { InputBindingKind, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
@@ -453,6 +454,13 @@ export const ApprovalRequested = event(
     criteriaVersionId: Identifier.nullable(),
     tool: z
       .strictObject({
+        restorePointUnavailable: RestorePointUnavailable.optional(),
+        allowScopes: z
+          .union([
+            z.tuple([z.literal('once')]),
+            z.tuple([z.literal('once'), z.literal('conversation')]),
+          ])
+          .optional(),
         purpose: z.enum(['check', 'lsp', 'tool', 'secret']).optional(),
         executionId: Identifier,
         attemptNo: z.int().min(1),
@@ -460,10 +468,6 @@ export const ApprovalRequested = event(
         toolCallId: Identifier,
         bodyRef: Identifier,
         fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-        /**
-         * The key "allow for this run" matches a later call by, when it is not `fingerprint`: a
-         * command's launch under the same tool and policy, without its call and working tree.
-         */
         grantFingerprint: ContentHash.optional(),
         targetTree: z
           .string()
@@ -471,6 +475,13 @@ export const ApprovalRequested = event(
           .optional(),
         deadline: z.iso.datetime(),
       })
+      .refine(
+        (tool) =>
+          !tool.restorePointUnavailable ||
+          ((tool.purpose === 'tool' || tool.purpose === 'secret') &&
+            tool.allowScopes?.length === 1 &&
+            tool.grantFingerprint === undefined),
+      )
       .refine(
         (tool) =>
           tool.purpose === 'secret'
@@ -497,15 +508,18 @@ export const ApprovalResolved = event(
     decision: z.enum(['approve', 'reject']),
     actor: Identifier,
     subjectVersionIds: Ids,
-    /**
-     * Why the runtime closed it: stopped, timed out or its execution ended (rejected), or a waiting
-     * tool call covered by another approval of the Run for the run (approved).
-     */
-    reason: z.enum(['cancelled', 'timeout', 'execution_ended', 'allowed_for_run']).optional(),
+    reason: z
+      .enum([
+        'cancelled',
+        'timeout',
+        'execution_ended',
+        'allowed_for_run',
+        'allowed_for_conversation',
+      ])
+      .optional(),
     /** The route a person picked when approving a `route` approval. */
     routeId: Identifier.optional(),
-    /** How far an approved tool call reaches: this call, or also the Run's same-fingerprint calls. */
-    scope: z.enum(['once', 'run']).optional(),
+    scope: z.enum(['once', 'conversation', 'run']).optional(),
   }),
 );
 /** A Join let one path continue; `any` names the steps of the branches it stopped. */
@@ -750,6 +764,20 @@ export const ToolGrantTarget = z.strictObject({
   argumentsHash: ContentHash,
 });
 export type ToolGrantTarget = z.infer<typeof ToolGrantTarget>;
+export const ConversationGrant = z.strictObject({
+  originRunId: Identifier,
+  approvalId: Identifier,
+  fingerprint: ContentHash,
+  target: ToolGrantTarget,
+  grantedAt: z.iso.datetime(),
+});
+export type ConversationGrant = z.infer<typeof ConversationGrant>;
+export const ExecutionContentEvidence = z.strictObject({
+  source: z.enum(['repository', 'personal']),
+  digest: ContentHash,
+  reviewRef: Identifier,
+});
+export type ExecutionContentEvidence = z.infer<typeof ExecutionContentEvidence>;
 const policyBasis = ResolvedPermissionMode.extend({
   policyVersion: z.enum(['role-allowlist@1', 'role-allowlist@2']),
   harness: z
@@ -768,13 +796,17 @@ const authorization = z.strictObject({
   toolCallId: Identifier,
   fingerprint: ContentHash,
   target: ToolGrantTarget,
+  contentEvidence: ExecutionContentEvidence.optional(),
 });
 export const ToolAuthorized = event(
   'tool.authorized',
   z.union([
     authorization.extend({
       approvalId: Identifier,
-      basis: z.strictObject({ kind: z.enum(['approval', 'run_grant']) }),
+      basis: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.enum(['approval', 'run_grant']) }),
+        z.strictObject({ kind: z.literal('conversation_grant'), originRunId: Identifier }),
+      ]),
     }),
     authorization.extend({
       basis: ToolGrantBasis,

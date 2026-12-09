@@ -16,6 +16,7 @@ export { SqliteProjectToolStore } from './project-tool-store.ts';
 export { SqliteRunStore } from './run-store.ts';
 export {
   deleteSessionRecords,
+  directCheckpointDirectory,
   previewSessionDeletion,
   type SessionDeletionHandoff,
   type SessionDeletionPreview,

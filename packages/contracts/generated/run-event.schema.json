@@ -8622,6 +8622,45 @@
             "tool": {
               "type": "object",
               "properties": {
+                "restorePointUnavailable": {
+                  "type": "string",
+                  "enum": [
+                    "git_unavailable",
+                    "capture_limit"
+                  ]
+                },
+                "allowScopes": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "const": "once"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 1,
+                      "maxItems": 1
+                    },
+                    {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "const": "once"
+                        },
+                        {
+                          "type": "string",
+                          "const": "conversation"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  ]
+                },
                 "purpose": {
                   "type": "string",
                   "enum": [
@@ -8841,7 +8880,8 @@
                 "cancelled",
                 "timeout",
                 "execution_ended",
-                "allowed_for_run"
+                "allowed_for_run",
+                "allowed_for_conversation"
               ]
             },
             "routeId": {
@@ -8852,6 +8892,7 @@
               "type": "string",
               "enum": [
                 "once",
+                "conversation",
                 "run"
               ]
             }
@@ -11698,25 +11739,73 @@
                   ],
                   "additionalProperties": false
                 },
+                "contentEvidence": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "repository",
+                        "personal"
+                      ]
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "reviewRef": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "digest",
+                    "reviewRef"
+                  ],
+                  "additionalProperties": false
+                },
                 "approvalId": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
                 },
                 "basis": {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "approval",
-                        "run_grant"
-                      ]
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "approval",
+                            "run_grant"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "conversation_grant"
+                        },
+                        "originRunId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "originRunId"
+                      ],
+                      "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "kind"
-                  ],
-                  "additionalProperties": false
+                  ]
                 }
               },
               "required": [
@@ -11788,6 +11877,32 @@
                     "kind",
                     "id",
                     "argumentsHash"
+                  ],
+                  "additionalProperties": false
+                },
+                "contentEvidence": {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "repository",
+                        "personal"
+                      ]
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "reviewRef": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "digest",
+                    "reviewRef"
                   ],
                   "additionalProperties": false
                 },

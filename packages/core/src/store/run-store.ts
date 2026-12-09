@@ -2,6 +2,7 @@ import type {
   AutoRoute,
   BranchedFrom,
   ContinuedConversation,
+  ConversationGrant,
   ConversationTurn,
   CorralDefinition,
   EffectiveHarnessSnapshot,
@@ -107,7 +108,29 @@ export interface StoredConversationTurn extends ConversationTurn {
   artifactVersionId: string | null;
 }
 
+export interface ConversationGrantKey {
+  sessionId: string;
+  fingerprint: string;
+  policyIdentity: string;
+  targetIdentity: string;
+}
+
+export interface StoredConversationGrant extends ConversationGrant, ConversationGrantKey {
+  originEventId: string;
+  roleId: string;
+}
+
+export type GrantRetirement = 'revoked' | 'superseded';
+
 export interface RunStore {
+  listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[];
+  putConversationGrant(grant: StoredConversationGrant): void;
+  retireConversationGrant(
+    sessionId: string,
+    originRunId: string,
+    approvalId: string,
+    reason: GrantRetirement,
+  ): boolean;
   getPublicProof?(runId: string): string | null;
   /** Runs `write` atomically; if it throws, nothing it wrote is kept. */
   transaction<T>(write: () => T): T;
@@ -141,11 +164,16 @@ export class InMemoryRunStore implements RunStore {
   private retainedBodies = new Map<string, readonly string[]>();
   private conversationTurns = new Map<string, StoredConversationTurn>();
   private forkBranches = new Map<string, Set<string>>();
+  private conversationGrants = new Map<
+    string,
+    { grant: StoredConversationGrant; state: 'active' | GrantRetirement }
+  >();
   private depth = 0;
 
   transaction<T>(write: () => T): T {
     if (this.depth > 0) return write();
     const saved = {
+      conversationGrants: new Map(this.conversationGrants),
       runs: new Map(this.runs),
       events: new Map([...this.events].map(([k, v]) => [k, [...v]])),
       commands: new Map(this.commands),
@@ -162,6 +190,35 @@ export class InMemoryRunStore implements RunStore {
     } finally {
       this.depth -= 1;
     }
+  }
+
+  listConversationGrants(sessionId: string, fingerprint?: string) {
+    return [...this.conversationGrants.values()]
+      .filter(
+        (row) =>
+          row.state === 'active' &&
+          row.grant.sessionId === sessionId &&
+          (fingerprint === undefined || row.grant.fingerprint === fingerprint),
+      )
+      .map((row) => row.grant);
+  }
+
+  putConversationGrant(grant: StoredConversationGrant) {
+    const id = JSON.stringify([grant.sessionId, grant.originRunId, grant.approvalId]);
+    if (this.conversationGrants.has(id)) throw new Error('approval already recorded');
+    this.conversationGrants.set(id, { grant, state: 'active' });
+  }
+
+  retireConversationGrant(
+    sessionId: string,
+    originRunId: string,
+    approvalId: string,
+    reason: GrantRetirement,
+  ) {
+    const id = JSON.stringify([sessionId, originRunId, approvalId]);
+    const row = this.conversationGrants.get(id);
+    if (row?.state === 'active') this.conversationGrants.set(id, { ...row, state: reason });
+    return !!row;
   }
 
   insertRun(run: StoredRun) {

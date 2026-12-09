@@ -18,7 +18,7 @@ import { PermissionSettings } from '../src/permission-settings.ts';
 
 const cases = [
   { setting: 'trusted worktree', approvals: 0, questions: 1, trust: 0, total: 1 },
-  { setting: 'direct folder', approvals: 2, questions: 1, trust: 0, total: 3 },
+  { setting: 'direct folder', approvals: 0, questions: 1, trust: 0, total: 1 },
   { setting: 'new project', approvals: 0, questions: 1, trust: 1, total: 2 },
 ] as const;
 
@@ -217,7 +217,7 @@ it.each(cases)(
         JSON.stringify(store.readEvents(runId, 0).slice(-10)),
       ).toBe('succeeded');
       const snapshot = coordinator.getRunSnapshot(runId)!;
-      const mode = expected.setting === 'direct folder' ? 'legacy' : 'auto';
+      const mode = 'auto';
       expect(snapshot).toMatchObject({ permissionMode: mode, permissionModeSource: 'builtin' });
       const events = store.readEvents(runId, 0);
       const approved = new Map(

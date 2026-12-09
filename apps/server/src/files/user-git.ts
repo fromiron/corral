@@ -196,7 +196,8 @@ async function readPushRemotes(root: string, env: Environment, remotes: string[]
     const tracking = refs.filter(({ name }) => name.startsWith(prefix));
     const symref = tracking.find(({ name }) => name === remoteHead)?.target;
     const defaultBranch = symref?.startsWith(prefix) ? symref.slice(prefix.length) : null;
-    const excludes = tracking.flatMap(({ name, oid }) =>
+    const destination = tracking.find(({ name }) => name === `${prefix}${head.branch}`);
+    const excludes = (destination ? [destination] : tracking).flatMap(({ name, oid }) =>
       name !== remoteHead && oid ? [`^${oid}`] : [],
     );
     const count =

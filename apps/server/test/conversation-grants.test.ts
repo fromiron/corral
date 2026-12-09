@@ -1,0 +1,1266 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { staticToolDescriptors } from '@corral/adapter-pi';
+import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import type {
+  AgentHost,
+  AgentStartInput,
+  RunEvent,
+  ToolOutcome,
+  ToolPermissionPolicy,
+} from '@corral/contracts';
+import { canonicalJson } from '@corral/contracts';
+import {
+  exportRunArchive,
+  InProcessTransport,
+  openRunArchive,
+  waitForProjection,
+} from '@corral/core';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  FakeClock,
+  Gate,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
+import { afterEach, expect, it, vi } from 'vitest';
+import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
+import { WorkspaceService } from '../src/files/service.ts';
+import { startCorralServer } from '../src/index.ts';
+import * as owned from '../src/processes/owned-process.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
+
+type Approval = Extract<RunEvent, { type: 'approval.requested' }>['payload'];
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  try {
+    for (const close of cleanups.splice(0).reverse()) await close();
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+const line = 'echo conversation-fixture';
+const scopes = ['once', 'conversation'];
+async function fixture(
+  harnessPolicy: 'strict' | 'trusted-native' = 'trusted-native',
+  folder: 'worktree' | 'direct' = 'worktree',
+) {
+  const root = mkdtempSync(join(tmpdir(), 'corral-conversation-grants-'));
+  cleanups.push(async () => rmSync(root, { recursive: true, force: true }));
+  const original = join(root, 'original');
+  execFileSync('git', ['init', '-q', original]);
+  execFileSync('git', [
+    '-C',
+    original,
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@e',
+    'commit',
+    '--allow-empty',
+    '-qm',
+    'fixture',
+  ]);
+  const clock = new FakeClock();
+  const ids = new SequentialIdFactory();
+  const active = new Map<string, { host: AgentHost; input: AgentStartInput; release: Gate }>();
+  const token = 'conversation-grants-test-0123456789abcdef';
+  const fake = fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} });
+  const open = (port = 0) =>
+    startCorralServer({
+      workspace: join(root, 'workspace'),
+      worktreeRoot: join(root, 'copies'),
+      port,
+      clock,
+      ids,
+      timers: clock,
+      bootstrapToken: token,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      live: {
+        ...fake.live,
+        defaultProfiles: async () => FAKE_PROFILES,
+        agents: () =>
+          new ScriptedAgentAdapter({
+            turns: 1,
+            appendNotes: false,
+            script: async (input, host) => {
+              if (input.harness)
+                await host.reportHarness!({
+                  ok: true,
+                  snapshotHash: input.harness.snapshotHash,
+                  tools: input.harness.tools,
+                  diagnostics: [],
+                });
+              const release = new Gate();
+              active.set(input.runId, { host, input, release });
+              await release.wait();
+              const artifact = await host.invokeTool({
+                name: 'write_artifact',
+                args: { text: 'Fixture result' },
+              });
+              if (!artifact.ok) throw new Error(artifact.error.code);
+              const result = await host.invokeTool({
+                name: 'submit_result',
+                args: { artifactVersionIds: [artifact.result.artifactVersionId] },
+              });
+              if (!result.ok) throw new Error(result.error.code);
+              return { outcome: 'succeeded' };
+            },
+          }),
+      },
+    });
+  let server = await open();
+  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  const store = new SqliteRunStore(db);
+  const cancel = (runId: string) =>
+    server.coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'stop_' + runId,
+      runId,
+      type: 'cancel',
+      payload: { scope: { kind: 'run' }, reason: 'test ended' },
+    });
+  cleanups.push(async () => {
+    for (const [runId, turn] of active) {
+      cancel(runId);
+      turn.release.open();
+    }
+    await server.close();
+    db.close();
+  });
+  const signIn = () =>
+    fetch(server.url + '/api/v1/session', {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+  let login = await signIn();
+  const authenticated: typeof fetch = (url, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('origin', server.url);
+    headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+    return fetch(url, { ...init, headers });
+  };
+  const http = (path: string, method = 'GET', body?: unknown) =>
+    authenticated(server.url + '/api/v1' + path, {
+      method,
+      ...(body === undefined
+        ? {}
+        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+  const json = async (path: string, method = 'GET', body?: unknown) => {
+    const response = await http(path, method, body);
+    if (!response.ok) {
+      const problem = await response.json();
+      const code = problem.error?.code ?? problem.receipt?.error?.code;
+      throw new Error(`${method} ${path} returned ${response.status} ${code}`);
+    }
+    return response.json();
+  };
+  const client = { baseUrl: server.url, fetch: authenticated };
+  const repository = new RestCorralRepository(client);
+  const workspaces = new WorkspacesApi(client);
+  await workspaces.bind('default', original);
+  await workspaces.configure('default', { trusted: true });
+  const created = await repository.createSession({ projectId: 'default', title: 'Origin' });
+  if (!created.ok) throw new Error(created.message);
+  const sessionId = created.session.sessionId;
+  if (folder === 'worktree') await workspaces.createWorktree(sessionId);
+  let profileRevision = 0;
+  const profile = async (permissionPolicy?: ToolPermissionPolicy) => {
+    await json('/harness/profiles/grant_fixture', 'PUT', {
+      expectedRevision: profileRevision,
+      profile: {
+        name: 'Fixture',
+        policy: harnessPolicy,
+        resources: [],
+        startupCommands: [],
+        allowedTools: ['run_command', 'read_file', 'write_file', 'write_artifact', 'submit_result'],
+        ...(permissionPolicy ? { permissionPolicy } : {}),
+      },
+    });
+    const definition = linearCorral(['writer'], 'grant_team_' + ++profileRevision);
+    const role = definition.roles[0]!;
+    role.allowedWorkTools.push('run_command', 'read_file', 'write_file');
+    role.harness = { profileId: 'grant_fixture', revision: profileRevision };
+    const saved = await repository.save({ definition, expectedDefinitionRevision: null });
+    if (!saved.ok) throw new Error(saved.message);
+    return { corralId: saved.record.corralId, definitionRevision: saved.record.definitionRevision };
+  };
+  let team = await profile();
+  let serial = 0;
+  const start = async (id = sessionId, extra: Record<string, unknown> = {}) => {
+    const result = await json('/runs', 'POST', {
+      schemaVersion: '0.1',
+      commandId: 'start_' + ++serial,
+      ...team,
+      mode: 'live',
+      sessionId: id,
+      permissionMode: 'ask',
+      ...extra,
+    });
+    return result.runId as string;
+  };
+  const transport = () => new InProcessTransport(server.coordinator);
+  const finish = async (runId: string) => {
+    active.get(runId)?.release.open();
+    const done = await waitForProjection(transport(), runId, (p) =>
+      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    expect(done.status).toBe('succeeded');
+  };
+  const events = (runId: string) => store.readEvents(runId, 0);
+  const grants = (runId: string) =>
+    events(runId).filter(
+      (e): e is Extract<RunEvent, { type: 'tool.authorized' }> =>
+        e.type === 'tool.authorized' && e.payload.target.tool === 'run_command',
+    );
+  const begin = async (
+    runId: string,
+    args: Record<string, unknown> = { command: line },
+    name = 'run_command',
+  ) => {
+    const turn = await vi.waitFor(() => {
+      const turn = active.get(runId);
+      if (!turn) throw new Error('writer has not reached the tool boundary');
+      return turn;
+    });
+    const from = store.getRun(runId)!.projection.lastSeq;
+    const result = turn.host.invokeTool({ name, args });
+    let finished = false;
+    const finish = () => {
+      finished = true;
+    };
+    void result.then(finish, finish);
+    const decision = await vi.waitFor(() => {
+      const pending = store.readEvents(runId, from).find((e) => e.type === 'approval.requested');
+      if (pending?.type === 'approval.requested') return pending.payload;
+      if (finished) return null;
+      throw new Error('waiting for an approval or dispatch');
+    });
+    return { card: decision, result };
+  };
+  const resolve = async (
+    runId: string,
+    card: Approval,
+    scope: 'once' | 'conversation' | 'run',
+    decision = 'approve',
+  ) => {
+    const response = await http('/runs/' + runId + '/commands', 'POST', {
+      schemaVersion: '0.1',
+      commandId: [card.approvalId, scope, decision].join('_'),
+      runId,
+      type: 'resolve_approval',
+      expectedControlRevision: store.getRun(runId)!.projection.controlRevision,
+      payload: {
+        approvalId: card.approvalId,
+        subjectVersionId: card.subjectVersionIds[0],
+        decision,
+        scope,
+      },
+    });
+    return response.json();
+  };
+  const allow = async (runId: string) => {
+    const { card, result } = await begin(runId);
+    if (!card) {
+      const outcome = await result;
+      throw new Error(
+        'expected an approval, received ' + (outcome.ok ? 'success' : outcome.error.code),
+      );
+    }
+    const receipt = await resolve(runId, card, 'conversation');
+    expect(receipt.error?.code ?? receipt.status).toBe('applied');
+    expect(await result).toMatchObject({ ok: true });
+    expect(
+      grants(runId)
+        .filter((e) => e.payload.toolCallId === card.tool?.toolCallId)
+        .map((e) => e.payload),
+    ).toMatchObject([{ approvalId: card.approvalId, basis: { kind: 'approval' } }]);
+    return card;
+  };
+  const path = (id: string) => '/sessions/' + id + '/permission-grants';
+  return {
+    sessionId,
+    root,
+    get server() {
+      return server;
+    },
+    db,
+    reopen: async () => {
+      const port = Number(new URL(server.url).port);
+      await server.close();
+      active.clear();
+      server = await open(port);
+      login = await signIn();
+    },
+    http,
+    json,
+    workspaces,
+    start,
+    finish,
+    events,
+    grants,
+    begin,
+    resolve,
+    allow,
+    cancel,
+    stop: async (runId: string) => {
+      cancel(runId);
+      await waitForProjection(transport(), runId, (p) =>
+        ['succeeded', 'failed', 'cancelled'].includes(p.status),
+      );
+      await vi.waitFor(() =>
+        expect(
+          db
+            .prepare(
+              "SELECT 1 FROM workspace_access WHERE owner_id=? AND state IN ('active','uncertain')",
+            )
+            .get(runId),
+        ).toBeUndefined(),
+      );
+    },
+    path,
+    active,
+    grantsIn: (id: string) => json(path(id)),
+    archive: (id: string, privateTranscript: boolean) =>
+      openRunArchive(exportRunArchive(store, id, { privateTranscript })),
+    setPolicy: async (policy: ToolPermissionPolicy) => {
+      team = await profile(policy);
+    },
+  };
+}
+
+it('M2 reuses the originating approval in the next Run after a mode change', async () => {
+  const s = await fixture();
+  const source = await s.start();
+  const card = await s.allow(source);
+  await s.finish(source);
+  expect(
+    await s.json('/sessions/' + s.sessionId + '/permission-mode', 'POST', {
+      permissionMode: 'accept_edits',
+      expectedRevision: 0,
+    }),
+  ).toMatchObject({ permissionMode: 'accept_edits' });
+  const next = await s.start(s.sessionId, { permissionMode: undefined });
+  expect(s.server.coordinator.getRunSnapshot(next)).toMatchObject({
+    permissionMode: 'accept_edits',
+    permissionModeSource: 'conversation',
+  });
+  const call = await s.begin(next);
+  expect(call.card).toBeNull();
+  expect(await call.result).toMatchObject({ ok: true });
+  expect(s.grants(next).map((e) => e.payload)).toMatchObject([
+    {
+      executionId: s.active.get(next)!.input.executionId,
+      attemptNo: 1,
+      approvalId: card.approvalId,
+      basis: { kind: 'conversation_grant', originRunId: source },
+    },
+  ]);
+  const archived = s.archive(next, true);
+  expect(archived.events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'tool.authorized',
+        payload: expect.objectContaining({
+          approvalId: card.approvalId,
+          basis: { kind: 'conversation_grant', originRunId: source },
+        }),
+      }),
+    ]),
+  );
+  const publicRecord = s.archive(next, false);
+  expect(publicRecord.events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'tool.authorized',
+        payload: expect.objectContaining({
+          basis: { kind: 'conversation_grant', originRunId: expect.stringMatching(/^ref_/) },
+        }),
+      }),
+    ]),
+  );
+  expect(card.tool).toMatchObject({ allowScopes: scopes });
+  const origin = s.grants(source)[0]!.payload;
+  const listed = await s.grantsIn(s.sessionId);
+  expect(listed.grants).toEqual([
+    {
+      originRunId: source,
+      approvalId: card.approvalId,
+      fingerprint: card.tool?.grantFingerprint ?? card.tool?.fingerprint,
+      target: origin.target,
+      grantedAt: s.grants(source)[0]!.recordedAt,
+    },
+  ]);
+  expect(JSON.stringify(listed)).not.toContain(line);
+  expect(JSON.stringify(listed)).not.toContain(s.root);
+});
+
+it.each([
+  'same-session fork',
+  'destination fork',
+  'request branch',
+  'sub-session',
+  'comparison sibling',
+] as const)('M2 scopes approval reuse by the actual destination of a %s', async (kind) => {
+  const s = await fixture();
+  let owner = s.sessionId,
+    destination = owner;
+  if (kind === 'comparison sibling') {
+    const { sides } = await s.json('/sessions/' + owner + '/compare-launch', 'POST', {
+      commandId: 'compare_grants',
+      prompt: 'Inspect the report.',
+      modelProfiles: ['model-a', 'model-b'],
+      mode: 'mock',
+      permissionMode: 'ask',
+    });
+    [owner, destination] = sides.map((side: { sessionId: string }) => side.sessionId);
+    for (const side of sides) await s.stop(side.runId);
+  }
+  const source = await s.start(owner);
+  const card = await s.allow(source);
+  await s.finish(source);
+  let next: string;
+  if (kind === 'same-session fork' || kind === 'destination fork') {
+    next = await s.start(owner, {
+      forkFrom: {
+        runId: source,
+        nodeId: 'writer',
+        ...(kind === 'destination fork' ? { files: 'step_start', title: 'Fork' } : {}),
+      },
+    });
+  } else if (kind === 'request branch') {
+    const point = { sourceRunId: source, requestStart: true as const };
+    const preview = await s.workspaces.branchPreview(point);
+    const branch = await s.workspaces.branchMessage({
+      ...point,
+      expectedHash: preview.hash,
+      commandId: 'branch_grants',
+      title: 'Branch',
+    });
+    if (!branch.runId) throw new Error('the branch did not start');
+    next = branch.runId;
+  } else {
+    if (kind === 'sub-session')
+      destination = (
+        await s.json('/sessions/' + owner + '/sub-sessions', 'POST', {
+          commandId: 'sub_grants',
+          title: 'Child',
+        })
+      ).sessionId;
+    next = await s.start(destination);
+  }
+  const turn = await vi.waitFor(() => {
+    const turn = s.active.get(next);
+    if (!turn) throw new Error('waiting for the derived Run');
+    return turn;
+  });
+  const same = kind === 'same-session fork';
+  expect(turn.input.sessionId === owner).toBe(same);
+  const call = await s.begin(next);
+  if (same) {
+    expect(call.card).toBeNull();
+    expect(await call.result).toMatchObject({ ok: true });
+    expect(s.grants(next).map((e) => e.payload)).toMatchObject([
+      { approvalId: card.approvalId, basis: { kind: 'conversation_grant', originRunId: source } },
+    ]);
+  } else {
+    expect(await s.grantsIn(turn.input.sessionId!)).toEqual({ grants: [] });
+    expect(call.card?.tool).toMatchObject({ allowScopes: scopes });
+    expect(s.grants(next)).toHaveLength(0);
+  }
+});
+
+it.each(['final arguments', 'folder generation', 'policy revision'] as const)(
+  'M2 requires a new approval after a change to %s',
+  async (change) => {
+    const s = await fixture();
+    const source = await s.start();
+    await s.allow(source);
+    await s.finish(source);
+    if (change === 'folder generation') {
+      await s.workspaces.removeWorktree(s.sessionId);
+      await s.workspaces.createWorktree(s.sessionId);
+    }
+    if (change === 'policy revision') await s.setPolicy({ default: 'ask', rules: [] });
+    const next = await s.start();
+    const call = await s.begin(next, {
+      command: change === 'final arguments' ? 'echo different' : line,
+    });
+    expect(call.card?.tool).toMatchObject({ allowScopes: scopes });
+    expect(s.grants(next)).toHaveLength(0);
+    if (change !== 'final arguments') expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+  },
+);
+
+it('M2 lists and revokes only the owning conversation grant and asks again', async () => {
+  const s = await fixture();
+  const source = await s.start();
+  const card = await s.allow(source);
+  await s.finish(source);
+  const other = await s.json('/sessions/' + s.sessionId + '/sub-sessions', 'POST', {
+    commandId: 'other_grants',
+    title: 'Other',
+  });
+  const key = '/' + source + '/' + card.approvalId;
+  const foreign = await s.http(s.path(other.sessionId) + key, 'DELETE');
+  expect([foreign.status, (await foreign.json()).error.code]).toEqual([404, 'TARGET_NOT_FOUND']);
+  expect((await s.grantsIn(s.sessionId)).grants).toHaveLength(1);
+  const revoke = () => s.http(s.path(s.sessionId) + key, 'DELETE');
+  expect((await revoke()).status).toBe(204);
+  expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+  const next = await s.start();
+  const replacement = await s.allow(next);
+  expect(replacement.approvalId).not.toBe(card.approvalId);
+  expect((await revoke()).status).toBe(204);
+  expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([
+    { originRunId: next, approvalId: replacement.approvalId },
+  ]);
+  expect(s.grants(source)[0]?.payload).toMatchObject({
+    approvalId: card.approvalId,
+    basis: { kind: 'approval' },
+  });
+});
+
+it('M2 advertises once only for a named ask and rejects the conversation scope', async () => {
+  const s = await fixture();
+  await s.setPolicy({ default: 'ask', rules: [{ tool: 'run_command', action: 'ask' }] });
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const { card } = await s.begin(runId);
+  expect(card?.tool).toMatchObject({ allowScopes: ['once'] });
+  expect((await s.resolve(runId, card!, 'conversation')).error.code).toBe('SCHEMA_INVALID');
+  expect(s.grants(runId)).toHaveLength(0);
+  expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+});
+
+it('M2 keeps a secret request one-use even with a conversation grant for its command', async () => {
+  const s = await fixture();
+  const source = await s.start();
+  await s.allow(source);
+  await s.finish(source);
+  const next = await s.start();
+  const { card } = await s.begin(next, {
+    command: line,
+    requiredSecretEnvVars: ['TEST_SLOT'],
+    reason: 'Fixture',
+  });
+  expect(card?.tool).toMatchObject({ purpose: 'secret', allowScopes: ['once'] });
+  expect((await s.resolve(next, card!, 'conversation')).error.code).toBe('CAPABILITY_DENIED');
+  const request = card!.secretRequest!;
+  await s.json('/runs/' + next + '/secret-responses', 'POST', {
+    commandId: 'no_secret',
+    requestId: request.requestId,
+    expectedRevision: request.revision,
+    decision: 'decline',
+  });
+  expect(s.grants(next)).toHaveLength(0);
+  expect((await s.grantsIn(s.sessionId)).grants).toHaveLength(1);
+});
+
+it.each(['mint', 'reuse'] as const)(
+  'M2 a cancelled attempt cannot %s authority at dispatch',
+  async (operation) => {
+    const s = await fixture();
+    const source = await s.start();
+    if (operation === 'reuse') {
+      await s.allow(source);
+      await s.finish(source);
+    }
+    const next = operation === 'mint' ? source : await s.start();
+    const release = new Gate(),
+      returned = new Gate();
+    const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
+    const launch = WorkspaceService.prototype.runCommand;
+    vi.spyOn(WorkspaceService.prototype, 'runCommand').mockImplementation(async function (
+      this: WorkspaceService,
+      ...args
+    ) {
+      await release.wait();
+      try {
+        return await launch.apply(this, args);
+      } finally {
+        returned.open();
+      }
+    });
+    try {
+      await vi.waitFor(() => expect(s.active.has(next)).toBe(true));
+      const turn = s.active.get(next)!;
+      const result = turn.host.invokeTool({ name: 'run_command', args: { command: line } });
+      if (operation === 'mint') {
+        const card = await vi.waitFor(() => {
+          const card = s.events(next).find((e) => e.type === 'approval.requested');
+          if (!card || card.type !== 'approval.requested')
+            throw new Error('waiting for the decision');
+          return card.payload;
+        });
+        const receipt = await s.resolve(next, card, 'conversation');
+        expect(receipt.error?.code ?? receipt.status, 'conversation approval decision').toBe(
+          'applied',
+        );
+      }
+      const boundary = await vi.waitFor(() => {
+        if (release.waiting) return 'dispatch';
+        if (operation === 'reuse' && s.events(next).some((e) => e.type === 'approval.requested'))
+          return 'approval';
+        throw new Error('waiting for the dispatch decision');
+      });
+      expect(boundary).toBe('dispatch');
+      const before = await s.grantsIn(s.sessionId);
+      expect(before.grants).toHaveLength(operation === 'mint' ? 0 : 1);
+      s.cancel(next);
+      release.open();
+      expect((await result).ok).toBe(false);
+      await returned.wait();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(s.grants(next)).toHaveLength(0);
+      expect(await s.grantsIn(s.sessionId)).toEqual(before);
+    } finally {
+      release.open();
+    }
+  },
+);
+
+it('M2 exposes an authenticated empty grant list and rejects the retired run decision', async () => {
+  const s = await fixture();
+  const runId = await s.start();
+  const { card } = await s.begin(runId);
+  if (!card) throw new Error('missing mode approval');
+  const decision = await s.resolve(runId, card, 'run');
+  expect.soft(decision.error?.code ?? decision.status).toBe('SCHEMA_INVALID');
+  const listed = await s.http(s.path(s.sessionId));
+  expect(listed.status).toBe(200);
+  expect(await listed.json()).toEqual({ grants: [] });
+  const missing = await s.http(s.path('absent'));
+  expect([missing.status, (await missing.json()).error.code]).toEqual([404, 'TARGET_NOT_FOUND']);
+});
+
+it('M2 rejects a late conversation decision from a closed attempt', async () => {
+  const s = await fixture();
+  const runId = await s.start();
+  const { card, result } = await s.begin(runId);
+  if (!card) throw new Error('missing approval before cancellation');
+  s.cancel(runId);
+  await result;
+  const late = await s.resolve(runId, card, 'conversation');
+  expect(late.error?.code).toBe('APPROVAL_STALE');
+  expect(s.grants(runId)).toHaveLength(0);
+  expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+});
+
+it('M2 a later deny blocks a previously approved command without a new grant', async () => {
+  const s = await fixture();
+  const source = await s.start();
+  await s.allow(source);
+  await s.finish(source);
+  await s.setPolicy({ default: 'ask', rules: [{ tool: 'run_command', action: 'deny' }] });
+  const next = await s.start();
+  const call = await s.begin(next);
+  expect(call.card).toBeNull();
+  expect(await call.result).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
+  expect(s.grants(next)).toHaveLength(0);
+  expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+});
+
+it('M2 rechecks revocation after lookup and before the command dispatches', async () => {
+  const s = await fixture();
+  const source = await s.start();
+  const card = await s.allow(source);
+  await s.finish(source);
+  const next = await s.start();
+  const release = new Gate();
+  const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
+  const launch = WorkspaceService.prototype.runCommand;
+  vi.spyOn(WorkspaceService.prototype, 'runCommand').mockImplementation(async function (
+    this: WorkspaceService,
+    ...args
+  ) {
+    await release.wait();
+    return launch.apply(this, args);
+  });
+  try {
+    await vi.waitFor(() => expect(s.active.has(next)).toBe(true));
+    const turn = s.active.get(next)!;
+    const result = turn.host.invokeTool({ name: 'run_command', args: { command: line } });
+    const boundary = await vi.waitFor(() => {
+      if (release.waiting) return 'dispatch';
+      if (s.events(next).some((e) => e.type === 'approval.requested')) return 'approval';
+      throw new Error('waiting for the dispatch decision');
+    });
+    expect(boundary).toBe('dispatch');
+    expect(
+      (await s.http(s.path(s.sessionId) + '/' + source + '/' + card.approvalId, 'DELETE')).status,
+    ).toBe(204);
+    release.open();
+    let outcome: ToolOutcome | undefined;
+    void result.then((value) => {
+      outcome = value;
+    });
+    await vi.waitFor(() => {
+      const asked = s.events(next).some((e) => e.type === 'approval.requested');
+      expect(asked || outcome?.ok === false).toBe(true);
+    });
+    expect(s.grants(next)).toHaveLength(0);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+  } finally {
+    release.open();
+  }
+});
+
+it('M2 reuses a committed approval after reopening the server', async () => {
+  const s = await fixture();
+  const source = await s.start();
+  const approval = await s.allow(source);
+  await s.finish(source);
+  await s.reopen();
+  expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([
+    { originRunId: source, approvalId: approval.approvalId },
+  ]);
+  const next = await s.start();
+  const call = await s.begin(next);
+  expect(call.card).toBeNull();
+  expect((await call.result).ok).toBe(true);
+  expect(s.grants(next).map((e) => e.payload)).toMatchObject([
+    { basis: { kind: 'conversation_grant', originRunId: source }, approvalId: approval.approvalId },
+  ]);
+});
+
+it('M2 reuses the conversation approval after a same-session checkpoint restore', async () => {
+  const s = await fixture('strict');
+  const first = await s.start();
+  const args = { path: 'kept.txt', text: 'approved text' };
+  const initial = await s.begin(first, args, 'write_file');
+  if (!initial.card) throw new Error('missing file approval');
+  const origin = initial.card;
+  expect((await s.resolve(first, origin, 'conversation')).status).toBe('applied');
+  expect(await initial.result).toMatchObject({ ok: true });
+  await s.finish(first);
+  const source = await s.start();
+  const turn = await vi.waitFor(() => {
+    const item = s.active.get(source);
+    if (!item) throw new Error('waiting for checkpoint');
+    return item;
+  });
+  const context = {
+    messages: [{ role: 'user' as const, content: 'Restore the request.', timestamp: 1 }],
+  };
+  const point = await turn.host.checkpointContext!({
+    version: 1,
+    piVersion: '1.3.0',
+    runtime: 'pi-sdk',
+    context,
+    contextHash: createHash('sha256').update(canonicalJson(context)).digest('hex'),
+  });
+  if (!point) throw new Error('missing checkpoint');
+  const sourceStore = new SqliteRunStore(s.db);
+  const checkpointBodies = [
+    point.contextRef,
+    point.manifestRef,
+    ...checkpointReferences(JSON.parse(sourceStore.getArtifactText(source, point.contextRef)!)),
+  ];
+  const retain = SqliteRunStore.prototype.retainArtifactBodies;
+  const retained = vi
+    .spyOn(SqliteRunStore.prototype, 'retainArtifactBodies')
+    .mockImplementation(function (this: SqliteRunStore, runId, ids) {
+      return retain.call(this, runId, runId === source ? [...ids, ...checkpointBodies] : ids);
+    });
+  s.cancel(source);
+  turn.release.open();
+  await vi.waitFor(async () =>
+    expect((await s.server.coordinator.runtimeCheckpoints(source))[0]?.blockers).toEqual([]),
+  );
+  const [view] = await s.server.coordinator.runtimeCheckpoints(source);
+  const restored = await s.server.coordinator.resumeRuntime({
+    commandId: 'restore_grant',
+    sourceRunId: source,
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+    expectedSourceSeq: view!.sourceSeq,
+  });
+  retained.mockRestore();
+  if (!restored.runId) throw new Error(restored.receipt.error?.code);
+  const read = await s.begin(restored.runId, { path: args.path }, 'read_file');
+  if (read.card)
+    expect((await s.resolve(restored.runId, read.card, 'once')).status).toBe('applied');
+  expect(await read.result).toMatchObject({ ok: true });
+  const call = await s.begin(restored.runId, args, 'write_file');
+  expect(call.card).toBeNull();
+  expect((await call.result).ok).toBe(true);
+  expect(
+    s
+      .events(restored.runId)
+      .filter((e) => e.type === 'tool.authorized' && e.payload.target.tool === 'write_file')
+      .map((e) => e.payload),
+  ).toMatchObject([
+    { approvalId: origin.approvalId, basis: { kind: 'conversation_grant', originRunId: first } },
+  ]);
+});
+
+it('M2 keeps matching cards pending until the original grant commits', async () => {
+  const s = await fixture();
+  const runId = await s.start();
+  const turn = await vi.waitFor(() => {
+    const item = s.active.get(runId);
+    if (!item) throw new Error('waiting for writer');
+    return item;
+  });
+  const proposal = { name: 'run_command', args: { command: line } };
+  const admitted = await Promise.all([
+    turn.host.authorizeTool(proposal),
+    turn.host.authorizeTool(proposal),
+  ]);
+  const calls = admitted.map((a) => {
+    if (!a.ok) throw new Error(a.error.code);
+    return turn.host.executeTool(a.toolCallId);
+  });
+  const cards = await vi.waitFor(() => {
+    const events = s.events(runId).filter((e) => e.type === 'approval.requested');
+    expect(events).toHaveLength(2);
+    return events;
+  });
+  const first = cards[0]!.payload,
+    other = cards[1]!.payload;
+  s.db.exec(
+    "CREATE TRIGGER reject_grant BEFORE INSERT ON run_events WHEN NEW.type='tool.authorized' BEGIN SELECT RAISE(ABORT,'injected grant failure'); END",
+  );
+  const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
+  const receipt = await s.resolve(runId, first, 'conversation');
+  expect(receipt.status).toBe('applied');
+  await Promise.allSettled(calls);
+  expect(spawn).not.toHaveBeenCalled();
+  expect(s.grants(runId)).toEqual([]);
+  expect(
+    s
+      .events(runId)
+      .filter(
+        (e) =>
+          e.type === 'approval.resolved' &&
+          e.payload.approvalId === other.approvalId &&
+          e.payload.decision === 'approve',
+      ),
+  ).toEqual([]);
+  expect(s.db.prepare('SELECT COUNT(*) FROM conversation_grants').pluck().get()).toBe(0);
+});
+
+it('M2 replays an old approval and revocation without revoking or reminting its replacement', async () => {
+  const s = await fixture();
+  const runId = await s.start(),
+    call = await s.begin(runId);
+  if (!call.card) throw new Error('missing approval');
+  const payload = {
+    schemaVersion: '0.1',
+    runId,
+    commandId: 'approve_original',
+    type: 'resolve_approval',
+    expectedControlRevision: s.server.coordinator.getSnapshot(runId).projection.controlRevision,
+    payload: {
+      approvalId: call.card.approvalId,
+      subjectVersionId: call.card.subjectVersionIds[0],
+      decision: 'approve',
+      scope: 'conversation',
+    },
+  };
+  const approve = () => s.json('/runs/' + runId + '/commands', 'POST', payload);
+  const receipt = await approve();
+  expect(receipt.status).toBe('applied');
+  expect((await call.result).ok).toBe(true);
+  const revoke = () =>
+    s.http(s.path(s.sessionId) + '/' + runId + '/' + call.card!.approvalId, 'DELETE');
+  expect((await revoke()).status).toBe(204);
+  const replacement = await s.allow(runId);
+  expect(await approve()).toEqual(receipt);
+  expect((await revoke()).status).toBe(204);
+  expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([
+    { approvalId: replacement.approvalId },
+  ]);
+});
+
+it.each(['mint', 'reuse'] as const)(
+  'M2 replacing current policy while an older attempt waits prevents %s at dispatch',
+  async (operation) => {
+    const s = await fixture();
+    const rules = staticToolDescriptors(['write_artifact', 'submit_result']).map((d) => ({
+      tool: d.name,
+      action: 'allow' as const,
+      descriptorHash: createHash('sha256').update(canonicalJson(d)).digest('hex'),
+    }));
+    await s.setPolicy({ default: 'ask', rules });
+    const first = await s.start();
+    if (operation === 'reuse') {
+      await s.allow(first);
+      await s.finish(first);
+    }
+    const runId = operation === 'mint' ? first : await s.start();
+    const turn = await vi.waitFor(() => {
+      const item = s.active.get(runId);
+      if (!item) throw new Error('waiting for writer');
+      return item;
+    });
+    const gate = new Gate();
+    const launch = WorkspaceService.prototype.runCommand;
+    vi.spyOn(WorkspaceService.prototype, 'runCommand').mockImplementation(async function (
+      this: WorkspaceService,
+      ...args
+    ) {
+      await gate.wait();
+      return launch.apply(this, args);
+    });
+    try {
+      const result = turn.host.invokeTool({ name: 'run_command', args: { command: line } });
+      if (operation === 'mint') {
+        const card = await vi.waitFor(() => {
+          const entry = s.events(runId).find((e) => e.type === 'approval.requested');
+          if (entry?.type !== 'approval.requested') throw new Error('waiting for approval');
+          return entry.payload;
+        });
+        expect((await s.resolve(runId, card, 'conversation')).status).toBe('applied');
+      }
+      await vi.waitFor(() => expect(gate.waiting).toBe(1));
+      expect(turn.input.harness?.policyRevision).toBe(2);
+      await s.setPolicy({
+        default: 'ask',
+        rules: [...rules, { tool: 'run_command', action: 'deny' }],
+      });
+      expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+      const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
+      gate.open();
+      expect((await result).ok).toBe(false);
+      expect(s.grants(runId)).toHaveLength(0);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+    } finally {
+      gate.open();
+    }
+  },
+);
+
+it('M2 reapplying step 0071 preserves active, revoked and superseded origins', async () => {
+  const s = await fixture();
+  const source = await s.start(),
+    obsolete = await s.allow(source);
+  await s.finish(source);
+  await s.setPolicy({ default: 'ask', rules: [] });
+  expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+  const next = await s.start(),
+    revoked = await s.allow(next);
+  const revoke = (runId: string, id: string) =>
+    s.http(s.path(s.sessionId) + '/' + runId + '/' + id, 'DELETE');
+  expect((await revoke(next, revoked.approvalId)).status).toBe(204);
+  const active = await s.allow(next);
+  const before = s.db
+    .prepare('SELECT * FROM conversation_grants ORDER BY origin_run_id,approval_id')
+    .all();
+  expect(before).toHaveLength(3);
+  s.db.pragma('user_version=70');
+  const reopened = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    expect(
+      reopened
+        .prepare('SELECT * FROM conversation_grants ORDER BY origin_run_id,approval_id')
+        .all(),
+    ).toEqual(before);
+  } finally {
+    reopened.close();
+  }
+  expect((await revoke(source, obsolete.approvalId)).status).toBe(204);
+  expect((await revoke(next, revoked.approvalId)).status).toBe(204);
+  expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([{ approvalId: active.approvalId }]);
+});
+
+it('exports both offered approval scopes in a public origin Run', async () => {
+  const s = await fixture();
+  const runId = await s.start();
+  await s.allow(runId);
+  await s.finish(runId);
+  expect(s.archive(runId, false).events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: 'approval.requested',
+        payload: expect.objectContaining({
+          tool: expect.objectContaining({ allowScopes: ['once', 'conversation'] }),
+        }),
+      }),
+    ]),
+  );
+});
+
+it('retains a role-only file approval with stable folder and role policy', async () => {
+  const s = await fixture();
+  const def = linearCorral(['writer']);
+  def.roles[0]!.allowedWorkTools.push('write_file', 'read_file');
+  const start = (commandId: string) => {
+    const result = s.server.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId,
+      sessionId: s.sessionId,
+      mode: 'live',
+      definition: def,
+      permissionMode: 'ask',
+    });
+    if (!result.runId) throw new Error(result.receipt.error?.code);
+    return result.runId;
+  };
+  const first = start('role_only_first'),
+    args = { path: 'role-only.txt', text: 'Example' };
+  const original = await s.begin(first, args, 'write_file');
+  expect(original.card?.tool).toMatchObject({ allowScopes: ['once', 'conversation'] });
+  expect((await s.resolve(first, original.card!, 'conversation')).status).toBe('applied');
+  expect((await original.result).ok).toBe(true);
+  await s.finish(first);
+  const next = start('role_only_next');
+  const read = await s.begin(next, { path: args.path }, 'read_file');
+  if (read.card) expect((await s.resolve(next, read.card, 'once')).status).toBe('applied');
+  expect((await read.result).ok).toBe(true);
+  const reuse = await s.begin(next, args, 'write_file');
+  expect(reuse.card).toBeNull();
+  expect((await reuse.result).ok).toBe(true);
+  expect(
+    s
+      .events(next)
+      .filter((e) => e.type === 'tool.authorized' && e.payload.target.tool === 'write_file')
+      .map((e) => e.payload),
+  ).toMatchObject([
+    {
+      approvalId: original.card!.approvalId,
+      basis: { kind: 'conversation_grant', originRunId: first },
+    },
+  ]);
+});
+
+it('reopening a pinned old policy cannot revive a superseded approval', async () => {
+  const s = await fixture();
+  const original = await s.start();
+  await s.allow(original);
+  const pinned = s.server.coordinator.getRunSnapshot(original)!.source!;
+  await s.finish(original);
+  await s.setPolicy({ default: 'ask', rules: [{ tool: 'run_command', action: 'deny' }] });
+  await s.reopen();
+  const replay = await s.start(s.sessionId, pinned);
+  const call = await s.begin(replay);
+  expect(call.card?.tool).toMatchObject({ allowScopes: ['once'] });
+  expect((await s.resolve(replay, call.card!, 'conversation')).error.code).toBe('SCHEMA_INVALID');
+  expect(s.grants(replay)).toEqual([]);
+  expect(await s.grantsIn(s.sessionId)).toEqual({ grants: [] });
+});
+
+it('reports grant lookup and revoke errors without exposing foreign approvals', async () => {
+  const s = await fixture();
+  const check = async (r: Response) => [r.status, (await r.json()).error.code];
+  expect(await check(await fetch(s.server.url + '/api/v1' + s.path(s.sessionId)))).toEqual([
+    401,
+    'SESSION_INVALID',
+  ]);
+  expect(await check(await s.http(s.path('1invalid')))).toEqual([400, 'SCHEMA_INVALID']);
+  expect(await check(await s.http(s.path(s.sessionId) + '?revision=0'))).toEqual([
+    400,
+    'SCHEMA_INVALID',
+  ]);
+  const address = s.path(s.sessionId) + '/other_run/other_approval';
+  expect(await check(await s.http(address, 'DELETE', {}))).toEqual([400, 'SCHEMA_INVALID']);
+  expect(await check(await s.http(address, 'DELETE'))).toEqual([404, 'TARGET_NOT_FOUND']);
+});
+
+it('M2 records a distinct restore point for several instructions delivered in one direct model request', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const first = await s.begin(runId, { command: 'echo first > result.txt' });
+  expect(first.card).toBeNull();
+  expect((await first.result).ok).toBe(true);
+  const turn = s.active.get(runId)!;
+  const command = {
+    schemaVersion: '0.1',
+    commandId: 'join_request',
+    runId,
+    type: 'steer',
+    payload: {
+      targetExecutionId: turn.input.executionId,
+      text: 'Update the result.',
+      delivery: 'next_request',
+    },
+  };
+  const directiveIds: string[] = [];
+  for (const commandId of ['join_request', 'join_again']) {
+    expect(
+      (await s.json('/runs/' + runId + '/commands', 'POST', { ...command, commandId })).status,
+    ).toBe('queued');
+    const accepted = s
+      .events(runId)
+      .find((e) => e.type === 'directive.accepted' && e.commandId === commandId);
+    if (accepted?.type !== 'directive.accepted') throw new Error('missing accepted request');
+    directiveIds.push(accepted.payload.directiveId);
+  }
+  const permit = await turn.host.prepareModelRequest({
+    purpose: 'turn',
+    directiveIds,
+    contextHash: 'a'.repeat(64),
+    contextBytes: 20,
+    sections: [],
+  });
+  await turn.host.modelRequestDispatched?.(permit.modelCallId);
+  await turn.host.observe({
+    kind: 'model_completed',
+    modelCallId: permit.modelCallId,
+    text: 'Proceed.',
+    usage: { inputTokens: 1, outputTokens: 1 },
+  });
+  const event = s
+    .events(runId)
+    .find((e) => e.type === 'directive.dispatched' && e.payload.directiveId === directiveIds[0]);
+  expect(event).toBeDefined();
+  const second = await s.begin(runId, { command: 'echo second > result.txt' });
+  expect(second.card).toBeNull();
+  expect((await second.result).ok).toBe(true);
+  await s.json('/runs/' + runId + '/commands', 'POST', command);
+  const list = await s.workspaces.checkpoints(s.sessionId);
+  const points = list.checkpoints.filter((c) => c.target === 'original' && c.runId === runId);
+  expect(points.map((c) => [c.kind, c.runSeq, c.state]).sort()).toEqual([
+    ['before_request', event!.runSeq, 'ready'],
+    ['before_run', 0, 'ready'],
+  ]);
+  expect(points.find((p) => p.runSeq === event!.runSeq)).toMatchObject({
+    direct: { request: { modelCallId: permit.modelCallId, directiveIds } },
+  });
+  expect(new Set(points.map((c) => c.checkpointId)).size).toBe(2);
+});
+
+it('M2 asks once without a restore point even for a previously approved command', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const previous = await s.start();
+  await s.allow(previous);
+  await s.finish(previous);
+  writeFileSync(join(s.root, 'original', 'large.bin'), Buffer.alloc(8 * 1024 * 1024 + 1));
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const { card, result } = await s.begin(runId);
+  expect(card?.tool).toMatchObject({
+    allowScopes: ['once'],
+    restorePointUnavailable: 'capture_limit',
+  });
+  expect(s.grants(runId)).toEqual([]);
+  expect((await s.resolve(runId, card!, 'conversation')).error?.code).toBe('SCHEMA_INVALID');
+  expect((await s.resolve(runId, card!, 'once')).status).toBe('applied');
+  expect(await result).toMatchObject({ ok: true });
+  expect(s.grants(runId).map((e) => e.payload.basis.kind)).toEqual(['approval']);
+  const again = await s.begin(runId);
+  expect(again.card?.tool).toMatchObject({
+    allowScopes: ['once'],
+    restorePointUnavailable: 'capture_limit',
+  });
+  writeFileSync(join(s.root, 'original', 'changed.txt'), 'new target');
+  await s.resolve(runId, again.card!, 'once');
+  expect(await again.result).toMatchObject({ ok: false, error: { code: 'REVISION_CONFLICT' } });
+  expect(s.grants(runId)).toHaveLength(1);
+});
+
+it('M2 keeps a cancelled direct call and its late model response out of the next request checkpoint', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const old = await s.start();
+  const turn = await vi.waitFor(() => {
+    const active = s.active.get(old);
+    expect(active).toBeDefined();
+    return active!;
+  });
+  const permit = await turn.host.prepareModelRequest({
+    purpose: 'turn',
+    directiveIds: [],
+    contextHash: 'a'.repeat(64),
+    contextBytes: 20,
+    sections: [],
+  });
+  await turn.host.modelRequestDispatched?.(permit.modelCallId);
+  const first = await s.begin(old, { command: 'echo late > late.txt' });
+  expect(first.card).toBeTruthy();
+  s.cancel(old);
+  turn.release.open();
+  expect((await first.result).ok).toBe(false);
+  const next = await s.start(s.sessionId, { permissionMode: 'auto' });
+  expect((await (await s.begin(next, { command: 'echo current > current.txt' })).result).ok).toBe(
+    true,
+  );
+  await turn.host.observe({
+    kind: 'model_completed',
+    modelCallId: permit.modelCallId,
+    text: 'old response',
+    usage: { inputTokens: 1, outputTokens: 1 },
+  });
+  expect(s.grants(old)).toEqual([]);
+  expect(existsSync(join(s.root, 'original', 'late.txt'))).toBe(false);
+  const list = await s.workspaces.checkpoints(s.sessionId);
+  const points = list.checkpoints.filter((p) => p.target === 'original');
+  expect(points.map((p) => p.runId)).toEqual([next]);
+  expect(readFileSync(join(s.root, 'original', 'current.txt'), 'utf8')).toMatch(/current/);
+});
+
+it('M2 restores the confirmed paths after reopening and deletes the private objects with their conversation', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const root = join(s.root, 'original');
+  writeFileSync(join(root, 'raw.txt'), Buffer.from('original\r\n'));
+  writeFileSync(join(root, '.gitattributes'), '*.txt text eol=lf\n');
+  writeFileSync(join(root, '.gitignore'), 'ignored.bin\n');
+  writeFileSync(join(root, 'ignored.bin'), 'excluded bytes');
+  writeFileSync(join(root, '.env'), 'excluded secret');
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  const call = await s.begin(runId, {
+    command: 'echo edited > raw.txt && echo left > .env && echo left > ignored.bin',
+  });
+  expect(await call.result).toMatchObject({ ok: true });
+  await s.finish(runId);
+  await s.reopen();
+  const endpoint = '/sessions/' + s.sessionId;
+  const {
+    checkpoints: [point],
+  } = await s.json(endpoint + '/checkpoints');
+  const plan = await s.json(endpoint + '/checkpoints/plan', 'POST', {
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  });
+  expect(plan.files).toEqual([{ path: 'raw.txt', status: 'M' }]);
+  const receipt = await s.json(endpoint + '/checkpoints/restore', 'POST', {
+    operationId: 'restore_reopened',
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+    expectedTree: plan.expectedTree,
+  });
+  expect(receipt.state).toBe('applied');
+  expect(readFileSync(join(root, 'raw.txt'), 'utf8')).toBe('original\r\n');
+  expect(readFileSync(join(root, '.env'), 'utf8')).toBe('left\n');
+  expect(readFileSync(join(root, 'ignored.bin'), 'utf8')).toBe('left\n');
+  const dir = join(s.root, 'copies', 'direct-checkpoints');
+  expect(readdirSync(dir)).toHaveLength(1);
+  const preview = await s.json(endpoint + '/deletion');
+  expect(preview.sourceCheckpoints).toBe(2);
+  expect((await s.http(endpoint, 'DELETE', { expectedRevision: preview.revision })).status).toBe(
+    204,
+  );
+  expect(readdirSync(dir)).toEqual([]);
+  expect(readFileSync(join(root, 'raw.txt'), 'utf8')).toBe('original\r\n');
+});
+
+it('M2 offers one approval when Git is unavailable and a failed grant leaves the folder untouched', async () => {
+  const s = await fixture('trusted-native', 'direct');
+  const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+  vi.stubEnv('PATH', s.root);
+  try {
+    const call = await s.begin(runId, { command: 'echo unexpected > dispatch.txt' });
+    expect(call.card?.tool).toMatchObject({
+      restorePointUnavailable: 'git_unavailable',
+      allowScopes: ['once'],
+    });
+    s.db.exec(
+      "CREATE TRIGGER refuse_unprotected BEFORE INSERT ON run_events WHEN NEW.type='tool.authorized' BEGIN SELECT RAISE(ABORT,'no journal'); END",
+    );
+    expect((await s.resolve(runId, call.card!, 'once')).status).toBe('applied');
+    await expect(call.result).rejects.toThrow('facts can no longer be recorded');
+    expect(s.grants(runId)).toEqual([]);
+    expect(existsSync(join(s.root, 'original', 'dispatch.txt'))).toBe(false);
+    expect((await s.workspaces.checkpoints(s.sessionId)).checkpoints).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

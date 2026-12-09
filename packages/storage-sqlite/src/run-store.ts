@@ -1,11 +1,13 @@
-import type { RunEvent, RunStatus } from '@corral/contracts';
+import { type RunEvent, type RunStatus, ToolGrantTarget } from '@corral/contracts';
 import {
   applyEvent,
   emptyProjection,
+  type GrantRetirement,
   type RunProjection,
   type RunStore,
   type RunSummary,
   type StoredCommand,
+  type StoredConversationGrant,
   type StoredConversationTurn,
   type StoredRun,
 } from '@corral/core';
@@ -104,6 +106,53 @@ export class SqliteRunStore implements RunStore {
         'SELECT text_body FROM artifact_texts WHERE run_id = ? AND artifact_version_id = ?',
       ),
     };
+  }
+
+  listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[] {
+    const rows = this.db
+      .prepare<string[], Omit<StoredConversationGrant, 'target'> & { targetJson: string }>(`
+      SELECT session_id AS sessionId, origin_run_id AS originRunId, approval_id AS approvalId,
+        origin_event_id AS originEventId, role_id AS roleId, policy_identity AS policyIdentity,
+        target_identity AS targetIdentity, fingerprint, target_json AS targetJson, granted_at AS grantedAt
+      FROM conversation_grants WHERE session_id=? AND state='active' ${fingerprint ? 'AND fingerprint=?' : ''}`)
+      .all(...(fingerprint ? [sessionId, fingerprint] : [sessionId]));
+    return rows.map(({ targetJson, ...row }) => ({
+      ...row,
+      target: ToolGrantTarget.parse(JSON.parse(targetJson)),
+    }));
+  }
+
+  putConversationGrant(grant: StoredConversationGrant) {
+    this.db
+      .prepare(`INSERT INTO conversation_grants(session_id,origin_run_id,approval_id,origin_event_id,
+      role_id,policy_identity,target_identity,fingerprint,target_json,granted_at,state)
+      VALUES(?,?,?,?,?,?,?,?,?,?,'active')`)
+      .run(
+        grant.sessionId,
+        grant.originRunId,
+        grant.approvalId,
+        grant.originEventId,
+        grant.roleId,
+        grant.policyIdentity,
+        grant.targetIdentity,
+        grant.fingerprint,
+        JSON.stringify(grant.target),
+        grant.grantedAt,
+      );
+  }
+
+  retireConversationGrant(
+    sessionId: string,
+    originRunId: string,
+    approvalId: string,
+    reason: GrantRetirement,
+  ) {
+    return (
+      this.db
+        .prepare(`UPDATE conversation_grants SET state=CASE WHEN state='active' THEN ? ELSE state END
+      WHERE session_id=? AND origin_run_id=? AND approval_id=?`)
+        .run(reason, sessionId, originRunId, approvalId).changes === 1
+    );
   }
 
   transaction<T>(write: () => T): T {

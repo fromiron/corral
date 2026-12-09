@@ -1,4 +1,5 @@
 import {
+  type AgentRole,
   canonicalJson,
   type EffectiveHarnessSnapshot,
   type EventPayload,
@@ -18,6 +19,7 @@ import {
 } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import type { ConversationGrantKey } from './store/run-store.ts';
 
 const managedEdits = new Set([
   'write_file',
@@ -32,7 +34,7 @@ export const acceptsOwnedTool = (name: string) =>
 
 const builtInPermissionModes = {
   worktree: 'auto',
-  direct: 'legacy',
+  direct: 'auto',
   untrusted: 'legacy',
   unavailable: 'legacy',
   pr_review: 'legacy',
@@ -69,9 +71,10 @@ export function toolPermission(
   mode: PermissionMode = 'legacy',
   descriptor?: ToolDescriptor,
   target?: 'owned_worktree' | 'registered_preview',
-): { action: PolicyAction; matches: ToolRuleMatch[] } {
+): { action: PolicyAction; matches: ToolRuleMatch[]; namedAsk?: true } {
   const matches: ToolRuleMatch[] = [];
   let action: PolicyAction = 'allow';
+  let namedAsk = false;
   for (const [policyIndex, policy] of (policies ?? []).entries()) {
     const candidates = policy.rules.filter(
       (rule) =>
@@ -95,11 +98,13 @@ export function toolPermission(
     const result = rule?.action ?? policy.default;
     if (result === 'deny') return { action: 'deny', matches: [] };
     if (result === 'ask') action = 'ask';
+    if (rule?.action === 'ask') namedAsk = true;
     if (rule?.action === 'allow')
       matches.push({ policyIndex, ruleIndex: policy.rules.indexOf(rule) });
   }
   return {
     action: action === 'ask' ? action : modePermission(proposal, mode, descriptor, target),
+    ...(namedAsk ? { namedAsk: true as const } : {}),
     matches,
   };
 }
@@ -173,10 +178,31 @@ function withinPath(value: unknown, prefix: string): boolean {
 }
 
 export type ToolApprovalGrant = {
-  kind: 'approval' | 'run_grant';
   approvalId: string;
   fingerprint: string;
-};
+} & (
+  | { kind: 'approval'; conversation?: ConversationGrantKey }
+  | { kind: 'conversation_grant'; originRunId: string; conversation: ConversationGrantKey }
+);
+
+export function grantPolicyIdentity(
+  harness: EffectiveHarnessSnapshot | null | undefined,
+  role: AgentRole,
+) {
+  return hash({
+    work: role.allowedWorkTools,
+    collaboration: role.allowedCollaborationTools,
+    external: role.externalAgentId ?? null,
+    mcp: role.mcpTools ?? [],
+    policy: harness?.policy ?? null,
+    rules: harness?.permissionPolicies ?? [],
+    layers: harness?.layers ?? harness?.binding ?? null,
+    allowedTools: harness?.allowedTools ?? [],
+    descriptors: harness?.tools ?? [],
+    resources: harness?.resources.filter((resource) => resource.kind === 'extension') ?? [],
+    projectTools: harness?.projectTools ?? null,
+  });
+}
 export interface DispatchTarget {
   kind: ToolGrantTarget['kind'];
   id: string;
@@ -232,7 +258,7 @@ export function toolGrantPayload(
     ...(name ? { name } : {}),
     argumentsHash: hash(proposal.args),
   };
-  const approval = subject.approval ?? input.approved;
+  const approval = input.approved;
   const common = {
     executionId,
     attemptNo,
@@ -249,7 +275,14 @@ export function toolGrantPayload(
       }),
   };
   if (approval)
-    return { ...common, approvalId: approval.approvalId, basis: { kind: approval.kind } };
+    return {
+      ...common,
+      approvalId: approval.approvalId,
+      basis:
+        approval.kind === 'conversation_grant'
+          ? { kind: approval.kind, originRunId: approval.originRunId }
+          : { kind: 'approval' },
+    };
   const policy: Omit<ToolGrantBasis, 'kind'> = {
     mode: input.mode,
     source: input.source,
