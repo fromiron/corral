@@ -13,6 +13,8 @@ import { useBinding } from '../../pages/FilesViews.tsx';
 import { sessionRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { AdviceArrival } from '../adviceArrival.ts';
+import { BranchDraftOrigin, BranchHistoryTurn } from '../BranchDraftHistory.tsx';
+import { useBranchDraft } from '../branchData.ts';
 import { ChatView, placeChatRow } from '../ChatView.tsx';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
@@ -159,7 +161,8 @@ export function WorkTab({
   const td = useTranslations('Desktop');
   const size = useSize();
   // Nothing asked and nothing run: the conversation is the kit home composition.
-  const home = !session.imported && session.entries.length === 0 && loose.length === 0;
+  const branch = useBranchDraft(session.sessionId).value;
+  const home = !branch && !session.imported && session.entries.length === 0 && loose.length === 0;
   const [sent, setSent] = useState(0);
   const folder = useFolderAccess(
     session.sessionId,
@@ -242,7 +245,7 @@ export function WorkTab({
           value={{ canOpen: canOpenDelegation, focus: returning, message: currentSearch.message }}
         >
           <ChatView
-            centerEmpty
+            centerEmpty={!branch}
             key={session.sessionId}
             sessionId={session.sessionId}
             messageId={messageId}
@@ -269,6 +272,7 @@ export function WorkTab({
             sent={sent}
             header={
               <>
+                {branch ? <BranchDraftOrigin draft={branch} /> : null}
                 {origin && parentId ? (
                   <Button
                     variant="ghost"
@@ -298,6 +302,10 @@ export function WorkTab({
               </>
             }
             items={[
+              ...(branch?.turns.map((turn) => ({
+                id: `branch:${turn.runId}`,
+                content: <BranchHistoryTurn sessionId={session.sessionId} turn={turn} />,
+              })) ?? []),
               ...(session.imported
                 ? [
                     {
@@ -356,6 +364,7 @@ export function WorkTab({
             composer={
               <Composer
                 key={session.sessionId}
+                {...(branch ? { branchDraft: branch } : {})}
                 conversationInoperable={conversationInoperable}
                 session={session}
                 team={team}

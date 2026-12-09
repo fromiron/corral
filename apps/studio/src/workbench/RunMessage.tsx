@@ -69,6 +69,7 @@ import { markRunReviewed } from '../pages/GettingStarted.tsx';
 import { useRemembered } from '../pages/Workbench.tsx';
 import { AdviceArrival, type AdviceArrivalValue, bringAdviceIntoView } from './adviceArrival.ts';
 import { agentSummary } from './agentSummary.ts';
+import { BranchDraftAction } from './BranchDraftAction.tsx';
 import { holdPointer } from './ChatView.tsx';
 import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
@@ -870,6 +871,18 @@ export function RunMessage({
               ) : kept !== null ? (
                 <TurnActions>
                   <CopyTextButton text={kept} />
+                  {sessionId &&
+                  preservedTurn?.artifactVersionId &&
+                  preservedTurn.answer === kept ? (
+                    <BranchDraftAction
+                      sessionId={sessionId}
+                      anchor={{
+                        kind: 'answer',
+                        runId,
+                        artifactVersionId: preservedTurn.artifactVersionId,
+                      }}
+                    />
+                  ) : null}
                 </TurnActions>
               ) : null}
               {paths.said.length ? (
@@ -1239,6 +1252,18 @@ function ResultActions({
   return (
     <TurnActions>
       {text !== undefined ? <CopyTextButton text={text} /> : null}
+      {sessionId &&
+      TERMINAL_RUN_STATUSES.has(projection.status) &&
+      projection.output?.artifactVersionIds.includes(result.artifactVersionId) ? (
+        <BranchDraftAction
+          sessionId={sessionId}
+          anchor={{
+            kind: 'answer',
+            runId: projection.runId,
+            artifactVersionId: result.artifactVersionId,
+          }}
+        />
+      ) : null}
       {readable ? (
         <Tooltip content={tr('openResults')}>
           <Button

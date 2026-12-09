@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { ConversationBranchesApi } from '@corral/client';
 import type { RunSummary, SessionEntry, WorkSession } from '@corral/core';
-import { act, createContext } from 'react';
+import { act, createContext, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { projectsChanged } from '../../projects.ts';
 import { sessionRunViews } from '../panelRun.ts';
 import { SessionChat } from './SessionChat.tsx';
 import type { SessionConnection } from './SessionConnection.tsx';
@@ -22,6 +23,8 @@ type ComposerProps = {
 const fixture = vi.hoisted(() => ({
   composer: [] as ComposerProps[],
   mode: 'browser',
+  parent: null as WorkSession | null,
+  sourceRuns: [] as RunSummary[],
   connection: [] as (SessionConnection | null)[],
   workspaces: null as object | null,
   access: 'unknown' as 'unknown' | 'unlinked' | 'copy',
@@ -42,8 +45,8 @@ vi.mock('../../services.tsx', async () => {
   return {
     useServices: () => ({
       mode: fixture.mode,
-      repository: { getSession: async () => null },
-      transport: { listRuns: async () => [] },
+      repository: { getSession: async () => fixture.parent },
+      transport: { listRuns: async () => fixture.sourceRuns },
       runFor: () => store,
       sessionFor: () => store,
       retainRun: (runId: string) => {
@@ -55,6 +58,24 @@ vi.mock('../../services.tsx', async () => {
   };
 });
 vi.mock('../../pages/FilesViews.tsx', () => ({ useBinding: () => ({ binding: null }) }));
+vi.mock('@tanstack/react-router', async (original) => ({
+  ...(await original<typeof import('@tanstack/react-router')>()),
+  useRouter: () => ({ invalidate: async () => {} }),
+  useNavigate: () => async () => {},
+  Link: ({
+    children,
+    params,
+    ...props
+  }: {
+    children?: ReactNode;
+    params?: { sessionId: string };
+    className?: string;
+  }) => (
+    <a {...props} href={params ? `/sessions/${params.sessionId}` : '#'}>
+      {children}
+    </a>
+  ),
+}));
 vi.mock('../../router.tsx', () => ({ sessionRoute: { useSearch: () => fixture.search } }));
 vi.mock('../MeetingHandoff.tsx', () => ({ MeetingHandoffLinks: () => null }));
 vi.mock('../WorkFolderNotice.tsx', () => ({
@@ -84,6 +105,8 @@ vi.mock('./Composer.tsx', async () => {
 const cleanup: (() => void)[] = [];
 beforeEach(() => {
   fixture.mode = 'browser';
+  fixture.parent = null;
+  fixture.sourceRuns = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -104,6 +127,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const session = (entries: SessionEntry[] = []): WorkSession => ({
@@ -350,12 +374,36 @@ it("brings a run's item into the conversation's window: its request, or the run 
 
 it('reopens a branch after parent deletion with its fixed history and a single origin without identifiers', async () => {
   fixture.mode = 'server';
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  Element.prototype.getAnimations ??= () => [];
   const child = session();
+  vi.spyOn(ConversationBranchesApi.prototype, 'points').mockResolvedValue({
+    request: null,
+    answer: null,
+  });
   vi.spyOn(ConversationBranchesApi.prototype, 'read').mockResolvedValue({
-    sessionId: child.sessionId, projectId: child.projectId, title: child.title, sourceSessionId: 'deleted_parent_id',
-    anchor: {kind: 'answer', runId: 'opaque_parent_run', artifactVersionId: 'opaque_answer'}, inclusive: true,
-    turns: [{runId:'opaque_parent_run',request:'Fix the list',answer:'The list is fixed.',artifactVersionId:'opaque_answer',status:'succeeded', references:[]}],
-    composer: null, files:{kind:'current',source:'none',head:null,tree:null},
+    sessionId: child.sessionId,
+    projectId: child.projectId,
+    title: child.title,
+    sourceSessionId: 'deleted_parent_id',
+    anchor: { kind: 'answer', runId: 'opaque_parent_run', artifactVersionId: 'opaque_answer' },
+    inclusive: true,
+    turns: [
+      {
+        runId: 'opaque_parent_run',
+        request: 'Fix the list',
+        answer: 'The list is fixed.',
+        artifactVersionId: 'opaque_answer',
+        status: 'succeeded',
+        references: [],
+      },
+    ],
+    composer: null,
+    files: { kind: 'current', source: 'none', head: null, tree: null },
   });
   const screen = await show(child);
   expect(screen.textContent).toContain('Fix the list');
@@ -365,5 +413,46 @@ it('reopens a branch after parent deletion with its fixed history and a single o
   expect(screen.textContent).not.toContain('deleted_parent_id');
   expect(screen.textContent).not.toContain('opaque_parent_run');
   expect(screen.querySelector('h2')).toBeNull();
-  vi.restoreAllMocks();
+});
+
+it('links the living source once and names its own numbered request and selected files', async () => {
+  fixture.mode = 'server';
+  fixture.parent = { ...session(), sessionId: 'parent', title: 'Order list' };
+  fixture.sourceRuns = ['first_run', 'second_run'].map((runId, i) => ({
+    runId,
+    projectId: 'project',
+    sessionId: 'parent',
+    corralId: 'crew',
+    startedAt: `2026-11-09T00:0${i}:00Z`,
+    status: 'succeeded',
+  }));
+  const child = session();
+  vi.spyOn(ConversationBranchesApi.prototype, 'read').mockResolvedValue({
+    sessionId: child.sessionId,
+    projectId: 'project',
+    title: child.title,
+    sourceSessionId: 'parent',
+    anchor: { kind: 'request', runId: 'second_run' },
+    inclusive: false,
+    turns: [],
+    composer: { text: 'Edit this request', references: [] },
+    files: {
+      kind: 'checkpoint',
+      source: 'copy',
+      head: 'a'.repeat(40),
+      tree: 'b'.repeat(40),
+      checkpointId: 'private_checkpoint',
+      manifestHash: 'a'.repeat(64),
+    },
+  });
+  const screen = await show(child);
+  const source = screen.querySelector('a[href="/sessions/parent"]');
+  expect(source?.textContent).toBe('Order list');
+  expect(source?.parentElement?.textContent).toContain('Before request #2');
+  expect(source?.parentElement?.textContent).toContain(messages.MessageBranch.then.label);
+  expect(screen.textContent).not.toContain('private_checkpoint');
+  fixture.parent = null;
+  await act(async () => projectsChanged());
+  expect(screen.querySelector('a[href="/sessions/parent"]')).toBeNull();
+  expect(screen.textContent).toContain('Before this request');
 });

@@ -1,5 +1,8 @@
+import { ConversationBranchesApi } from '@corral/client';
 import { OpenMessageLinkContext } from '@corral/react/components';
-import type { ComponentProps } from 'react';
+import { type ComponentProps, useMemo } from 'react';
+import { BranchConversation } from '../branchData.ts';
+import { useServerApi } from '../useServerApi.ts';
 import { type SessionConnection, SessionConnectionContext } from './SessionConnection.tsx';
 import { WorkTab } from './WorkTab.tsx';
 
@@ -15,11 +18,16 @@ export function SessionChat({
   connection: SessionConnection;
   openBrowserLink?: ((href: string) => void) | undefined;
 } & ComponentProps<typeof WorkTab>) {
+  const api = useServerApi(ConversationBranchesApi);
+  const title = work.session.title;
+  const branches = useMemo(() => (api ? { api, title } : null), [api, title]);
   return (
     <SessionConnectionContext.Provider value={connection}>
       <div className="flex h-full min-h-0 flex-col">
         <OpenMessageLinkContext.Provider value={openBrowserLink}>
-          <WorkTab {...work} />
+          <BranchConversation.Provider value={branches}>
+            <WorkTab {...work} />
+          </BranchConversation.Provider>
         </OpenMessageLinkContext.Provider>
       </div>
     </SessionConnectionContext.Provider>
