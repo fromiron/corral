@@ -91,6 +91,13 @@ export function browserHandlers(
         throw new Error('Invalid preview control request');
       return tabs.changeControl(token(tabId), action, epoch);
     },
+    'browser-find': (tabId, query, step) => {
+      if (typeof query !== 'string' || !['new', 'next', 'previous'].includes(String(step)))
+        throw new Error('Invalid browser find request');
+      return tabs.find(token(tabId), query, step as 'new' | 'next' | 'previous');
+    },
+    'browser-stop-find': (tabId) => tabs.stopFind(token(tabId)),
+    'browser-screenshot': (tabId) => tabs.screenshot(token(tabId)),
     'browser-place': (tabId, box) => tabs.place(token(tabId), rect(box)),
     'browser-close': (tabId) => tabs.close(token(tabId)),
     'browser-unload': (tabId) => tabs.unload(token(tabId)),

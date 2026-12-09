@@ -464,7 +464,7 @@ it('lists shortcuts with a keycap per key, and names a key button by the keys it
       </IntlProvider>,
     );
   });
-  const cells = [...container.querySelectorAll<HTMLElement>('dd')];
+  const cells = [...container.querySelectorAll<HTMLElement>('dd button[aria-pressed], dd > span')];
   expect(cells.length).toBeGreaterThan(10);
   for (const cell of cells) {
     const caps = [...cell.querySelectorAll('kbd')].map((key) => key.textContent);
@@ -474,7 +474,7 @@ it('lists shortcuts with a keycap per key, and names a key button by the keys it
       cell.textContent,
     );
   }
-  const buttons = [...container.querySelectorAll<HTMLButtonElement>('dd button')];
+  const buttons = [...container.querySelectorAll<HTMLButtonElement>('dd button[aria-pressed]')];
   expect(buttons.length).toBeGreaterThan(5);
   for (const button of buttons)
     expect(button.getAttribute('aria-label')?.startsWith(`${button.textContent}, `)).toBe(true);

@@ -1558,6 +1558,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 projectId: session.projectId,
                                 sessionId: session.sessionId,
                               })}
+                              openBrowserLink={browserTabs?.openMessageLink}
                               connection={{ lost, retry: refresh }}
                               session={session}
                               team={team}

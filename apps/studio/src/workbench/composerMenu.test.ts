@@ -204,7 +204,7 @@ describe('composer triggers', () => {
     expect(triggerAt('@a done', 7)).toBeNull();
   });
 
-  it('offers one GitHub number pin only for `#` and a number after a space or at the start', () => {
+  it('finds a GitHub query after a space or at the start and keeps direct number pins', () => {
     expect(triggerAt('see #12', 7)).toEqual({
       kind: 'github_number',
       query: '12',
@@ -212,10 +212,15 @@ describe('composer triggers', () => {
       end: 7,
     });
     expect(triggerAt('#3', 2)).toEqual({ kind: 'github_number', query: '3', start: 0, end: 2 });
+    for (const query of ['', '12a', '0', '이슈']) {
+      expect(triggerAt('#' + query, query.length + 1)).toEqual({
+        kind: 'github_number',
+        query,
+        start: 0,
+        end: query.length + 1,
+      });
+    }
     for (const [text, caret] of [
-      ['#', 1],
-      ['#0', 2],
-      ['#12a', 4],
       ['issue#12', 8],
       ['#12 done', 8],
     ] as const)

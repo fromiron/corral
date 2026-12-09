@@ -1,3 +1,4 @@
+import type { enMessages } from '@corral/react';
 import {
   cn,
   DialogTitle,
@@ -30,7 +31,7 @@ import {
 } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
-import { useTranslations } from 'use-intl';
+import { useMessages, useTranslations } from 'use-intl';
 import { projectName } from '../projects.ts';
 import {
   SETTINGS_GROUPS,
@@ -164,22 +165,27 @@ export function SettingsNavigation({ inbox }: { inbox: number }) {
 
 /** A settings section's name, the same in the sidebar, the narrow menu and the page. */
 export function useSettingsSectionLabel() {
-  const t = useTranslations('Navigation');
-  const td = useTranslations('Desktop');
-  const h = useTranslations('Harness');
-  const r = useTranslations('Resources');
-  return (key: SettingsSection) =>
-    key === 'project-defaults'
-      ? t('projectDefaults')
-      : key === 'defaults'
-        ? t('personalDefaults')
-        : key === 'harness'
-          ? h('heading')
-          : key === 'workspace'
-            ? t('projectFolder')
-            : key === 'skills' || key === 'hooks' || key === 'mcp'
-              ? r(key)
-              : td(key);
+  const messages = useMessages() as typeof enMessages;
+  return (key: SettingsSection) => settingsSectionTitle(messages, key);
+}
+
+export function settingsSectionTitle(m: typeof enMessages, key: SettingsSection): string {
+  switch (key) {
+    case 'project-defaults':
+      return m.Navigation.projectDefaults;
+    case 'defaults':
+      return m.Navigation.personalDefaults;
+    case 'harness':
+      return m.Harness.heading;
+    case 'workspace':
+      return m.Navigation.projectFolder;
+    case 'skills':
+    case 'hooks':
+    case 'mcp':
+      return m.Resources[key];
+    default:
+      return m.Desktop[key];
+  }
 }
 
 /**

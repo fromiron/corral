@@ -819,3 +819,115 @@ it('offers no Merge into parent while a merge or rebase is in progress', async (
   expect(merging.buttons(ts('reviewContinue'))).toHaveLength(1);
   expect(mergeLinks(merging.container)).toHaveLength(0);
 });
+
+it('opens and reopens the fetched rebase review from the failed pull, writing only after confirmation', async () => {
+  const tip = { ref: 'refs/remotes/origin/release', commit: '9'.repeat(40) };
+  const git = sequenceFixture();
+  const sequence = async () => ({ ...(await git.gitSequence()), upstream: tip });
+  const gitChange = vi.fn(async (_id: string, cmd: Command) => ({
+    operationId: cmd.operationId,
+    target: copy,
+    state: 'failed',
+    kind: 'git.pull',
+    result: {
+      kind: 'error',
+      code: 'REVISION_CONFLICT',
+      reason: 'non_fast_forward',
+      message: '',
+      rebaseTarget: tip,
+      intent: { command: cmd },
+    },
+  }));
+  const advanced = vi.fn(async (_id: string, cmd: Command) => ({
+    operationId: cmd.operationId,
+    target: copy,
+    state: 'succeeded',
+    kind: 'git.rebase',
+    result: { kind: 'applied', head: MERGED, intent: { command: cmd }, sequence: null },
+  }));
+  const view = await mount({
+    gitStatus: async () => status({ upstream: { name: 'origin/release', ahead: 0, behind: 1 } }),
+    gitChange,
+    gitSequence: sequence,
+    changeGitSequence: advanced,
+    projectGitAuthor: async () => ({
+      source: 'git',
+      author: { name: 'Person', email: 'person@example.test' },
+    }),
+  });
+  await view.press(t('pull'));
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('origin/release'));
+  expect(dialog()?.textContent).toContain(tip.commit.slice(0, 7));
+  expect(advanced).not.toHaveBeenCalled();
+  const pressIn = async (label: string) => {
+    const button = [...dialog()!.querySelectorAll('button')].find(
+      (row) => row.textContent === label,
+    );
+    expect(button).toBeDefined();
+    await act(async () => button?.click());
+  };
+  await pressIn(ts('cancel'));
+  await view.press('Rebase onto origin/release');
+  await pressIn(ts('run.rebase'));
+  expect(advanced).toHaveBeenCalledExactlyOnceWith(
+    'session',
+    expect.objectContaining({
+      kind: 'rebase',
+      branch: tip.ref,
+      branchCommit: tip.commit,
+      branchSource: 'remote_tracking',
+    }),
+  );
+});
+
+it.each([false, true])(
+  'does not apply a missing or moved pull target and rereads the sequence on refresh (offered: %s)',
+  async (offered) => {
+    const original = { ref: 'refs/remotes/origin/release', commit: '1'.repeat(40) },
+      current = { ...original, commit: '2'.repeat(40) };
+    const base = sequenceFixture();
+    const sequence = vi.fn(async () => ({ ...(await base.gitSequence()), upstream: current }));
+    const writes = vi.fn();
+    const view = await mount({
+      gitStatus: async () => status({ upstream: { name: 'origin/release', ahead: 0, behind: 1 } }),
+      gitSequence: sequence,
+      gitChange: async (_id: string, c: Command) => ({
+        operationId: c.operationId,
+        target: copy,
+        state: 'failed',
+        kind: 'git.pull',
+        result: {
+          kind: 'error',
+          code: 'REVISION_CONFLICT',
+          reason: 'non_fast_forward',
+          message: '',
+          ...(offered ? { rebaseTarget: original } : {}),
+          intent: { command: c },
+        },
+      }),
+      changeGitSequence: writes,
+      projectGitAuthor: async () => ({
+        source: 'git',
+        author: { name: 'Pat', email: 'pat@example.test' },
+      }),
+    });
+    await view.press(t('pull'));
+    if (!offered) {
+      expect(view.buttons('Rebase onto origin/release')).toHaveLength(0);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    } else {
+      const dialog = () => document.querySelector('[role="dialog"]');
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain(ts('changed')));
+      expect(view.buttons(ts('run.rebase'))[0]?.disabled).toBe(true);
+      const n = sequence.mock.calls.length;
+      const refresh = [...dialog()!.querySelectorAll('button')].find(
+        (b) => b.textContent === t('refresh'),
+      );
+      await act(async () => refresh?.click());
+      await vi.waitFor(() => expect(sequence.mock.calls.length).toBeGreaterThan(n));
+      await vi.waitFor(() => expect(dialog()?.textContent).toContain(current.commit.slice(0, 7)));
+    }
+    expect(writes).not.toHaveBeenCalled();
+  },
+);

@@ -15,7 +15,7 @@ export function createDemoWorkspaces(
   repository: CorralRepository,
   transport: RuntimeTransport,
   clock: Pick<Clock, 'nowIso'>,
-): WorkspacesClient {
+) {
   const as = <T>(promise: Promise<unknown>) => promise as Promise<T>;
   const projectOf = async (sessionId: string) => {
     const session = await repository.getSession(sessionId);
@@ -37,8 +37,9 @@ export function createDemoWorkspaces(
   const noTasks = async (): Promise<never> => {
     throw new Error('Development tasks require the local server.');
   };
-  return {
-    ...demoConversationSignals(repository, transport, clock),
+  const { sessionReads, ...signals } = demoConversationSignals(repository, transport, clock);
+  const workspaces: WorkspacesClient = {
+    ...signals,
     undoSessionSettle: noGit,
     worktreeCandidates: async () => [],
     settleSession: noGit,
@@ -245,4 +246,5 @@ export function createDemoWorkspaces(
     /** The demo lists no advice, so there is no opened row to record. */
     executionOpened: async () => {},
   };
+  return { workspaces, sessionReads };
 }

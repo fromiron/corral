@@ -794,9 +794,7 @@ it('the context detail says why and does not compact without a running execution
     } as Partial<ChatWidgetModel>),
     (value) => <ContextDetail model={value} />,
   );
-  expect(container.textContent).toContain(
-    'No execution is still running, so compaction was not sent.',
-  );
+  expect(container.textContent).toContain('Send a request, then compact while it’s running.');
   expect(
     [...container.querySelectorAll('button')].some((node) =>
       node.textContent?.includes(messages.RunStatus.compactRequest),

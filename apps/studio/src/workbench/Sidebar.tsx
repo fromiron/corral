@@ -93,6 +93,7 @@ import { changePreferences, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
+import { useSidebarProjects } from './SidebarProjects.tsx';
 import {
   needsYouCount,
   sessionLiveStates,
@@ -309,6 +310,7 @@ export const Sidebar = memo(function Sidebar({
   const [editing, setEditing] = useState<WorkSession | null>(null);
   const [deleting, setDeleting] = useState<WorkSession | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const projectActions = useSidebarProjects(model.current, path, setError);
   const [busy, setBusy] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [contextRow, setContextRow] = useState<
@@ -502,7 +504,10 @@ export const Sidebar = memo(function Sidebar({
   };
 
   const projectItems = (projectId: string) => (
-    <MenuItem onClick={() => openNewMeeting(projectId)}>{shell('newMeeting')}</MenuItem>
+    <>
+      <MenuItem onClick={() => openNewMeeting(projectId)}>{shell('newMeeting')}</MenuItem>
+      {projectActions.menu(model.projects.find((project) => project.projectId === projectId))}
+    </>
   );
   const sessionItems = (session: WorkSession, working: boolean) => (
     <>
@@ -736,7 +741,7 @@ export const Sidebar = memo(function Sidebar({
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
-          <SidebarGroup>
+          <SidebarGroup {...projectActions.drop}>
             <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
             <Tooltip content={shell('newProject')}>
               <SidebarGroupAction
@@ -1084,6 +1089,7 @@ export const Sidebar = memo(function Sidebar({
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarFooter>
+      {projectActions.confirmation}
       <RenameSessionDialog
         title={editing?.title ?? null}
         busy={busy}

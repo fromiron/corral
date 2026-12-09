@@ -10,6 +10,7 @@ import type {
   ConversationGoalInput,
   ImageAttachment,
   PermissionMode,
+  RoleSkillRef,
   RunReference,
   TextAttachment,
 } from '@corral/contracts';
@@ -110,6 +111,7 @@ export const teamKeyOf = (
 ) => (team ? `${flow ? 'flow' : 'corral'}:${team.corralId}` : teamMode);
 
 export interface StartDeps {
+  invokedSkill?: RoleSkillRef;
   services: Pick<StudioServices, 'mode' | 'live' | 'startAuto'>;
   session: WorkSession;
   choice: AutoModelChoice;
@@ -222,6 +224,7 @@ async function startAuto(
         ...(refs.length ? { references: refs } : {}),
       });
   if (goal) proposed.goal = goal;
+  if (!start && deps.invokedSkill) proposed.invokedSkill = deps.invokedSkill;
   const command = commands.pending.current;
   // A completed run may change `lastEnded` before its lost start receipt is recovered.
   let body = proposed;
@@ -339,6 +342,7 @@ export interface SendDeps extends StartDeps, RecordDeps {
 }
 
 export interface SendInput {
+  invokedSkill?: RoleSkillRef;
   body: string;
   intent: SessionIntent;
   /** An instruction's delivery, a join or an interrupt; null for any other intent. */
@@ -405,13 +409,19 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     ...(attachments.length ? { attachments } : {}),
     ...(images.length ? { images } : {}),
     ...(permissionMode ? { permissionMode } : {}),
-    start: queuedStart(deps, body, permissionMode),
+    start: {
+      ...queuedStart(deps, body, permissionMode),
+      ...(input.invokedSkill ? { invokedSkill: input.invokedSkill } : {}),
+    },
   });
   const refs: RunReference[] = [...input.references, ...attachments, ...images];
   // The team is part of the request: changing it after a lost answer is a new request.
   const seed =
     autoCommandSeed(body, refs, deps.choice, teamKeyOf(team, deps.teamMode, deps.teamFlow)) +
-    (permissionMode ? `\u0000permission:${permissionMode}` : '');
+    (permissionMode ? `\u0000permission:${permissionMode}` : '') +
+    (input.invokedSkill
+      ? `\u0000skill:${input.invokedSkill.resourceHash}:${input.invokedSkill.entry}`
+      : '');
   const arrived = async (key: string, commandId: string) =>
     deps.commands.pending.current?.key === key
       ? ((await services.repository.getSession(deps.session.sessionId))?.entries.find(
@@ -473,7 +483,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         cancelError,
         request,
       } = await startNext(
-        deps,
+        input.invokedSkill ? { ...deps, invokedSkill: input.invokedSkill } : deps,
         goal?.kind === 'set' ? goal.criteria.join('\n') : body,
         commandId,
         refs,

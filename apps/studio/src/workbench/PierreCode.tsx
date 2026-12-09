@@ -169,6 +169,7 @@ export interface DiffHandle {
 export function DiffCode({
   diff,
   layout,
+  wrap = true,
   comments,
   selection = null,
   onSelection,
@@ -179,6 +180,7 @@ export function DiffCode({
 }: {
   diff: FileDiffMetadata;
   layout: 'unified' | 'split';
+  wrap?: boolean;
   comments: ReviewCommentView[];
   /** The highlighted line range, if any. */
   selection?: SelectedLineRange | null;
@@ -275,7 +277,7 @@ export function DiffCode({
         options={{
           ...codeOptions,
           unsafeCSS: `${codeOptions.unsafeCSS}\n${gutterCSS}`,
-          overflow: 'wrap',
+          overflow: wrap ? 'wrap' : 'scroll',
           theme,
           themeType,
           diffStyle: layout,

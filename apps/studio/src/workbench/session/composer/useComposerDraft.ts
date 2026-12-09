@@ -74,6 +74,7 @@ export function useComposerDraft({
   const services = useServices();
   const { repository, transport } = services;
   const [text, setText] = useState(restored.text);
+  const [skill, setSkill] = useState(restored.skill);
   const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
   const attachmentsRef = useRef<TextAttachment[]>(restored.attachments ?? []);
   const [pinTokens, setPinTokensState] = useState<Record<string, string>>(restored.pinTokens ?? {});
@@ -166,11 +167,12 @@ export function useComposerDraft({
       target: lock?.target ?? null,
       targetLabel: lock?.target ? targetLabel(lock.target) : null,
       references: [],
+      ...(skill ? { skill } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
     };
-  }, [text, lock, attachments, pinTokens, images]);
+  }, [text, lock, attachments, pinTokens, images, skill]);
   const composerDraft = useMemo(
     () => ({
       ...inputDraft,
@@ -313,6 +315,7 @@ export function useComposerDraft({
       setAttachmentEpoch((epoch) => epoch + 1);
       setAttachmentsBusy(false);
       setImagesBusy(false);
+      setSkill(undefined);
       setChosen(null);
       setLock(null);
       setText('');
@@ -403,6 +406,7 @@ export function useComposerDraft({
    * on their own tokens. The text itself is written by the caller.
    */
   const restore = (request: TakenBackRequest) => {
+    setSkill(undefined);
     setAttachments(request.attachments ?? []);
     setImages(request.images ?? []);
     restoreChips(request.text, request.references ?? []);
@@ -451,6 +455,8 @@ export function useComposerDraft({
 
   return {
     takeBack,
+    skill,
+    setSkill,
     restore,
     applyRestored,
     guardStashWrite: (onConflict: () => void) => {

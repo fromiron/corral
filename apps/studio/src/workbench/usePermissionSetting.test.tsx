@@ -20,6 +20,7 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
   const view = (): SessionPermissionSetting => ({
     permissionMode: stored,
     revision,
+    default: { mode: inherited, source: 'project' },
     effective: stored
       ? { mode: stored, source: 'conversation' }
       : { mode: inherited, source: 'project' },
@@ -66,6 +67,7 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
       revision: 1,
       permissionMode: 'legacy',
       effective: { mode: 'legacy', source: 'conversation' },
+      default: { mode: 'auto', source: 'project' },
     });
     await act(async () => {
       delayed.open();
@@ -85,6 +87,7 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
       revision: 2,
       permissionMode: null,
       effective: { mode: 'accept_edits', source: 'project' },
+      default: { mode: 'accept_edits', source: 'project' },
     });
     revision++;
     stored = 'ask';
@@ -98,6 +101,7 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
       revision: 3,
       permissionMode: 'ask',
       effective: { mode: 'ask', source: 'conversation' },
+      default: { mode: 'accept_edits', source: 'project' },
     });
     for (const [code, status] of [
       ['SCHEMA_INVALID', 400],

@@ -123,6 +123,7 @@ export interface ServerParts {
 }
 
 export interface ShellWorldOptions {
+  replyText?: string;
   /** The conversation's team; one writer by default. */
   definition?: CorralDefinition;
   /** The project has a folder connected (the demo's example folder). */
@@ -174,6 +175,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     },
     agents: new ScriptedAgentAdapter({
       turns: 1,
+      ...(options.replyText ? { reply: () => options.replyText ?? '' } : {}),
       beforeReply: (_turn, input) => (holds(input.nodeId) ? replies.wait() : Promise.resolve()),
     }),
   });
@@ -230,7 +232,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
   // As the worker answers: a failed call is a rejected promise, never a thrown error.
   const call = async (method: DemoWorkspaceMethod, ...args: unknown[]) =>
     (files[method] as unknown as (...a: unknown[]) => unknown).apply(files, args);
-  const demo = createDemoWorkspaces(call, repository, inner, clock);
+  const { workspaces: demo, sessionReads } = createDemoWorkspaces(call, repository, inner, clock);
   const server = options.server
     ? serverParts(sessionId, projectId, options.server === true ? {} : options.server)
     : null;
@@ -247,7 +249,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
     models: null,
     harnesses: null,
     live: false,
-    repository,
+    repository: { ...repository, ...sessionReads },
     promptStash: memoryPromptStash().stash,
     agents: createKeyValueAgentLibrary(window.localStorage, {
       projects: repository,

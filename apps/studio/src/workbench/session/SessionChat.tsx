@@ -1,3 +1,4 @@
+import { OpenMessageLinkContext } from '@corral/react/components';
 import type { ComponentProps } from 'react';
 import { type SessionConnection, SessionConnectionContext } from './SessionConnection.tsx';
 import { WorkTab } from './WorkTab.tsx';
@@ -8,12 +9,18 @@ import { WorkTab } from './WorkTab.tsx';
  */
 export function SessionChat({
   connection,
+  openBrowserLink,
   ...work
-}: { connection: SessionConnection } & ComponentProps<typeof WorkTab>) {
+}: {
+  connection: SessionConnection;
+  openBrowserLink?: ((href: string) => void) | undefined;
+} & ComponentProps<typeof WorkTab>) {
   return (
     <SessionConnectionContext.Provider value={connection}>
       <div className="flex h-full min-h-0 flex-col">
-        <WorkTab {...work} />
+        <OpenMessageLinkContext.Provider value={openBrowserLink}>
+          <WorkTab {...work} />
+        </OpenMessageLinkContext.Provider>
       </div>
     </SessionConnectionContext.Provider>
   );
