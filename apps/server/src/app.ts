@@ -222,7 +222,11 @@ import {
   SECURITY_HEADERS,
   Sessions,
 } from './security.ts';
-import { prepareBranchSession } from './session-branches.ts';
+import {
+  branchReservationHash,
+  prepareBranchSession,
+  recoverRequestWorkers,
+} from './session-branches.ts';
 import { conversationRun, createSessionQueue } from './session-queue.ts';
 import { SessionSearch } from './session-search.ts';
 import { SessionTriage } from './session-triage.ts';
@@ -561,7 +565,6 @@ async function createCorralServer(
   assertLoopback(host);
   const workspace = prepareWorkspace(options.workspace);
   const workerLeaseDirectory = join(workspace.root, '.corral', 'sdk-workers');
-  await recoverSdkWorkers(workerLeaseDirectory);
   const clock = options.clock ?? systemClock;
   const cliImport = new CliSessionImport(options.cliSessionImport);
   const ids = options.ids ?? new RandomIdFactory();
@@ -570,6 +573,11 @@ async function createCorralServer(
   resources.defer(() => {
     db.close();
   });
+  const recoveredWorkers = await recoverRequestWorkers(
+    db,
+    workerLeaseDirectory,
+    options.acpReviewer?.roleId,
+  );
   const corrals = new SqliteCorralRepository(db, {
     clock,
     newCorralId: () => ids.next('artifact').replace(/^art_/, 'corral_'),
@@ -655,8 +663,6 @@ async function createCorralServer(
         }
       : {}),
   });
-  // Startup has already confirmed termination of recovered SDK workers above. Only leases
-  // without unresolved file, command, or checkpoint effects may now be released.
   const now = () => clock.nowIso();
   const newFeatureId = () => ids.next('artifact');
   const externalAgents = new AgentRegistry(
@@ -797,7 +803,10 @@ async function createCorralServer(
       generate: (owner, args, profile, cancellation, referenceImages) =>
         imageGeneration.generate(owner, args, cancellation, profile, referenceImages),
     },
+    branchReservationHash: branchReservationHash(db),
     runtimeRecovery: {
+      requestSourceState: (source, unconfirmed) =>
+        recoveredWorkers(source, unconfirmed, external.protectedRuns),
       confirm: async () => {
         await recoverSdkWorkers(workerLeaseDirectory);
         files.confirmWorkerRecovery(external.protectedRuns(), null, true);
