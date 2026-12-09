@@ -7610,7 +7610,7 @@
       "mergePr": "Merge PR",
       "merge": "Merge",
       "confirmMerge": "Merge PR #{number}?",
-      "merged": "Merged",
+      "mergeCommit": "Merge commit",
       "headAtMerge": "Head at merge",
       "deleteBranch": "Delete remote branch",
       "confirmDelete": "Delete remote branch?",

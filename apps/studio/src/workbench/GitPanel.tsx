@@ -797,7 +797,6 @@ export function GitPanel({
         status?.target.kind === 'session' &&
         status.target.copyGeneration === said.rebase.target.copyGeneration ? (
           <Button
-            size="compact"
             variant="tertiary"
             className="self-start"
             onClick={() => setRemoteReview(said.rebase ?? null)}

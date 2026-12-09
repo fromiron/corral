@@ -8,12 +8,10 @@ export function CopyTextButton({
   text,
   code = false,
   label: name,
-  compact = false,
 }: {
   text: string;
   code?: boolean;
   label?: string;
-  compact?: boolean;
 }) {
   const t = useTranslations('MessageBody');
   const [feedback, setFeedback] = useState<{ text: string; status: 'copied' | 'failed' } | null>(
@@ -27,7 +25,7 @@ export function CopyTextButton({
         {/* Over a code block the button sits inside the block, so it stays small; under a
             message it takes the interface density. */}
         <Button
-          size={code || compact ? 'icon-compact' : 'icon'}
+          size={code ? 'icon-compact' : 'icon'}
           variant="ghost"
           aria-label={label}
           onClick={async () => {

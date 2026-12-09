@@ -69,7 +69,7 @@ export function WorkEntry({
   const trigger = cn(chipClass, leading && 'relative -left-2.5');
   if (view.kind === 'unavailable')
     return (
-      <Popover>
+      <Popover onOpenChange={setShown}>
         <PopoverTrigger data-work-entry="" data-unavailable="" className={cn(trigger, 'shrink-0')}>
           <GitBranch size={14} aria-hidden className="shrink-0" />
           <CircleAlert size={14} aria-hidden className="shrink-0 text-warning" />
@@ -106,7 +106,7 @@ export function WorkEntry({
       : null;
   return (
     <>
-      <Popover open={shown} onOpenChange={setShown}>
+      <Popover onOpenChange={setShown}>
         <Tooltip content={view.branch}>
           <PopoverTrigger
             data-work-entry=""

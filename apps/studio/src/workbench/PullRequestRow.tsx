@@ -347,13 +347,8 @@ export function PullRequestRow({
           </Button>
         ) : null}
         {own ? <PullRequestWakeLog wakes={wakes} /> : null}
-        {summary ? (
-          <PullRequestSettlement
-            sessionId={sessionId}
-            view={view}
-            onChanged={onChanged}
-            readOnly={!own}
-          />
+        {own && summary ? (
+          <PullRequestSettlement sessionId={sessionId} view={view} onChanged={onChanged} />
         ) : null}
         {summary ? (
           <a

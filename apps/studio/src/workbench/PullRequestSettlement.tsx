@@ -22,18 +22,14 @@ export function PullRequestSettlement({
   sessionId,
   view,
   onChanged,
-  readOnly = false,
 }: {
   sessionId: string;
   view: PullRequestView;
   onChanged(): void;
-  readOnly?: boolean;
 }) {
   const { workspaceId } = useServices();
-  const t = useTranslations('PullRequests.settlement');
   const summary = view.kind === 'open' ? view.pr : view.kind === 'none' ? view.previous : null;
   if (!summary) return null;
-  if (readOnly) return <CopyTextButton text={summary.url} label={t('copy')} compact />;
   return (
     <Actions
       key={JSON.stringify([workspaceId, sessionId, summary.number])}
@@ -94,7 +90,7 @@ function Actions({
         <span className="flex flex-wrap items-center gap-2 text-caption">
           {record?.merged ? (
             <span>
-              {t('merged')}{' '}
+              {t('mergeCommit')}{' '}
               <code title={record.merged.mergeCommit}>{shortHash(record.merged.mergeCommit)}</code>
             </span>
           ) : null}
@@ -128,7 +124,7 @@ function Actions({
           {t('mergePr')}
         </Button>
       ) : null}
-      <CopyTextButton text={url} label={t('copy')} compact />
+      <CopyTextButton text={url} label={t('copy')} />
       {failure ? (
         <span role="alert" className="text-caption text-danger">
           {failure === 'ghMissing'

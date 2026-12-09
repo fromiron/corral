@@ -389,11 +389,7 @@ function SequenceControls({
                 <p role="alert" className="text-body text-warning">
                   {t('changed')}
                   {currentTip ? (
-                    <Button
-                      size="compact"
-                      variant="tertiary"
-                      onClick={() => onRemoteRefresh?.(currentTip)}
-                    >
+                    <Button variant="tertiary" onClick={() => onRemoteRefresh?.(currentTip)}>
                       {tg('refresh')}
                     </Button>
                   ) : null}

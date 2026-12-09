@@ -7610,7 +7610,7 @@
       "mergePr": "PR 병합",
       "merge": "병합",
       "confirmMerge": "PR #{number} 병합",
-      "merged": "병합됨",
+      "mergeCommit": "병합 커밋",
       "headAtMerge": "병합 당시 head",
       "deleteBranch": "원격 브랜치 삭제",
       "confirmDelete": "원격 브랜치를 삭제하시겠습니까?",
