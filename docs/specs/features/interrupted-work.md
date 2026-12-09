@@ -4,11 +4,11 @@
 
 ## 중단의 경계
 
-Coordinator는 종료 정리 전에 원래 Run의 소유 시도, 마지막 이벤트 순번, 대화의 정리·보관 상태, 사람에게 기다리는 것, 자식과 효과의 상태를 고정한다. 서버 재시작은 새 서버 세션이 생긴 경계다. 같은 서버에서 끊긴 경우에는 어댑터·브로커가 구조화한 `provider_stream_cut`, `adapter_worker_lost`, `host_slot_lost`와 이전 소유자의 종료 증거가 있어야 한다. 슬롯 대기, 일반 실패 문구, 사람의 중지, 모델의 작업 실패는 이 증거가 될 수 없다. 어댑터는 종료 보고의 `interruption.kind`에 원인을 싣는다. Coordinator는 해당 시도와 `terminationMode`, 모델 호출·슬롯 소유자의 실제 정산 기록을 함께 검증한다. 호출의 전달 여부·사용량을 확정하지 못하면 그 시도에 그대로 기록한다.
+Coordinator는 종료 정리 전에 원래 Run의 소유 시도, 마지막 이벤트 순번, 대화의 정리·보관 상태, 사람에게 기다리는 것, 자식과 효과의 상태를 고정한다. 서버 재시작 원인 `server_restart`는 새 서버 세션이 생긴 경계다. 같은 서버에서 끊긴 경우에는 어댑터·브로커가 구조화한 `provider_stream_cut`, `adapter_worker_lost`, `host_slot_lost`와 이전 소유자의 종료 증거가 있어야 한다. 슬롯 대기, 일반 실패 문구, 사람의 중지, 모델의 작업 실패는 이 증거가 될 수 없다. 어댑터는 종료 보고의 `interruption.kind`에 원인을 싣는다. Coordinator는 해당 시도와 `terminationMode`, 모델 호출·슬롯 소유자의 실제 정산 기록을 함께 검증한다. 호출의 전달 여부·사용량을 확정하지 못하면 그 시도에 그대로 기록한다.
 
 [모델 요청 재시도](../llm-runtime.md)는 전송 전 거절이나 재전송이 안전한 실패만 같은 논리 호출 안에서 최대 두 번 다시 시도한다. 그래프에 작성한 오류 경로와 단계 재시도를 먼저 따른다. 같은 호출의 재시도가 소진된 것을 새 호출로 속여 되풀이하지 않는다. 현재 요청·워커·슬롯이 끝났고 미확인 효과 없이 새로운 대화 턴으로 일을 이을 수 있을 때만 한 번 접수한다. 앞선 시도의 확정 비용과 미확정 비용 예약은 계보 전체에 남고 후속 Run은 남은 예산을 쓴다.
 
-승인·답변·비밀·확장 입력·사람이 둔 중단점과 일시정지는 원래 대기를 유지한다. 자식만 기다리던 부모는 해당 작업자의 종료를 확인한 뒤 한 번 깨운다. 부모의 새 입력 `background_stopped`에는 끝난 자식 시도 참조와 실제 결과만 있다. 동시에 사람의 답을 기다렸다면 그 대기가 우선한다. 그래프에서 확정한 취소·기본 선택·패자·닫힌 Loop는 그대로다. 취소 확인 전에는 정리나 부모 깨우기를 진행하지 않는다. 부분 적용·불확실한 Join과 봉인 소유권은 기존 브로커가 보존한다. 후속 요청은 이미 한 분기를 다시 실행하거나 취소한 자식을 생성하지 않는다.
+승인·답변·비밀·확장 입력·사람이 둔 중단점과 일시정지는 원래 대기와 대상 참조를 기록하고 자동으로 답하거나 실행하지 않는다. 여전히 응답 가능한 대상은 그 자리에서 열고, 만료된 단발 승인·비밀은 기록에서 새 요청으로 돌아간다. 자식만 기다리던 부모는 해당 작업자의 종료를 확인한 뒤 한 번 깨운다. 부모의 새 입력에는 `background_stopped` 메모와 종료된 자식의 `taskId, executionId, attemptNo` 및 실제 결과만 있다. 동시에 사람의 답을 기다렸다면 그 대기가 우선한다. 그래프에서 확정한 취소·기본 선택·패자·닫힌 Loop는 그대로다. 취소 확인 전에는 정리나 부모 깨우기를 진행하지 않는다. 부분 적용·불확실한 Join과 봉인 소유권은 기존 브로커가 보존한다. 후속 요청은 이미 한 분기를 다시 실행하거나 취소한 자식을 생성하지 않는다.
 
 ## 판정과 접수
 
@@ -38,9 +38,9 @@ Worktree는 사본 세대·HEAD·index·작업 트리와 미정리 writer를 확
 
 ## 조회와 다음 행동
 
-인증된 `GET /api/v1/settings/recovery`는 작업공간의 `{autoResumeInterruptedRuns, revision}`을 반환한다. 기본값은 true다. CSRF 보호된 `PUT`은 `{autoResumeInterruptedRuns, expectedRevision}`을 받는다. 자동 접수 직전에도 설정을 확인한다. 끄면 자동 복구를 중지하며, 사람이 고른 체크포인트는 같은 소유권·안전 조건으로 시도할 수 있다. 다시 켜면 그 뒤에 끊기는 작업부터 적용한다.
+인증된 `GET /api/v1/settings/recovery`는 작업공간의 `{autoResumeInterruptedRuns, revision}`을 반환한다. 기본값은 true다. CSRF 보호된 `PUT`은 `{autoResumeInterruptedRuns, expectedRevision}`을 받는다. 자동 접수 직전에도 설정을 확인한다. 끄면 자동 복구를 중지하며, 별도로 유효하게 보유 중인 체크포인트는 같은 소유권·안전 조건으로 시도할 수 있다. 다시 켜면 그 뒤에 끊기는 작업부터 적용한다.
 
-`run.interrupted`가 중단 경계를 남긴다. `run.recovery_decided`는 원래 Run에 한 번 기록하며 `interruptionId, sourceRunId, ownerAttemptNo, sourceSeq, trigger, status, nextAction`을 싣는다. 계속했으면 `claimId, successorRunId, mode`를, 거절했으면 `reason`을 싣는다. 후속 `run.started.recoveryOf`는 `{interruptionId, claimId, sourceRunId, mode}`다. 인증된 `GET /api/v1/runs/:id/recovery`는 같은 연결과 `pending | continued | refused`를 반환한다. 중단이 없는 Run은 `{recovery:null}`이다. 중단된 작업의 실제 기록을 열 수 있고 거절로 새 받은 편지함 항목을 만들지 않는다. 공개 이벤트와 내보내기에는 원문 메모, 요청·명령·경로·지문을 넣지 않는다. 내보낼 때 연결된 참조는 일관되게 치환한다.
+`run.interrupted`가 중단 경계를 남긴다. `run.recovery_decided`는 원래 Run에 한 번 기록하며 `interruptionId, sourceRunId, ownerAttemptNo, sourceSeq, trigger, status, nextAction`을 싣는다. 계속했으면 `claimId, successorRunId, mode`를, 거절했으면 `reason`을 싣는다. 후속 `run.started.recoveryOf`는 `{interruptionId, claimId, sourceRunId, mode}`다. 인증된 `GET /api/v1/runs/:id/recovery`는 같은 연결과 `pending | continued | refused`를 반환한다. 응답 본문은 `{recovery}`이며 중단이 없는 Run은 `{recovery:null}`이다. 중단된 작업의 실제 기록을 열 수 있고 거절로 새 받은 편지함 항목을 만들지 않는다. 공개 이벤트와 내보내기에는 원문 메모, 요청·명령·경로·지문을 넣지 않는다. 내보낼 때 연결된 참조는 일관되게 치환한다.
 
 | reason | nextAction | 사람이 할 수 있는 일 |
 |---|---|---|
