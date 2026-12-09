@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { FileEditPreview } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
@@ -165,6 +166,15 @@ it('searches only the chosen direct folder with the same exclusions, refusing ch
   symlinkSync(join(s.path, 'only-copy.txt'), join(s.original, 'outside.txt'));
   expect(s.service.sessionFiles('s_direct')).toEqual({ mode: 'direct' });
   const result = await s.service.searchContents('s_direct', request);
+  expect(
+    FileEditPreview.safeParse({
+      target,
+      kind: 'replace',
+      requestId: 'replace',
+      replacement: '',
+      query: 'A.b',
+    }).success,
+  ).toBe(false);
   expect(result.target).toEqual(target);
   expect(result.matches.map((hit) => [hit.path, hit.range.startLine])).toEqual([
     ['only-source.txt', 2],
@@ -181,6 +191,11 @@ it('searches only the chosen direct folder with the same exclusions, refusing ch
   await s.service.configure('default', { trusted: false });
   await expect(s.service.searchContents('s_direct', request)).rejects.toMatchObject({
     code: 'CAPABILITY_DENIED',
+  });
+  await s.service.configure('default', { trusted: true });
+  renameSync(s.original, s.original + '-moved');
+  await expect(s.service.searchContents('s_direct', request)).rejects.toMatchObject({
+    code: 'TARGET_NOT_FOUND',
   });
 });
 
