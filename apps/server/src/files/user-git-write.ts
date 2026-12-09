@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import {
   GIT_IDENTITY_KEYS,
   type GitAuthor,
+  type GitHead,
   type GitWriteCommand,
   type GitWriteFailure,
   type Scheduler,
@@ -225,7 +226,7 @@ export interface GitWritePlan {
 export function planGitWrite(
   command: GitWriteCommand,
   identity: Record<string, string>,
-  head: string | null,
+  head: GitHead,
   destinationUrl?: string,
 ): GitWritePlan {
   const paths = Buffer.from(
@@ -275,7 +276,13 @@ export function planGitWrite(
   }
   if (command.kind === 'push')
     return plain(
-      ['push', command.remote, `refs/heads/${command.branch}:refs/heads/${command.branch}`],
+      [
+        'push',
+        ...(head.upstream ? [] : ['--set-upstream']),
+        '--',
+        command.remote,
+        `refs/heads/${command.branch}:refs/heads/${command.branch}`,
+      ],
       command.runHooks,
     );
   if (command.kind === 'stage')
@@ -288,7 +295,9 @@ export function planGitWrite(
     };
   if (command.kind === 'unstage')
     return {
-      args: head ? ['reset', '-q', head, ...pathspec] : ['rm', '--cached', '-q', '-r', ...pathspec],
+      args: head.oid
+        ? ['reset', '-q', head.oid, ...pathspec]
+        : ['rm', '--cached', '-q', '-r', ...pathspec],
       config: [],
       input: paths,
       signing: false,

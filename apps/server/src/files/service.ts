@@ -3703,7 +3703,7 @@ export class WorkspaceService implements FileTools {
     const root = await this.userGitRoot(scope);
     const { status, record } = await this.lease(root, async () => {
       this.userGitTarget(scope, target);
-      const status = await readUserGitStatus(root);
+      const status = await readUserGitStatus(root, { pushRemotes: true });
       this.userGitTarget(scope, target);
       if ((await this.userGitRoot(scope)) !== root)
         throw new WorkspaceError('REVISION_CONFLICT', 'the Git folder changed');
@@ -4618,7 +4618,7 @@ export class WorkspaceService implements FileTools {
           push.cleanupConfirmed = false;
           recordPush();
         }
-        const plan = planGitWrite(command, identity, status.head.oid, push.destinationUrl);
+        const plan = planGitWrite(command, identity, status.head, push.destinationUrl);
         if (command.kind === 'commit') setCommitReflogAction(plan, requestHash);
         this.documentTarget(sessionId, command.target, true);
         const live = startGitWrite(
