@@ -863,6 +863,32 @@ describe('worker lifecycle and protocol checks', () => {
     expect((await handle.waitForSettlement()).interruption?.kind).toBe('provider_stream_cut');
   });
 
+  it('fails, not cut, when the connection was refused before any response', async () => {
+    const { adapter, worker } = scriptedWorker();
+    const handle = await adapter.start(startInput(), recordingHost().host);
+    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+    await tick();
+    worker.send({
+      type: 'request_dispatched',
+      protocolVersion: PROTOCOL_VERSION,
+      executionId: 'exec_1',
+      modelCallId: 'call_1',
+    });
+    worker.send({
+      type: 'settled',
+      protocolVersion: PROTOCOL_VERSION,
+      executionId: 'exec_1',
+      outcome: 'failed',
+      error: 'Connection error.',
+      failure: { code: 'TRANSPORT', status: null, resetAt: null },
+    });
+    await tick();
+    worker.kill();
+    const settlement = await handle.waitForSettlement();
+    expect(settlement.outcome).toBe('failed');
+    expect(settlement.interruption).toBeUndefined();
+  });
+
   it('fails, never completes, when the worker exits before settling', async () => {
     const { adapter, worker } = scriptedWorker();
     const handle = await adapter.start(startInput(), recordingHost().host);
