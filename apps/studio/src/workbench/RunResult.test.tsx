@@ -427,6 +427,37 @@ it('carries what left Needs you: proposals waiting and the conversation’s revi
   expect(onOpenPanel.mock.calls).toEqual([['checks'], ['changes']]);
 });
 
+it('names a manual check once when it ran on the run’s final tree and the checks already list it', async () => {
+  const manual = bundleCheck('notes', 'pass', { match: 'end_tree' });
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [manual],
+        sessionReview: review({
+          check: {
+            verificationId: manual.verificationId,
+            name: 'notes',
+            tree: manual.tree,
+            state: 'passed',
+          },
+          integration: { integrationId: 'i', state: 'partial' },
+        }),
+      }),
+    ),
+  );
+  await open(container);
+  expect(
+    [...container.querySelectorAll('[data-testid="run-result-checks"] li')].map(
+      (check) => check.textContent,
+    ),
+  ).toEqual(['notesRunResult.tone.pass']);
+  expect(
+    [
+      ...container.querySelectorAll<HTMLElement>('[data-testid="run-result-conversation"] li > *'),
+    ].map((row) => row.textContent),
+  ).toEqual(['RunResult.reviewApply.partial']);
+});
+
 it('draws a line for a run without a folder when the conversation’s review needs a hand, and none when it does not', async () => {
   const quiet = {
     source: 'none',

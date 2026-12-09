@@ -83,8 +83,7 @@ export function ContentLaunchReview({
             <dd className="break-all font-mono">{launch.tree}</dd>
           </div>
           <div className="break-all text-caption text-muted-foreground">
-            {t('version', { hash: launch.digest })} ·{' '}
-            {'operationId' in launch.owner ? launch.owner.operationId : launch.owner.effectId}
+            {t('version', { hash: launch.digest })}
           </div>
         </dl>
       ) : null}

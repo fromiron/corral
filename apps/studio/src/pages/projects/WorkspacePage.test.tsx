@@ -1032,6 +1032,35 @@ it('says on each row only what its group does not', async () => {
   );
 });
 
+it('says a conversation active again after settling once, with one reason and not the old settled one', async () => {
+  stateFixture(async () => []);
+  const data = fixture.data as { sessions: WorkSession[]; runs: RunSummary[] };
+  data.runs = [...data.runs, ran('R', 'succeeded')];
+  data.sessions = [
+    ...data.sessions,
+    {
+      ...session('R', 'Resume the brief'),
+      updatedAt: at(9),
+      triage: {
+        settled: false,
+        reason: 'proof_approved',
+        settledAt: at(2),
+        resurfaced: { reason: 'approval', at: at(9) },
+      },
+    },
+  ];
+  const { container } = await render();
+  const text =
+    container.querySelector(`[role="tabpanel"] [data-session-row="R"] > a`)?.textContent ?? '';
+  expect(text).toContain(
+    messages.SessionTriage.resurfacedWithReason.replace(
+      '{reason}',
+      messages.SessionTriage.resurface.approval,
+    ),
+  );
+  expect(text).not.toContain(messages.SessionTriage.reason.proof_approved);
+});
+
 it('keys every state name a Needs attention row writes by the run it names', async () => {
   // C runs, and a decision of its run waits: the reason is the decision's run.
   stateFixture(async () => [{ ...inboxItem('decision', 'C'), runId: 'run_C' }]);

@@ -54,7 +54,7 @@ test('settles a conversation with an attached paste and opens an editable invest
     if (!response.ok) throw new Error(`Fixture entry failed: ${response.status}`);
   }, sessionId);
   await expect(
-    page.getByText('Active again · new failure (settled · your choice)', {
+    page.getByText('Active again · new failure', {
       exact: true,
     }),
   ).toBeVisible({ timeout: 12_000 });

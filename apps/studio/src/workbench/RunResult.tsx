@@ -568,8 +568,12 @@ function ConversationReview({
 }) {
   const t = useTranslations('RunResult');
   const review = bundle.sessionReview;
-  if (!review || (!review.check && !review.integration && !review.pullRequest)) return null;
-  const { check, integration, pullRequest } = review;
+  const listed = latestChecks(bundle.checks).some(
+    (row) => row.verificationId === review?.check?.verificationId,
+  );
+  const check = listed ? null : (review?.check ?? null);
+  const { integration = null, pullRequest = null } = review ?? {};
+  if (!check && !integration && !pullRequest) return null;
   const tone = check ? CHECK_TONE[check.state] : null;
   return (
     <ul
