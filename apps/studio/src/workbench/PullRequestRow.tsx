@@ -28,6 +28,7 @@ import {
   usePullRequestDialog,
 } from './PullRequestDialog.tsx';
 import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
+import { useGitHubTerminalLogin } from './pullRequestData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const TODAY_TIME = { timeStyle: 'short' } as const;
@@ -253,7 +254,8 @@ export function PullRequestRow({
   onChanged(): void;
 }) {
   const t = useTranslations('PullRequests');
-  const { workspaces } = useServices();
+  const { workspaces, terminals } = useServices();
+  const openLogin = useGitHubTerminalLogin(sessionId);
   const dialog = usePullRequestDialog(sessionId, onChanged);
   const [pushing, setPushing] = useState(false);
   const [pushOperation, setPushOperation] = useState(() => newId('git'));
@@ -284,7 +286,16 @@ export function PullRequestRow({
     >
       <span className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-3 gap-y-1">
         {view.kind === 'gh_missing' ? t('ghMissing') : null}
-        {view.kind === 'gh_signed_out' ? t('ghSignedOut', { command: 'gh auth login' }) : null}
+        {view.kind === 'gh_signed_out' ? (
+          <>
+            <span>{t('ghSignedOut', { command: 'gh auth login' })}</span>
+            {terminals ? (
+              <Button variant="ghost" onClick={() => void openLogin()}>
+                {t('terminalLogin')}
+              </Button>
+            ) : null}
+          </>
+        ) : null}
         {view.kind === 'read_failed' ? (
           <>
             <span>{t('readFailed')}</span>
