@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HarnessApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { HarnessApi, RestCorralRepository, TerminalsApi, WorkspacesApi } from '@corral/client';
 import { type VerificationOwner, VerificationReport, VisualCompareBlock } from '@corral/contracts';
 import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
@@ -1964,3 +1964,59 @@ it('qualifies only the settled check of the admitted copy and attempt even when 
   ).toEqual(['check_owned']);
   expect(view.checks).toHaveLength(6);
 });
+
+it('multiple terminals keep a strict Run, a current-files draft and apply to original out until both shells close', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'result.txt': 'held result' });
+  const cmd = await s.command(run);
+  const term = new TerminalsApi({ baseUrl: s.server.url, fetch: s.call });
+  const { target } = await term.list(s.sessionId);
+  assert(target);
+  const turn = s.server.coordinator.getConversationTurn(run);
+  assert(turn?.artifactVersionId);
+  const draft = (commandId: string) =>
+    s.post(s.base + '/branch-drafts', {
+      commandId,
+      anchor: { kind: 'answer', runId: run, artifactVersionId: turn.artifactVersionId },
+      files: { kind: 'current' },
+    });
+  const create = async (operationId: string) => {
+    const view = await term.create(s.sessionId, {
+      target,
+      operationId,
+      cols: 80,
+      rows: 24,
+      shellId: 'bash',
+    });
+    await vi.waitFor(
+      async () => expect((await term.read(s.sessionId, operationId)).state).toBe('running'),
+      { timeout: 20000 },
+    );
+    return view;
+  };
+  const first = await create('one_hold');
+  const blocked = async (holder: string, suffix: string) => {
+    const denied = await s.start();
+    expect(denied.status).toBe(409);
+    expect(await denied.json()).toMatchObject({
+      receipt: { error: { code: 'RUN_ALREADY_ACTIVE', owner: { kind: 'terminal', id: holder } } },
+    });
+    const deniedDraft = await draft('draft_' + suffix);
+    expect(deniedDraft.status).toBe(409);
+    expect(await deniedDraft.json()).toMatchObject({
+      error: { code: 'RUN_ALREADY_ACTIVE', owner: { id: holder } },
+    });
+    expect((await s.apply(cmd)).status).toBe(409);
+    expect(existsSync(join(s.original, 'result.txt'))).toBe(false);
+  };
+  await blocked(first.terminalId, 'first');
+  const second = await create('two_hold');
+  await blocked(first.terminalId, 'both');
+  await term.stop(s.sessionId, first.terminalId, { target, generation: first.generation });
+  await blocked(second.terminalId, 'last');
+  await term.stop(s.sessionId, second.terminalId, { target, generation: second.generation });
+  expect((await draft('open_after_terminals')).status).toBe(201);
+  expect((await s.apply(cmd)).status).toBe(201);
+  expect(readFileSync(join(s.original, 'result.txt'), 'utf8')).toBe('held result');
+  await s.finishRun();
+}, 90000);

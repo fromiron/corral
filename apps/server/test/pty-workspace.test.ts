@@ -156,10 +156,34 @@ it.skipIf(process.platform !== 'linux')(
       });
       expect((await service.readPreviewSnapshot('reader', 'a.txt'))?.toString()).toBe('before\n');
       expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('before\n');
+      const sibling = await service.terminals.create('session', {
+        ...create,
+        operationId: 'terminal_second',
+      });
+      await expect
+        .poll(() => service.terminals.get('session', sibling.terminalId).state, { timeout: 20000 })
+        .toBe('running');
       expect((await service.terminals.stop('session', terminal.terminalId, identity)).state).toBe(
         'exited',
       );
       expect(service.previewCandidates.list('session')).toEqual([]);
+      expect((await service.readDocument('session', 'a.txt')).writable).toBe(false);
+      db.prepare(
+        "INSERT INTO runs(id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id) SELECT 'later_reader',corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id FROM runs WHERE id='reader'",
+      ).run();
+      service.acquireRun('later_reader', 'session', false);
+      await service.prepareRun('later_reader');
+      expect((await service.readPreviewSnapshot('later_reader', 'a.txt'))?.toString()).toBe(
+        'before\n',
+      );
+      expect(
+        (
+          await service.terminals.stop('session', sibling.terminalId, {
+            target: create.target,
+            generation: sibling.generation,
+          })
+        ).state,
+      ).toBe('exited');
       expect((await service.readDocument('session', 'a.txt')).writable).toBe(true);
       expect(service.terminals.get('session', terminal.terminalId).exitCode).not.toBeUndefined();
     } finally {

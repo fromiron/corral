@@ -1371,3 +1371,39 @@ it.each([
     }
   },
 );
+
+it('five terminals on a shared host leave one person hold beside the writing Run', async () => {
+  const s = await setup(true);
+  const shells = [];
+  for (const id of ['first', 'second', 'third', 'fourth', 'fifth']) {
+    const shell = await s.service.terminals.create('s1', {
+      target: s.target,
+      operationId: id,
+      shellId: 'bash',
+      cols: 80,
+      rows: 24,
+    });
+    await vi.waitFor(() => expect(s.service.terminals.get('s1', id).state).toBe('running'), {
+      timeout: 20000,
+    });
+    shells.push(shell);
+  }
+  s.run('writer');
+  s.service.acquireRun('writer', 's1', true);
+  const owners = async () => (await s.service.removalPlan('s1')).owners;
+  expect(await owners()).toEqual([
+    expect.objectContaining({ id: 'writer', kind: 'run' }),
+    expect.objectContaining({ id: 'first', operation: 'terminal' }),
+  ]);
+  for (const shell of shells.slice().reverse()) {
+    await s.service.terminals.stop('s1', shell.terminalId, {
+      target: s.target,
+      generation: shell.generation,
+    });
+    expect((await owners()).filter((o) => o.operation === 'terminal')).toHaveLength(
+      shell.terminalId === 'first' ? 0 : 1,
+    );
+  }
+  expect(await owners()).toEqual([expect.objectContaining({ id: 'writer', kind: 'run' })]);
+  s.service.releaseRun('writer', true);
+}, 90000);
