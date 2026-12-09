@@ -112,6 +112,9 @@ describe('the demo result of a run', () => {
     });
     expect(demo.applyWholeCopy('session_1', command)).toEqual(receipt);
     expect(demo.runIntegration('session_1', 'op_1')).toEqual(receipt);
+    expect(demo.integrations('session_1')).toEqual([
+      expect.objectContaining({ integrationId: 'op_1', runId: 'run_1', state: 'applied' }),
+    ]);
     expect(demo.runResultBundle('session_1', 'run_1').integrations).toEqual([
       { operationId: 'op_1', runId: 'run_1', state: 'applied', revert: null },
     ]);
@@ -121,9 +124,7 @@ describe('the demo result of a run', () => {
         applyCommand(demo.wholeCopyPlan('session_1', 'run_1'), 'op_2'),
       ),
     ).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT', reason: 'nothing_to_apply' }));
-    expect(() => demo.runIntegrationRevert('session_1', 'op_1')).toThrow(
-      expect.objectContaining({ code: 'TARGET_NOT_FOUND' }),
-    );
+    expect(demo.runIntegrationRevert('session_1', 'op_1')).toBeNull();
     const reverted = demo.revertRunIntegration('session_1', 'op_1');
     expect(reverted.state).toBe('reverted');
     expect(demo.runIntegrationRevert('session_1', 'op_1')).toEqual(reverted);

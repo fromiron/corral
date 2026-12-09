@@ -393,10 +393,9 @@ export class RunIntegrations {
         .run(state === 'uncertain' ? 'partial' : state, this.clock.nowIso(), id);
     })();
   }
-  revertResult(sid: string, id: string): RunIntegrationRevert {
+  revertResult(sid: string, id: string): RunIntegrationRevert | null {
     const row = this.membership(sid, id);
-    if (!row.revert_json) throw new ResultRefusal('TARGET_NOT_FOUND');
-    return JSON.parse(row.revert_json);
+    return row.revert_json ? JSON.parse(row.revert_json) : null;
   }
   private saveRevert(result: RunIntegrationRevert) {
     this.db
@@ -420,7 +419,7 @@ export class RunIntegrations {
   }
   async revert(sessionId: string, id: string) {
     const row = this.membership(sessionId, id);
-    if (row.revert_json) return this.revertResult(sessionId, id);
+    if (row.revert_json) return JSON.parse(row.revert_json) as RunIntegrationRevert;
     if (row.state === 'applying') throw new ResultRefusal('RUN_ALREADY_ACTIVE');
     return this.guard(
       () =>

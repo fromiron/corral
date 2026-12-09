@@ -300,7 +300,10 @@ it('reviews the one launch a check is held for, then runs that check again under
   await act(async () => buttonNamed('Checks.review')?.click());
   await act(async () => {});
   expect(document.body.textContent).toContain('node check.js');
-  await act(async () => buttonNamed('SharedConfig.dialog.trust')?.click());
+  expect(document.body.textContent).toContain('SharedConfig.launch.check.title');
+  expect(document.body.textContent).not.toContain('SharedConfig.dialog.title');
+  expect(buttonNamed('SharedConfig.dialog.trust')).toBeUndefined();
+  await act(async () => buttonNamed('SharedConfig.launch.check.submit')?.click());
   await act(async () => {});
   expect(automation.trustReviewSharedConfig).toHaveBeenCalledWith('session', 'c'.repeat(64), {
     reviewRef: 'review_1',
@@ -308,7 +311,7 @@ it('reviews the one launch a check is held for, then runs that check again under
   });
   expect(verify).toHaveBeenLastCalledWith('session', 'readme', 'op_1');
   expect(container.textContent).not.toContain('Checks.needsReview');
-  expect(buttonNamed('SharedConfig.dialog.trust')).toBeUndefined();
+  expect(buttonNamed('SharedConfig.launch.check.submit')).toBeUndefined();
 });
 
 it('says a refusal with no launch to review in one line of its own words, offering no review', async () => {

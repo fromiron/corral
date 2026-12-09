@@ -80,8 +80,9 @@ export class ConversationDrafts {
       ? { ready: !!row.ready, context: JSON.parse(row.context_json) as DraftConversationContext }
       : null;
   };
-  read(id: string): ConversationBranchDraft {
+  read(id: string): ConversationBranchDraft | null {
     const row = this.row('session_id', id);
+    if (!row && this.db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(id)) return null;
     if (!row?.draft_json || !row.ready) throw refused('TARGET_NOT_FOUND');
     return JSON.parse(row.draft_json) as ConversationBranchDraft;
   }
@@ -145,7 +146,16 @@ export class ConversationDrafts {
     runId: string,
     coordinator: Coordinator,
   ): Promise<BranchMessagePoints> {
-    const { selected, inherited } = this.source(parentId, runId, coordinator);
+    const source = (() => {
+      try {
+        return this.source(parentId, runId, coordinator);
+      } catch (error) {
+        if (error instanceof ToolRefusal && error.code === 'RUN_ALREADY_ACTIVE') return null;
+        throw error;
+      }
+    })();
+    if (!source) return { request: null, answer: null };
+    const { selected, inherited } = source;
     this.files.draftFileSource(parentId);
     const point = async (anchor: BranchMessageAnchor) => ({
       anchor,

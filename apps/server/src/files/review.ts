@@ -53,6 +53,7 @@ export interface IntegrationView {
   decisionId: string;
   state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
+  runId?: string | null;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
 }
 
@@ -567,8 +568,8 @@ export class ReviewService {
       | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such integration');
     const combined = this.db
-      .prepare<[string], { state: IntegrationView['state'] }>(
-        'SELECT state FROM run_integrations WHERE id=?',
+      .prepare<[string], { state: IntegrationView['state']; run_id: string | null }>(
+        'SELECT state, run_id FROM run_integrations WHERE id=?',
       )
       .get(id);
     return {
@@ -576,6 +577,7 @@ export class ReviewService {
       decisionId: String(row.decision_id),
       state: combined?.state ?? (row.state as IntegrationView['state']),
       createdAt: String(row.created_at),
+      ...(combined ? { runId: combined.run_id } : {}),
       files: this.integrationFiles(id).map(({ path, action, outcome, detail }) => ({
         path,
         action,

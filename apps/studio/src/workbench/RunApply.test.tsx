@@ -10,12 +10,13 @@ import type {
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { RunApply, WorktreeApply } from './RunApply.tsx';
+import { LatestRunApply, RunApply, WorktreeApply } from './RunApply.tsx';
 import {
   applyReceipt,
   applyRevert,
   EARLIER,
   planFile,
+  resultBundle,
   wholeCopyPlan,
 } from './runResult.fixture.ts';
 
@@ -54,7 +55,7 @@ interface Server {
     typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationReceipt>>
   >;
   runIntegrationRevert: ReturnType<
-    typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationRevert>>
+    typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationRevert | null>>
   >;
   revertRunIntegration: ReturnType<typeof vi.fn<() => Promise<RunIntegrationRevert>>>;
 }
@@ -64,7 +65,7 @@ function server(plan: WholeCopyPlan): Server {
     wholeCopyPlan: vi.fn(async () => plan),
     applyWholeCopy: vi.fn(async (_sessionId, command) => applied(command.operationId)),
     runIntegration: vi.fn(async (_sessionId, operationId) => applied(operationId)),
-    runIntegrationRevert: vi.fn(async () => Promise.reject(absent())),
+    runIntegrationRevert: vi.fn(async () => null),
     revertRunIntegration: vi.fn(async () =>
       applyRevert('reverted', [{ path: 'own.ts', outcome: 'reverted', reason: null }]),
     ),
@@ -395,11 +396,12 @@ async function mountWorktree(
   await act(async () => {});
   return container;
 }
-const listed = (integrationId: string, state: string) => ({
+const listed = (integrationId: string, state: string, runId?: string | null) => ({
   integrationId,
   decisionId: `decision_${integrationId}`,
   state,
   createdAt: '2026-12-10T00:00:00.000Z',
+  ...(runId === undefined ? {} : { runId }),
   files: [],
 });
 
@@ -411,7 +413,7 @@ it('plans the whole worktree when no run has finished, and shows its applies old
   workspaces.runIntegrationRevert.mockImplementation(async (_session, operationId) =>
     operationId === 'cmd_old'
       ? applyRevert('reverted', [{ path: 'own.ts', outcome: 'reverted', reason: null }])
-      : Promise.reject(absent()),
+      : null,
   );
   const view = await mountWorktree(workspaces);
   expect(workspaces.wholeCopyPlan).toHaveBeenCalledWith('session', undefined);
@@ -452,4 +454,40 @@ it('offers nothing where the worktree cannot be applied, and a retry only for a 
   const failed = await mountWorktree(unread);
   expect(failed.querySelector('[role="alert"]')?.textContent).toBe('RunResult.planFailed');
   expect(named(failed, 'Files.retry')).toBeDefined();
+});
+
+it('keeps the applies made outside any run ahead of the finished run’s own, each still revertible', async () => {
+  const workspaces = {
+    ...server(wholeCopyPlan([])),
+    runResultBundle: vi.fn(async () =>
+      resultBundle({
+        integrations: [{ operationId: 'cmd_run', runId: 'run_2', state: 'applied', revert: null }],
+      }),
+    ),
+    integrations: vi.fn(async () => [
+      listed('cmd_run', 'applied', 'run_2'),
+      listed('cmd_free', 'applied', null),
+      listed('cmd_decision', 'applied'),
+    ]),
+  };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.services = { workspaces };
+  const view = document.createElement('div');
+  document.body.append(view);
+  const root = createRoot(view);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    view.remove();
+  });
+  await act(async () =>
+    root.render(<LatestRunApply sessionId="session" runId="run_2" held={false} changed={0} />),
+  );
+  await act(async () => {});
+  expect(workspaces.runIntegration.mock.calls.map((call) => call[1]).sort()).toEqual([
+    'cmd_free',
+    'cmd_run',
+  ]);
+  expect(receipts(view)).toEqual(['applied', 'applied']);
+  await press(view.querySelector<HTMLElement>('[data-testid="apply-revert"]'));
+  expect(workspaces.revertRunIntegration).toHaveBeenCalledWith('session', 'cmd_free');
 });

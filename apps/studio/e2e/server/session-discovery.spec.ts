@@ -113,7 +113,7 @@ test.describe('sidebar triage outside a project', () => {
     reachedSecond = Promise.withResolvers<void>();
   });
 
-  test('resurfaces in Needs you when a running Run records new activity', async ({
+  test('stays settled while its running Run goes on, and comes back when that Run fails', async ({
     page,
     corral,
   }) => {
@@ -141,7 +141,17 @@ test.describe('sidebar triage outside a project', () => {
       first.resolve();
       await reachedSecond.promise;
       expect(corral.server.coordinator.listRuns().map(({ status }) => status)).toEqual(['running']);
+      // A running Run's progress is not stopped work (inbox.md): the conversation stays settled.
+      const triage = async () =>
+        (await (await page.request.get(`${corral.server.url}/api/v1${sessionPath}`)).json()).triage;
+      expect(await triage()).toMatchObject({ settled: true });
+      await expect(row).toHaveCount(0);
+
+      // The Run failing is: the conversation comes back to the sidebar with that reason.
+      second.reject(new Error('Provider failed'));
+      await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('failed');
       await expect(row).toBeVisible({ timeout: 10_000 });
+      expect(await triage()).toMatchObject({ settled: false, resurfaced: { reason: 'failure' } });
     } finally {
       first.resolve();
       second.resolve();

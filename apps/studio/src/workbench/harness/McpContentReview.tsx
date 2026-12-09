@@ -10,5 +10,5 @@ export function McpContentReview({
   onClose(): void;
   onApproved(): void;
 }) {
-  return <ContentLaunchReview entryKey={`mcp:${serverId}`} {...rest} />;
+  return <ContentLaunchReview kind="mcp" entryKey={`mcp:${serverId}`} {...rest} />;
 }

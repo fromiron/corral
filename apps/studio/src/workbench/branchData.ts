@@ -1,4 +1,4 @@
-import { ApiError, ConversationBranchesApi } from '@corral/client';
+import { ConversationBranchesApi } from '@corral/client';
 import type { BranchMessagePoints, ConversationBranchDraft } from '@corral/contracts';
 import { createContext, useContext } from 'react';
 import { useProjectsVersion } from '../projects.ts';
@@ -51,12 +51,7 @@ export function useBranchDraft(sessionId: string, revision: string | number = 0)
       opened.delete(transport);
       return arrival;
     }
-    try {
-      return api ? await api.read(sessionId) : null;
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'TARGET_NOT_FOUND') return null;
-      throw error;
-    }
+    return api ? await api.read(sessionId) : null;
   });
 }
 
