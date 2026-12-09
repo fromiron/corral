@@ -505,6 +505,31 @@ it.each([true, false])(
   },
 );
 
+it('keeps what was typed before the next frame after a skill is picked', async () => {
+  const skills = ['Draft', 'Verify'].map((name, i) => ({
+    kind: 'skill',
+    name,
+    resourceHash: (i ? 'b' : 'a').repeat(64),
+    entry: name + '/SKILL.md',
+    resource: { trustedAt: '2026-01-01' },
+  }));
+  const harnesses = { entries: async () => skills, packages: async () => [] };
+  const f = await mount({ active: null, harnesses });
+  await f.type('/skill:draft');
+  await pickerOption('Draft');
+  const frames: FrameRequestCallback[] = [];
+  const nextFrame = globalThis.requestAnimationFrame;
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
+  await f.press();
+  await f.type('/skill:verify');
+  vi.stubGlobal('requestAnimationFrame', nextFrame);
+  await act(async () => {
+    for (const frame of frames.splice(0)) frame(0);
+  });
+  expect(f.box().selectionStart).toBe('/skill:verify'.length);
+  await pickerOption('Verify');
+});
+
 describe('sending while a run goes', () => {
   it('the send key joins the execution writing the answer at its next request', async () => {
     const f = await mount();
