@@ -304,3 +304,25 @@ it('preserves a new short completion when the conversation at the notification c
   expect(next.facts).toEqual([{ sessionId: kept, runId: newId, outcome: 'succeeded' }]);
   expect((await s.ok(feed + '?after=' + encodeURIComponent(next.cursor))).facts).toEqual([]);
 });
+
+it('keeps retained conversation history from a removed project out of active sidebar and completion reads', async () => {
+  const s = await fixture();
+  const { project } = await s.ok('/projects', 'POST', { name: 'Removed project' });
+  const { session } = await s.ok('/sessions', 'POST', {
+    projectId: project.projectId,
+    title: 'Retained conversation',
+  });
+  const api = s.client();
+  await api.setRunNotificationMode('notifications', 0);
+  const before = await api.runCompletions();
+  const runId = await s.run(session.sessionId, 'retained result');
+  expect((await api.sessionSidebar()).map((row) => row.sessionId)).toContain(session.sessionId);
+  await s.ok('/projects/' + project.projectId + '/commands', 'POST', {
+    type: 'remove_project',
+    commandId: 'remove_for_sidebar',
+    expectedRevision: project.revision,
+  });
+  expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded');
+  expect((await api.sessionSidebar()).map((row) => row.sessionId)).not.toContain(session.sessionId);
+  expect((await api.runCompletions(before.cursor)).facts).toEqual([]);
+});

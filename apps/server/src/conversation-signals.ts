@@ -19,7 +19,9 @@ import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 const terminal = `e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to') IN ('succeeded','failed')
   AND coalesce(json_extract(r.snapshot_json,'$.aside'),0)=0`;
 const terminalTime = "strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(e.event_json,'$.recordedAt'))";
-const fromRuns = `FROM run_events e JOIN runs r ON r.id=e.run_id JOIN ${publishedWorkSessions} s ON s.id=r.session_id JOIN projects p ON p.id=s.project_id`;
+const listedSession =
+  's.archived_at IS NULL AND s.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL AND deleted_at IS NULL)';
+const fromRuns = `FROM run_events e JOIN runs r ON r.id=e.run_id JOIN ${publishedWorkSessions} s ON s.id=r.session_id AND ${listedSession}`;
 interface ReadRow extends Omit<SessionReadState, 'unread'> {
   revision: number;
   sessionId: string;
@@ -41,9 +43,7 @@ export class ConversationSignals {
   ): SessionSidebarState[] {
     const scope = sessionId ? 's.id=?' : projectId ? 's.project_id=?' : '1';
     const value = sessionId ?? projectId;
-    const active = sidebar
-      ? 'AND s.archived_at IS NULL AND s.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)'
-      : '';
+    const active = sidebar ? `AND ${listedSession}` : '';
     const rows = this.db
       .prepare<string[], ReadRow>(`
       SELECT s.id AS sessionId,s.revision,v.opened_at AS openedAt,seen.run_id AS seenRunId,last.run_id AS latestRunId,
@@ -135,7 +135,7 @@ export class ConversationSignals {
         .prepare<[string], RunCompletionFact & { id: string; at: string }>(`
         SELECT r.session_id AS sessionId,r.id AS runId,json_extract(e.event_json,'$.payload.to') AS outcome,
           e.event_id AS id,${terminalTime} AS at ${fromRuns}
-        WHERE ${terminal} AND ${terminalTime}>=? AND s.archived_at IS NULL AND p.archived_at IS NULL
+        WHERE ${terminal} AND ${terminalTime}>=?
         ORDER BY ${terminalTime},e.rowid`)
         .all(start.at ?? '');
       const known = new Set(start.ids);

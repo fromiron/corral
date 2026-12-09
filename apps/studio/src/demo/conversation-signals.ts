@@ -64,11 +64,14 @@ export function demoConversationSignals(
   };
   return {
     async sessionSidebar(projectId?: string) {
-      const projects = projectId
-        ? [projectId]
-        : (await repository.listProjects()).filter((p) => !p.archivedAt).map((p) => p.projectId);
+      const all = await repository.listProjects();
+      if (projectId && !all.some((p) => p.projectId === projectId))
+        throw new ApiError(404, 'TARGET_NOT_FOUND', 'Project not found');
+      const projects = all.filter(
+        (p) => !p.archivedAt && (!projectId || p.projectId === projectId),
+      );
       const [sessions] = await Promise.all([
-        Promise.all(projects.map((id) => list(id))),
+        Promise.all(projects.map((p) => list(p.projectId))),
         observe(),
       ]);
       return sessions
