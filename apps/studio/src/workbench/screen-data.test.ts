@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
-import { WorkspacesApi } from '@corral/client';
+import { HttpSseTransport, WorkspacesApi } from '@corral/client';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const fetch = vi.fn<typeof globalThis.fetch>();
 const http = { baseUrl: '', fetch };
-const services = { mode: 'server', workspaces: new WorkspacesApi(http) };
+const transport = new HttpSseTransport(http);
+const services = {
+  mode: 'server',
+  workspaces: new WorkspacesApi(http),
+  goalHistory: transport.goalHistory.bind(transport),
+  controlGoal: transport.controlGoal.bind(transport),
+};
 vi.mock('../services.tsx', () => ({ useServices: () => services }));
 
 const roots: ReturnType<typeof createRoot>[] = [];
@@ -43,4 +50,33 @@ it('reads the distinct revert receipt, retains its bounded refusal and refreshes
   fetch.mockResolvedValueOnce(Response.json(receipt));
   await act(async () => readWorkspaceAgain());
   expect(result()).toEqual({ state: 'ready', value: receipt });
+});
+
+it('reads the requested goal history and sends the same revision and command on a repeated stop', async () => {
+  const mutate = {
+    type: 'stop_goal',
+    commandId: 'stop-1',
+    goalId: 'g/1',
+    expectedGoalRevision: 4,
+  } as const;
+  fetch.mockImplementation(async (url, init) => {
+    if (String(url) === '/api/v1/session') return Response.json({ csrfToken: 'fixture' });
+    if (init?.method === 'POST')
+      return Response.json(
+        { receipt: { error: { code: 'REVISION_CONFLICT', message: 'older goal' } } },
+        { status: 409 },
+      );
+    return Response.json({ head: { goalId: 'g/1', phase: 'working' }, events: [] });
+  });
+  const read = await observe(() => useGoalHistory('s/1', 'g/1', 4));
+  expect(read()).toMatchObject({ state: 'ready', value: { head: { phase: 'working' } } });
+  expect(fetch.mock.calls[0]?.[0]).toBe('/api/v1/sessions/s%2F1/goals/g%2F1');
+  const control = await observe(() => useGoalControl('s/1'));
+  for (let attempt = 0; attempt < 2; attempt++)
+    await expect(control()(mutate)).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  const sent = fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(sent.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+    ['/api/v1/sessions/s%2F1/goal/commands', mutate],
+    ['/api/v1/sessions/s%2F1/goal/commands', mutate],
+  ]);
 });
