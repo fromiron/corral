@@ -727,6 +727,7 @@ SelectSeparator.displayName = 'SelectSeparator';
 type SelectOption<T extends string> = {
   value: T;
   label: ReactNode;
+  triggerLabel?: ReactNode;
   hint?: ReactNode;
   disabled?: boolean;
   group?: string;
@@ -802,7 +803,10 @@ function OptionsSelect<T extends string>({
     <SelectRoot
       value={value ?? ''}
       onValueChange={(next) => onValueChange(next as T)}
-      items={options.map(({ value, label }) => ({ value, label }))}
+      items={options.map(({ value, label, triggerLabel }) => ({
+        value,
+        label: triggerLabel ?? label,
+      }))}
       // A chip sits among compact buttons (the composer, the top bar) and hugs its value. No size
       // takes the step of the surrounding size scope (the person's interface density).
       size={variant === 'chip' ? 'compact' : size}

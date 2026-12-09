@@ -1,8 +1,9 @@
-import { Button } from '@corral/react/components';
+import { Button, Select } from '@corral/react/components';
 import { FolderOpen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../desktop/src/browser-bridge.ts';
+import type { CliPathReceipt } from '../../desktop/src/cli-path.ts';
 import type { EditorBridge } from '../../desktop/src/editor-bridge.ts';
 import type { NotificationTarget } from './workbench/notifications.ts';
 
@@ -16,6 +17,7 @@ interface DesktopInfo {
   workspace: string;
   node: string;
   updates: boolean;
+  cliPath?: CliPathReceipt | null;
 }
 interface PreviewBridge {
   openInteractiveCanvas?(id: string): Promise<{ inertFallback: boolean }>;
@@ -32,6 +34,9 @@ interface DesktopBridge extends PreviewBridge {
   window(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   pickFolder(): Promise<string | null>;
   openWorkspace(): Promise<void>;
+  reopenWorkspace(): Promise<void>;
+  notices(): Promise<{ name: string; text: string }[]>;
+  setCliPath(action: 'install' | 'remove'): Promise<CliPathReceipt>;
   shortcuts(
     bindings: Partial<
       Record<string, { key: string; mod?: boolean; shift?: boolean; alt?: boolean }>
@@ -59,6 +64,27 @@ declare global {
 }
 export const desktop = typeof window === 'undefined' ? undefined : window.corralDesktop;
 export const previewDesktop = typeof window === 'undefined' ? undefined : window.corralDesktop;
+
+export function ReopenWorkspaceButton() {
+  const t = useTranslations('Studio');
+  const [failed, setFailed] = useState(false);
+  const bridge = window.corralDesktop;
+  return (
+    <>
+      <Button
+        variant="secondary"
+        onClick={() => {
+          if (!bridge) return window.location.reload();
+          setFailed(false);
+          void bridge.reopenWorkspace().catch(() => setFailed(true));
+        }}
+      >
+        {t(bridge ? 'reopenWorkspace' : 'retryConnection')}
+      </Button>
+      {failed ? <p role="alert">{t('connectionFailed')}</p> : null}
+    </>
+  );
+}
 
 /**
  * Double-clicking the empty top bar maximizes or restores the window, as a system title bar
@@ -101,6 +127,9 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   const t = useTranslations('Desktop');
   const [info, setInfo] = useState<DesktopInfo | null>(null);
   const [error, setError] = useState(false);
+  const [notices, setNotices] = useState<Awaited<ReturnType<DesktopBridge['notices']>>>([]);
+  const [noticeName, setNoticeName] = useState('');
+  const [pathBusy, setPathBusy] = useState(false);
   useEffect(() => {
     if (desktop) void desktop.info().then(setInfo, () => setError(true));
   }, []);
@@ -114,6 +143,21 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
   const reveal = () => {
     setError(false);
     void desktop?.revealWorkspace().catch(() => setError(true));
+  };
+  const path = info?.cliPath;
+  const linked = path?.status === 'installed' || path?.status === 'shell_unsupported';
+  const changePath = async () => {
+    if (!desktop || !info) return;
+    setPathBusy(true);
+    setError(false);
+    try {
+      const receipt = await desktop.setCliPath(linked ? 'remove' : 'install');
+      setInfo({ ...info, cliPath: receipt });
+    } catch {
+      setError(true);
+    } finally {
+      setPathBusy(false);
+    }
   };
   return (
     <>
@@ -129,6 +173,74 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
               </p>
             ) : null}
           </div>
+          {info && desktop ? (
+            <Button
+              variant="tertiary"
+              aria-expanded={Boolean(noticeName)}
+              onClick={async () => {
+                if (noticeName) return setNoticeName('');
+                setError(false);
+                try {
+                  const list = notices.length ? notices : await desktop.notices();
+                  setNotices(list);
+                  setNoticeName(list[0]?.name ?? '');
+                } catch {
+                  setError(true);
+                }
+              }}
+            >
+              {t(noticeName ? 'hideNotices' : 'viewNotices')}
+            </Button>
+          ) : null}
+        </section>
+      ) : null}
+      {noticeName ? (
+        <section className="min-w-0">
+          <Select
+            label={t('noticeFile')}
+            value={noticeName}
+            options={notices.map(({ name }) => ({ value: name, label: name }))}
+            onValueChange={setNoticeName}
+          />
+          <pre className="mt-3 whitespace-pre-wrap break-words text-body">
+            {notices.find(({ name }) => name === noticeName)?.text}
+          </pre>
+        </section>
+      ) : null}
+      {path !== undefined ? (
+        <section className="settings-row">
+          <div>
+            <h3>{t('cliCommand')}</h3>
+            {path ? (
+              <div role="status" className="break-all">
+                {path.status === 'conflict' ? (
+                  t('cliConflict', { path: path.command })
+                ) : path.status === 'shell_unsupported' ? (
+                  t('cliUnsupported', {
+                    command: path.command,
+                    target: path.target,
+                    directory: path.manualDirectory ?? '',
+                  })
+                ) : (
+                  <>
+                    <p>
+                      {t(path.status === 'installed' ? 'cliInstalled' : 'cliRemoved', {
+                        command: path.command,
+                        target: path.target,
+                      })}
+                    </p>
+                    {path.source ? <p>{t('cliSource', { path: path.source })}</p> : null}
+                    {path.pathChange ? (
+                      <p>{t('cliPathChange', { path: path.pathChange })}</p>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
+          <Button variant="tertiary" disabled={pathBusy} onClick={changePath}>
+            {t(linked ? 'removeFromPath' : 'addToPath')}
+          </Button>
         </section>
       ) : null}
       {info ? (
