@@ -1,6 +1,6 @@
 import type { WholeCopyApply } from '@corral/contracts';
 import { expect, it } from 'vitest';
-import { RunRecoveryApi, SchedulesApi, WorkspacesApi } from '../src/index.ts';
+import { RunRecoveryApi, SchedulesApi, WorkspacesApi, WorktreeCleanupApi } from '../src/index.ts';
 
 type Call = { path: string; method: string; body: unknown };
 function endpoint(reply: (call: Call) => Response = () => Response.json({})) {
@@ -93,4 +93,20 @@ it('resumes the same interrupted attempt and reports a conflicting settings revi
     manifestHash: 'a'.repeat(64),
   });
   expect(calls[3]?.body).toEqual({ expectedRevision: 5, autoResumeInterruptedRuns: false });
+});
+
+it('recovers the same cleanup receipt without changing the selected copy generation', async () => {
+  const { calls, options } = endpoint(() =>
+    Response.json({ outcome: 'kept', reasons: [{ kind: 'active_run' }] }),
+  );
+  const api = new WorktreeCleanupApi(options);
+  const command = { commandId: 'clean-1', copyGeneration: 3 };
+  for (let n = 0; n < 2; n++)
+    expect(await api.remove('p/1', 's/1', command)).toMatchObject({ outcome: 'kept' });
+  expect(calls[0]).toEqual({
+    method: 'POST',
+    path: '/api/v1/projects/p%2F1/worktree-candidates/s%2F1/remove',
+    body: command,
+  });
+  expect(calls[1]).toEqual(calls[0]);
 });

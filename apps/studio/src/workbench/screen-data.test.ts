@@ -3,6 +3,7 @@ import { HttpSseTransport, WorkspacesApi } from '@corral/client';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useWorktreeCleanupReceipts } from './cleanupData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
@@ -114,4 +115,15 @@ it('reads the bounded recovery reason and distinguishes an uninterrupted Run', a
   fetch.mockResolvedValueOnce(Response.json({ recovery: null }));
   await act(async () => readWorkspaceAgain());
   expect(read()).toEqual({ state: 'ready', value: { recovery: null } });
+});
+
+it('reads cleanup receipts from the project even when their conversation has gone', async () => {
+  vi.stubGlobal('fetch', fetch);
+  fetch.mockResolvedValueOnce(Response.json([{ sessionId: 'deleted', outcome: 'removed' }]));
+  const read = await observe(() => useWorktreeCleanupReceipts('p/1'));
+  expect(fetch.mock.calls[0]?.[0]).toBe('/api/v1/projects/p%2F1/worktree-cleanup/receipts');
+  expect(read()).toMatchObject({
+    state: 'ready',
+    value: [{ sessionId: 'deleted', outcome: 'removed' }],
+  });
 });
