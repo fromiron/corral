@@ -75,7 +75,7 @@
 - **고른 항목을 쓸 수 없을 때.** 실제 시작을 거절한다. 조용히 빼고 시작하지 않는다. 미리보기는 역할과 항목별로 원인을 돌려준다: `execution_policy_required`(정책이 없거나 `strict`), `server_missing`(등록되지 않은 연결), `server_disabled`, `server_not_selected`(정책이 그 연결을 고르지 않음), `tool_not_allowed`(정책이 그 식별자를 허용하지 않음).
 - **식별자.** `name`은 `mcp__<serverId>__`로 시작해야 한다. 어긋나면 저장을 거절한다.
 - **스냅샷.** 허용 도구에는 고른 식별자만, 프로젝트 도구 선택에는 고른 연결만 남는다. 선택으로 유효한 도구나 연결이 달라지면 스냅샷 해시가 달라진다. 선택을 명시했다는 사실만으로는 해시를 바꾸지 않는다.
-- **그대로인 것.** 연결의 신뢰와 인증은 실행 시작과 호출 직전에 지금처럼 확인한다. 모의 실행, 검토 전용 요청, 격리 모델의 MCP 거절과 codemode 중첩 호출의 승인 경로도 그대로다. 다른 역할은 자기 스냅샷에 없는 도구를 부를 수 없다.
+- **연결과 인증.** 실행 시작과 호출 직전에 [등록한 출처와 실행 내용](features/repo-config.md#execution-content-and-scope), 인증, 역할의 스냅샷을 확인한다. 연결을 더하거나 고쳐도 다른 역할의 정책, 허용 목록, 선택한 연결과 기본 하네스 바인딩을 바꾸지 않는다. 모의 실행, 검토 전용 요청, 격리 모델의 MCP 거절과 codemode 중첩 호출의 승인 경로는 각자의 계약을 따른다.
 - **실행 재정의와 브라우저 데모.** 스킬 선택과 같다.
 
 ## H4 코딩 도구와 LSP
@@ -90,8 +90,8 @@
 
 - Paddock의 고정 tree를 별도 검증 사본에서 등록 argv로 실행한다. 일반 명령/service(ABS-01)와 같은 기능으로 합치지 않는다.
 - [Proof Brief](features/proof-brief.md)의 명시적 비교 요청은 등록한 preview를 두 일회용 사본과 분리된 포트에서 실행한다. readiness와 종료를 확인하며 Paddock 쓰기 권한을 얻지 않는다.
-- tree·명령·설정·실행 fingerprint에 승인과 보고서를 묶는다. 취소·stale·실패·unknown을 pass로 바꾸지 않는다. 출력 크기·시간·프로세스 소유권과 정리를 검증한다.
-- `accept_checks`에서 선택된 등록 검사는 고정 configRevision·실행 fingerprint에 대한 신뢰가 있을 때만 묻지 않는다. 신뢰가 없으면 정확한 검사 계획을 승인받는다. host는 실행 직전 등록 명령·revision·지문을 다시 확인하고 실행 효과를 runId·executionId·attemptNo에, 보고서를 실제 검사한 tree에 묶는다.
+- 저장소에서 가져온 검사의 수동·자동 실행에는 같은 [내용 검토](features/repo-config.md#execution-content-and-scope)가 필요하다. `accept_checks`에서 역할이 선택한 검사와 현재 실행 내용이 그 검토에 일치하면 지문 승인을 따로 받지 않는다. 상위 정책의 묻기·거부도 적용한다. 사람이 직접 등록한 로컬 검사의 실행 신뢰와 1회 계획 승인은 저장소가 공급한 실행 내용을 승인할 수 없다.
+- 호스트는 접수와 실제 시작 때 대상 tree·등록 명령·revision·실행 지문을 대조한다. 검사 효과는 runId·executionId·attemptNo에, 보고서는 실제 검사한 tree에 묶는다. 로컬 검사 기록은 [실행 내용과 시작 결과](features/repo-config.md#execution-record)를 보인다. 취소·stale·실패·unknown을 pass로 바꾸지 않는다. 출력 크기·시간·프로세스 소유권과 정리를 검증한다.
 - 보고서의 실행 상태와 품질 판정은 다르다. schema 통과만으로 실제 검사 성공을 인정하지 않는다.
 
 ## H6 검토·제한된 개선·평가
@@ -105,6 +105,8 @@
 
 - 항목별 입력을 분리하고 앞 항목 성공 전 다음 항목을 시작하지 않는다. 부모 취소·깊이·소환 상한과 같은 사본의 writer 소유권을 유지한다.
 - MCP는 등록 서버·정확한 도구 allowlist·인증 binding을 사용한다. stdio 프로세스, HTTP/OAuth, probe 및 실제 실행의 수명과 취소 소유권을 구분한다.
+- 사람이 MCP 연결을 직접 추가하거나 편집하면 그 동작이 저장한 정의의 신뢰다. 연결 검사·인증·실제 호출은 별도 실행 지문 동의를 요구하지 않는다. 저장소 스크립트를 띄우는 stdio 연결은 [그 스크립트의 내용](features/repo-config.md#execution-content-and-scope)도 확인한다. 설치한 패키지가 제공한 연결은 그 패키지의 해시·신뢰·활성 상태를 확인한다. 연결을 끄거나 지우거나 신뢰를 거두면 다음 호출을 막는다. 주소·인증 범위가 바뀌면 해당 인증 바인딩을 다시 확인한다. 저장 요청을 재전송해도 철회한 신뢰는 되살아나지 않는다.
+- 개인 Hook은 [설치 검토](features/skill-library.md#계약)에서 확인한 묶음의 해시와 항목에 묶인다. 선택한 역할의 정책이 확장 실행을 허용해야 한다. Hook이 실행 중에 사람에게 요청하도록 설정한 확인은 해당 확장 입력이다.
 - 프로젝트 도구 설정에 저장소 신뢰가 필요하면 HTTP 403과 `REPOSITORY_TRUST_REQUIRED`, `recovery: { kind: "review_repository_trust" }`를 반환한다. MCP 서버를 골랐지만 하네스 정책이 허용하지 않으면 HTTP 403과 `MCP_TRUSTED_NATIVE_REQUIRED`, `recovery: { kind: "change_harness_policy", policy: "trusted-native" }`를 반환한다. 화면은 현재 프로젝트의 신뢰 설정이나 현재 하네스의 정책 설정을 연다. 거절된 요청은 설정을 바꾸지 않는다.
 - codemode의 중첩 도구도 같은 승인 경로를 사용한다. 별도 무제한 실행 엔진을 만들지 않는다. worker 상한과 host 공통 process admission을 모두 적용한다.
 - native 확장·원격 MCP의 신뢰는 코드 불변성이나 sandbox 보장이 아니다.
