@@ -175,6 +175,7 @@
     "connectionFailed": "Corral could not connect to this server. Check the connection, then try again.",
     "fillField": "Fill in this field.",
     "retryConnection": "Try again",
+    "reopenWorkspace": "Reopen workspace",
     "retry": "Try again"
   },
   "Shell": {
@@ -2944,6 +2945,18 @@
     "sidebarCollapseHint": "Click to collapse"
   },
   "Desktop": {
+    "cliSource": "App package: {path}",
+    "cliCommand": "corral command",
+    "addToPath": "Add to PATH",
+    "removeFromPath": "Remove from PATH",
+    "cliInstalled": "New terminals can run {command} → {target}.",
+    "cliRemoved": "Removed the connection from {command} to {target}.",
+    "cliPathChange": "Updated {path}.",
+    "cliConflict": "Another command already exists at {path}.",
+    "cliUnsupported": "Run {command} → {target} directly, or add {directory} to your shell’s PATH.",
+    "viewNotices": "View open-source notices",
+    "hideNotices": "Hide open-source notices",
+    "noticeFile": "Notice file",
     "conversation": "Conversation",
     "toLatest": "Jump to latest",
     "toLatestNew": "Jump to latest · New below",
