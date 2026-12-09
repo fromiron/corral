@@ -1,9 +1,11 @@
 import type { AutoRunStart } from '@corral/client';
+import type { GoalControl } from '@corral/contracts';
 
 interface PendingCommand {
   key: string;
   commandId: string;
   autoRequest?: AutoRunStart;
+  goalControl?: GoalControl;
 }
 
 /** A composer request retains its exact ID across navigation. */
