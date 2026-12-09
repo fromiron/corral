@@ -371,6 +371,14 @@ it.each([
     else s.clock.advance(tool === 'generate_image' ? profile.timeoutMs : 30000);
     finish.open();
     const outcome = await call;
+    if (tool === 'generate_image')
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: {
+          code: 'CAPABILITY_DENIED',
+          message: expect.stringContaining(stop === 'cancellation' ? 'cancelled' : 'timed out'),
+        },
+      });
     expect(outcome.ok).toBe(false);
     expect(atEffect).toEqual([1]);
     expect(s.grants()).toHaveLength(1);
@@ -387,9 +395,8 @@ it.each([
         .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId);
       expect(terminal.map((e) => e.payload)).toMatchObject([
         {
-          error: expect.stringMatching(
-            stop === 'cancellation' ? /cancelled/ : /timed out|input_timeout/,
-          ),
+          error: stop === 'cancellation' ? 'tool_cancelled' : 'tool_timeout',
+          errorCode: 'CAPABILITY_DENIED',
         },
       ]);
     }

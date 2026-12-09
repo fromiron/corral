@@ -4,6 +4,7 @@ import {
   canonicalJson,
   type EffectiveHarnessSnapshot,
   type ReviewRecipeRevision,
+  type ToolOutcome,
   type VerificationReport,
 } from '@corral/contracts';
 import {
@@ -735,7 +736,19 @@ describe('bounded review recipes (H6)', () => {
     });
   });
   it('stops identical candidate repetition instead of trusting a changed verdict', async () => {
-    const s = runtime(fixture(), { reply: () => 'Unchanged output' });
+    const refused: ToolOutcome[] = [];
+    const s = runtime(fixture(), {
+      reply: () => 'Unchanged output',
+      script: async (_input, host) => {
+        const invoke = host.invokeTool;
+        host.invokeTool = async (proposal) => {
+          const result = await invoke(proposal);
+          if (proposal.name === 'submit_result' && !result.ok) refused.push(result);
+          return result;
+        };
+        return null;
+      },
+    });
     const final = await waitForProjection(s.transport, s.runId, (p) => terminal(p.status));
     expect(final.status).toBe('failed');
     expect(
@@ -748,6 +761,12 @@ describe('bounded review recipes (H6)', () => {
     const rejected = s
       .events()
       .find((e) => e.type === 'tool.finished' && e.payload.errorCode === 'LIMIT_REACHED');
+    expect(refused).toMatchObject([
+      {
+        ok: false,
+        error: { code: 'LIMIT_REACHED', message: 'review recipe stopped: repeated_output' },
+      },
+    ]);
     expect(rejected).toMatchObject({
       type: 'tool.finished',
       payload: { error: 'tool_refused', errorCode: 'LIMIT_REACHED' },

@@ -2303,6 +2303,9 @@ describe('the work style’s permission rules hold for an advisor', () => {
     );
     expect(s.projection().status).toBe('succeeded');
     expect(outcomes).toEqual(['CAPABILITY_DENIED', 'ok']);
+    expect(s.events().filter((e) => e.type === 'tool.blocked')).toMatchObject([
+      { payload: { reason: 'policy_denied', errorCode: 'CAPABILITY_DENIED' } },
+    ]);
     expect(executed).toEqual(['notes/a.txt']);
   });
 
@@ -2312,6 +2315,9 @@ describe('the work style’s permission rules hold for an advisor', () => {
       style([{ default: 'ask', rules: [] }]),
     );
     expect(outcomes).toEqual(['CAPABILITY_DENIED']);
+    expect(s.events().filter((e) => e.type === 'tool.blocked')).toMatchObject([
+      { payload: { reason: 'mode_restricted', errorCode: 'CAPABILITY_DENIED' } },
+    ]);
     expect(executed).toEqual([]);
     expect(s.events().some((e) => e.type === 'approval.requested')).toBe(false);
     expect(

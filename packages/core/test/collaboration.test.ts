@@ -3,6 +3,7 @@ import {
   type CorralDefinition,
   isWorkAgent,
   type RunEvent,
+  type ToolOutcome,
 } from '@corral/contracts';
 import {
   collaborationCorral,
@@ -406,9 +407,18 @@ describe('questions answered by new responder tasks', () => {
 
   it('a timed-out question closes once, wakes the asker, and ignores a late reply', async () => {
     const responderGate = new Gate();
+    let answer: ToolOutcome | undefined;
     // A slow responder that answers anyway once it gets going: its answer arrives too late.
     const { transport, clock } = runtime({
       script: async (input, host) => {
+        if (input.nodeId === 'write') {
+          const invoke = host.invokeTool;
+          host.invokeTool = async (proposal) => {
+            const result = await invoke(proposal);
+            if (proposal.name === 'ask') answer = result;
+            return result;
+          };
+        }
         if (input.assignment.kind !== 'question') return null;
         await responderGate.wait();
         await host.invokeTool({
@@ -437,6 +447,11 @@ describe('questions answered by new responder tasks', () => {
         (e) => e.type === 'tool.finished' && e.payload.toolCallId === ask.payload.toolCallId,
       ),
     ).toMatchObject([{ payload: { error: 'tool_timeout', errorCode: 'TARGET_TERMINAL' } }]);
+    expect(answer).toMatchObject({
+      ok: true,
+      toolCallId: ask.payload.toolCallId,
+      result: { outcome: 'timed_out', questionId: question?.questionId },
+    });
     expect(question?.status).toBe('timed_out');
     expect(events.filter((e) => e.type === 'message.closed')).toHaveLength(1);
     expect(events.some((e) => e.type === 'message.answer_committed')).toBe(false);

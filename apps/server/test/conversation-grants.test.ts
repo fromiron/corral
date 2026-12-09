@@ -1267,7 +1267,7 @@ it('M2 offers one approval when Git is unavailable and a failed grant leaves the
 
 it('keeps a human-declined named ask on the blocked call and the diagnostic on the agent result', async () => {
   const s = await fixture();
-  await s.setPolicy({ default: 'allow', rules: [{ tool: 'read_file', action: 'ask' }] });
+  await s.setPolicy({ default: 'ask', rules: [{ tool: 'read_file', action: 'ask' }] });
   const id = await s.start(s.sessionId, { permissionMode: 'auto' });
   const call = await s.begin(id, { path: 'private/fixture.txt' }, 'read_file');
   if (!call.card) throw new Error('missing named-rule approval');
