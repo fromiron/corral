@@ -1,43 +1,26 @@
-import { ApiError, Http } from '@corral/client';
 import {
-  type PermissionMode,
-  PermissionSetting,
-  ProjectPermissionSetting,
-  SessionPermissionSetting,
-} from '@corral/contracts';
-import { useMemo, useSyncExternalStore } from 'react';
+  ApiError,
+  type PermissionSettingScope,
+  PermissionSettingsApi,
+  type PermissionSettingView,
+} from '@corral/client';
+import type { PermissionMode } from '@corral/contracts';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { sessionFetch } from '../sessionConnection.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
-export type PermissionSettingScope =
-  | { kind: 'personal' }
-  | { kind: 'project'; projectId: string }
-  | { kind: 'conversation'; sessionId: string; target?: 'worktree' };
+export type { PermissionSettingScope } from '@corral/client';
 
-type View<S extends PermissionSettingScope> = S extends { kind: 'conversation' }
-  ? SessionPermissionSetting
-  : S extends { kind: 'project' }
-    ? ProjectPermissionSetting
-    : PermissionSetting;
 const changed = 'corral:permission-settings-changed';
 
-function endpoint(scope: PermissionSettingScope) {
-  if (scope.kind === 'personal') return '/settings/permission-mode';
-  if (scope.kind === 'project')
-    return `/projects/${encodeURIComponent(scope.projectId)}/permission-mode`;
-  return `/sessions/${encodeURIComponent(scope.sessionId)}/permission-mode${scope.target ? '?target=worktree' : ''}`;
-}
-
-function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string) {
-  const schema =
-    kind === 'conversation'
-      ? SessionPermissionSetting
-      : kind === 'project'
-        ? ProjectPermissionSetting
-        : PermissionSetting;
-  const http = new Http({ baseUrl: '', fetch: sessionFetch });
+function observe<S extends PermissionSettingScope>(
+  endpoint: ReturnType<typeof PermissionSettingsApi.prototype.forScope<S>>,
+) {
   const listeners = new Set<() => void>();
-  let current: { value: View<S> | null; error: Error | null } = { value: null, error: null };
+  let current: { value: PermissionSettingView<S> | null; error: Error | null } = {
+    value: null,
+    error: null,
+  };
   let sequence = 0;
   const notify = () => {
     for (const listener of listeners) listener();
@@ -45,7 +28,7 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
   const reload = async () => {
     const seq = ++sequence;
     try {
-      const value = schema.parse(await http.json(path)) as View<S>;
+      const value = await endpoint.read();
       if (seq === sequence) current = { value, error: null };
     } catch (e) {
       if (seq === sequence)
@@ -57,6 +40,7 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
     if (event.key === changed) void reload();
   };
   return {
+    path: endpoint.path,
     read: () => current,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -83,18 +67,16 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
           new ApiError(409, 'REVISION_CONFLICT', 'Read the permission setting before saving')
         );
       try {
-        const value = schema.parse(
-          await http.json(path, {
-            method: 'POST',
-            body: JSON.stringify({ permissionMode, expectedRevision: current.value.revision }),
-          }),
-        ) as View<S>;
+        const value = await endpoint.save({
+          permissionMode,
+          expectedRevision: current.value.revision,
+        });
         ++sequence;
         current = { value, error: null };
         notify();
         window.dispatchEvent(new Event(changed));
         try {
-          localStorage.setItem(changed, JSON.stringify([path, value.revision]));
+          localStorage.setItem(changed, JSON.stringify([endpoint.path, value.revision]));
         } catch {}
         return value;
       } catch (error) {
@@ -106,8 +88,14 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
 }
 
 export function usePermissionSetting<S extends PermissionSettingScope>(scope: S) {
-  const path = endpoint(scope);
-  const store = useMemo(() => observe<S>(scope.kind, path), [scope.kind, path]);
+  const api = useMemo(() => new PermissionSettingsApi({ baseUrl: '', fetch: sessionFetch }), []);
+  const endpoint = api.forScope(scope);
+  const [held, setHeld] = useState(() => observe<S>(endpoint));
+  let store = held;
+  if (held.path !== endpoint.path) {
+    store = observe<S>(endpoint);
+    setHeld(store);
+  }
   const state = useSyncExternalStore(store.subscribe, store.read, store.read);
   return { ...state, reload: store.reload, save: store.save };
 }

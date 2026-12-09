@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import {
+  ProjectAutomationApi,
+  RestCorralRepository,
+  WorkspacesApi,
+  WorktreeCleanupApi,
+} from '@corral/client';
 import {
   type RegisteredCheck,
   type ReviewPrOrigin,
@@ -2123,3 +2128,41 @@ it('deletes all execution-review evidence owned by the conversation and preserve
   expect(tables.map((t) => rows(t, project.key))).toEqual(root);
   expect((await f.automation.reviewSharedConfig(kept!.id)).state).toBe('trusted');
 }, 90000);
+
+it('worktree cleanup removes the reviewed PR copy only after observing its pinned head merged', async () => {
+  const f = await fixture();
+  const id = (await f.create()).body.session.sessionId;
+  const cleanup = new WorktreeCleanupApi({ baseUrl: f.server.url, fetch: f.call });
+  const enable = async () => {
+    const settings = await cleanup.settings();
+    await cleanup.save({ ...settings, rules: { ...settings.rules, worktreeOnMerge: true } });
+  };
+  expect(await f.api.pullRequest(id, true)).toMatchObject({ pr: { state: 'open' } });
+  await enable();
+  await vi.waitFor(
+    async () =>
+      expect(await cleanup.receipts('default')).toContainEqual(
+        expect.objectContaining({
+          sessionId: id,
+          outcome: 'kept',
+          reasons: [{ kind: 'not_merged' }],
+        }),
+      ),
+    { timeout: 10000 },
+  );
+  f.pr.state = 'MERGED';
+  expect(await f.api.pullRequest(id, true)).toMatchObject({
+    pr: { state: 'merged', headSha: f.head },
+  });
+  await enable();
+  await vi.waitFor(
+    async () => {
+      const receipts = await cleanup.receipts('default');
+      expect(receipts.length).toBeGreaterThanOrEqual(2);
+      expect(receipts[0]).toMatchObject({ sessionId: id, rule: 'pr_merged', outcome: 'removed' });
+    },
+    { timeout: 10000 },
+  );
+  expect(await f.api.worktree(id)).toBeNull();
+  expect((await f.sessions.getSession(id))?.reviewPrOrigin?.headSha).toBe(f.head);
+}, 60000);

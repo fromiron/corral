@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { PullRequestWakeEvent } from '@corral/contracts';
 import type { NewSessionEntry, SessionResult, WorkSession } from '@corral/core';
 import { type Db, MIGRATIONS, openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { FakeClock, Gate } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
 import { PullRequestWatcher, type WatchedPr } from '../src/pull-requests/watch.ts';
 import { SessionSearch } from '../src/session-search.ts';
@@ -45,6 +45,7 @@ async function setup(
   options: {
     started?: boolean;
     failSave?: () => boolean;
+    read?: () => Promise<boolean>;
     startedFirst?: boolean;
     db?: Db;
     sessionId?: string;
@@ -109,6 +110,7 @@ async function setup(
       return dismissed.ok;
     },
     read: async (id) => {
+      if (options.read) return options.read();
       if (branch) await watcher.observe(id, contextOf(branch), listed, 'server', openOf(listed));
     },
     branch: async () => branch,
@@ -837,4 +839,26 @@ it('excludes review sessions from registration, restart polling, wake enqueue an
   expect(restarted.watcher.inboxItems(await f.repository.listSessions('default'))).toEqual([]);
   restarted.watcher.close();
   f.db.close();
+});
+
+it('finishes an in-flight PR read after server shutdown without writing a watch failure', async () => {
+  const pending = new Gate();
+  const started = new Gate();
+  const f = await setup({
+    read: async () => {
+      started.open();
+      await pending.wait();
+      return false;
+    },
+  });
+  await f.screen(pr());
+  const session = await f.repository.getSession(f.sessionId);
+  if (!session) throw new Error('Missing session');
+  await f.watcher.setCommentWatch(session, 12, true);
+  const read = f.watcher.onRunEnded(f.sessionId);
+  await started.wait();
+  f.watcher.close();
+  f.db.close();
+  pending.open();
+  await expect(read).resolves.toBeUndefined();
 });

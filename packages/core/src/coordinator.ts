@@ -1,4 +1,13 @@
-import type { LoopRoundStart, McpChallenge, StepStart } from '@corral/contracts';
+import type {
+  LoopRoundStart,
+  McpChallenge,
+  RecoveryDecision,
+  RecoveryOf,
+  RecoveryReason,
+  RecoveryTrigger,
+  StepStart,
+  TransientInterruption,
+} from '@corral/contracts';
 import {
   type AdvisorReviewRequest,
   type AgentAdapter,
@@ -188,6 +197,7 @@ import {
   decodeContextCheckpoint,
   encodeContextCheckpoint,
 } from './context-checkpoint.ts';
+import { ConversationGoals, type GoalStore, type GoalWork } from './conversation-goal.ts';
 import { ConversationGrants, sameGrantKey } from './conversation-grants.ts';
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
@@ -229,6 +239,14 @@ import {
 } from './queued-steering.ts';
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { queueSteeringOffer, type SessionEntry, type WorkSession } from './repository/index.ts';
+import {
+  backgroundStopped,
+  continuationInputs,
+  continuationLimitReached,
+  type InterruptedWork,
+  interruptedWork,
+  type RestartContinuations,
+} from './restart-continuation.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
@@ -277,6 +295,7 @@ import {
   FALLBACK_OUTPUT_TOKENS,
   type UsageRecordView,
   usageRecordChanges,
+  usageTotals,
 } from './usage.ts';
 
 // The single place domain state is decided. A command is validated and
@@ -464,8 +483,13 @@ export interface FileTools {
     check: () => void,
   ): Promise<Receipt['joinApply']>;
   meetingReadsAllowed?(sessionId: string): boolean;
-  acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
-  prepareRun?(runId: string): Promise<void>;
+  acquireRun?(
+    runId: string,
+    sessionId: string | undefined,
+    writer: boolean,
+    predecessorRunId?: string,
+  ): void;
+  prepareRun?(runId: string, freshContinuation?: boolean): Promise<void>;
   recordRunTarget?(runId: string, sessionId: string): void;
   captureRunEnd?(runId: string): Promise<string | null> | undefined;
   recordRunEnd?(runId: string, tree: string | null): void;
@@ -659,6 +683,8 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  continuations?: RestartContinuations;
+  goalStore?: GoalStore;
   queueSteering?: QueueSteeringStore;
   permissionDefaults?(sessionId?: string, plannedWorktree?: boolean): PermissionDefaults;
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
@@ -851,6 +877,8 @@ interface RecipeRun {
   failureSignature?: string;
 }
 interface LiveRun {
+  continuationInputs?: ResolvedInput[];
+  interruptions?: Map<string, TransientInterruption>;
   preparingSplits: Set<string>;
   applyingJoins: Map<string, Promise<void>>;
   stepWorkspaces: Map<string, WorkspaceRef>;
@@ -1227,6 +1255,7 @@ class ConversationGrantExpired extends ToolRefusal {
 }
 
 export class Coordinator {
+  readonly goals?: ConversationGoals;
   private readonly queueSteering: CoordinatorDeps['queueSteering'];
   private readonly conversationGrants: ConversationGrants;
   private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
@@ -1262,6 +1291,7 @@ export class Coordinator {
   private readonly previewTools: CoordinatorDeps['previewTools'];
   private readonly harnesses: HarnessResolver | undefined;
   private readonly runtimeRecovery: CoordinatorDeps['runtimeRecovery'];
+  private readonly continuations: RestartContinuations | undefined;
   private readonly branchReservationHash: CoordinatorDeps['branchReservationHash'];
   private readonly preparingBranches = new Map<
     string,
@@ -1326,10 +1356,12 @@ export class Coordinator {
     this.previewTools = deps.previewTools;
     this.harnesses = deps.harnesses;
     this.runtimeRecovery = deps.runtimeRecovery;
+    this.continuations = deps.continuations;
     this.branchReservationHash = deps.branchReservationHash;
     this.gates = resolveGates(deps.admission);
     this.observers = deps.admission?.observers ?? [];
     this.onRunEnded = deps.onRunEnded;
+    if (deps.goalStore) this.goals = new ConversationGoals(deps.goalStore, this.clock);
     this.onDirectivesExpired = deps.onDirectivesExpired;
     this.recover();
   }
@@ -1619,11 +1651,24 @@ export class Coordinator {
   async runtimeCheckpoints(runId: string): Promise<RuntimeCheckpointView[]> {
     const source = this.store.getRun(runId);
     if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'no such Run');
+    const pending = this.continuations?.pending(runId)[0];
+    const reason = pending ? this.continuationRefusal(source, pending) : null;
     const views: RuntimeCheckpointView[] = [];
     for (const record of Object.values(source.projection.runtimeCheckpoints ?? {}).reverse()) {
       try {
+        const checkpoint = this.loadRuntimeCheckpoint(runId, record.checkpointId);
         views.push(
-          await this.runtimeCheckpointView(this.loadRuntimeCheckpoint(runId, record.checkpointId)),
+          pending
+            ? {
+                ...record,
+                sourceSeq: source.projection.lastSeq,
+                createdAt: checkpoint.manifest.createdAt,
+                runtime: checkpoint.manifest.runtime,
+                ready: reason === null,
+                blockers: reason ? [reason] : [],
+                limits: source.projection.limits ?? source.snapshot.definition.limits,
+              }
+            : await this.runtimeCheckpointView(checkpoint),
         );
       } catch {
         views.push({
@@ -1645,9 +1690,68 @@ export class Coordinator {
     return views;
   }
 
+  resumeInterruptedRun(request: {
+    sourceRunId: string;
+    commandId: string;
+    expectedSourceSeq: number;
+    checkpointId?: string;
+    manifestHash?: string;
+  }): StartRunResult {
+    const { sourceRunId, commandId } = request;
+    const hash = hashOf({ type: 'resume_runtime', ...request });
+    const prior = this.store.getCommand(START_SCOPE, commandId);
+    if (prior)
+      return prior.payloadHash === hash
+        ? { runId: prior.runId, receipt: prior.receipt }
+        : { runId: null, receipt: conflict(commandId, prior.receipt.runId) };
+    if (this.branchOwnsCommand(commandId))
+      return { runId: null, receipt: conflict(commandId, 'none') };
+    const refuse = (code: CommandError['code']): StartRunResult => {
+      const result = {
+        runId: null,
+        receipt: rejected(commandId, sourceRunId, { code, message: code }),
+      };
+      this.recordStart({ ...result, payloadHash: hash });
+      return result;
+    };
+    const source = this.store.getRun(sourceRunId);
+    let decision = this.continuations?.read(sourceRunId);
+    if (!source || !decision) return refuse('TARGET_NOT_FOUND');
+    if (
+      request.checkpointId &&
+      source.projection.runtimeCheckpoints?.[request.checkpointId]?.manifestHash !==
+        request.manifestHash
+    )
+      return refuse('REVISION_CONFLICT');
+    if (request.expectedSourceSeq !== source.projection.lastSeq) {
+      const event = this.store.readEvents(sourceRunId, request.expectedSourceSeq, 1)[0];
+      if (decision.status === 'pending' || event?.type !== 'run.recovery_decided')
+        return refuse('REVISION_CONFLICT');
+    }
+    if (decision.status === 'pending') {
+      this.continueInterruptedRun(sourceRunId, request.checkpointId);
+      decision = this.continuations!.read(sourceRunId);
+    }
+    if (decision?.status !== 'continued') return refuse('CAPABILITY_DENIED');
+    const canonical = this.store.getCommand(START_SCOPE, this.continuationCommandId(sourceRunId))!;
+    this.persist(() =>
+      this.store.putCommand({
+        scope: START_SCOPE,
+        commandId,
+        payloadHash: hash,
+        receipt: canonical.receipt,
+        runId: canonical.runId,
+        directiveId: null,
+      }),
+    );
+    return { runId: canonical.runId, receipt: canonical.receipt };
+  }
+
   async resumeRuntime(raw: ResumeRuntimeRequest): Promise<StartRunResult> {
     const request = ResumeRuntimeRequest.parse(raw),
       requestHash = hashOf({ type: 'resume_runtime', ...request });
+    const auto = this.continuations?.read(request.sourceRunId);
+    if (auto && auto.status !== 'refused') return this.resumeInterruptedRun(request);
     const prior = this.store.getCommand(START_SCOPE, request.commandId);
     if (prior)
       return prior.payloadHash === requestHash
@@ -1702,7 +1806,7 @@ export class Coordinator {
               : {}),
             ...(recovery.source.sessionId ? { sessionId: recovery.source.sessionId } : {}),
           },
-          { ...recovery, requestHash },
+          { recovery: { ...recovery, requestHash } },
         );
       });
     } catch (error) {
@@ -2111,8 +2215,7 @@ export class Coordinator {
               : {}),
             sessionId: prepared.sessionId,
           },
-          undefined,
-          { ...branch, requestHash },
+          { branch: { ...branch, requestHash } },
         );
       };
       return await this.withFileRestore(
@@ -2178,18 +2281,17 @@ export class Coordinator {
       sessionHarness?: HarnessBindingRef | null;
       meetingHandoff?: RunSnapshot['meetingHandoff'];
       scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
+      goalWork?: GoalWork;
     },
   ): StartRunResult {
-    return this.startRunWithRecovery(
-      raw,
-      undefined,
-      undefined,
+    return this.startRunWithRecovery(raw, {
       preparedModels,
       forkBranch,
-      flow?.sessionHarness ?? undefined,
-      flow?.meetingHandoff,
-      flow?.scheduledOccurrence,
-    );
+      sessionHarness: flow?.sessionHarness ?? undefined,
+      handoff: flow?.meetingHandoff,
+      scheduledOccurrence: flow?.scheduledOccurrence,
+      goalWork: flow?.goalWork,
+    });
   }
 
   /** Reuse only a completed, matching participant context. Otherwise the meeting sends its full posted history. */
@@ -2253,13 +2355,27 @@ export class Coordinator {
 
   private startRunWithRecovery(
     raw: StartRunRequest | CreateRunRequest,
-    recovery?: ReturnType<Coordinator['loadRuntimeCheckpoint']> & { requestHash: string },
-    branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string },
-    preparedModels?: Record<string, ModelProfileSnapshot>,
-    forkBranch?: ForkBranch,
-    sessionHarness?: HarnessBindingRef,
-    handoff?: RunSnapshot['meetingHandoff'],
-    scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'],
+    {
+      recovery,
+      branch,
+      preparedModels,
+      forkBranch,
+      sessionHarness,
+      handoff,
+      continuation,
+      scheduledOccurrence,
+      goalWork,
+    }: {
+      recovery?: ReturnType<Coordinator['loadRuntimeCheckpoint']> & { requestHash: string };
+      branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string };
+      preparedModels?: Record<string, ModelProfileSnapshot>;
+      forkBranch?: ForkBranch;
+      sessionHarness?: HarnessBindingRef;
+      handoff?: RunSnapshot['meetingHandoff'];
+      scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
+      goalWork?: GoalWork;
+      continuation?: { work: InterruptedWork; mode: RecoveryOf['mode']; source: StoredRun };
+    },
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -2317,6 +2433,12 @@ export class Coordinator {
       return { runId: null, receipt };
     };
 
+    if (goalWork) {
+      if (!this.goals || !request.sessionId)
+        return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
+      const error = this.goals.check(request.sessionId, request.commandId, goalWork);
+      if (error) return refuse(error);
+    }
     if (
       (this.restoringFiles && !recovery && !branch) ||
       (this.restoringScopes.size > 0 &&
@@ -2449,7 +2571,7 @@ export class Coordinator {
       }
     }
     const autoRoute = 'autoRoute' in request ? request.autoRoute : undefined;
-    const original = recovery?.source ?? branch?.source ?? forkSource;
+    const original = recovery?.source ?? branch?.source ?? forkSource ?? continuation?.source;
     const authoredRequest = original
       ? portableRequest(original.snapshot)
       : (resolved.definition as CorralDefinition | undefined)?.input?.brief;
@@ -2542,15 +2664,16 @@ export class Coordinator {
       return refuse({ code: 'GRAPH_INVALID', message });
     }
     const requiredReviewSources = {
-      ...(recovery?.source ?? branch?.source)?.snapshot.requiredReviewSources,
+      ...(recovery?.source ?? branch?.source ?? continuation?.source)?.snapshot
+        .requiredReviewSources,
       ...planned.requiredReviewSources,
     };
     const sharedOutriderNodeIds =
       planned.sharedOutriderNodeIds ??
-      (recovery?.source ?? branch?.source)?.snapshot.sharedOutriderNodeIds;
+      (recovery?.source ?? branch?.source ?? continuation?.source)?.snapshot.sharedOutriderNodeIds;
     const artifactReviewNodeIds =
       planned.artifactReviewNodeIds ??
-      (recovery?.source ?? branch?.source)?.snapshot.artifactReviewNodeIds;
+      (recovery?.source ?? branch?.source ?? continuation?.source)?.snapshot.artifactReviewNodeIds;
     for (const [roleId, override] of Object.entries(request.roleOverrides ?? {})) {
       const role = planned.definition.roles.find((role) => role.id === roleId);
       if (!role)
@@ -3007,6 +3130,17 @@ export class Coordinator {
       return refuse({ code: 'CAPABILITY_DENIED', message: 'branch model or resources changed' });
     const runId = this.ids.next('run');
     const definition = planned.definition;
+    const scheduledGoalRoles = goalWork
+      ? definition.nodes.flatMap((node) =>
+          node.type === 'agent' && node.invocation === 'scheduled'
+            ? definition.roles.filter((role) => role.id === node.roleId)
+            : [],
+        )
+      : [];
+    const judge =
+      scheduledGoalRoles.find((role) => role.outputContract === 'review') ?? scheduledGoalRoles[0];
+    if (goalWork && !judge)
+      return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
     const carried = fork?.carried.map((copy) => ({
       ...copy,
       artifactVersionIds: copy.texts.map(() => this.ids.next('artifact_version')),
@@ -3050,6 +3184,13 @@ export class Coordinator {
           Boolean(harness.projectTools?.checkIds?.length) ||
           harness.allowedTools.includes('codemode'),
       );
+    const acquireFiles = () =>
+      this.files?.acquireRun?.(
+        runId,
+        aside ? undefined : request.sessionId,
+        writesFiles,
+        continuation?.work.sourceRunId,
+      );
     let trustedCheckFingerprints: string[] = [];
     try {
       if (permissionMode === 'accept_checks') {
@@ -3067,7 +3208,7 @@ export class Coordinator {
         trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
           policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
         );
-      this.files?.acquireRun?.(runId, aside ? undefined : request.sessionId, writesFiles);
+      if (!continuation) acquireFiles();
     } catch (error) {
       return refuse(
         error instanceof ToolRefusal
@@ -3086,6 +3227,9 @@ export class Coordinator {
         : undefined) ??
       handoff;
     const snapshot: RunSnapshot = {
+      ...(continuation
+        ? { recoveryOf: { sourceRunId: continuation.work.sourceRunId, mode: continuation.mode } }
+        : {}),
       ...(meetingHandoff ? { meetingHandoff } : {}),
       ...(trustedCheckFingerprints.length ? { trustedCheckFingerprints } : {}),
       ...(sharedOutriderNodeIds?.length ? { sharedOutriderNodeIds } : {}),
@@ -3210,7 +3354,7 @@ export class Coordinator {
     const { events, projection } = this.prepare(run, [
       {
         type: 'run.started',
-        actor: USER,
+        actor: continuation ? RUNTIME : USER,
         commandId: request.commandId,
         payload: {
           corralId: definition.id,
@@ -3253,6 +3397,7 @@ export class Coordinator {
           ...(scheduledOccurrence ? { scheduledOccurrence } : {}),
           ...(snapshot.meeting ? { meeting: snapshot.meeting } : {}),
           ...(snapshot.aside ? { aside: true as const } : {}),
+          ...(snapshot.recoveryOf ? { recoveryOf: snapshot.recoveryOf } : {}),
           ...(snapshot.resumedFrom ? { resumedFrom: snapshot.resumedFrom } : {}),
           ...(snapshot.branchedFrom ? { branchedFrom: snapshot.branchedFrom } : {}),
         },
@@ -3285,72 +3430,96 @@ export class Coordinator {
       relatedEventIds: started ? [started.eventId] : [],
     };
     try {
-      this.persist(() => {
-        this.store.insertRun({
-          runId,
-          snapshot,
-          projection: emptyProjection(runId),
-          sessionId: request.sessionId ?? null,
-        });
-        if (request.sessionId) this.files?.recordRunTarget?.(runId, request.sessionId);
-        this.write(runId, events, projection);
-        for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
-          this.store.putArtifactText(runId, source.sourceRef, source.text);
-        if (meetingContext)
-          this.store.putArtifactText(runId, 'meeting_context', canonicalJson(meetingContext));
-        if (conversation)
+      this.persist(
+        () => {
+          this.store.insertRun({
+            runId,
+            snapshot,
+            projection: emptyProjection(runId),
+            sessionId: request.sessionId ?? null,
+          });
+          if (request.sessionId) this.files?.recordRunTarget?.(runId, request.sessionId);
+          if (goalWork && request.sessionId && judge)
+            this.goals!.started(request.sessionId, runId, goalWork, {
+              roleId: judge.id,
+              modelProfile: judge.modelProfile,
+            });
+          this.write(runId, events, projection);
+          if (continuation) {
+            this.writeRecoveryDecision({
+              sourceRunId: continuation.work.sourceRunId,
+              trigger: continuation.work.trigger,
+              status: 'continued',
+              mode: continuation.mode,
+              successorRunId: runId,
+            });
+          }
+          for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
+            this.store.putArtifactText(runId, source.sourceRef, source.text);
+          if (meetingContext)
+            this.store.putArtifactText(runId, 'meeting_context', canonicalJson(meetingContext));
+          if (conversation)
+            this.store.putArtifactText(
+              runId,
+              SESSION_CONVERSATION,
+              canonicalJson(conversation.conversation),
+            );
+          const handoffBody =
+            handoffPacket?.text ??
+            (conversation?.provenance.handoff
+              ? this.continuedHandoff(conversation.provenance.handoff)?.text
+              : undefined);
+          if (handoffBody !== undefined)
+            this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffBody);
+          if (recovery && snapshot.resumedFrom)
+            this.store.putArtifactText(
+              runId,
+              snapshot.resumedFrom.contextRef,
+              canonicalJson(recovery.state),
+            );
+          if (branch?.state && snapshot.branchedFrom?.contextRef)
+            this.store.putArtifactText(
+              runId,
+              snapshot.branchedFrom.contextRef,
+              canonicalJson(branch.state),
+            );
+          for (const image of images)
+            this.store.putArtifactText(runId, image.imageId, canonicalJson(image));
+          for (const copy of carried ?? [])
+            for (const [index, id] of copy.artifactVersionIds.entries())
+              this.store.putArtifactText(runId, id, copy.texts[index] ?? '');
           this.store.putArtifactText(
             runId,
-            SESSION_CONVERSATION,
-            canonicalJson(conversation.conversation),
+            snapshot.criteriaVersionId,
+            definition.input.criteria.join('\n'),
           );
-        const handoffBody =
-          handoffPacket?.text ??
-          (conversation?.provenance.handoff
-            ? this.continuedHandoff(conversation.provenance.handoff)?.text
-            : undefined);
-        if (handoffBody !== undefined)
-          this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffBody);
-        if (recovery && snapshot.resumedFrom)
-          this.store.putArtifactText(
+          this.store.putCommand({
+            scope: START_SCOPE,
+            commandId: request.commandId,
+            payloadHash,
+            ...(originalRequestHash ? { originalRequestHash } : {}),
+            receipt,
             runId,
-            snapshot.resumedFrom.contextRef,
-            canonicalJson(recovery.state),
-          );
-        if (branch?.state && snapshot.branchedFrom?.contextRef)
-          this.store.putArtifactText(
-            runId,
-            snapshot.branchedFrom.contextRef,
-            canonicalJson(branch.state),
-          );
-        for (const image of images)
-          this.store.putArtifactText(runId, image.imageId, canonicalJson(image));
-        for (const copy of carried ?? [])
-          for (const [index, id] of copy.artifactVersionIds.entries())
-            this.store.putArtifactText(runId, id, copy.texts[index] ?? '');
-        this.store.putArtifactText(
-          runId,
-          snapshot.criteriaVersionId,
-          definition.input.criteria.join('\n'),
-        );
-        this.store.putCommand({
-          scope: START_SCOPE,
-          commandId: request.commandId,
-          payloadHash,
-          ...(originalRequestHash ? { originalRequestHash } : {}),
-          receipt,
-          runId,
-          directiveId: null,
-        });
-      });
-    } catch {
+            directiveId: null,
+          });
+        },
+        continuation ? acquireFiles : undefined,
+      );
+    } catch (error) {
       this.files?.releaseRun?.(runId, true);
+      if (error instanceof ToolRefusal)
+        return refuse({
+          code: error.code,
+          message: error.message,
+          ...(error.owner ? { owner: error.owner } : {}),
+        });
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
     }
+    if (continuation) run.continuationInputs = continuationInputs(continuation.work);
     this.live.set(runId, run);
     this.publish(run, projection);
     this.schedule(run, async () => {
-      await this.files?.prepareRun?.(runId);
+      await this.files?.prepareRun?.(runId, continuation?.mode === 'fresh');
       if (!TERMINAL_RUN_STATUSES.has(run.projection.status)) await this.drive(run);
     });
     return { runId, receipt, ...this.forkBranchSession(runId) };
@@ -6024,7 +6193,11 @@ export class Coordinator {
           (sweepsSession && summary.sessionId === current?.sessionId),
       )
       .map((summary) => this.store.getRun(summary.runId)!)
-      .filter((run) => canReleaseArtifactBodies(run.projection));
+      .filter(
+        (run) =>
+          canReleaseArtifactBodies(run.projection) &&
+          this.continuations?.read(run.runId)?.status !== 'pending',
+      );
     // Capture conversation and meeting answers before any source/final body is released.
     for (const run of candidates)
       if (!this.store.getConversationTurn(run.runId))
@@ -6166,12 +6339,20 @@ export class Coordinator {
   }
 
   /** Runs one transaction; a failure closes admission and stops every live run. */
-  private persist(write: () => void) {
+  private persist(write: () => void, admit?: () => void) {
     if (this.storageError) throw new StorageUnavailableError(this.storageError);
     try {
-      this.store.transaction(write);
+      this.store.transaction(
+        admit
+          ? () => {
+              admit();
+              write();
+            }
+          : write,
+      );
     } catch (error) {
       if (
+        (admit && error instanceof ToolRefusal) ||
         error instanceof ConversationGrantExpired ||
         error instanceof QueueSteeringRefusal ||
         error instanceof RegisteredLaunchExpired
@@ -6395,7 +6576,12 @@ export class Coordinator {
       });
   }
 
-  private failRun(run: LiveRun, reason: string, defaultEventId?: string) {
+  private failRun(
+    run: LiveRun,
+    reason: string,
+    defaultEventId?: string,
+    interruption?: TransientInterruption,
+  ) {
     const status = run.projection.status;
     if (TERMINAL_RUN_STATUSES.has(status)) return;
     if (this.storageError) {
@@ -6414,11 +6600,12 @@ export class Coordinator {
         if (!TERMINAL_EXECUTION_STATUSES.has(execution.status))
           this.requestCancel(run, execution.executionId, 'run failed');
       void this.stopOwnedServices(run).then(
-        () => this.failRun(run, reason, defaultEventId),
+        () => this.failRun(run, reason, defaultEventId, interruption),
         () => this.failRun(run, 'service_termination_unconfirmed'),
       );
       return;
     }
+    const source = interruption ? this.store.getRun(run.runId) : null;
     run.stop.aborted = true;
     const active = Object.values(run.projection.executions).filter(
       (e) => !TERMINAL_EXECUTION_STATUSES.has(e.status),
@@ -6462,17 +6649,150 @@ export class Coordinator {
     this.wakeApprovalWaiters(run);
     this.wake(run);
     try {
-      void this.finishRun(run, [
-        ...drafts,
-        ...this.closeRounds(run),
-        runState(status, 'failed', reason, defaultEventId),
-      ])?.catch(() => undefined);
+      drafts.push(...this.closeRounds(run));
+      if (interruption && source) {
+        drafts.push(
+          {
+            type: 'run.interrupted',
+            payload: { previousStatus: status, backendSessionId: this.sessionId },
+          },
+          runState(status, 'interrupted', interruption),
+        );
+        const finish = this.finishRun(run, drafts, () =>
+          this.captureInterruption(source, interruption),
+        );
+        const resume = () => {
+          if (!this.drainingRuns.has(run)) this.scheduleContinuation(run.runId);
+        };
+        if (finish) void finish.then(resume, () => {});
+        else resume();
+      } else {
+        void this.finishRun(run, [
+          ...drafts,
+          runState(status, 'failed', reason, defaultEventId),
+        ])?.catch(() => undefined);
+      }
     } catch {
       // Storage is gone; the next start marks this run interrupted.
     }
   }
 
-  // ── recovery (RUN-007) ────────────────────────────────────────────────────
+  private captureInterruption(source: StoredRun, trigger: RecoveryTrigger) {
+    this.continuations!.capture(
+      interruptedWork(source, this.store.readEvents(source.runId, 0), trigger, this.clock.nowIso()),
+      source,
+    );
+  }
+
+  private writeRecoveryDecision(decision: RecoveryDecision) {
+    const source = this.store.getRun(decision.sourceRunId)!;
+    const prepared = this.prepare(source, [{ type: 'run.recovery_decided', payload: decision }]);
+    this.write(source.runId, prepared.events, prepared.projection);
+    this.continuations!.decide(decision);
+    if (decision.status === 'continued' && source.sessionId)
+      this.goals?.followRecovery(source.sessionId, source.runId, decision.successorRunId);
+  }
+
+  resumeInterruptedWork() {
+    for (const work of this.continuations?.pending() ?? [])
+      this.scheduleContinuation(work.sourceRunId);
+  }
+
+  private scheduleContinuation(sourceRunId: string) {
+    this.continuations?.dispatch({
+      sourceRunId,
+      run: async () => this.continueInterruptedRun(sourceRunId),
+    });
+  }
+
+  private continuationCommandId(sourceRunId: string) {
+    return `restart_continuation_${hashOf(sourceRunId).slice(0, 32)}`;
+  }
+
+  private continuationRefusal(source: StoredRun, work: InterruptedWork): RecoveryReason | null {
+    if (work.reason) return work.reason;
+    if (
+      [...this.drainingRuns].some((run) => run.runId === source.runId) ||
+      (work.trigger !== 'server_restart' &&
+        this.store
+          .readEvents(source.runId, 0)
+          .some(
+            (e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed',
+          ))
+    )
+      return 'admission_refused';
+    return (
+      this.continuations!.reason(source, work.trigger) ??
+      (continuationLimitReached(source, work.interruptedAt, this.store) ? 'recovery_limit' : null)
+    );
+  }
+
+  private continueInterruptedRun(sourceRunId: string, checkpointId?: string) {
+    const continuations = this.continuations;
+    if (!continuations) return;
+    const source = this.store.getRun(sourceRunId);
+    const work = continuations.pending(sourceRunId)[0];
+    if (!source || !work) return;
+    let reason = this.continuationRefusal(source, work);
+    if (!reason) {
+      const record = checkpointId
+        ? source.projection.runtimeCheckpoints?.[checkpointId]
+        : Object.values(source.projection.runtimeCheckpoints ?? {}).at(-1);
+      let checkpoint: ReturnType<Coordinator['loadRuntimeCheckpoint']> | undefined;
+      if (record && source.snapshot.mode === 'live') {
+        try {
+          checkpoint = this.loadRuntimeCheckpoint(sourceRunId, record.checkpointId);
+        } catch {}
+      }
+      const definition = JSON.parse(canonicalJson(source.snapshot.definition)) as CorralDefinition;
+      if (checkpoint) {
+        definition.roles = [checkpoint.state.role];
+        definition.input.criteria = [checkpoint.state.criteria];
+        definition.limits = source.projection.limits ?? definition.limits;
+      }
+      const mode = checkpoint ? 'checkpoint' : 'fresh';
+      const started = this.startRunWithRecovery(
+        {
+          schemaVersion: '0.1',
+          commandId: this.continuationCommandId(sourceRunId),
+          definition,
+          mode: source.snapshot.mode,
+          ...(source.sessionId ? { sessionId: source.sessionId } : {}),
+        },
+        {
+          recovery: checkpoint
+            ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) }
+            : undefined,
+          continuation: { source, work, mode },
+        },
+      );
+      if (!started.runId) reason = 'admission_refused';
+    }
+    this.persist(() => {
+      if (reason)
+        this.writeRecoveryDecision({
+          sourceRunId,
+          trigger: work.trigger,
+          status: 'refused',
+          reason,
+        });
+      this.releaseSettledBodies(sourceRunId);
+    });
+    if (reason && source.sessionId)
+      this.goals?.finish(
+        source.sessionId,
+        sourceRunId,
+        {
+          work: usageTotals(source.projection),
+          judge: { modelCallId: null, inputTokens: null, outputTokens: null },
+        },
+        null,
+        'work_failed',
+        source.projection.statusReason ?? source.projection.status,
+      );
+    for (const subscriber of this.subscribers)
+      if (subscriber.runId === sourceRunId) void this.pump(subscriber);
+  }
 
   private recover() {
     for (const summary of this.store.listRuns()) {
@@ -6490,7 +6810,10 @@ export class Coordinator {
           : drafts,
       );
       try {
-        this.persist(() => this.write(summary.runId, events, projection));
+        this.persist(() => {
+          if (!terminal && this.continuations) this.captureInterruption(stored, 'server_restart');
+          this.write(summary.runId, events, projection);
+        });
       } catch {
         return;
       }
@@ -6504,7 +6827,6 @@ export class Coordinator {
     }
   }
 
-  /** Ends what a dead process left open, without starting anything again. */
   private interruption(p: RunProjection): EventDraft[] {
     const drafts: EventDraft[] = [];
     for (const effect of Object.values(p.effects)) {
@@ -6592,9 +6914,16 @@ export class Coordinator {
       case 'flow_stopped':
         this.failRun(run, result.reasonCode, result.defaultEventId);
         return;
-      case 'failed':
+      case 'failed': {
+        const executionId = run.projection.nodeExecutions[result.nodeId]?.at(-1);
+        const lost = executionId && run.interruptions?.get(executionId);
+        if (this.continuations && lost) {
+          this.failRun(run, lost, undefined, lost);
+          return;
+        }
         this.failRun(run, `execution_failed: ${result.nodeId}`);
         return;
+      }
       case 'stopped':
         return;
       // An exhausted Loop with no exhausted path: the Loop and why are in the reason.
@@ -7919,6 +8248,10 @@ export class Coordinator {
         ...perBinding.flat(),
       ],
     };
+    if (run.continuationInputs && spec.assignment.kind === 'scheduled' && !advisor) {
+      input.inputs.push(...run.continuationInputs);
+      delete run.continuationInputs;
+    }
     if (requiredSources.size) {
       const { iterationId } = spec;
       const targetVersions = new Set(
@@ -8407,6 +8740,16 @@ export class Coordinator {
       // Already ended elsewhere (run over, storage closed): a late report changes nothing.
       return { ok: false, reason: 'the execution had already ended' };
     }
+    if (
+      settlement.outcome === 'failed' &&
+      !settlement.usageLimit &&
+      settlement.terminationMode !== 'unconfirmed' &&
+      settlement.interruption &&
+      !run.cancelRequested.has(input.executionId)
+    ) {
+      run.interruptions ??= new Map();
+      run.interruptions.set(input.executionId, settlement.interruption.kind);
+    }
     const task = run.projection.tasks[input.taskId];
     // An advisor submits nothing: it is done once the flow ended and it was told so.
     const advisorDone =
@@ -8539,12 +8882,10 @@ export class Coordinator {
     for (const [questionId, question] of unanswered) {
       question.wake({ questionId, outcome: 'cancelled' });
     }
-    if (
+    const drained =
       Object.values(run.projection.executions).every((e) =>
         TERMINAL_EXECUTION_STATUSES.has(e.status),
-      )
-    )
-      this.drainingRuns.delete(run);
+      ) && this.drainingRuns.delete(run);
     this.maybePaused(run);
     if (settlement.terminationMode === 'unconfirmed') {
       this.terminationUnconfirmed = true;
@@ -8552,6 +8893,7 @@ export class Coordinator {
         this.hostTerminationUnconfirmed = true;
       this.failRun(run, 'termination_unconfirmed');
     }
+    if (drained && run.projection.status === 'interrupted') this.scheduleContinuation(run.runId);
     return outcome === 'succeeded' || submitted
       ? { ok: true }
       : { ok: false, reason: error ?? `execution ${outcome}` };
@@ -13385,11 +13727,24 @@ export class Coordinator {
         )
           interrupted?.delete(taskId);
     }
+    const stopped =
+      parentQuestions.length || !run.interruptions?.size
+        ? []
+        : taskIds.flatMap((taskId) => {
+            const executionId = this.latestTaskExecution(run, taskId);
+            if (!executionId || !run.interruptions?.delete(executionId)) return [];
+            return [
+              { taskId, executionId, attemptNo: run.projection.executions[executionId]!.attemptNo },
+            ];
+          });
     return {
       ok: true,
       toolCallId: tool.toolCallId,
       result: {
         tasks: this.childResults(run, taskIds),
+        ...(stopped.length
+          ? { background_stopped: backgroundStopped('adapter_worker_lost', stopped) }
+          : {}),
         ...(batches.length
           ? {
               taskIds,
