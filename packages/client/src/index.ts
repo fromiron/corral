@@ -2713,6 +2713,72 @@ export interface WorktreeCommandView {
   updated_at: string;
 }
 
+export class SchedulesApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  private path(scheduleId: string) {
+    return '/schedules/' + encodeURIComponent(scheduleId);
+  }
+  list(): Promise<{ schedules: import('@corral/contracts').Schedule[] }> {
+    return this.http.json('/schedules');
+  }
+  create(
+    draft: import('@corral/contracts').ScheduleDraft,
+  ): Promise<import('@corral/contracts').Schedule> {
+    return this.http.json('/schedules', { method: 'POST', body: JSON.stringify(draft) });
+  }
+  update(
+    scheduleId: string,
+    expectedRevision: number,
+    draft: import('@corral/contracts').ScheduleDraft,
+  ): Promise<import('@corral/contracts').Schedule> {
+    return this.http.json(this.path(scheduleId), {
+      method: 'PUT',
+      body: JSON.stringify({ expectedRevision, draft }),
+    });
+  }
+  setEnabled(
+    scheduleId: string,
+    expectedRevision: number,
+    enabled: boolean,
+  ): Promise<import('@corral/contracts').Schedule> {
+    return this.http.json(this.path(scheduleId) + (enabled ? '/resume' : '/pause'), {
+      method: 'POST',
+      body: JSON.stringify({ expectedRevision }),
+    });
+  }
+  async remove(scheduleId: string, expectedRevision: number): Promise<void> {
+    const response = await this.http.request(this.path(scheduleId), {
+      method: 'DELETE',
+      body: JSON.stringify({ expectedRevision }),
+    });
+    if (!response.ok) throw await apiError(response);
+  }
+  runNow(
+    scheduleId: string,
+    command: { commandId: string; expectedRevision: number },
+  ): Promise<import('@corral/contracts').ScheduledOccurrence> {
+    return this.http.json(this.path(scheduleId) + '/run', {
+      method: 'POST',
+      body: JSON.stringify(command),
+    });
+  }
+  occurrences(
+    scheduleId: string,
+    page: { limit?: number; before?: string } = {},
+  ): Promise<{
+    occurrences: import('@corral/contracts').ScheduledOccurrence[];
+    nextCursor: string | null;
+  }> {
+    const query = new URLSearchParams();
+    if (page.limit !== undefined) query.set('limit', String(page.limit));
+    if (page.before !== undefined) query.set('before', page.before);
+    return this.http.json(this.path(scheduleId) + '/occurrences' + (query.size ? '?' + query : ''));
+  }
+}
+
 export class WorktreeCleanupApi {
   private readonly http: Http;
   constructor(options: HttpOptions) {

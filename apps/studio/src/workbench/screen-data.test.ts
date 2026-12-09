@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
+import { useScheduleOccurrences } from './scheduleData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const fetch = vi.fn<typeof globalThis.fetch>();
@@ -79,4 +80,18 @@ it('reads the requested goal history and sends the same revision and command on 
     ['/api/v1/sessions/s%2F1/goal/commands', mutate],
     ['/api/v1/sessions/s%2F1/goal/commands', mutate],
   ]);
+});
+
+it('keeps a missing schedule history separate from an empty page', async () => {
+  vi.stubGlobal('fetch', fetch);
+  fetch.mockResolvedValueOnce(
+    Response.json({ error: { code: 'TARGET_NOT_FOUND' } }, { status: 404 }),
+  );
+  const read = await observe(() =>
+    useScheduleOccurrences('deleted', { before: 'previous', limit: 10 }),
+  );
+  expect(read()).toMatchObject({ state: 'failed', error: { code: 'TARGET_NOT_FOUND' } });
+  fetch.mockResolvedValueOnce(Response.json({ occurrences: [], nextCursor: null }));
+  await act(async () => readWorkspaceAgain());
+  expect(read()).toEqual({ state: 'ready', value: { occurrences: [], nextCursor: null } });
 });

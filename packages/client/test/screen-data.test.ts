@@ -1,6 +1,6 @@
 import type { WholeCopyApply } from '@corral/contracts';
 import { expect, it } from 'vitest';
-import { WorkspacesApi } from '../src/index.ts';
+import { SchedulesApi, WorkspacesApi } from '../src/index.ts';
 
 type Call = { path: string; method: string; body: unknown };
 function endpoint(reply: (call: Call) => Response = () => Response.json({})) {
@@ -46,5 +46,25 @@ it('replays the displayed whole-copy approval and retrieves the original and rev
   expect(calls.slice(2).map((c) => [c.method, c.path])).toEqual([
     ['GET', '/api/v1/sessions/s/integrations/op'],
     ['GET', '/api/v1/sessions/s/integrations/op/revert'],
+  ]);
+});
+
+it('sends the shown schedule revision, preserves run-now identity and reads a paginated history', async () => {
+  const { calls, options } = endpoint((c) =>
+    c.method === 'DELETE' ? new Response(null, { status: 204 }) : Response.json({}),
+  );
+  const api = new SchedulesApi(options);
+  const run = { commandId: 'run-now', expectedRevision: 3 };
+  await api.setEnabled('s/1', 3, false);
+  await api.runNow('s/1', run);
+  await api.runNow('s/1', run);
+  await api.occurrences('s/1', { before: 'old/1', limit: 20 });
+  await api.remove('s/1', 3);
+  expect(calls.map((c) => [c.method, c.path, c.body])).toEqual([
+    ['POST', '/api/v1/schedules/s%2F1/pause', { expectedRevision: 3 }],
+    ['POST', '/api/v1/schedules/s%2F1/run', run],
+    ['POST', '/api/v1/schedules/s%2F1/run', run],
+    ['GET', '/api/v1/schedules/s%2F1/occurrences?limit=20&before=old%2F1', null],
+    ['DELETE', '/api/v1/schedules/s%2F1', { expectedRevision: 3 }],
   ]);
 });
