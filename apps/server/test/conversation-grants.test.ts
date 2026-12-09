@@ -1,6 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { staticToolDescriptors } from '@corral/adapter-pi';
@@ -52,6 +60,7 @@ const scopes = ['once', 'conversation'];
 async function fixture(
   harnessPolicy: 'strict' | 'trusted-native' = 'trusted-native',
   folder: 'worktree' | 'direct' = 'worktree',
+  selected?: { checkIds?: string[]; lspServerIds?: string[] },
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-conversation-grants-'));
   cleanups.push(async () => rmSync(root, { recursive: true, force: true }));
@@ -198,7 +207,16 @@ async function fixture(
         policy: harnessPolicy,
         resources: [],
         startupCommands: [],
-        allowedTools: ['run_command', 'read_file', 'write_file', 'write_artifact', 'submit_result'],
+        allowedTools: [
+          'run_command',
+          'read_file',
+          'write_file',
+          'write_artifact',
+          'submit_result',
+          ...(selected?.checkIds ? ['run_check'] : []),
+          ...(selected?.lspServerIds ? ['lsp_query'] : []),
+        ],
+        ...selected,
         ...(permissionPolicy ? { permissionPolicy } : {}),
       },
     });
@@ -316,6 +334,7 @@ async function fixture(
       return server;
     },
     db,
+    original,
     reopen: async () => {
       const port = Number(new URL(server.url).port);
       await server.close();
@@ -1517,4 +1536,269 @@ it.each([
     await s.reopen();
     expect((await s.grantsIn(s.sessionId)).grants).toHaveLength(change === 'unchanged' ? 1 : 0);
   },
+);
+
+it.each(['accept_checks', 'ask'] as const)(
+  'requires current repository content for a registered preview under %s',
+  async (mode) => {
+    const s = await fixture();
+    const copy = s.db
+      .prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
+      .pluck()
+      .get(s.sessionId) as string;
+    const preview = { id: 'site', command: 'node page.cjs', cwd: 'site', timeoutMs: 25000 };
+    for (const root of [s.original, copy]) {
+      mkdirSync(join(root, 'site'), { recursive: true });
+      mkdirSync(join(root, '.corral'), { recursive: true });
+      writeFileSync(join(root, '.corral', 'checks.json'), '[]');
+      writeFileSync(join(root, 'site', 'page.cjs'), 'setInterval(() => {},1000);\n');
+    }
+    await s.json('/harness/projects/default/tools', 'PUT', {
+      expectedRevision: 0,
+      config: { checks: [], lspServers: [], previewServices: [preview] },
+    });
+    const shared = '/projects/default/shared-config';
+    const original = await s.json(shared);
+    await s.json(shared + '/trust', 'POST', { expectedHash: original.diskHash });
+    const run = await s.start(s.sessionId, { permissionMode: mode });
+    const actual = owned.spawnOwnedProcess;
+    const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
+    const invoke = async () => {
+      const call = await s.begin(run, { previewServiceId: preview.id });
+      if (mode === 'accept_checks') expect(call.card).toBeNull();
+      if (call.card)
+        expect(await s.resolve(run, call.card, 'conversation')).toMatchObject({
+          status: 'applied',
+        });
+      return call.result;
+    };
+    const initial = await invoke();
+    expect(initial.ok).toBe(true);
+    if (!initial.ok) throw new Error(initial.error.code);
+    await s.workspaces.stopCommand(s.sessionId, String(initial.result.operationId));
+    const before = s.grants(run)[0]!.payload;
+    const launched = spawn.mock.calls.length;
+    writeFileSync(join(copy, 'site', 'page.cjs'), 'setInterval(() => {},1500);\n');
+    expect(await invoke()).toMatchObject({ ok: false });
+    expect(spawn).toHaveBeenCalledTimes(launched);
+    expect(s.grants(run)).toHaveLength(1);
+    const sessionReview = '/sessions/' + s.sessionId + '/shared-config';
+    const current = await s.json(sessionReview);
+    await s.json(sessionReview + '/trust', 'POST', { expectedHash: current.diskHash });
+    const snapshotAtSpawn: unknown[] = [];
+    spawn.mockRestore();
+    vi.spyOn(owned, 'spawnOwnedProcess').mockImplementation((...args) => {
+      snapshotAtSpawn.push(s.grants(run).at(-1)?.payload.contentEvidence);
+      return actual(...args);
+    });
+    const reviewed = await invoke();
+    expect(reviewed.ok).toBe(true);
+    const after = s.grants(run).at(-1)!.payload;
+    expect(before.contentEvidence).toMatchObject({
+      source: 'repository',
+      digest: expect.any(String),
+    });
+    expect(after.contentEvidence).toMatchObject({
+      source: 'repository',
+      digest: current.entries['service:site'].digest,
+      reviewRef: expect.stringMatching(/^review_/),
+    });
+    expect(after.contentEvidence!.digest).not.toBe(before.contentEvidence!.digest);
+    expect(after.basis.kind).toBe(mode === 'ask' ? 'conversation_grant' : 'mode');
+    expect(snapshotAtSpawn).toContainEqual(after.contentEvidence);
+    if (reviewed.ok)
+      await s.workspaces.stopCommand(s.sessionId, String(reviewed.result.operationId));
+    const receipts = (await s.json(sessionReview)).executions;
+    expect(receipts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          executionTrust: expect.objectContaining({
+            digest: after.contentEvidence!.digest,
+            launchedCommand: preview.command,
+          }),
+        }),
+        expect.objectContaining({
+          executionTrust: expect.objectContaining({
+            digest: after.contentEvidence!.digest,
+            outcome: 'blocked',
+            launchedCommand: null,
+          }),
+        }),
+      ]),
+    );
+    expect(s.cancel(run).status).toBe('accepted');
+    s.active.get(run)!.release.open();
+    await s.stop(run);
+    expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('cancelled');
+  },
+  180000,
+);
+
+it('preserves a reusable grant across an unselected MCP registration and expires it at dispatch when a selected check changes', async () => {
+  const check = { id: 'verify', name: 'Verify', argv: ['node', '--version'], timeoutMs: 3000 };
+  const s = await fixture('trusted-native', 'worktree', { checkIds: [check.id] });
+  const copy = s.db
+    .prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
+    .pluck()
+    .get(s.sessionId) as string;
+  const register = async (definition: typeof check) => {
+    for (const root of [s.original, copy]) {
+      mkdirSync(join(root, '.corral'), { recursive: true });
+      writeFileSync(join(root, '.corral', 'checks.json'), JSON.stringify([definition]));
+    }
+    const path = '/projects/default/shared-config';
+    const review = await s.json(path);
+    await s.json(path + '/trust', 'POST', { expectedHash: review.diskHash });
+  };
+  await register(check);
+  const first = await s.start();
+  const grant = await s.allow(first);
+  await s.finish(first);
+  await s.json('/harness/projects/default/mcp', 'POST', {
+    expectedRevision: 1,
+    operationId: 'unselected_mcp',
+    draft: {
+      name: 'Personal',
+      enabled: true,
+      transport: 'http',
+      url: 'http://127.0.0.1:1/mcp',
+      auth: { kind: 'none' },
+      exposure: 'direct',
+      timeoutMs: 1000,
+    },
+  });
+  expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([{ approvalId: grant.approvalId }]);
+  const next = await s.start(),
+    reuse = await s.begin(next);
+  expect(reuse.card).toBeNull();
+  expect((await reuse.result).ok).toBe(true);
+  expect(s.grants(next).at(-1)?.payload.basis.kind).toBe('conversation_grant');
+  const verification = await s.begin(next, { commandId: check.id }, 'run_check');
+  if (verification.card)
+    expect(await s.resolve(next, verification.card, 'once')).toMatchObject({ status: 'applied' });
+  expect(await verification.result).toMatchObject({
+    ok: true,
+    result: { commandId: check.id, verdict: 'pass' },
+  });
+  await register({ ...check, timeoutMs: 6000 });
+  const changed = await s.begin(next);
+  if (changed.card) await s.resolve(next, changed.card, 'once', 'reject');
+  expect((await changed.result).ok).toBe(false);
+  expect(s.grants(next)).toHaveLength(1);
+  expect((await s.grantsIn(s.sessionId)).grants).toEqual([]);
+  await s.finish(next);
+}, 180000);
+
+it.each(['check grant write', 'LSP dispatch refusal', 'duplicate check'] as const)(
+  'spends the pinned launch only with its admitted grant: %s',
+  async (kind) => {
+    const lsp = kind === 'LSP dispatch refusal';
+    const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
+    const s = await fixture(
+      'trusted-native',
+      'worktree',
+      lsp ? { lspServerIds: ['probe'] } : { checkIds: ['probe'] },
+    );
+    const command = {
+      id: 'probe',
+      name: 'Probe',
+      argv: ['sh', '-c', 'sh "$1"', 'entry', 'show.sh'],
+      timeoutMs: 10000,
+    };
+    const copy = s.db
+      .prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
+      .pluck()
+      .get(s.sessionId) as string;
+    for (const dir of [s.original, copy]) {
+      writeFileSync(join(dir, 'show.sh'), 'echo proof\n');
+      writeFileSync(join(dir, 'note.txt'), 'fixture\n');
+    }
+    await s.json('/harness/projects/default/tools', 'PUT', {
+      expectedRevision: 0,
+      config: {
+        checks: lsp ? [] : [command],
+        lspServers: lsp ? [{ ...command, languageIds: ['text'], fileExtensions: ['.txt'] }] : [],
+      },
+    });
+    const runId = await s.start(s.sessionId, { permissionMode: 'auto' });
+    const turn = await vi.waitFor(
+      () => {
+        const t = s.active.get(runId);
+        if (!t) throw new Error('pending');
+        return t;
+      },
+      { timeout: 15000 },
+    );
+    const requested = await turn.host.authorizeTool(
+      lsp
+        ? {
+            name: 'lsp_query',
+            args: { serverId: 'probe', path: 'note.txt', operation: 'diagnostics' },
+          }
+        : { name: 'run_check', args: { commandId: 'probe' } },
+    );
+    if (!requested.ok) throw new Error(requested.error.message);
+    if (lsp) {
+      const run = WorkspaceService.prototype.runLsp;
+      vi.spyOn(WorkspaceService.prototype, 'runLsp').mockImplementation(function (
+        this: WorkspaceService,
+        i,
+        p,
+        a,
+        c,
+      ) {
+        return run.call(this, i, p, a, c, () => {
+          throw new Error('Final dispatch refused');
+        });
+      });
+    }
+    const invoke = () => turn.host.executeTool(requested.toolCallId).catch(() => null);
+    const call = invoke();
+    const route = '/sessions/' + s.sessionId + '/shared-config';
+    const view = await vi.waitFor(
+      async () => {
+        const v = await s.json(route);
+        expect(v.pendingLaunches).toHaveLength(1);
+        return v;
+      },
+      { timeout: 15000 },
+    );
+    const ref = view.pendingLaunches[0].reviewRef;
+    spawn.mockClear();
+    if (kind === 'check grant write')
+      s.db.exec(
+        "CREATE TRIGGER refuse_test_grant BEFORE INSERT ON run_events WHEN NEW.type='tool.authorized' BEGIN SELECT RAISE(ABORT,'test grant persistence failure'); END",
+      );
+    await s.json(route + '/trust', 'POST', {
+      expectedHash: view.diskHash,
+      reviewRef: ref,
+      decision: 'approve',
+    });
+    const result = await call;
+    const state = () =>
+      s.db
+        .prepare('SELECT state FROM execution_review_launches WHERE review_ref=?')
+        .pluck()
+        .get(ref);
+    const grants = () =>
+      s
+        .events(runId)
+        .filter(
+          (e) => e.type === 'tool.authorized' && e.payload.contentEvidence?.reviewRef === ref,
+        );
+    if (kind === 'duplicate check') {
+      expect(result?.ok).toBe(true);
+      expect(state()).toBe('consumed');
+      expect(grants()).toHaveLength(1);
+      expect((await invoke())?.ok).not.toBe(true);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(grants()).toHaveLength(1);
+    } else {
+      expect(result?.ok).not.toBe(true);
+      expect(state()).not.toBe('consumed');
+      expect(spawn).not.toHaveBeenCalled();
+      expect(grants()).toEqual([]);
+    }
+  },
+  90000,
 );
