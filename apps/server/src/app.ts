@@ -131,6 +131,7 @@ import {
 import {
   deleteSessionRecords,
   previewSessionDeletion,
+  publishedWorkSessions,
   SqliteAgentLibrary,
   SqliteCorralRepository,
   SqliteHarnessStore,
@@ -1050,7 +1051,17 @@ async function createCorralServer(
     ).map((row) => row.id),
   );
   app.addHook('preHandler', async (request, reply) => {
-    const runId = (request.params as { runId?: unknown } | undefined)?.runId;
+    const params = request.params as
+      | { id?: unknown; sessionId?: unknown; runId?: unknown }
+      | undefined;
+    const body = request.body as
+      | { sessionId?: unknown; target?: { sessionId?: unknown } }
+      | undefined;
+    const targets = [params?.sessionId, body?.sessionId, body?.target?.sessionId];
+    if (request.routeOptions.url?.startsWith('/api/v1/sessions/:id')) targets.push(params?.id);
+    if (targets.some((id) => typeof id === 'string' && drafts.preparing(id)))
+      return fail(reply, 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+    const runId = params?.runId;
     if (
       typeof runId === 'string' &&
       ultraRuns.has(runId) &&
@@ -1381,7 +1392,7 @@ async function createCorralServer(
       run: (id) => store.getRun(id),
     }),
     now,
-    (id) => !!db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(id),
+    (id) => !!db.prepare(`SELECT 1 FROM ${publishedWorkSessions} WHERE id=?`).get(id),
   );
   registerHarnessRoutes(app, harnesses, files);
   const skillQuality = new SkillQualityService({
@@ -3089,7 +3100,7 @@ async function createCorralServer(
           sessionTriage.observeHead(id, status.head.oid, status.target.copyGeneration);
           const relations = db
             .prepare(`
-            SELECT id, parent_session_id FROM work_sessions
+            SELECT id, parent_session_id FROM ${publishedWorkSessions}
             WHERE parent_session_id=? OR (id=? AND parent_session_id IS NOT NULL)
           `)
             .all(id, id) as { id: string; parent_session_id: string }[];

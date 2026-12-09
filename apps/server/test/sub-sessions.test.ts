@@ -1997,7 +1997,9 @@ describe('conversation branch drafts', () => {
     const folder = join(s.root, 'workspace');
     git(folder, 'init', '-q');
     writeFileSync(join(folder, 'project.txt'), 'Committed project file');
-    git(folder, 'add', 'project.txt');
+    const tracked = join(folder, '.corral', 'tracked-fixture');
+    writeFileSync(tracked, 'old tracked fixture');
+    git(folder, 'add', '-f', 'project.txt', '.corral/tracked-fixture');
     git(folder, 'commit', '-qm', 'project');
     expect(
       (await s.call(s.server.url + '/api/v1/projects/default/workspace', { method: 'DELETE' })).ok,
@@ -2008,6 +2010,9 @@ describe('conversation branch drafts', () => {
     writeFileSync(marker, 'private marker unique to the capture test');
     writeFileSync(join(folder, 'eligible.txt'), 'new project file');
     const hash = git(folder, 'hash-object', marker);
+    writeFileSync(tracked, 'private tracked edits');
+    const updated = git(folder, 'hash-object', tracked);
+    const trackedBlob = join(folder, '.git', 'objects', updated.slice(0, 2), updated.slice(2));
     const blob = join(folder, '.git', 'objects', hash.slice(0, 2), hash.slice(2));
     assert(!existsSync(blob));
     const response = await s.draft(s.parent, 'workspace_root', { kind: 'request', runId: run });
@@ -2015,6 +2020,7 @@ describe('conversation branch drafts', () => {
     expect(existsSync(blob), 'the private fixture blob must never enter the object database').toBe(
       false,
     );
+    expect(existsSync(trackedBlob)).toBe(false);
     expect(response.status).toBe(201);
     expect(git(folder, 'ls-tree', '-r', '--name-only', child.files.tree).split('\n')).toEqual([
       'eligible.txt',
@@ -2168,4 +2174,46 @@ describe('conversation branch drafts', () => {
     },
     60_000,
   );
+  it('holds the folder against a writer arriving while a current-files capture is reading it', async () => {
+    const s = await fixture();
+    const run = s.start('observed_anchor', s.parent, 'Original');
+    await s.finish(run);
+    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const access = new WorkspaceAccessStore(db);
+    const writer = { kind: 'user' as const, id: 'arriving_during_capture' };
+    const entered = new Gate(),
+      release = new Gate();
+    const methods = WorkspaceService.prototype as unknown as {
+      snapshotTree(path: string, ...options: unknown[]): Promise<string>;
+    };
+    const snapshot = methods.snapshotTree;
+    const spy = vi.spyOn(methods, 'snapshotTree').mockImplementation(async function (
+      this: WorkspaceService,
+      path,
+      ...options
+    ) {
+      if (path === s.original) {
+        entered.open();
+        await release.wait();
+      }
+      return snapshot.call(this, path, ...options);
+    });
+    const opening = s.draft(s.parent, 'hold_source', { kind: 'request', runId: run });
+    try {
+      await entered.wait();
+      expect(() => access.acquire(writer, s.parent, s.original, true, 1)).toThrowError(
+        expect.objectContaining({
+          code: 'RUN_ALREADY_ACTIVE',
+          owner: expect.objectContaining({ operationKind: 'branch_draft', sessionId: s.parent }),
+        }),
+      );
+    } finally {
+      access.release(writer, true);
+      release.open();
+      spy.mockRestore();
+      db.close();
+      await opening;
+    }
+    expect((await opening).status).toBe(201);
+  }, 60_000);
 });
