@@ -20,7 +20,33 @@ const kindLabels: Partial<Record<FileCheckpoint['kind'], string>> = {
   hunk_proposal: 'Selected hunk proposal',
 };
 
-export function CheckpointPanel({ sessionId }: { sessionId: string }) {
+function ExcludedPaths({ plan }: { plan: CheckpointRestorePlan }) {
+  const t = useTranslations('Checkpoints');
+  const listed = plan.excludedPaths ?? [];
+  const count = plan.excludedCounts
+    ? plan.excludedCounts.ambiguous + plan.excludedCounts.unfinished
+    : listed.length;
+  if (!count) return null;
+  return (
+    <div data-restore-excluded="" className="mt-2">
+      <p style={{ fontVariationSettings: fontWeights.semibold }}>{t('excluded', { count })}</p>
+      <ul className="max-h-40 overflow-y-auto">
+        {listed.map((item) => (
+          <li key={item.path}>
+            {t(`excludedReason.${item.reason}`)} · {item.path}
+          </li>
+        ))}
+      </ul>
+      {count > listed.length ? (
+        <p className="text-muted-foreground">
+          {t('excludedMore', { count: count - listed.length })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function CheckpointPanel({ sessionId, copy = true }: { sessionId: string; copy?: boolean }) {
   const { workspaces, mode, repository } = useServices();
   const t = useTranslations('Checkpoints');
   const format = useFormatter();
@@ -104,7 +130,8 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
         .toReversed()
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     }))
-    .filter((lane) => lane.target === 'working_copy' || lane.items.length > 0);
+    .filter((lane) => (copy && lane.target === 'working_copy') || lane.items.length > 0);
+  if (!copy && lanes.length === 0) return null;
   const laneItem = (item: FileCheckpoint): AgentCheckpoint => ({
     id: item.checkpointId,
     label: [
@@ -127,34 +154,38 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
         {t('heading')}
       </h4>
       <p className="text-muted-foreground">{t('scope')}</p>
-      <label htmlFor={`${id}-label`} className="flex flex-col gap-1">
-        {t('label')}
-        <Input
-          id={`${id}-label`}
-          value={label}
-          maxLength={120}
-          onChange={(event) => setLabel(event.target.value)}
-        />
-      </label>
+      {copy ? (
+        <label htmlFor={`${id}-label`} className="flex flex-col gap-1">
+          {t('label')}
+          <Input
+            id={`${id}-label`}
+            value={label}
+            maxLength={120}
+            onChange={(event) => setLabel(event.target.value)}
+          />
+        </label>
+      ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button
-          variant="tertiary"
-          disabled={busy || !label.trim()}
-          onClick={() =>
-            void act(async () => {
-              if (capture.current?.label !== label.trim())
-                capture.current = {
-                  checkpointId: `checkpoint_${crypto.randomUUID().replaceAll('-', '')}`,
-                  label: label.trim(),
-                };
-              await workspaces.captureCheckpoint(sessionId, capture.current);
-              capture.current = null;
-              setLabel('');
-            })
-          }
-        >
-          {t('capture')}
-        </Button>
+        {copy ? (
+          <Button
+            variant="tertiary"
+            disabled={busy || !label.trim()}
+            onClick={() =>
+              void act(async () => {
+                if (capture.current?.label !== label.trim())
+                  capture.current = {
+                    checkpointId: `checkpoint_${crypto.randomUUID().replaceAll('-', '')}`,
+                    label: label.trim(),
+                  };
+                await workspaces.captureCheckpoint(sessionId, capture.current);
+                capture.current = null;
+                setLabel('');
+              })
+            }
+          >
+            {t('capture')}
+          </Button>
+        ) : null}
         <Button variant="ghost" disabled={busy} onClick={() => void act(reload)}>
           {t('refresh')}
         </Button>
@@ -249,7 +280,7 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
           <p>{t('restoreExplain', { count: plan.files.length })}</p>
           {plan.files.length === 0 ? <p role="status">{t('alreadyMatches')}</p> : null}
           <p className="font-mono">
-            {plan.expectedTree.slice(0, 8)} → {plan.targetTree.slice(0, 8)}
+            {(plan.currentTree ?? plan.expectedTree).slice(0, 8)} → {plan.targetTree.slice(0, 8)}
           </p>
           <ul className="max-h-40 overflow-y-auto">
             {plan.files.map((file) => (
@@ -258,6 +289,7 @@ export function CheckpointPanel({ sessionId }: { sessionId: string }) {
               </li>
             ))}
           </ul>
+          <ExcludedPaths plan={plan} />
           <div className="mt-2 flex gap-2">
             <Button
               variant="tertiary"

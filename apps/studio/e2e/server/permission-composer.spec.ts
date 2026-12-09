@@ -31,7 +31,7 @@ async function readSession(page: Page): Promise<WorkSession> {
   return response.json();
 }
 
-test('the Auto composer restores a permission draft and starts with that policy', async ({
+test('the conversation keeps the permission chosen in the composer, starts with it, and goes back to the default', async ({
   page,
   corral,
 }) => {
@@ -52,11 +52,15 @@ test('the Auto composer restores a permission draft and starts with that policy'
   await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
   const runId = corral.server.coordinator.listRuns()[0]?.runId;
   if (!runId) throw new Error('Auto request did not start');
-  expect(corral.server.coordinator.getRunSnapshot(runId)?.permissionMode).toBe('accept_checks');
-  await expect
-    .poll(async () => (await readSession(page)).entries[0]?.permissionMode)
-    .toBe('accept_checks');
+  expect(corral.server.coordinator.getRunSnapshot(runId)).toMatchObject({
+    permissionMode: 'accept_checks',
+    permissionModeSource: 'conversation',
+  });
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
+  await expect(picker(page)).toContainText('Accept edits & checks');
+  await choose(page, 'Default');
+  await expect(picker(page)).toContainText('Default policy');
+  await page.reload();
   await expect(picker(page)).toContainText('Default policy');
 });
 

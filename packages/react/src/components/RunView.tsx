@@ -2,6 +2,7 @@ import { type CorralDefinition, TERMINAL_EXECUTION_STATUSES } from '@corral/cont
 import { isSessionAdvisor, type RunProjection } from '@corral/core';
 import {
   type ComponentProps,
+  type ReactNode,
   type Ref,
   useCallback,
   useEffect,
@@ -54,6 +55,7 @@ import { RunActions } from './RunActions.tsx';
 import { EventText, LoopEscalationText, RunReason } from './RunText.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { TermHint } from './TermHint.tsx';
+import { RunPermission, useToolName } from './ToolBasis.tsx';
 import { UsageInspector } from './UsageInspector.tsx';
 
 /** Run status, executions and output, from committed events only. Needs no editor. */
@@ -167,6 +169,7 @@ export function RunView({
               {t('reasonPrefix')} <RunReason code={projection.statusReason} nodeLabel={nameOf} />
             </p>
           ) : null}
+          <RunPermission events={events} className="text-caption" />
           {record ? (
             <AdviceReviewRecord
               record={record}
@@ -851,6 +854,7 @@ function ExecutionDetail({
   watching?: boolean;
 }) {
   const t = useTranslations('Run');
+  const toolName = useToolName();
   const execution = projection.executions[id];
   if (!execution) return null;
   const done = TERMINAL_EXECUTION_STATUSES.has(execution.status);
@@ -870,20 +874,33 @@ function ExecutionDetail({
       ) : null}
       {waiting ? (
         <p className="text-muted-foreground" data-testid="waiting-on">
-          {t(`waiting.${waiting.kind}`, { count: waiting.targetIds.length })}:{' '}
-          {waiting.targetIds.map((target, i) => (
-            <span key={target}>
-              {i > 0 ? ', ' : ''}
-              {projection.executions[target] ? (
-                <a href={`#execution-${target}`} title={target} className="underline">
-                  {projection.tasks[projection.executions[target].taskId]?.label ??
-                    nameOf(projection.executions[target].nodeId)}
-                </a>
-              ) : (
-                <span className="font-mono">{target}</span>
-              )}
-            </span>
-          ))}
+          {t(`waiting.${waiting.kind}`, { count: waiting.targetIds.length })}
+          {waiting.targetIds
+            .flatMap((target): { target: string; name: ReactNode }[] => {
+              const awaited = projection.executions[target];
+              if (awaited)
+                return [
+                  {
+                    target,
+                    name: (
+                      <a href={`#execution-${target}`} title={target} className="underline">
+                        {projection.tasks[awaited.taskId]?.label ?? nameOf(awaited.nodeId)}
+                      </a>
+                    ),
+                  },
+                ];
+              if (waiting.kind !== 'approval')
+                return [{ target, name: <span className="font-mono">{target}</span> }];
+              const tool =
+                projection.toolCalls[projection.approvals[target]?.tool?.toolCallId ?? '']?.name;
+              return tool ? [{ target, name: toolName(tool) }] : [];
+            })
+            .map(({ target, name }, i) => (
+              <span key={target}>
+                {i > 0 ? ', ' : ': '}
+                {name}
+              </span>
+            ))}
         </p>
       ) : null}
       {execution.error ? (

@@ -1,4 +1,4 @@
-import type { AutoModelChoice, PermissionMode } from '@corral/contracts';
+import type { AutoModelChoice } from '@corral/contracts';
 import type { CorralSummary, SessionIntent } from '@corral/core';
 
 import {
@@ -21,7 +21,8 @@ import { useTranslations } from 'use-intl';
 import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
-import { PermissionModePicker } from '../../PermissionModePicker.tsx';
+import type { ConversationPermission } from '../../conversationPermission.ts';
+import { PermissionChip } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 import { FolderAccessNotice, type FolderState } from '../../WorkFolderNotice.tsx';
 
@@ -384,8 +385,10 @@ export function RequestTools({
   modelOpen,
   onModelOpenChange,
   onAutoChange,
-  permissionMode,
-  onPermissionMode,
+  permission,
+  grantCount,
+  onPermissionOpen,
+  onOpenGrants,
   projectId,
   harnesses,
 }: {
@@ -401,8 +404,10 @@ export function RequestTools({
   onAutoChange: (value: AutoModelChoice) => void;
   projectId: string;
   harnesses: import('@corral/client').HarnessApi | null;
-  permissionMode: PermissionMode | undefined;
-  onPermissionMode: (value: PermissionMode | undefined) => void;
+  permission: ConversationPermission;
+  grantCount: number;
+  onPermissionOpen: () => void;
+  onOpenGrants?: () => void;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -440,12 +445,13 @@ export function RequestTools({
         )
       ) : null}
       {intent === 'next' || intent === 'queue' ? (
-        <PermissionModePicker
-          variant="chip"
+        <PermissionChip
+          permission={permission}
+          grantCount={grantCount}
+          onOpen={onPermissionOpen}
+          {...(onOpenGrants ? { onOpenGrants } : {})}
           projectId={projectId}
           harnesses={harnesses}
-          value={permissionMode}
-          onChange={onPermissionMode}
           disabled={busy}
         />
       ) : null}

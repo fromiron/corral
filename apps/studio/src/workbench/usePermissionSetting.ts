@@ -12,7 +12,7 @@ import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 export type PermissionSettingScope =
   | { kind: 'personal' }
   | { kind: 'project'; projectId: string }
-  | { kind: 'conversation'; sessionId: string; target?: 'worktree' };
+  | { kind: 'conversation'; sessionId: string; target?: 'worktree'; simulated?: true };
 
 type View<S extends PermissionSettingScope> = S extends { kind: 'conversation' }
   ? SessionPermissionSetting
@@ -105,9 +105,51 @@ function observe<S extends PermissionSettingScope>(kind: S['kind'], path: string
   };
 }
 
+const simulatedChoices = new Map<string, PermissionMode | null>();
+
+function simulate(sessionId: string) {
+  const listeners = new Set<() => void>();
+  const view = (revision: number): SessionPermissionSetting => {
+    const permissionMode = simulatedChoices.get(sessionId) ?? null;
+    return {
+      permissionMode,
+      revision,
+      effective: permissionMode
+        ? { mode: permissionMode, source: 'conversation' }
+        : { mode: 'legacy', source: 'builtin' },
+    };
+  };
+  let current: { value: SessionPermissionSetting | null; error: Error | null } = {
+    value: view(0),
+    error: null,
+  };
+  return {
+    read: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    reload: async () => {},
+    save: async (permissionMode: PermissionMode | null) => {
+      simulatedChoices.set(sessionId, permissionMode);
+      const value = view((current.value?.revision ?? 0) + 1);
+      current = { value, error: null };
+      for (const listener of listeners) listener();
+      return value;
+    },
+  };
+}
+
 export function usePermissionSetting<S extends PermissionSettingScope>(scope: S) {
   const path = endpoint(scope);
-  const store = useMemo(() => observe<S>(scope.kind, path), [scope.kind, path]);
+  const simulated = scope.kind === 'conversation' && scope.simulated ? scope.sessionId : null;
+  const store = useMemo(
+    () =>
+      (simulated === null ? observe<S>(scope.kind, path) : simulate(simulated)) as ReturnType<
+        typeof observe<S>
+      >,
+    [scope.kind, path, simulated],
+  );
   const state = useSyncExternalStore(store.subscribe, store.read, store.read);
   return { ...state, reload: store.reload, save: store.save };
 }
