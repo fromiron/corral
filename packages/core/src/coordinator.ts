@@ -52,6 +52,7 @@ import {
   ImageInput,
   type ImportedCliHistory,
   type InputBinding,
+  isHarnessMcpTool,
   isWorkAgent,
   JoinWorktreeChoice,
   type JoinWorktrees,
@@ -712,6 +713,12 @@ export interface CoordinatorDeps {
 
 /** Resolves immutable, trusted revisions without importing extension code. */
 export interface HarnessResolver {
+  projectRole?(
+    definition: CorralDefinition,
+    role: AgentRole,
+    sessionId: string,
+  ): Pick<AgentRole, 'harness' | 'mcpTools'> | null;
+
   currentGrantPolicy?(
     definition: CorralDefinition,
     roleId: string,
@@ -2773,7 +2780,28 @@ export class Coordinator {
         )
           role.harness = { ...sessionHarness };
     }
+    const outsideProjectMcp = advisorRoleIds(planned.definition);
+    for (const node of planned.definition.nodes)
+      if (node.type === 'agent' && sharedOutriderNodeIds?.includes(node.id))
+        outsideProjectMcp.add(node.roleId);
     for (const role of planned.definition.roles) {
+      if (
+        request.sessionId &&
+        !recovery &&
+        !branch &&
+        !reviewOnly &&
+        !('evaluation' in request && request.evaluation) &&
+        !role.externalAgentId &&
+        !outsideProjectMcp.has(role.id) &&
+        !models[role.modelProfile]?.workerIsolation
+      ) {
+        const projectRole = this.harnesses?.projectRole?.(
+          planned.definition,
+          role,
+          request.sessionId,
+        );
+        if (projectRole) Object.assign(role, projectRole);
+      }
       if (!needsHarness(role)) continue;
       // With no resolver (the browser demo), a mock run treats a skills-only role as having none.
       if (
@@ -11052,8 +11080,20 @@ export class Coordinator {
       proposal = JSON.parse(canonicalJson(proposal)) as ToolProposal;
       const questionId = proposal.name === 'reply' ? proposal.args.questionId : null;
       // Checks a pause cannot change run before the safe boundary.
-      const early =
+      const unavailableMcp =
+        harness?.diagnostics.includes('needs_working_copy') &&
+        harness.allowedTools.includes(proposal.name) &&
+        isHarnessMcpTool(proposal.name);
+      const early: Refusal | null =
         parentRefusal(proposal) ??
+        (unavailableMcp
+          ? {
+              kind: 'refuse',
+              code: 'CAPABILITY_DENIED',
+              reason: 'needs_working_copy',
+              message: 'Create or select a working copy to use this MCP server.',
+            }
+          : null) ??
         toolRefusal(runGates(this.gates['tool.pre_boundary'], toolView(proposal, automatic)));
       if (early) {
         const error: CommandError = { code: early.code, message: early.message };
@@ -12385,6 +12425,33 @@ export class Coordinator {
         }
       },
 
+      modelRequestNotDispatched: async (modelCallId, reason) => {
+        const call = run.projection.modelCalls[modelCallId];
+        if (
+          !call ||
+          call.executionId !== executionId ||
+          call.finished ||
+          lastCall?.modelCallId !== modelCallId ||
+          run.projection.effects[lastCall.effectId]?.dispatched ||
+          TERMINAL_EXECUTION_STATUSES.has(
+            run.projection.executions[executionId]?.status ?? 'failed',
+          ) ||
+          TERMINAL_RUN_STATUSES.has(run.projection.status)
+        )
+          return;
+        const drafts: EventDraft[] = [];
+        for (const directiveId of call.directiveIds) {
+          const directive = run.projection.directives[directiveId];
+          if (directive?.status === 'attached_to_request' && directive.modelCallId === modelCallId)
+            drafts.push({
+              type: 'directive.undelivered',
+              executionId,
+              payload: { directiveId, status: 'not_delivered', reason },
+            });
+        }
+        if (drafts.length) this.commit(run, drafts);
+      },
+
       modelRequestDispatched: async (modelCallId: string) => {
         const call = run.projection.modelCalls[modelCallId];
         if (
@@ -12395,7 +12462,9 @@ export class Coordinator {
         )
           throw new Error('unknown or closed model request');
         if (
-          run.cancelRequested.has(executionId) ||
+          TERMINAL_EXECUTION_STATUSES.has(
+            run.projection.executions[executionId]?.status ?? 'failed',
+          ) ||
           TERMINAL_RUN_STATUSES.has(run.projection.status)
         ) {
           this.commit(run, [

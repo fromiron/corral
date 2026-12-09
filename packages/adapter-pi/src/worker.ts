@@ -25,6 +25,7 @@ import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
 import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
+import { modelDispatch } from './model-dispatch.ts';
 import {
   ContextMeter,
   measureContext,
@@ -45,7 +46,6 @@ import {
   requestOutputCap,
   verifyReasoningWire,
 } from './reasoning.ts';
-import { providerRequestFence } from './request-fence.ts';
 import {
   assertAnswerAttachmentPayload,
   assertImagePayload,
@@ -633,7 +633,18 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       const measured = inspectContext(context);
       const answers = checkUserSources ? requiredAnswers : [];
       if (checkUserSources) lastPrepared = context;
-      const fence = providerRequestFence(m, undefined, options?.signal);
+      const delivery = modelDispatch(
+        m,
+        options?.signal,
+        () => port.send({ type: 'request_dispatched', ...head, modelCallId: active.modelCallId }),
+        (reason) =>
+          port.send({
+            type: 'request_not_dispatched',
+            ...head,
+            modelCallId: active.modelCallId,
+            reason,
+          }),
+      );
       let recordUnfencedSent: (() => Promise<void>) | null = null;
       let unfencedSent: Promise<void> | null = null;
       const flushUnfencedSent = async () => {
@@ -652,83 +663,85 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         maxRetries: 0,
         sessionId: active?.sessionId ?? options?.sessionId,
         cacheRetention: active?.cacheRetention ?? options?.cacheRetention,
-        ...(fence ? { fetch: fence.fetch, transport: 'sse' as const } : {}),
+        ...delivery.options,
         ...(keyOf(active.apiKey) ? { apiKey: keyOf(active.apiKey) } : {}),
         ...(outputCap ? { maxTokens: outputCap } : {}),
         onResponse: async (response, responseModel) => {
-          const flushed = flushUnfencedSent();
+          const flushed = Promise.all([delivery.started(), flushUnfencedSent()]);
           await options?.onResponse?.(response, responseModel);
           await flushed;
         },
-        onPayload: async (payload, payloadModel) => {
-          const actual = (await options?.onPayload?.(payload, payloadModel)) ?? payload;
-          const json = JSON.parse(JSON.stringify(actual)) as unknown;
-          const serialized = canonicalJson(json);
-          assertProtectedPayload(actual, protectedSections, serialized);
-          if (checkUserSources) {
-            assertImagePayload(actual, start.images);
-            assertAnswerAttachmentPayload(
-              m.api === 'bedrock-converse-stream' ? actual : json,
-              answers,
-              m.api,
+        onPayload: (payload, payloadModel) =>
+          delivery.validate(async () => {
+            const actual = (await options?.onPayload?.(payload, payloadModel)) ?? payload;
+            const json = JSON.parse(JSON.stringify(actual)) as unknown;
+            const serialized = canonicalJson(json);
+            assertProtectedPayload(actual, protectedSections, serialized);
+            if (checkUserSources) {
+              assertImagePayload(actual, start.images);
+              assertAnswerAttachmentPayload(
+                m.api === 'bedrock-converse-stream' ? actual : json,
+                answers,
+                m.api,
+              );
+            }
+            const wire = verifyReasoningWire(
+              m,
+              actual,
+              active?.reasoning,
+              outputCap,
+              start.model.auth,
             );
-          }
-          const wire = verifyReasoningWire(
-            m,
-            actual,
-            active?.reasoning,
-            outputCap,
-            start.model.auth,
-          );
-          if (active) {
-            const contextUsage = reconcileContextUsage(measured.usage, measured.probes, serialized);
-            const reply = await call({
-              type: 'request_record',
-              modelCallId: active.modelCallId,
-              payloadHash: createHash('sha256').update(serialized).digest('hex'),
-              payloadBytes: Buffer.byteLength(serialized),
-              skills: [],
-              ...(contextUsage ? { contextUsage } : {}),
-              ...(wire ? { reasoning: wire } : {}),
-            });
-            if (reply.type !== 'ack' || cancelled || options?.signal?.aborted)
-              throw new Error('provider payload refused');
-            const attachments = attachmentEvidence(
-              [
-                ...start.inputs.map((input) => input.text),
-                ...[...directives.values()].map((directive) => directive.text),
-              ],
-              serialized,
-            );
-            const recordSent = attachments
-              ? () =>
-                  call({
-                    type: 'request_attachments',
-                    modelCallId: active.modelCallId,
-                    attachments,
-                  })
-              : null;
-            recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
-            fence?.approve(actual, () => flushUnfencedSent());
+            if (active) {
+              const contextUsage = reconcileContextUsage(
+                measured.usage,
+                measured.probes,
+                serialized,
+              );
+              const reply = await call({
+                type: 'request_record',
+                modelCallId: active.modelCallId,
+                payloadHash: createHash('sha256').update(serialized).digest('hex'),
+                payloadBytes: Buffer.byteLength(serialized),
+                skills: [],
+                ...(contextUsage ? { contextUsage } : {}),
+                ...(wire ? { reasoning: wire } : {}),
+              });
+              if (reply.type !== 'ack' || cancelled || options?.signal?.aborted)
+                throw new Error('provider payload refused');
+              const attachments = attachmentEvidence(
+                [
+                  ...start.inputs.map((input) => input.text),
+                  ...[...directives.values()].map((directive) => directive.text),
+                ],
+                serialized,
+              );
+              const recordSent = attachments
+                ? () =>
+                    call({
+                      type: 'request_attachments',
+                      modelCallId: active.modelCallId,
+                      attachments,
+                    })
+                : null;
+              recordUnfencedSent = recordSent ? () => recordSent().then(() => undefined) : null;
+            }
             return actual;
-          }
-          fence?.approve(actual);
-          return actual;
-        },
+          }, flushUnfencedSent),
       });
-      port.send({ type: 'request_dispatched', ...head, modelCallId: active.modelCallId });
-      if (fence) return stream;
       const out = createAssistantMessageEventStream();
       void (async () => {
         try {
           const inner = await stream;
           for await (const event of inner) {
-            if (event.type !== 'error') await flushUnfencedSent();
+            await delivery.event(event);
+            if (!delivery.fence && event.type !== 'error') await flushUnfencedSent();
             else if (unfencedSent) await unfencedSent;
             out.push(event);
           }
           out.end(await inner.result());
         } catch (error) {
+          await delivery.failure();
           if (unfencedSent) await unfencedSent;
           const aborted = cancelled || Boolean(options?.signal?.aborted);
           const message: AssistantMessage = {

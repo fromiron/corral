@@ -2162,6 +2162,24 @@ export class HarnessApi {
   entries(): Promise<HarnessEntryView[]> {
     return this.http.json('/harness/entries');
   }
+  previewMcpAdd(
+    projectId: string,
+    request: import('@corral/contracts').ProjectMcpAddPreviewRequest,
+  ): Promise<import('@corral/contracts').ProjectMcpAddPreview> {
+    return this.http.json(`/harness/projects/${encodeURIComponent(projectId)}/mcp-add/preview`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  }
+  addProjectMcp(
+    projectId: string,
+    request: import('@corral/contracts').ProjectMcpAddRequest,
+  ): Promise<import('@corral/contracts').ProjectMcpAddReceipt> {
+    return this.http.json(`/harness/projects/${encodeURIComponent(projectId)}/mcp-add`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+    });
+  }
   saveMcp(
     projectId: string,
     expectedRevision: number,
@@ -2196,6 +2214,14 @@ export class HarnessApi {
     }[]
   > {
     return this.http.json(`/harness/projects/${encodeURIComponent(projectId)}/mcp-history`);
+  }
+  mcpAddReceipts(
+    projectId: string,
+    serverId: string,
+  ): Promise<{ receipts: import('@corral/contracts').ProjectMcpAddReceipt[] }> {
+    return this.http.json(
+      `/harness/projects/${encodeURIComponent(projectId)}/mcp-servers/${encodeURIComponent(serverId)}/add-receipts`,
+    );
   }
   mcpUsages(
     projectId: string,
@@ -2430,6 +2456,7 @@ export class HarnessApi {
         ? { binding: input }
         : {
             roleId: input.id,
+            target: input.target,
             binding: input.harness,
             skills: input.skills,
             mcpTools: input.mcpTools,
