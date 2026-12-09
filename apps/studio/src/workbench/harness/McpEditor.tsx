@@ -18,6 +18,7 @@ import {
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useSettingsCommand, useSettingsForm, useSettingsTask } from '../SettingsLifecycle.tsx';
+import { HarnessRefusal, type HarnessRefusalState, useHarnessRefusal } from './HarnessRefusal.tsx';
 import { operationId } from './Target.tsx';
 
 export function mcpDraft(server: RegisteredMcpServer): McpServerDraft {
@@ -92,7 +93,9 @@ export function McpEditor({
   const [readyText, setReadyText] = useState(initialBrowser?.readyText ?? '');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
+    [refusal, setRefusal] = useState<HarnessRefusalState | null>(null),
     [dirty, setDirty] = useState(false);
+  const refused = useHarnessRefusal();
   const retry = useSettingsCommand<{ json: string; id: string }>(
       `mcp-edit:${projectId}:${server?.id ?? 'new'}`,
     ),
@@ -134,6 +137,7 @@ export function McpEditor({
           }),
     });
     if (!parsed.success) {
+      setRefusal(null);
       setError(h('invalidMcp'));
       return false;
     }
@@ -142,6 +146,7 @@ export function McpEditor({
     const commandId = retry.current.id;
     setBusy(true);
     setError('');
+    setRefusal(null);
     try {
       const config = await runSettingsTask(() =>
         api.saveMcp(projectId, revision, commandId, parsed.data, server?.id),
@@ -151,7 +156,7 @@ export function McpEditor({
       onSaved(config);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setRefusal(refused(e));
       return false;
     } finally {
       setBusy(false);
@@ -330,6 +335,7 @@ export function McpEditor({
                 {error}
               </p>
             ) : null}
+            {refusal ? <HarnessRefusal refusal={refusal} /> : null}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" type="button" onClick={close}>
                 {t('cancel')}

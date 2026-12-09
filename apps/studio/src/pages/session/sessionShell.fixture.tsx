@@ -230,7 +230,7 @@ export async function createShellWorld(options: ShellWorldOptions = {}): Promise
   // As the worker answers: a failed call is a rejected promise, never a thrown error.
   const call = async (method: DemoWorkspaceMethod, ...args: unknown[]) =>
     (files[method] as unknown as (...a: unknown[]) => unknown).apply(files, args);
-  const demo = createDemoWorkspaces(call, repository, transport);
+  const demo = createDemoWorkspaces(call, repository, inner, clock);
   const server = options.server
     ? serverParts(sessionId, projectId, options.server === true ? {} : options.server)
     : null;

@@ -215,6 +215,7 @@ export interface SessionEntryChange {
 }
 
 export interface WorkSession {
+  readState?: import('@corral/contracts').SessionReadState;
   goalRevision?: number;
   goal?: import('@corral/contracts').ConversationGoalHead | null;
   queueSteeringOffers?: Record<string, QueueSteeringOffer>;

@@ -280,7 +280,7 @@ export function AdmissionFailed({
         </Button>
         {failure.readOnly ? (
           <Button variant="tertiary" disabled={disabled} onClick={onReadOnly}>
-            {tc('workPlace.sendReadOnly')}
+            {tc('workPlace.sendDirect')}
           </Button>
         ) : null}
       </BannerActions>

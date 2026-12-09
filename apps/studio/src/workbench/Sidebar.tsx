@@ -1,6 +1,6 @@
 import type { InboxItemView } from '@corral/client';
 import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { type Presence, sessionGroupOf } from '@corral/react';
+import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
 import {
   Button,
   ContextMenu,
@@ -89,7 +89,6 @@ import {
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 import { navigateFromOutside } from './panel/historyActions.ts';
-import { deviceStorage, readSeenMemory, sawRun } from './panel/memory.ts';
 import { changePreferences, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { watchRunList } from './runList.ts';
@@ -111,6 +110,7 @@ const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal'
 export function useCorralSidebar() {
   const { repository, transport, workspaces, terminals } = useServices();
   const td = useTranslations('Desktop');
+  const failureText = useFailureText();
   const navigate = useNavigate();
   const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
@@ -141,7 +141,7 @@ export function useCorralSidebar() {
         const [items, terminalItems, triage] = await Promise.all([
           workspaces?.inbox(current).catch(() => null) ?? Promise.resolve(null),
           terminals?.attention().catch(() => null) ?? Promise.resolve([]),
-          workspaces?.sessionTriage?.().catch(() => null) ?? Promise.resolve(null),
+          workspaces?.sessionSidebar?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         const nextRunKey = latestRuns
           .map((run) => `${run.runId}:${run.status}`)
@@ -160,7 +160,15 @@ export function useCorralSidebar() {
             )
           : attentionKey;
         const nextTriageKey = triage
-          ? JSON.stringify(triage.map(({ sessionId, revision }) => [sessionId, revision]))
+          ? JSON.stringify(
+              triage.map(({ sessionId, revision, readState }) => [
+                sessionId,
+                revision,
+                readState.openedAt,
+                readState.seenRunId,
+                readState.latestRunId,
+              ]),
+            )
           : triageKey;
         if (
           force ||
@@ -202,11 +210,12 @@ export function useCorralSidebar() {
               .catch(() => {});
         }
       } catch (failure) {
-        if (currentRead()) setError(failure instanceof Error ? failure.message : String(failure));
+        if (currentRead())
+          setError(failureSentence(failure) === 'session' ? null : failureText(failure));
       }
     });
     return watcher.dispose;
-  }, [repository, transport, workspaces, terminals, current, href, version, td]);
+  }, [repository, transport, workspaces, terminals, current, href, version, td, failureText]);
   useEffect(() => {
     if (!desktop?.onNotification || !workspaces) return;
     let version = 0;
@@ -288,6 +297,7 @@ export const Sidebar = memo(function Sidebar({
   const ts = useTranslations('Sessions');
   const shell = useTranslations('Shell');
   const studio = useTranslations('Studio');
+  const failureText = useFailureText();
   const ago = useSessionAge();
   const profiles = useModelProfiles();
   const connected = Boolean(profiles?.some((p) => p.available));
@@ -476,7 +486,7 @@ export const Sidebar = memo(function Sidebar({
         expectedRevision: session.revision,
       });
       if (!result.ok) {
-        setError(result.message);
+        setError(failureText(result));
         return false;
       }
       setEditing(null);
@@ -484,7 +494,7 @@ export const Sidebar = memo(function Sidebar({
       await router.invalidate();
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(failureText(e));
       return false;
     } finally {
       setBusy(false);
@@ -923,11 +933,7 @@ export const Sidebar = memo(function Sidebar({
                             !terminal &&
                             !model.waiting.includes(session.sessionId) &&
                             Boolean(presence && CALM.has(presence.kind));
-                          const lastRun = livePresence.get(session.sessionId)?.runId ?? null;
-                          const seen =
-                            Boolean(session.meeting) ||
-                            lastRun === null ||
-                            sawRun(readSeenMemory(deviceStorage(), session.sessionId), lastRun);
+                          const seen = !session.readState?.unread;
                           return (
                             <SidebarMenuSubItem
                               key={item.key}

@@ -6,6 +6,7 @@ import {
   type FileEditProposalSummary,
   type WorkspaceTarget,
 } from '@corral/contracts';
+import { useFailureText } from '@corral/react';
 import {
   Button,
   Dialog,
@@ -103,6 +104,8 @@ export function usePendingProposals(
   return pending?.scope === scope ? pending.count : 0;
 }
 
+class Refused extends Error {}
+
 export function EditProposals(props: Props) {
   return <ProposalReview key={canonicalJson(props.target)} {...props} />;
 }
@@ -117,6 +120,9 @@ function ProposalReview({
   trigger = true,
 }: Props) {
   const t = useTranslations('EditProposals');
+  const failureText = useFailureText();
+  const said = (failure: unknown) =>
+    failure instanceof Refused ? failure.message : failureText(failure, t('failed'));
   const scope = canonicalJson(target);
   const { documents } = useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);
   const [open, setOpen] = useState(false);
@@ -139,12 +145,19 @@ function ProposalReview({
   const isCurrent = (revision: number) =>
     revision === epoch.current && current.current.api === api && current.current.owner === owner;
   const matches = (value: FileEditProposalSummary) => canonicalJson(value.target) === scope;
+  const titled = (value: FileEditProposal | FileEditProposalSummary): string => {
+    if (value.source.kind === 'replace') return t('titles.replace', { query: value.source.query });
+    if (value.source.kind !== 'inverse') return value.title;
+    const undone = 'proposalId' in value.source ? value.source.proposalId : null;
+    const origin = items.find((item) => item.proposalId === undone);
+    return origin ? t('titles.inverse', { title: titled(origin) }) : t('titles.inverseAlone');
+  };
   const validProposal = (value: FileEditProposal, expected?: FileEditProposalSummary) => {
     if (
       !matches(value) ||
       (expected && (value.proposalId !== expected.proposalId || value.hash !== expected.hash))
     )
-      throw new Error(t('stale'));
+      throw new Refused(t('stale'));
   };
   const validOperation = (value: FileEditOperation, source: FileEditProposal, id: string) => {
     if (
@@ -153,7 +166,7 @@ function ProposalReview({
       value.result.proposalId !== source.proposalId ||
       value.result.proposalHash !== source.hash
     )
-      throw new Error(t('stale'));
+      throw new Refused(t('stale'));
   };
   const affected = (source: FileEditProposal, entry: DocumentBuffer) =>
     canonicalJson(entry.target) === scope &&
@@ -167,7 +180,7 @@ function ProposalReview({
         (entry) => affected(source, entry) && unsafe(entry),
       )
     )
-      throw new Error(t('drafts'));
+      throw new Refused(t('drafts'));
   };
   const record = async (
     value: FileEditOperation,
@@ -205,7 +218,7 @@ function ProposalReview({
       const value = await api.fileEditProposal(target.sessionId, id);
       if (!isCurrent(revision)) return;
       validProposal(value, snapshot);
-      if (value.proposalId !== id) throw new Error(t('stale'));
+      if (value.proposalId !== id) throw new Refused(t('stale'));
       setDetail(value);
       setPath(value.files[0]?.path ?? '');
       setOperationId(value.operationId);
@@ -214,7 +227,7 @@ function ProposalReview({
         await record(result, value, value.operationId, revision);
       }
     } catch (failure) {
-      if (isCurrent(revision)) setError(failure instanceof Error ? failure.message : t('failed'));
+      if (isCurrent(revision)) setError(said(failure));
     } finally {
       if (isCurrent(revision)) setBusy(false);
     }
@@ -236,7 +249,7 @@ function ProposalReview({
       const values = await api.fileEditProposals(target.sessionId);
       if (isCurrent(revision)) setItems(values.filter(matches));
     } catch (failure) {
-      if (isCurrent(revision)) setError(failure instanceof Error ? failure.message : t('failed'));
+      if (isCurrent(revision)) setError(said(failure));
     } finally {
       if (isCurrent(revision)) setBusy(false);
     }
@@ -262,7 +275,7 @@ function ProposalReview({
       setDetail(fresh);
       const id = fresh.operationId ?? operationId;
       if (action === 'apply' && !id) {
-        if (fresh.dismissed || fresh.source.kind === 'language') throw new Error(t('stale'));
+        if (fresh.dismissed || fresh.source.kind === 'language') throw new Refused(t('stale'));
         protectDrafts(fresh);
         // The immutable hash keeps a lost response on the same command after reopening or reloading.
         const nextId = `file_edit_${fresh.hash}`;
@@ -274,7 +287,7 @@ function ProposalReview({
         });
         await record(result, fresh, nextId, revision);
       } else if (action === 'dismiss') {
-        if (id) throw new Error(t('stale'));
+        if (id) throw new Refused(t('stale'));
         const result = await api.dismissFileEdits(target.sessionId, fresh.proposalId, {
           target,
           proposalHash: fresh.hash,
@@ -284,7 +297,7 @@ function ProposalReview({
         setDetail(result);
       } else if (action === 'inverse') {
         if (!id || !operation?.result.outcomes.some((outcome) => outcome.state === 'applied'))
-          throw new Error(t('stale'));
+          throw new Refused(t('stale'));
         validOperation(operation, fresh, id);
         protectDrafts(fresh);
         const inverse = await api.inverseFileEdits(target.sessionId, fresh.proposalId, {
@@ -300,13 +313,16 @@ function ProposalReview({
           inverse.source.proposalId !== fresh.proposalId ||
           inverse.source.operationId !== id
         )
-          throw new Error(t('stale'));
+          throw new Refused(t('stale'));
+        setItems((all) =>
+          all.some((item) => item.proposalId === fresh.proposalId) ? all : [...all, fresh],
+        );
         setDetail(inverse);
         setPath(inverse.files[0]?.path ?? '');
         setOperation(null);
         setOperationId(inverse.operationId);
       } else {
-        if (!id) throw new Error(t('stale'));
+        if (!id) throw new Refused(t('stale'));
         const result =
           action === 'reconcile'
             ? await api.reconcileFileEdits(target.sessionId, { target, operationId: id })
@@ -314,7 +330,7 @@ function ProposalReview({
         await record(result, fresh, id, revision);
       }
     } catch (failure) {
-      if (isCurrent(revision)) setError(failure instanceof Error ? failure.message : t('failed'));
+      if (isCurrent(revision)) setError(said(failure));
     } finally {
       if (isCurrent(revision)) setBusy(false);
     }
@@ -349,11 +365,11 @@ function ProposalReview({
           showCloseButton={false}
           className="flex w-[min(95vw,1000px)] max-w-[1000px] flex-col gap-3 overflow-auto p-5"
         >
-          <DialogTitle>{detail?.title ?? t('history')}</DialogTitle>
+          <DialogTitle>{detail ? titled(detail) : t('history')}</DialogTitle>
           <DialogDescription>{t('hint')}</DialogDescription>
           {error || operation?.result.error ? (
             <p role="alert" className="text-body text-danger">
-              {error || operation?.result.error?.message}
+              {error || failureText(operation?.result.error, t('failed'))}
             </p>
           ) : null}
           {busy ? (
@@ -461,7 +477,7 @@ function ProposalReview({
                 items.map((value) => (
                   <li key={value.proposalId}>
                     <Button variant="tertiary" onClick={() => void select(value.proposalId, value)}>
-                      {value.title}
+                      {titled(value)}
                     </Button>
                     <p className="text-caption text-muted-foreground">
                       {t(
