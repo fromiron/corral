@@ -3107,6 +3107,13 @@
     "commands": "Commands",
     "references": "References",
     "noCommand": "No matching command.",
+    "noSkill": "No matching skills",
+    "noGitHub": "No matching issues or PRs",
+    "removeSkill": "Remove {name}",
+    "gitHubKind": {
+      "issue": "Issue",
+      "pull_request": "PR"
+    },
     "noReference": "No matching files, folders, results, runs or roles.",
     "unreadLine": "Could not read {what}.",
     "unread": {
@@ -3122,6 +3129,7 @@
       "run": "Runs",
       "role": "Roles",
       "thread": "Conversations",
+      "skill": "Skills",
       "github_number": "Issues and pull requests"
     },
     "fromRun": "from run-{number}",

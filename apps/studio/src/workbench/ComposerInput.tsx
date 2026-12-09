@@ -1,5 +1,6 @@
 // The composer's text box with one menu for `/` commands and `@` references, after
 // keyboard first, IME safe. The renderer only reads names; picking a file grants nothing.
+import { ApiError } from '@corral/client';
 import { rankFuzzy } from '@corral/core';
 import { fontWeights, type InputMessageInputProps, Kbd } from '@corral/react/components';
 import {
@@ -19,6 +20,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Sparkles,
   SquarePen,
   Trash2,
 } from '@corral/react/icons';
@@ -36,6 +38,8 @@ import { createPortal } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import type { AppCommand } from '../commandRegistry.ts';
 import {
+  type ComposerSkill,
+  type ComposerSources,
   githubPin,
   type MentionItem,
   type MentionKind,
@@ -78,12 +82,13 @@ const commandIcon = (command: AppCommand): LucideIcon =>
 
 type Row =
   | { kind: 'command'; id: string; command: AppCommand }
+  | { kind: 'skill'; id: string; item: ComposerSkill }
   | { kind: 'mention'; id: string; item: MentionItem }
   | { kind: 'pin'; id: string; item: PinItem };
 interface RetryRow {
   kind: 'retry';
   id: 'retry';
-  unread: MentionSource[];
+  message: string;
 }
 const SOURCES: MentionSource[] = ['files', 'results', 'roles'];
 
@@ -96,6 +101,8 @@ export function ComposerInput({
   onSend,
   commands,
   searchMentions,
+  sources,
+  onSkill,
   onMention,
   onPin,
   inputRef,
@@ -115,6 +122,8 @@ export function ComposerInput({
   onSend: (role: 'send' | 'interrupt' | 'queue') => void;
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
+  sources?: ComposerSources | undefined;
+  onSkill?: ((item: ComposerSkill) => void) | undefined;
   onMention: (item: MentionItem) => MentionItem;
   onPin?: ((item: PinItem, start: number) => void) | undefined;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -135,7 +144,14 @@ export function ComposerInput({
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
-  const [mentions, setMentions] = useState<({ query: string } & MentionSearch) | null>(null);
+  const [read, setRead] = useState<{
+    kind: Trigger['kind'];
+    query: string;
+    mentions?: MentionSearch;
+    github?: PinItem[];
+    skills?: ComposerSkill[];
+    failure?: string;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   // An IME composition owns every key until it ends, whether or not a key says so itself.
   const composing = useRef(false);
@@ -144,15 +160,31 @@ export function ComposerInput({
   const trigger = found?.kind === 'github_number' && !onPin ? null : found;
   const query = trigger?.query ?? null;
   const kind = trigger?.kind ?? null;
+  const readQuery = kind === 'slash' ? '' : query;
 
   useEffect(() => {
-    if (kind !== 'mention' || query === null) return;
+    if (!kind || readQuery === null) return;
+    const query = readQuery;
+    const load = async () => {
+      if (kind === 'mention') return { mentions: await searchMentions(query) };
+      if (kind === 'github_number' && sources) return { github: await sources.github(query) };
+      if (kind === 'slash' && sources?.skills) return { skills: await sources.skills() };
+      return {};
+    };
     let live = true;
     const timer = setTimeout(
       () =>
-        void searchMentions(query).then(
-          (found) => live && setMentions({ query, ...found }),
-          () => live && setMentions({ query, items: [], unread: [...SOURCES] }),
+        void load().then(
+          (found) => live && setRead({ kind, query, ...found }),
+          (error: unknown) =>
+            live &&
+            setRead({
+              kind,
+              query,
+              ...(kind === 'mention'
+                ? { mentions: { items: [], unread: SOURCES } }
+                : { failure: error instanceof ApiError ? (error.reason ?? 'failed') : 'failed' }),
+            }),
         ),
       query ? 80 : 0,
     );
@@ -161,9 +193,13 @@ export function ComposerInput({
       live = false;
       clearTimeout(timer);
     };
-  }, [kind, query, searchMentions, attempt]);
+  }, [kind, readQuery, searchMentions, sources, attempt]);
 
-  const available = commands.filter((c) => c.slash && !c.disabled);
+  const current = read?.kind === kind && read.query === readQuery ? read : null;
+  const mentions = current?.mentions;
+  const skillOnly = kind === 'slash' && (query ?? '').toLowerCase().startsWith('skill:');
+
+  const available = skillOnly ? [] : commands.filter((c) => c.slash && !c.disabled);
   // A command whose name starts with what was typed comes first; then fuzzy matches.
   const prefix =
     kind === 'slash'
@@ -188,20 +224,34 @@ export function ComposerInput({
               (item): Row => ({ kind: 'pin', id: item.id, item }),
             ),
           ]
-        : kind === 'github_number'
-          ? [
-              (() => {
-                const item = githubPin(Number(query));
-                return { kind: 'pin', id: item.id, item } as Row;
-              })(),
-            ]
-          : [];
-  const retry: RetryRow | null =
-    kind === 'mention' && mentions?.unread.length
-      ? { kind: 'retry', id: 'retry', unread: mentions.unread }
-      : null;
+        : [];
+  if (kind === 'github_number') {
+    const pins = current?.github ?? [];
+    const exact = /^[1-9]\d{0,8}$/.test(query ?? '') ? githubPin(Number(query)) : null;
+    if (exact && !pins.some((item) => item.id === exact.id))
+      rows.push({ kind: 'pin', id: exact.id, item: exact });
+    for (const item of pins) rows.push({ kind: 'pin', id: item.id, item });
+  }
+  if (kind === 'slash' && onSkill) {
+    const needle = skillOnly ? (query ?? '').slice(6) : (query ?? '');
+    for (const item of rankFuzzy(needle, current?.skills ?? [], (skill) => skill.name, 12))
+      rows.push({ kind: 'skill', id: `skill:${item.resourceHash}:${item.entry}`, item });
+  }
+  let failure = '';
+  if (mentions?.unread.length)
+    failure = t('unreadLine', { what: format.list(mentions.unread.map((s) => t(`unread.${s}`))) });
+  else if (current?.failure) {
+    const why = current.failure;
+    if (kind === 'github_number' && (why === 'gh_missing' || why === 'gh_signed_out'))
+      failure = t(`pin.github.${why}`, { command: 'gh auth login' });
+    else
+      failure = t('unreadLine', {
+        what: t(kind === 'slash' ? 'group.skill' : 'group.github_number'),
+      });
+  }
+  const retry: RetryRow | null = failure ? { kind: 'retry', id: 'retry', message: failure } : null;
   const count = rows.length + (retry ? 1 : 0);
-  const open = kind !== null && (kind === 'slash' || kind === 'github_number' || mentions !== null);
+  const open = kind !== null && (kind !== 'mention' || Boolean(mentions));
   const typedCommand = menus ? valueCommand(value, commands) : null;
   const selected = Math.min(index, Math.max(0, count - 1));
   const anchor = useRef<HTMLDivElement>(null);
@@ -244,7 +294,7 @@ export function ComposerInput({
   const put = (next: { text: string; caret: number }) => {
     onChange(next.text);
     setDismissed(null);
-    setMentions(null);
+    setRead(null);
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.setSelectionRange(next.caret, next.caret);
@@ -255,6 +305,12 @@ export function ComposerInput({
     if (!row || !trigger) return;
     if (row.kind === 'retry') {
       setAttempt((count) => count + 1);
+      return;
+    }
+    if (row.kind === 'skill') {
+      const rest = value.slice(trigger.end).replace(/^\s+/, '');
+      put({ text: value.slice(0, trigger.start) + rest, caret: trigger.start });
+      onSkill?.(row.item);
       return;
     }
     if (row.kind === 'command') {
@@ -283,7 +339,11 @@ export function ComposerInput({
   const grouped = new Map<string, Row[]>();
   for (const row of rows) {
     const title =
-      row.kind === 'command' ? row.command.group : t(`group.${row.item.kind}` as 'group.file');
+      row.kind === 'command'
+        ? row.command.group
+        : row.kind === 'skill'
+          ? t('group.skill')
+          : t(`group.${row.item.kind}` as 'group.file');
     grouped.set(title, [...(grouped.get(title) ?? []), row]);
   }
   const groups = [...grouped].map(([title, list]) => ({ title, rows: list }));
@@ -301,9 +361,16 @@ export function ComposerInput({
               style={placement}
               className="dropdown-glass z-[130] overflow-auto rounded-xl p-1 shadow-popup"
             >
-              {count === 0 ? (
+              {count === 0 &&
+              (kind === 'mention' || current || (kind === 'slash' && !skillOnly)) ? (
                 <p className="px-2 py-1.5 text-caption text-muted-foreground">
-                  {kind === 'slash' ? t('noCommand') : t('noReference')}
+                  {kind === 'github_number'
+                    ? t('noGitHub')
+                    : skillOnly
+                      ? t('noSkill')
+                      : kind === 'slash'
+                        ? t('noCommand')
+                        : t('noReference')}
                 </p>
               ) : null}
               {groups.map((group) => (
@@ -319,16 +386,29 @@ export function ComposerInput({
                     position += 1;
                     const at = position;
                     const Icon =
-                      row.kind === 'command' ? commandIcon(row.command) : ICON[row.item.kind];
-                    const name = row.kind === 'command' ? `/${row.command.slash}` : row.item.label;
+                      row.kind === 'command'
+                        ? commandIcon(row.command)
+                        : row.kind === 'skill'
+                          ? Sparkles
+                          : ICON[row.item.kind];
+                    const name =
+                      row.kind === 'command'
+                        ? `/${row.command.slash}`
+                        : row.kind === 'skill'
+                          ? row.item.name
+                          : row.item.label;
                     const detail =
                       row.kind === 'command'
                         ? row.command.disabled
                           ? row.command.hint
                           : row.command.title
-                        : row.kind === 'pin'
-                          ? t(`pinDetail.${row.item.kind}`)
-                          : row.item.detail;
+                        : row.kind === 'skill'
+                          ? undefined
+                          : row.kind === 'pin'
+                            ? row.item.githubKind
+                              ? t(`gitHubKind.${row.item.githubKind}`)
+                              : t(`pinDetail.${row.item.kind}`)
+                            : row.item.detail;
                     return (
                       <div
                         key={row.id}
@@ -382,9 +462,7 @@ export function ComposerInput({
                 >
                   <RefreshCw className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                    {t('unreadLine', {
-                      what: format.list(retry.unread.map((source) => t(`unread.${source}`))),
-                    })}
+                    {retry.message}
                   </span>{' '}
                   <span
                     className="shrink-0"

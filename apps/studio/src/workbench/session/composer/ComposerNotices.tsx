@@ -108,6 +108,8 @@ export function ComposerNotices({
     | 'attachmentsBusy'
     | 'imagesBusy'
     | 'references'
+    | 'skill'
+    | 'setSkill'
     | 'text'
   >;
   imageFiles: RefObject<HTMLInputElement | null>;
@@ -211,8 +213,21 @@ export function ComposerNotices({
           {tc('missingReferences', { count: missingChipCount })}
         </p>
       ) : null}
-      {chips.length ? (
+      {chips.length || draft.skill ? (
         <ul aria-label={tc('references')} className="flex flex-wrap gap-1">
+          {draft.skill ? (
+            <li className="flex max-w-full items-center gap-1 rounded-lg bg-subtle pl-2 text-caption">
+              <span className="truncate">{draft.skill.name}</span>
+              <Button
+                variant="ghost"
+                size="icon-compact"
+                aria-label={tc('removeSkill', { name: draft.skill.name })}
+                onClick={() => draft.setSkill(undefined)}
+              >
+                <X />
+              </Button>
+            </li>
+          ) : null}
           {chips.map((item) => (
             <li
               key={item.id}
