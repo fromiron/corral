@@ -184,8 +184,8 @@ export class VerificationRunner {
             cancelCleanup = this.timers.after(8000, () => finish(null, null, false));
           };
           try {
-            input.verifyContent?.();
-            input.authorizeDispatch?.();
+            if (input.verifyContent) input.verifyContent();
+            else input.authorizeDispatch?.();
             child = this.spawn(launch.executable, launch.args, {
               cwd: directory,
               shell: false,

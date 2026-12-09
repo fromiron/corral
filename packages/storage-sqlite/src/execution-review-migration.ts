@@ -1,7 +1,7 @@
 export const EXECUTION_REVIEW_MIGRATION = {
   name: '0072_execution_content_reviews',
   sql: `CREATE TABLE IF NOT EXISTS execution_review_scopes (
-    scope_key TEXT PRIMARY KEY, binding_id TEXT NOT NULL, revision INTEGER NOT NULL, active_ref TEXT
+    scope_key TEXT PRIMARY KEY, binding_id TEXT NOT NULL, revision INTEGER NOT NULL, active_ref TEXT, session_id TEXT
   ) STRICT;
   CREATE TABLE IF NOT EXISTS execution_review_versions (
     review_ref TEXT PRIMARY KEY, scope_key TEXT NOT NULL, review_hash TEXT NOT NULL,

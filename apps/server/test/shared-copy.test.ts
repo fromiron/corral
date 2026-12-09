@@ -84,7 +84,7 @@ async function setup(
         id: 'check',
         name: 'Check',
         timeoutMs: 30000,
-        argv: [process.execPath, '-e', "console.log(require('fs').readFileSync('a.txt','utf8'))"],
+        argv: ['git', 'show', 'HEAD:a.txt'],
       },
     ],
   });
