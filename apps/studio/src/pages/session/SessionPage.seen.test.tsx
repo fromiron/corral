@@ -166,3 +166,36 @@ it('answers the desktop and web completion contract in demo memory and keeps the
     unread: false,
   });
 });
+
+it('keeps an explicitly unread open demo conversation unread until re-entry, and undoes its settle at its row revision', async () => {
+  const world = await createShellWorld({ holds: () => false }),
+    api = world.services.workspaces!,
+    id = world.sessionId;
+  const runId = await world.startRun();
+  await world.runReaches(runId, ['succeeded']);
+  const shell = await open(world, `/sessions/${id}`);
+  await until(async () => (await seen(world))?.seenRunId === runId);
+  expect(await api.markSessionUnread(id, runId)).toMatchObject({ unread: true });
+  await settle();
+  expect((await seen(world))?.unread).toBe(true);
+  const uri = await world.createConversation('Elsewhere');
+  await act(async () => {
+    await shell.router.navigate({ to: '/sessions/$sessionId', params: { sessionId: uri } });
+  });
+  await act(async () => {
+    await shell.router.navigate({ to: '/sessions/$sessionId', params: { sessionId: id } });
+  });
+  await until(async () => (await seen(world))?.unread === false);
+  expect((await seen(world))?.unread).toBe(false);
+  const before = await world.services.repository.getSession(id);
+  const result = await api.settleSession(id, { settled: true, expectedRevision: before!.revision });
+  expect(await api.sessionTriage()).toContainEqual(
+    expect.objectContaining({ sessionId: id, triage: expect.objectContaining({ settled: true }) }),
+  );
+  expect((await world.services.repository.getSession(id))?.triage?.settled).toBe(true);
+  expect(await api.undoSessionSettle(id, result.undoRevision!)).toMatchObject({ triage: null });
+  expect((await world.services.repository.getSession(id))?.triage).toBeUndefined();
+  await expect(api.undoSessionSettle(id, result.undoRevision!)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+});

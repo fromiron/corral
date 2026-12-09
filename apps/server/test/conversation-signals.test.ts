@@ -326,3 +326,27 @@ it('keeps retained conversation history from a removed project out of active sid
   expect((await api.sessionSidebar()).map((row) => row.sessionId)).not.toContain(session.sessionId);
   expect((await api.runCompletions(before.cursor)).facts).toEqual([]);
 });
+
+it('marks the selected completion unread across restart and keeps the previous visit and other conversation', async () => {
+  const s = await fixture(),
+    id = await s.session('Read later'),
+    other = await s.session('Separate');
+  const first = await s.run(id, 'success'),
+    foreign = await s.run(other, 'failure'),
+    last = await s.run(id, 'new');
+  const visit = await s.opened(id, last);
+  const unread = (throughRunId: string | null) =>
+    s.call('/sessions/' + id + '/unread', 'POST', { throughRunId });
+  expect(await s.client().markSessionUnread(id, last)).toEqual({
+    ...visit,
+    seenRunId: first,
+    unread: true,
+  });
+  expect((await unread(last)).body).toMatchObject({ openedAt: visit.openedAt, seenRunId: first });
+  expect((await unread(foreign)).status).toBe(404);
+  expect((await unread(null)).status).toBe(400);
+  await s.reopen();
+  expect(await s.read(id)).toMatchObject({ unread: true, seenRunId: first, latestRunId: last });
+  expect(await s.read(other)).toMatchObject({ unread: true, seenRunId: null });
+  expect(await s.opened(id, last)).toMatchObject({ unread: false });
+});

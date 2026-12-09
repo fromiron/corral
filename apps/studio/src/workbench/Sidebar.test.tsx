@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError, type InboxItemView, RestCorralRepository } from '@corral/client';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { DesignKitProvider, SidebarProvider } from '@corral/react/components';
+import { DesignKitProvider, fontWeights, SidebarProvider } from '@corral/react/components';
 import { act, type ComponentProps, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -1537,4 +1537,91 @@ it('names the narrow drawer as the navigation region, not as the command that op
   const drawer = document.querySelector('[role="dialog"]');
   const title = document.getElementById(drawer?.getAttribute('aria-labelledby') ?? '');
   expect(title?.textContent).toBe(messages.Shell.title);
+});
+
+it('gives unseen success one static mark, keeps waiting and failure glyphs, and makes every unread title strong', async () => {
+  const viewed = sessions.slice(0, 4).map((s, i) => ({
+    ...s,
+    readState: { openedAt: null, seenRunId: null, latestRunId: 'old_' + i, unread: true },
+  }));
+  const runs = ['succeeded', 'failed', 'running', 'awaiting_user'].map((status, i) => ({
+    ...run(viewed[i]!.sessionId, status as RunSummary['status'], createdAt),
+    runId: 'old_' + i,
+  }));
+  const c = await mount({ sessions: viewed, runs });
+  const rows = [...c.querySelectorAll<HTMLElement>('[data-session-row]')];
+  expect(rows).toHaveLength(4);
+  expect(rows[0]!.querySelector('[data-unread-dot]')).not.toBeNull();
+  const emphasis = document.createElement('span').style;
+  emphasis.fontVariationSettings = fontWeights.semibold;
+  for (const row of rows) {
+    expect(row.textContent?.match(/Unread/g)).toHaveLength(1);
+    expect(
+      row.querySelector<HTMLElement>('[data-session-line="title"]')?.style.fontVariationSettings,
+    ).toBe(emphasis.fontVariationSettings);
+  }
+  for (const row of rows.slice(1)) {
+    expect(row.querySelector('[data-unread-dot]')).toBeNull();
+    expect(row.querySelector('[data-presence]')).not.toBeNull();
+  }
+});
+
+it('keeps the focused settle action and undo in the same row, and offers the matching read action', async () => {
+  const item = {
+      ...sessions[0]!,
+      readState: { openedAt: null, seenRunId: null, latestRunId: 'run_one', unread: true },
+    },
+    beside = sessions[1]!;
+  let change = 1;
+  const api = {
+    settleSession: vi.fn(async () => ({ settled: true, undoRevision: ++change })),
+    undoSessionSettle: vi.fn(async () => ({ revision: ++change, triage: null })),
+    markSessionOpened: vi.fn(async () => ({ ...item.readState, unread: false })),
+    markSessionUnread: vi.fn(async () => item.readState),
+  };
+  fixture.services.workspaces = api;
+  const c = await mount({
+    sessions: [item, beside],
+    runs: [run(item.sessionId, 'succeeded', createdAt)],
+  });
+  const locate = () => c.querySelector<HTMLElement>(`[data-session-row="${item.sessionId}"]`)!;
+  const button = (name: string) =>
+    [...locate().querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.getAttribute('aria-label') === name || b.textContent === name,
+    );
+  const check = button('Settle');
+  expect(check).toBeDefined();
+  check!.focus();
+  await act(async () => check!.click());
+  await redraw({
+    sessions: [
+      { ...item, revision: 2, triage: { settled: true, reason: 'manual', settledAt: createdAt } },
+      beside,
+    ],
+  });
+  const undo = button('Undo');
+  expect(undo).toBe(document.activeElement);
+  expect([...c.querySelectorAll('[data-session-row]')].at(0)).toBe(locate());
+  const originalRow = locate();
+  await act(async () => undo!.click());
+  expect(locate()).toBe(originalRow);
+  expect(button('Settle')).toBe(document.activeElement);
+  expect(api.undoSessionSettle).toHaveBeenCalledWith(item.sessionId, 2);
+  await redraw({ sessions: [{ ...item, revision: 3 }, beside] });
+  const trigger = locate().querySelector<HTMLButtonElement>('[data-session-menu]')!;
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    );
+  });
+  const menu = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const read = await vi.waitFor(() => {
+    const e = menu().find((x) => visibleText(x) === 'Mark read');
+    expect(e).toBeTruthy();
+    return e!;
+  });
+  expect(menu().some((x) => x.textContent === 'Mark unread')).toBe(false);
+  await act(async () => read.click());
+  expect(api.markSessionOpened).toHaveBeenCalledWith(item.sessionId, 'run_one');
 });
