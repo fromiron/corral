@@ -5715,6 +5715,11 @@
     "unstage": "Unstage {path}",
     "stageAll": "Stage all",
     "unstageAll": "Unstage all",
+    "proposal": {
+      "placeholder": "Leave blank to generate a commit message",
+      "writing": "Writing message…",
+      "failed": "Couldn't write a commit message. Enter one or try again."
+    },
     "commitMessage": "Commit message",
     "commit": "Commit {count, plural, one {# file} other {# files}}",
     "committing": "Committing…",
@@ -7793,6 +7798,20 @@
     "head": {
       "observed": "Read from GitHub {time}",
       "stale": "The PR head is {pr}; this copy's HEAD is {local}. Read from GitHub {time}"
+    },
+    "commentWatch": {
+      "label": "Wake on reviews and comments",
+      "readFailed": "Couldn't read this setting",
+      "writeFailed": "Couldn't change this setting",
+      "stop": {
+        "comment_limit": "Stopped after 10 wakes in a row from reviews or comments",
+        "read_failure_limit": "Stopped after 8 failed reads in a row",
+        "pr_closed": "Stopped when the PR closed",
+        "merged": "Stopped when the PR merged",
+        "pr_replaced": "Stopped when the PR changed",
+        "branch_changed": "Stopped when the branch changed",
+        "session_archived": "Stopped when the conversation was archived"
+      }
     },
     "wakes": {
       "button": "Wake log {count}",
