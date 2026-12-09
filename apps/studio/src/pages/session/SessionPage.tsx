@@ -29,7 +29,10 @@ import { sessionRoute } from '../../router.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
 import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
-import { useConversationVisit } from '../../workbench/useConversationSignals.ts';
+import {
+  useConversationVisit,
+  useMeetingAnswersRead,
+} from '../../workbench/useConversationSignals.ts';
 
 export type { SessionPanel } from '../../workbench/panels/registry.ts';
 export { Composer } from '../../workbench/session/Composer.tsx';
@@ -256,21 +259,26 @@ function useCurrentCopy(sessionId: string) {
 
 export function SessionPage() {
   const { session } = sessionRoute.useLoaderData();
+  const { workspaces, repository } = useServices();
+  const markRead = useConversationVisit(workspaces, session.sessionId);
+  const noteAnswers = useMeetingAnswersRead(repository, session.sessionId, markRead);
+  const latestCompletion = session.readState?.latestRunId ?? null;
   useEffect(() => {
+    markRead(latestCompletion);
     const previousTitle = document.title;
     document.title = `${session.title} · Corral Studio`;
     return () => {
       document.title = previousTitle;
     };
-  }, [session.title]);
+  }, [session.title, latestCompletion, markRead]);
   return session.meeting ? (
-    <MeetingPage key={session.sessionId} session={session} />
+    <MeetingPage key={session.sessionId} session={session} onDisplayedAnswers={noteAnswers} />
   ) : (
-    <WorkSessionPage />
+    <WorkSessionPage markRead={markRead} />
   );
 }
 
-function WorkSessionPage() {
+function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null) => void }) {
   const services = useServices();
   const documents =
     services.mode === 'server' && services.workspaces
@@ -372,7 +380,6 @@ function WorkSessionPage() {
   // The bottom dock's part, made further down: what an address the dock opens is handed to.
   const dockAreaRef = useRef<ReturnType<typeof useSessionDockArea> | null>(null);
   const previews = useSessionPreviews(session.sessionId);
-  const markRead = useConversationVisit(services.workspaces, session.sessionId);
   const frame = usePanelFrame({
     sessionId: session.sessionId,
     search,

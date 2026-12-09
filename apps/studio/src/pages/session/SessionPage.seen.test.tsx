@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { MeetingService } from '@corral/core';
+import { FakeClock } from '@corral/testkit';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -86,6 +88,63 @@ it('a run that ends while open is seen from its live record, before the run list
   } finally {
     release();
   }
+});
+
+it('marks a foreground meeting opened and reads a participant Run when its answer appears', async () => {
+  const world = await createShellWorld();
+  const config = {
+    version: 1 as const,
+    participants: ['writer', 'reader'].map((name) => ({
+      participantId: name,
+      name,
+      prompt: '',
+      modelProfile: 'mock',
+    })),
+    secretary: { modelProfile: 'mock' },
+  };
+  const meeting = await world.services.repository.createSession({
+    projectId: world.projectId,
+    title: 'Meeting',
+    meeting: config,
+  });
+  if (!meeting.ok) throw new Error(meeting.message);
+  const { sessionId } = meeting.session;
+  const meetings = new MeetingService({
+    repository: world.services.repository,
+    transport: world.transport,
+    clock: new FakeClock(),
+    newRoundId: () => 'round_read',
+    random: () => 0,
+  });
+  world.services.meetings.view = (id) => meetings.view(id);
+  const sent = await meetings.send(sessionId, {
+    kind: 'message',
+    mode: 'mock',
+    commandId: 'meeting_read',
+    text: 'One answer',
+    mentions: ['writer'],
+  });
+  expect(sent.ok).toBe(true);
+  const round = await meetings.view(sessionId);
+  const runId = round?.rounds[0]?.answers[0]?.runId;
+  if (!runId) throw new Error('Participant Run did not start');
+  await world.working(runId, 1);
+  const read = async () => (await world.services.repository.getSession(sessionId))?.readState;
+  vi.mocked(document.hasFocus).mockReturnValue(false);
+  await open(world, `/sessions/${sessionId}`);
+  expect((await read())?.openedAt).toBeNull();
+  vi.mocked(document.hasFocus).mockReturnValue(true);
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  await until(async () => (await read())?.openedAt != null);
+  expect((await read())?.openedAt).toEqual(expect.any(String));
+  expect((await read())?.seenRunId).toBeNull();
+  await world.releaseReplies();
+  await world.runReaches(runId, ['succeeded']);
+  await until(async () => (await read())?.seenRunId === runId);
+  expect((await read())?.seenRunId).toBe(runId);
+  expect((await seen(world))?.openedAt).toBeNull();
 });
 
 it('answers the desktop and web completion contract in demo memory and keeps the sidebar watermark separate from polling', async () => {

@@ -6,7 +6,6 @@ import { WorkspacesApi } from '@corral/client';
 import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import {
   FakeClock,
-  Gate,
   linearCorral,
   ScriptedAgentAdapter,
   SequentialIdFactory,
@@ -24,15 +23,13 @@ const secretBody = 'Private request contents /private/owner/file.md';
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'corral-read-notify-'));
   const clock = new FakeClock(),
-    ids = new SequentialIdFactory(),
-    gate = new Gate();
+    ids = new SequentialIdFactory();
   const agents = new ScriptedAgentAdapter({
     turns: 1,
     collaborate: false,
     script: async (input) => {
       if (input.inputs.some((i) => i.text.startsWith('failure')))
         return { outcome: 'failed', error: secretBody };
-      if (input.inputs.some((i) => i.text.startsWith('hold'))) await gate.wait();
       return null;
     },
   });
@@ -55,7 +52,6 @@ async function fixture() {
     });
   let access = await login();
   cleanup.push(async () => {
-    gate.open();
     await server.close();
     rmSync(root, { recursive: true, force: true });
   });
@@ -83,11 +79,7 @@ async function fixture() {
   };
   const session = async (title: string): Promise<string> =>
     (await ok('/sessions', 'POST', { projectId: 'default', title })).session.sessionId;
-  const run = async (
-    sessionId: string,
-    request: string,
-    wait: true | 'hold' | 'approval' = true,
-  ) => {
+  const run = async (sessionId: string, request: string, wait: true | 'approval' = true) => {
     const definition = linearCorral(['writer']);
     definition.input.brief = request + ' ' + secretBody;
     if (wait === 'approval') {
@@ -109,7 +101,6 @@ async function fixture() {
         const p = server.coordinator.getSnapshot(runId).projection;
         if (wait === 'approval')
           expect(Object.values(p.approvals).some((a) => a.status === 'pending')).toBe(true);
-        else if (wait === 'hold') expect(gate.waiting).toBeGreaterThan(0);
         else expect(['succeeded', 'failed']).toContain(p.status);
       },
       { timeout: 10000 },
@@ -133,7 +124,6 @@ async function fixture() {
     session,
     opened,
     read,
-    gate,
     get server() {
       return server;
     },
@@ -204,7 +194,7 @@ it('undoes a manual settle to its exact previous state and rejects undo after an
   const path = '/sessions/' + id,
     snapshot = () => s.ok(path);
   const settle = async (value: boolean) =>
-    s.ok(path + '/triage', 'PATCH', {
+    s.client().settleSession(id, {
       settled: value,
       expectedRevision: (await snapshot()).revision,
     });
@@ -212,21 +202,23 @@ it('undoes a manual settle to its exact previous state and rejects undo after an
     s.call(path + '/triage/undo', 'POST', { expectedRevision: revision });
   const first = await settle(true);
   expect(first.undoRevision).toBe((await snapshot()).revision);
-  expect((await undo(first.undoRevision)).body).toMatchObject({ triage: null });
+  expect(await s.client().undoSessionSettle(id, first.undoRevision!)).toMatchObject({
+    triage: null,
+  });
   expect((await snapshot()).triage).toBeUndefined();
   await settle(true);
   await settle(false);
   const prior = (await snapshot()).triage;
   const again = await settle(true);
-  expect((await undo(again.undoRevision)).body.triage).toEqual(prior);
+  expect((await undo(again.undoRevision!)).body.triage).toEqual(prior);
   expect((await snapshot()).triage).toEqual(prior);
   const stale = await settle(true);
   await s.ok(path, 'PATCH', { title: 'Renamed', expectedRevision: stale.undoRevision });
-  expect((await undo(stale.undoRevision)).body.error.code).toBe('REVISION_CONFLICT');
+  expect((await undo(stale.undoRevision!)).body.error.code).toBe('REVISION_CONFLICT');
   await settle(false);
   const beforeRestart = await settle(true);
   await s.reopen();
-  expect((await undo(beforeRestart.undoRevision)).body.error.code).toBe('REVISION_CONFLICT');
+  expect((await undo(beforeRestart.undoRevision!)).body.error.code).toBe('REVISION_CONFLICT');
   expect((await snapshot()).triage.settled).toBe(true);
 });
 
@@ -247,7 +239,7 @@ it('gives web and desktop one private fact per success or failure and suppresses
   );
   const success = await s.run(id, 'success'),
     failed = await s.run(id, 'failure');
-  const page = await s.ok(feed + '?after=' + initial.cursor);
+  const page = await s.client().runCompletions(initial.cursor);
   expect(page).toEqual({
     cursor: expect.any(String),
     mode: 'notifications-and-sound',

@@ -24,7 +24,6 @@ export function demoConversationSignals(
   const facts: (RunCompletionFact & { at: string })[] = [];
   let tail = emptyCompletionBoundary;
   const positions = new Map<string, number>();
-  const owners = new Map<string, string>();
   const list = repository.listSessions.bind(repository),
     get = repository.getSession.bind(repository);
   let mode: RunNotificationMode = 'off',
@@ -41,7 +40,6 @@ export function demoConversationSignals(
   async function observe() {
     for (const run of (await transport.listRuns()).toReversed()) {
       if (!run.sessionId || run.aside) continue;
-      owners.set(run.runId, run.sessionId);
       completed(run.sessionId, run.runId, run.status);
     }
   }
@@ -61,7 +59,7 @@ export function demoConversationSignals(
     return sessions.map(withRead);
   };
   repository.getSession = async (id) => {
-    const session = await get(id);
+    const [session] = await Promise.all([get(id), observe()]);
     return session && withRead(session);
   };
   return {
@@ -85,20 +83,7 @@ export function demoConversationSignals(
     async markSessionOpened(id: string, throughRunId: string | null) {
       const session = await get(id);
       if (!session) throw new ApiError(404, 'TARGET_NOT_FOUND', 'Conversation not found');
-      if (throughRunId && !positions.has(throughRunId)) {
-        if (
-          owners.get(throughRunId) !== id &&
-          !session.entries.some((e) => e.runId === throughRunId)
-        )
-          await observe();
-        if (
-          owners.get(throughRunId) === id ||
-          session.entries.some((e) => e.runId === throughRunId)
-        ) {
-          const snapshot = await transport.getSnapshot(throughRunId);
-          completed(id, throughRunId, snapshot.projection.status);
-        }
-      }
+      await observe();
       const through = throughRunId ? positions.get(throughRunId) : 0;
       if (through === undefined || (through > 0 && facts[through - 1]?.sessionId !== id))
         throw new ApiError(404, 'TARGET_NOT_FOUND', 'Completed Run not found');
@@ -129,16 +114,20 @@ export function demoConversationSignals(
       const start = laterCompletionBoundary(given, since);
       const cursor = encodeCompletionCursor(laterCompletionBoundary(start, tail));
       const known = new Set(start.ids);
-      return {
-        mode,
-        cursor,
-        facts:
-          mode === 'off' || after === undefined
-            ? []
-            : facts.flatMap(({ at, ...fact }) =>
-                at > (start.at ?? '') || (at === start.at && !known.has(fact.runId)) ? [fact] : [],
-              ),
-      };
+      if (mode === 'off' || after === undefined) return { mode, cursor, facts: [] };
+      const fresh = facts.filter(
+        (fact) => fact.at > (start.at ?? '') || (fact.at === start.at && !known.has(fact.runId)),
+      );
+      const active = new Set(
+        (await repository.listProjects()).filter((p) => !p.archivedAt).map((p) => p.projectId),
+      );
+      const visible = await Promise.all(
+        fresh.map(async ({ at: _at, ...fact }) => {
+          const session = await get(fact.sessionId);
+          return session && !session.archivedAt && active.has(session.projectId) ? [fact] : [];
+        }),
+      );
+      return { mode, cursor, facts: visible.flat() };
     },
   };
 }

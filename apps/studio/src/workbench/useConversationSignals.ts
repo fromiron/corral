@@ -4,10 +4,13 @@ import type {
   RunNotificationMode,
   RunNotificationSettings,
 } from '@corral/contracts';
+import type { CorralRepository } from '@corral/core';
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
-import { projectsChanged } from '../projects.ts';
+import { projectsChanged, useProjectsVersion } from '../projects.ts';
+import { useServices } from '../services.tsx';
 import { watchRefresh } from './refresh.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
+import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 type VisitApi = Pick<WorkspacesApi, 'markSessionOpened'>;
 type SettleApi = Pick<WorkspacesApi, 'settleSession' | 'undoSessionSettle'>;
@@ -15,6 +18,17 @@ type NotifyApi = Pick<
   WorkspacesApi,
   'runNotificationSettings' | 'setRunNotificationMode' | 'runCompletions'
 >;
+
+export function useSessionSidebar(projectId?: string, revision: number | string = 0) {
+  const { workspaces } = useServices();
+  const projectVersion = useProjectsVersion();
+  return useWorkspaceReading(
+    ['session-sidebar', projectId ?? ''],
+    JSON.stringify([revision, projectVersion]),
+    () => serverResult(workspaces?.sessionSidebar(projectId)),
+    () => true,
+  );
+}
 
 function onViewingChange(listener: () => void) {
   window.addEventListener('focus', listener);
@@ -42,10 +56,32 @@ export function useConversationVisit(api: VisitApi | null, sessionId: string) {
   }, [api, sessionId]);
   return useCallback(
     (runId: string | null) => {
-      if (visible) visit(runId);
+      if (visible && viewing()) visit(runId);
     },
     [visible, visit],
   );
+}
+
+export function useMeetingAnswersRead(
+  repository: Pick<CorralRepository, 'getSession'>,
+  sessionId: string,
+  markRead: (runId: string) => void,
+) {
+  return useMemo(() => {
+    const shown = new Set<string>();
+    return (runIds: string[]) => {
+      const fresh = runIds.filter((id) => !shown.has(id));
+      if (!fresh.length) return;
+      for (const id of fresh) shown.add(id);
+      if (fresh.length === 1) return markRead(fresh[0]!);
+      const markEach = () => fresh.forEach(markRead);
+      void repository.getSession(sessionId).then((session) => {
+        const latest = session?.readState?.latestRunId;
+        if (latest && shown.has(latest)) markRead(latest);
+        else markEach();
+      }, markEach);
+    };
+  }, [repository, sessionId, markRead]);
 }
 
 const undos = new WeakMap<SettleApi, Map<string, number>>();
@@ -121,6 +157,7 @@ function notificationStore(api: NotifyApi, deliver?: RunNotificationDelivery) {
   let cursor: string | undefined;
   let generation = 0;
   const publish = (settings: RunNotificationSettings | null, error: Error | null) => {
+    if (current.settings?.revision === settings?.revision && current.error === error) return;
     current = { settings, error };
     for (const listener of listeners) listener();
   };

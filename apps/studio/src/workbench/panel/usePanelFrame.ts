@@ -396,7 +396,6 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const corralKey = corralIds === null ? null : corralIds.join(',');
   const leaseKey = leaseIds === null ? null : leaseIds.join(',');
   const contextSeen = useRef<string | null>(null);
-  const latestCompletion = input.readState?.latestRunId ?? null;
   const markRead = input.markRead;
   useEffect(() => {
     const key = `${sessionId}|${room}|${folder}|${runKey}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
@@ -404,8 +403,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
       contextSeen.current = null;
       return;
     }
-    markRead?.(latestCompletion ?? endedRun ?? null);
-    if (endedRun && latestCompletion && endedRun !== latestCompletion) markRead?.(endedRun);
+    if (endedRun) markRead?.(endedRun);
     if (contextSeen.current === null) {
       contextSeen.current = key;
       // A listing may have answered before the entry: let its clean-up run.
@@ -428,7 +426,6 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     browser,
     wide,
     endedRun,
-    latestCompletion,
     markRead,
     dispatch,
   ]);
