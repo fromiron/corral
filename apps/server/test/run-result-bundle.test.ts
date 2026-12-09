@@ -499,8 +499,13 @@ it('keeps finished review evidence in the result while the approved conversation
   s.db
     .prepare(`INSERT INTO pull_request_watches
     (session_id,branch,number,url,base,head_sha,failed_checks_json,conflicting,needs,started_at)
-    VALUES (?,'feature',32,'https://github.com/example/repo/pull/32','main',?,'[]',0,'remarks',?)`)
-    .run(id, 'a'.repeat(40), stamp);
+    VALUES (?,?,32,'https://github.com/example/repo/pull/32','main',?,'[]',0,'remarks',?)`)
+    .run(
+      id,
+      execFileSync('git', ['branch', '--show-current'], { cwd: s.copy }).toString().trim(),
+      'a'.repeat(40),
+      stamp,
+    );
   expect.soft((await s.ws.inbox('default')).map((i) => i.kind).sort()).toEqual([]);
   expect
     .soft((await s.repo.getSession(id))?.triage)
