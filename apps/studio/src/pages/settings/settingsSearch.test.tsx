@@ -272,3 +272,71 @@ it('reveals the same model setting again after switching model tabs by hand', as
     await shell.unmount();
   }
 });
+
+it('finds the workspace auto-resume switch in Korean, preserves focus and reconciles a conflicting save', async () => {
+  const world = await createShellWorld({ server: true });
+  let enabled = true,
+    revision = 3;
+  const writes: unknown[] = [];
+  const wait = Promise.withResolvers<void>();
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    if (url === '/api/v1/session') return Response.json({ csrfToken: 'test' });
+    if (url === '/api/v1/settings/recovery') {
+      if (init.method === 'PUT') {
+        const change = JSON.parse(String(init.body));
+        writes.push(change);
+        if (writes.length === 1) {
+          await wait.promise;
+          enabled = false;
+          revision++;
+          return Response.json(
+            { error: { code: 'REVISION_CONFLICT', message: 'private fixture' } },
+            { status: 409 },
+          );
+        }
+        enabled = change.autoResumeInterruptedRuns;
+        revision++;
+      }
+      return Response.json({ autoResumeInterruptedRuns: enabled, revision });
+    }
+    if (url === '/api/v1/settings/worktree-cleanup')
+      return Response.json({ revision: '1', rules: DEFAULT_WORKTREE_CLEANUP });
+    return Response.json([]);
+  });
+  const shell = await mountShell(world, ['/projects/default?settings=shortcuts']);
+  try {
+    await enterText(
+      document.querySelector('[data-settings-dialog] input[type="search"]'),
+      '중단된 실행 자동으로 이어 가기',
+    );
+    const item = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(
+      (b) => b.textContent === 'Automatically resume interrupted runs',
+    );
+    assert(item, 'missing auto-resume setting');
+    await act(async () => item.click());
+    const row = () => document.querySelector<HTMLElement>('[data-settings-match="auto-resume"]');
+    await vi.waitFor(() => expect(document.activeElement).toBe(row()));
+    const toggle = row()?.querySelector<HTMLElement>('[role="switch"]');
+    assert(toggle);
+    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    await act(async () => {
+      toggle.focus();
+      toggle.click();
+      toggle.click();
+    });
+    expect(writes).toEqual([{ autoResumeInterruptedRuns: false, expectedRevision: 3 }]);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(toggle);
+    await act(async () => wait.resolve());
+    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+    expect(row()?.textContent).toContain('The setting changed elsewhere');
+    expect(document.activeElement).toBe(toggle);
+    expect(writes).toHaveLength(1);
+    await act(async () => toggle.click());
+    await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    expect(writes[1]).toEqual({ autoResumeInterruptedRuns: true, expectedRevision: 4 });
+  } finally {
+    wait.resolve();
+    await shell.unmount();
+  }
+});
