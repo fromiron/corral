@@ -3,6 +3,7 @@ import type {
   McpChallenge,
   RecoveryDecision,
   RecoveryOf,
+  RecoveryReason,
   RecoveryTrigger,
   StepStart,
   TransientInterruption,
@@ -1645,11 +1646,24 @@ export class Coordinator {
   async runtimeCheckpoints(runId: string): Promise<RuntimeCheckpointView[]> {
     const source = this.store.getRun(runId);
     if (!source) throw new ToolRefusal('TARGET_NOT_FOUND', 'no such Run');
+    const pending = this.continuations?.pending(runId)[0];
+    const reason = pending ? this.continuationRefusal(source, pending) : null;
     const views: RuntimeCheckpointView[] = [];
     for (const record of Object.values(source.projection.runtimeCheckpoints ?? {}).reverse()) {
       try {
+        const checkpoint = this.loadRuntimeCheckpoint(runId, record.checkpointId);
         views.push(
-          await this.runtimeCheckpointView(this.loadRuntimeCheckpoint(runId, record.checkpointId)),
+          pending
+            ? {
+                ...record,
+                sourceSeq: source.projection.lastSeq,
+                createdAt: checkpoint.manifest.createdAt,
+                runtime: checkpoint.manifest.runtime,
+                ready: reason === null,
+                blockers: reason ? [reason] : [],
+                limits: source.projection.limits ?? source.snapshot.definition.limits,
+              }
+            : await this.runtimeCheckpointView(checkpoint),
         );
       } catch {
         views.push({
@@ -6662,19 +6676,31 @@ export class Coordinator {
     return `restart_continuation_${hashOf(sourceRunId).slice(0, 32)}`;
   }
 
+  private continuationRefusal(source: StoredRun, work: InterruptedWork): RecoveryReason | null {
+    if (work.reason) return work.reason;
+    if (
+      [...this.drainingRuns].some((run) => run.runId === source.runId) ||
+      (work.trigger !== 'server_restart' &&
+        this.store
+          .readEvents(source.runId, 0)
+          .some(
+            (e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed',
+          ))
+    )
+      return 'admission_refused';
+    return (
+      this.continuations!.reason(source, work.trigger) ??
+      (continuationLimitReached(source, work.interruptedAt, this.store) ? 'recovery_limit' : null)
+    );
+  }
+
   private continueInterruptedRun(sourceRunId: string, checkpointId?: string) {
     const continuations = this.continuations;
     if (!continuations) return;
     const source = this.store.getRun(sourceRunId);
     const work = continuations.pending(sourceRunId)[0];
     if (!source || !work) return;
-    let reason =
-      work.reason ??
-      (this.terminationUnconfirmed
-        ? 'admission_refused'
-        : continuations.reason(source, work.trigger));
-    if (!reason && continuationLimitReached(source, work.interruptedAt, this.store))
-      reason = 'recovery_limit';
+    let reason = this.continuationRefusal(source, work);
     if (!reason) {
       const record = checkpointId
         ? source.projection.runtimeCheckpoints?.[checkpointId]

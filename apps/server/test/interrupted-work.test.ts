@@ -884,8 +884,14 @@ it.each(['missing directory', 'project unlinked'] as const)(
 );
 
 it('joins a pending automatic recovery when manual resume supplies the saved checkpoint', async () => {
-  const { before, sessionId, sourceId, point } = await source();
+  const { before, sessionId, sourceId, point, original } = await source();
+  const open = await original.host.prepareModelRequest();
+  await original.host.modelRequestDispatched!(open.modelCallId);
   const after = await reboot(before);
+  const list = await after.send('GET', `/runs/${sourceId}/runtime-checkpoints`);
+  expect(list.body).toContainEqual(
+    expect.objectContaining({ checkpointId: point.checkpointId, ready: true, blockers: [] }),
+  );
   const sourceSeq = after.store.getRun(sourceId)!.projection.lastSeq;
   const body = {
     commandId: 'checkpoint_tab',
