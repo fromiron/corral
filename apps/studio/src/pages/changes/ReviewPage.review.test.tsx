@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { IntegrationResultView, ReviewDecisionView } from '@corral/client';
+import type { ReviewDecisionView } from '@corral/client';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -34,18 +34,11 @@ const approved = (from: string): ReviewDecisionView => ({
 
 async function render(
   decision: ReviewDecisionView,
-  integrations: IntegrationResultView[] = [],
-  revert = vi.fn(),
   folderFailed?: string,
+  runId: string | null = 'run_1',
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  fixture.services = {
-    workspaces: {
-      decisions: vi.fn(async () => [decision]),
-      integrations: vi.fn(async () => integrations),
-      revert,
-    },
-  };
+  fixture.services = { workspaces: { decisions: vi.fn(async () => [decision]) } };
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -60,8 +53,9 @@ async function render(
         from={base}
         to={to}
         changed={0}
-        linked={!folderFailed}
+        linked={false}
         {...(folderFailed ? { folderFailed } : {})}
+        {...(runId ? { runId } : {})}
         active={false}
       />,
     ),
@@ -69,12 +63,11 @@ async function render(
   return container;
 }
 
-it('an approval of this exact comparison is current and can be applied', async () => {
+it('an approval of this exact comparison is current and is not offered again', async () => {
   const view = await render(approved(base));
   expect(view.querySelector('[data-testid="decision"]')?.textContent).toBe(
     'Review.decisionState.approved',
   );
-  expect(view.textContent).toContain('Review.integrateHeading');
   // The state says it once; there is no second, disabled "Approved" button.
   expect(view.textContent?.split('Review.decisionState.approved')).toHaveLength(2);
   const approve = [...view.querySelectorAll('button')].find(
@@ -91,10 +84,9 @@ it('an approval of this exact comparison is current and can be applied', async (
 });
 
 // docs/specs/workbench.md: a failed folder read is never taken as "none".
-it('an approval whose folder link could not be read says why and offers Try again', async () => {
-  const view = await render(approved(base), [], vi.fn(), 'offline');
+it('a finished run whose folder link could not be read says why and offers Try again', async () => {
+  const view = await render({ ...approved(base), decision: 'changes_requested' }, 'offline');
   expect(view.querySelector('[role="alert"]')?.textContent).toBe('Files.folderReadFailed');
-  expect(view.textContent).not.toContain('Review.integrateHeading');
   const asked = vi.fn();
   window.addEventListener(WORKSPACE_CHANGED, asked);
   cleanups.push(async () => window.removeEventListener(WORKSPACE_CHANGED, asked));
@@ -106,71 +98,9 @@ it('an approval whose folder link could not be read says why and offers Try agai
   expect(asked).toHaveBeenCalledOnce();
 });
 
-it('says nothing of the folder link before there is an approval to apply', async () => {
-  const view = await render(
-    { ...approved(base), decision: 'changes_requested' },
-    [],
-    vi.fn(),
-    'offline',
-  );
+it('says nothing of the folder link where no finished run could be applied', async () => {
+  const view = await render(approved(base), 'offline', null);
   expect(view.querySelector('[role="alert"]')).toBeNull();
-});
-
-it('requires confirmation before reverting', async () => {
-  const revert = vi.fn(async () => {});
-  const view = await render(
-    approved(base),
-    [
-      {
-        integrationId: 'integration',
-        decisionId: 'decision_1',
-        state: 'applied',
-        createdAt: '2026-10-29T00:00:00Z',
-        files: [{ path: 'note.txt', action: 'write', outcome: 'applied', detail: null }],
-      },
-    ],
-    revert,
-  );
-  await act(async () =>
-    [...view.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Review.revert')
-      ?.click(),
-  );
-  expect(revert).not.toHaveBeenCalled();
-  const cancel = [...document.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Review.cancelRevert',
-  );
-  await act(async () => cancel?.click());
-  expect(revert).not.toHaveBeenCalled();
-  await act(async () =>
-    [...view.querySelectorAll('button')]
-      .find((button) => button.textContent === 'Review.revert')
-      ?.click(),
-  );
-  const confirm = [...document.querySelectorAll('button')].find(
-    (button) => button.textContent === 'Review.confirmRevert',
-  );
-  expect(confirm).toBeDefined();
-  await act(async () => confirm?.click());
-  expect(revert).toHaveBeenCalledExactlyOnceWith('session', 'integration');
-});
-
-it('shows revert outcomes separately from apply outcomes', async () => {
-  const view = await render(approved(base), [
-    {
-      integrationId: 'integration',
-      decisionId: 'decision_1',
-      state: 'partial',
-      createdAt: '2026-10-29T00:00:00Z',
-      files: [
-        { path: 'a.txt', action: 'write', outcome: 'reverted', detail: null },
-        { path: 'b.txt', action: 'write', outcome: 'revert_conflict', detail: null },
-      ],
-    },
-  ]);
-  expect(view.textContent).toContain('Review.integrationState.partlyReverted');
-  expect(view.textContent).not.toContain('Review.integrationState.partial');
-  expect(view.textContent).toContain('Review.fileOutcome.revert_conflict');
 });
 
 it('an approval of another comparison with the same result is not this review', async () => {
@@ -178,7 +108,6 @@ it('an approval of another comparison with the same result is not this review', 
   expect(view.querySelector('[data-testid="decision"]')?.textContent).toContain(
     'Review.staleDecision',
   );
-  expect(view.textContent).not.toContain('Review.integrateHeading');
   const approve = [...view.querySelectorAll('button')].find((button) =>
     button.textContent?.includes('Review.approve'),
   );
@@ -206,7 +135,7 @@ async function mountPanel(
           from={base}
           to={to}
           changed={0}
-          linked
+          linked={false}
           active={false}
           {...props}
           {...more}
@@ -231,10 +160,7 @@ const listen = () => {
 // docs/specs/workbench.md: the judgment is offered only once it is read, and a failed read is
 // never shown as "not judged yet".
 it('offers no decision before the decisions are read', async () => {
-  const { container } = await mountPanel({
-    decisions: () => new Promise(() => {}),
-    integrations: async () => [],
-  });
+  const { container } = await mountPanel({ decisions: () => new Promise(() => {}) });
   expect(named(container, 'Review.approve')).toHaveLength(0);
   expect(named(container, 'Review.requestChanges')).toHaveLength(0);
 });
@@ -243,7 +169,7 @@ it('a failed read of the decisions says why and offers Try again, and no decisio
   const decisions = decisionReads()
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValue([]);
-  const { container } = await mountPanel({ decisions, integrations: async () => [] });
+  const { container } = await mountPanel({ decisions });
   expect(alertsOf(container)).toEqual(['Review.decisionsReadFailed']);
   expect(named(container, 'Review.approve')).toHaveLength(0);
   await act(async () => named(container, 'Files.retry')[0]?.click());
@@ -255,14 +181,13 @@ it('keeps the last decision it read when a later read fails', async () => {
   const decisions = decisionReads()
     .mockResolvedValueOnce([approved(base)])
     .mockRejectedValue(new Error('offline'));
-  const { container, draw } = await mountPanel({ decisions, integrations: async () => [] });
+  const { container, draw } = await mountPanel({ decisions });
   await draw({ changed: 1 });
   expect(container.querySelector('[data-testid="decision"]')?.textContent).toBe(
     'Review.decisionState.approved',
   );
   expect(alertsOf(container)).toEqual(['Review.decisionsReadFailed']);
   expect(named(container, 'Review.approve')).toHaveLength(0);
-  expect(container.textContent).toContain('Review.integrateHeading');
 });
 
 it('a recorded decision is not shown as a failed action when the read after it fails', async () => {
@@ -270,7 +195,7 @@ it('a recorded decision is not shown as a failed action when the read after it f
     .mockResolvedValueOnce([])
     .mockRejectedValue(new Error('offline'));
   const decide = vi.fn(async () => {});
-  const { container } = await mountPanel({ decisions, integrations: async () => [], decide });
+  const { container } = await mountPanel({ decisions, decide });
   await act(async () => named(container, 'Review.approve')[0]?.click());
   expect(decide).toHaveBeenCalledOnce();
   expect(alertsOf(container)).toEqual(['Review.decisionsReadFailed']);
@@ -282,8 +207,8 @@ it('says one failure when the folder link also could not be read, and Try again 
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValue([approved(base)]);
   const { container, draw } = await mountPanel(
-    { decisions, integrations: async () => [] },
-    { linked: false, folderFailed: 'offline' },
+    { decisions },
+    { linked: false, folderFailed: 'offline', runId: 'run_1' },
   );
   await draw({ changed: 1 });
   expect(alertsOf(container)).toEqual(['Review.decisionsReadFailed']);
@@ -296,10 +221,7 @@ it('says one failure when the folder link also could not be read, and Try again 
 
 it('says a failed read where there is nothing to decide', async () => {
   const { container } = await mountPanel(
-    {
-      decisions: decisionReads().mockRejectedValue(new Error('offline')),
-      integrations: async () => [],
-    },
+    { decisions: decisionReads().mockRejectedValue(new Error('offline')) },
     { judged: false },
   );
   expect(alertsOf(container)).toEqual(['Review.decisionsReadFailed']);

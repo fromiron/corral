@@ -1,29 +1,14 @@
-import {
-  ApiError,
-  type IntegrationPlanFile,
-  type IntegrationResultView,
-  type ReviewDecisionView,
-} from '@corral/client';
+import { ApiError, type ReviewDecisionView } from '@corral/client';
 import type { ReviewDecisionRequest } from '@corral/contracts';
-import {
-  Button,
-  cn,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  fontWeights,
-  Tooltip,
-} from '@corral/react/components';
+import { Button, cn, Tooltip } from '@corral/react/components';
 import { Info } from '@corral/react/icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { integrationDisplayState } from '../../workbench/fileReviewPresentation.ts';
+import { LatestRunApply, type RunNumber } from '../../workbench/RunApply.tsx';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
-const semibold = { fontVariationSettings: fontWeights.semibold };
 const pinnedActions =
   'grid grid-cols-2 gap-2 @min-[40rem]/brief:ml-auto @min-[40rem]/brief:flex @min-[40rem]/brief:flex-wrap @min-[40rem]/brief:items-center';
 const pinnedAction =
@@ -41,6 +26,8 @@ export function DecisionPanel({
   review = false,
   folderFailed,
   active,
+  runId,
+  runNumber,
   primary = true,
   judged = true,
   barSlot,
@@ -57,6 +44,8 @@ export function DecisionPanel({
   review?: boolean;
   folderFailed?: string | null | undefined;
   active: boolean;
+  runId?: string | undefined;
+  runNumber?: RunNumber | undefined;
   primary?: boolean;
   judged?: boolean;
   barSlot?: HTMLElement | null | undefined;
@@ -66,12 +55,6 @@ export function DecisionPanel({
   const tf = useTranslations('Files');
   const { workspaces } = useServices();
   const [decisions, setDecisions] = useState<ReviewDecisionView[]>([]);
-  const [integrations, setIntegrations] = useState<IntegrationResultView[]>([]);
-  const [plan, setPlan] = useState<IntegrationPlanFile[] | null>(null);
-  const [revertTarget, setRevertTarget] = useState<{
-    sessionId: string;
-    integration: IntegrationResultView;
-  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const act = async (work: () => Promise<unknown>) => {
@@ -95,10 +78,8 @@ export function DecisionPanel({
     const id = ++reads.current;
     try {
       const nextDecisions = await workspaces.decisions(sessionId);
-      const nextIntegrations = await workspaces.integrations(sessionId);
       if (reads.current !== id) return;
       setDecisions(nextDecisions);
-      setIntegrations(nextIntegrations);
       setRead({ answered: true, failed: null });
     } catch (cause) {
       if (reads.current !== id) return;
@@ -158,10 +139,9 @@ export function DecisionPanel({
       throw failure;
     }
     focusNext.current = true;
-    setPlan(null);
     await reload();
   };
-  const applying = plan?.filter((f) => f.outcome === 'apply').length ?? 0;
+  const applies = linked && !review && Boolean(runId);
   const pinned = barSlot !== undefined;
 
   const bar = (
@@ -203,7 +183,7 @@ export function DecisionPanel({
         <div className={pinned ? pinnedActions : 'flex flex-wrap items-center gap-2'}>
           {settled ? null : (
             <Button
-              variant={primary ? 'primary' : 'tertiary'}
+              variant={primary ? (applies ? 'secondary' : 'primary') : 'tertiary'}
               type="button"
               disabled={busy}
               onClick={() => void act(() => decide('approved'))}
@@ -247,68 +227,15 @@ export function DecisionPanel({
           </p>
         ) : null}
         {judged ? null : readFailed}
-        {approved && linked && !review ? (
-          <div className="flex flex-col gap-2 fill-group p-3 text-caption">
-            <div className="flex items-center gap-1">
-              <h4 className="m-0" style={semibold}>
-                {t('integrateHeading')}
-              </h4>
-              <Tooltip content={t('integrateNote')}>
-                <Button variant="ghost" size="icon" aria-label={t('integrateNote')}>
-                  <Info aria-hidden />
-                </Button>
-              </Tooltip>
-            </div>
-            <Button
-              variant={plan ? 'tertiary' : 'secondary'}
-              onClick={() =>
-                void act(async () => {
-                  if (workspaces)
-                    setPlan(await workspaces.integrationPlan(sessionId, approved.decisionId));
-                })
-              }
-              className="self-start"
-            >
-              {t('plan')}
-            </Button>
-            {plan ? (
-              <>
-                <ul
-                  data-testid="integration-plan"
-                  className="m-0 flex list-none flex-col gap-0.5 p-0"
-                >
-                  {plan.map((f) => (
-                    <li
-                      key={f.path}
-                      className={cn(
-                        'flex min-w-0 gap-1',
-                        f.outcome === 'conflict' && 'text-warning',
-                      )}
-                    >
-                      <FilePath path={f.path} />
-                      <span className="shrink-0">{` · ${t(`planOutcome.${f.outcome}`)}`}</span>
-                    </li>
-                  ))}
-                </ul>
-                <Button
-                  variant="primary"
-                  type="button"
-                  disabled={busy || active || applying === 0}
-                  onClick={() => {
-                    void act(async () => {
-                      await workspaces?.integrate(sessionId, approved.decisionId);
-                      setPlan(null);
-                      await reload();
-                    });
-                  }}
-                  className="self-start"
-                >
-                  {t('apply', { count: applying })}
-                </Button>
-              </>
-            ) : null}
-          </div>
-        ) : approved && folderFailed && !read.failed ? (
+        {linked && !review && runId ? (
+          <LatestRunApply
+            sessionId={sessionId}
+            runId={runId}
+            held={active}
+            changed={changed}
+            runNumber={runNumber}
+          />
+        ) : folderFailed && !review && runId && !read.failed ? (
           <div className="flex flex-col items-start gap-2">
             <p role="alert" className="m-0 text-caption text-destructive">
               {tf('folderReadFailed', { message: folderFailed })}
@@ -318,84 +245,7 @@ export function DecisionPanel({
             </Button>
           </div>
         ) : null}
-        {integrations.map((integration) => (
-          <div
-            key={integration.integrationId}
-            data-testid="integration"
-            className="flex flex-col gap-1.5 fill-group p-3 text-caption"
-          >
-            <span style={semibold}>
-              {t(`integrationState.${integrationDisplayState(integration)}`)}
-            </span>
-            <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-              {integration.files.map((f) => (
-                <li key={f.path} className="flex min-w-0 gap-1">
-                  <FilePath path={f.path} />
-                  <span className="shrink-0">{` · ${t(`fileOutcome.${f.outcome}`)}`}</span>
-                </li>
-              ))}
-            </ul>
-            {integration.files.some((f) => f.outcome === 'applied') ? (
-              <Tooltip content={t('revertNote')}>
-                <Button
-                  variant="tertiary"
-                  disabled={busy || active}
-                  onClick={() => setRevertTarget({ sessionId, integration })}
-                  className="self-start"
-                >
-                  {t('revert')}
-                </Button>
-              </Tooltip>
-            ) : null}
-          </div>
-        ))}
       </div>
-      <Dialog
-        open={revertTarget?.sessionId === sessionId}
-        onOpenChange={(open) => {
-          if (!open) setRevertTarget(null);
-        }}
-      >
-        <DialogContent showCloseButton={false}>
-          <DialogTitle>{t('confirmRevert')}</DialogTitle>
-          <DialogDescription>{t('confirmRevertNote')}</DialogDescription>
-          <ul className="my-3 max-h-48 list-none overflow-y-auto p-0 font-mono text-caption">
-            {revertTarget?.integration.files
-              .filter((file) => file.outcome === 'applied')
-              .map((file) => (
-                <li key={file.path}>{file.path}</li>
-              ))}
-          </ul>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" disabled={busy} onClick={() => setRevertTarget(null)}>
-              {t('cancelRevert')}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={busy || active}
-              onClick={() => {
-                if (!revertTarget || revertTarget.sessionId !== sessionId || busy || active) return;
-                const integrationId = revertTarget.integration.integrationId;
-                void act(async () => {
-                  await workspaces?.revert(sessionId, integrationId);
-                  setRevertTarget(null);
-                  await reload();
-                });
-              }}
-            >
-              {t('confirmRevert')}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </>
-  );
-}
-
-function FilePath({ path }: { path: string }) {
-  return (
-    <span dir="rtl" title={path} className="min-w-0 truncate text-left font-mono">
-      <bdi>{path}</bdi>
-    </span>
   );
 }
