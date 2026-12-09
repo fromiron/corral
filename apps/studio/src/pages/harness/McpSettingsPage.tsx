@@ -1,5 +1,9 @@
 import type { HarnessApi, McpProbeResult } from '@corral/client';
-import type { ProjectToolConfigRevision, RegisteredMcpServer } from '@corral/contracts';
+import type {
+  ProjectMcpAddReceipt,
+  ProjectToolConfigRevision,
+  RegisteredMcpServer,
+} from '@corral/contracts';
 
 import { Button, cn, EmptyView, fontWeights, Input, Switch } from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
@@ -14,9 +18,12 @@ import {
   type HarnessRefusalState,
   useHarnessRefusal,
 } from '../../workbench/harness/HarnessRefusal.tsx';
+import { McpAddRecord } from '../../workbench/harness/McpAddRecord.tsx';
 import { McpConnection } from '../../workbench/harness/McpConnection.tsx';
 import { McpEditor, mcpDraft } from '../../workbench/harness/McpEditor.tsx';
+import { type McpResume, ProjectMcpAdd } from '../../workbench/harness/ProjectMcpAdd.tsx';
 import { operationId } from '../../workbench/harness/Target.tsx';
+import { useMcpAddReceipts } from '../../workbench/mcpAddData.ts';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { settingsRowTarget } from '../../workbench/settingsRowTarget.ts';
@@ -49,7 +56,10 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
   const [history, setHistory] = useState<Awaited<ReturnType<HarnessApi['mcpHistory']>>>([]);
   const [search, setSearch] = useState(''),
     [selection, setSelection] = useState('');
-  const [editor, setEditor] = useState<{ server?: RegisteredMcpServer } | null>(null);
+  const [editor, setEditor] = useState<{ server?: RegisteredMcpServer; resume?: McpResume } | null>(
+    null,
+  );
+  const [justAdded, setJustAdded] = useState<ProjectMcpAddReceipt | null>(null);
   const [usages, setUsages] = useState<Awaited<ReturnType<HarnessApi['mcpUsages']>>>([]);
   const [probe, setProbe] = useState<McpProbeResult | null>(null);
   const [pendingEnabled, setPendingEnabled] = useState<{ id: string; value: boolean } | null>(null);
@@ -60,6 +70,30 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
   const active = useRef(true),
     add = useRef<HTMLButtonElement>(null);
   const selected = config?.mcpServers?.find((server) => server.id === selection);
+  const records = useMcpAddReceipts(projectId, selection, version);
+  const liveReceipt = justAdded?.serverId === selection ? justAdded : null;
+  const savedRecords = records.value?.receipts ?? [];
+  const additions =
+    liveReceipt && !savedRecords.some((r) => r.commandId === liveReceipt.commandId)
+      ? [liveReceipt, ...savedRecords]
+      : savedRecords;
+  const latest = additions[0] ?? null;
+  const currentReceipt =
+    latest &&
+    selected?.enabled !== false &&
+    (liveReceipt?.commandId === latest.commandId ||
+      latest.registration.configRevision === config?.revision)
+      ? latest
+      : null;
+  const added = (receipt: ProjectMcpAddReceipt) => {
+    setJustAdded(receipt);
+    setSelection(receipt.serverId);
+    setEditor(null);
+    setProbe(null);
+    refresh((v) => v + 1);
+    add.current?.focus();
+  };
+
   // Manage in the library opens this page to choose one server (features/library.md): once,
   // after the project's config first loads; the person's own choice wins from then on.
   const carried = useRef(navigation.item);
@@ -234,11 +268,22 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
                 >
                   {t('edit')}
                 </Button>
-                <Button variant="tertiary" render={<Link {...navigation.link('harness')} />}>
-                  {n('connectWorkStyle')}
-                </Button>
+                {!latest ? (
+                  <Button variant="tertiary" render={<Link {...navigation.link('harness')} />}>
+                    {n('connectWorkStyle')}
+                  </Button>
+                ) : null}
               </div>
             </section>
+            {latest ? (
+              <McpAddRecord
+                projectId={projectId}
+                receipts={additions}
+                current={currentReceipt}
+                busy={busy}
+                onRecover={(receipt) => setEditor({ resume: { server: selected, receipt } })}
+              />
+            ) : null}
             <div className="settings-row flex-col items-start gap-1">
               <Switch
                 label={t('enabled')}
@@ -258,13 +303,14 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
                   );
                 }}
               />
-              <p className="text-caption">{t('mcpEnableHint')}</p>
+              {!latest ? <p className="text-caption">{t('mcpEnableHint')}</p> : null}
             </div>
             <McpConnection
               key={`${config.revision}:${selected.id}`}
               api={api}
               projectId={projectId}
               server={selected}
+              recorded={Boolean(latest)}
               onProbe={setProbe}
               disabled={busy}
             />
@@ -380,7 +426,17 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
           </ul>
         </section>
       ) : null}
-      {editor ? (
+      {editor && !editor.server ? (
+        <ProjectMcpAdd
+          projectId={projectId}
+          {...(editor.resume ? { resume: editor.resume } : {})}
+          onClose={() => {
+            setEditor(null);
+            add.current?.focus();
+          }}
+          onSaved={added}
+        />
+      ) : editor?.server ? (
         <McpEditor
           api={api}
           projectId={projectId}

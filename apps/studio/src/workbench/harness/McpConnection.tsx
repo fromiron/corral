@@ -34,6 +34,7 @@ export function McpConnection({
   projectId,
   server,
   manage = true,
+  recorded = false,
   onProbe,
   disabled = false,
   externalCheck,
@@ -42,6 +43,7 @@ export function McpConnection({
   projectId: string;
   server: RegisteredMcpServer;
   manage?: boolean;
+  recorded?: boolean;
   onProbe(result: McpProbeResult | null): void;
   disabled?: boolean;
   /** The tool picker already inspected each connection, including the chosen working copy. */
@@ -201,53 +203,22 @@ export function McpConnection({
       ) : null}
       {manage ? (
         <>
-          <section className="settings-surface">
-            <p className="break-all font-mono text-caption">
-              {server.transport === 'stdio' ? server.argv.join(' ') : server.url}
-            </p>
-          </section>
-          <section className="settings-row">
-            <div>
-              <h3>{t('reviewCheck', { name: server.name })}</h3>
-            </div>
-            <Button
-              variant="tertiary"
-              disabled={disabled || busy || !!probeId}
-              onClick={() =>
-                void work(async () => {
-                  setLaunch(
-                    await api.inspectMcpServer(
-                      projectId,
-                      server.id,
-                      sessionId ? { sessionId } : {},
-                    ),
-                  );
-                  setStatus(await api.mcpAuthStatus(projectId, server.id));
-                })
-              }
-            >
-              {t('reviewCheck', { name: server.name })}
-            </Button>
-          </section>
-          {launch ? (
+          {!recorded ? (
             <>
+              <section className="settings-surface">
+                <p className="break-all font-mono text-caption">
+                  {server.transport === 'stdio' ? server.argv.join(' ') : server.url}
+                </p>
+              </section>
               <section className="settings-row">
                 <div>
-                  <h3>{t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}</h3>
-                  <p className="break-all font-mono">{launch.fingerprint}</p>
+                  <h3>{t('reviewCheck', { name: server.name })}</h3>
                 </div>
                 <Button
                   variant="tertiary"
                   disabled={disabled || busy || !!probeId}
                   onClick={() =>
                     void work(async () => {
-                      await api.trustMcpServer(
-                        projectId,
-                        server.id,
-                        launch.fingerprint,
-                        !launch.trustedAt,
-                        sessionId || undefined,
-                      );
                       setLaunch(
                         await api.inspectMcpServer(
                           projectId,
@@ -255,50 +226,94 @@ export function McpConnection({
                           sessionId ? { sessionId } : {},
                         ),
                       );
+                      setStatus(await api.mcpAuthStatus(projectId, server.id));
                     })
                   }
                 >
-                  {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
+                  {t('reviewCheck', { name: server.name })}
                 </Button>
               </section>
-              {/* Each state on its own line with its next step; none implies another (#82). */}
-              <section aria-label={t('mcpStatusHeading')} className="settings-surface text-body">
-                <h3
-                  className="text-caption text-muted-foreground"
-                  style={{ fontVariationSettings: fontWeights.semibold }}
-                >
-                  {t('mcpStatusHeading')}
-                </h3>
-                <ul className="mt-1 flex flex-col gap-0.5">
-                  <li>✓ {t('mcpStepRegistered')}</li>
-                  <li className={launch.trustedAt ? undefined : 'text-warning'}>
-                    {launch.trustedAt ? `✓ ${t('mcpStepTrust')}` : `• ${t('mcpStepTrustNeeded')}`}
-                  </li>
-                  {status ? (
-                    <li
-                      role="status"
-                      className={status.state === 'missing' ? 'text-warning' : undefined}
+            </>
+          ) : null}
+          {launch ? (
+            <>
+              {!recorded ? (
+                <>
+                  <section className="settings-row">
+                    <div>
+                      <h3>{t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}</h3>
+                      <p className="break-all font-mono">{launch.fingerprint}</p>
+                    </div>
+                    <Button
+                      variant="tertiary"
+                      disabled={disabled || busy || !!probeId}
+                      onClick={() =>
+                        void work(async () => {
+                          await api.trustMcpServer(
+                            projectId,
+                            server.id,
+                            launch.fingerprint,
+                            !launch.trustedAt,
+                            sessionId || undefined,
+                          );
+                          setLaunch(
+                            await api.inspectMcpServer(
+                              projectId,
+                              server.id,
+                              sessionId ? { sessionId } : {},
+                            ),
+                          );
+                        })
+                      }
                     >
-                      {status.state === 'missing' ? '•' : '✓'}{' '}
-                      {t('mcpStepAuth', {
-                        state: t(
-                          status.state === 'ready'
-                            ? 'mcpReady'
-                            : status.state === 'missing'
-                              ? 'mcpMissing'
-                              : 'mcpNoAuth',
-                        ),
-                      })}
-                    </li>
-                  ) : null}
-                  <li>
-                    • {t('mcpStepStyle')}{' '}
-                    <Link {...navigation.link('harness')} className="underline">
-                      {n('addToWorkStyle')}
-                    </Link>
-                  </li>
-                </ul>
-              </section>
+                      {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
+                    </Button>
+                  </section>
+                  {/* Each state on its own line with its next step; none implies another (#82). */}
+                  <section
+                    aria-label={t('mcpStatusHeading')}
+                    className="settings-surface text-body"
+                  >
+                    <h3
+                      className="text-caption text-muted-foreground"
+                      style={{ fontVariationSettings: fontWeights.semibold }}
+                    >
+                      {t('mcpStatusHeading')}
+                    </h3>
+                    <ul className="mt-1 flex flex-col gap-0.5">
+                      <li>✓ {t('mcpStepRegistered')}</li>
+                      <li className={launch.trustedAt ? undefined : 'text-warning'}>
+                        {launch.trustedAt
+                          ? `✓ ${t('mcpStepTrust')}`
+                          : `• ${t('mcpStepTrustNeeded')}`}
+                      </li>
+                      {status ? (
+                        <li
+                          role="status"
+                          className={status.state === 'missing' ? 'text-warning' : undefined}
+                        >
+                          {status.state === 'missing' ? '•' : '✓'}{' '}
+                          {t('mcpStepAuth', {
+                            state: t(
+                              status.state === 'ready'
+                                ? 'mcpReady'
+                                : status.state === 'missing'
+                                  ? 'mcpMissing'
+                                  : 'mcpNoAuth',
+                            ),
+                          })}
+                        </li>
+                      ) : null}
+                      <li>
+                        • {t('mcpStepStyle')}{' '}
+                        <Link {...navigation.link('harness')} className="underline">
+                          {n('addToWorkStyle')}
+                        </Link>
+                      </li>
+                    </ul>
+                  </section>
+                </>
+              ) : null}
               {server.transport === 'http' && server.auth.kind !== 'none' ? (
                 <>
                   {server.auth.kind === 'bearer' ? (

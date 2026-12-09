@@ -846,17 +846,17 @@ it('도크에 터미널 1 · 2 탭이 있고 둘 다 명령이 돌지 않는다 
   expect(world.server?.stops).toEqual(['terminal_two']);
 });
 
-it('the dock plus creates a second default shell and closes only that tab', async()=>{
-  const world=await serverWorld({terminals:['running'],shells:['zsh','bash']});
-  await open(world,`/sessions/${world.sessionId}`);
+it('the dock plus creates a second default shell and closes only that tab', async () => {
+  const world = await serverWorld({ terminals: ['running'], shells: ['zsh', 'bash'] });
+  await open(world, `/sessions/${world.sessionId}`);
   await dockTerminal();
   expect(dockSelected()).toBe(W.terminal(1));
   await press(dockPlus());
-  await until(()=>dockSelected()===W.terminal(2));
+  await until(() => dockSelected() === W.terminal(2));
   expect(world.server?.created).toEqual(['zsh']);
-  expect(dockTabs().map(tabName)).toEqual([W.terminal(1),W.terminal(2)]);
-  expect(buttons(messages.Terminals.chooseShell,dock()).length).toBe(1);
-  await press(buttons(W.close(W.terminal(2)),dock())[0]);
-  await until(()=>dockSelected()===W.terminal(1));
-  expect(world.server?.stops).toEqual([world.server?.createIds[0]]);
+  expect(dockTabs().map(tabName)).toEqual([W.terminal(1), W.terminal(2)]);
+  expect(buttons(messages.Terminals.chooseShell, dock()).length).toBe(1);
+  await press(buttons(W.close(W.terminal(2)), dock())[0]);
+  await until(() => dockSelected() === W.terminal(1));
+  expect(world.server?.stops).toEqual(['terminal_two']);
 });

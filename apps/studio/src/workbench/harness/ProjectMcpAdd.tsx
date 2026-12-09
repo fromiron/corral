@@ -1,0 +1,253 @@
+import { ApiError } from '@corral/client';
+import type {
+  McpServerDraft,
+  ProjectMcpAddReceipt,
+  ProjectMcpAddRequest,
+  RegisteredMcpServer,
+} from '@corral/contracts';
+import { Button, Dialog, DialogContent, DialogTitle, Input } from '@corral/react/components';
+import { Check } from '@corral/react/icons';
+import { useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { useServices } from '../../services.tsx';
+import { useProjectMcpAdd } from '../mcpAddData.ts';
+import { useSettingsNavigation } from '../navigation.ts';
+import { useSettingsCommand, useSettingsTask } from '../SettingsLifecycle.tsx';
+import { useWorkspaceReading } from '../workspaceReading.ts';
+import { HarnessRefusal } from './HarnessRefusal.tsx';
+import { mcpDraft } from './McpEditor.tsx';
+import { assistant, parseMcpAddInput, type RoleTarget, roleKey } from './mcpAddInput.ts';
+import { operationId } from './Target.tsx';
+
+export function useMcpRoles(projectId: string) {
+  const { repository } = useServices();
+  const t = useTranslations('CliImport.role');
+  const read = useWorkspaceReading(['project-mcp-roles', projectId], 0, async () => {
+    const teams = (await repository.list()).filter((team) => team.projectId === projectId);
+    const records = await Promise.all(teams.map((team) => repository.get(team.corralId)));
+    return records.flatMap((team) =>
+      team?.projectId === projectId
+        ? team.definition.roles.map((role) => ({
+            target: { kind: 'team_role', corralId: team.corralId, roleId: role.id } as const,
+            label: team.name + ' · ' + role.name,
+          }))
+        : [],
+    );
+  });
+  const choices: { target: RoleTarget; label: string }[] = [
+    { target: assistant, label: t('assistant') },
+    ...(read.value ?? []),
+  ];
+  const name = (target: RoleTarget) =>
+    choices.find((row) => roleKey(row.target) === roleKey(target))?.label ??
+    (target.kind === 'team_role' ? target.corralId + ' · ' + target.roleId : t('assistant'));
+  return { choices, name, failed: read.state === 'failed' };
+}
+
+export function useMcpSessionId() {
+  const { returnTo } = useSettingsNavigation();
+  const path = /^\/sessions\/([^/?#]+)(?:[/?#]|$)/.exec(returnTo ?? '');
+  return path?.[1] ? decodeURIComponent(path[1]) : undefined;
+}
+export type McpResume = { server: RegisteredMcpServer; receipt: ProjectMcpAddReceipt };
+interface Pending {
+  request: ProjectMcpAddRequest;
+  text: string;
+}
+export function ProjectMcpAdd({
+  projectId,
+  resume,
+  onClose,
+  onSaved,
+}: {
+  projectId: string;
+  resume?: McpResume;
+  onClose(): void;
+  onSaved(receipt: ProjectMcpAddReceipt): void;
+}) {
+  const r = useTranslations('Resources'),
+    h = useTranslations('Harness'),
+    t = useTranslations('ProjectMcpAdd'),
+    c = useTranslations('Composer');
+  const sessionId = useMcpSessionId();
+  const api = useProjectMcpAdd(projectId);
+  const run = useSettingsTask('mcp-add:' + projectId);
+  const pending = useSettingsCommand<Pending>(
+    'mcp-add:' + projectId + ':' + (resume?.receipt.commandId ?? 'new') + ':' + (sessionId ?? ''),
+  );
+  const [text, setText] = useState(pending.current?.text ?? '');
+  const [targets, setTargets] = useState<RoleTarget[]>(
+    () =>
+      pending.current?.request.roles.map((row) => row.target) ??
+      resume?.receipt.roles.map((row) => row.target) ?? [assistant],
+  );
+  const [id, setId] = useState(() => pending.current?.request.commandId ?? operationId());
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const [retry, setRetry] = useState(Boolean(pending.current));
+  const [line, setLine] = useState<'conflict' | 'failed' | 'retry' | 'folder' | null>(
+    pending.current ? 'retry' : null,
+  );
+  const roles = useMcpRoles(projectId);
+  const parsed = resume
+    ? { draft: { ...mcpDraft(resume.server), enabled: true } as McpServerDraft }
+    : parseMcpAddInput(text);
+  const draft = 'draft' in parsed ? parsed.draft : null;
+  const request = draft
+    ? {
+        commandId: id,
+        draft,
+        roles: targets.map((target) => ({ target, allowTrustedNative: true })),
+        ...(sessionId ? { sessionId } : {}),
+        ...(resume ? { resumeOperationId: resume.receipt.commandId } : {}),
+      }
+    : null;
+  const preview = useWorkspaceReading(['mcp-add-preview', projectId, id], 0, async () =>
+    request && !retry ? api.preview(request) : null,
+  );
+  const folder =
+    (preview.state === 'failed' && preview.error?.code === 'REPOSITORY_TRUST_REQUIRED') ||
+    line === 'folder';
+  const canSave =
+    retry || Boolean(request && preview.state === 'ready' && preview.value && !folder);
+  function changed() {
+    setLine(null);
+    setId(operationId());
+  }
+  async function submit() {
+    if (sending.current || !canSave) return;
+    const command =
+      pending.current?.request ??
+      (request && preview.value ? { ...request, expectedState: preview.value.stateHash } : null);
+    if (!command) return;
+    sending.current = true;
+    setBusy(true);
+    setLine(null);
+    pending.current = { request: command, text };
+    try {
+      const receipt = await run(() => api.add(command));
+      pending.current = null;
+      onSaved(receipt);
+    } catch (error) {
+      if (error instanceof ApiError && error.status < 500) {
+        pending.current = null;
+        setRetry(false);
+        if (error.code === 'REVISION_CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT') {
+          setId(operationId());
+          setLine('conflict');
+        } else setLine(error.code === 'REPOSITORY_TRUST_REQUIRED' ? 'folder' : 'failed');
+      } else {
+        setRetry(true);
+        setLine('retry');
+      }
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !sending.current) onClose();
+      }}
+    >
+      <DialogContent className="max-w-lg p-6" aria-describedby={undefined}>
+        <DialogTitle>{r('addMcp')}</DialogTitle>
+        <form
+          className="mt-4 flex max-h-[65vh] flex-col gap-3 overflow-y-auto"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault();
+          }}
+        >
+          {resume ? (
+            <p className="text-body">{resume.server.name}</p>
+          ) : (
+            <Input
+              autoFocus
+              aria-label={t('input')}
+              placeholder={t('input')}
+              value={text}
+              disabled={busy || retry}
+              onChange={(e) => {
+                setText(e.currentTarget.value);
+                changed();
+              }}
+            />
+          )}
+          {text && 'problem' in parsed ? (
+            <p role="alert" className="text-caption text-danger">
+              {t(parsed.problem)}
+            </p>
+          ) : null}
+          <fieldset className="flex flex-wrap items-start gap-1" disabled={busy || retry}>
+            <legend className="mb-1 text-caption text-muted-foreground">{c('teamUseRoles')}</legend>
+            {roles.choices.map((choice) => {
+              const key = roleKey(choice.target),
+                selected = targets.some((target) => roleKey(target) === key);
+              const row = preview.value?.roles.find((item) => roleKey(item.target) === key);
+              return (
+                <Button
+                  type="button"
+                  key={key}
+                  variant="ghost"
+                  size="compact"
+                  aria-pressed={selected}
+                  className="max-w-full flex-wrap aria-pressed:bg-accent"
+                  onClick={() => {
+                    setTargets(
+                      selected
+                        ? targets.filter((target) => roleKey(target) !== key)
+                        : [...targets, choice.target],
+                    );
+                    changed();
+                  }}
+                >
+                  {selected ? <Check /> : null}
+                  {choice.label}
+                  {row?.reason ? (
+                    <span className="text-caption text-muted-foreground">
+                      {t('block.' + row.reason)}
+                    </span>
+                  ) : row && row.policyBefore !== row.policyAfter ? (
+                    <span className="text-caption">
+                      {h(row.policyBefore)} → {h(row.policyAfter)}
+                    </span>
+                  ) : null}
+                </Button>
+              );
+            })}
+          </fieldset>
+          {roles.failed ? (
+            <p role="alert" className="text-caption text-danger">
+              {t('rolesFailed')}
+            </p>
+          ) : null}
+          {folder ? (
+            <HarnessRefusal refusal={{ text: t('folder'), recovery: 'review_repository_trust' }} />
+          ) : line ? (
+            <p role="alert" className="text-caption text-danger">
+              {t(line)}
+            </p>
+          ) : preview.state === 'failed' ? (
+            <div role="alert" className="flex items-center gap-1 text-caption text-danger">
+              {t('failed')}
+              <Button type="button" variant="tertiary" size="compact" onClick={changed}>
+                {t('tryAgain')}
+              </Button>
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <Button type="submit" disabled={busy || !canSave}>
+              {retry ? t('tryAgain') : targets.length ? r('add') : t('saveOnly')}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
