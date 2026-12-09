@@ -390,18 +390,22 @@ export const Sidebar = memo(function Sidebar({
     [model.sessions, model.runs, followed],
   );
   const shownPresence = useSettledPresence(livePresence);
+  const currentSessions = useMemo(
+    () =>
+      model.sessions.map((session) => {
+        const receipt = receipts?.get(session.sessionId);
+        return receipt && session.revision < receipt.revision
+          ? { ...session, revision: receipt.revision, triage: receipt.triage ?? undefined }
+          : session;
+      }),
+    [model.sessions, receipts],
+  );
   const rows = useMemo(() => {
     const result: (
       | { kind: 'project'; project: ProjectSummary }
       | { kind: 'session'; session: WorkSession; depth: number }
       | { kind: 'empty'; id: string }
     )[] = [];
-    const currentSessions = model.sessions.map((session) => {
-      const receipt = receipts?.get(session.sessionId);
-      return receipt && session.revision < receipt.revision
-        ? { ...session, revision: receipt.revision, triage: receipt.triage ?? undefined }
-        : session;
-    });
     for (const { project, sessions } of projectSessions(
       model.projects,
       currentSessions,
@@ -413,7 +417,7 @@ export const Sidebar = memo(function Sidebar({
       if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
     }
     return result;
-  }, [model.projects, model.sessions, collapsed, receipts]);
+  }, [model.projects, currentSessions, collapsed, receipts]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -610,7 +614,7 @@ export const Sidebar = memo(function Sidebar({
   const contextProject = contextRow && 'projectId' in contextRow ? contextRow.projectId : null;
   const contextSession =
     contextRow && 'session' in contextRow
-      ? (model.sessions.find((item) => item.sessionId === contextRow.session.sessionId) ??
+      ? (currentSessions.find((item) => item.sessionId === contextRow.session.sessionId) ??
         contextRow.session)
       : null;
 

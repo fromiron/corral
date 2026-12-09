@@ -121,17 +121,18 @@ export function useSessionSettle(api: SettleApi, sessionId: string, revision: nu
   const undoRevision = token !== undefined && revision <= token ? token : null;
   const set = async (settled: boolean) => {
     const expectedRevision = Math.max(revision, receipt?.revision ?? 0);
-    const { undoRevision: newToken, ...triage } = await api.settleSession(sessionId, {
+    const result = await api.settleSession(sessionId, {
       settled,
       expectedRevision,
     });
+    const { undoRevision: newToken, ...triage } = result;
     if (newToken !== undefined || !settled)
       recordSettle(api, sessionId, {
         revision: newToken ?? expectedRevision + 1,
         triage,
         undoRevision: newToken,
       });
-    return { ...triage, undoRevision: newToken };
+    return result;
   };
   return {
     undoRevision,
