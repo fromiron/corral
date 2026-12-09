@@ -262,7 +262,12 @@ export async function createStudioServices(): Promise<StudioServices> {
     // a saved Corral lends its roles to the conversation lead.
     corral: (corralId) => repository.get(corralId),
   });
-  const workspaces = createDemoWorkspaces(workspace, repository, transport, systemClock);
+  const { workspaces, sessionReads } = createDemoWorkspaces(
+    workspace,
+    repository,
+    transport,
+    systemClock,
+  );
   const meetings = new MeetingService({
     random: Math.random,
     repository,
@@ -285,7 +290,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     models: null,
     harnesses: null,
     live: false,
-    repository,
+    repository: { ...repository, ...sessionReads },
     promptStash: createBrowserPromptStash(persistent ? 'browser' : 'demo'),
     newCorralId,
     agents: createKeyValueAgentLibrary(store, {
