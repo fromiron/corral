@@ -27,9 +27,9 @@ const FOCUS_FALLBACKS = [
 ];
 
 /** Where focus goes when what opened settings is gone: the first of these that can be seen. */
-function fallbackFocus() {
+function fallbackFocus(page: Document = document) {
   for (const selector of FOCUS_FALLBACKS)
-    for (const element of document.querySelectorAll<HTMLElement>(selector))
+    for (const element of page.querySelectorAll<HTMLElement>(selector))
       if (!element.closest('[data-settings-dialog]') && element.getClientRects().length)
         return element;
   return null;
@@ -40,18 +40,15 @@ function fallbackFocus() {
  * connect notice, an empty state's link). For a moment after closing, focus that fell to the
  * page is handed to the screen instead.
  */
-function keepFocusAfterClose() {
+function keepFocusAfterClose(page: Document) {
+  const view = page.defaultView;
+  if (!view) return;
   let checks = 0;
-  const timer = window.setInterval(() => {
-    checks += 1;
-    if (document.activeElement !== document.body) {
-      // Still on the opener, or the person moved it: nothing to do unless the opener leaves.
-      if (checks >= 15) window.clearInterval(timer);
-      return;
-    }
-    window.clearInterval(timer);
-    if (!document.querySelector('[data-settings-dialog]'))
-      fallbackFocus()?.focus({ preventScroll: true });
+  const timer = view.setInterval(() => {
+    if (page.activeElement !== page.body && ++checks < 15) return;
+    view.clearInterval(timer);
+    if (page.activeElement === page.body && !page.querySelector('[data-settings-dialog]'))
+      fallbackFocus(page)?.focus({ preventScroll: true });
   }, 100);
 }
 
@@ -62,7 +59,10 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
   const n = useTranslations('Navigation');
   const [generalVisit, setGeneralVisit] = useState(0);
   const [trigger] = useState(() => document.activeElement as HTMLElement | null);
-  useEffect(() => keepFocusAfterClose, []);
+  useEffect(() => {
+    const page = document;
+    return () => keepFocusAfterClose(page);
+  }, []);
   const projectScope = ['workspace', 'mcp', 'project-defaults'].includes(section);
   // Sections that read the settings target project; on a narrow screen the picker joins them.
   const projectTarget = projectScope || section === 'harness' || section === 'diagnostics';
