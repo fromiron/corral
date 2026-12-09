@@ -15,6 +15,13 @@ function ChooseBase() {
     files = useTranslations('Files'),
     commands = useTranslations('Commands');
   const [ref, setRef] = useState('HEAD');
+  const [created, setCreated] = useState<string | null>(null);
+  if (created)
+    return (
+      <section className="w-72 max-w-full" aria-label={files('copyHeading')}>
+        <p role="status">{created}</p>
+      </section>
+    );
   return (
     <section className="w-72 max-w-full" aria-label={files('copyHeading')}>
       <EmptyView
@@ -34,7 +41,10 @@ function ChooseBase() {
               ]}
             />
           ),
-          onClick: () => create(ref),
+          onClick: () => {
+            create(ref);
+            setCreated(ref);
+          },
         }}
       />
     </section>
@@ -49,11 +59,16 @@ export const KoreanWorktree: Story = {
     const picker = canvas.getByRole('combobox', { name: '기준 브랜치' });
     await expect(picker).toHaveTextContent('원본 HEAD');
     await userEvent.click(picker);
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'release' }));
-    await waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull(), {
+    const choices = await within(document.body).findByRole('listbox');
+    await expect(choices).toHaveAccessibleName('기준 브랜치');
+    await userEvent.click(within(choices).getByRole('option', { name: 'release' }));
+    await waitFor(() => expect(picker).toHaveAttribute('aria-expanded', 'false'), {
       timeout: 10_000,
     });
+    await expect(picker).toHaveTextContent('release');
     await userEvent.click(canvas.getByRole('button', { name: '워크트리 만들기' }));
+    await expect(await canvas.findByRole('status')).toHaveTextContent('release');
+    await waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull());
     await expect(create).toHaveBeenCalledWith('release');
     const region = canvas.getByRole('region');
     await expect(region.scrollWidth).toBeLessThanOrEqual(region.clientWidth + 1);
