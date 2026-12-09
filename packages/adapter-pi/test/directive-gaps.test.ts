@@ -237,7 +237,7 @@ function runtime(
     const { runId, receipt } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_live',
-      sessionId: options.queue?.sessionId,
+      ...(options.queue ? { sessionId: options.queue.sessionId } : {}),
       definition,
       mode: 'live',
     });
