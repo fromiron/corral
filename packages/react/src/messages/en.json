@@ -4535,7 +4535,31 @@
       "ambiguous": "Cannot be told apart from other changes",
       "unfinished": "Written by a command that has not finished"
     },
-    "excludedMore": "and {count} more"
+    "excludedMore": "and {count} more",
+    "run": {
+      "action": "Restore to before this run",
+      "title": "Restore to before {run}",
+      "files": "{count, plural, one {# file} other {# files}}",
+      "change": {
+        "reverted": "Goes back",
+        "restored": "Comes back",
+        "removed": "Is removed"
+      },
+      "kept": "The current state is saved as a checkpoint first.",
+      "matches": "Already as it was before this run.",
+      "confirm": {
+        "workingCopy": "Restore worktree",
+        "original": "Restore original folder"
+      },
+      "done": {
+        "workingCopy": "The worktree is back to before {run}.",
+        "original": "The original folder is back to before {run}."
+      },
+      "unread": "Could not read what a restore would change.",
+      "reread": "Read again",
+      "changed": "Files changed after this list was read, so nothing was restored.",
+      "failed": "Could not restore."
+    }
   },
   "RunStatus": {
     "environment": "Environment",
