@@ -267,7 +267,7 @@
   {
     "type": "workflow.default_selected",
     "requiredContent": "activationId,site,action,reasonCode,nodeId,iterationId,splitActivationId,armIndex,attemptNo,controlRevision,evidenceRefs",
-    "status": "payload_schema_to_implement"
+    "status": "implemented"
   },
   {
     "type": "workflow.branch_selected",
