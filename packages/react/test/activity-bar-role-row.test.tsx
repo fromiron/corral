@@ -245,3 +245,18 @@ it('keeps the activity for assistive technology', () => {
   expect(activity.closest('[aria-hidden="true"]')).toBeNull();
   expect(activity).toHaveAttribute('title', 'Reading the diff');
 });
+
+it('keeps an end place only where a row has something for it, after View and the join place', () => {
+  show(
+    [
+      role({ id: 'a', name: 'Writer', target: true }),
+      role({ id: 'b', name: 'Helper', end: <button type="button">End</button> }),
+    ],
+    'en',
+  );
+  const [lead, helper] = screen.getAllByRole('listitem') as [HTMLElement, HTMLElement];
+  expect(lead.children).toHaveLength(4);
+  expect(lead.lastElementChild).toBeEmptyDOMElement();
+  expect(helper.lastElementChild).toContainElement(screen.getByRole('button', { name: 'End' }));
+  expect(joinColumn(helper)?.nextElementSibling).toBe(helper.lastElementChild);
+});

@@ -5,6 +5,7 @@ import {
   type ActivityBarLine,
   type ActivityBarRole,
   type ActivityTarget,
+  CancelExecutionButton,
   MetaDot,
 } from '@corral/react/components';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
@@ -343,6 +344,7 @@ export function ComposerActivity({
     run?.live && input.roles.length
       ? input.roles.map((role) => {
           const state = stateOf(role.presence, `execution:${role.id}`);
+          const delegated = projection?.executions[role.id];
           return {
             id: role.id,
             name: role.name,
@@ -358,6 +360,20 @@ export function ComposerActivity({
             target: role.id === target,
             onShow: () => reveal(role.id),
             ...(steerable.has(role.id) ? { onJoin: () => onJoin(role.id) } : {}),
+            ...(store && delegated?.parentExecutionId
+              ? {
+                  end: (
+                    <CancelExecutionButton
+                      icon
+                      session={store}
+                      executionId={role.id}
+                      name={[role.name, projection?.tasks[delegated.taskId]?.label]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    />
+                  ),
+                }
+              : {}),
           };
         })
       : [];

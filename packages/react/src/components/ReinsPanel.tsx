@@ -1,12 +1,13 @@
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { keepInput, keptInput } from '../keptInputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
+import { CancelExecutionButton } from './ExecutionCancel.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
 import { Badge, Button, cn, fontWeights, Textarea } from './index.ts';
+import { RestartTaskFields } from './RestartTask.tsx';
 import { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 import { TermHint } from './TermHint.tsx';
 
@@ -85,12 +86,6 @@ export function ReinsPanel({
       settledDrafts.delete(take);
     };
   }, []);
-  // Pinned to the run and execution it was opened for.
-  const [cancelTarget, setCancelTarget] = useState<{
-    runId: string | null;
-    executionId: string;
-  } | null>(null);
-  const [restartInstructions, setRestartInstructions] = useState<Record<string, string>>({});
   const runId = useStore(session, (s) => s.runId);
   const steer = useStore(session, (s) => s.steer);
   const pending = useStore(session, (s) => s.pendingCommandIds.length > 0);
@@ -146,9 +141,6 @@ export function ReinsPanel({
 
   const draftMatches =
     !draft || (draft.runId === runId && draft.executionId === target.executionId);
-  const restartKey = `${runId}:${target.executionId}`;
-  const restartInstruction = restartInstructions[restartKey] ?? '';
-  const paused = projection?.status === 'paused' || projection?.status === 'pausing';
 
   const send = async () => {
     const instruction = text.trim();
@@ -192,27 +184,7 @@ export function ReinsPanel({
   };
 
   const execution = projection?.executions?.[target.executionId];
-  const task = execution ? projection?.tasks?.[execution.taskId] : undefined;
-  const runOpen = projection && !TERMINAL_RUN_STATUSES.has(projection.status);
-  const parent = execution?.parentExecutionId
-    ? projection?.executions[execution.parentExecutionId]
-    : null;
-  const canRestart =
-    runOpen &&
-    execution?.status === 'cancelled' &&
-    task?.status === 'blocked' &&
-    task.activeExecutionId === null &&
-    task.attemptCount === execution.attemptNo &&
-    parent?.status === 'waiting_children' &&
-    parent.waitingOn?.targetIds.includes(execution.executionId);
-  const sendCommand = (
-    command: Parameters<ReturnType<typeof session.getState>['sendCommand']>[0],
-  ) => {
-    void session
-      .getState()
-      .sendCommand(command)
-      .catch(() => undefined);
-  };
+  const taskLabel = execution ? projection?.tasks?.[execution.taskId]?.label : null;
 
   const compose =
     !target.finished || draft ? (
@@ -349,78 +321,15 @@ export function ReinsPanel({
         </ExecutionSteering>
       )}
 
-      {runOpen && !target.finished ? (
-        <Button
-          type="button"
-          disabled={pending || execution?.status === 'cancelling'}
-          onClick={() => setCancelTarget({ runId, executionId: target.executionId })}
-          variant="tertiary"
-          className="self-start text-destructive-foreground"
-        >
-          {t('cancelExecution')}
-        </Button>
-      ) : null}
-      {cancelTarget?.runId === runId &&
-      cancelTarget.executionId === target.executionId &&
-      !target.finished ? (
-        <div className="flex flex-col gap-2 rounded-sm border border-danger p-2 text-caption">
-          <p>{t('cancelExecutionExplain', { executionId: target.executionId })}</p>
-          <Button
-            type="button"
-            disabled={pending}
-            onClick={() => {
-              setCancelTarget(null);
-              if (session.getState().runId !== cancelTarget?.runId) return;
-              sendCommand({
-                type: 'cancel',
-                payload: {
-                  scope: { kind: 'execution', executionId: target.executionId },
-                  reason: 'User cancelled the selected execution',
-                },
-              });
-            }}
-            variant="tertiary"
-            className="text-destructive-foreground"
-          >
-            {t('confirmCancelExecution')}
-          </Button>
-          <Button type="button" onClick={() => setCancelTarget(null)} variant="secondary">
-            {t('keepRunning')}
-          </Button>
-        </div>
-      ) : null}
-      {canRestart && execution && projection ? (
-        <div className="flex flex-col gap-2 text-caption">
-          <p className="text-muted-foreground">{t('restartExplain')}</p>
-          {paused ? <p className="text-warning">{t('resumeBeforeRestart')}</p> : null}
-          <label htmlFor={`${inputId}-restart`}>{t('restartInstruction')}</label>
-          <Textarea
-            id={`${inputId}-restart`}
-            value={restartInstruction}
-            onChange={(event) =>
-              setRestartInstructions({ ...restartInstructions, [restartKey]: event.target.value })
-            }
-          />
-          <Button
-            type="button"
-            disabled={pending || paused || !restartInstruction.trim()}
-            onClick={() =>
-              sendCommand({
-                type: 'restart_task',
-                expectedControlRevision: projection.controlRevision,
-                payload: {
-                  taskId: execution.taskId,
-                  previousExecutionId: execution.executionId,
-                  instruction: restartInstruction.trim(),
-                },
-              })
-            }
-            variant="primary"
-          >
-            {t('restart')}
-          </Button>
-        </div>
-      ) : null}
+      {target.finished ? null : (
+        <CancelExecutionButton
+          session={session}
+          executionId={target.executionId}
+          name={[target.nodeLabel, taskLabel].filter(Boolean).join(' · ')}
+          className="self-start"
+        />
+      )}
+      <RestartTaskFields session={session} executionId={target.executionId} />
       <CommandReceipts session={session} target={`execution:${target.executionId}`} />
       <SettingsPatchPanel
         key={`${projection?.runId}:${execution?.nodeId}`}

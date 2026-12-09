@@ -14,7 +14,12 @@ interface TrayState {
   /** The tray that last wrote `placement` and `waiting`: only it clears them when it leaves. */
   owner: object | null;
   /** A request to bring a session's tray into view and focus it, once (`respond`). */
-  reveal: { sessionId: string; at: number; runId?: string | undefined } | null;
+  reveal: {
+    sessionId: string;
+    at: number;
+    runId?: string | undefined;
+    executionId?: string | undefined;
+  } | null;
 }
 
 /** The needed-now tray's state on one session screen. */
@@ -27,8 +32,20 @@ export const createPendingTrayStore = (): PendingTrayStore =>
  * Asks the session's tray to come into view and take focus, once, as soon as it shows what waits.
  * Another conversation's tray never takes it.
  */
-export function revealPendingTray(store: PendingTrayStore, sessionId: string, runId?: string) {
-  store.setState({ reveal: { sessionId, at: performance.now(), ...(runId ? { runId } : {}) } });
+export function revealPendingTray(
+  store: PendingTrayStore,
+  sessionId: string,
+  runId?: string,
+  executionId?: string,
+) {
+  store.setState({
+    reveal: {
+      sessionId,
+      at: performance.now(),
+      ...(runId ? { runId } : {}),
+      ...(executionId ? { executionId } : {}),
+    },
+  });
 }
 
 interface PendingTrayContextValue {

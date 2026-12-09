@@ -18,6 +18,7 @@ import { sessionStore } from '../../../../packages/react/src/stories/fixtures.ts
 import { DelegationNavigation } from './DelegationLines.tsx';
 import { changePreferences, parsePreferences, preferences } from './preferences.ts';
 import { RunMessage } from './RunMessage.tsx';
+import { createPendingTrayStore, PendingTrayContext } from './session/pendingTrayState.ts';
 
 // The run row in a conversation keeps one fixed set of parts from its start to its end
 // (docs/specs/features/composer-flow.md, "튐 없는 본문" rule 3): a head line, a body that only
@@ -1545,6 +1546,91 @@ it('keeps five lines and one more for the rest on a folded finished turn read wi
     expect(f.container.querySelectorAll(`[data-presence-label="execution:d${no}"]`)).toHaveLength(
       1,
     );
+});
+
+it('a working delegation’s line ends with Cancel, outside its link: one press sends that execution’s cancel and asks nothing', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1' });
+  delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2', status: 'succeeded' });
+  const f = await show(projection);
+  const sendCommand = vi.fn(() => new Promise<never>(() => undefined));
+  act(() => fixture.store?.setState({ sendCommand }));
+  const [first, second] = delegationLines(f.container);
+  const cancel = first?.querySelector<HTMLButtonElement>(
+    'button[aria-label="Cancel: Helper · Sources for part 1"]',
+  );
+  expect(cancel).toBeTruthy();
+  expect(cancel?.closest('a')).toBeNull();
+  expect(second?.querySelector('button')).toBeNull();
+  await act(async () => cancel?.click());
+  await act(async () => cancel?.click());
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  expect(sendCommand).toHaveBeenCalledWith({
+    type: 'cancel',
+    payload: {
+      scope: { kind: 'execution', executionId: 'd1' },
+      reason: 'User cancelled the selected execution',
+    },
+  });
+  expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+});
+
+it('a line the person cancelled writes Cancelling and then Cancelled at its end; a run stopped as a whole writes neither', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1', status: 'cancelling' });
+  delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2' });
+  const f = await show(projection);
+  const text = () => delegationLines(f.container).map((line) => line.textContent);
+  expect(text()).toEqual([
+    `Helper Sources for part 1${messages.Presence.state.cancelling}`,
+    'Helper Sources for part 2',
+  ]);
+  expect(delegationLines(f.container)[0]?.querySelector('button[aria-label^="Cancel"]')).toBeNull();
+  const cancelled = structuredClone(projection);
+  (cancelled.executions.d1 as ExecutionView).status = 'cancelled';
+  await f.set(cancelled);
+  expect(text()).toEqual([
+    `Helper Sources for part 1${messages.Presence.state.cancelled}`,
+    'Helper Sources for part 2',
+  ]);
+  const stopped = structuredClone(cancelled);
+  stopped.status = 'cancelled';
+  (stopped.executions.d2 as ExecutionView).status = 'cancelled';
+  await f.set(stopped);
+  expect(text()).toEqual(['Helper Sources for part 1', 'Helper Sources for part 2']);
+});
+
+it('a cancelled task that can start again offers Restart task on its line, which asks the tray for that task’s card', async () => {
+  const projection = running();
+  projection.status = 'awaiting_user';
+  (projection.executions.lead as ExecutionView).status = 'waiting_children';
+  (projection.executions.lead as ExecutionView).waitingOn = {
+    kind: 'children',
+    targetIds: ['d1'],
+    reasonCode: 'children',
+    since: '2026-11-13T00:00:01.000Z',
+    deadline: null,
+    required: true,
+  };
+  delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1', status: 'cancelled' });
+  Object.assign(projection.tasks.task_d1 ?? {}, { status: 'blocked', activeExecutionId: null });
+  delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2', status: 'cancelled' });
+  const tray = createPendingTrayStore();
+  const f = await show(projection, undefined, 'session_row', (row) => (
+    <PendingTrayContext.Provider value={{ store: tray }}>{row}</PendingTrayContext.Provider>
+  ));
+  const [first, second] = delegationLines(f.container);
+  expect(second?.querySelector('button')).toBeNull();
+  const restart = first?.querySelector<HTMLButtonElement>(
+    'button[aria-label="Restart task: Helper · Sources for part 1"]',
+  );
+  expect(restart?.textContent).toBe(messages.Reins.restart);
+  await act(async () => restart?.click());
+  expect(tray.getState().reveal).toMatchObject({
+    sessionId: 'session_row',
+    runId: RUN,
+    executionId: 'd1',
+  });
 });
 
 it('names who gave the task when the receiving role passed it on', async () => {

@@ -40,6 +40,7 @@ import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { isStashChord } from '../../shortcuts.ts';
+import { namePastedImages } from '../attachmentIntake.ts';
 import { sessionRunMode } from '../autoChoice.ts';
 import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
@@ -60,6 +61,7 @@ import {
   withoutMentions,
 } from '../composerMenu.ts';
 import type { FileReference } from '../FilePanel.tsx';
+import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
 import { usePreferences } from '../preferences.ts';
 import {
@@ -231,6 +233,9 @@ function SessionComposer({
   const [restored] = useState(() => readComposerDraft(session.sessionId));
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const textFiles = useRef<HTMLInputElement>(null);
+  const outerDrop = useContext(FileDropContext);
+  const ownDrop = useFileDropArea();
+  const drop = outerDrop ?? ownDrop.drop;
   const imageFiles = useRef<HTMLInputElement>(null);
   const autoSaving = useRef(false);
   const mounted = useRef(true);
@@ -686,8 +691,21 @@ function SessionComposer({
       inlinePasteKeyAt.current !== null && performance.now() - inlinePasteKeyAt.current < 1000;
     inlinePasteKeyAt.current = null;
     setPasteStatus(null);
-    if (fromInlineKey || pasteStatus === 'inline') return;
     const pasted = event.clipboardData.getData('text/plain');
+    const pastedFiles = [...(event.clipboardData.files ?? [])];
+    const richText =
+      Boolean(pasted) && [...(event.clipboardData.types ?? [])].includes('text/html');
+    if (pastedFiles.length && !richText) {
+      event.preventDefault();
+      drop.intake.current?.(
+        namePastedImages(
+          pastedFiles,
+          images.map((image) => image.name),
+        ),
+      );
+      return;
+    }
+    if (fromInlineKey || pasteStatus === 'inline') return;
     if (!pasted) return;
     const field = event.currentTarget;
     const replaced = field.selectionEnd - field.selectionStart;
@@ -1123,6 +1141,8 @@ function SessionComposer({
         keys.onKeyDown(event);
       }}
       onPaste={onPaste}
+      dropping={drop.dragging}
+      {...(outerDrop ? {} : { dropHandlers: ownDrop.handlers })}
       sendKey={prefs.sendKey}
       sendLabel={t('send')}
       target={joinTarget}
@@ -1181,6 +1201,8 @@ function SessionComposer({
             draft={draft}
             imageFiles={imageFiles}
             textFiles={textFiles}
+            intake={drop.intake}
+            dropping={drop.dragging}
             busy={busy}
             destinationId={destinationId}
             destination={destination}

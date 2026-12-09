@@ -1864,21 +1864,25 @@ it('a menu opened again before the focus comes back stays open, and the box does
   expect(document.activeElement).not.toBe(f.box());
 });
 
+// The picker turns a picked file into a PNG and saves it; jsdom has no canvas, so both are faked.
+const fakePngEncoding = () => {
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 10, height: 10, close() {} }));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage() {},
+  } as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
+    callback(new Blob(['png'], { type: 'image/png' }));
+  });
+};
+
 // features/composer-flow.md "합류 대상": images and references can be added while a run goes.
 describe('adding images while a run goes', () => {
   const imageInput = (f: { container: HTMLElement }) =>
     f.container.querySelector<HTMLInputElement>(
       `input[type="file"][aria-label="${messages.Composer.attachImages}"]`,
     );
-  // The picker turns a picked file into a PNG and saves it; jsdom has no canvas, so both are faked.
   const uploads = () => {
-    vi.stubGlobal('createImageBitmap', async () => ({ width: 10, height: 10, close() {} }));
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage() {},
-    } as never);
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
-      callback(new Blob(['png'], { type: 'image/png' }));
-    });
+    fakePngEncoding();
     return { uploadImage: vi.fn(async () => IMAGE), imageUrl: () => '' };
   };
   const attach = async (f: { container: HTMLElement }) => {
@@ -1953,6 +1957,160 @@ describe('adding images while a run goes', () => {
     await f.press();
     expect(steerPayload(f.sendCommand)).not.toHaveProperty('images');
     expect(readComposerDraft('session').images).toEqual([IMAGE]);
+  });
+});
+
+describe('files dropped on or pasted into the request box', () => {
+  const card = (f: { container: HTMLElement }) =>
+    f.container.querySelector<HTMLElement>('[data-focus-region="composer"]') as HTMLElement;
+  const picture = (name: string) => new File(['x'], name, { type: 'image/png' });
+  const saved = (name: string): ImageAttachment => ({
+    ...IMAGE,
+    name,
+    imageId: `img_${name.replace(/\W/g, '').padEnd(16, '0').slice(0, 16)}`,
+  });
+  const uploads = () => {
+    fakePngEncoding();
+    return {
+      uploadImage: vi.fn(async (_sessionId: string, name: string) => saved(name)),
+      imageUrl: (_sessionId: string, imageId: string) => `/images/${imageId}`,
+    };
+  };
+  const drag = async (
+    type: 'dragover' | 'dragleave' | 'drop',
+    target: HTMLElement,
+    files: File[],
+    related: Node | null = null,
+  ) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { types: ['Files'], files, dropEffect: 'none' },
+    });
+    Object.defineProperty(event, 'relatedTarget', { value: related });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    for (let turn = 0; turn < 3; turn++) await act(async () => {});
+    return event;
+  };
+  const paste = async (target: HTMLElement, files: File[]) => {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { files, getData: () => '' } });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    for (let turn = 0; turn < 3; turn++) await act(async () => {});
+    return event;
+  };
+  const strip = (f: { container: HTMLElement }) =>
+    f.container.querySelector<HTMLElement>(`ul[aria-label="${messages.Composer.attachmentStrip}"]`);
+  const chipNames = (f: { container: HTMLElement }) =>
+    [...(strip(f)?.querySelectorAll<HTMLElement>('[data-attachment]') ?? [])].map((chip) =>
+      chip.getAttribute('data-attachment'),
+    );
+  const refusal = (f: { container: HTMLElement }) =>
+    f.container.querySelector<HTMLElement>('[data-attachments-refused]')?.textContent ?? '';
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows where a dragged file will land while it is over the box, text written or not, and stops when it leaves', async () => {
+    const f = await mount({ workspaces: uploads() });
+    await f.type('Half a thought');
+    const over = await drag('dragover', card(f), [picture('screen.png')]);
+    expect(over.defaultPrevented).toBe(true);
+    expect(card(f).textContent).toContain(messages.Composer.dropToAttach);
+    await drag('dragleave', card(f), []);
+    expect(card(f).textContent).not.toContain(messages.Composer.dropToAttach);
+    expect(f.box().value).toBe('Half a thought');
+  });
+
+  it('does not take a drag that carries no file', async () => {
+    const f = await mount({ workspaces: uploads() });
+    const event = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { types: ['text/plain'], files: [] } });
+    await act(async () => {
+      card(f).dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(card(f).textContent).not.toContain(messages.Composer.dropToAttach);
+  });
+
+  it('attaches a dropped picture as a chip with its picture and name, and keeps the text', async () => {
+    const api = uploads();
+    const f = await mount({ workspaces: api });
+    await f.type('Look at this');
+    const dropped = await drag('drop', card(f), [picture('screen.png')]);
+    expect(dropped.defaultPrevented).toBe(true);
+    expect(api.uploadImage).toHaveBeenCalledTimes(1);
+    expect(readComposerDraft('session').images).toEqual([saved('screen.png')]);
+    expect(chipNames(f)).toEqual(['screen.png']);
+    expect(strip(f)?.querySelector('img')?.getAttribute('src')).toBe(
+      `/images/${saved('screen.png').imageId}`,
+    );
+    expect(card(f).textContent).not.toContain(messages.Composer.dropToAttach);
+    expect(f.box().value).toBe('Look at this');
+  });
+
+  it('attaches what fits of a mixed drop and says which file it left and why', async () => {
+    const f = await mount({ workspaces: uploads() });
+    await drag('drop', card(f), [
+      new File(['Keep it short.'], 'notes.txt', { type: 'text/plain' }),
+      new File(['8BPS'], 'mock.psd', { type: 'image/vnd.adobe.photoshop' }),
+    ]);
+    expect(readComposerDraft('session').attachments?.map((item) => item.name)).toEqual([
+      'notes.txt',
+    ]);
+    expect(chipNames(f)).toEqual(['notes.txt']);
+    expect(refusal(f)).toContain('mock.psd');
+    expect(refusal(f)).toContain(messages.Composer.refused.unsupported);
+  });
+
+  it('with two pictures attached, takes one more of two dropped and names the other', async () => {
+    const api = uploads();
+    writeComposerDraft('session', {
+      text: '',
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+      attachments: [],
+      images: [saved('one.png'), saved('two.png')],
+    });
+    const f = await mount({ workspaces: api });
+    await drag('drop', card(f), [picture('three.png'), picture('four.png')]);
+    expect(api.uploadImage).toHaveBeenCalledTimes(1);
+    expect(chipNames(f)).toEqual(['one.png', 'two.png', 'three.png']);
+    expect(refusal(f)).toContain('four.png');
+    expect(refusal(f)).toContain(messages.Composer.refused.imageLimit.replace('{max}', '3'));
+  });
+
+  it('names a picture pasted from the clipboard and attaches it', async () => {
+    const api = uploads();
+    const f = await mount({ workspaces: api });
+    const pasted = await paste(f.box(), [picture('image.png')]);
+    expect(pasted.defaultPrevented).toBe(true);
+    expect(api.uploadImage.mock.calls[0]?.[1]).toBe('pasted-image.png');
+    expect(chipNames(f)).toEqual(['pasted-image.png']);
+  });
+
+  it('opens a chip as a preview of that attachment', async () => {
+    const f = await mount({ workspaces: uploads() });
+    await drag('drop', card(f), [picture('screen.png')]);
+    const open = strip(f)?.querySelector<HTMLButtonElement>('[data-attachment] button');
+    await act(async () => open?.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('screen.png');
+    expect(dialog?.querySelector('img')?.getAttribute('alt')).toBe('screen.png');
+  });
+
+  it('where pictures are not taken, says so for the picture and still takes the file', async () => {
+    const f = await mount({ mode: 'browser' });
+    await drag('drop', card(f), [
+      picture('screen.png'),
+      new File(['Keep it short.'], 'notes.txt', { type: 'text/plain' }),
+    ]);
+    expect(chipNames(f)).toEqual(['notes.txt']);
+    expect(refusal(f)).toContain('screen.png');
+    expect(refusal(f)).toContain(messages.Composer.refused.imagesUnavailable);
   });
 });
 
