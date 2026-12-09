@@ -30,6 +30,7 @@ export function PullRequestCommentWatch({
     version: 0,
   });
   const read = usePullRequestWatch(sessionId, refresh.version);
+  if (read.state === 'ready' && refresh.confirmed) setRefresh({ version: refresh.version });
   const write = useSetPullRequestWatch(sessionId);
   const sending = useRef(false);
   const [save, setSave] = useState<'idle' | 'saving' | 'failed'>('idle');

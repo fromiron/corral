@@ -1399,7 +1399,11 @@ it('shows the confirmed comment watch at the PR, locks pending changes and resum
   expect(f.row()?.textContent?.split('PullRequests.commentWatch.stop.comment_limit')).toHaveLength(
     2,
   );
-  await act(async () => control()?.click());
+  await act(async () => {
+    control()?.focus();
+    for (const type of ['keydown', 'keyup'])
+      control()?.dispatchEvent(new KeyboardEvent(type, { key: ' ', code: 'Space', bubbles: true }));
+  });
   expect(control()?.getAttribute('aria-disabled')).toBe('true');
   expect(control()?.getAttribute('aria-checked')).toBe('false');
   await act(async () => control()?.click());
@@ -1414,6 +1418,11 @@ it('shows the confirmed comment watch at the PR, locks pending changes and resum
   await settle();
   expect(control()?.getAttribute('aria-checked')).toBe('false');
   expect(f.row()?.textContent).toContain('PullRequests.commentWatch.stop.read_failure_limit');
+  pullRequestWatch.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await settle();
+  expect(f.row()?.textContent).toContain('PullRequests.commentWatch.readFailed');
+  expect(control()?.getAttribute('aria-checked')).toBe('false');
   expect(setPullRequestWatch).toHaveBeenCalledTimes(1);
 });
 
