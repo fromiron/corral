@@ -58,9 +58,9 @@ it('takes the state of a run a view on screen follows over the list’s, and its
   } as unknown as WorkSession;
   expect(state(new Map([[listed.runId, done]]), starting)).toMatchObject({ unheld: false });
   const listedAll = { ...queued, entries: [{ state: 'started', runId: listed.runId }] };
-  expect(
-    state(new Map([[listed.runId, done]]), listedAll as unknown as WorkSession),
-  ).toMatchObject({ unheld: true });
+  expect(state(new Map([[listed.runId, done]]), listedAll as unknown as WorkSession)).toMatchObject(
+    { unheld: true },
+  );
 });
 
 it('lists a session that contains only an imported transcript as ready', () => {
