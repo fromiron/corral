@@ -60,10 +60,9 @@ describe('SafeMarkdown', () => {
     guide().focus();
     await keyboard.keyboard('{Shift>}{F10}{/Shift}');
     await view.findByRole('menu');
-    await waitFor(
-      () => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'),
-      { timeout: 10000 },
-    );
+    await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'), {
+      timeout: 10000,
+    });
     await keyboard.keyboard('{Enter}');
     expect(open).toHaveBeenCalledTimes(2);
   });
