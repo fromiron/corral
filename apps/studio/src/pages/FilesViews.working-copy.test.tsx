@@ -229,6 +229,24 @@ it('reads the exact conversation removal receipt and names the automatic rule in
     expect(fetch.mock.calls.map((call) => call[0])).toContain(
       '/api/v1/projects/project/worktree-cleanup/receipts?sessionId=session',
     );
+    fetch.mockImplementation(async () =>
+      Response.json([
+        {
+          projectId: 'project',
+          sessionId: 'session',
+          outcome: 'removed',
+          rule: 'candidate',
+          trigger: 'manual',
+        },
+      ]),
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(box.querySelector('[data-slot="empty-view"]')?.textContent).toContain(
+      messages.Files.noCopyTitle,
+    );
+    expect(box.textContent).not.toContain('Worktree removed automatically');
   } finally {
     fixture.server = false;
     await act(async () => root.unmount());

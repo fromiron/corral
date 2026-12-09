@@ -197,11 +197,13 @@ export function SettingsPage({
               </section>
             ) : null}
             {mode === 'server' ? (
-              <div {...target('personal-permissions')}>
-                <PermissionDefaults />
-              </div>
+              <>
+                <div {...target('personal-permissions')}>
+                  <PermissionDefaults />
+                </div>
+                <WorktreeCleanupRules />
+              </>
             ) : null}
-            <WorktreeCleanupRules />
             <DesktopWorkspace />
           </div>
         ) : section === 'workspace' ? (
@@ -215,9 +217,7 @@ export function SettingsPage({
                   <PermissionDefaults key={`permissions:${project}`} projectId={project} />
                 </div>
               ) : null}
-              <div {...target('reclaim')}>
-                <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
-              </div>
+              <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               <div {...target('shared-config')}>
                 <SharedConfigSettings key={`shared:${project}`} projectId={project} />
               </div>

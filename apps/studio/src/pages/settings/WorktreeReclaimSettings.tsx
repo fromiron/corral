@@ -23,6 +23,8 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { useWorktreeCandidates, useWorktreeCleanupReceipts } from '../../workbench/cleanupData.ts';
+import { useSettingsNavigation } from '../../workbench/navigation.ts';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { useServerApi } from '../../workbench/useServerApi.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { useWorkspaceReading } from '../../workbench/workspaceReading.ts';
@@ -78,10 +80,15 @@ function History({ projectId, version }: { projectId: string; version: number })
   const format = useFormatter();
   const { repository } = useServices();
   const history = useWorktreeCleanupReceipts(projectId, version);
-  const names = useWorkspaceReading(['worktree-history-titles', projectId], version, async () => {
-    const sessions = await repository.listSessions(projectId);
-    return new Map(sessions.map((s) => [s.sessionId, s.title]));
-  });
+  const names = useWorkspaceReading(
+    ['worktree-history-titles', projectId],
+    version,
+    async () => {
+      const sessions = await repository.listSessions(projectId);
+      return new Map(sessions.map((s) => [s.sessionId, s.title]));
+    },
+    () => false,
+  );
   if (history.state === 'failed')
     return (
       <p role="alert" className="text-body text-danger">
@@ -342,7 +349,15 @@ function Candidates({
 
 function ProjectWorktrees({ projectId }: { projectId: string }) {
   const t = useTranslations('WorktreeCleanup');
+  const target = useSettingsRowTarget();
+  const { item } = useSettingsNavigation();
   const [tab, setTab] = useState('candidates');
+  const [lastItem, setLastItem] = useState<string>();
+  if (lastItem !== item) {
+    setLastItem(item);
+    if (item === 'row:cleanup-history') setTab('history');
+    if (item === 'row:reclaim') setTab('candidates');
+  }
   const [version, setVersion] = useState(0);
   const refresh = () => setVersion((v) => v + 1);
   return (
@@ -357,8 +372,18 @@ function ProjectWorktrees({ projectId }: { projectId: string }) {
       </div>
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList aria-label={t('worktrees')} className="self-start">
-          <TabItem value="candidates" label={t('candidates')} aria-label={t('candidates')} />
-          <TabItem value="history" label={t('history')} aria-label={t('history')} />
+          <TabItem
+            {...target('reclaim')}
+            value="candidates"
+            label={t('candidates')}
+            aria-label={t('candidates')}
+          />
+          <TabItem
+            {...target('cleanup-history')}
+            value="history"
+            label={t('history')}
+            aria-label={t('history')}
+          />
         </TabsList>
         <TabPanel value={tab}>
           {tab === 'history' ? (

@@ -49,6 +49,19 @@ export function findSettings(query: string, available: Availability): SettingRow
     row('language', 'general', (m) => m.Desktop.language, 'locale english korean 한국어 영어'),
     ...(available.server
       ? [
+          row('worktree-cleanup', 'general', (m) => m.WorktreeCleanup.automatic),
+          ...(
+            Object.keys(
+              enMessages.WorktreeCleanup.card,
+            ) as (keyof typeof enMessages.WorktreeCleanup.card)[]
+          ).map((key) =>
+            row(
+              `cleanup:${key}`,
+              'general',
+              (m) => m.WorktreeCleanup.card[key],
+              'automatic worktree cleanup 워크트리 자동 정리',
+            ),
+          ),
           row(
             'personal-permissions',
             'general',
@@ -78,6 +91,18 @@ export function findSettings(query: string, available: Availability): SettingRow
           ...(available.server
             ? [
                 row(
+                  'reclaim',
+                  'workspace',
+                  (m) => m.WorktreeCleanup.candidates,
+                  'worktree cleanup candidates 워크트리 회수 정리 후보',
+                ),
+                row(
+                  'cleanup-history',
+                  'workspace',
+                  (m) => m.WorktreeCleanup.history,
+                  'worktree cleanup receipts 워크트리 정리 기록',
+                ),
+                row(
                   'project-permissions',
                   'workspace',
                   (m) => m.PermissionDefaults.projectTitle,
@@ -86,7 +111,6 @@ export function findSettings(query: string, available: Availability): SettingRow
               ]
             : []),
           row('folder', 'workspace', (m) => m.Files.pathLabel, 'repository path 저장소 경로'),
-          row('reclaim', 'workspace', (m) => m.WorktreeReclaim.title, 'cleanup worktree 사본 정리'),
           row(
             'shared-config',
             'workspace',

@@ -96,7 +96,8 @@ beforeEach(() => {
     if (init.method === 'POST' && path.endsWith('/worktree-candidates/s/remove')) {
       const body = JSON.parse(String(init.body));
       attempts.push(body);
-      if (removeResult === 'lost') throw new TypeError('connection lost');
+      const prior = history.find((record) => record.commandId === body.commandId);
+      if (prior) return Response.json(prior);
       if (removeResult === 'stale')
         return Response.json(
           { error: { code: 'REVISION_CONFLICT', message: 'changed' } },
@@ -108,12 +109,13 @@ beforeEach(() => {
         sessionId: 's',
         trigger: 'manual',
         rule: 'candidate',
-        outcome: removeResult,
+        outcome: removeResult === 'kept' ? 'kept' : 'removed',
         recordedAt: '2026-01-01T12:00:00Z',
         reasons: removeResult === 'kept' ? [{ kind: 'active_run', count: 1 }] : [],
       };
       history = [receipt, ...history];
-      if (removeResult === 'removed') candidates = candidates.filter((c) => c.sessionId !== 's');
+      if (receipt.outcome === 'removed') candidates = candidates.filter((c) => c.sessionId !== 's');
+      if (removeResult === 'lost') throw new TypeError('response lost after deletion');
       return Response.json(receipt);
     }
     throw new Error('Unknown request ' + path);
@@ -184,20 +186,99 @@ it('confirms one visible generation, retries a lost response with the same comma
   await click(button('Remove', alpha));
   expect(modal()?.textContent).toContain('work/alpha');
   expect(modal()?.textContent).toMatch(/ignored files/i);
+  await click(button('Cancel', modal() ?? document));
+  expect(modal()).toBeNull();
   expect(attempts).toHaveLength(0);
+  await click(button('Remove', alpha));
   removeResult = 'lost';
   await click(button('Remove worktree', modal() ?? document));
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(candidates.map((c) => c.sessionId)).not.toContain('s');
   removeResult = 'removed';
   await click(button('Retry', modal() ?? document));
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
   expect(attempts[0]?.copyGeneration).toBe(4);
+  expect(history).toHaveLength(1);
   await click(
     view.querySelector<HTMLElement>('[role="tab"][aria-label="Cleanup history"]') ??
       button('Cleanup history', view),
   );
   expect(view.textContent).toContain('Removed');
   expect(view.textContent).toContain('Manual removal');
+});
+
+it.each([
+  ['After inactivity', 'worktreeAfterDays', 1, 3650],
+  ['After a conversation is settled', 'worktreeSettledAfterDays', 0, 0],
+] as const)(
+  'saves a custom period for %s only on Apply, within its range',
+  async (name, rule, min, days) => {
+    const view = await mount(<SettingsPage section="general" />);
+    const label = `${name} duration`;
+    expect(button(label, view)).toBeUndefined();
+    await click(button(name, view));
+    expect(rules[rule]).toBe(7);
+    const choose = async (option: string) => {
+      await click(button(label, view));
+      await click(
+        [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
+          (row) => row.textContent === option || row.getAttribute('aria-label') === option,
+        ),
+      );
+    };
+    await choose('30 days');
+    expect(rules[rule]).toBe(30);
+    await choose('Custom');
+    const field = view.querySelector<HTMLInputElement>(
+      `input[aria-label="Custom days for ${name}"]`,
+    );
+    expect(field).toBeInstanceOf(HTMLInputElement);
+    const enter = async (value: number) =>
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+          field,
+          String(value),
+        );
+        field?.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await enter(min - 1);
+    expect(button('Apply', view)?.disabled).toBe(true);
+    await enter(days);
+    expect(writes).toHaveLength(2);
+    await click(button('Apply', view));
+    expect(rules[rule]).toBe(days);
+    await click(button(name, view));
+    expect(button(label, view)).toBeUndefined();
+  },
+);
+
+it('shows one empty title per list and names the recorded automatic rule without a present-day duration', async () => {
+  candidates = [];
+  const view = await list();
+  expect(view.querySelector('[data-slot=empty-view]')?.textContent).toBe('No worktree candidates');
+  await click(button('Cleanup history', view));
+  expect(view.querySelector('[data-slot=empty-view]')?.textContent).toBe('No cleanup history');
+  history = [
+    {
+      projectId: 'p',
+      sessionId: 's',
+      copyGeneration: 1,
+      commandId: 'auto',
+      trigger: 'automatic',
+      rule: 'inactive',
+      outcome: 'removed',
+      reasons: [],
+      recordedAt: '2026-02-13T12:00:00Z',
+    },
+  ];
+  rules.worktreeAfterDays = 90;
+  await click(button('Refresh', view));
+  expect(view.textContent).toContain('Inactivity');
+  expect(view.textContent).not.toMatch(/90 days/);
+  expect(view.querySelector('time')?.dateTime).toBe('2026-02-13T12:00:00Z');
 });
 it('shows kept reasons after the final check and asks again after a replaced generation', async () => {
   const view = await list();

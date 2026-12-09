@@ -18,8 +18,8 @@ import {
 } from '@corral/react/icons';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { useServices } from '../../services.tsx';
 import { useWorktreeCleanupSettings } from '../../workbench/cleanupData.ts';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { useServerApi } from '../../workbench/useServerApi.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
@@ -115,8 +115,9 @@ function Duration({
   );
 }
 
-function RulesSection() {
+export function WorktreeCleanupRules() {
   const t = useTranslations('WorktreeCleanup');
+  const target = useSettingsRowTarget();
   const api = useServerApi(WorktreeCleanupApi);
   const [version, setVersion] = useState(0);
   const reading = useWorktreeCleanupSettings(version);
@@ -147,7 +148,11 @@ function RulesSection() {
   };
   const current = reading.value;
   return (
-    <section aria-label={t('automatic')} className="flex min-w-0 flex-col gap-2 py-3">
+    <section
+      {...target('worktree-cleanup')}
+      aria-label={t('automatic')}
+      className="flex min-w-0 flex-col gap-2 py-3"
+    >
       <h3 className="text-subtitle">{t('automatic')}</h3>
       {current ? (
         <PreviewCardGrid className="grid-cols-2 sm:grid-cols-3 xl:grid-cols-5">
@@ -156,7 +161,11 @@ function RulesSection() {
             const age = name === 'worktreeAfterDays' || name === 'worktreeSettledAfterDays';
             const on = age ? value !== null : value === true;
             return (
-              <div key={name} className="flex min-w-0 flex-col gap-1">
+              <div
+                key={name}
+                {...target(`cleanup:${name}`)}
+                className="flex min-w-0 flex-col gap-1"
+              >
                 <PreviewCardButton
                   index={index}
                   label={t(`card.${name}`)}
@@ -203,7 +212,4 @@ function RulesSection() {
       ) : null}
     </section>
   );
-}
-export function WorktreeCleanupRules() {
-  return useServices().mode === 'server' ? <RulesSection /> : null;
 }
