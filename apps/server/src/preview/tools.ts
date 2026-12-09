@@ -14,7 +14,7 @@ import {
   PreviewControlViewer,
 } from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
-import { ToolRefusal } from '@corral/core';
+import { ToolExecutionError, ToolRefusal } from '@corral/core';
 import { McpClient, type McpTransport } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
 import { createPreviewBrowserVerifier } from './preflight.ts';
@@ -258,7 +258,8 @@ export class PreviewToolsBroker {
     const args = input.args.args;
     const lease = this.previews.list(sessionId).find((item) => item.leaseId === leaseId);
     if (!lease || lease.runId !== input.runId || lease.state !== 'ready')
-      throw new ToolRefusal(
+      throw new ToolExecutionError(
+        'tool_target_changed',
         'CAPABILITY_DENIED',
         'preview lease belongs to another run or has ended',
       );
@@ -280,15 +281,25 @@ export class PreviewToolsBroker {
           void this.previews.stop(sessionId, leaseId).catch(() => {});
           throw new BrowserControlInterrupted('closed');
         }
-        throw new ToolRefusal('CAPABILITY_DENIED', 'preview target no longer available');
+        throw new ToolExecutionError(
+          'tool_target_changed',
+          'CAPABILITY_DENIED',
+          'preview target no longer available',
+        );
       }
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
       const callArgs = { ...args } as Record<string, unknown>;
-      if (tool === 'browser_navigate' && typeof callArgs.url === 'string') {
-        callArgs.url = new URL(callArgs.url, target.url).href;
+      try {
+        if (tool === 'browser_navigate' && typeof callArgs.url === 'string')
+          callArgs.url = new URL(callArgs.url, target.url).href;
+        assertBrowserCall(target, tool, callArgs);
+      } catch (error) {
+        throw new ToolRefusal(
+          'CAPABILITY_DENIED',
+          error instanceof Error ? error.message : 'preview action is not available',
+        );
       }
-      assertBrowserCall(target, tool, callArgs);
       authorizeTarget?.(leaseId);
       if (shared && tool === 'browser_close') return { result: { content: [], isError: false } };
 
@@ -449,7 +460,7 @@ export class PreviewToolsBroker {
     };
     const starting = (async () => {
       const target = validatedTarget ?? (await this.previews.desktopTarget(sessionId, leaseId));
-      if (!target) throw new Error('preview is no longer available');
+      if (!target) throw new ToolRefusal('TARGET_NOT_FOUND', 'preview is no longer available');
       const directory = join(this.options.directory, 'browsers', leaseId);
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const desktop = target.shared
