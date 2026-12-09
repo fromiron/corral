@@ -1574,6 +1574,14 @@ export class RestCorralRepository implements CorralRepository {
     return this.http.json(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
   }
 
+  githubCandidates(
+    sessionId: string,
+    query = '',
+  ): Promise<{ items: { kind: 'issue' | 'pull_request'; number: number; title: string }[] }> {
+    return this.http.json(
+      `/sessions/${encodeURIComponent(sessionId)}/github-candidates?q=${encodeURIComponent(query)}`,
+    );
+  }
   regenerateTitle(
     sessionId: string,
     command: { operationId: string; expectedRevision: number },
@@ -3900,14 +3908,6 @@ export class WorkspacesApi {
   }
   sessionTitles(projectId: string): Promise<SessionTitle[]> {
     return this.send(`/sessions?projectId=${encodeURIComponent(projectId)}&view=titles`);
-  }
-  githubCandidates(
-    sessionId: string,
-    query = '',
-  ): Promise<{ items: { kind: 'issue' | 'pull_request'; number: number; title: string }[] }> {
-    return this.http.json(
-      `/sessions/${encodeURIComponent(sessionId)}/github-candidates?q=${encodeURIComponent(query)}`,
-    );
   }
   pinContext(sessionId: string, input: ContextPinRequest): Promise<{ attachment: TextAttachment }> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/context-pin`, 'POST', input);

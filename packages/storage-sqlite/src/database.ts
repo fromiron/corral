@@ -1262,7 +1262,7 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       }),
   },
   {
-    name: '0081_project_lifecycle',
+    name: '0080_project_lifecycle',
     sql: `CREATE TABLE IF NOT EXISTS project_lifecycle_events(
       command_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
       request TEXT NOT NULL CHECK(json_valid(request)),event TEXT NOT NULL CHECK(json_valid(event)),recorded_at TEXT NOT NULL
