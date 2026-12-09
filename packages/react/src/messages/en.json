@@ -2372,6 +2372,16 @@
     }
   },
   "Sessions": {
+    "titleActions": {
+      "regenerate": "Regenerate title",
+      "pending": "Regenerating…",
+      "copyLink": "Copy link",
+      "copyId": "Copy ID",
+      "noMessages": "Send a message first.",
+      "changed": "The title changed. Try again.",
+      "failed": "Could not generate a title.",
+      "copyFailed": "Could not copy."
+    },
     "scheduledRequest": "Scheduled request",
     "notFound": "This conversation is no longer available.",
     "heading": "Conversations",
