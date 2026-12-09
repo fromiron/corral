@@ -49,7 +49,7 @@ test('explicit material selection survives reload and pins the submitted version
   const saved = await page.evaluate(
     () =>
       Object.entries(localStorage).find(
-        ([key]) => key.includes('session-draft') && key.includes('session_'),
+        ([key]) => key.startsWith('corral:session-draft:session_'),
       )?.[1],
   );
   expect(saved).toContain('Use strict TypeScript.');
