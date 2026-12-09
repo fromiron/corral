@@ -45,8 +45,10 @@ export const Conversation: StoryObj<typeof meta> = {
     await expect(args.onEdit).toHaveBeenCalledWith(args.queue[0]);
     await userEvent.tab();
     await expect(canvas.getByRole('button', { name: /Remove queued message/ })).toHaveFocus();
-    await waitFor(() => expect(canvasElement.getAnimations({ subtree: true })).toHaveLength(0), {
+    canvas.getByRole('button', { name: /Remove queued message/ }).blur();
+    await waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull(), {
       timeout: 10_000,
     });
+    await waitFor(() => expect(document.getAnimations()).toHaveLength(0), { timeout: 10_000 });
   },
 };
