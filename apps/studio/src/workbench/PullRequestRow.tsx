@@ -28,6 +28,7 @@ import {
   usePullRequestDialog,
 } from './PullRequestDialog.tsx';
 import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
+import { PullRequestSettlement } from './PullRequestSettlement.tsx';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const TODAY_TIME = { timeStyle: 'short' } as const;
@@ -346,6 +347,14 @@ export function PullRequestRow({
           </Button>
         ) : null}
         {own ? <PullRequestWakeLog wakes={wakes} /> : null}
+        {summary ? (
+          <PullRequestSettlement
+            sessionId={sessionId}
+            view={view}
+            onChanged={onChanged}
+            readOnly={!own}
+          />
+        ) : null}
         {summary ? (
           <a
             href={summary.url}

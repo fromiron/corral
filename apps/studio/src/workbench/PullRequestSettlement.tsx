@@ -22,14 +22,18 @@ export function PullRequestSettlement({
   sessionId,
   view,
   onChanged,
+  readOnly = false,
 }: {
   sessionId: string;
   view: PullRequestView;
   onChanged(): void;
+  readOnly?: boolean;
 }) {
   const { workspaceId } = useServices();
+  const t = useTranslations('PullRequests.settlement');
   const summary = view.kind === 'open' ? view.pr : view.kind === 'none' ? view.previous : null;
   if (!summary) return null;
+  if (readOnly) return <CopyTextButton text={summary.url} label={t('copy')} compact />;
   return (
     <Actions
       key={JSON.stringify([workspaceId, sessionId, summary.number])}
