@@ -28,6 +28,8 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { describeTool } from '../../../packages/adapter-pi/src/static-tools.ts';
+import { parametersOf } from '../../../packages/adapter-pi/src/worker-tools.ts';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
@@ -93,7 +95,21 @@ async function fixture(
                 await host.reportHarness!({
                   ok: true,
                   snapshotHash: input.harness.snapshotHash,
-                  tools: input.harness.tools,
+                  tools: [
+                    ...input.harness.tools,
+                    ...(input.capabilities.delegateTo.length &&
+                    input.harness.allowedTools.includes('spawn_subagents')
+                      ? [
+                          describeTool(
+                            {
+                              name: 'spawn_subagents',
+                              parameters: parametersOf('spawn_subagents', input.capabilities),
+                            },
+                            'corral',
+                          ),
+                        ]
+                      : []),
+                  ],
                   diagnostics: [],
                 });
               const release = new Gate();
@@ -305,6 +321,8 @@ async function fixture(
     },
     http,
     json,
+    repository,
+    team,
     workspaces,
     start,
     finish,
@@ -1294,3 +1312,126 @@ it('keeps a human-declined named ask on the blocked call and the diagnostic on t
     },
   ]);
 });
+
+it.each([
+  ['mint', 'remove tool'],
+  ['mint', 'delete role'],
+  ['reuse', 'remove tool'],
+  ['reuse', 'delete role'],
+  ['reuse', 'unchanged'],
+] as const)(
+  'checks the live saved-team delegate at dispatch for %s with %s',
+  async (operation, change) => {
+    const s = await fixture();
+    const source = await s.repository.get(s.team.corralId);
+    if (!source) throw new Error('missing team');
+    const { runId } = await s.json('/runs/auto', 'POST', {
+      schemaVersion: '0.1',
+      commandId: 'saved_team_conversation',
+      sessionId: s.sessionId,
+      brief: 'Delegate the report.',
+      choice: { modelProfile: 'model-a' },
+      mode: 'live',
+      permissionMode: 'ask',
+      team: { corralId: source.corralId },
+    });
+    const lead = await vi.waitFor(
+      () => {
+        const t = s.active.get(runId);
+        if (!t) throw new Error('waiting for lead');
+        return t;
+      },
+      { timeout: 10_000 },
+    );
+    const delegate = lead.input.capabilities.delegateTo.find(
+      (target) => target.nodeId === 'team_writer_role',
+    );
+    if (!delegate) throw new Error('missing saved-team delegate');
+    const spawned = await lead.host.invokeTool({
+      name: 'spawn_subagents',
+      args: {
+        tasks: [{ targetNodeId: delegate.nodeId, title: 'Check', brief: 'Check the report' }],
+      },
+    });
+    if (!spawned.ok) throw new Error(spawned.error.message);
+    const child = await vi.waitFor(
+      () => {
+        const t = s.active.get(runId);
+        if (t?.input.role.id !== 'team_writer_role') throw new Error('waiting for borrowed writer');
+        return t;
+      },
+      { timeout: 10_000 },
+    );
+    const gate = new Gate();
+    try {
+      const prior = operation === 'reuse' ? await s.allow(runId) : null;
+      const previous = s.events(runId).at(-1)!.runSeq;
+      const invoke = WorkspaceService.prototype.runCommand;
+      vi.spyOn(WorkspaceService.prototype, 'runCommand').mockImplementation(async function (
+        this: WorkspaceService,
+        ...args
+      ) {
+        await gate.wait();
+        return invoke.apply(this, args);
+      });
+      const pending = child.host.invokeTool({ name: 'run_command', args: { command: line } });
+      if (operation === 'mint') {
+        const card = await vi.waitFor(
+          () => {
+            const e = s
+              .events(runId)
+              .find((e) => e.runSeq > previous && e.type === 'approval.requested');
+            if (e?.type !== 'approval.requested') throw new Error('waiting for approval');
+            return e.payload;
+          },
+          { timeout: 10_000 },
+        );
+        expect((await s.resolve(runId, card, 'conversation')).status).toBe('applied');
+      }
+      await vi.waitFor(() => expect(gate.waiting).toBe(1), { timeout: 10_000 });
+      const def =
+        change === 'delete role'
+          ? linearCorral(['auditor'], source.corralId)
+          : structuredClone(source.definition);
+      if (change === 'remove tool')
+        def.roles[0]!.allowedWorkTools = def.roles[0]!.allowedWorkTools.filter(
+          (tool) => tool !== 'run_command',
+        );
+      else if (change === 'unchanged') def.name = 'Renamed team';
+      expect(
+        (
+          await s.repository.save({
+            definition: def,
+            expectedDefinitionRevision: source.definitionRevision,
+          })
+        ).ok,
+      ).toBe(true);
+      const launches = vi.spyOn(owned, 'spawnOwnedProcess');
+      gate.open();
+      const result = await pending;
+      const facts = s.grants(runId).filter((e) => e.runSeq > previous);
+      if (change === 'unchanged') {
+        expect(result.ok).toBe(true);
+        expect(launches).toHaveBeenCalledTimes(1);
+        expect(facts.map((e) => e.payload)).toMatchObject([
+          {
+            approvalId: prior?.approvalId,
+            basis: { kind: 'conversation_grant', originRunId: runId },
+          },
+        ]);
+      } else {
+        expect(result.ok).toBe(false);
+        expect(facts).toEqual([]);
+        expect(launches).not.toHaveBeenCalled();
+      }
+    } finally {
+      gate.open();
+      s.cancel(runId);
+      child.release.open();
+      lead.release.open();
+      await s.stop(runId);
+    }
+    await s.reopen();
+    expect((await s.grantsIn(s.sessionId)).grants).toHaveLength(change === 'unchanged' ? 1 : 0);
+  },
+);
