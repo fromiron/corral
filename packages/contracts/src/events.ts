@@ -30,6 +30,7 @@ import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './re
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
+import { ScheduledRunOrigin } from './schedules.ts';
 import { SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
@@ -146,6 +147,7 @@ export const RunStarted = event(
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
     meetingHandoff: MeetingHandoffOrigin.optional(),
+    scheduledOccurrence: ScheduledRunOrigin.optional(),
     aside: z.literal(true).optional(),
   }),
 );

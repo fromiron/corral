@@ -547,6 +547,17 @@ interface BindingRow {
   setup_command: string | null;
   setup_revision: number;
 }
+export interface PreparedScheduleCopy {
+  sessionId: string;
+  projectId: string;
+  bindingId: string;
+  original: string;
+  path: string;
+  head: string;
+  tree: string;
+  branch: string;
+  setupRevision: number;
+}
 interface WorktreeRow {
   session_id: string;
   binding_id: string;
@@ -576,6 +587,7 @@ interface BranchRow {
 }
 
 export class WorkspaceService implements FileTools {
+  private readonly scheduleCopies = new Map<string, PreparedScheduleCopy>();
   private readonly branchSetups = new Map<
     string,
     { runId: string; controller: AbortController; done: Promise<void> }
@@ -742,7 +754,10 @@ export class WorkspaceService implements FileTools {
             "SELECT b.path,r.session_id FROM run_branch_worktrees b JOIN runs r ON r.id=b.run_id WHERE b.setup_id=? AND b.state='creating'",
           )
           .get(sessionId) as { path: string; session_id: string } | undefined;
-        const row = this.worktree(arm?.session_id ?? sessionId);
+        const pending = this.scheduleCopies.get(sessionId);
+        const row = pending
+          ? { binding_id: pending.bindingId, worktree_path: pending.path, copy_generation: 1 }
+          : this.worktree(arm?.session_id ?? sessionId);
         const binding = row
           ? (this.db.prepare('SELECT * FROM workspace_bindings WHERE id = ?').get(row.binding_id) as
               | BindingRow
@@ -764,12 +779,18 @@ export class WorkspaceService implements FileTools {
         };
       },
       content: async (sessionId, copy, operationId) => {
-        const scope = await this.contentScope(sessionId, copy.path);
+        const pending = this.scheduleCopies.get(sessionId);
+        const scope = pending
+          ? this.sharedConfig.projectScope(pending.projectId)
+          : await this.contentScope(sessionId, copy.path);
+        if (!scope)
+          throw new WorkspaceError('TARGET_NOT_FOUND', 'The setup binding no longer exists.');
         const tree = await this.snapshotTree(copy.path);
         const verify = (consume = false) =>
           this.sharedConfig.execution(scope, 'setup', 'setup', copy.command, copy.command!, {
             tree,
             owner: { operationId },
+            ...(pending ? { launchRoot: copy.path } : {}),
             consume,
           });
         const evidence = verify();
@@ -1674,6 +1695,17 @@ export class WorkspaceService implements FileTools {
     baseCommit?: string,
     options: { branchTitle?: string; draft?: boolean } = {},
   ): Promise<WorktreeView> {
+    await this.prepareWorktree(sessionId, projectId, baseCommit, options);
+    return this.worktreeView(sessionId) as WorktreeView;
+  }
+
+  private async prepareWorktree(
+    sessionId: string,
+    projectId: string,
+    baseCommit: string | undefined,
+    options: { branchTitle?: string; draft?: boolean },
+    remember?: (copy: PreparedScheduleCopy) => void,
+  ) {
     this.assertReviewWritable(sessionId);
     if (baseCommit !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(baseCommit))
       throw new WorkspaceError('SCHEMA_INVALID', 'a full commit hash is required');
@@ -1715,27 +1747,19 @@ export class WorkspaceService implements FileTools {
       '';
     const branch = await freeBranch(binding.root_path, paddockBranch(title, sessionId));
     const tree = await gitText(binding.root_path, ['rev-parse', `${head}^{tree}`], env);
-    const register = () =>
-      this.db
-        .prepare(
-          `INSERT OR REPLACE INTO session_worktrees (session_id, binding_id, worktree_path,
-           base_commit, base_tree, reviewed_tree, created_at, removed_at, copy_generation,
-           last_observed_branch, created_branch)
-         VALUES (?, ?, ?, ?, ?, NULL, ?, NULL,
-           COALESCE((SELECT copy_generation+1 FROM session_worktrees WHERE session_id=?),1), ?, ?)`,
-        )
-        .run(
-          sessionId,
-          binding.id,
-          path,
-          head,
-          tree,
-          this.clock.nowIso(),
-          sessionId,
-          branch,
-          branch,
-        );
-    if (options.draft) register();
+    const copy: PreparedScheduleCopy = {
+      sessionId,
+      projectId,
+      bindingId: binding.id,
+      original: binding.root_path,
+      path,
+      head,
+      tree,
+      branch,
+      setupRevision: binding.setup_revision,
+    };
+    remember?.(copy);
+    if (options.draft) this.registerWorktree(copy);
     await git(
       binding.root_path,
       ['worktree', 'add', ...(options.draft ? ['--no-checkout'] : []), '-b', branch, path, head],
@@ -1743,11 +1767,129 @@ export class WorkspaceService implements FileTools {
     );
     if (!options.draft) {
       await this.pin(path, `refs/corral/${sessionId}/base`, tree);
-      register();
-      await this.recordCopyLineage(sessionId, binding.root_path, head);
-      this.previewCandidates.refresh(sessionId);
+      if (remember) {
+        await this.pin(path, `refs/corral/${sessionId}/generations/1/common`, tree);
+      } else {
+        this.registerWorktree(copy);
+        await this.recordCopyLineage(sessionId, binding.root_path, head);
+        this.previewCandidates.refresh(sessionId);
+      }
     }
-    return this.worktreeView(sessionId) as WorktreeView;
+    return copy;
+  }
+
+  private registerWorktree({
+    sessionId,
+    bindingId,
+    path,
+    head,
+    tree,
+    branch,
+  }: PreparedScheduleCopy) {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO session_worktrees (session_id, binding_id, worktree_path,
+           base_commit, base_tree, reviewed_tree, created_at, removed_at, copy_generation,
+           last_observed_branch, created_branch)
+         VALUES (?, ?, ?, ?, ?, NULL, ?, NULL,
+           COALESCE((SELECT copy_generation+1 FROM session_worktrees WHERE session_id=?),1), ?, ?)`,
+      )
+      .run(sessionId, bindingId, path, head, tree, this.clock.nowIso(), sessionId, branch, branch);
+  }
+
+  async prepareScheduledCopy(
+    sessionId: string,
+    projectId: string,
+    title: string,
+    signal: AbortSignal,
+    remember: (copy: PreparedScheduleCopy) => void,
+  ) {
+    const copy = await this.prepareWorktree(
+      sessionId,
+      projectId,
+      undefined,
+      { branchTitle: title },
+      (value) => {
+        signal.throwIfAborted();
+        remember(value);
+        this.scheduleCopies.set(sessionId, value);
+      },
+    );
+    signal.throwIfAborted();
+    await this.setups.startForNewCopy(sessionId);
+    await this.setups.requireReady(sessionId, signal);
+    signal.throwIfAborted();
+    const startTree = await this.lease(copy.path, () => this.snapshotTree(copy.path));
+    return { copy, startTree };
+  }
+
+  publishScheduledCopy(copy: PreparedScheduleCopy) {
+    const current = this.binding(copy.projectId);
+    if (
+      !current?.trusted ||
+      current.id !== copy.bindingId ||
+      current.root_path !== copy.original ||
+      current.setup_revision !== copy.setupRevision ||
+      !canonicalEditorWorktree(this.worktreeRoot, copy.path)
+    )
+      throw new WorkspaceError('REVISION_CONFLICT', 'The scheduled working copy changed.');
+    this.registerWorktree(copy);
+    this.saveCopyLineage(
+      copy.sessionId,
+      this.worktree(copy.sessionId)!,
+      this.folderIdentity(copy.original),
+      copy.tree,
+      copy.tree,
+      [],
+    );
+    this.previewCandidates.refresh(copy.sessionId);
+    this.scheduleCopies.delete(copy.sessionId);
+  }
+
+  async discardScheduledCopy(copy: PreparedScheduleCopy) {
+    this.scheduleCopies.delete(copy.sessionId);
+    if (
+      this.worktree(copy.sessionId) ||
+      join(this.worktreeRoot, copy.bindingId, copy.sessionId) !== copy.path
+    )
+      return;
+    const setup = this.setups.latest(copy.sessionId, 1);
+    if (setup && ['running', 'uncertain'].includes(setup.state)) {
+      const stopped = await this.setups.stop(copy.sessionId, setup.operationId, {
+        hostId: this.hostId,
+        projectId: copy.projectId,
+        bindingId: copy.bindingId,
+        sessionId: copy.sessionId,
+        copyGeneration: 1,
+      });
+      if (stopped.state === 'uncertain' || stopped.state === 'running') return false;
+    }
+    if (!existsSync(copy.path)) return;
+    if (
+      !canonicalEditorWorktree(this.worktreeRoot, copy.path) ||
+      !(await registeredEditorWorktree(copy.path, copy.original))
+    )
+      return false;
+    const branch = await gitText(copy.path, ['symbolic-ref', '--short', '-q', 'HEAD']).catch(
+      () => '',
+    );
+    if (branch !== copy.branch) return false;
+    await git(copy.original, ['worktree', 'remove', '--force', copy.path]);
+    await git(copy.original, [
+      'update-ref',
+      '-d',
+      `refs/corral/${copy.sessionId}/base`,
+      copy.tree,
+    ]).catch(() => undefined);
+    await git(copy.original, [
+      'update-ref',
+      '-d',
+      `refs/corral/${copy.sessionId}/generations/1/common`,
+      copy.tree,
+    ]).catch(() => undefined);
+    await git(copy.original, ['update-ref', '-d', `refs/heads/${copy.branch}`, copy.head]).catch(
+      () => undefined,
+    );
   }
 
   folderIdentity(root: string) {
@@ -1830,6 +1972,17 @@ export class WorkspaceService implements FileTools {
         `refs/corral/${sessionId}/generations/${row.copy_generation}/common`,
         base,
       );
+    this.saveCopyLineage(sessionId, row, originalId, base, seed?.tree ?? row.base_tree, lineage);
+  }
+
+  private saveCopyLineage(
+    sessionId: string,
+    row: WorktreeRow,
+    originalId: string,
+    base: string | null,
+    seedTree: string,
+    lineage: import('@corral/contracts').BundleLineage[],
+  ) {
     this.db
       .prepare('INSERT OR REPLACE INTO result_copy_lineage VALUES(?,?,?,?,?,?,?)')
       .run(
@@ -1838,7 +1991,7 @@ export class WorkspaceService implements FileTools {
         row.binding_id,
         originalId,
         base,
-        seed?.tree ?? row.base_tree,
+        seedTree,
         canonicalJson(lineage),
       );
   }
