@@ -1,4 +1,5 @@
 import {
+  type AgentStartInput,
   CorralDefinition,
   canonicalJson,
   type EffectiveHarnessSnapshot,
@@ -139,11 +140,19 @@ const terminal = (status: string) => ['succeeded', 'failed', 'cancelled'].includ
 describe('bounded review recipes (H6)', () => {
   function checked(
     verdicts: ('pass' | 'fail' | 'error' | 'stale')[],
-    changeTree = true,
-    finalApproval = false,
+    {
+      changeTree = true,
+      finalApproval = false,
+      definition = fixture({ checkIds: ['types'] }),
+      script,
+    }: {
+      changeTree?: boolean;
+      finalApproval?: boolean;
+      definition?: CorralDefinition;
+      script?: ScriptedAgentOptions['script'];
+    } = {},
   ) {
-    const definition = fixture({ checkIds: ['types'] }),
-      writer = definition.roles.find((role) => role.id === 'writer');
+    const writer = definition.roles.find((role) => role.id === 'writer');
     if (!writer) throw new Error('missing writer');
     const output = definition.nodes.find((node) => node.type === 'output');
     if (output?.type === 'output') output.requireApproval = finalApproval;
@@ -204,7 +213,7 @@ describe('bounded review recipes (H6)', () => {
     );
     const s = runtime(
       definition,
-      { review: () => 'pass' },
+      { review: () => 'pass', script },
       {
         harnesses: { resolve: () => selected },
         files: {
@@ -243,7 +252,7 @@ describe('bounded review recipes (H6)', () => {
     };
   }
   it('cancellation during the last evidence read cannot publish a final output', async () => {
-    const s = checked(['pass'], true, true);
+    const s = checked(['pass'], { finalApproval: true });
     const waiting = await waitForProjection(
       s.transport,
       s.runId,
@@ -287,7 +296,7 @@ describe('bounded review recipes (H6)', () => {
     expect(s.events().some((event) => event.type === 'output.finalized')).toBe(false);
   });
   it('a tree changed during final approval cannot reuse an earlier passing check', async () => {
-    const s = checked(['pass'], true, true);
+    const s = checked(['pass'], { finalApproval: true });
     const waiting = await waitForProjection(
       s.transport,
       s.runId,
@@ -319,6 +328,161 @@ describe('bounded review recipes (H6)', () => {
         .some((event) => event.type === 'recipe.stopped' && event.payload.reason === 'check_stale'),
     ).toBe(true);
   });
+  it.each([undefined, 'Recheck the evidence'])(
+    'restarts a delegated recipe reviewer with its frozen inputs once (instruction: %s)',
+    async (instruction) => {
+      const definition = fixture({ checkIds: ['types'] });
+      const reviewer = definition.roles.find((role) => role.id === 'reviewer');
+      if (!reviewer) throw new Error('missing reviewer');
+      reviewer.allowedCollaborationTools.push('spawn_subagents', 'await_tasks');
+      definition.nodes.push({
+        id: 'helper',
+        type: 'agent',
+        label: 'Check reader',
+        roleId: reviewer.id,
+        invocation: 'callable',
+        inputBindings: [{ kind: 'run_input', name: 'brief' }],
+        outputName: 'review',
+      });
+      definition.capabilityLinks.push({
+        id: 'delegate-helper',
+        kind: 'delegate',
+        sourceNodeId: 'review',
+        targetNodeId: 'helper',
+      });
+      const attempts: AgentStartInput[] = [];
+      const releaseFirst = new Gate(),
+        releaseRestart = new Gate(),
+        restarted = new Gate();
+      const s = checked(['pass'], {
+        definition,
+        script: async (input, host) => {
+          if (input.nodeId === 'review') {
+            const child = await host.invokeTool({
+              name: 'spawn_subagents',
+              args: { tasks: [{ targetNodeId: 'helper', brief: 'Inspect the check' }] },
+            });
+            if (!child.ok) throw new Error(child.error.message);
+            await host.invokeTool({ name: 'await_tasks', args: { taskIds: child.result.taskIds } });
+          }
+          if (input.nodeId !== 'helper') return null;
+          attempts.push(input);
+          if (input.attemptNo === 1) {
+            const draft = await host.invokeTool({
+              name: 'write_artifact',
+              args: { text: 'Draft' },
+            });
+            if (!draft.ok) throw new Error(draft.error.message);
+            await releaseFirst.wait();
+          } else {
+            restarted.open();
+            await releaseRestart.wait();
+          }
+          return { outcome: 'cancelled' };
+        },
+      });
+      try {
+        const waiting = await waitForProjection(
+          s.transport,
+          s.runId,
+          (p) =>
+            terminal(p.status) ||
+            (Object.values(p.executions).some(
+              (e) => e.nodeId === 'review' && e.status === 'waiting_children',
+            ) &&
+              Object.values(p.artifacts).some(
+                (a) => a.authorExecutionId === attempts[0]?.executionId,
+              )),
+        );
+        const original = attempts[0];
+        if (!original) throw new Error('missing delegated reviewer: ' + waiting.statusReason);
+        const originalInputs = original.inputs.map((input) => ({ ...input }));
+        expect(originalInputs.filter((i) => i.name === 'recipe_check_types')).toEqual([
+          expect.objectContaining({
+            kind: 'explicit_version',
+            artifactVersionId: expect.any(String),
+          }),
+        ]);
+        const draft = Object.values(waiting.artifacts).find(
+          (a) => a.authorExecutionId === original.executionId,
+        );
+        if (!draft) throw new Error('missing draft');
+        const command = { schemaVersion: '0.1', runId: s.runId } as const;
+        const cancel = await s.transport.sendCommand({
+          ...command,
+          type: 'cancel',
+          commandId: 'cancel-helper',
+          expectedControlRevision: waiting.controlRevision,
+          payload: {
+            scope: { kind: 'execution', executionId: original.executionId },
+            reason: 'Stop',
+          },
+        });
+        expect(cancel.status).toBe('accepted');
+        releaseFirst.open();
+        const blocked = await waitForProjection(
+          s.transport,
+          s.runId,
+          (p) => p.tasks[original.taskId]?.status === 'blocked',
+        );
+        const restart = {
+          ...command,
+          type: 'restart_task',
+          commandId: 'restart-helper',
+          expectedControlRevision: blocked.controlRevision,
+          payload: {
+            taskId: original.taskId,
+            previousExecutionId: original.executionId,
+            ...(instruction && { instruction }),
+          },
+        } as const;
+        const receipt = await s.transport.sendCommand(restart);
+        expect(receipt).toMatchObject({
+          status: 'applied',
+          restartInstructionAdded: !!instruction,
+        });
+        expect(await s.transport.sendCommand(restart)).toEqual(receipt);
+        await restarted.wait();
+        expect(attempts).toHaveLength(2);
+        expect(attempts[1]?.inputs).toEqual([
+          ...originalInputs,
+          {
+            name: 'previous_attempt_result',
+            kind: 'explicit_version',
+            artifactVersionId: draft.artifactVersionId,
+            text: 'Draft',
+          },
+          ...(instruction
+            ? [
+                expect.objectContaining({
+                  name: 'restart_instruction',
+                  kind: 'run_input',
+                  text: instruction,
+                }),
+              ]
+            : []),
+        ]);
+        expect(
+          s
+            .events()
+            .filter((e) => e.type === 'task.attempt_assigned' && e.commandId === restart.commandId),
+        ).toHaveLength(1);
+      } finally {
+        await s.transport.sendCommand({
+          schemaVersion: '0.1',
+          type: 'cancel',
+          runId: s.runId,
+          commandId: 'stop-fixture',
+          expectedControlRevision: (await s.transport.getSnapshot(s.runId)).projection
+            .controlRevision,
+          payload: { scope: { kind: 'run' }, reason: 'Done' },
+        });
+        releaseFirst.open();
+        releaseRestart.open();
+        await waitForProjection(s.transport, s.runId, (p) => terminal(p.status));
+      }
+    },
+  );
   it('automatically checks each submission and a failed check overrides a passing review', async () => {
     const s = checked(['fail', 'pass']);
     const final = await waitForProjection(s.transport, s.runId, (p) => terminal(p.status));
@@ -363,7 +527,7 @@ describe('bounded review recipes (H6)', () => {
     },
   );
   it('the same failed check against an unchanged tree stops even when the report prose changes', async () => {
-    const s = checked(['fail', 'fail'], false);
+    const s = checked(['fail', 'fail'], { changeTree: false });
     const final = await waitForProjection(s.transport, s.runId, (p) => terminal(p.status));
     expect(final.status).toBe('failed');
     expect(s.runCheck).toHaveBeenCalledTimes(2);
