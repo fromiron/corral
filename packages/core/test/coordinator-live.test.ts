@@ -134,7 +134,13 @@ describe('tool authorization and execution', () => {
     const lifecycle = events
       .filter((e) => (e.payload as { toolCallId?: string }).toolCallId === allowed.toolCallId)
       .map((e) => e.type);
-    expect(lifecycle).toEqual(['tool.requested', 'tool.allowed', 'tool.started', 'tool.finished']);
+    expect(lifecycle).toEqual([
+      'tool.requested',
+      'tool.allowed',
+      'tool.authorized',
+      'tool.started',
+      'tool.finished',
+    ]);
     expect(events.filter((e) => e.type === 'artifact.version_created')).toHaveLength(1);
   });
 });
