@@ -1211,6 +1211,19 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
         WHERE session_id=OLD.id;
     END;`,
   },
+  {
+    name: '0078_pull_request_comment_watches',
+    sql: `CREATE TABLE IF NOT EXISTS pull_request_comment_events (
+      id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL, head_sha TEXT NOT NULL, at TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('wake','stopped','skipped')), reason TEXT,
+      sources_json TEXT CHECK(json_valid(sources_json)), entry_id TEXT, attachment_sha TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS pull_request_comment_events_by_session ON pull_request_comment_events(session_id, id);`,
+    data: (db) => addColumns(db, 'pull_request_watches', {
+      comment_watch_json: 'TEXT CHECK(comment_watch_json IS NULL OR json_valid(comment_watch_json))',
+    }),
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */
