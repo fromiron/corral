@@ -2617,7 +2617,10 @@ export class WorkspaceService implements FileTools {
         `refs/corral/${input.target.sessionId}/terminals/${input.operationId}/start`,
         tree,
       );
-      this.workspaceAccess.pin({ kind: 'user', id: input.operationId }, tree);
+      this.workspaceAccess.pin(
+        { kind: 'user', id: input.operationId, operation: 'terminal' },
+        tree,
+      );
       return directory;
     });
   }

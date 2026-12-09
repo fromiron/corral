@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { RestCorralRepository, TerminalsApi, WorkspacesApi } from '@corral/client';
 import {
   canonicalJson,
   type GitDiff,
@@ -1630,3 +1630,108 @@ it('worktree cleanup keeps the copy when its rule is turned off during the final
     capture.mockRestore();
   }
 }, 60000);
+
+it('multiple live terminals have separate input and output while cleanup sees one hold until the last close', async () => {
+  const s = await fixture({ clock: new FakeClock() });
+  const [copy] = s.copies;
+  assert(copy);
+  const id = copy.sessionId;
+  const terminals = new TerminalsApi({ baseUrl: s.server.url, fetch: s.call });
+  const { target } = await terminals.list(id);
+  assert(target);
+  const create = async (operationId: string) => {
+    const view = await terminals.create(id, {
+      operationId,
+      target,
+      shellId: 'bash',
+      cols: 80,
+      rows: 24,
+    });
+    await vi.waitFor(
+      async () => expect((await terminals.read(id, operationId)).state).toBe('running'),
+      { timeout: 20000 },
+    );
+    return view;
+  };
+  const first = await create('term_z');
+  const second = await create('term_a');
+  expect((await terminals.list(id)).terminals.map((t) => t.terminalId)).toEqual([
+    'term_z',
+    'term_a',
+  ]);
+  expect(first.generation).not.toBe(second.generation);
+  expect(
+    await terminals.create(id, {
+      operationId: 'term_a',
+      target,
+      shellId: 'bash',
+      cols: 80,
+      rows: 24,
+    }),
+  ).toMatchObject({ generation: second.generation });
+  const streams: (() => void)[] = [];
+  try {
+    const output = new Map<string, string>();
+    const send = async (term: typeof first, marker: string) => {
+      const identity = { target, generation: term.generation };
+      streams.push(
+        terminals.subscribe(
+          id,
+          term.terminalId,
+          { generation: term.generation, after: 0 },
+          {
+            onEvent(message) {
+              if (message.type === 'output')
+                output.set(term.terminalId, (output.get(term.terminalId) ?? '') + message.data);
+            },
+          },
+        ),
+      );
+      const controlled = await terminals.control(id, term.terminalId, {
+        ...identity,
+        attachmentId: 'local_view',
+        expectedGeneration: 0,
+        action: 'claim',
+        takeover: false,
+      });
+      await terminals.input(id, term.terminalId, {
+        ...identity,
+        attachmentId: 'local_view',
+        controllerGeneration: controlled.controllerGeneration,
+        sequence: 1,
+        data: "printf '\\nTERM=%s\\n' " + marker + '\r',
+      });
+      await vi.waitFor(
+        () => expect(output.get(term.terminalId)).toContain('\r\nTERM=' + marker + '\r\n'),
+        { timeout: 20000 },
+      );
+    };
+    await send(first, 'left');
+    const held = async (commandId: string, holder: string) => {
+      const r = await reclaim(s, copy, commandId);
+      expect(await r.json()).toMatchObject({
+        outcome: 'kept',
+        reasons: [{ kind: 'active_writer', operation: 'terminal', ownerId: holder }],
+      });
+    };
+    await held('two_terminals', first.terminalId);
+    expect(
+      (await terminals.stop(id, first.terminalId, { target, generation: first.generation })).state,
+    ).toBe('exited');
+    await held('one_terminal', second.terminalId);
+    await send(second, 'right');
+    expect(output.get(first.terminalId)).not.toContain('TERM=right');
+    expect(output.get(second.terminalId)).not.toContain('TERM=left');
+    expect(
+      (await terminals.stop(id, second.terminalId, { target, generation: second.generation }))
+        .state,
+    ).toBe('exited');
+    expect(await (await reclaim(s, copy, 'terminals_gone')).json()).toMatchObject({
+      outcome: 'removed',
+      reasons: [],
+    });
+    expect(existsSync(copy.path)).toBe(false);
+  } finally {
+    for (const stop of streams) stop();
+  }
+}, 90000);

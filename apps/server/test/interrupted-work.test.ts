@@ -1000,3 +1000,124 @@ it('keeps a newer, never-started request with the conversation queue', async () 
     }),
   );
 });
+
+it.each([2, 1, 0])(
+  'automatic resume respects the shared copy hold with %i unconfirmed terminals',
+  async (remaining) => {
+    const before = await boot(workspace(true));
+    await repository(before);
+    const sessionId = await before.session();
+    expect((await before.send('POST', '/sessions/' + sessionId + '/worktree', {})).status).toBe(
+      201,
+    );
+    const profile = await before.send('PUT', '/harness/profiles/resume_with_terminal', {
+      expectedRevision: 0,
+      profile: {
+        name: 'Terminal recovery',
+        policy: 'trusted-native',
+        allowedTools: ['run_command', 'write_artifact', 'submit_result'],
+        resources: [],
+        startupCommands: [],
+      },
+    });
+    expect(profile.status).toBe(200);
+    const started = await before.send('POST', '/runs/auto', {
+      schemaVersion: '0.1',
+      commandId: 'terminal_resume_source',
+      sessionId,
+      brief: 'Record the result.',
+      team: 'none',
+      mode: 'live',
+      choice: { modelProfile: 'model-a' },
+      permissionMode: 'auto',
+      harness: { profileId: 'resume_with_terminal', revision: 1 },
+    });
+    expect(started.status).toBe(201);
+    const sourceId = started.body.runId;
+    await vi.waitFor(() => expect(before.attempts).toHaveLength(1), wait);
+    const reserved = (host: Host, runId: string) =>
+      host.db
+        .prepare(
+          "SELECT state FROM workspace_access WHERE owner_kind='run' AND owner_id=? AND writer=1",
+        )
+        .pluck()
+        .get(runId);
+    expect(reserved(before, sourceId)).toBe('active');
+    const base = '/sessions/' + sessionId + '/terminals';
+    const target = (await before.send('GET', base)).body.target;
+    const ids = ['terminal_resume_one', 'terminal_resume_two'];
+    const shells = [];
+    const tick = setInterval(() => before.machine.clock.advance(25), 25);
+    let after: Host;
+    try {
+      for (const operationId of ids) {
+        const created = await before.send('POST', base, {
+          operationId,
+          target,
+          shellId: 'bash',
+          cols: 80,
+          rows: 24,
+        });
+        expect(created.status).toBe(200);
+        await vi.waitFor(
+          async () =>
+            expect((await before.send('GET', base + '/' + operationId)).body.state).toBe('running'),
+          wait,
+        );
+        shells.push({ id: operationId, identity: { target, generation: created.body.generation } });
+      }
+      const copy = before.db
+        .prepare<[string], { worktree_path: string }>(
+          'SELECT worktree_path FROM session_worktrees WHERE session_id=?',
+        )
+        .get(sessionId)!.worktree_path;
+      const command = before.attempts[0]!.host.invokeTool({
+        name: 'run_command',
+        args: {
+          command:
+            "node -e \"const f=require('node:fs'); f.writeFileSync('started','1'); const poll=setInterval(()=>{if(f.existsSync('release'))clearInterval(poll)},25); setTimeout(()=>clearInterval(poll),30000).unref()\"",
+        },
+      });
+      await Promise.race([
+        vi.waitFor(() => expect(readFileSync(join(copy, 'started'), 'utf8')).toBe('1'), wait),
+        command.then((result) => {
+          throw new Error(
+            'Command finished before the restart snapshot: ' + JSON.stringify(result),
+          );
+        }),
+      ]);
+      after = await reboot(before, async () => {
+        writeFileSync(join(copy, 'release'), 'go');
+        expect((await command).ok).toBe(true);
+      });
+      expect(reserved(after, sourceId)).toBe('uncertain');
+      for (const shell of shells.slice(0, 2 - remaining)) {
+        const stopped = await after.send('POST', base + '/' + shell.id + '/stop', shell.identity);
+        expect(stopped.body.state).toBe('exited');
+      }
+      const attention = (await after.send('GET', '/projects/default/inbox')).body as {
+        kind: string;
+        terminalId?: string;
+      }[];
+      expect(
+        attention.filter((i) => i.kind === 'uncertain_terminal').map((i) => i.terminalId),
+      ).toEqual(ids.slice(2 - remaining));
+      if (remaining) {
+        await refused(after, sessionId, sourceId, 'admission_refused');
+        expect(reserved(after, sourceId)).toBe('uncertain');
+      } else {
+        await after.drain();
+        await vi.waitFor(() => expect(after.attempts).toHaveLength(1), wait);
+        const successor = after.attempts[0]!.input.runId;
+        await decision(after, sourceId, { status: 'continued', successorRunId: successor });
+        expect(reserved(after, sourceId)).toBeUndefined();
+        expect(reserved(after, successor)).toBe('active');
+      }
+      for (const shell of shells.slice(2 - remaining))
+        await after.send('POST', base + '/' + shell.id + '/stop', shell.identity);
+    } finally {
+      clearInterval(tick);
+    }
+  },
+  90000,
+);
