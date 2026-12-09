@@ -6783,11 +6783,11 @@ export class WorkspaceService implements FileTools {
     void started.completion.then((report) => {
       this.workbenchOperations.finish(
         input.operationId,
-        report.state === 'uncertain'
-          ? 'uncertain'
-          : report.state === 'completed'
+        report.state === 'completed'
+          ? report.exitCode === 0
             ? 'succeeded'
-            : report.state,
+            : 'failed'
+          : report.state,
         { ...base, pid, exitCode: report.exitCode, cleanupConfirmed: report.cleanupConfirmed },
       );
     });
