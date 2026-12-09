@@ -1,7 +1,7 @@
 import type { WorkspacesApi } from '@corral/client';
 import type { WorkSession } from '@corral/core';
 import { MenuItem, SidebarMenuAction, Tooltip } from '@corral/react/components';
-import { Check } from '@corral/react/icons';
+import { CircleCheck } from '@corral/react/icons';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
@@ -67,7 +67,7 @@ export function SidebarConversationActions({
             void action(retained ? undo : settle, true);
           }}
         >
-          {retained ? label : <Check aria-hidden="true" />}
+          {retained ? label : <CircleCheck aria-hidden="true" />}
         </SidebarMenuAction>
       </Tooltip>
     );

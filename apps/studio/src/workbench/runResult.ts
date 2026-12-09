@@ -66,7 +66,10 @@ export interface ResultSummary {
 
 function checkSummary(bundle: RunResultBundle): ResultSummary['checks'] {
   const ended = latestChecks(bundle.checks).filter((check) => check.matchesFinalTree);
-  if (!ended.length) return bundle.source && bundle.source !== 'none' ? 'none' : null;
+  if (!ended.length)
+    return bundle.source && bundle.source !== 'none' && !bundle.sessionReview?.check
+      ? 'none'
+      : null;
   for (const tone of ['fail', 'open', 'running', 'pass'] as const) {
     const count = ended.filter((check) => checkTone(check) === tone).length;
     if (count) return { tone, count };

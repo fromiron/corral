@@ -286,7 +286,7 @@ export function ContentSearch({
         }}
         className="flex min-w-0 flex-col gap-2"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className={`flex min-w-0 flex-wrap items-center gap-2${targetLabel ? ' pr-8' : ''}`}>
           {modeControl}
           {targetLabel ? (
             <span className="shrink-0 text-caption text-muted-foreground">{targetLabel}</span>
@@ -367,11 +367,10 @@ export function ContentSearch({
           : phase === 'searching'
             ? t('searching')
             : result && (result.matches.length || result.skippedFiles || result.truncated)
-              ? t('summary', {
+              ? `${t('summary', {
                   matches: result.matches.length,
                   scanned: result.scannedFiles,
-                  skipped: result.skippedFiles,
-                })
+                })}${result.skippedFiles > 0 ? t('skipped', { skipped: result.skippedFiles }) : ''}`
               : null}
       </p>
       {result?.truncated ? (

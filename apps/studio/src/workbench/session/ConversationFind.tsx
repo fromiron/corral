@@ -65,6 +65,7 @@ export function ConversationFind({
           setPosition((prev) =>
             prev.current === current && prev.total === total ? prev : { current, total },
           ),
+        node.closest<HTMLElement>('[data-conversation-find]'),
       );
       finder.current = active;
       node.focus();

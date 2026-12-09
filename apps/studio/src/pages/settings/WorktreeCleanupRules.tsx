@@ -3,13 +3,13 @@ import type { WorktreeCleanupRules as Rules } from '@corral/contracts';
 import {
   Button,
   Input,
-  PreviewCardButton,
+  PreviewCard,
   PreviewCardGrid,
+  PreviewCardGroup,
   Select,
 } from '@corral/react/components';
 import {
-  Archive,
-  Check,
+  CircleCheck,
   Clock3,
   Folder,
   GitBranch,
@@ -27,7 +27,7 @@ const rules = [
   ['worktreeOnDelete', MessagesSquare],
   ['worktreeOnMerge', GitMerge],
   ['worktreeAfterDays', Clock3],
-  ['worktreeSettledAfterDays', Archive],
+  ['worktreeSettledAfterDays', CircleCheck],
   ['worktreeUnchanged', GitBranch],
 ] as const;
 const firstPeriod = 7;
@@ -53,65 +53,68 @@ function Duration({
   const valid = days.trim() !== '' && Number.isInteger(next) && next >= min && next <= 3650;
   const choices = presets.includes(value) ? presets : [...presets, value];
   return (
-    <div className="flex flex-col gap-1 px-1">
-      <Select
-        label={t('duration', { rule: t(`card.${rule}`) })}
-        value={editing ? 'custom' : String(value)}
-        disabled={disabled}
-        options={[
-          ...choices.map((n) => ({ value: String(n), label: t('days', { count: n }) })),
-          { value: 'custom', label: t('custom') },
-        ]}
-        onValueChange={(choice) => {
-          if (choice === 'custom') {
-            setDays(String(value));
-            setEditing(true);
-          } else {
-            setEditing(false);
-            if (Number(choice) !== value) save(Number(choice));
-          }
-        }}
-      />
-      {editing ? (
-        <form
-          className="flex flex-wrap items-center gap-1"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid && !disabled) {
+    <>
+      <span className="text-body">{t(`card.${rule}`)}</span>
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <Select
+          label={t('duration', { rule: t(`card.${rule}`) })}
+          value={editing ? 'custom' : String(value)}
+          disabled={disabled}
+          options={[
+            ...choices.map((n) => ({ value: String(n), label: t('days', { count: n }) })),
+            { value: 'custom', label: t('custom') },
+          ]}
+          onValueChange={(choice) => {
+            if (choice === 'custom') {
+              setDays(String(value));
+              setEditing(true);
+            } else {
               setEditing(false);
-              if (next !== value) save(next);
+              if (Number(choice) !== value) save(Number(choice));
             }
           }}
-        >
-          <Input
-            type="number"
-            min={min}
-            max={3650}
-            step={1}
-            value={days}
-            disabled={disabled}
-            aria-label={t('customDays', { rule: t(`card.${rule}`) })}
-            aria-invalid={!valid || undefined}
-            onChange={(event) => setDays(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
+        />
+        {editing ? (
+          <form
+            className="flex flex-wrap items-center gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (valid && !disabled) {
                 setEditing(false);
+                if (next !== value) save(next);
               }
             }}
-          />
-          <Button type="submit" variant="secondary" disabled={disabled || !valid}>
-            {t('apply')}
-          </Button>
-          {!valid ? (
-            <span role="status" className="text-caption text-danger">
-              {t('range', { min, max: 3650 })}
-            </span>
-          ) : null}
-        </form>
-      ) : null}
-    </div>
+          >
+            <Input
+              type="number"
+              min={min}
+              max={3650}
+              step={1}
+              value={days}
+              disabled={disabled}
+              aria-label={t('customDays', { rule: t(`card.${rule}`) })}
+              aria-invalid={!valid || undefined}
+              onChange={(event) => setDays(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setEditing(false);
+                }
+              }}
+            />
+            <Button type="submit" variant="secondary" disabled={disabled || !valid}>
+              {t('apply')}
+            </Button>
+            {!valid ? (
+              <span role="status" className="text-caption text-danger">
+                {t('range', { min, max: 3650 })}
+              </span>
+            ) : null}
+          </form>
+        ) : null}
+      </div>
+    </>
   );
 }
 
@@ -147,6 +150,13 @@ export function WorktreeCleanupRules() {
     }
   };
   const current = reading.value;
+  const isOn = (name: (typeof rules)[number][0]) => {
+    const value = current?.rules[name];
+    return name === 'worktreeAfterDays' || name === 'worktreeSettledAfterDays'
+      ? value !== null && value !== undefined
+      : value === true;
+  };
+  const periods = (['worktreeAfterDays', 'worktreeSettledAfterDays'] as const).filter(isOn);
   return (
     <section
       {...target('worktree-cleanup')}
@@ -155,46 +165,64 @@ export function WorktreeCleanupRules() {
     >
       <h3 className="text-subtitle">{t('automatic')}</h3>
       {current ? (
-        <PreviewCardGrid className="grid-cols-2 sm:grid-cols-3 xl:grid-cols-5">
-          {rules.map(([name, Icon], index) => {
-            const value = current.rules[name];
-            const age = name === 'worktreeAfterDays' || name === 'worktreeSettledAfterDays';
-            const on = age ? value !== null : value === true;
-            return (
-              <div
-                key={name}
-                {...target(`cleanup:${name}`)}
-                className="flex min-w-0 flex-col gap-1"
-              >
-                <PreviewCardButton
-                  index={index}
-                  label={t(`card.${name}`)}
-                  disabled={!ready}
-                  aria-pressed={on}
-                  className="w-full aria-pressed:[&>span:first-child]:border-solid aria-pressed:[&>span:first-child]:border-primary aria-pressed:[&>span:first-child]:bg-primary/5"
-                  icon={
-                    <span aria-hidden="true" className="flex items-center gap-2">
-                      <Icon />
-                      <span className="w-3 border-t border-current" />
-                      <Folder />
-                      {on ? <Check className="size-4 text-primary" /> : null}
-                    </span>
-                  }
-                  onClick={() => void change({ [name]: age ? (on ? null : firstPeriod) : !on })}
-                />
-                {age && typeof value === 'number' ? (
+        <>
+          <PreviewCardGroup
+            multiple
+            aria-label={t('automatic')}
+            value={rules.map(([name]) => name).filter(isOn)}
+            disabled={!ready}
+            onValueChange={(next) => {
+              const patch: Partial<Rules> = {};
+              for (const [name] of rules) {
+                const want = next.includes(name);
+                if (want === isOn(name)) continue;
+                if (name === 'worktreeAfterDays' || name === 'worktreeSettledAfterDays')
+                  patch[name] = want ? firstPeriod : null;
+                else patch[name] = want;
+              }
+              void change(patch);
+            }}
+            className="-mx-1"
+          >
+            <PreviewCardGrid className="grid-cols-2 sm:grid-cols-3 xl:grid-cols-5">
+              {rules.map(([name, Icon], index) => (
+                <div key={name} {...target(`cleanup:${name}`)} className="min-w-0">
+                  <PreviewCard
+                    index={index}
+                    value={name}
+                    label={t(`card.${name}`)}
+                    preview={
+                      <span
+                        aria-hidden="true"
+                        className="flex size-full items-center justify-center gap-2 text-muted-foreground"
+                      >
+                        <Icon />
+                        <span className="w-3 border-t border-current" />
+                        <Folder />
+                      </span>
+                    }
+                  />
+                </div>
+              ))}
+            </PreviewCardGrid>
+          </PreviewCardGroup>
+          {periods.length ? (
+            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2">
+              {periods.map((name) => {
+                const value = current.rules[name];
+                return typeof value === 'number' ? (
                   <Duration
-                    key={value}
+                    key={`${name}:${value}`}
                     rule={name}
                     value={value}
                     disabled={!ready}
                     save={(days) => void change({ [name]: days })}
                   />
-                ) : null}
-              </div>
-            );
-          })}
-        </PreviewCardGrid>
+                ) : null;
+              })}
+            </div>
+          ) : null}
+        </>
       ) : null}
       {!reading.value && reading.state === 'loading' ? <p role="status">{t('loading')}</p> : null}
       {reading.state === 'failed' ? (

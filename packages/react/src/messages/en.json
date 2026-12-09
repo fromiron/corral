@@ -3092,12 +3092,12 @@
     "verdict": {
       "met": "Met",
       "unmet": "Not met",
-      "undetermined": "Undetermined"
+      "undetermined": "Inconclusive"
     },
     "stop": "Stop",
     "stopLabel": "Stop goal",
     "clearLabel": "Clear goal",
-    "refused": "The goal did not take that. Try again.",
+    "refused": "Couldn't change the goal. Try again.",
     "none": "No goal is set",
     "command": "Set a goal",
     "newRequestOnly": "A goal starts as a new request. Send it when the run ends."
@@ -6358,7 +6358,8 @@
     "searching": "Searching…",
     "cancelled": "Search cancelled.",
     "empty": "No matches.",
-    "summary": "{matches} matches in {scanned} files; {skipped} files skipped.",
+    "summary": "{matches, plural, one {# match} other {# matches}} in {scanned, plural, one {# file} other {# files}}",
+    "skipped": "; {skipped, plural, one {# file} other {# files}} skipped",
     "truncated": "Search limit reached. Narrow your search.",
     "stale": "This file or worktree changed. Search again before jumping to a result.",
     "draft": "This file has an unsaved draft. Save or discard it before jumping to a saved-file result.",
@@ -8669,7 +8670,6 @@
     "lostResponse": "The removal result is unknown. Retry to check it.",
     "stale": "The worktree changed. Confirm the new worktree to remove it.",
     "removeFailed": "Could not remove the worktree.",
-    "generation": "Generation {n, number}",
     "outcomeFor": "{outcome} · {conversation}",
     "conversation": "Conversation {id}",
     "readHistoryFailed": "Could not read cleanup history.",

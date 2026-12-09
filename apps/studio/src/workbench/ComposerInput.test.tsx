@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
+import { BUILTIN_SKILLS } from '@corral/core';
 import { Gauge } from '@corral/react/icons';
 import { act, createRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -497,6 +499,121 @@ it('offers `#N` as one pull request pin without reading anything, and choosing i
       request: { kind: 'github_number', number: 12 },
     });
     expect(onChange).toHaveBeenLastCalledWith('see #12 ');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps `#` as plain text in a conversation whose work folder is not on GitHub, after the first answer says so', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const input = createRef<HTMLTextAreaElement>();
+  const github = vi.fn(async () => {
+    throw new ApiError(403, 'CAPABILITY_DENIED', 'not a GitHub repository', {
+      reason: 'not_github',
+    });
+  });
+  const open = async () => {
+    await act(async () => {
+      input.current?.focus();
+      input.current?.setSelectionRange(9, 9);
+      input.current?.dispatchEvent(new KeyboardEvent('keyup', { key: 'o', bubbles: true }));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(80));
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages}>
+          <ComposerInput
+            value="see #todo"
+            onChange={() => {}}
+            onKeyDown={() => {}}
+            sendKey="enter"
+            onSend={() => {}}
+            commands={[]}
+            searchMentions={async () => ({ items: [], unread: [] })}
+            onMention={(item) => item}
+            onPin={() => {}}
+            sources={{ github }}
+            inputRef={input}
+            placeholder="Request"
+            label="Request"
+          />
+        </IntlProvider>,
+      ),
+    );
+    await open();
+    expect(github).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    await open();
+    expect(github).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('shows each skill in the slash list with its description, a built-in one in the screen language', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const input = createRef<HTMLTextAreaElement>();
+  const review = BUILTIN_SKILLS.find((skill) => skill.name === 'corral-review');
+  expect(review).toBeTruthy();
+  const skills = vi.fn(async () => [
+    { name: 'notes', resourceHash: 'a'.repeat(64), entry: 'SKILL.md', description: 'Keeps notes' },
+    {
+      name: 'corral-review',
+      resourceHash: review?.resourceHash ?? '',
+      entry: review?.entry ?? '',
+      description: 'untranslated',
+    },
+  ]);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages}>
+          <ComposerInput
+            value="/"
+            onChange={() => {}}
+            onKeyDown={() => {}}
+            sendKey="enter"
+            onSend={() => {}}
+            commands={[]}
+            searchMentions={async () => ({ items: [], unread: [] })}
+            onMention={(item) => item}
+            onSkill={() => {}}
+            sources={{ github: async () => [], skills }}
+            inputRef={input}
+            placeholder="Request"
+            label="Request"
+          />
+        </IntlProvider>,
+      ),
+    );
+    await act(async () => {
+      input.current?.focus();
+      input.current?.setSelectionRange(1, 1);
+      input.current?.dispatchEvent(new KeyboardEvent('keyup', { key: '/', bubbles: true }));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(80));
+    const rows = [...document.querySelectorAll('[role="listbox"] [role="option"]')].map((row) =>
+      row.textContent?.replace(/\s+/g, ' ').trim(),
+    );
+    expect(rows).toContain('notesKeeps notes');
+    expect(rows).toContain(`corral-review${messages.BuiltinSkills['corral-review']}`);
   } finally {
     await act(async () => root.unmount());
     container.remove();

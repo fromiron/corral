@@ -74,7 +74,11 @@ function server(plan: WholeCopyPlan): Server {
 
 async function mount(
   workspaces: Server,
-  props: { integrations?: RunResultBundle['integrations']; held?: boolean } = {},
+  props: {
+    integrations?: RunResultBundle['integrations'];
+    held?: boolean;
+    listed?: readonly string[];
+  } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.services = { workspaces };
@@ -93,6 +97,7 @@ async function mount(
         integrations={props.integrations ?? []}
         held={props.held ?? false}
         runNumber={(runId) => (runId === 'run_1' ? 1 : undefined)}
+        listed={props.listed}
       />,
     ),
   );
@@ -124,6 +129,7 @@ it('shows what stands out before the consent and keeps this run’s own files to
         planFile('same.ts', 'skip'),
       ]),
     ),
+    { listed: ['own.ts'] },
   );
   const rows = [...view.querySelectorAll('[data-testid="apply-plan"] li')].map(
     (row) => row.textContent,
@@ -139,6 +145,16 @@ it('shows what stands out before the consent and keeps this run’s own files to
   expect(applyButton(view)?.textContent).toBe('RunResult.apply{"count":3}');
   await press(named(view, 'RunResult.own'));
   expect(view.querySelector('[data-testid="apply-own"]')?.hasAttribute('hidden')).toBe(false);
+});
+
+it('leaves the own count out when it would only repeat the changed files listed above it', async () => {
+  const echo = await mount(server(wholeCopyPlan([planFile('own.ts')])), { listed: ['own.ts'] });
+  expect(echo.textContent).not.toContain('RunResult.own');
+  expect(applyButton(echo)?.textContent).toBe('RunResult.apply{"count":1}');
+  const more = await mount(server(wholeCopyPlan([planFile('own.ts')])), {
+    listed: ['own.ts', 'gone.ts'],
+  });
+  expect(more.textContent).toContain('RunResult.own{"count":1}');
 });
 
 it('one press sends the plan that is shown as the consent, and its receipt takes the place of the action', async () => {

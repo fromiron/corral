@@ -169,7 +169,7 @@ it('searches saved content and opens the existing document with the exact range'
   await f.search();
   // Saved files are all there is to search: nothing to say about drafts.
   expect(f.element.textContent).not.toContain(messages.ContentSearch.diskOnly);
-  expect(f.element.textContent).toContain('1 matches in 2 files');
+  expect(f.element.textContent).toContain('1 match in 2 files; 1 file skipped');
   f.entry.baseHash = 'c'.repeat(64);
   f.owner.refresh = vi.fn(async () => {
     f.entry.baseHash = match.sha256;
@@ -221,6 +221,23 @@ it('cancels requests and prevents late search or open responses from crossing qu
   await f.render({ ...target, copyGeneration: 2 });
   await act(async () => finishRead(file));
   expect(f.open).not.toHaveBeenCalled();
+});
+it('leaves the skipped clause out when no file was skipped', async () => {
+  const f = await mount();
+  f.api.searchContents.mockImplementationOnce(async (_target, input) => ({
+    target,
+    queryId: input.queryId,
+    query: input.query,
+    caseSensitive: input.caseSensitive,
+    matches: [match],
+    scannedFiles: 1,
+    skippedFiles: 0,
+    truncated: false,
+  }));
+  await f.query('greet');
+  await f.search();
+  expect(f.element.textContent).toContain('1 match in 1 file');
+  expect(f.element.textContent).not.toContain('skipped');
 });
 it('rejects stale disk results and preserves unsaved drafts without jumping to disk coordinates', async () => {
   const f = await mount();

@@ -27,7 +27,7 @@ export interface PinItem {
   request: ContextPinRequest;
 }
 
-export type ComposerSkill = RoleSkillRef & { name: string };
+export type ComposerSkill = RoleSkillRef & { name: string; description?: string };
 
 export interface ComposerSources {
   github: (query: string) => Promise<PinItem[]>;

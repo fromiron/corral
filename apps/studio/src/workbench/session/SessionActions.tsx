@@ -14,15 +14,7 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import {
-  Check,
-  Copy,
-  Ellipsis,
-  FileDiff,
-  PanelBottom,
-  PanelRight,
-  ScanEye,
-} from '@corral/react/icons';
+import { Copy, Ellipsis, FileDiff, PanelBottom, PanelRight, ScanEye } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -563,14 +555,8 @@ export function SessionActions({
               {modelLabel('modelSettings')}
             </MenuItem>
           ) : null}
-          <MenuItem onClick={() => void copy('link')}>
-            {copiedItem === 'link' ? <Check aria-hidden /> : <Copy aria-hidden />}
-            {t('titleActions.copyLink')}
-          </MenuItem>
-          <MenuItem onClick={() => void copy('id')}>
-            {copiedItem === 'id' ? <Check aria-hidden /> : <Copy aria-hidden />}
-            {t('titleActions.copyId')}
-          </MenuItem>
+          <MenuItem onClick={() => void copy('link')}>{t('titleActions.copyLink')}</MenuItem>
+          <MenuItem onClick={() => void copy('id')}>{t('titleActions.copyId')}</MenuItem>
           <MenuItem onClick={editCriteria}>{t('criteria.label')}</MenuItem>
           <MenuSub>
             <MenuSubTrigger>
