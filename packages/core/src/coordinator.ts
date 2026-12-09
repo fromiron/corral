@@ -2293,7 +2293,7 @@ export class Coordinator {
       handoff: flow?.meetingHandoff,
       scheduledOccurrence: flow?.scheduledOccurrence,
       goalWork: flow?.goalWork,
-      invokedSkill:flow?.invokedSkill,
+      invokedSkill: flow?.invokedSkill,
     });
   }
 
@@ -2378,7 +2378,7 @@ export class Coordinator {
       handoff?: RunSnapshot['meetingHandoff'];
       scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
       goalWork?: GoalWork;
-      invokedSkill?:RoleSkillRef;
+      invokedSkill?: RoleSkillRef;
       continuation?: { work: InterruptedWork; mode: RecoveryOf['mode']; source: StoredRun };
     },
   ): StartRunResult {
@@ -8289,6 +8289,7 @@ export class Coordinator {
     if (run.continuationInputs && spec.assignment.kind === 'scheduled' && !advisor) {
       input.inputs.push(...run.continuationInputs);
       delete run.continuationInputs;
+    }
     const invocation = run.snapshot.invokedSkill;
     if (invocation?.nodeId === spec.nodeId) {
       input.inputs = [
