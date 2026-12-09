@@ -174,7 +174,21 @@ export class SqliteHarnessStore {
     return this.profileManagement(profileId);
   }
 
-  currentBindings(projectId?: string): {
+  isProjectMcpRoleProfile(profileId: string) {
+    if (!profileId.startsWith('mcp_role_')) return false;
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM harness_profile_revisions h, json_each(h.profile_json,'$.projectMcp.roles') assignment WHERE json_extract(assignment.value,'$.binding.profileId')=? LIMIT 1",
+        )
+        .get(profileId),
+    );
+  }
+
+  currentBindings(
+    projectId?: string,
+    purpose: 'profiles' | 'mcp' = 'profiles',
+  ): {
     id: string;
     binding: HarnessBindingRef;
     scope: 'personal' | 'project' | 'role';
@@ -194,7 +208,11 @@ export class SqliteHarnessStore {
       project_name: string | null;
     }[];
     const bindings = defaults
-      .filter((row) => !projectId || row.scope === 'personal' || row.scope_id === projectId)
+      .filter(
+        (row) =>
+          (!projectId || row.scope === 'personal' || row.scope_id === projectId) &&
+          (purpose !== 'mcp' || !this.isProjectMcpRoleProfile(row.profile_id)),
+      )
       .map((row) => ({
         binding: { profileId: row.profile_id, revision: row.profile_revision },
         scope: row.scope as 'personal' | 'project' | 'role',
@@ -211,7 +229,10 @@ export class SqliteHarnessStore {
       };
       for (const role of definition.roles ?? []) {
         const parsed = HarnessBindingRef.safeParse(role.harness);
-        if (parsed.success)
+        if (
+          parsed.success &&
+          (purpose !== 'mcp' || !this.isProjectMcpRoleProfile(parsed.data.profileId))
+        )
           bindings.push({
             id: `${team.id}:${role.id}`,
             binding: parsed.data,

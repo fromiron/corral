@@ -1199,7 +1199,7 @@ export class WorkspaceService implements FileTools {
   mcpUsages(projectId: string, serverId: string) {
     const harnesses = new SqliteHarnessStore(this.db, this.clock);
     return harnesses
-      .currentBindings(projectId)
+      .currentBindings(projectId, 'mcp')
       .filter((item) => harnesses.getProfile(item.binding)?.mcpServerIds?.includes(serverId));
   }
 
