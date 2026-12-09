@@ -2441,6 +2441,12 @@
     }
   },
   "Sessions": {
+    "markRead": "Mark read",
+    "markUnread": "Mark unread",
+    "settle": "Settle",
+    "undoSettle": "Undo",
+    "settledStatus": "Settled",
+    "moveToActive": "Move to active",
     "titleActions": {
       "regenerate": "Regenerate title",
       "pending": "Regenerating…",
@@ -3101,6 +3107,17 @@
     "sidebarProjects": "Projects",
     "sidebarResizeHint": "Drag or use arrow keys to resize",
     "sidebarCollapseHint": "Click to collapse"
+  },
+  "RunNotifications": {
+    "title": "Run completion alerts",
+    "off": "Off",
+    "notifications": "Notifications only",
+    "sound": "Sound only",
+    "both": "Notifications and sound",
+    "denied": "Allow notifications in browser settings.",
+    "unsupported": "Notifications are unavailable here. Sound only is available.",
+    "succeeded": "Run finished",
+    "failed": "Run failed"
   },
   "Desktop": {
     "cliSource": "App package: {path}",
@@ -8303,6 +8320,66 @@
       "uncertain_terminal": "a terminal needs verification",
       "attention": "new item in Needs you"
     }
+  },
+  "WorktreeCleanup": {
+    "automatic": "Automatic worktree cleanup",
+    "card": {
+      "worktreeOnDelete": "When a conversation is deleted",
+      "worktreeOnMerge": "When its PR is merged",
+      "worktreeAfterDays": "After inactivity",
+      "worktreeSettledAfterDays": "After a conversation is settled",
+      "worktreeUnchanged": "When unchanged"
+    },
+    "duration": "{rule} duration",
+    "days": "{count, plural, one {# day} other {# days}}",
+    "custom": "Custom",
+    "customDays": "Custom days for {rule}",
+    "apply": "Apply",
+    "range": "Enter a whole number from {min} to {max}.",
+    "loading": "Loading…",
+    "readSettingsFailed": "Could not read cleanup settings.",
+    "retry": "Retry",
+    "settingsConflict": "Settings changed. Choose again.",
+    "saveFailed": "Could not save cleanup settings.",
+    "worktrees": "Worktrees",
+    "refresh": "Refresh",
+    "candidates": "Candidates",
+    "history": "Cleanup history",
+    "noCandidates": "No worktree candidates",
+    "noHistory": "No cleanup history",
+    "removed": "Removed",
+    "kept": "Kept",
+    "remove": "Remove",
+    "confirmTitle": "Remove this worktree?",
+    "confirmLoss": "Removing the worktree for {conversation} ({branch}) also removes ignored files such as .env. The conversation and branch stay.",
+    "cancel": "Cancel",
+    "confirm": "Remove worktree",
+    "lostResponse": "The removal result is unknown. Retry to check it.",
+    "stale": "The worktree changed. Confirm the new worktree to remove it.",
+    "removeFailed": "Could not remove the worktree.",
+    "generation": "Generation {n, number}",
+    "outcomeFor": "{outcome} · {conversation}",
+    "conversation": "Conversation {id}",
+    "readHistoryFailed": "Could not read cleanup history.",
+    "autoCheck": "Automatic check",
+    "rule": {
+      "candidate": "Manual removal",
+      "conversation_deleted": "Conversation deleted",
+      "pr_merged": "PR merged",
+      "inactive": "Inactivity",
+      "settled": "After settlement",
+      "unchanged": "No changes"
+    },
+    "reason": {
+      "not_due": "The cleanup period has not elapsed.",
+      "not_settled": "The conversation is still open.",
+      "not_merged": "The PR has no confirmed merge.",
+      "new_commits": "The worktree has commits outside the base branch.",
+      "rule_disabled": "The cleanup rule was turned off.",
+      "rule_changed": "The cleanup rule changed during the check.",
+      "remove_failed": "The worktree could not be removed."
+    },
+    "automaticRemoval": "Worktree removed automatically · {rule}"
   },
   "WorktreeReclaim": {
     "title": "Worktree reclaim candidates",
