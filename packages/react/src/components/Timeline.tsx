@@ -8,6 +8,7 @@ import { formatClock } from '../lib/agent-format.ts';
 import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
+import { DefaultPathEvidence } from './DefaultPathLine.tsx';
 import {
   Button,
   Card,
@@ -15,6 +16,7 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  cn,
   formatJson,
   highlightJson,
   Select,
@@ -42,6 +44,7 @@ export function Timeline({
   fill = false,
   headed = true,
   onOpenExecution,
+  onOpenArtifact,
 }: {
   session: RunSessionStore;
   selectedSeq?: number | undefined;
@@ -50,6 +53,7 @@ export function Timeline({
   onViewAt?: (seq: number) => void;
   /** Opens the execution an event belongs to. */
   onOpenExecution?: (executionId: string) => void;
+  onOpenArtifact?: (artifactVersionId: string) => void;
   /** Fill the parent's height (the run workspace) instead of a fixed list height. */
   fill?: boolean;
   /**
@@ -65,6 +69,8 @@ export function Timeline({
   const executionViews = useRunDisplay(session, (s) => s.projection?.executions);
   const iterations = useRunDisplay(session, (s) => s.projection?.iterations);
   const directives = useRunDisplay(session, (s) => s.projection?.directives);
+  const shownProjection = useRunDisplay(session, (s) => s.projection);
+  const currentProjection = useStore(session, (s) => s.projection);
   const context = {
     directiveOrigin: (directiveId: string) => directives?.[directiveId]?.origin,
     advisor: (executionId: string) => executionViews?.[executionId]?.advisor === true,
@@ -122,23 +128,36 @@ export function Timeline({
       ),
     [events, actor, kind, execution],
   );
-  const selected =
-    events.find((e) =>
-      selectedSeq !== undefined ? e.runSeq === selectedSeq : e.eventId === selectedId,
-    ) ?? null;
+  const selected = events.find((e) => e.eventId === selectedId) ?? null;
 
   // Choosing an event from elsewhere (a cause) clears filters that hide it and brings it into view.
   const [reveal, setReveal] = useState<string | null>(null);
-  const choose = (event: RunEvent) => {
+  const [givenSeq, setGivenSeq] = useState<number | undefined>(undefined);
+  const bring = (event: RunEvent) => {
     if (!shown.includes(event)) {
       setActor('all');
       setKind('all');
       setExecution('all');
     }
-    setSelectedId(event.eventId);
-    onSelectSeq?.(event.runSeq);
     setReveal(event.eventId);
   };
+  const pick = (event: RunEvent) => {
+    setSelectedId(event.eventId);
+    onSelectSeq?.(event.runSeq);
+  };
+  const choose = (event: RunEvent) => {
+    bring(event);
+    pick(event);
+  };
+  const given =
+    selectedSeq === undefined ? null : (events.find((e) => e.runSeq === selectedSeq) ?? null);
+  if (selectedSeq !== givenSeq && (selectedSeq === undefined || given)) {
+    setGivenSeq(selectedSeq);
+    if (given && given.eventId !== selectedId) {
+      setSelectedId(given.eventId);
+      bring(given);
+    }
+  }
   const causes = selected
     ? selected.causedByEventIds.flatMap((id) => {
         const cause = events.find((e) => e.eventId === id);
@@ -203,7 +222,12 @@ export function Timeline({
           : '@container flex flex-col gap-4'
       }
     >
-      <Card className={fill ? 'flex min-h-96 flex-1 flex-col @3xl:h-full @3xl:min-h-0' : undefined}>
+      <Card
+        className={cn(
+          '@container/events',
+          fill && 'flex min-h-96 flex-1 flex-col @3xl:h-full @3xl:min-h-0',
+        )}
+      >
         {headed ? (
           <CardHeader>
             <h3 id="timeline-heading">
@@ -237,9 +261,11 @@ export function Timeline({
           >
             <span className="w-12 shrink-0">#</span>
             <span className="w-14 shrink-0">{t('elapsed')}</span>
-            <span className="w-20 shrink-0">{t('actor')}</span>
+            <span className="w-3.5 shrink-0 @sm/events:w-20">
+              <span className="hidden @sm/events:inline">{t('actor')}</span>
+            </span>
             <span className="min-w-0 flex-1">{t('event')}</span>
-            <span className="hidden shrink-0 @md:inline">{t('kind')}</span>
+            <span className="hidden shrink-0 @xl/events:inline">{t('kind')}</span>
           </div>
           <div
             ref={scrollRef}
@@ -274,10 +300,7 @@ export function Timeline({
                         type="button"
                         variant={isSelected ? 'secondary' : 'ghost'}
                         aria-pressed={isSelected}
-                        onClick={() => {
-                          setSelectedId(event.eventId);
-                          onSelectSeq?.(event.runSeq);
-                        }}
+                        onClick={() => pick(event)}
                         className="w-full justify-start text-left [&>span:last-child]:contents [&>span:last-child>span]:contents"
                       >
                         <span className="w-12 shrink-0 font-mono text-muted-foreground">
@@ -286,9 +309,11 @@ export function Timeline({
                         <span className="w-14 shrink-0 text-muted-foreground tabular-nums">
                           {elapsed(event)}
                         </span>
-                        <span className="flex w-20 shrink-0 items-center gap-1.5">
+                        <span className="flex w-3.5 shrink-0 items-center gap-1.5 @sm/events:w-20">
                           <ActorIcon kind={event.actor.kind} />
-                          {t(`actors.${event.actor.kind}`)}
+                          <span className="sr-only @sm/events:not-sr-only">
+                            {t(`actors.${event.actor.kind}`)}
+                          </span>
                         </span>
                         <span className="min-w-0 truncate">
                           <EventText
@@ -298,7 +323,7 @@ export function Timeline({
                             context={context}
                           />
                         </span>
-                        <span className="ml-auto hidden shrink-0 font-mono text-muted-foreground @md:inline">
+                        <span className="ml-auto hidden shrink-0 font-mono text-muted-foreground @xl/events:inline">
                           {event.type}
                         </span>
                       </Button>
@@ -374,6 +399,15 @@ export function Timeline({
                   ))}
                 </ul>
               </section>
+            ) : null}
+            {selected.type === 'workflow.default_selected' &&
+            selected.payload.evidenceRefs.length ? (
+              <DefaultPathEvidence
+                refs={selected.payload.evidenceRefs}
+                projection={shownProjection}
+                current={currentProjection}
+                onOpenArtifact={onOpenArtifact}
+              />
             ) : null}
             {selected.executionId ? (
               <section aria-label={t('execution')} className="grid gap-1">

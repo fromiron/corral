@@ -1270,6 +1270,25 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
     CREATE INDEX IF NOT EXISTS project_lifecycle_by_project ON project_lifecycle_events(project_id,recorded_at);`,
     data: (db) => addColumns(db, 'projects', { pinned_at: 'TEXT', deleted_at: 'TEXT' }),
   },
+  {
+    name: '0081_conversation_read_signals',
+    sql: `CREATE TABLE IF NOT EXISTS session_visits (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      opened_at TEXT NOT NULL, through_event INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS conversation_terminals_by_time ON run_events (
+      strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(event_json,'$.recordedAt')), run_id
+    ) WHERE type='run.state_changed' AND json_extract(event_json,'$.payload.to') IN ('succeeded','failed');
+    CREATE INDEX IF NOT EXISTS conversation_terminals_by_run ON run_events(run_id)
+      WHERE type='run.state_changed' AND json_extract(event_json,'$.payload.to') IN ('succeeded','failed');`,
+    data: (db) =>
+      addColumns(db, 'personal_permission_setting', {
+        notification_mode:
+          "TEXT NOT NULL DEFAULT 'off' CHECK(notification_mode IN ('off','notifications','sound','notifications-and-sound'))",
+        notification_revision: 'INTEGER NOT NULL DEFAULT 0',
+        notification_after: 'TEXT',
+      }),
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

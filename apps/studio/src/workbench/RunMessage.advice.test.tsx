@@ -37,7 +37,11 @@ vi.mock('../pages/Workbench.tsx', () => ({
 }));
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children }: { children?: ReactNode }) => <a href="#link">{children}</a>,
+  Link: ({ children, search }: { children?: ReactNode; search?: { event?: string } }) => (
+    <a href="#link" data-event={search?.event}>
+      {children}
+    </a>
+  ),
 }));
 
 const cleanup: (() => void)[] = [];
@@ -445,4 +449,65 @@ it('shows a run whose last review was stopped as done: no partial result, no ret
   expect(text).not.toMatch(/partial/i);
   expect(text).not.toContain(messages.Status.cancelled);
   expect(part(f.container, 'head')?.textContent).toContain(messages.Presence.state.succeeded);
+});
+
+type DefaultRecord = NonNullable<RunProjection['workflowDefaults']>[string];
+const defaulted = (nodeId: string, reasonCode: DefaultRecord['reasonCode']) =>
+  ({
+    activationId: `act_${nodeId}`,
+    nodeId,
+    iterationId: null,
+    splitActivationId: null,
+    armIndex: null,
+    attemptNo: 1,
+    controlRevision: 0,
+    site: 'review',
+    reasonCode,
+    action: 'take_revise',
+    evidenceRefs: [],
+  }) as unknown as DefaultRecord;
+
+it('says a path taken without asking once, in the tail line, and leads to its record', async () => {
+  const f = await show(
+    {
+      ...endedRun(start(true)),
+      workflowDefaults: { evt_default: defaulted('implementer', 'review_recheck_once') },
+    },
+    { session: true },
+  );
+  const sentence = messages.Events.defaultPath.reviewRecheck;
+  expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
+  const tail = part(f.container, 'tail');
+  const line = tail?.querySelector<HTMLButtonElement>('button[aria-controls]');
+  expect(line?.textContent).toContain(messages.DefaultPath.label);
+  expect(line?.textContent).toContain(sentence);
+  expect(line?.getAttribute('aria-expanded')).toBe('false');
+  const words = document.getElementById(line?.getAttribute('aria-controls') ?? '');
+  expect(words?.closest('[hidden]')).not.toBeNull();
+  await act(async () => line?.click());
+  expect(line?.getAttribute('aria-expanded')).toBe('true');
+  expect(words?.closest('[hidden]')).toBeNull();
+  expect(line?.textContent).not.toContain(sentence);
+  expect(words?.textContent).toContain('Implementer');
+  expect(words?.textContent).toContain(sentence);
+  expect(words?.querySelector('a')?.dataset.event).toBe('evt_default');
+  expect(f.container.textContent).not.toContain('review_recheck_once');
+});
+
+it('says a path the run ended on as its end reason, not again in the tail', async () => {
+  const ended = endedRun(start(true));
+  const f = await show(
+    {
+      ...ended,
+      status: 'failed',
+      statusReason: 'review_unverified',
+      workflowDefaults: { evt_end: defaulted('implementer', 'review_unverified') },
+    },
+    { session: true },
+  );
+  const sentence = messages.Events.defaultPath.reviewUnverified;
+  expect(f.container.textContent?.split(sentence)).toHaveLength(2);
+  expect(part(f.container, 'tail')?.textContent).not.toContain(messages.DefaultPath.label);
+  expect(f.container.querySelector<HTMLElement>('a[data-event]')?.dataset.event).toBe('evt_end');
+  expect(f.container.textContent).not.toContain('review_unverified');
 });

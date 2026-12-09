@@ -5,6 +5,8 @@ import {
   agentName,
   buildTurnProcess,
   criteriaVersions,
+  type DefaultPath,
+  defaultPaths,
   executionViewPresence,
   type Presence,
   type PresenceKind,
@@ -21,7 +23,10 @@ import {
   AdviceText,
   ApprovalPanel,
   Button,
+  Collapse,
   CopyTextButton,
+  DefaultPathLines,
+  DefaultPathSummary,
   ExecutionTranscript,
   FailureNotice,
   fontWeights,
@@ -179,6 +184,9 @@ export function RunMessage({
   const tm = useTranslations('MessageBody');
   const tp = useTranslations('Presence');
   const tturn = useTranslations('Turn');
+  const td = useTranslations('DefaultPath');
+  const [pathsOpen, setPathsOpen] = useState(false);
+  const pathsId = useId();
   const stepName = useStepName();
   const chatDensity = useStore(preferences, (state) => state.chatDensity);
   const [disclosure, setDisclosure] = useState<{
@@ -799,6 +807,17 @@ export function RunMessage({
     const repeatsHead =
       reasonHead === 'cancel_confirmed' ||
       (reasonHead === 'execution_failed' && reasonRest.split(' ')[0] === leadExecution?.nodeId);
+    const paths = defaultPaths(projection);
+    const record = (path: DefaultPath) => (
+      <Link
+        to="/sessions/$sessionId"
+        params={{ sessionId }}
+        search={{ panel: 'run' as const, run: runId, event: path.eventId }}
+        className="shrink-0 whitespace-nowrap text-muted-foreground underline underline-offset-2 hover:text-foreground"
+      >
+        {td('openRecord')}
+      </Link>
+    );
     return (
       <RunRow
         {...held}
@@ -853,6 +872,14 @@ export function RunMessage({
                   <CopyTextButton text={kept} />
                 </TurnActions>
               ) : null}
+              {paths.said.length ? (
+                <DefaultPathSummary
+                  paths={paths.said}
+                  open={pathsOpen}
+                  controls={pathsId}
+                  onToggle={() => setPathsOpen((value) => !value)}
+                />
+              ) : null}
               {unread.length ? (
                 // Written into the tail's own line, after what it held: an ended row keeps its
                 // height and nothing on it moves (rule 3). Narrow, its first line gives way.
@@ -866,6 +893,16 @@ export function RunMessage({
                 />
               ) : null}
             </RunTail>
+            {paths.said.length ? (
+              <Collapse id={pathsId} open={pathsOpen} hideWhenClosed className="text-caption">
+                <DefaultPathLines
+                  paths={paths.said}
+                  nodeLabel={label}
+                  action={record}
+                  className="pt-1"
+                />
+              </Collapse>
+            ) : null}
             {unread.length ? (
               // Opened by the person, so the row may grow under its tail.
               <AdviceText
@@ -959,7 +996,10 @@ export function RunMessage({
           <TurnEnd
             reason={
               unfinished && code && !repeatsHead ? (
-                <RunReason code={code} nodeLabel={label} />
+                <>
+                  <RunReason code={code} nodeLabel={label} />
+                  {paths.ending ? <> {record(paths.ending)}</> : null}
+                </>
               ) : null
             }
             failure={
