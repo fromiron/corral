@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { HttpSseTransport, WorkspacesApi } from '@corral/client';
+import { HarnessApi, HttpSseTransport, WorkspacesApi } from '@corral/client';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useWorktreeCleanupReceipts } from './cleanupData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
+import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
 import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
 import { useScheduleOccurrences } from './scheduleData.ts';
@@ -16,6 +17,7 @@ const transport = new HttpSseTransport(http);
 const services = {
   mode: 'server',
   workspaces: new WorkspacesApi(http),
+  harnesses: new HarnessApi(http),
   goalHistory: transport.goalHistory.bind(transport),
   controlGoal: transport.controlGoal.bind(transport),
 };
@@ -126,4 +128,51 @@ it('reads cleanup receipts from the project even when their conversation has gon
     state: 'ready',
     value: [{ sessionId: 'deleted', outcome: 'removed' }],
   });
+});
+
+it('previews MCP without registering it and repeats only the supplied add intent', async () => {
+  const command = {
+    commandId: 'mcp-1',
+    sessionId: 's',
+    draft: {
+      name: 'files',
+      enabled: true,
+      exposure: 'direct',
+      timeoutMs: 1000,
+      transport: 'http',
+      url: 'https://example.test/mcp',
+      auth: { kind: 'none' },
+    },
+    roles: [{ target: { kind: 'conversation_lead' }, allowTrustedNative: true }],
+  } as const;
+  fetch.mockResolvedValueOnce(Response.json({ receipts: [] }));
+  const receipts = await observe(() => useMcpAddReceipts('p', 'files'));
+  expect(fetch.mock.calls[0]?.[0]).toBe(
+    '/api/v1/harness/projects/p/mcp-servers/files/add-receipts',
+  );
+  fetch.mockClear();
+  fetch.mockImplementation(async (url, init) => {
+    if (String(url) === '/api/v1/session') return Response.json({ csrfToken: 'fixture' });
+    if (String(url).endsWith('/preview')) return Response.json({ stateHash: 'a'.repeat(64) });
+    if (init?.method === 'POST')
+      return Response.json({ error: { code: 'REPOSITORY_TRUST_REQUIRED' } }, { status: 403 });
+    return Response.json({ receipts: [] });
+  });
+  const actions = await observe(() => useProjectMcpAdd('p'));
+  expect(fetch).not.toHaveBeenCalled();
+  const request = { ...command, roles: [...command.roles] };
+  const preview = await actions().preview(request);
+  const body = { ...request, expectedState: preview.stateHash };
+  for (let n = 0; n < 2; n++)
+    await expect(actions().add(body)).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+  const writes = fetch.mock.calls
+    .filter(([, init]) => init?.method === 'POST')
+    .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+  expect(writes).toEqual([
+    ['/api/v1/harness/projects/p/mcp-add/preview', request],
+    ['/api/v1/harness/projects/p/mcp-add', body],
+    ['/api/v1/harness/projects/p/mcp-add', body],
+  ]);
+  await act(async () => readWorkspaceAgain());
+  expect(receipts()).toMatchObject({ state: 'ready', value: { receipts: [] } });
 });
