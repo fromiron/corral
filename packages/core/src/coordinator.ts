@@ -239,6 +239,7 @@ import {
 import { fittedLevel, fixedReasoning, levelRank, reasoningError } from './reasoning.ts';
 import { queueSteeringOffer, type SessionEntry, type WorkSession } from './repository/index.ts';
 import {
+  backgroundStopped,
   continuationInputs,
   continuationLimitReached,
   type InterruptedWork,
@@ -480,7 +481,12 @@ export interface FileTools {
     check: () => void,
   ): Promise<Receipt['joinApply']>;
   meetingReadsAllowed?(sessionId: string): boolean;
-  acquireRun?(runId: string, sessionId: string | undefined, writer: boolean): void;
+  acquireRun?(
+    runId: string,
+    sessionId: string | undefined,
+    writer: boolean,
+    predecessorRunId?: string,
+  ): void;
   prepareRun?(runId: string, freshContinuation?: boolean): Promise<void>;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
   stopRunServices?(runId: string): Promise<void>;
@@ -866,7 +872,7 @@ interface RecipeRun {
 }
 interface LiveRun {
   continuationInputs?: ResolvedInput[];
-  interruption?: { executionId: string; trigger: TransientInterruption };
+  interruptions?: Map<string, TransientInterruption>;
   preparingSplits: Set<string>;
   applyingJoins: Map<string, Promise<void>>;
   stepWorkspaces: Map<string, WorkspaceRef>;
@@ -1662,9 +1668,66 @@ export class Coordinator {
     return views;
   }
 
+  resumeInterruptedRun(request: {
+    sourceRunId: string;
+    commandId: string;
+    expectedSourceSeq: number;
+    checkpointId?: string;
+    manifestHash?: string;
+  }): StartRunResult {
+    const { sourceRunId, commandId } = request;
+    const hash = hashOf({ type: 'resume_runtime', ...request });
+    const prior = this.store.getCommand(START_SCOPE, commandId);
+    if (prior)
+      return prior.payloadHash === hash
+        ? { runId: prior.runId, receipt: prior.receipt }
+        : { runId: null, receipt: conflict(commandId, prior.receipt.runId) };
+    const refuse = (code: CommandError['code']): StartRunResult => {
+      const result = {
+        runId: null,
+        receipt: rejected(commandId, sourceRunId, { code, message: code }),
+      };
+      this.recordStart({ ...result, payloadHash: hash });
+      return result;
+    };
+    const source = this.store.getRun(sourceRunId);
+    let decision = this.continuations?.read(sourceRunId);
+    if (!source || !decision) return refuse('TARGET_NOT_FOUND');
+    if (
+      request.checkpointId &&
+      source.projection.runtimeCheckpoints?.[request.checkpointId]?.manifestHash !==
+        request.manifestHash
+    )
+      return refuse('REVISION_CONFLICT');
+    if (request.expectedSourceSeq !== source.projection.lastSeq) {
+      const event = this.store.readEvents(sourceRunId, request.expectedSourceSeq, 1)[0];
+      if (decision.status === 'pending' || event?.type !== 'run.recovery_decided')
+        return refuse('REVISION_CONFLICT');
+    }
+    if (decision.status === 'pending') {
+      this.continueInterruptedRun(sourceRunId, request.checkpointId);
+      decision = this.continuations!.read(sourceRunId);
+    }
+    if (decision?.status !== 'continued') return refuse('CAPABILITY_DENIED');
+    const canonical = this.store.getCommand(START_SCOPE, this.continuationCommandId(sourceRunId))!;
+    this.persist(() =>
+      this.store.putCommand({
+        scope: START_SCOPE,
+        commandId,
+        payloadHash: hash,
+        receipt: canonical.receipt,
+        runId: canonical.runId,
+        directiveId: null,
+      }),
+    );
+    return { runId: canonical.runId, receipt: canonical.receipt };
+  }
+
   async resumeRuntime(raw: ResumeRuntimeRequest): Promise<StartRunResult> {
     const request = ResumeRuntimeRequest.parse(raw),
       requestHash = hashOf({ type: 'resume_runtime', ...request });
+    const auto = this.continuations?.read(request.sourceRunId);
+    if (auto && auto.status !== 'refused') return this.resumeInterruptedRun(request);
     const prior = this.store.getCommand(START_SCOPE, request.commandId);
     if (prior)
       return prior.payloadHash === requestHash
@@ -1719,7 +1782,7 @@ export class Coordinator {
               : {}),
             ...(recovery.source.sessionId ? { sessionId: recovery.source.sessionId } : {}),
           },
-          { ...recovery, requestHash },
+          { recovery: { ...recovery, requestHash } },
         );
       });
     } catch (error) {
@@ -2128,8 +2191,7 @@ export class Coordinator {
               : {}),
             sessionId: prepared.sessionId,
           },
-          undefined,
-          { ...branch, requestHash },
+          { branch: { ...branch, requestHash } },
         );
       };
       return await this.withFileRestore(
@@ -2196,15 +2258,12 @@ export class Coordinator {
       meetingHandoff?: RunSnapshot['meetingHandoff'];
     },
   ): StartRunResult {
-    return this.startRunWithRecovery(
-      raw,
-      undefined,
-      undefined,
+    return this.startRunWithRecovery(raw, {
       preparedModels,
       forkBranch,
-      flow?.sessionHarness ?? undefined,
-      flow?.meetingHandoff,
-    );
+      sessionHarness: flow?.sessionHarness ?? undefined,
+      handoff: flow?.meetingHandoff,
+    });
   }
 
   /** Reuse only a completed, matching participant context. Otherwise the meeting sends its full posted history. */
@@ -2268,13 +2327,23 @@ export class Coordinator {
 
   private startRunWithRecovery(
     raw: StartRunRequest | CreateRunRequest,
-    recovery?: ReturnType<Coordinator['loadRuntimeCheckpoint']> & { requestHash: string },
-    branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string },
-    preparedModels?: Record<string, ModelProfileSnapshot>,
-    forkBranch?: ForkBranch,
-    sessionHarness?: HarnessBindingRef,
-    handoff?: RunSnapshot['meetingHandoff'],
-    continuation?: { work: InterruptedWork; mode: RecoveryOf['mode']; source: StoredRun },
+    {
+      recovery,
+      branch,
+      preparedModels,
+      forkBranch,
+      sessionHarness,
+      handoff,
+      continuation,
+    }: {
+      recovery?: ReturnType<Coordinator['loadRuntimeCheckpoint']> & { requestHash: string };
+      branch?: ReturnType<Coordinator['prepareMessageBranch']> & { requestHash: string };
+      preparedModels?: Record<string, ModelProfileSnapshot>;
+      forkBranch?: ForkBranch;
+      sessionHarness?: HarnessBindingRef;
+      handoff?: RunSnapshot['meetingHandoff'];
+      continuation?: { work: InterruptedWork; mode: RecoveryOf['mode']; source: StoredRun };
+    },
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -3066,6 +3135,13 @@ export class Coordinator {
           Boolean(harness.projectTools?.checkIds?.length) ||
           harness.allowedTools.includes('codemode'),
       );
+    const acquireFiles = () =>
+      this.files?.acquireRun?.(
+        runId,
+        aside ? undefined : request.sessionId,
+        writesFiles,
+        continuation?.work.sourceRunId,
+      );
     let trustedCheckFingerprints: string[] = [];
     try {
       if (permissionMode === 'accept_checks') {
@@ -3083,7 +3159,7 @@ export class Coordinator {
         trustedCheckFingerprints = trustedCheckFingerprints.filter((fingerprint) =>
           policySource.snapshot.trustedCheckFingerprints?.includes(fingerprint),
         );
-      this.files?.acquireRun?.(runId, aside ? undefined : request.sessionId, writesFiles);
+      if (!continuation) acquireFiles();
     } catch (error) {
       return refuse(
         error instanceof ToolRefusal
@@ -3304,74 +3380,83 @@ export class Coordinator {
       relatedEventIds: started ? [started.eventId] : [],
     };
     try {
-      this.persist(() => {
-        this.store.insertRun({
-          runId,
-          snapshot,
-          projection: emptyProjection(runId),
-          sessionId: request.sessionId ?? null,
-        });
-        this.write(runId, events, projection);
-        if (continuation) {
-          this.writeRecoveryDecision({
-            sourceRunId: continuation.work.sourceRunId,
-            trigger: continuation.work.trigger,
-            status: 'continued',
-            mode: continuation.mode,
-            successorRunId: runId,
+      this.persist(
+        () => {
+          this.store.insertRun({
+            runId,
+            snapshot,
+            projection: emptyProjection(runId),
+            sessionId: request.sessionId ?? null,
           });
-        }
-        for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
-          this.store.putArtifactText(runId, source.sourceRef, source.text);
-        if (meetingContext)
-          this.store.putArtifactText(runId, 'meeting_context', canonicalJson(meetingContext));
-        if (conversation)
+          this.write(runId, events, projection);
+          if (continuation) {
+            this.writeRecoveryDecision({
+              sourceRunId: continuation.work.sourceRunId,
+              trigger: continuation.work.trigger,
+              status: 'continued',
+              mode: continuation.mode,
+              successorRunId: runId,
+            });
+          }
+          for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
+            this.store.putArtifactText(runId, source.sourceRef, source.text);
+          if (meetingContext)
+            this.store.putArtifactText(runId, 'meeting_context', canonicalJson(meetingContext));
+          if (conversation)
+            this.store.putArtifactText(
+              runId,
+              SESSION_CONVERSATION,
+              canonicalJson(conversation.conversation),
+            );
+          const handoffBody =
+            handoffPacket?.text ??
+            (conversation?.provenance.handoff
+              ? this.continuedHandoff(conversation.provenance.handoff)?.text
+              : undefined);
+          if (handoffBody !== undefined)
+            this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffBody);
+          if (recovery && snapshot.resumedFrom)
+            this.store.putArtifactText(
+              runId,
+              snapshot.resumedFrom.contextRef,
+              canonicalJson(recovery.state),
+            );
+          if (branch?.state && snapshot.branchedFrom?.contextRef)
+            this.store.putArtifactText(
+              runId,
+              snapshot.branchedFrom.contextRef,
+              canonicalJson(branch.state),
+            );
+          for (const image of images)
+            this.store.putArtifactText(runId, image.imageId, canonicalJson(image));
+          for (const copy of carried ?? [])
+            for (const [index, id] of copy.artifactVersionIds.entries())
+              this.store.putArtifactText(runId, id, copy.texts[index] ?? '');
           this.store.putArtifactText(
             runId,
-            SESSION_CONVERSATION,
-            canonicalJson(conversation.conversation),
+            snapshot.criteriaVersionId,
+            definition.input.criteria.join('\n'),
           );
-        const handoffBody =
-          handoffPacket?.text ??
-          (conversation?.provenance.handoff
-            ? this.continuedHandoff(conversation.provenance.handoff)?.text
-            : undefined);
-        if (handoffBody !== undefined)
-          this.store.putArtifactText(runId, PROVIDER_HANDOFF, handoffBody);
-        if (recovery && snapshot.resumedFrom)
-          this.store.putArtifactText(
+          this.store.putCommand({
+            scope: START_SCOPE,
+            commandId: request.commandId,
+            payloadHash,
+            ...(originalRequestHash ? { originalRequestHash } : {}),
+            receipt,
             runId,
-            snapshot.resumedFrom.contextRef,
-            canonicalJson(recovery.state),
-          );
-        if (branch?.state && snapshot.branchedFrom?.contextRef)
-          this.store.putArtifactText(
-            runId,
-            snapshot.branchedFrom.contextRef,
-            canonicalJson(branch.state),
-          );
-        for (const image of images)
-          this.store.putArtifactText(runId, image.imageId, canonicalJson(image));
-        for (const copy of carried ?? [])
-          for (const [index, id] of copy.artifactVersionIds.entries())
-            this.store.putArtifactText(runId, id, copy.texts[index] ?? '');
-        this.store.putArtifactText(
-          runId,
-          snapshot.criteriaVersionId,
-          definition.input.criteria.join('\n'),
-        );
-        this.store.putCommand({
-          scope: START_SCOPE,
-          commandId: request.commandId,
-          payloadHash,
-          ...(originalRequestHash ? { originalRequestHash } : {}),
-          receipt,
-          runId,
-          directiveId: null,
-        });
-      });
-    } catch {
+            directiveId: null,
+          });
+        },
+        continuation ? acquireFiles : undefined,
+      );
+    } catch (error) {
       this.files?.releaseRun?.(runId, true);
+      if (error instanceof ToolRefusal)
+        return refuse({
+          code: error.code,
+          message: error.message,
+          ...(error.owner ? { owner: error.owner } : {}),
+        });
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
     }
     if (continuation) run.continuationInputs = continuationInputs(continuation.work);
@@ -6190,12 +6275,20 @@ export class Coordinator {
   }
 
   /** Runs one transaction; a failure closes admission and stops every live run. */
-  private persist(write: () => void) {
+  private persist(write: () => void, admit?: () => void) {
     if (this.storageError) throw new StorageUnavailableError(this.storageError);
     try {
-      this.store.transaction(write);
+      this.store.transaction(
+        admit
+          ? () => {
+              admit();
+              write();
+            }
+          : write,
+      );
     } catch (error) {
       if (
+        (admit && error instanceof ToolRefusal) ||
         error instanceof ConversationGrantExpired ||
         error instanceof QueueSteeringRefusal ||
         error instanceof RegisteredLaunchExpired
@@ -6396,7 +6489,12 @@ export class Coordinator {
       });
   }
 
-  private failRun(run: LiveRun, reason: string, defaultEventId?: string) {
+  private failRun(
+    run: LiveRun,
+    reason: string,
+    defaultEventId?: string,
+    interruption?: TransientInterruption,
+  ) {
     const status = run.projection.status;
     if (TERMINAL_RUN_STATUSES.has(status)) return;
     if (this.storageError) {
@@ -6415,11 +6513,12 @@ export class Coordinator {
         if (!TERMINAL_EXECUTION_STATUSES.has(execution.status))
           this.requestCancel(run, execution.executionId, 'run failed');
       void this.stopOwnedServices(run).then(
-        () => this.failRun(run, reason, defaultEventId),
+        () => this.failRun(run, reason, defaultEventId, interruption),
         () => this.failRun(run, 'service_termination_unconfirmed'),
       );
       return;
     }
+    const source = interruption ? this.store.getRun(run.runId) : null;
     run.stop.aborted = true;
     const active = Object.values(run.projection.executions).filter(
       (e) => !TERMINAL_EXECUTION_STATUSES.has(e.status),
@@ -6463,11 +6562,20 @@ export class Coordinator {
     this.wakeApprovalWaiters(run);
     this.wake(run);
     try {
-      this.commit(run, [
-        ...drafts,
-        ...this.closeRounds(run),
-        runState(status, 'failed', reason, defaultEventId),
-      ]);
+      drafts.push(...this.closeRounds(run));
+      if (interruption && source) {
+        drafts.push(
+          {
+            type: 'run.interrupted',
+            payload: { previousStatus: status, backendSessionId: this.sessionId },
+          },
+          runState(status, 'interrupted', interruption),
+        );
+        this.commit(run, drafts, () => this.captureInterruption(source, interruption));
+        if (!this.drainingRuns.has(run)) this.scheduleContinuation(run.runId);
+      } else {
+        this.commit(run, [...drafts, runState(status, 'failed', reason, defaultEventId)]);
+      }
     } catch {
       // Storage is gone; the next start marks this run interrupted.
     }
@@ -6499,24 +6607,34 @@ export class Coordinator {
     });
   }
 
-  private continueInterruptedRun(sourceRunId: string) {
+  private continuationCommandId(sourceRunId: string) {
+    return `restart_continuation_${hashOf(sourceRunId).slice(0, 32)}`;
+  }
+
+  private continueInterruptedRun(sourceRunId: string, checkpointId?: string) {
     const continuations = this.continuations;
-    if (!continuations || continuations.read(sourceRunId)?.status !== 'pending') return;
+    if (!continuations) return;
     const source = this.store.getRun(sourceRunId);
-    const work = continuations.pending().find((item) => item.sourceRunId === sourceRunId);
+    const work = continuations.pending(sourceRunId)[0];
     if (!source || !work) return;
-    let reason = work.reason ?? continuations.reason(source);
+    let reason =
+      work.reason ??
+      (this.terminationUnconfirmed
+        ? 'admission_refused'
+        : continuations.reason(source, work.trigger));
     if (!reason && continuationLimitReached(source, work.interruptedAt, this.store))
       reason = 'recovery_limit';
     if (!reason) {
-      const record = Object.values(source.projection.runtimeCheckpoints ?? {}).at(-1);
-      let checkpoint;
+      const record = checkpointId
+        ? source.projection.runtimeCheckpoints?.[checkpointId]
+        : Object.values(source.projection.runtimeCheckpoints ?? {}).at(-1);
+      let checkpoint: ReturnType<Coordinator['loadRuntimeCheckpoint']> | undefined;
       if (record && source.snapshot.mode === 'live') {
         try {
           checkpoint = this.loadRuntimeCheckpoint(sourceRunId, record.checkpointId);
         } catch {}
       }
-      const definition = structuredClone(source.snapshot.definition);
+      const definition = JSON.parse(canonicalJson(source.snapshot.definition)) as CorralDefinition;
       if (checkpoint) {
         definition.roles = [checkpoint.state.role];
         definition.input.criteria = [checkpoint.state.criteria];
@@ -6526,18 +6644,17 @@ export class Coordinator {
       const started = this.startRunWithRecovery(
         {
           schemaVersion: '0.1',
-          commandId: `restart_continuation_${hashOf(sourceRunId).slice(0, 32)}`,
+          commandId: this.continuationCommandId(sourceRunId),
           definition,
           mode: source.snapshot.mode,
           ...(source.sessionId ? { sessionId: source.sessionId } : {}),
         },
-        checkpoint ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) } : undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { source, work, mode },
+        {
+          recovery: checkpoint
+            ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) }
+            : undefined,
+          continuation: { source, work, mode },
+        },
       );
       if (!started.runId) reason = 'admission_refused';
     }
@@ -6588,7 +6705,6 @@ export class Coordinator {
     }
   }
 
-  /** Ends what a dead process left open, without starting anything again. */
   private interruption(p: RunProjection): EventDraft[] {
     const drafts: EventDraft[] = [];
     for (const effect of Object.values(p.effects)) {
@@ -6677,28 +6793,10 @@ export class Coordinator {
         this.failRun(run, result.reasonCode, result.defaultEventId);
         return;
       case 'failed': {
-        const lost = run.interruption;
-        if (
-          this.continuations &&
-          lost &&
-          run.projection.nodeExecutions[result.nodeId]?.at(-1) === lost.executionId
-        ) {
-          const source = this.store.getRun(run.runId)!;
-          this.commit(
-            run,
-            [
-              {
-                type: 'run.interrupted',
-                payload: {
-                  previousStatus: run.projection.status,
-                  backendSessionId: this.sessionId,
-                },
-              },
-              runState(run.projection.status, 'interrupted', lost.trigger),
-            ],
-            () => this.captureInterruption(source, lost.trigger),
-          );
-          this.scheduleContinuation(run.runId);
+        const executionId = run.projection.nodeExecutions[result.nodeId]?.at(-1);
+        const lost = executionId && run.interruptions?.get(executionId);
+        if (this.continuations && lost) {
+          this.failRun(run, lost, undefined, lost);
           return;
         }
         this.failRun(run, `execution_failed: ${result.nodeId}`);
@@ -8522,11 +8620,14 @@ export class Coordinator {
     }
     if (
       settlement.outcome === 'failed' &&
+      !settlement.usageLimit &&
       settlement.terminationMode !== 'unconfirmed' &&
       settlement.interruption &&
       !run.cancelRequested.has(input.executionId)
-    )
-      run.interruption = { executionId: input.executionId, trigger: settlement.interruption.kind };
+    ) {
+      run.interruptions ??= new Map();
+      run.interruptions.set(input.executionId, settlement.interruption.kind);
+    }
     const task = run.projection.tasks[input.taskId];
     // An advisor submits nothing: it is done once the flow ended and it was told so.
     const advisorDone =
@@ -8659,12 +8760,10 @@ export class Coordinator {
     for (const [questionId, question] of unanswered) {
       question.wake({ questionId, outcome: 'cancelled' });
     }
-    if (
+    const drained =
       Object.values(run.projection.executions).every((e) =>
         TERMINAL_EXECUTION_STATUSES.has(e.status),
-      )
-    )
-      this.drainingRuns.delete(run);
+      ) && this.drainingRuns.delete(run);
     this.maybePaused(run);
     if (settlement.terminationMode === 'unconfirmed') {
       this.terminationUnconfirmed = true;
@@ -8672,6 +8771,7 @@ export class Coordinator {
         this.hostTerminationUnconfirmed = true;
       this.failRun(run, 'termination_unconfirmed');
     }
+    if (drained && run.projection.status === 'interrupted') this.scheduleContinuation(run.runId);
     return outcome === 'succeeded' || submitted
       ? { ok: true }
       : { ok: false, reason: error ?? `execution ${outcome}` };
@@ -13519,11 +13619,24 @@ export class Coordinator {
         )
           interrupted?.delete(taskId);
     }
+    const stopped =
+      parentQuestions.length || !run.interruptions?.size
+        ? []
+        : taskIds.flatMap((taskId) => {
+            const executionId = this.latestTaskExecution(run, taskId);
+            if (!executionId || !run.interruptions?.delete(executionId)) return [];
+            return [
+              { taskId, executionId, attemptNo: run.projection.executions[executionId]!.attemptNo },
+            ];
+          });
     return {
       ok: true,
       toolCallId: tool.toolCallId,
       result: {
         tasks: this.childResults(run, taskIds),
+        ...(stopped.length
+          ? { background_stopped: backgroundStopped('adapter_worker_lost', stopped) }
+          : {}),
         ...(batches.length
           ? {
               taskIds,

@@ -21,10 +21,10 @@ const closes: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close();
 });
-function workspace() {
+function workspace(shared = false) {
   const root = mkdtempSync(join(tmpdir(), 'corral-interruption-'));
   closes.push(() => rmSync(root, { recursive: true, force: true }));
-  return { root, clock: new FakeClock(), boots: 0 };
+  return { root, clock: new FakeClock(), boots: 0, shared };
 }
 type Machine = ReturnType<typeof workspace>;
 type Attempt = { input: AgentStartInput; host: AgentHost; settle(result: AgentSettlement): void };
@@ -64,6 +64,7 @@ async function boot(machine: Machine) {
   const token = `recovery-fixture-0123456789abcdef-${generation}`;
   const options = {
     workspace: join(root, 'workspace'),
+    allowSharedDevelopment: machine.shared,
     worktreeRoot: join(root, 'copies'),
     port: 0,
     bootstrapToken: token,
@@ -648,10 +649,23 @@ it('does not interpret a diagnostic string as a recoverable transport loss', asy
   expect(view.body).toEqual({ recovery: null });
 });
 
-it('continues after an in-flight command and leaves its output in the target exactly once', async () => {
-  const before = await boot(workspace());
-  const root = await repository(before);
+it.each([
+  ['direct', 'automatic'],
+  ['worktree', 'automatic'],
+  ['worktree', 'manual'],
+  ['worktree', 'unrelated terminal'],
+] as const)('recovers the in-flight %s command with %s admission', async (mode, origin) => {
+  const before = await boot(workspace(origin === 'unrelated terminal'));
+  let root = await repository(before);
   const id = await before.session();
+  if (mode === 'worktree') {
+    expect((await before.send('POST', `/sessions/${id}/worktree`, {})).status).toBe(201);
+    root = before.db
+      .prepare<[string], { worktree_path: string }>(
+        'SELECT worktree_path FROM session_worktrees WHERE session_id=?',
+      )
+      .get(id)!.worktree_path;
+  }
   const harness = await before.send('PUT', '/harness/profiles/cut_commands', {
     expectedRevision: 0,
     profile: {
@@ -668,6 +682,7 @@ it('continues after an in-flight command and leaves its output in the target exa
     commandId: 'command_at_cut',
     sessionId: id,
     brief: 'Record the result.',
+    team: 'none',
     harness: { profileId: 'cut_commands', revision: 1 },
     mode: 'live',
     choice: { modelProfile: 'model-a' },
@@ -693,11 +708,113 @@ it('continues after an in-flight command and leaves its output in the target exa
     writeFileSync(join(root, 'release'), '');
     expect((await call).ok).toBe(true);
   });
+  const inbox = async () =>
+    (await after.send('GET', '/projects/default/inbox')).body as {
+      kind: string;
+      sessionId: string;
+    }[];
+  expect(
+    (await inbox()).filter(
+      (item) =>
+        item.sessionId === id &&
+        (item.kind === 'uncertain_write' || item.kind === 'uncertain_terminal'),
+    ),
+  ).toEqual([]);
+  const previousCommand = () =>
+    after.db
+      .prepare<[string], { state: string }>('SELECT state FROM command_operations WHERE run_id=?')
+      .all(sourceId);
+  expect(previousCommand()).toEqual([{ state: 'uncertain' }]);
+  const reserved = () =>
+    after.db
+      .prepare<[string], { owner_id: string; state: string }>(
+        'SELECT owner_id,state FROM workspace_access WHERE session_id=? AND writer=1 ORDER BY owner_id',
+      )
+      .all(id);
+  if (mode === 'worktree')
+    expect(reserved()).toContainEqual({ owner_id: sourceId, state: 'uncertain' });
+  if (origin === 'unrelated terminal') {
+    const doc = (await after.send('GET', `/sessions/${id}/worktree/document?path=note.txt`)).body;
+    const target = after.db
+      .prepare<[string], { binding_id: string; copy_generation: number }>(
+        'SELECT binding_id,copy_generation FROM session_worktrees WHERE session_id=?',
+      )
+      .get(id)!;
+    const terminalTarget = {
+      projectId: 'default',
+      hostId: doc.target?.hostId ?? 'local',
+      sessionId: id,
+      bindingId: target.binding_id,
+      copyGeneration: target.copy_generation,
+    };
+    after.db
+      .prepare(`INSERT INTO workbench_operations (operation_id,request_hash,target_json,kind,state,result_json,created_at,updated_at)
+      VALUES ('other_terminal','hash',?,'terminal','uncertain',?,'now','now')`)
+      .run(
+        JSON.stringify(terminalTarget),
+        JSON.stringify({
+          kind: 'terminal',
+          terminal: {
+            terminalId: 'other_terminal',
+            target: terminalTarget,
+            generation: 'terminal_1',
+            state: 'uncertain',
+          },
+        }),
+      );
+    after.db
+      .prepare(
+        `INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','other_terminal',?,?,?,1,'uncertain')`,
+      )
+      .run(id, root, target.copy_generation);
+    const owners = reserved();
+    await refused(after, id, sourceId, 'admission_refused');
+    expect(reserved()).toEqual(owners);
+    expect(await inbox()).toContainEqual(
+      expect.objectContaining({ kind: 'uncertain_terminal', sessionId: id }),
+    );
+    return;
+  }
+  let manual: { commandId: string; expectedSourceSeq: number } | undefined;
+  if (origin === 'manual') {
+    manual = {
+      commandId: 'resume_here',
+      expectedSourceSeq: after.store.getRun(sourceId)!.projection.lastSeq,
+    };
+    const reply = await after.send('POST', `/runs/${sourceId}/resume-runtime`, manual);
+    expect(reply.body.runId, JSON.stringify(reply.body.receipt?.error)).toBeTruthy();
+  }
+  const deliveries = [...after.jobs];
   await after.drain();
   await vi.waitFor(() => expect(after.attempts).toHaveLength(1), wait);
   expect(after.attempts[0]?.input.inputs.find((i) => i.name === 'continuation_note')?.text).toBe(
     continuePrompt,
   );
+  const successor = after.attempts[0]!;
+  if (mode === 'worktree') {
+    expect(reserved()).toContainEqual({ owner_id: successor.input.runId, state: 'active' });
+    expect(reserved().some((row) => row.owner_id === sourceId)).toBe(false);
+    const written = await successor.host.invokeTool({
+      name: 'run_command',
+      args: { command: `node -e "require('node:fs').writeFileSync('successor.txt','continued')"` },
+    });
+    expect(written.ok).toBe(true);
+    expect(readFileSync(join(root, 'successor.txt'), 'utf8')).toBe('continued');
+    expect(
+      (await inbox()).filter(
+        (item) =>
+          item.sessionId === id &&
+          (item.kind === 'uncertain_write' || item.kind === 'uncertain_terminal'),
+      ),
+    ).toEqual([]);
+  }
+  if (manual) {
+    const replay = await after.send('POST', `/runs/${sourceId}/resume-runtime`, manual);
+    expect(replay.body.runId).toBe(successor.input.runId);
+  }
+  for (const job of deliveries) await job.run();
+  expect(after.runs(id)).toHaveLength(2);
+  expect(previousCommand()).toEqual([{ state: 'uncertain' }]);
   expect(readFileSync(join(root, 'result.txt'), 'utf8')).toBe('1');
   await decision(after, sourceId, {
     status: 'continued',
@@ -745,4 +862,74 @@ it('reports a missing direct folder without choosing a different target', async 
   const after = await reboot(before);
   rmSync(root, { recursive: true });
   await refused(after, id, source.input.runId, 'target_gone');
+});
+
+it('joins a pending automatic recovery when manual resume supplies the saved checkpoint', async () => {
+  const { before, sessionId, sourceId, point } = await source();
+  const after = await reboot(before);
+  const sourceSeq = after.store.getRun(sourceId)!.projection.lastSeq;
+  const body = {
+    commandId: 'checkpoint_tab',
+    expectedSourceSeq: sourceSeq,
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  };
+  const route = `/runs/${sourceId}/resume-runtime`;
+  const [manual] = await Promise.all([after.send('POST', route, body), after.drain()]);
+  expect(manual.body.runId).toBeTruthy();
+  const other = await after.send('POST', route, { ...body, commandId: 'second_tab' });
+  expect(other.body).toEqual(manual.body);
+  const conflict = await after.send('POST', route, { ...body, manifestHash: '0'.repeat(64) });
+  expect(conflict.body.receipt.error.code).toBe('IDEMPOTENCY_CONFLICT');
+  expect(after.runs(sessionId)).toHaveLength(2);
+  await decision(after, sourceId, {
+    status: 'continued',
+    successorRunId: manual.body.runId,
+    mode: 'checkpoint',
+  });
+});
+
+it('wakes a living parent once when its awaited worker disappears without restarting other work', async () => {
+  const s = await boot(workspace());
+  const id = await s.session();
+  const parent = await s.start(id, collaborationCorral());
+  const children = await parent.host.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ targetNodeId: 'helper', brief: 'Report findings.' }] },
+  });
+  if (!children.ok) throw new Error(children.error.message);
+  const tool = { name: 'await_tasks', args: { taskIds: children.result.taskIds } };
+  const waiting = parent.host.invokeTool(tool);
+  await vi.waitFor(
+    () =>
+      expect(
+        s.store.getRun(parent.input.runId)?.projection.executions[parent.input.executionId]?.status,
+      ).toBe('waiting_children'),
+    wait,
+  );
+  const child = s.attempts.find((a) => a.input.assignment.kind === 'delegated')!;
+  child.settle({
+    outcome: 'failed',
+    terminationMode: 'normal',
+    interruption: { kind: 'adapter_worker_lost' },
+  });
+  const result = await waiting;
+  expect(result).toMatchObject({
+    ok: true,
+    result: {
+      background_stopped: {
+        children: [
+          {
+            executionId: child.input.executionId,
+            taskId: child.input.taskId,
+            attemptNo: child.input.attemptNo,
+          },
+        ],
+      },
+    },
+  });
+  const repeated = await parent.host.invokeTool(tool);
+  expect(repeated.ok && repeated.result.background_stopped).toBeUndefined();
+  await s.drain();
+  expect(s.runs(id)).toHaveLength(1);
 });

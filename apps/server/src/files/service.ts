@@ -8427,12 +8427,24 @@ export class WorkspaceService implements FileTools {
     return files.mode === 'copy' || files.mode === 'direct';
   }
 
-  acquireRun(runId: string, sessionId: string | undefined, writer: boolean): void {
+  acquireRun(
+    runId: string,
+    sessionId: string | undefined,
+    writer: boolean,
+    predecessorRunId?: string,
+  ): void {
     if (sessionId && this.removingWorktrees.has(sessionId))
       throw new ToolRefusal('REVISION_CONFLICT', 'the working copy is being removed');
     const row = sessionId ? this.availableWorktree(sessionId) : null;
     if (row) {
-      this.runAccess.acquire(runId, row.session_id, row.worktree_path, writer, row.copy_generation);
+      this.runAccess.acquire(
+        runId,
+        row.session_id,
+        row.worktree_path,
+        writer,
+        row.copy_generation,
+        predecessorRunId,
+      );
       return;
     }
     if (!sessionId || this.sessionFiles(sessionId).mode !== 'direct') return;

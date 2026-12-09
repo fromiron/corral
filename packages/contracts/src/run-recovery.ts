@@ -50,3 +50,9 @@ export const SetRecoverySettings = z.strictObject({
   autoResumeInterruptedRuns: z.boolean(),
   expectedRevision: z.int().nonnegative(),
 });
+
+export const ResumeInterruptedWork = z.strictObject({
+  commandId: Identifier,
+  expectedSourceSeq: z.int().nonnegative(),
+});
+export type ResumeInterruptedWork = z.infer<typeof ResumeInterruptedWork>;

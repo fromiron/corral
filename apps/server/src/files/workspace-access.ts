@@ -104,6 +104,7 @@ export class WorkspaceAccessStore {
     path: string,
     writer: boolean,
     copyGeneration: number,
+    predecessorRunId?: string,
   ) {
     const real = realpathSync.native(path);
     const key = process.platform === 'win32' ? real.toLowerCase() : real;
@@ -123,14 +124,35 @@ export class WorkspaceAccessStore {
             throw new ToolRefusal('REVISION_CONFLICT', 'working copy access changed');
           return;
         }
-        const insert = (tree: string | null) =>
+        const source =
+          owner.kind === 'run' && predecessorRunId
+            ? this.get({ kind: 'run', id: predecessorRunId })
+            : undefined;
+        const inherit =
+          source?.state === 'uncertain' &&
+          source.writer === 1 &&
+          source.session_id === sessionId &&
+          source.copy_generation === copyGeneration &&
+          source.worktree_key === key;
+        const owners = this.ownersAt(key).filter(
+          (row) => !(inherit && row.owner_kind === 'run' && row.owner_id === predecessorRunId),
+        );
+        const insert = (tree: string | null) => {
+          if (inherit) {
+            this.db
+              .prepare(
+                "UPDATE workspace_access SET owner_id=?,writer=?,state='active',tree=NULL WHERE owner_kind='run' AND owner_id=?",
+              )
+              .run(owner.id, Number(writer), source.owner_id);
+            return;
+          }
           this.db
             .prepare(`INSERT INTO workspace_access
               (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state,tree)
               VALUES(?,?,?,?,?,?,'active',?)`)
             .run(owner.kind, owner.id, sessionId, key, copyGeneration, Number(writer), tree);
+        };
         if (this.shares) {
-          const owners = this.ownersAt(key);
           const unsettled = owners.find((access) => access.state === 'uncertain');
           if (unsettled) {
             const holder = this.holder(unsettled);
@@ -159,7 +181,7 @@ export class WorkspaceAccessStore {
           insert(null);
           return;
         }
-        const writers = this.ownersAt(key).filter((access) => access.writer === 1);
+        const writers = owners.filter((access) => access.writer === 1);
         const held = writers.find((access) => access.state === 'uncertain') ?? writers[0];
         const blocking =
           !writer || !held

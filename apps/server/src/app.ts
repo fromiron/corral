@@ -64,6 +64,7 @@ import {
   type Receipt,
   RefreshPrReviewSessionRequest,
   RestoreCheckpoint,
+  ResumeInterruptedWork,
   ResumeRuntimeRequest,
   ReviewDecisionRequest,
   ReviewGuideFileRequest,
@@ -4908,7 +4909,11 @@ async function createCorralServer(
     }
   });
   app.post<RunParams>('/api/v1/runs/:runId/resume-runtime', async (request, reply) => {
-    const body = parse(ResumeRuntimeRequest.omit({ sourceRunId: true }), request, reply);
+    const body = parse(
+      z.union([ResumeRuntimeRequest.omit({ sourceRunId: true }), ResumeInterruptedWork]),
+      request,
+      reply,
+    );
     if (!body) return reply;
     const source = store.getRun(request.params.runId);
     if (body.commandId.startsWith('meeting_') || source?.snapshot.meeting)
@@ -4917,6 +4922,18 @@ async function createCorralServer(
         'CAPABILITY_DENIED',
         'Meeting answers and start commands belong to the meeting service.',
       );
+    const recovery = continuations.read(request.params.runId);
+    if (!('checkpointId' in body) || (recovery && recovery.status !== 'refused')) {
+      const replay =
+        coordinator.hasStartCommand(body.commandId) || recovery?.status === 'continued';
+      const result = coordinator.resumeInterruptedRun({
+        ...body,
+        sourceRunId: request.params.runId,
+      });
+      return reply
+        .code(result.receipt.error ? STATUS[result.receipt.error.code] : replay ? 200 : 201)
+        .send(result);
+    }
     const resend = coordinator.hasStartCommand(body.commandId);
     const tree = source?.sessionId && !resend ? await files.currentTree(source.sessionId) : null;
     const result = await coordinator.resumeRuntime({ ...body, sourceRunId: request.params.runId });

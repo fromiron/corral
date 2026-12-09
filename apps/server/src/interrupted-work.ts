@@ -1,7 +1,9 @@
 import { statSync } from 'node:fs';
 import type { RecoveryDecision, RecoveryReason, RunRecovery } from '@corral/contracts';
+import { TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
 import type { InterruptedWork, RestartContinuations, StoredRun, WorkSession } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { externalWorkerUnconfirmed } from './session-branches.ts';
 
 export class RunContinuations implements RestartContinuations {
   private readonly db: Db;
@@ -66,7 +68,13 @@ export class RunContinuations implements RestartContinuations {
   }
 
   capture(work: InterruptedWork, source: StoredRun) {
-    const reason = this.sessionReason(source) ?? work.reason;
+    const unconfirmed = source.projection.executionOrder.filter(
+      (id) => !TERMINAL_EXECUTION_STATUSES.has(source.projection.executions[id]!.status),
+    );
+    const workerUnknown =
+      work.trigger === 'server_restart' && externalWorkerUnconfirmed(source, unconfirmed);
+    const reason =
+      this.sessionReason(source) ?? work.reason ?? (workerUnknown ? 'admission_refused' : null);
     this.db
       .prepare(`INSERT OR IGNORE INTO run_interruptions(source_run_id,details_json,status)
       VALUES(?,?,'pending')`)
@@ -76,13 +84,18 @@ export class RunContinuations implements RestartContinuations {
       );
   }
 
-  pending(): InterruptedWork[] {
-    return (
-      this.db
-        .prepare("SELECT details_json FROM run_interruptions WHERE status='pending' ORDER BY rowid")
-        .pluck()
-        .all() as string[]
-    ).map((text) => JSON.parse(text) as InterruptedWork);
+  pending(id?: string): InterruptedWork[] {
+    const query = "SELECT details_json FROM run_interruptions WHERE status='pending'";
+    const records = id
+      ? this.db
+          .prepare(query + ' AND source_run_id=?')
+          .pluck()
+          .all(id)
+      : this.db
+          .prepare(query + ' ORDER BY rowid')
+          .pluck()
+          .all();
+    return (records as string[]).map((text) => JSON.parse(text) as InterruptedWork);
   }
 
   read(id: string): RunRecovery | null {
@@ -97,10 +110,11 @@ export class RunContinuations implements RestartContinuations {
       : { sourceRunId: id, trigger: row.trigger, status: 'pending' };
   }
 
-  reason(source: StoredRun): RecoveryReason | null {
+  reason(source: StoredRun, trigger: InterruptedWork['trigger']): RecoveryReason | null {
     const reason = this.sessionReason(source);
     if (reason) return reason;
-    if (this.protectedRuns().includes(source.runId)) return 'admission_refused';
+    if (trigger === 'server_restart' && this.protectedRuns().includes(source.runId))
+      return 'admission_refused';
     const target = this.db
       .prepare<
         [string],

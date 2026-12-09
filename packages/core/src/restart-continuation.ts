@@ -23,9 +23,9 @@ export interface InterruptedWork {
 }
 export interface RestartContinuations {
   capture(work: InterruptedWork, source: StoredRun): void;
-  pending(): InterruptedWork[];
+  pending(sourceRunId?: string): InterruptedWork[];
   read(sourceRunId: string): RunRecovery | null;
-  reason(source: StoredRun): RecoveryReason | null;
+  reason(source: StoredRun, trigger: RecoveryTrigger): RecoveryReason | null;
   decide(decision: RecoveryDecision): void;
   dispatch(job: { sourceRunId: string; run(): Promise<void> }): void;
 }
@@ -112,22 +112,25 @@ export function continuationInputs(work: InterruptedWork): ResolvedInput[] {
     text: CONTINUE_PROMPT,
   };
   if (!work.stoppedChildren.length) return [note];
-  const cause =
-    work.trigger === 'server_restart'
-      ? 'the Corral server restarted'
-      : 'the agent runtime process exited';
-  const children = work.stoppedChildren.slice(0, 10);
   return [
     note,
     {
       name: 'background_stopped',
       kind: 'run_input',
       artifactVersionId: null,
-      text: JSON.stringify({
-        note: `Note: ${cause}, and this background work was stopped before it finished. It will not report back on its own.`,
-        children,
-        omitted: work.stoppedChildren.length - children.length,
-      }),
+      text: JSON.stringify(backgroundStopped(work.trigger, work.stoppedChildren)),
     },
   ];
+}
+
+export function backgroundStopped(trigger: RecoveryTrigger, stoppedChildren: StoppedChild[]) {
+  const cause =
+    trigger === 'server_restart'
+      ? 'the Corral server restarted'
+      : 'the agent runtime process exited';
+  return {
+    note: `Note: ${cause}, and this background work was stopped before it finished. It will not report back on its own.`,
+    children: stoppedChildren.slice(0, 10),
+    omitted: Math.max(0, stoppedChildren.length - 10),
+  };
 }
