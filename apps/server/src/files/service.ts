@@ -198,14 +198,15 @@ import {
   startGitSequence,
 } from './user-git-sequence.ts';
 import {
-  commitFacts,
   GitWriteError,
   type GitWriteRun,
   gitWriteFailure,
   indexLocked,
   lockFailure,
   planGitWrite,
+  readAttributedCommit,
   remoteBranch,
+  setCommitReflogAction,
   startGitWrite,
 } from './user-git-write.ts';
 import { VerificationRunner } from './verification.ts';
@@ -4024,6 +4025,7 @@ export class WorkspaceService implements FileTools {
             throw new ToolRefusal('REVISION_CONFLICT', 'Git changed while preparing the operation');
           if (command.kind === 'rebase' && current.head)
             result.rebaseStart = await rebaseStart(root, current.head, command.branchCommit);
+          if (command.kind === 'merge') setCommitReflogAction(planned.plan, requestHash);
           guard();
           result.cleanupConfirmed = false;
           record();
@@ -4073,6 +4075,19 @@ export class WorkspaceService implements FileTools {
           if (failure && !(paused && state.conflicts.length && !outcome.cancelled)) throw failure;
           if (state.sequence && !paused)
             throw new ToolRefusal('REVISION_CONFLICT', 'Git left an unexpected sequence state');
+          if (command.kind === 'merge' && !state.sequence && state.head !== command.expect.head) {
+            const commit = await readAttributedCommit(
+              root,
+              requestHash,
+              result.intent.author,
+              command.expect.head,
+              command.branchCommit,
+            );
+            if (!commit || commit.head !== state.head) {
+              readBack = false;
+              throw new ToolRefusal('REVISION_CONFLICT', 'REVISION_CONFLICT');
+            }
+          }
           if (
             command.kind === 'abort' &&
             (state.sequence || !(await this.confirmsGitAbort(root, planned.before.sequence)))
@@ -4214,6 +4229,22 @@ export class WorkspaceService implements FileTools {
           now.head === stored.head &&
           now.indexHash === stored.indexHash &&
           (now.sequence?.identity ?? null) === (stored.sequence?.identity ?? null);
+        if (command.kind === 'merge' && !now.sequence) {
+          const commit =
+            stored.intent.branchCommit === command.branchCommit
+              ? await readAttributedCommit(
+                  row.worktree_path,
+                  receipt.requestHash,
+                  stored.intent.author,
+                  command.expect.head,
+                  command.branchCommit,
+                )
+              : null;
+          if (commit || now.head !== command.expect.head) {
+            applied = commit?.head === now.head;
+            unchanged = false;
+          }
+        }
         if (
           (command.kind === 'merge' || command.kind === 'rebase') &&
           now.sequence?.kind === command.kind &&
@@ -4287,7 +4318,7 @@ export class WorkspaceService implements FileTools {
     if (
       !intent ||
       !row ||
-      (intent.lease &&
+      ((intent.kind === 'commit' || intent.lease) &&
         (row.copy_generation !== receipt.target.copyGeneration ||
           row.binding_id !== receipt.target.bindingId ||
           !this.binding(receipt.target.projectId)?.trusted))
@@ -4305,6 +4336,7 @@ export class WorkspaceService implements FileTools {
       const outcome = await this.judgeGit(
         row.worktree_path,
         intent,
+        receipt.requestHash,
         stored.cleanupConfirmed,
         stored.destinationUrl,
       ).catch(() => ({
@@ -4341,6 +4373,7 @@ export class WorkspaceService implements FileTools {
   private async judgeGit(
     root: string,
     intent: GitWriteIntent,
+    requestHash: string,
     ownProcessGone = false,
     destinationUrl?: string,
   ): Promise<
@@ -4379,13 +4412,16 @@ export class WorkspaceService implements FileTools {
       },
     });
     if (intent.kind === 'commit') {
-      if (status.head.oid === intent.expect.head) return { kind: 'unchanged' };
-      if (!status.head.oid) return { kind: 'unknown' };
-      const facts = await commitFacts(root, status.head.oid);
-      // A commit made from the confirmed HEAD; hooks may have changed the tree it recorded.
-      return facts.parent === intent.expect.head
+      const facts = await readAttributedCommit(
+        root,
+        requestHash,
+        intent.author,
+        intent.expect.head,
+      );
+      if (!facts && status.head.oid === intent.expect.head) return { kind: 'unchanged' };
+      return facts && facts.head === status.head.oid && (intent.hooks || facts.tree === intent.tree)
         ? applied({
-            commit: status.head.oid,
+            commit: facts.head,
             signed: facts.signed,
             hooksRan: intent.hooks ?? false,
           })
@@ -4583,6 +4619,7 @@ export class WorkspaceService implements FileTools {
           recordPush();
         }
         const plan = planGitWrite(command, identity, status.head.oid, push.destinationUrl);
+        if (command.kind === 'commit') setCommitReflogAction(plan, requestHash);
         this.documentTarget(sessionId, command.target, true);
         const live = startGitWrite(
           root,
@@ -4631,8 +4668,8 @@ export class WorkspaceService implements FileTools {
         if (failure) throw failure;
         const judged =
           command.kind === 'fetch'
-            ? await this.judgeGit(root, intent, false)
-            : await this.judgeGit(root, intent, cleaned, push.destinationUrl);
+            ? await this.judgeGit(root, intent, requestHash, false)
+            : await this.judgeGit(root, intent, requestHash, cleaned, push.destinationUrl);
         if (judged.kind !== 'applied')
           throw new ToolRefusal('REVISION_CONFLICT', 'Git did not record the expected change');
         if (command.kind === 'switch')
@@ -4674,11 +4711,15 @@ export class WorkspaceService implements FileTools {
           ...(error instanceof GitWriteError && error.reason ? { reason: error.reason } : {}),
         };
         if (attempted) {
-          const judged = await this.judgeGit(root, intent, cleaned, push.destinationUrl).catch(
-            () => ({
-              kind: 'unknown' as const,
-            }),
-          );
+          const judged = await this.judgeGit(
+            root,
+            intent,
+            requestHash,
+            cleaned,
+            push.destinationUrl,
+          ).catch(() => ({
+            kind: 'unknown' as const,
+          }));
           if (judged.kind === 'applied' && cleaned) {
             // The change happened; only its confirmation (e.g. the receipt write) failed.
             if (command.kind === 'switch')
