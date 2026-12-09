@@ -15,6 +15,7 @@ import { AppearanceSettings, type ThemeListFocus } from './AppearanceSettings.ts
 import { PermissionDefaults } from './PermissionDefaults.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
+import { RecoverySettingsRow } from './RecoverySettingsRow.tsx';
 import { RunNotificationSettingsRow } from './RunNotificationSettingsRow.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
 import { SettingsScroll } from './SettingsScroll.tsx';
@@ -202,6 +203,7 @@ export function SettingsPage({
             ) : null}
             {mode === 'server' ? (
               <>
+                <RecoverySettingsRow />
                 <div {...target('personal-permissions')}>
                   <PermissionDefaults />
                 </div>

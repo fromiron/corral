@@ -52,6 +52,7 @@ import {
   type DocumentOperation,
   type EditTextRequest,
   type EditTextResult,
+  type FileBrowseScope,
   type FileCheckpoint,
   type FileDocument,
   FileEditApply,
@@ -302,7 +303,7 @@ export interface WorktreeView {
 }
 
 export type ChangeScope = { kind: 'session' } | { kind: 'review' } | { kind: 'run'; runId: string };
-export type FileBrowseScope = { kind: 'project' | 'session'; id: string };
+export type { FileBrowseScope } from '@corral/contracts';
 
 export interface FileChange {
   path: string;
@@ -6012,7 +6013,6 @@ export class WorkspaceService implements FileTools {
     return this.list(root, path, isGit);
   }
 
-  /** Read-only disk search: it never borrows a document draft or grants an agent a read. */
   async searchContents(
     sessionId: string,
     raw: ContentSearch,
@@ -6023,18 +6023,39 @@ export class WorkspaceService implements FileTools {
       if (signal?.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'file search was cancelled');
       if (this.disposing || this.removingWorktrees.has(sessionId))
         throw new ToolRefusal('TARGET_TERMINAL', 'the working copy is closing');
-      return this.documentTarget(sessionId, input.target);
+      const target = input.target;
+      if (!('kind' in target)) {
+        const copy = this.documentTarget(sessionId, target);
+        return { target: copy.target, root: copy.row.worktree_path, isGit: true };
+      }
+      const binding = this.bindingOfSession(sessionId);
+      if (!binding || binding.project_id !== target.id || binding.id !== target.bindingId)
+        throw new WorkspaceError('REVISION_CONFLICT', 'the source folder binding changed');
+      const files = this.sessionFiles(sessionId);
+      if (this.worktree(sessionId) || files.mode !== 'direct') {
+        if (files.mode === 'none' && files.reason === 'missing')
+          throw new WorkspaceError('TARGET_NOT_FOUND', 'the search folder is unavailable');
+        throw new WorkspaceError(
+          'CAPABILITY_DENIED',
+          'the conversation cannot search the source folder',
+        );
+      }
+      return { target, root: binding.root_path, isGit: Boolean(binding.is_git) };
     };
-    const { row, target } = checkTarget();
-    const root = row.worktree_path;
-    if ((await realpath(root)) !== resolve(root))
-      throw new WorkspaceError('REVISION_CONFLICT', 'the working copy identity changed');
+    const { target, root, isGit } = checkTarget();
+    const verifyRoot = async () => {
+      const actual = await realpath(root).catch(() => null);
+      if (!actual) throw new WorkspaceError('TARGET_NOT_FOUND', 'the search folder is unavailable');
+      if (actual !== resolve(root))
+        throw new WorkspaceError('REVISION_CONFLICT', 'the search folder identity changed');
+    };
+    await verifyRoot();
     let listed: Awaited<ReturnType<WorkspaceService['list']>>;
     try {
-      listed = await this.list(root, '', true, signal);
-    } catch (error) {
+      listed = await this.list(root, '', isGit, signal);
+    } catch {
       checkTarget();
-      throw error;
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'the search folder could not be read');
     }
     const result: ContentSearchResult = {
       target,
@@ -6108,8 +6129,7 @@ export class WorkspaceService implements FileTools {
       }
     }
     checkTarget();
-    if ((await realpath(root)) !== resolve(root))
-      throw new WorkspaceError('REVISION_CONFLICT', 'the working copy identity changed');
+    await verifyRoot();
     checkTarget();
     return result;
   }

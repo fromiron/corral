@@ -1,4 +1,5 @@
 import { ApiError, parseGoalCommand } from '@corral/client';
+import type { ConversationBranchDraft } from '@corral/contracts';
 import {
   type AutoModelChoice,
   type GitHubPinDeniedReason,
@@ -76,6 +77,7 @@ import {
 import {
   clearSentComposerDraft,
   composerDraftRevision,
+  hasComposerDraftHistory,
   isComposerDraftChangedElsewhere,
   readComposerDraft,
   storeComposerDraft,
@@ -139,6 +141,7 @@ import {
 import { useComposerDraft, useFileReference } from './composer/useComposerDraft.ts';
 import { useComposerIntent } from './composer/useIntent.ts';
 import { useSteerTargets } from './composer/useRunState.ts';
+import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
 import { useSettledAppearance } from './settle.ts';
 import { useActiveExecutionCount, useCommandSending } from './useActivity.ts';
@@ -167,6 +170,7 @@ const GITHUB_PIN_REASONS: readonly GitHubPinDeniedReason[] = [
 ];
 
 function SessionComposer({
+  branchDraft,
   session,
   team,
   corrals,
@@ -186,6 +190,7 @@ function SessionComposer({
   folder = UNKNOWN_FOLDER,
   onFolderAction,
 }: {
+  branchDraft?: ConversationBranchDraft;
   session: WorkSession;
   team: CorralSummary | null;
   corrals: CorralSummary[];
@@ -232,6 +237,7 @@ function SessionComposer({
   const router = useRouter();
   const invalidate = () => router.invalidate();
   // UX-02: the draft comes back with its intent, target and exact references.
+  const [seenBranch, setSeenBranch] = useState<string | null>(null);
   const [restored] = useState(() => readComposerDraft(session.sessionId));
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const textFiles = useRef<HTMLInputElement>(null);
@@ -359,7 +365,14 @@ function SessionComposer({
   // An interrupt the runtime could not deliver was read at the next request instead.
   const [lowered, setLowered] = useState(false);
 
-  const { targets, lead, ready, ended, targetNames } = useSteerTargets(ownActive, restored);
+  const {
+    targets,
+    lead,
+    ready,
+    ended,
+    targetNames,
+    projection: steerProjection,
+  } = useSteerTargets(ownActive, restored);
   // Once the run's own record says it ended, the composer is idle at once, before the run list
   // says so: a send is a new request that carries the conversation through that run.
   const going = ended ? null : ownActive;
@@ -382,11 +395,24 @@ function SessionComposer({
     team,
     runs,
     restored,
+    branchDraft,
     busy,
     input,
     targetLabel: (id) => targetNames.current.get(id) ?? null,
     onEditRequest: () => setRefusal(null),
   });
+  if (branchDraft && seenBranch !== branchDraft.sessionId) {
+    setSeenBranch(branchDraft.sessionId);
+    if (
+      branchDraft.composer &&
+      session.entries.length === 0 &&
+      !hasComposerDraftHistory(session.sessionId)
+    ) {
+      draft.restoreBranch(branchDraft.composer);
+      if (branchDraft.composer.unavailableReferences?.length)
+        setNotice(tc('branchInputsUnavailable'));
+    }
+  }
   const { text, attachments, setAttachments } = draft;
   const { images, picked, setPicked, missing } = draft;
   const {
@@ -415,6 +441,21 @@ function SessionComposer({
   const { references, chips, missingChips } = draft;
   // Whether a send of this intent can go now, and why not. Until the run's record is read the
   // send key's target is unknown; only an explicit next request goes meanwhile.
+  const queueTarget = targets.some((item) => item.id === steerTarget)
+    ? steerProjection?.executions[steerTarget ?? '']
+    : null;
+  const promotion = useSendQueuedNow(
+    session,
+    mode === 'server' ? (ownActive?.runId ?? null) : null,
+    queueTarget &&
+      steerProjection?.tasks[queueTarget.taskId]?.activeExecutionId === queueTarget.executionId
+      ? queueTarget
+      : null,
+    () => {
+      void invalidate().catch(onChange);
+    },
+    setNotice,
+  );
   const availableFor = (sendIntent: typeof intent, explicitQueue = false) =>
     composerAvailability({
       intent: sendIntent,
@@ -1415,6 +1456,7 @@ function SessionComposer({
             onAutoStartChange={(value) => void updateAutoStart(value)}
             running={Boolean(active)}
             startDisabled={busy || savedRequestUnavailable}
+            promotion={promotion}
             onStart={(entry) => void queue.start(entry)}
             onEdit={(entry) => void queue.edit(entry)}
             onRemove={(entry) => void queue.remove(entry)}

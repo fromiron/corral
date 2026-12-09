@@ -476,7 +476,7 @@ export function useSessionDockArea(input: DockAreaInput) {
       ? {
           live: Boolean(live),
           blocked: creation.ok ? null : creation.reason,
-          shells: creation.ok ? creation.shells : [],
+          shells: value.list.shells,
         }
       : null;
   const plus: DockPlus = { terminal: terminalRow };
@@ -484,6 +484,11 @@ export function useSessionDockArea(input: DockAreaInput) {
   const onPlusTerminal = (from: 'panel' | 'dock', shellId?: string) => {
     if (held()) return;
     pending.current = null;
+    if (from === 'dock' && shellId) {
+      if (creation.ok && creation.shells.some((shell) => shell.id === shellId))
+        void create(shellId, 'dock');
+      return;
+    }
     const where = plusTerminalPlace(from, live?.terminalId ?? null, strips(), creation.ok);
     if (where.place === 'panel') panel.open(where.terminalId, 'plus');
     else if (where.place === 'dock') showInDock(where.terminalId, true);
@@ -603,7 +608,13 @@ export function useSessionDockArea(input: DockAreaInput) {
               dock={dock}
               strip={strip}
               terminals={terminals}
-              plus={plus}
+              plus={{
+                terminal: terminalRow ?? {
+                  live: false,
+                  blocked: creation.ok ? null : creation.reason,
+                  shells: [],
+                },
+              }}
               line={line}
               onSelect={select}
               onClose={close}

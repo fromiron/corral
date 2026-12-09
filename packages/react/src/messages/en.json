@@ -1572,7 +1572,7 @@
     "runStartedMock": "Run started (simulated agents)",
     "runStartedLive": "Run started (live models)",
     "runState": "Run is now {to, select, running {working} pausing {pausing} paused {paused} awaiting_user {waiting for you} cancelling {stopping} succeeded {completed} failed {failed} cancelled {cancelled} interrupted {interrupted} validating {starting} other {{to}}}",
-    "runInterrupted": "Run interrupted by a backend restart",
+    "runInterrupted": "Run interrupted",
     "executionCreated": "{node} started",
     "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {cancelling} ready {starting} queued {starting} watching {watching} other {{to}}}",
     "executionSettled": "{node} {outcome, select, succeeded {finished} failed {failed} cancelled {was cancelled} other {ended ({outcome})}}",
@@ -1667,7 +1667,7 @@
     "resumed": "You resumed the run",
     "cancel_requested": "You asked to cancel",
     "cancel_confirmed": "Cancellation confirmed",
-    "backend_restarted": "The local server restarted; nothing was resumed automatically",
+    "backend_restarted": "The local server restarted",
     "required_task_cancelling": "A required task is being cancelled",
     "cancellation_cleanup_failed": "Cancellation could not clean up",
     "termination_unconfirmed": "Stopping could not be confirmed",
@@ -1753,6 +1753,8 @@
     "openFailed": "Could not open {path}."
   },
   "Shortcuts": {
+    "findProject": "Search project contents",
+    "findConversation": "Find in conversation",
     "unbind": "Unbind",
     "unbindNamed": "Unbind {command}",
     "unbound": "Unbound",
@@ -2430,6 +2432,10 @@
     }
   },
   "Sessions": {
+    "queueSendNow": "Send now",
+    "queueDeliveryUnknown": "Delivery unknown",
+    "queueSendStale": "The queue or run changed. Try again.",
+    "queueSendFailed": "Couldn’t send this request now.",
     "markRead": "Mark read",
     "markUnread": "Mark unread",
     "settle": "Settle",
@@ -3248,6 +3254,7 @@
     "homeTitle": "What should we work on?"
   },
   "Composer": {
+    "branchInputsUnavailable": "Some inputs are unavailable.",
     "advisor": {
       "name": "Outrider",
       "on": "On · {model}",
@@ -4047,6 +4054,66 @@
     "notRunning": "Not running",
     "notVerified": "Not verified on this computer"
   },
+  "ProjectMcpAdd": {
+    "readFailed": "Could not read the add receipt.",
+    "input": "Server URL or command",
+    "invalid": "Enter a server URL, command, or one MCP configuration.",
+    "credentials": "Paste one server without credentials",
+    "saveOnly": "Save only",
+    "tryAgain": "Retry",
+    "conflict": "Project settings changed. Review and add again.",
+    "failed": "Could not add the server.",
+    "retry": "The result is unknown. Retry the same addition.",
+    "folder": "Trust the project folder first.",
+    "rolesFailed": "Could not read the project’s team roles.",
+    "ready": "Ready for the next run",
+    "saved": "Saved",
+    "record": "Add receipt",
+    "enabled": "Added by you and enabled for this project",
+    "applied": "Updated the roles using this server",
+    "default": "Project default",
+    "noDefault": "No project default",
+    "noGrants": "No tools granted",
+    "reviewed": "Reviewed launch",
+    "working_copy": "Worktree",
+    "direct_folder": "Source folder",
+    "pastSaved": "Saved at the time",
+    "pastReady": "Usable at the time",
+    "copyRevision": "Copy revision",
+    "copyReview": "Copy review reference",
+    "copyDigest": "Copy digest",
+    "contacted": "Server contacted",
+    "notContacted": "Server not contacted",
+    "discovery": {
+      "listed": "{count, plural, one {# tool discovered} other {# tools discovered}}",
+      "failed": "Tool discovery failed",
+      "not_run": "Tool discovery did not run"
+    },
+    "reason": {
+      "needs_sign_in": "Sign-in required",
+      "needs_content_review": "Execution content needs review",
+      "workspace_unavailable": "Workspace unavailable",
+      "discovery_failed": "Could not list tools",
+      "no_tools": "The server listed no tools",
+      "no_eligible_role": "No role received tools"
+    },
+    "action": {
+      "needs_sign_in": "Sign in",
+      "needs_content_review": "Review content",
+      "workspace_unavailable": "Open folder settings",
+      "discovery_failed": "Test again",
+      "no_tools": "Test again",
+      "no_eligible_role": "Choose roles"
+    },
+    "block": {
+      "native_policy_required": "Native tools required",
+      "personal_policy_limit": "Limited by personal policy",
+      "tool_policy_limit": "Limited by tool policy",
+      "role_unavailable": "Role unavailable",
+      "codemode_required": "Code Mode required",
+      "tool_limit": "Tool limit reached"
+    }
+  },
   "Resources": {
     "skills": "Skills",
     "hooks": "Hooks & extensions",
@@ -4626,6 +4693,36 @@
     },
     "attachSelected": "Attach selected changes"
   },
+  "InterruptedWork": {
+    "setting": "Automatically resume interrupted runs",
+    "pending": "Checking whether this run can resume…",
+    "resumed": "Resumed",
+    "notResumed": "Not resumed",
+    "decision": "{status} · {reason}",
+    "openPrevious": "Open previous run",
+    "openContinued": "Open continued run",
+    "readFailed": "Couldn’t read the recovery record",
+    "conflict": "The setting changed elsewhere",
+    "triggers": {
+      "server_restart": "Server restarted",
+      "provider_stream_cut": "Model response was interrupted",
+      "adapter_worker_lost": "Agent worker stopped",
+      "host_slot_lost": "Execution host became unavailable"
+    },
+    "reasons": {
+      "disabled": "Auto-resume is off",
+      "waiting_for_person": "Was waiting for you",
+      "stop_requested": "A stop was requested",
+      "conversation_settled": "Conversation settled",
+      "conversation_archived": "Conversation archived",
+      "superseded": "A newer request is in this conversation",
+      "retry_owned": "A separate retry handles this run",
+      "recovery_limit": "Resumed three times in five minutes",
+      "unsupported_interruption": "This interruption needs a new request",
+      "target_gone": "Conversation or working folder unavailable",
+      "admission_refused": "A new run couldn’t start"
+    }
+  },
   "RuntimeRecovery": {
     "title": "Runtime recovery",
     "scope": "Continues a stopped single-agent Run in a new Run. Runs that use native extensions or more than one agent are not supported. The source Run is kept.",
@@ -4830,6 +4927,20 @@
     "privateEmpty": "No title or purpose matches. Enable private messages and results to search their text.",
     "sourceCount": "{count, plural, one {# source} other {# sources}}",
     "sourceNumber": "Source {number}"
+  },
+  "ConversationBranch": {
+    "title": "{title} · branch",
+    "edit": "Edit in a branch",
+    "here": "Branch here",
+    "beforeNumber": "Before request #{number}",
+    "throughNumber": "Through answer #{number}",
+    "before": "Before this request",
+    "through": "Through this answer",
+    "noFiles": "No files",
+    "opening": "Opening branch…",
+    "checkpointChanged": "The checkpoint changed. Choose the files again.",
+    "pointGone": "This point is no longer available.",
+    "failed": "Couldn’t open the branch."
   },
   "MessageBranch": {
     "requestOpen": "Run this request again",
@@ -5335,7 +5446,7 @@
     },
     "exitCode": "Exit code {code}",
     "writerHint": "This terminal holds the worktree while it runs.",
-    "replayUnavailable": "Output replay is unavailable. An existing connected view may continue; a new view cannot reconstruct the screen. Stop this terminal before creating another.",
+    "replayUnavailable": "Output replay is unavailable. An existing connected view may continue; a new view cannot reconstruct the screen.",
     "replayUnavailableEnded": "Output replay is unavailable. This terminal has ended; you can create a new terminal.",
     "runningTab": "Terminal running",
     "rateLimited": "Input is arriving too quickly. It is kept in order and will resume shortly.",
@@ -5392,7 +5503,6 @@
     "details": "About this terminal",
     "chooseShell": "New terminal with another shell",
     "blockingSave": "A file save is waiting for this terminal. Stop it to save.",
-    "createHeld": "A terminal already holds this worktree. Stop it first.",
     "actions": "Terminal actions",
     "moveToPanel": "Move to panel",
     "moveToDock": "Move to bottom dock",
@@ -6064,6 +6174,9 @@
     "fullSearch": "Run an untruncated search before replacing."
   },
   "ContentSearch": {
+    "sourceUnreadable": "Couldn’t read the source folder",
+    "worktreeUnreadable": "Couldn’t read the worktree",
+    "replace": "Replace all",
     "mode": "Search mode",
     "names": "Name",
     "contents": "Contents",

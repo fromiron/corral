@@ -173,6 +173,18 @@ describe('run status reasons (UX-A4)', () => {
     expect(reason('review_recipe:something_new')).toBe('review_recipe:something_new');
   });
 
+  it('names each transient interruption without claiming every cut was a server restart', () => {
+    for (const code of ['provider_stream_cut', 'adapter_worker_lost', 'host_slot_lost'] as const) {
+      expect(reason(code)).toBe(messages.InterruptedWork.triggers[code]);
+    }
+    const event = {
+      type: 'run.interrupted',
+      payload: { previousStatus: 'running', backendSessionId: 'fixture' },
+    } as RunEvent;
+    const view = intl(<EventText event={event} labelOf={() => ''} nodeLabel={(id) => id} />);
+    expect(view.container.textContent).toBe('Run interrupted');
+  });
+
   it('an unknown code is shown as it is', () => {
     expect(reason('something_new: x')).toBe('something_new: x');
   });

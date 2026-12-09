@@ -22,6 +22,8 @@ export function useMcpAddReceipts(
 ) {
   const { harnesses } = useServices();
   return useWorkspaceReading(['mcp-add-receipts', projectId, serverId], revision, () =>
-    serverResult(harnesses?.mcpAddReceipts(projectId, serverId)),
+    serverId
+      ? serverResult(harnesses?.mcpAddReceipts(projectId, serverId))
+      : Promise.resolve({ receipts: [] }),
   );
 }

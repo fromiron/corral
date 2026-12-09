@@ -8,6 +8,7 @@ import {
   type ReviewDecisionRequest,
 } from '@corral/contracts';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { effectiveReviewDecisions } from './effective-review-decisions.ts';
 import { observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
 import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
@@ -127,7 +128,7 @@ v AS (
 d AS (
   SELECT session_id, created_at AS at, decision,
     ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS n
-  FROM review_decisions WHERE session_id IN (SELECT id FROM s)
+  FROM ${effectiveReviewDecisions} WHERE session_id IN (SELECT id FROM s)
 ),
 i AS (
   SELECT session_id, COALESCE((SELECT r.state FROM run_integrations r WHERE r.id=integrations.id),state) AS state,
@@ -340,7 +341,9 @@ export class ReviewService {
   async decisions(sessionId: string): Promise<DecisionView[]> {
     const latest = await this.files.latestTree(sessionId);
     const rows = this.db
-      .prepare('SELECT * FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC')
+      .prepare(
+        `SELECT * FROM ${effectiveReviewDecisions} WHERE session_id = ? ORDER BY created_at DESC, rowid DESC`,
+      )
       .all(sessionId) as Record<string, string>[];
     const generation = this.files.worktreeView(sessionId)?.copyGeneration;
     return rows.map((r) => ({
@@ -361,7 +364,7 @@ export class ReviewService {
   ): Promise<{ decision: DecisionView['decision']; stale: boolean } | null> {
     const row = this.db
       .prepare(
-        'SELECT decision, to_tree, review_copy_generation FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC LIMIT 1',
+        `SELECT decision, to_tree, review_copy_generation FROM ${effectiveReviewDecisions} WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
       .get(sessionId) as
       | {

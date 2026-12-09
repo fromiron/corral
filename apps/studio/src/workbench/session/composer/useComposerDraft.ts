@@ -1,4 +1,4 @@
-import type { RunReference, TextAttachment } from '@corral/contracts';
+import type { ConversationBranchDraft, RunReference, TextAttachment } from '@corral/contracts';
 import {
   type ImageAttachment,
   ImageAttachments,
@@ -54,6 +54,7 @@ export function useComposerDraft({
   team,
   runs = [],
   restored,
+  branchDraft,
   busy,
   input,
   targetLabel,
@@ -65,6 +66,7 @@ export function useComposerDraft({
   runs?: readonly RunSummary[];
   /** The stored draft read when the composer mounted. */
   restored: ComposerDraft;
+  branchDraft?: ConversationBranchDraft | undefined;
   busy: boolean;
   input: RefObject<HTMLTextAreaElement | null>;
   targetLabel: (id: string) => string | null;
@@ -92,8 +94,9 @@ export function useComposerDraft({
       : null,
   );
   const [picked, setPicked] = useState<MentionItem[]>(restored.references);
-  const [missing, setMissing] = useState<Set<string>>(new Set());
+  const [unavailable, setMissing] = useState<Set<string>>(new Set());
   const tw = useTranslations('Workbench');
+  const shared = useTranslations();
   // The team's role names, as the `@` menu names roles; null while they are read.
   const [roleNames, setRoleNames] = useState<Map<string, string> | null>(team ? null : new Map());
   const teamKey = team ? `${team.corralId}:${team.definitionRevision}` : '';
@@ -411,6 +414,31 @@ export function useComposerDraft({
     setImages(request.images ?? []);
     restoreChips(request.text, request.references ?? []);
   };
+  const restoreBranch = (seed: NonNullable<ConversationBranchDraft['composer']>) => {
+    setText(seed.text);
+    setAttachments(seed.references.filter((ref) => ref.kind === 'text_attachment'));
+    setImages(seed.references.filter((ref) => ref.kind === 'image_attachment'));
+    const references = seed.references.filter(
+      (ref) => ref.kind !== 'text_attachment' && ref.kind !== 'image_attachment',
+    );
+    const inline = restoredMentions(seed.text, references, names);
+    setPicked(
+      references.map((ref) => {
+        const key = JSON.stringify(ref);
+        const matched = inline.find((item) => JSON.stringify(item.reference) === key);
+        if (matched) return matched;
+        const label =
+          ref.kind === 'file' || ref.kind === 'folder'
+            ? ref.path
+            : ref.kind === 'role'
+              ? (names.role(ref.roleId) ?? shared('Harness.role'))
+              : ref.kind === 'run'
+                ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
+                : shared('Desktop.result');
+        return { id: `${ref.kind}:${key}`, kind: ref.kind, reference: ref, inline: false, label };
+      }),
+    );
+  };
   const bringBack = (request: TakenBackRequest) => {
     resetAttachments();
     const merged = mergeTakenBack({ text, attachments, images }, request);
@@ -444,17 +472,25 @@ export function useComposerDraft({
     setLock(null);
   };
 
-  // The references the text still names, each once; a gone one stops sending.
   const references = pickedReferences(text, picked);
   const chips = picked.filter(
     (item, index) =>
       picked.findIndex((x) => x.id === item.id) === index &&
       pickedReferences(text, [item]).length > 0,
   );
-  const missingChips = chips.filter((item) => missing.has(item.id));
+  const keptReferences = branchDraft?.composer?.references.filter(
+    (ref) => ref.kind === 'result' || ref.kind === 'run',
+  );
+  const missingChips = chips.filter(
+    (item) =>
+      unavailable.has(item.id) &&
+      !keptReferences?.some((ref) => JSON.stringify(ref) === JSON.stringify(item.reference)),
+  );
+  const missing = new Set(missingChips.map((item) => item.id));
 
   return {
     takeBack,
+    restoreBranch,
     skill,
     setSkill,
     restore,

@@ -265,7 +265,7 @@ it('reverting takes one press and says what was left as it is', async () => {
   ]);
   workspaces.revertRunIntegration.mockResolvedValue(undone);
   const view = await mount(workspaces, {
-    integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'applied' }],
+    integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'applied', revert: null }],
   });
   expect(view.textContent).toContain('RunResult.receipt.applied{"count":2}');
   workspaces.runIntegrationRevert.mockResolvedValue(undone);
@@ -286,7 +286,9 @@ it('a receipt read later still shows an apply that was reverted as reverted', as
     applyRevert('reverted', [{ path: 'own.ts', outcome: 'reverted', reason: null }]),
   );
   const view = await mount(workspaces, {
-    integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'applied' }],
+    integrations: [
+      { operationId: 'cmd_1', runId: 'run_2', state: 'applied', revert: { state: 'reverted' } },
+    ],
   });
   expect(receipts(view)).toEqual(['revert:reverted']);
   expect(view.querySelector('[data-testid="apply-revert"]')).toBeNull();
@@ -334,7 +336,7 @@ it.each([
     const workspaces = server(wholeCopyPlan([planFile('same.ts', 'skip')]));
     workspaces.runIntegration.mockResolvedValue(applyReceipt(state, [...files]));
     const view = await mount(workspaces, {
-      integrations: [{ operationId: 'cmd_1', runId: 'run_2', state }],
+      integrations: [{ operationId: 'cmd_1', runId: 'run_2', state, revert: null }],
     });
     expect(receipts(view)).toEqual([state]);
     expect(view.querySelector('[data-testid="apply-receipt"] [role="status"]')?.textContent).toBe(
@@ -359,7 +361,7 @@ it('a conflict the plan still lists is said once, by the plan, and the receipt k
     ]),
   );
   const view = await mount(workspaces, {
-    integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'conflict' }],
+    integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'conflict', revert: null }],
   });
   expect(view.querySelector('[data-testid="apply-outcomes"]')?.textContent).toBe(
     'gone.tsRunResult.outcome.conflict · RunResult.reason.original_changed',

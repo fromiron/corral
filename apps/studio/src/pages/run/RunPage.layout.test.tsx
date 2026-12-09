@@ -251,7 +251,7 @@ async function mount(
    */
   host?: { sessionId: string; respond: () => void; operable?: boolean },
   /** A run that already recorded executions, read in a screen language. */
-  recorded?: { projection: RunProjection; locale: 'en' | 'ko' },
+  recorded?: { projection: RunProjection; locale: 'en' | 'ko'; server?: boolean },
   /** The line a session puts above the header's own. */
   lead?: ReactNode,
 ) {
@@ -289,7 +289,13 @@ async function mount(
     list: vi.fn(async () => (record ? [{ corralId }] : [])),
     get: vi.fn(async () => record),
   };
-  fixture.services = { runFor: () => run, retainRun: () => () => {}, transport, repository };
+  fixture.services = {
+    runFor: () => run,
+    retainRun: () => () => {},
+    transport,
+    repository,
+    ...(recorded?.server ? { mode: 'server' } : {}),
+  };
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -4139,4 +4145,165 @@ describe('an extension’s notice in a run tab', () => {
     await act(async () => run.setState({ events: [asked, answered, said] }));
     expect(side(container)?.hidden).toBe(true);
   });
+});
+
+it.each([true, false])(
+  'keeps one recovery decision in the record header and follows no link automatically (beside conversation: %s)',
+  async (beside) => {
+    const projection = emptyProjection('run_source');
+    projection.status = 'interrupted';
+    projection.recovery = {
+      sourceRunId: projection.runId,
+      trigger: 'provider_stream_cut',
+      status: 'continued',
+      successorRunId: 'run_following',
+      mode: 'fresh',
+    };
+    const { container, run, navigations } = await mount(
+      'team',
+      null,
+      {},
+      undefined,
+      false,
+      ['agent'],
+      undefined,
+      beside ? { sessionId: 'session', respond: () => {}, operable: true } : undefined,
+      { projection, locale: 'en' },
+    );
+    const header = () => container.querySelector('[data-testid="run-header"]');
+    expect(header()?.textContent?.match(/Resumed/g)).toHaveLength(1);
+    expect(header()?.textContent).toContain('Model response was interrupted');
+    expect(header()?.textContent).toContain('Open continued run');
+    expect(header()?.textContent).not.toMatch(/run_source|run_following|provider_stream_cut/);
+    await act(async () =>
+      run.setState({
+        projection: {
+          ...projection,
+          recovery: {
+            sourceRunId: projection.runId,
+            trigger: 'server_restart',
+            status: 'refused',
+            reason: 'waiting_for_person',
+          },
+        },
+      }),
+    );
+    expect(header()?.textContent).toContain('Not resumed');
+    expect(header()?.textContent).toContain('Was waiting for you');
+    expect(header()?.textContent).not.toContain('Open continued run');
+    expect(navigations).toEqual([]);
+  },
+);
+
+it('reads a pending interruption, follows its decision and shows its cause from the source on the successor', async () => {
+  const sourceRunId = 'run_lost';
+  const successorRunId = 'run_next';
+  let outcome: 'pending' | 'continued' = 'pending';
+  const calls: string[] = [];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push(url);
+    expect(init?.method ?? 'GET').toBe('GET');
+    return Response.json({
+      recovery: {
+        sourceRunId,
+        trigger: 'server_restart',
+        status: outcome,
+        ...(outcome === 'continued' ? { successorRunId, mode: 'checkpoint' } : {}),
+      },
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const projection = emptyProjection(sourceRunId);
+  projection.status = 'interrupted';
+  const first = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+    projection,
+    locale: 'en',
+    server: true,
+  });
+  const head = (root: HTMLElement) => root.querySelector('[data-testid="run-header"]')?.textContent;
+  await vi.waitFor(() =>
+    expect(head(first.container)).toContain('Checking whether this run can resume…'),
+  );
+  outcome = 'continued';
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await vi.waitFor(() => expect(head(first.container)).toContain('Open continued run'));
+  expect(first.navigations).toEqual([]);
+  const successor = emptyProjection(successorRunId);
+  successor.status = 'running';
+  successor.recoveryOf = { sourceRunId, mode: 'checkpoint' };
+  const next = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+    projection: successor,
+    locale: 'ko',
+    server: true,
+  });
+  await vi.waitFor(() => expect(head(next.container)).toContain('서버 재시작'));
+  expect(head(next.container)).toContain('이전 실행 열기');
+  expect(head(next.container)).not.toContain('자동');
+  expect(next.navigations).toEqual([]);
+  expect(new Set(calls)).toEqual(new Set(['/api/v1/runs/run_lost/recovery']));
+});
+
+it('retries an unreadable pending recovery and keeps the committed decision when an older read arrives', async () => {
+  const runId = 'recovery_late';
+  const last = Promise.withResolvers<Response>();
+  const response = (value: object) =>
+    Response.json({ recovery: { sourceRunId: runId, trigger: 'server_restart', ...value } });
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response({ status: 'pending' }))
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: { code: 'STORAGE_UNAVAILABLE', message: 'private diagnostic' } },
+        { status: 503 },
+      ),
+    )
+    .mockReturnValueOnce(last.promise);
+  vi.stubGlobal('fetch', fetch);
+  const projection = emptyProjection(runId);
+  projection.status = 'interrupted';
+  projection.recoveryOf = { sourceRunId: 'earlier', mode: 'fresh' };
+  const scene = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+    projection,
+    locale: 'en',
+    server: true,
+  });
+  const header = () => scene.container.querySelector<HTMLElement>('[data-testid="run-header"]');
+  await vi.waitFor(() =>
+    expect(header()?.textContent).toContain('Checking whether this run can resume…'),
+  );
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await vi.waitFor(() =>
+    expect(header()?.textContent).toContain('Couldn’t read the recovery record'),
+  );
+  expect(header()?.textContent).not.toContain('Open previous run');
+  expect(header()?.textContent).not.toContain('private diagnostic');
+  const retry = [...(header()?.querySelectorAll('button') ?? [])].find(
+    (b) => b.textContent === 'Try again',
+  );
+  expect(retry).toBeDefined();
+  await act(async () => retry?.click());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  const checkpoints = vi.fn(async () => []);
+  Object.assign(fixture.services, { workspaces: { runtimeCheckpoints: checkpoints } });
+  await act(async () =>
+    scene.run.setState({
+      projection: {
+        ...projection,
+        mode: 'live',
+        recovery: {
+          sourceRunId: runId,
+          status: 'continued',
+          trigger: 'server_restart',
+          successorRunId: 'winner',
+          mode: 'checkpoint',
+        },
+      },
+    }),
+  );
+  await act(async () => last.resolve(response({ status: 'refused', reason: 'disabled' })));
+  expect(header()?.textContent).toContain('Open continued run');
+  expect(header()?.textContent).not.toContain('Not resumed');
+  expect(scene.container.querySelector('[data-testid="runtime-recovery"]')).toBeNull();
+  expect(checkpoints).not.toHaveBeenCalled();
+  expect(scene.navigations).toEqual([]);
 });

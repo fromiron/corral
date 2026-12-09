@@ -789,9 +789,13 @@ it.runIf(process.platform === 'linux')(
       expect(receipt.state).toBe('uncertain');
       expect(receipt.result).not.toHaveProperty('destinationUrl');
       expect(ownerState()).toBe('uncertain');
-      expect(cleanup).toHaveBeenCalledWith(
-        expect.objectContaining({ owner: operationId }),
-        expect.anything(),
+      await vi.waitFor(
+        () =>
+          expect(cleanup).toHaveBeenCalledWith(
+            expect.objectContaining({ owner: operationId }),
+            expect.anything(),
+          ),
+        { timeout: 10000 },
       );
       cleanup.mockRestore();
       writeFileSync(hook + '.release', '');

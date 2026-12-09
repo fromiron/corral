@@ -1,4 +1,4 @@
-import type { ExecutionStatus, RunEvent } from '@corral/contracts';
+import { type ExecutionStatus, type RunEvent, TransientInterruption } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 import { defaultPathSentence, isDefaultPathReason } from '../run/default-path.ts';
 import type { RunFlowLoop } from '../run/flow.ts';
@@ -259,6 +259,7 @@ export function RunReason({
   nodeLabel: (id: string) => string;
 }) {
   const t = useTranslations('RunReasons');
+  const interruption = useTranslations('InterruptedWork.triggers');
   const recipe = useTranslations('Recipe');
   const events = useTranslations('Events');
   if (isDefaultPathReason(code)) return <>{events(`defaultPath.${defaultPathSentence(code)}`)}</>;
@@ -268,6 +269,8 @@ export function RunReason({
   const at = code.indexOf(': ');
   const head = at < 0 ? code : code.slice(0, at);
   const rest = at < 0 ? '' : code.slice(at + 2);
+  const cut = TransientInterruption.safeParse(head);
+  if (cut.success) return <>{interruption(cut.data)}</>;
   if (!REASONS.has(head)) return <>{code}</>;
   // `{node} {why}`: an exhausted Loop also names why it ran out (`cap_reached`, `stalled`).
   const [first = '', second = ''] = rest.split(' ');

@@ -19,7 +19,7 @@ import {
   type TabsClosableTab,
   Tooltip,
 } from '@corral/react/components';
-import { Plus, Terminal } from '@corral/react/icons';
+import { ChevronDown, Plus, Terminal } from '@corral/react/icons';
 import { type ReactNode, type Ref, useId } from 'react';
 import { useTranslations } from 'use-intl';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
@@ -55,7 +55,6 @@ export function useCreationReason() {
           listFailed: 'actionFailed',
           noCopy: 'unavailable',
           createPending: 'createPending',
-          createHeld: 'createHeld',
           runActive: 'runActive',
           unavailable: 'unavailable',
         } as const
@@ -253,21 +252,48 @@ export function SessionDock({
     };
   });
   const terminalRow = plus.terminal;
-  const terminalPlusRow = useTerminalPlusRow();
-  const plusMenu = terminalRow ? (
-    <Menu>
-      <Tooltip content={t('addToDock')}>
-        <MenuTrigger
-          render={<Button variant="ghost" size="icon-compact" aria-label={t('addToDock')} />}
+  const tt = useTranslations('Terminals');
+  const blockedReason = useCreationReason();
+  const blocked = terminalRow?.blocked ?? (!terminalRow ? 'unavailable' : null);
+  const label = tt('create');
+  const shell = terminalRow?.shells[0];
+  const actions = (
+    <div className="flex shrink-0 items-center">
+      <Tooltip content={blocked ? blockedReason(blocked) : label}>
+        <Button
+          variant="ghost"
+          size="icon-compact"
+          aria-label={label}
+          aria-disabled={Boolean(blocked) || !shell}
+          aria-description={blocked ? blockedReason(blocked) : undefined}
+          onClick={() => {
+            if (!blocked && shell) onTerminal(shell.id);
+          }}
         >
           <Plus />
-        </MenuTrigger>
+        </Button>
       </Tooltip>
-      <MenuPopup align="start" className="w-[260px]">
-        {terminalPlusRow(terminalRow, onTerminal)}
-      </MenuPopup>
-    </Menu>
-  ) : null;
+      {terminalRow && terminalRow.shells.length > 1 ? (
+        <Menu>
+          <Tooltip content={blocked ? blockedReason(blocked) : tt('chooseShell')}>
+            <MenuTrigger
+              disabled={Boolean(blocked)}
+              render={<Button variant="ghost" size="icon-compact" aria-label={tt('chooseShell')} />}
+            >
+              <ChevronDown />
+            </MenuTrigger>
+          </Tooltip>
+          <MenuPopup aria-label={tt('chooseShell')} align="end">
+            {terminalRow.shells.map((s) => (
+              <MenuItem key={s.id} onClick={() => onTerminal(s.id)}>
+                {s.label}
+              </MenuItem>
+            ))}
+          </MenuPopup>
+        </Menu>
+      ) : null}
+    </div>
+  );
   if (!tabs.length)
     return (
       // As the panel with no tab: no head and no "+", the list in the body.
@@ -295,6 +321,9 @@ export function SessionDock({
     );
   return (
     <div className="flex h-full min-h-0 flex-col border-t border-border">
+      {blocked === 'createPending' && line ? (
+        <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-caption">{line}</div>
+      ) : null}
       <div data-dock-head="" className="flex h-9 shrink-0 items-center border-b border-border px-2">
         <TabsClosable
           ref={strip}
@@ -316,7 +345,7 @@ export function SessionDock({
               onCloseMany,
             })
           }
-          trailing={plusMenu}
+          trailing={actions}
           onReorder={(id, toIndex) => onReorder(id as DockKey, toIndex)}
           onTabDragChange={tabDrag}
           announceMove={(tab, n, count) => t('tabPosition', { label: tab.label, n, count })}

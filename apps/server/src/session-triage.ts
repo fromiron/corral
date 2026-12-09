@@ -6,6 +6,7 @@ import type {
   SessionTriageView,
 } from '@corral/contracts';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { effectiveReviewDecisions } from './files/effective-review-decisions.ts';
 
 type ObservationKind = Exclude<SessionSettleReason, 'manual' | 'proof_approved'>;
 type Activity = { at: string; reason: SessionResurfaceReason };
@@ -108,7 +109,7 @@ export class SessionTriage {
         WHERE o.session_id=@id AND o.kind IN ('pr_merged', 'parent_merged') AND w.removed_at IS NULL
         UNION ALL
         SELECT created_at, 'proof_approved', NULL, NULL FROM (
-          SELECT created_at, decision FROM review_decisions WHERE session_id=@id
+          SELECT created_at, decision FROM ${effectiveReviewDecisions} WHERE session_id=@id
           ORDER BY created_at DESC, rowid DESC LIMIT 1
         ) WHERE decision='approved'
       ) ORDER BY at DESC, reason LIMIT 1
@@ -161,7 +162,7 @@ export class SessionTriage {
         UNION ALL SELECT created_at, 'attention' FROM lsp_proposals
           WHERE session_id=@id AND state='pending'
         UNION ALL SELECT created_at, CASE decision WHEN 'approved' THEN 'approval' ELSE 'attention' END
-          FROM review_decisions WHERE session_id=@id
+          FROM ${effectiveReviewDecisions} WHERE session_id=@id
       )
       SELECT at, reason FROM (
         SELECT at, reason FROM observed WHERE at>@after
@@ -335,7 +336,7 @@ export class SessionTriage {
             WHERE o.session_id=s.id AND o.kind IN ('pr_merged','parent_merged') AND w.removed_at IS NULL
               AND o.observed_at>coalesce(s.triage_evidence_at,'')
           ) OR EXISTS (
-            SELECT 1 FROM review_decisions d WHERE d.session_id=s.id AND d.decision='approved'
+            SELECT 1 FROM ${effectiveReviewDecisions} d WHERE d.session_id=s.id AND d.decision='approved'
               AND d.created_at>coalesce(s.triage_evidence_at,'')
           )
         )
