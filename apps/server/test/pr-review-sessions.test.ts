@@ -411,6 +411,44 @@ it.each(['pr-only', 'collision'])(
   },
 );
 
+it('a message branch of a reviewed PR has its own content decision after its parent is deleted', async () => {
+  const f = await fixture(false, undefined, undefined, [sourceCheck]);
+  const parent = (await f.create()).body.session.sessionId;
+  const review = await f.automation.reviewSharedConfig(parent);
+  await f.automation.trustReviewSharedConfig(parent, review.diskHash!);
+  const source = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'message_source',
+    mode: 'mock',
+    sessionId: parent,
+    definition: linearCorral(['writer']),
+  });
+  assert(source.runId);
+  await vi.waitFor(
+    () =>
+      expect(f.server.coordinator.getSnapshot(source.runId!).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  const opened = await f.request('sessions/' + parent + '/branch-drafts', {
+    commandId: 'from_review',
+    anchor: { kind: 'request', runId: source.runId },
+  });
+  expect(opened.status).toBe(201);
+  const child = opened.body.sessionId;
+  const before = await f.request('sessions/' + parent + '/deletion');
+  await f.sessions.deleteSession(parent, {
+    expectedRevision: before.body.revision,
+    copyGeneration: 1,
+  });
+  expect(await f.automation.reviewSharedConfig(child)).toMatchObject({
+    state: 'untrusted',
+    items: [{ definition: sourceCheck }],
+  });
+  await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
+});
+
 it('a derived PR copy still needs its own effective target review after its parent is deleted', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);
   const parent = (await f.create()).body.session.sessionId;
