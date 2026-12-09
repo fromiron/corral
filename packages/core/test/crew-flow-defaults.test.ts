@@ -35,6 +35,7 @@ type Variant =
   | 'repeat'
   | 'mixed'
   | 'conflict'
+  | 'uncertain'
   | 'scheduled';
 const terminal = (status: string) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(status);
@@ -244,7 +245,11 @@ function setup(
       }
       guard();
       joinChoices.push(choice);
-      return { state: 'applied', beforeCheckpointId: 'before_apply', operationId };
+      return {
+        state: variant === 'uncertain' ? 'uncertain' : 'applied',
+        beforeCheckpointId: 'before_apply',
+        operationId,
+      };
     },
     trustedCheckFingerprints: () => ['d'.repeat(64)],
     planCheck: async (input) => ({
@@ -376,6 +381,7 @@ function setup(
   const snapshot = () => c.getSnapshot(runId).projection;
   const events = (id = runId) => store.readEvents(id, 0);
   const send = (command: RunCommand) => c.submit(command);
+  let scopedCommand: RunCommand | undefined;
   const cancel = (whole: boolean) => {
     const command = {
       schemaVersion: '0.1',
@@ -390,6 +396,7 @@ function setup(
         reason: 'Stop',
       },
     } as const;
+    if (!whole) scopedCommand = command;
     const receipt = send(command);
     expect(receipt.error).toBeUndefined();
     expect(send(command).commandId).toBe(receipt.commandId);
@@ -468,6 +475,20 @@ function setup(
     child: () => target,
     childResult: () => childResult,
     receiptAtConsumption: () => receiptAtConsumption,
+    replayCancelAfterRecovery: () => {
+      if (!scopedCommand) throw new Error('Missing scoped command');
+      const recovered = new Coordinator({
+        clock,
+        timers: clock,
+        store,
+        agents,
+        ids: new SequentialIdFactory(),
+      });
+      return {
+        read: recovered.getReceipt(runId, scopedCommand.commandId),
+        replayed: recovered.submit(scopedCommand),
+      };
+    },
     replayStart: () => expect(c.startRun(request).runId).toBe(runId),
   };
 }
@@ -493,6 +514,13 @@ const cases: { site: Site; variant: Variant; rule: string; action: string; statu
     rule: 'join_applied',
     action: 'apply_and_continue',
     status: 'succeeded',
+  },
+  {
+    site: 'isolated_join',
+    variant: 'uncertain',
+    rule: 'join_apply_unconfirmed',
+    action: 'stop_branch',
+    status: 'failed',
   },
   {
     site: 'isolated_join',
@@ -1043,6 +1071,75 @@ describe('crew flow defaults', () => {
         .filter((e) => e.type === 'workflow.joined' || e.type === 'workflow.default_selected'),
     ).toEqual([]);
   });
+  it('lets an independent any arm finish after a scoped stop and takes no on the missing prerequisite', async () => {
+    const f = setup('required_task', 'scheduled', {
+      configure: (d) => {
+        const agent = d.nodes.find((n) => n.id === 'worker')!;
+        d.entryNodeId = 'origin';
+        d.nodes.push(
+          { ...agent, id: 'origin' },
+          { ...agent, id: 'peer' },
+          { ...agent, id: 'recover' },
+          { id: 'gather', type: 'join', label: 'First', policy: 'any' },
+          {
+            id: 'required',
+            type: 'decision',
+            mode: 'rule',
+            rule: 'required_tasks_submitted',
+            label: 'Submitted',
+            inputBindings: [{ kind: 'task_output', sourceNodeId: 'worker', name: 'result' }],
+          },
+        );
+        const output = d.nodes.find((n) => n.type === 'output')!;
+        output.inputBindings = [
+          { kind: 'task_output', sourceNodeId: 'recover', name: 'result', optional: true },
+          { kind: 'task_output', sourceNodeId: 'worker', name: 'original', optional: true },
+        ];
+        d.controlEdges = (
+          [
+            ['origin', 'out', 'worker'],
+            ['origin', 'out', 'peer'],
+            ['worker', 'out', 'gather'],
+            ['peer', 'out', 'gather'],
+            ['gather', 'out', 'required'],
+            ['required', 'yes', 'output'],
+            ['required', 'no', 'recover'],
+            ['recover', 'out', 'output'],
+          ] as const
+        ).map(([source, sourcePort, target], i) => ({
+          id: 'e' + i,
+          source,
+          sourcePort,
+          target,
+          targetPort: 'in',
+        }));
+      },
+    });
+    await f.ready();
+    f.trigger();
+    await waitForProjection(
+      f.transport,
+      f.runId,
+      (p) =>
+        Object.values(p.workflowDefaults ?? {}).some(
+          (d) => d.reasonCode === 'required_task_stopped',
+        ) || terminal(p.status),
+    );
+    f.peer.open();
+    const final = await f.settled();
+    expect(final.status).toBe('succeeded');
+    expect(
+      f
+        .events()
+        .filter((e) => e.type === 'workflow.branch_selected')
+        .map((e) => e.payload.selectedPort),
+    ).toEqual(['no']);
+    expect(
+      Object.values(final.tasks).find((t) => t.nodeId === 'worker')?.submittedArtifactVersionIds,
+    ).toEqual([]);
+    expect(final.nodeExecutions.recover).toHaveLength(1);
+  });
+
   it('a later successful Loop activation clears the earlier cancelled submission from the outgoing rule', async () => {
     const f = setup('required_task', 'scheduled', {
       cancelRound: 1,
@@ -1184,7 +1281,15 @@ describe('crew flow defaults', () => {
         expect(f.starts.map((i) => i.nodeId)).not.toContain('left');
       }
       if (site === 'isolated_join') {
-        expect(f.joinChoices).toEqual(variant === 'problem' ? ['apply_and_continue'] : []);
+        expect(f.joinChoices).toEqual(
+          ['problem', 'uncertain'].includes(variant) ? ['apply_and_continue'] : [],
+        );
+        if (variant === 'uncertain')
+          expect(records[0]?.payload).toMatchObject({
+            mergeStatus: 'clean',
+            applyState: 'uncertain',
+            beforeCheckpointId: 'before_apply',
+          });
         if (variant !== 'failed')
           expect(records[0]).toMatchObject({
             payload: {
@@ -1240,6 +1345,9 @@ describe('crew flow defaults', () => {
           commandType: 'cancel',
           target: 'execution:' + task.executionId,
         });
+        const receipt = f.c.getReceipt(f.runId, 'cancel_task');
+        expect(f.replayCancelAfterRecovery()).toEqual({ read: receipt, replayed: receipt });
+        expect(f.events()).toEqual(events);
         const confirmed = events.find(
           (e) => e.type === 'cancel.confirmed' && e.commandId === 'cancel_task',
         );
