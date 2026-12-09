@@ -54,7 +54,7 @@ interface Server {
     typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationReceipt>>
   >;
   runIntegrationRevert: ReturnType<
-    typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationRevert>>
+    typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationRevert | null>>
   >;
   revertRunIntegration: ReturnType<typeof vi.fn<() => Promise<RunIntegrationRevert>>>;
 }
@@ -64,7 +64,7 @@ function server(plan: WholeCopyPlan): Server {
     wholeCopyPlan: vi.fn(async () => plan),
     applyWholeCopy: vi.fn(async (_sessionId, command) => applied(command.operationId)),
     runIntegration: vi.fn(async (_sessionId, operationId) => applied(operationId)),
-    runIntegrationRevert: vi.fn(async () => Promise.reject(absent())),
+    runIntegrationRevert: vi.fn(async () => null),
     revertRunIntegration: vi.fn(async () =>
       applyRevert('reverted', [{ path: 'own.ts', outcome: 'reverted', reason: null }]),
     ),
@@ -411,7 +411,7 @@ it('plans the whole worktree when no run has finished, and shows its applies old
   workspaces.runIntegrationRevert.mockImplementation(async (_session, operationId) =>
     operationId === 'cmd_old'
       ? applyRevert('reverted', [{ path: 'own.ts', outcome: 'reverted', reason: null }])
-      : Promise.reject(absent()),
+      : null,
   );
   const view = await mountWorktree(workspaces);
   expect(workspaces.wholeCopyPlan).toHaveBeenCalledWith('session', undefined);

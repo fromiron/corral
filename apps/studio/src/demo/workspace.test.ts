@@ -121,9 +121,7 @@ describe('the demo result of a run', () => {
         applyCommand(demo.wholeCopyPlan('session_1', 'run_1'), 'op_2'),
       ),
     ).toThrow(expect.objectContaining({ code: 'REVISION_CONFLICT', reason: 'nothing_to_apply' }));
-    expect(() => demo.runIntegrationRevert('session_1', 'op_1')).toThrow(
-      expect.objectContaining({ code: 'TARGET_NOT_FOUND' }),
-    );
+    expect(demo.runIntegrationRevert('session_1', 'op_1')).toBeNull();
     const reverted = demo.revertRunIntegration('session_1', 'op_1');
     expect(reverted.state).toBe('reverted');
     expect(demo.runIntegrationRevert('session_1', 'op_1')).toEqual(reverted);

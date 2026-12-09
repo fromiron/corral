@@ -668,7 +668,7 @@ export class ConversationBranchesApi {
       body: JSON.stringify(request),
     });
   }
-  read(sessionId: string): Promise<import('@corral/contracts').ConversationBranchDraft> {
+  read(sessionId: string): Promise<import('@corral/contracts').ConversationBranchDraft | null> {
     return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/branch-draft`);
   }
 }
@@ -4131,7 +4131,7 @@ export class WorkspacesApi {
   runIntegrationRevert?(
     sessionId: string,
     operationId: string,
-  ): Promise<import('@corral/contracts').RunIntegrationRevert> {
+  ): Promise<import('@corral/contracts').RunIntegrationRevert | null> {
     return this.send(`${this.s(sessionId)}/integrations/${encodeURIComponent(operationId)}/revert`);
   }
   revertRunIntegration?(

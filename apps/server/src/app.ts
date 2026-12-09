@@ -4337,8 +4337,13 @@ async function createCorralServer(
   app.get<{ Params: { sessionId: string; operationId: string } }>(
     '/api/v1/sessions/:sessionId/integrations/:operationId/revert',
     guarded(
-      async (request: FastifyRequest<{ Params: { sessionId: string; operationId: string } }>) =>
-        runIntegrations.revertResult(request.params.sessionId, request.params.operationId),
+      async (
+        request: FastifyRequest<{ Params: { sessionId: string; operationId: string } }>,
+        reply,
+      ) =>
+        reply.send(
+          runIntegrations.revertResult(request.params.sessionId, request.params.operationId),
+        ),
     ),
   );
   app.get<SessionParams>(
@@ -4830,7 +4835,7 @@ async function createCorralServer(
   app.get<SessionParams>('/api/v1/sessions/:sessionId/branch-draft', async (request, reply) => {
     reply.header('Cache-Control', 'no-store');
     try {
-      return drafts.read(request.params.sessionId);
+      return reply.send(drafts.read(request.params.sessionId));
     } catch (error) {
       return workspaceFail(reply, error);
     }

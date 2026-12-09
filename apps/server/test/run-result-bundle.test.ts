@@ -2370,6 +2370,8 @@ it('retains the apply approval when a revert restores no file', async () => {
   const s = await setup();
   const run = await s.finishRun({ 'base.txt': 'edited' });
   const receipt = await (await s.apply(await s.command(run))).json();
+  const before = await s.get('/integrations/apply_result/revert');
+  expect([before.status, await before.json()]).toEqual([200, null]);
   writeFileSync(join(s.original, 'base.txt'), 'external');
   const reverted = await (await s.post(s.base + '/integrations/apply_result/revert', {})).json();
   expect(reverted.state).toBe('failed');

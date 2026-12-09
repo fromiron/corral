@@ -1930,6 +1930,14 @@ describe('conversation branch drafts', () => {
       expect(await blocked.json()).toMatchObject({
         error: { code: 'RUN_ALREADY_ACTIVE', owner: { id: run } },
       });
+      expect(await s.points(s.parent, run)).toEqual({
+        status: 200,
+        body: { request: null, answer: null },
+      });
+      expect(await s.get('/sessions/' + s.parent + '/branch-draft')).toEqual({
+        status: 200,
+        body: null,
+      });
       hold.open();
       const artifactVersionId = await s.finish(run);
       const points = await vi.waitFor(

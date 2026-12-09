@@ -1046,10 +1046,8 @@ export class DemoWorkspace implements FileTools {
     return this.runIntegration(sessionId, command.operationId);
   }
 
-  runIntegrationRevert(sessionId: string, operationId: string): RunIntegrationRevert {
-    const { revert } = this.runIntegrationOf(sessionId, operationId);
-    if (!revert) throw refusal(404, 'TARGET_NOT_FOUND');
-    return revert;
+  runIntegrationRevert(sessionId: string, operationId: string): RunIntegrationRevert | null {
+    return this.runIntegrationOf(sessionId, operationId).revert ?? null;
   }
 
   revertRunIntegration(sessionId: string, operationId: string): RunIntegrationRevert {
