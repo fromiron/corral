@@ -32,6 +32,8 @@ import type {
   GitAdvancedOperation,
   GitAdvancedReconcile,
   GitAuthor,
+  GitCommitMessageProposal,
+  GitCommitMessageProposalRequest,
   GitConflict,
   GitConflictRequest,
   GitDiff,
@@ -134,6 +136,8 @@ export type {
   GitAdvancedIntent,
   GitAdvancedOperation,
   GitAdvancedReconcile,
+  GitCommitMessageProposal,
+  GitCommitMessageProposalRequest,
   GitConflict,
   GitConflictRequest,
   GitDiff,
@@ -630,6 +634,34 @@ export class MeetingsApi implements MeetingsClient {
 }
 
 /** Saved decision handoffs use server receipts; reads never dispatch work. */
+export class ConversationBranchesApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  points(
+    sessionId: string,
+    runId: string,
+  ): Promise<import('@corral/contracts').BranchMessagePoints> {
+    return this.http.json(
+      `/sessions/${encodeURIComponent(sessionId)}/branch-points/${encodeURIComponent(runId)}`,
+    );
+  }
+  open(
+    sessionId: string,
+    request: import('@corral/contracts').OpenBranchDraft,
+  ): Promise<import('@corral/contracts').ConversationBranchDraft> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/branch-drafts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+  }
+  read(sessionId: string): Promise<import('@corral/contracts').ConversationBranchDraft> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/branch-draft`);
+  }
+}
+
 export class MeetingHandoffsApi {
   private readonly http: Http;
   constructor(options: HttpOptions) {
@@ -3232,6 +3264,17 @@ export class WorkspacesApi {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/worktree/setup/${encodeURIComponent(operationId)}`,
     );
+  }
+  proposeCommitMessage?(
+    sessionId: string,
+    request: GitCommitMessageProposalRequest,
+    signal?: AbortSignal,
+  ): Promise<GitCommitMessageProposal> {
+    return this.http.json(`${this.s(sessionId)}/worktree/git/commit-message-proposal`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+      ...(signal && { signal }),
+    });
   }
   /** Stage, unstage or commit in a managed copy; a retry reads the same receipt (P13). */
   gitChange(sessionId: string, command: GitWriteCommand): Promise<GitOperation> {
