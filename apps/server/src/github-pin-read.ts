@@ -1,6 +1,6 @@
 import type { GitHubPinDeniedReason } from '@corral/contracts';
 import { z } from 'zod';
-import { type GhRunner, isGhSignedOut } from './pull-requests/gh.ts';
+import { type GhResult, type GhRunner, isGhSignedOut } from './pull-requests/gh.ts';
 
 const sharedFields = `
   number title body
@@ -81,6 +81,44 @@ export function denyGitHubPin(reason: GitHubPinDeniedReason) {
   return { ok: false, code: 'CAPABILITY_DENIED', reason, message: messages[reason] } as const;
 }
 
+const rateLimit = /rate[ _-]?limit|\bHTTP\s+429\b/i;
+function ghFailure(result: GhResult) {
+  if (result.code === 'missing') return denyGitHubPin('gh_missing');
+  if (result.code === 'timeout') return denyGitHubPin('timeout');
+  if (isGhSignedOut(result)) return denyGitHubPin('gh_signed_out');
+  if (result.code !== 0 && rateLimit.test(result.stderr ?? ''))
+    return denyGitHubPin('rate_limited');
+  return null;
+}
+const recentItem = z.object({
+  number: z.int().positive(),
+  title: z.string(),
+  pull_request: z.object({}).nullish(),
+});
+export async function recentGitHubItems(gh: GhRunner, repo: string) {
+  const result = await gh([
+    'api',
+    `repos/${repo}/issues?state=all&sort=updated&direction=desc&per_page=30`,
+    '--jq',
+    'map({number,title,pull_request:(.pull_request // null)})',
+  ]);
+  const error = ghFailure(result);
+  if (error) return error;
+  if (result.code !== 0) return denyGitHubPin('read_failed');
+  try {
+    const items = z.array(recentItem).parse(JSON.parse(result.stdout));
+    return {
+      ok: true as const,
+      items: items.slice(0, 30).map((v) => ({
+        number: v.number,
+        title: v.title,
+        kind: v.pull_request ? ('pull_request' as const) : ('issue' as const),
+      })),
+    };
+  } catch {
+    return denyGitHubPin('read_failed');
+  }
+}
 export async function readGitHubPin(gh: GhRunner, owner: string, name: string, number: number) {
   const result = await gh([
     'api',
@@ -94,12 +132,8 @@ export async function readGitHubPin(gh: GhRunner, owner: string, name: string, n
     '-F',
     `number=${number}`,
   ]);
-  if (result.code === 'missing') return denyGitHubPin('gh_missing');
-  if (result.code === 'timeout') return denyGitHubPin('timeout');
-  if (isGhSignedOut(result)) return denyGitHubPin('gh_signed_out');
-  const rateLimit = /rate[ _-]?limit|\bHTTP\s+429\b/i;
-  if (result.code !== 0 && rateLimit.test(result.stderr ?? ''))
-    return denyGitHubPin('rate_limited');
+  const unavailable = ghFailure(result);
+  if (unavailable) return unavailable;
   let raw: unknown;
   try {
     raw = JSON.parse(result.stdout);
