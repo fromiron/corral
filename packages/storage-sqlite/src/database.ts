@@ -1289,6 +1289,11 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
         notification_after: 'TEXT',
       }),
   },
+  {
+    name: '0082_run_less_integrations',
+    sql: `ALTER TABLE run_integrations ALTER COLUMN run_id DROP NOT NULL;
+          ALTER TABLE run_integration_decisions ALTER COLUMN run_id DROP NOT NULL;`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

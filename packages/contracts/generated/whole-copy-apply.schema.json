@@ -19,8 +19,7 @@
         }
       },
       "required": [
-        "kind",
-        "runId"
+        "kind"
       ],
       "additionalProperties": false
     },

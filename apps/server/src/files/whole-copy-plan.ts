@@ -26,7 +26,13 @@ type CopyRow = {
   original_id: string;
   lineage_json: string;
 };
-type ConfirmedFile = { sessionId: string; generation: number; through: number; image: FileImage };
+type ConfirmedFile = {
+  sessionId: string;
+  generation: number;
+  through: number;
+  image: FileImage;
+  leftByRevert: boolean;
+};
 export class WholeCopyPlanner {
   readonly db: Db;
   readonly files: WorkspaceService;
@@ -45,7 +51,7 @@ export class WholeCopyPlanner {
   }
   private async origins(
     root: string,
-    selected: string,
+    selected: string | undefined,
     target: WorkspaceTarget,
     lineage: BundleLineage[],
     currentTree: string,
@@ -103,9 +109,11 @@ export class WholeCopyPlanner {
           result.set(path, list);
         }
     };
-    const selectedOrder = this.db
-      .prepare<[string], { n: number }>('SELECT rowid n FROM result_run_targets WHERE run_id=?')
-      .get(selected)!.n;
+    const selectedOrder = selected
+      ? this.db
+          .prepare<[string], { n: number }>('SELECT rowid n FROM result_run_targets WHERE run_id=?')
+          .get(selected)!.n
+      : Infinity;
     const segments = [
       ...lineage,
       {
@@ -205,20 +213,23 @@ export class WholeCopyPlanner {
     }
     return result;
   }
-  async plan(sessionId: string, runId: string): Promise<WholeCopyPlan> {
-    this.bundles.selected(sessionId, runId);
-    await this.files.waitRunEnd(runId)?.catch(() => null);
-    const recorded = this.bundles.target(sessionId, runId);
-    if (!recorded) throw new ResultRefusal('REVISION_CONFLICT', 'snapshot_unavailable');
-    if (recorded.source !== 'worktree') throw new ResultRefusal('CAPABILITY_DENIED');
+  async plan(sessionId: string, runId?: string): Promise<WholeCopyPlan> {
+    if (runId) {
+      this.bundles.selected(sessionId, runId);
+      await this.files.waitRunEnd(runId)?.catch(() => null);
+    }
+    const recorded = runId ? this.bundles.target(sessionId, runId) : undefined;
+    if (runId && !recorded) throw new ResultRefusal('REVISION_CONFLICT', 'snapshot_unavailable');
+    if (recorded && recorded.source !== 'worktree') throw new ResultRefusal('CAPABILITY_DENIED');
     const ws = await this.files.integrationWorkspace(sessionId);
     if (
-      recorded.target_json !== canonicalJson(ws.target) ||
-      recorded.original_id !== ws.original.identity ||
-      recorded.copy_identity !== ws.sourceIdentity
+      recorded &&
+      (recorded.target_json !== canonicalJson(ws.target) ||
+        recorded.original_id !== ws.original.identity ||
+        recorded.copy_identity !== ws.sourceIdentity)
     )
       throw new ResultRefusal('REVISION_CONFLICT', 'copy_changed');
-    if (!(await this.bundles.interval(recorded)))
+    if (recorded && !(await this.bundles.interval(recorded)))
       throw new ResultRefusal('REVISION_CONFLICT', 'snapshot_unavailable');
     const copy = this.copy(sessionId, ws.target.copyGeneration);
     const common =
@@ -239,11 +250,13 @@ export class WholeCopyPlanner {
     if (!copyTree) throw new ResultRefusal('REVISION_CONFLICT', 'copy_changed');
     const head = await treeFiles(ws.root, copyTree);
     const base = await treeFiles(ws.root, common ?? ws.baseTree).catch(() => null);
-    const lineage: BundleLineage[] = JSON.parse(recorded.lineage_json);
+    const lineage: BundleLineage[] = JSON.parse(
+      recorded?.lineage_json ?? copy?.lineage_json ?? '[]',
+    );
     const confirmed = new Map<string, ConfirmedFile>();
     const receipts = this.db
       .prepare<
-        [string],
+        { original: string },
         {
           session_id: string;
           generation: number;
@@ -251,11 +264,21 @@ export class WholeCopyPlanner {
           through_observation: number;
           path: string;
           image_json: string;
+          left_by_revert: number;
         }
       >(
-        `SELECT session_id,generation,seq,through_observation,path,image_json FROM run_integration_baselines WHERE original_id=? ORDER BY seq`,
+        `WITH left_files AS MATERIALIZED (
+          SELECT r.id, json_extract(f.value,'$.path') path
+          FROM run_integrations r, json_each(r.revert_json,'$.files') f
+          WHERE json_extract(r.revert_json,'$.state')='partial'
+            AND json_extract(r.plan_json,'$.original.identity')=@original
+            AND json_extract(f.value,'$.outcome') IN ('conflict','failed','unattempted')
+        )
+        SELECT b.*, l.id IS NOT NULL AS left_by_revert FROM run_integration_baselines b
+        LEFT JOIN left_files l ON l.id=b.integration_id AND l.path=b.path
+        WHERE b.original_id=@original ORDER BY b.seq`,
       )
-      .all(ws.original.identity);
+      .all({ original: ws.original.identity });
     for (const r of receipts)
       if (
         (r.session_id === sessionId && r.generation === ws.target.copyGeneration) ||
@@ -271,6 +294,7 @@ export class WholeCopyPlanner {
           generation: r.generation,
           through: r.through_observation,
           image: JSON.parse(r.image_json),
+          leftByRevert: Boolean(r.left_by_revert),
         });
     const candidates = new Set([...head.keys(), ...(base?.keys() ?? []), ...confirmed.keys()]);
     for (const path of candidates)
@@ -357,11 +381,12 @@ export class WholeCopyPlanner {
       Buffer.compare(Buffer.from(a), Buffer.from(b)),
     )) {
       const after = await treeImage(ws.root, head.get(path), cache);
+      const prior = confirmed.get(path);
       const baseline =
-        confirmed.get(path)?.image ??
-        (common && base ? await treeImage(ws.root, base.get(path), cache) : null);
+        prior?.image ?? (common && base ? await treeImage(ws.root, base.get(path), cache) : null);
       if (
-        confirmed.has(path) &&
+        prior &&
+        !prior.leftByRevert &&
         sameImage(after, baseline) &&
         head.get(path)?.oid === base?.get(path)?.oid &&
         head.get(path)?.mode === base?.get(path)?.mode
@@ -373,7 +398,7 @@ export class WholeCopyPlanner {
           ? 'conflict'
           : sameImage(before, after)
             ? 'skip'
-            : sameImage(baseline, after)
+            : sameImage(baseline, after) && !prior?.leftByRevert
               ? null
               : sameImage(baseline, before)
                 ? 'apply'
@@ -413,7 +438,7 @@ export class WholeCopyPlanner {
     }
     const originalsHash = digest(files.map((f) => ({ path: f.path, ...f.before })));
     const shown = {
-      scope: { kind: 'whole_copy' as const, runId },
+      scope: { kind: 'whole_copy' as const, ...(runId ? { runId } : {}) },
       target: ws.target,
       original: ws.original,
       sourceIdentity: ws.sourceIdentity,
