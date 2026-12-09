@@ -10,18 +10,6 @@ import {
   validateSessionSearch,
 } from './routes.ts';
 
-it('an advice arrival is read from the address and carried by no other change', () => {
-  // The route keeps the run a person came to read advice in.
-  expect(validateSessionSearch({ advice: 'run_a' })).toEqual({ advice: 'run_a' });
-  expect(validateSessionSearch({ advice: '' })).toEqual({});
-  // Another change of the view does not arrive again.
-  expect(patchSessionSearch({ advice: 'run_a' }, { panel: 'files' })).toEqual({ panel: 'files' });
-  expect(patchSessionSearch({ panel: 'files' }, { advice: 'run_b' })).toEqual({
-    panel: 'files',
-    advice: 'run_b',
-  });
-});
-
 it('Git is a separate session pane and keeps its project/session identity', () => {
   expect(validateSessionSearch({ panel: 'git' })).toEqual({ panel: 'git' });
   expect(sessionPanelDescriptor('project', 'session', 'git')).toEqual({

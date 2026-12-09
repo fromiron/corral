@@ -1,6 +1,7 @@
-import type { VerificationResultView, WorkspaceBindingView } from '@corral/client';
+import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
+import { useFailureText } from '@corral/react';
 
 import { Button, cn, EmptyView, fontWeights, Tooltip } from '@corral/react/components';
 import { Check, Info, Settings, X } from '@corral/react/icons';
@@ -8,6 +9,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { ContentLaunchReview } from './ContentLaunchReview.tsx';
 import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
 import { commandLine } from './commandLine.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
@@ -81,6 +83,7 @@ export function Checks({
   const t = useTranslations('Files');
   const tk = useTranslations('Checks');
   const tc = useTranslations('Context');
+  const failureText = useFailureText();
   const navigation = useSettingsNavigation();
   const { workspaces, mode, workspaceId } = useServices();
   const source = useMemo(
@@ -103,6 +106,12 @@ export function Checks({
   const recordsRead = !workspaces || Boolean(current?.read);
   const recordsFailed = current?.failed ?? null;
   const [error, setError] = useState<string | null>(null);
+  const [held, setHeld] = useState<{
+    commandId: string;
+    reviewRef: string;
+    operationId: string;
+    open: boolean;
+  } | null>(null);
   const [attaching, setAttaching] = useState(false);
   const [attached, setAttached] = useState<string | null>(null);
   useEffect(() => {
@@ -113,14 +122,33 @@ export function Checks({
     };
   }, []);
   const isCurrent = () => mounted.current && currentSource.current === source;
-  const checkAction = async (action: Promise<unknown>) => {
+  const checkAction = async (action: () => Promise<unknown>, commandId?: string) => {
     setError(null);
     try {
-      await action;
+      await action();
       if (isCurrent()) await reload();
     } catch (error) {
-      if (isCurrent()) setError(error instanceof Error ? error.message : String(error));
+      if (!isCurrent()) return;
+      if (
+        commandId &&
+        error instanceof ApiError &&
+        error.code === 'REPOSITORY_TRUST_REQUIRED' &&
+        error.reviewRef &&
+        error.operationId
+      )
+        setHeld({
+          commandId,
+          reviewRef: error.reviewRef,
+          operationId: error.operationId,
+          open: false,
+        });
+      else setError(failureText(error));
     }
+  };
+  const runCheck = (commandId: string, operationId?: string) => {
+    if (!workspaces) return;
+    setHeld(null);
+    void checkAction(() => workspaces.verify(sessionId, commandId, operationId), commandId);
   };
   const reload = useCallback(async () => {
     if (!source.workspaces) return;
@@ -240,7 +268,7 @@ export function Checks({
       type="button"
       disabled={running}
       {...(onRow ? { 'aria-label': t('runCheck', { name: command.name }) } : {})}
-      onClick={() => workspaces && void checkAction(workspaces.verify(sessionId, command.id))}
+      onClick={() => runCheck(command.id)}
     >
       {onRow ? t('run') : t('runCheck', { name: command.name })}
     </Button>
@@ -268,6 +296,25 @@ export function Checks({
         <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
+      ) : null}
+      {held ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="m-0 text-body">
+            {tk('needsReview')}
+          </p>
+          <Button variant="tertiary" onClick={() => setHeld({ ...held, open: true })}>
+            {tk('review')}
+          </Button>
+          {held.open ? (
+            <ContentLaunchReview
+              sessionId={sessionId}
+              entryKey={`check:${held.commandId}`}
+              reviewRef={held.reviewRef}
+              onClose={() => setHeld({ ...held, open: false })}
+              onApproved={() => runCheck(held.commandId, held.operationId)}
+            />
+          ) : null}
+        </div>
       ) : null}
       {readFailure && !readFailureSaid ? (
         <div className="flex flex-col items-start gap-2">
@@ -367,7 +414,9 @@ export function Checks({
                   variant="tertiary"
                   onClick={() =>
                     workspaces &&
-                    void checkAction(workspaces.cancelVerification(sessionId, r.verificationId))
+                    void checkAction(() =>
+                      workspaces.cancelVerification(sessionId, r.verificationId),
+                    )
                   }
                 >
                   {t('cancelCheck')}

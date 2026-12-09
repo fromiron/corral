@@ -2,7 +2,6 @@ import type {
   ChangeOrigin,
   RunIntegrationReceipt,
   RunIntegrationRevert,
-  RunResultBundle,
   WholeCopyApply,
   WholeCopyPlanFile,
 } from '@corral/contracts';
@@ -28,6 +27,7 @@ import {
   useRunIntegration,
   useRunIntegrationRevert,
   useRunResultBundle,
+  useSessionIntegrations,
   useWholeCopyPlan,
 } from './runResultData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
@@ -35,6 +35,12 @@ import { readWorkspaceAgain } from './workspaceEvents.ts';
 export type RunNumber = (runId: string) => number | undefined;
 
 const GONE = new Set(['copy_changed', 'snapshot_unavailable']);
+
+export interface ApplyRow {
+  operationId: string;
+  state: string;
+  revert?: { state: string } | null;
+}
 
 export function FilePath({ path, className }: { path: string; className?: string }) {
   return (
@@ -54,8 +60,8 @@ export function RunApply({
   className,
 }: {
   sessionId: string;
-  runId: string;
-  integrations: RunResultBundle['integrations'];
+  runId: string | undefined;
+  integrations: readonly ApplyRow[];
   held: boolean;
   runNumber?: RunNumber | undefined;
   unread?: boolean;
@@ -74,9 +80,11 @@ export function RunApply({
   const [changed, setChanged] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const [unconfirmed, setUnconfirmed] = useState<WholeCopyApply | null>(null);
-  const operations = [
-    ...integrations.map((integration) => integration.operationId),
-    ...sent.filter((id) => !integrations.some((integration) => integration.operationId === id)),
+  const rows: ApplyRow[] = [
+    ...integrations,
+    ...sent
+      .filter((id) => !integrations.some((integration) => integration.operationId === id))
+      .map((operationId) => ({ operationId, state: 'applying', revert: null })),
   ];
   const accepted = (command: WholeCopyApply) => {
     setSent((ids) => (ids.includes(command.operationId) ? ids : [...ids, command.operationId]));
@@ -124,6 +132,8 @@ export function RunApply({
   const settling = plan.state !== 'ready' && value?.planDigest === spent;
   const applying = integrations.some((integration) => integration.state === 'applying');
   const gone = plan.state === 'failed' && !value ? plan.error?.reason : undefined;
+  const refused =
+    runId === undefined && plan.state === 'failed' && !value && (plan.error?.status ?? 500) < 500;
   const view = value && !(unconfirmed || applying || settling) ? planView(value) : null;
   const planned = new Set(view?.conflicts.map((file) => file.path));
   return (
@@ -132,11 +142,12 @@ export function RunApply({
       data-testid="run-apply"
       className={cn('flex min-w-0 flex-col gap-2 empty:hidden', className)}
     >
-      {operations.map((operationId) => (
+      {rows.map((row) => (
         <Receipt
-          key={operationId}
+          key={row.operationId}
           sessionId={sessionId}
-          operationId={operationId}
+          operationId={row.operationId}
+          said={row.revert}
           held={held}
           planned={planned}
         />
@@ -164,7 +175,7 @@ export function RunApply({
       {unconfirmed || applying || settling ? null : value && view ? (
         <Plan
           view={view}
-          bare={operations.length === 0}
+          bare={rows.length === 0}
           disabled={busy || plan.state !== 'ready'}
           held={held}
           runNumber={runNumber}
@@ -176,7 +187,7 @@ export function RunApply({
             {t(`planGone.${gone as 'copy_changed' | 'snapshot_unavailable'}`)}
           </p>
         )
-      ) : plan.state === 'failed' ? (
+      ) : plan.state === 'failed' && !refused ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <p role="alert" className="m-0 text-destructive">
             {t('planFailed')}
@@ -187,6 +198,34 @@ export function RunApply({
         </div>
       ) : null}
     </section>
+  );
+}
+
+export function WorktreeApply({
+  sessionId,
+  held,
+  changed,
+  runNumber,
+}: {
+  sessionId: string;
+  held: boolean;
+  changed: string | number;
+  runNumber?: RunNumber | undefined;
+}) {
+  const read = useSessionIntegrations(sessionId, changed);
+  const applies = ('value' in read ? read.value : undefined) ?? [];
+  return (
+    <div className="flex min-w-0 flex-col text-caption empty:hidden">
+      <RunApply
+        sessionId={sessionId}
+        runId={undefined}
+        integrations={applies
+          .map((apply) => ({ operationId: apply.integrationId, state: apply.state }))
+          .reverse()}
+        held={held}
+        runNumber={runNumber}
+      />
+    </div>
   );
 }
 
@@ -459,11 +498,13 @@ function revertTone(state: RunIntegrationRevert['state']) {
 function Receipt({
   sessionId,
   operationId,
+  said,
   held,
   planned,
 }: {
   sessionId: string;
   operationId: string;
+  said: ApplyRow['revert'];
   held: boolean;
   planned: ReadonlySet<string>;
 }) {
@@ -472,7 +513,7 @@ function Receipt({
   const say = useFailureText();
   const { workspaces } = useServices();
   const read = useRunIntegration(sessionId, operationId);
-  const reverting = useRunIntegrationRevert(sessionId, operationId);
+  const reverting = useRunIntegrationRevert(sessionId, operationId, said !== null);
   const [done, setDone] = useState<RunIntegrationRevert | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);

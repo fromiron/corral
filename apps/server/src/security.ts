@@ -145,7 +145,6 @@ export const NAVIGATION_READ_ROUTES = new Set([
   '/api/v1/sessions/triage',
   '/api/v1/projects/:projectId/inbox',
   '/api/v1/inbox',
-  '/api/v1/terminals/attention',
 ]);
 const requestLimits = { read: 1200, write: 120, navigation: 3000 };
 

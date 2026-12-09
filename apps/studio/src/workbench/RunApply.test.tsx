@@ -10,7 +10,7 @@ import type {
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { RunApply } from './RunApply.tsx';
+import { RunApply, WorktreeApply } from './RunApply.tsx';
 import {
   applyReceipt,
   applyRevert,
@@ -53,7 +53,9 @@ interface Server {
   runIntegration: ReturnType<
     typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationReceipt>>
   >;
-  runIntegrationRevert: ReturnType<typeof vi.fn<() => Promise<RunIntegrationRevert>>>;
+  runIntegrationRevert: ReturnType<
+    typeof vi.fn<(sessionId: string, operationId: string) => Promise<RunIntegrationRevert>>
+  >;
   revertRunIntegration: ReturnType<typeof vi.fn<() => Promise<RunIntegrationRevert>>>;
 }
 
@@ -268,6 +270,8 @@ it('reverting takes one press and says what was left as it is', async () => {
     integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'applied', revert: null }],
   });
   expect(view.textContent).toContain('RunResult.receipt.applied{"count":2}');
+  // The result says this apply was never reverted, so no revert receipt is asked for.
+  expect(workspaces.runIntegrationRevert).not.toHaveBeenCalled();
   workspaces.runIntegrationRevert.mockResolvedValue(undone);
   await press(view.querySelector<HTMLElement>('[data-testid="apply-revert"]'));
   expect(workspaces.revertRunIntegration).toHaveBeenCalledExactlyOnceWith('session', 'cmd_1');
@@ -371,4 +375,81 @@ it('a conflict the plan still lists is said once, by the plan, and the receipt k
   ).toEqual([
     'RunResult.outcome.conflictb.tsRunResult.conflict · RunResult.reason.original_changed',
   ]);
+});
+
+// docs/specs/workbench.md: a conversation with no finished run applies its whole worktree.
+async function mountWorktree(
+  workspaces: Server & { integrations: ReturnType<typeof vi.fn> },
+  held = false,
+) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  fixture.services = { workspaces };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanups.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () => root.render(<WorktreeApply sessionId="session" held={held} changed={0} />));
+  await act(async () => {});
+  return container;
+}
+const listed = (integrationId: string, state: string) => ({
+  integrationId,
+  decisionId: `decision_${integrationId}`,
+  state,
+  createdAt: '2026-12-10T00:00:00.000Z',
+  files: [],
+});
+
+it('plans the whole worktree when no run has finished, and shows its applies oldest first', async () => {
+  const workspaces = {
+    ...server({ ...wholeCopyPlan([planFile('own.ts')]), scope: { kind: 'whole_copy' } }),
+    integrations: vi.fn(async () => [listed('cmd_new', 'applied'), listed('cmd_old', 'applied')]),
+  };
+  workspaces.runIntegrationRevert.mockImplementation(async (_session, operationId) =>
+    operationId === 'cmd_old'
+      ? applyRevert('reverted', [{ path: 'own.ts', outcome: 'reverted', reason: null }])
+      : Promise.reject(absent()),
+  );
+  const view = await mountWorktree(workspaces);
+  expect(workspaces.wholeCopyPlan).toHaveBeenCalledWith('session', undefined);
+  // No result bundle covers these applies, so each one's revert is read from its own receipt.
+  expect(workspaces.runIntegrationRevert.mock.calls.map((call) => call[1]).sort()).toEqual([
+    'cmd_new',
+    'cmd_old',
+  ]);
+  expect(receipts(view)).toEqual(['revert:reverted', 'applied']);
+  expect(applyButton(view)?.disabled).toBe(false);
+  await press(applyButton(view));
+  expect(workspaces.applyWholeCopy).toHaveBeenCalledOnce();
+  expect(workspaces.applyWholeCopy.mock.calls[0]?.[1].scope).toEqual({ kind: 'whole_copy' });
+});
+
+it('cannot apply the worktree while a run of the conversation is going', async () => {
+  const workspaces = {
+    ...server(wholeCopyPlan([planFile('own.ts')])),
+    integrations: vi.fn(async () => []),
+  };
+  const view = await mountWorktree(workspaces, true);
+  expect(applyButton(view)?.disabled).toBe(true);
+});
+
+it('offers nothing where the worktree cannot be applied, and a retry only for a failed read', async () => {
+  const refused = {
+    ...server(wholeCopyPlan([])),
+    integrations: vi.fn(async () => []),
+  };
+  refused.wholeCopyPlan.mockRejectedValue(new ApiError(403, 'CAPABILITY_DENIED', 'no worktree'));
+  const quiet = await mountWorktree(refused);
+  expect(quiet.textContent).toBe('');
+  const unread = {
+    ...server(wholeCopyPlan([])),
+    integrations: vi.fn(async () => []),
+  };
+  unread.wholeCopyPlan.mockRejectedValue(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'));
+  const failed = await mountWorktree(unread);
+  expect(failed.querySelector('[role="alert"]')?.textContent).toBe('RunResult.planFailed');
+  expect(named(failed, 'Files.retry')).toBeDefined();
 });

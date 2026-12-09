@@ -31,7 +31,7 @@ import {
   latestChecks,
   resultSummary,
 } from './runResult.ts';
-import { useRunIntegrationRevert, useRunResultBundle } from './runResultData.ts';
+import { useRunResultBundle } from './runResultData.ts';
 import { useChecksVersion } from './workspaceEvents.ts';
 
 const FILES_SHOWN = 8;
@@ -173,7 +173,7 @@ export function RunResult({
             {point ? (
               <div
                 className={cn(
-                  'flex min-w-0',
+                  'flex min-w-0 flex-col gap-2',
                   bundle.source === 'worktree' || bundle.source === 'pr_review'
                     ? null
                     : 'border-border not-first:border-t not-first:pt-3',
@@ -250,14 +250,11 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
     parts.push({
       key: 'applied',
       node:
-        summary.integration === 'applied' ||
-        summary.integration === 'partial' ||
-        summary.integration === 'uncertain' ? (
-          <Applied
-            sessionId={bundle.sessionId}
-            operationId={last.operationId}
-            state={summary.integration}
-          />
+        last.revert &&
+        (summary.integration === 'applied' ||
+          summary.integration === 'partial' ||
+          summary.integration === 'uncertain') ? (
+          <AppliedState said={`revert_${last.revert.state}`} />
         ) : (
           <AppliedState said={summary.integration} />
         ),
@@ -291,20 +288,6 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
       <span className="inline-flex items-center gap-1 whitespace-nowrap">{part.node}</span>
     </Fragment>
   ));
-}
-
-function Applied({
-  sessionId,
-  operationId,
-  state,
-}: {
-  sessionId: string;
-  operationId: string;
-  state: IntegrationState;
-}) {
-  const reverting = useRunIntegrationRevert(sessionId, operationId);
-  const revert = 'value' in reverting ? reverting.value : undefined;
-  return <AppliedState said={revert ? `revert_${revert.state}` : state} />;
 }
 
 function AppliedState({

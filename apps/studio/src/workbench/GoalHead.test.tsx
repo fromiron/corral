@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
 import type { ConversationGoalHead, GoalControl } from '@corral/contracts';
+import type { RunSummary } from '@corral/core';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -60,10 +61,12 @@ const finished = (
 function Head({
   head,
   revision,
+  runStatus,
   onChange,
 }: {
   head: ConversationGoalHead;
   revision: number;
+  runStatus?: RunSummary['status'];
   onChange: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -71,6 +74,7 @@ function Head({
     <GoalHead
       sessionId="session"
       goal={head}
+      runStatus={runStatus}
       revision={revision}
       open={open}
       onOpenChange={setOpen}
@@ -103,8 +107,12 @@ async function mount(
     await act(async () => root.unmount());
     container.remove();
   });
-  const render = (next: ConversationGoalHead, revision = 3) =>
-    act(async () => root.render(<Head head={next} revision={revision} onChange={onChange} />));
+  const render = (next: ConversationGoalHead, revision = 3, runStatus?: RunSummary['status']) =>
+    act(async () =>
+      root.render(
+        <Head head={next} revision={revision} runStatus={runStatus} onChange={onChange} />,
+      ),
+    );
   await render(head);
   await act(async () => {});
   return { container, goalHistory, controlGoal, onChange, render };
@@ -147,6 +155,21 @@ it.each([
   expect(Boolean(stop(view.container))).toBe(phase !== 'stopped');
   expect(Boolean(clear())).toBe(phase === 'stopped');
 });
+
+it.each([['awaiting_user'], ['paused'], ['interrupted']] as const)(
+  'a working goal whose run is %s says the run’s state, not that it is working',
+  async (status) => {
+    const view = await mount(goal());
+    await view.render(goal(), 3, status);
+    expect(view.container.textContent).toContain(`Presence.state.${status}`);
+    expect(view.container.textContent).not.toContain('Goal.state.working');
+    // A running run, or a goal past working, keeps the goal's own word.
+    await view.render(goal(), 3, 'running');
+    expect(view.container.textContent).toContain('Goal.state.working');
+    await view.render(goal({ phase: 'judging' }), 3, status);
+    expect(view.container.textContent).toContain('Goal.state.judging');
+  },
+);
 
 it('leaves nothing to press where stop stood once the goal ends', async () => {
   const view = await mount(goal());

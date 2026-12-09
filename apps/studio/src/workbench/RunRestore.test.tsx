@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
-import type { BundlePoint, CheckpointRestorePlan } from '@corral/contracts';
+import type { BundlePoint, CheckpointRestore, CheckpointRestorePlan } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -38,7 +38,10 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mount(workspaces: Record<string, unknown> = {}, at: BundlePoint = point) {
+async function mount(
+  workspaces: Record<string, unknown> = {},
+  at: BundlePoint & { latestRestore?: CheckpointRestore | null } = point,
+) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const api = {
     planCheckpointRestore: vi.fn(async () => planOf()),
@@ -182,4 +185,33 @@ it('an original-folder run names its target, what it leaves alone, and a partial
   expect(f.dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
     messages.Checkpoints.restoreState.partial,
   );
+});
+
+const restoredAs = (state: CheckpointRestore['state']): CheckpointRestore => ({
+  operationId: 'restore_1',
+  checkpointId: 'before',
+  beforeCheckpointId: null,
+  from: 'c'.repeat(40),
+  to: 'a'.repeat(40),
+  state,
+  createdAt: '2026-12-10T00:00:00.000Z',
+});
+
+it('says the run was already restored in place of the action, as it reads on every visit', async () => {
+  await mount({}, { ...point, latestRestore: restoredAs('applied') });
+  expect(document.querySelector('[data-testid="run-restored"]')?.textContent).toBe(
+    M.done.workingCopy.replace('{run}', 'Run #2'),
+  );
+  expect(document.querySelector('[data-testid="run-restore"]')).toBeNull();
+});
+
+it('says a partial or unknown last restore and keeps the action', async () => {
+  await mount({}, { ...point, latestRestore: restoredAs('uncertain') });
+  expect(document.body.textContent).toContain(
+    messages.Checkpoints.restoreResult.replace(
+      '{state}',
+      messages.Checkpoints.restoreState.uncertain,
+    ),
+  );
+  expect(document.querySelector('[data-testid="run-restore"]')).not.toBeNull();
 });

@@ -8,14 +8,13 @@ import {
 import { Button, cn, fontWeights, useSize } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useBinding } from '../../pages/FilesViews.tsx';
 import { sessionRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
-import { AdviceArrival } from '../adviceArrival.ts';
 import { BranchDraftOrigin, BranchHistoryTurn } from '../BranchDraftHistory.tsx';
-import { ChatView, placeChatRow } from '../ChatView.tsx';
+import { ChatView } from '../ChatView.tsx';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
 import type { FileReference } from '../FilePanel.tsx';
@@ -211,27 +210,8 @@ export function WorkTab({
   const messageId = returning
     ? rowOf(returning.runId)
     : ((linkedMessage && placement.emptyFor.get(linkedMessage)) ?? linkedMessage);
-  // A person who came to read an advice: its run's row is brought into the window, unmarked, and
-  // opens the advice itself (RunMessage). A run with no row here lets the arrival go once the
-  // session's runs are listed (one started elsewhere joins as its own row).
-  const arrival = useContext(AdviceArrival);
-  const arrivalRow = arrival ? rowOf(arrival.runId) : undefined;
-  const placedArrival = useRef<number | null>(null);
-  useEffect(() => {
-    if (!arrival || placedArrival.current === arrival.key) return;
-    if (!arrivalRow) {
-      if (runsListed) {
-        placedArrival.current = arrival.key;
-        arrival.done();
-      }
-      return;
-    }
-    placedArrival.current = arrival.key;
-    // A run whose row the conversation does not draw has nothing to open.
-    if (!placeChatRow(session.sessionId, arrivalRow, 0)) arrival.done();
-  }, [arrival, arrivalRow, runsListed, session.sessionId]);
   return (
-    <AdviceArrival.Provider value={arrival}>
+    <>
       {/* The conversation's one selection listener; its toolbar floats over the rows. */}
       {workspaceId ? (
         <ReplySelection
@@ -253,6 +233,7 @@ export function WorkTab({
               <GoalHead
                 sessionId={session.sessionId}
                 goal={session.goal}
+                runStatus={runs.find((run) => run.runId === session.goal?.currentRunId)?.status}
                 revision={session.goalRevision ?? 0}
                 open={goalOpen}
                 onOpenChange={setGoalOpen}
@@ -442,6 +423,6 @@ export function WorkTab({
         runOnly={placement.runOnly}
         revision={artifactMetadataVersion}
       />
-    </AdviceArrival.Provider>
+    </>
   );
 }

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { LatestRunApply, type RunNumber } from '../../workbench/RunApply.tsx';
+import { LatestRunApply, type RunNumber, WorktreeApply } from '../../workbench/RunApply.tsx';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
 const pinnedActions =
@@ -141,7 +141,7 @@ export function DecisionPanel({
     focusNext.current = true;
     await reload();
   };
-  const applies = linked && !review && Boolean(runId);
+  const applies = linked && !review;
   const pinned = barSlot !== undefined;
 
   const bar = (
@@ -231,6 +231,13 @@ export function DecisionPanel({
           <LatestRunApply
             sessionId={sessionId}
             runId={runId}
+            held={active}
+            changed={changed}
+            runNumber={runNumber}
+          />
+        ) : linked && !review ? (
+          <WorktreeApply
+            sessionId={sessionId}
             held={active}
             changed={changed}
             runNumber={runNumber}

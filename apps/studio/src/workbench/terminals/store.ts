@@ -124,6 +124,7 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
   const selectionListeners = new Map<string, { dispose(): void }>();
   type Frame = { kind: 'input'; data: string } | { kind: 'resize'; cols: number; rows: number };
   const queues = new Map<string, { frames: Frame[]; bytes: number; running: boolean }>();
+  const retries = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
   const get = (id: string) => state.getState().terminals[id];
   const patch = (id: string, change: Partial<TerminalBuffer>) => {
@@ -475,10 +476,29 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
               ...(pending ? { inputUnknown: true } : {}),
               error: errorMessage(error),
             });
+            retryLater(id);
           },
         },
       ),
     );
+  }
+  function retryLater(id: string) {
+    if (disposed || retries.has(id)) return;
+    retries.set(
+      id,
+      setTimeout(() => {
+        retries.delete(id);
+        if (get(id)?.connection === 'disconnected') void store.reconnect(id);
+      }, 10_000),
+    );
+  }
+  const resumeAll = () => {
+    for (const [id, value] of Object.entries(state.getState().terminals))
+      if (value.connection === 'disconnected') void store.reconnect(id);
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', resumeAll);
+    window.addEventListener('focus', resumeAll);
   }
   async function controlled(id: string, action: 'claim' | 'release', takeover = false) {
     const value = get(id);
@@ -607,6 +627,8 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
     async reconnect(id) {
       const value = get(id);
       if (!value || value.connection === 'unavailable') return;
+      clearTimeout(retries.get(id));
+      retries.delete(id);
       streams.get(id)?.();
       streams.delete(id);
       await applying.get(id);
@@ -790,6 +812,12 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
       selectionListeners.clear();
       for (const stop of streams.values()) stop();
       for (const runtime of runtimes.values()) runtime.dispose();
+      for (const timer of retries.values()) clearTimeout(timer);
+      retries.clear();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', resumeAll);
+        window.removeEventListener('focus', resumeAll);
+      }
       streams.clear();
       runtimes.clear();
       queues.clear();

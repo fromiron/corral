@@ -384,6 +384,28 @@ it('copies the address of the Brief reader from the more menu', async () => {
   );
   await act(async () => item?.click());
   expect(writeText).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}/review/session`);
+  const said = [...view.container.querySelectorAll('[role="status"]')].map((n) => n.textContent);
+  expect(said).toContain('ProofBrief.linkCopied');
+  expect(view.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('says in one line under the head when the link could not be copied', async () => {
+  const writeText = vi.fn(async () => Promise.reject(new Error('denied')));
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  cleanups.push(async () => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+  const view = await mount({ review: {} });
+  await openMore(view);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+    row.textContent?.includes('ProofBrief.copyLink'),
+  );
+  await act(async () => item?.click());
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'ProofBrief.copyLinkFailed',
+  );
+  const said = [...view.container.querySelectorAll('[role="status"]')].map((n) => n.textContent);
+  expect(said).not.toContain('ProofBrief.linkCopied');
 });
 
 it("shows the setup and only the original folder's checkpoints on Checkpoints while there is no worktree, and keeps the sub-views and the Git view", async () => {

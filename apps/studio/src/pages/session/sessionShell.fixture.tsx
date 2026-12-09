@@ -447,7 +447,6 @@ function serverParts(sessionId: string, projectId: string, options: TerminalOpti
   let lost: { operationId: string; made: TerminalView | null } | null = null;
   let createHold: Gated<void> | null = null;
   const terminals = {
-    attention: async () => [],
     list: async () => {
       lists += 1;
       if (listHold) await listHold.promise;

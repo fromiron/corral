@@ -21,7 +21,9 @@ type View =
 
 const CHANGE = { A: 'restored', D: 'removed' } as const;
 
-export function restorePointOf(bundle: RunResultBundle | undefined): BundlePoint | null {
+type RestorePoint = BundlePoint & { latestRestore?: CheckpointRestore | null };
+
+export function restorePointOf(bundle: RunResultBundle | undefined): RestorePoint | null {
   if (!bundle?.restorePoint || bundle.changes.kind === 'unavailable') return null;
   return bundle.changes.files.length ? bundle.restorePoint : null;
 }
@@ -33,7 +35,7 @@ export function RunRestore({
 }: {
   sessionId: string;
   name: string;
-  point: BundlePoint;
+  point: RestorePoint;
 }) {
   const { workspaces } = useServices();
   const t = useTranslations('Checkpoints');
@@ -43,6 +45,7 @@ export function RunRestore({
   const trigger = useRef<HTMLButtonElement>(null);
   if (!workspaces) return null;
   const target = point.target === 'original' ? 'original' : 'workingCopy';
+  const last = point.latestRestore?.state;
   const read = async () => {
     setBusy(true);
     try {
@@ -88,17 +91,29 @@ export function RunRestore({
   );
   return (
     <>
-      <Button
-        variant="tertiary"
-        leadingIcon={History}
-        className="self-start"
-        data-testid="run-restore"
-        ref={trigger}
-        loading={busy && !open}
-        onClick={() => void read()}
-      >
-        {t('run.action')}
-      </Button>
+      {last === 'partial' || last === 'uncertain' ? (
+        <p role="status" className="m-0 text-warning">
+          {t('restoreResult', { state: t(`restoreState.${last}`) })}
+        </p>
+      ) : null}
+      {last === 'applied' ? (
+        <p role="status" data-testid="run-restored" className="m-0 flex items-center gap-1.5">
+          <History aria-hidden size={14} className="shrink-0 text-muted-foreground" />
+          {t(`run.done.${target}`, { run: name })}
+        </p>
+      ) : (
+        <Button
+          variant="tertiary"
+          leadingIcon={History}
+          className="self-start"
+          data-testid="run-restore"
+          ref={trigger}
+          loading={busy && !open}
+          onClick={() => void read()}
+        >
+          {t('run.action')}
+        </Button>
+      )}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="flex max-w-lg flex-col gap-4 p-6" finalFocus={trigger}>
           <DialogTitle>{t('run.title', { run: name })}</DialogTitle>

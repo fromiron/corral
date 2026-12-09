@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { VerificationResultView, WorkspaceBindingView } from '@corral/client';
+import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -45,12 +45,14 @@ async function mount(
   verify = vi.fn(async () => ({})),
   folderFailed?: string,
   readFailureSaid = false,
+  services: Record<string, unknown> = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.services = {
     mode: 'server',
     workspaceId: 'host',
     workspaces: { verifications: async () => results, verify },
+    ...services,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -245,7 +247,80 @@ it('runs a check from its own row once it has one, and from the bar above until 
   expect(named(container, 'Files.runCheck:Lint')).toHaveLength(1);
   expect(row?.contains(named(container, 'Files.runCheck:Lint')[0] ?? null)).toBe(false);
   await act(async () => rowRun[0]?.click());
-  expect(verify).toHaveBeenCalledWith('session', 'readme');
+  expect(verify).toHaveBeenCalledWith('session', 'readme', undefined);
+});
+
+// docs/specs/workbench.md: a check held for its one launch's review is reviewed and run from here.
+const heldCheck = () =>
+  new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Review the repository content.', {
+    recovery: { kind: 'review_repository_trust' },
+    reviewRef: 'review_1',
+    operationId: 'op_1',
+  });
+const readmeCheck = [{ id: 'readme', name: 'README has a title', argv: ['node'], timeoutMs: 1000 }];
+const buttonNamed = (name: string) =>
+  [...document.querySelectorAll('button')].find(
+    (button) => (button.getAttribute('aria-label') ?? button.textContent) === name,
+  );
+
+it('reviews the one launch a check is held for, then runs that check again under the same operation', async () => {
+  const verify = vi
+    .fn<(...args: unknown[]) => Promise<object>>()
+    .mockRejectedValueOnce(heldCheck())
+    .mockResolvedValue({});
+  const review = {
+    state: 'trusted',
+    diskHash: 'c'.repeat(64),
+    pendingLaunches: [
+      {
+        reviewRef: 'review_1',
+        sessionId: 'session',
+        entryKey: 'check:readme',
+        command: ['node', 'check.js'],
+        tree: 'e'.repeat(40),
+        digest: 'd'.repeat(64),
+        owner: { operationId: 'op_1' },
+        state: 'pending',
+      },
+    ],
+  };
+  const automation = {
+    reviewSharedConfig: vi.fn(async () => review),
+    trustReviewSharedConfig: vi.fn(async () => review),
+  };
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const container = await mount([], readmeCheck, verify, undefined, false, { automation });
+  await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+  expect(container.textContent).toContain('Checks.needsReview');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => buttonNamed('Checks.review')?.click());
+  await act(async () => {});
+  expect(document.body.textContent).toContain('node check.js');
+  await act(async () => buttonNamed('SharedConfig.dialog.trust')?.click());
+  await act(async () => {});
+  expect(automation.trustReviewSharedConfig).toHaveBeenCalledWith('session', 'c'.repeat(64), {
+    reviewRef: 'review_1',
+    decision: 'approve',
+  });
+  expect(verify).toHaveBeenLastCalledWith('session', 'readme', 'op_1');
+  expect(container.textContent).not.toContain('Checks.needsReview');
+  expect(buttonNamed('SharedConfig.dialog.trust')).toBeUndefined();
+});
+
+it('says a refusal with no launch to review in one line of its own words, offering no review', async () => {
+  const verify = vi.fn<(...args: unknown[]) => Promise<object>>().mockRejectedValue(
+    new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Trust the repository first.', {
+      recovery: { kind: 'review_repository_trust' },
+    }),
+  );
+  const container = await mount([], readmeCheck, verify);
+  await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Errors.trust');
+  expect(buttonNamed('Checks.review')).toBeUndefined();
 });
 
 it('shows a record command with the quoting a shell needs to read the same arguments', async () => {

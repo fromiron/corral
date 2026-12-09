@@ -561,7 +561,6 @@ describe('local security boundary', () => {
         '/projects/default/inbox',
         '/inbox',
         '/sessions/triage',
-        '/terminals/attention',
       ];
       const urls = [
         ...indexes,

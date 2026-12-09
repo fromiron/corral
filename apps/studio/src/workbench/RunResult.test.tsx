@@ -5,13 +5,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
-import {
-  applyRevert,
-  bundleCheck,
-  planFile,
-  resultBundle,
-  wholeCopyPlan,
-} from './runResult.fixture.ts';
+import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
 import { CHECKS_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
@@ -273,9 +267,7 @@ it('does not call an apply that was reverted applied', async () => {
       ],
     }),
   );
-  workspaces.runIntegrationRevert.mockResolvedValue(
-    applyRevert('reverted', [{ path: 'src/app.ts', outcome: 'reverted', reason: null }]),
-  );
+  // The summary takes the revert from the result itself, whatever its receipt read says.
   const { container } = await mount(workspaces);
   expect(container.querySelector('[data-testid="run-result-applied"]')?.textContent).toBe(
     'RunResult.state.revert_reverted',

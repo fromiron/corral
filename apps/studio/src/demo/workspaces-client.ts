@@ -32,7 +32,9 @@ export function createDemoWorkspaces(
     throw new Error('File editing requires the local server.');
   };
   const noGit = async (): Promise<never> => {
-    throw new Error('Git inspection requires the local server.');
+    throw new ApiError(501, 'COMMAND_NOT_SUPPORTED', 'Git inspection requires the local server.', {
+      reason: 'server_required',
+    });
   };
   const noTasks = async (): Promise<never> => {
     throw new Error('Development tasks require the local server.');

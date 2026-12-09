@@ -201,10 +201,21 @@ async function mount({
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const stores = new Map<string, RunFixture>();
   const releases: string[] = [];
+  const perProject = vi.fn(inbox);
+  // The server's one global read: every project's items, each stamped with its project.
+  const allInbox = vi.fn(async () =>
+    (
+      await Promise.all(
+        projects.map(async ({ projectId }) =>
+          (await perProject(projectId)).map((listed) => ({ ...listed, projectId })),
+        ),
+      )
+    ).flat(),
+  );
   const services = {
     repository: { listProjects: vi.fn(async () => projects) },
     transport: { listRuns: vi.fn(async () => runs) },
-    workspaces: { inbox: vi.fn(inbox) },
+    workspaces: { inbox: perProject, allInbox },
     runFor: vi.fn((runId: string) => {
       let run = stores.get(runId);
       if (!run) {
@@ -522,40 +533,38 @@ it('never brings back a handled item from a reply that was already on its way', 
   });
   await flush();
   expect(rowButton('Fix login')).toBeUndefined();
-  expect(replies).toHaveLength(3);
+  // The read asked after the answer leaves once the earlier one is back.
+  expect(replies).toHaveLength(2);
   await act(async () => replies[1]?.resolve([decisionA, decisionB]));
   await flush();
   expect(rowButton('Fix login')).toBeUndefined();
   expect(rowButton('Ship it')).toBeDefined();
+  expect(replies).toHaveLength(3);
   await act(async () => replies[2]?.resolve([decisionB]));
   await flush();
   expect(rowButton('Fix login')).toBeUndefined();
   expect(rowButton('Ship it')).toBeDefined();
 });
 
-it('shows a failed project’s retry in its own place and keeps the other projects’ items', async () => {
-  let alphaFails = true;
-  const { container, services, rowButton, click, buttonIn } = await mount({
+it('says once that the list could not be read, keeps what it last read and clears on the next read', async () => {
+  let fails = false;
+  const { container, rowButton, refocus } = await mount({
     projects: [ALPHA, BETA],
     inbox: async (projectId) => {
-      if (projectId === 'beta') return [queuedC];
-      if (alphaFails) throw new Error('offline');
-      return [decisionA];
+      if (fails) throw new Error('offline');
+      return projectId === 'alpha' ? [decisionA] : [queuedC];
     },
   });
   expect(rowButton('Write docs')).toBeDefined();
+  fails = true;
+  await refocus();
   const alerts = [...container.querySelectorAll<HTMLElement>('[role="alert"]')];
   expect(alerts).toHaveLength(1);
-  expect(alerts[0]?.textContent).toContain('Alpha');
-  expect(alerts[0]?.textContent).not.toContain('Beta');
-  const betaReads = () =>
-    services.workspaces.inbox.mock.calls.filter(([projectId]) => projectId === 'beta').length;
-  const before = betaReads();
-  alphaFails = false;
-  await click(buttonIn(alerts[0] ?? null, 'Try again'));
-  expect(betaReads()).toBe(before);
+  expect(alerts[0]?.textContent).toBe(en.Sessions.reviewLoadFailed);
   expect(rowButton('Fix login')).toBeDefined();
   expect(rowButton('Write docs')).toBeDefined();
+  fails = false;
+  await refocus();
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
@@ -649,6 +658,12 @@ it('names a paused run on its row and offers resuming it alone, keeping it until
   const row = rowButton('Hold the release')?.closest('[role="listitem"]');
   expect(row?.querySelector('[data-slot="card-description"]')?.textContent).toBe('Paused · Run #1');
   await click(rowButton('Hold the release'));
+  // Its run opens without the response area: resuming is done here.
+  expect(
+    [...(detail()?.querySelectorAll('a') ?? [])]
+      .find((link) => link.textContent === 'Open run')
+      ?.getAttribute('href'),
+  ).toBe('/sessions/s_e?panel=run&view=run&run=run_e');
   const run = stores.get('run_e');
   await act(async () =>
     run?.store.setState({ projection: { ...emptyProjection('run_e'), status: 'paused' } }),
@@ -798,18 +813,19 @@ it('says the list is loading until the first read settles, and not on later read
   expect(loading()).toBeUndefined();
 });
 
-it('shows the empty state and asks again only when the window regains focus', async () => {
+it('reads the list again every five seconds, as the Needs you badge does', async () => {
   vi.useFakeTimers();
-  const { container, services, refocus } = await mount({ inbox: async () => [] });
+  const { container, services } = await mount({ inbox: async () => [] });
   expect(container.textContent).toContain('All quiet in the Corral');
-  const reads = services.workspaces.inbox.mock.calls.length;
-  expect(reads).toBe(1);
+  expect(services.workspaces.allInbox).toHaveBeenCalledTimes(1);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(4_999);
   });
-  expect(services.workspaces.inbox).toHaveBeenCalledTimes(reads);
-  await refocus();
-  expect(services.workspaces.inbox).toHaveBeenCalledTimes(reads + 1);
+  expect(services.workspaces.allInbox).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(services.workspaces.allInbox).toHaveBeenCalledTimes(2);
 });
 
 // A decision's detail is the run's one response area, as the conversation's needed-now tray draws
