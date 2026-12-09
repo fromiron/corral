@@ -34,7 +34,7 @@
 | GET /runs/:id/events?after=N | cursor | commit된 domain events의 SSE; token frames 별도 type |
 | GET /runs/:id/artifact-versions/:versionId | — | 현재 조회 가능한 본문은 `{text}`. 기록된 ID지만 본문 수명이 끝나 조회할 수 없으면 HTTP 200 `{text:null, bodyAvailable:false}`를 반환한다. 실행 중 발견한 참조가 조회 전에 해제돼도 정상적인 부재로 처리하며, 없는 Run·다른 Run·알 수 없는 ID는 404다 |
 | POST /runs/:id/commands | `packages/contracts/generated/command.schema.json` | accepted receipt 또는 4xx; HTTP202는 적용 완료가 아님 |
-| POST /runs/:id/executions/:executionId/opened | — | 204. 그 실행 행을 사람이 열어 본 시각을 기록한다(그때까지 전달하지 못한 [Outrider](features/advisor.md)의 조언이 [확인 필요](features/inbox.md)에서 빠진다. 그 뒤에 남은 조언은 다시 항목이 되고, 다시 부르면 시각을 새로 적는다). 모르는 실행 단위는 404 |
+| POST /runs/:id/executions/:executionId/opened | — | 204. 실행 행에서 사람이 조언을 읽은 시각을 기록한다. 결과 묶음의 personRead에 반영하며 모르는 실행 단위는 404다 |
 | GET /runs/:id/commands/:commandId | — | command 상태·관련 events·적용 scope |
 | GET /runs/:id/artifacts/:artifactId/versions/:version | — | 현재 보관 중인 본문·생성/읽기/지시/검토 경로. 해제된 본문은 조회 불가 |
 | GET /model-profiles | — | public profileId·지원 capability·keyConfigured, secret 없음 |
@@ -181,7 +181,7 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | GET /sessions/:id/integration-plan?runId= | — | 승인 전 [사본 전체 계획](#실행-범위의-원본-반영) |
 | POST /sessions/:id/integrations · GET /sessions/:id/integrations/:operationId | 실행 범위 명령 / — | 한 번에 승인·반영하고 같은 작업 ID로 결과를 읽음 |
 | GET·POST /sessions/:id/integrations, POST …/:integrationId/revert | `{decisionId}` | 원본 폴더 반영·되돌리기, 파일별 결과 |
-| GET /projects/:id/inbox | — | 사람이 처리할 항목(결정 대기·대기열·결과 모르는 쓰기·반영 문제·검증 실패·검토 뒤 쓰기). `kind: uncertain_terminal`은 현재 세션·binding·사본 세대와 일치하며 종료 미확인 writer를 보유한 터미널이고 `terminalId`를 포함한다. 이 식별자는 제어 화면 탐색용이며 명령 권한이 아니다. 다른 kind는 `terminalId`를 갖지 않는다. |
+| GET /inbox · GET /projects/:id/inbox | — | [확인 필요](features/inbox.md) 행의 전역 목록 또는 프로젝트 부분집합. 각 행은 `projectId, sessionId, sessionTitle, kind, runId, detail`을 가진다. decision은 runId와 일시정지일 때만 detail='paused', uncertain_write는 detail에 십진 건수, uncertain_terminal만 terminalId를 담는다. 그 밖의 runId·detail은 null이다. |
 | GET /projects/:id/session-evidence | — | 보관하지 않은 세션마다 가장 최근 검사·검토 판단·반영 기록의 요약. 읽기 전용이며 필드와 규칙은 [세션 증거 요약](features/session-evidence.md)이 정한다. 요청 본문·경로·검사 출력·판단 메모를 담지 않는다. |
 | GET /terminals/attention | — | 인증된 현재 서버의 보관되지 않은 프로젝트·세션에서 `uncertain_terminal` 항목만 조회한다. 위 인박스와 같은 현재 writer·대상 검증을 사용하고 경로·프로세스 정보·터미널 출력은 포함하지 않는다. 사이드바가 다른 프로젝트의 막힌 세션도 표시하기 위한 읽기이며 복구를 실행하지 않는다. |
 | POST /projects | `{name, description?}` | 폴더 없는 새 프로젝트(이름 1–80자, 같은 이름 허용) |
