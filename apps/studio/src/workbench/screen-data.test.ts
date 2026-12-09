@@ -20,6 +20,7 @@ import { useQueueSteering } from './queueSteeringData.ts';
 import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
 import { useScheduleOccurrences } from './scheduleData.ts';
+import { useSessionSearch } from './searchData.ts';
 import { useServerApi } from './useServerApi.ts';
 import { useWorkflowDefaults } from './workflowDefaults.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
@@ -375,4 +376,33 @@ it('proposes a commit message only on request and keeps its operation, staged in
       controller.signal,
     ]),
   );
+});
+
+it('only searches when asked and preserves private transcript scope and the selected results page', async () => {
+  const empty = await observe(() => useSessionSearch(null));
+  expect(empty()).toEqual({ state: 'ready', value: null });
+  expect(fetch).not.toHaveBeenCalled();
+  const request = {
+    query: 'answer',
+    projectId: 'p/1',
+    includeTranscript: true,
+    includeArchived: false,
+    offset: 40,
+  };
+  fetch.mockImplementation(async (url) =>
+    String(url) === '/api/v1/session'
+      ? Response.json({ csrfToken: 'fixture' })
+      : Response.json({ indexVersion: 1, scope: 'private_transcript', total: 0, hits: [] }),
+  );
+  const result = await observe(() => useSessionSearch(request));
+  expect(result()).toMatchObject({
+    state: 'ready',
+    value: { scope: 'private_transcript', hits: [] },
+  });
+  const [url, init] = fetch.mock.calls.at(-1)!;
+  expect([url, init?.method, JSON.parse(String(init?.body))]).toEqual([
+    '/api/v1/sessions/search',
+    'POST',
+    request,
+  ]);
 });
