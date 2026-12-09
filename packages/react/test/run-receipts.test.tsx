@@ -509,7 +509,7 @@ describe('a command’s name', () => {
     expect(document.body.textContent).not.toContain('Whole-run command');
   });
 
-  it('names a refused cancel of one execution by its role and task, in the head and its Reins, never as the run’s stop; an accepted or applied one leaves no receipt', () => {
+  it('names a refused cancel of one execution by its role and task, once, in the run’s head, never as the run’s stop; an accepted or applied one leaves no receipt', () => {
     const projection = { ...emptyProjection('run_receipts'), status: 'running' as const };
     projection.executions = {
       exec_1: { executionId: 'exec_1', nodeId: 'helper', taskId: 'task_1', status: 'active' },
@@ -549,14 +549,13 @@ describe('a command’s name', () => {
         <Open />
       </IntlProvider>,
     );
-    for (const place of ['head', 'reins']) {
-      const scope = within(screen.getByTestId(place));
-      expect(words(scope.getByTestId('receipt-cmd_refused'))).toContain(
-        'Cancel: Helper · Sources for part 1 · Rejected',
-      );
-      expect(scope.queryByTestId('receipt-cmd_accepted')).toBeNull();
-      expect(scope.queryByTestId('receipt-cmd_applied')).toBeNull();
-    }
+    expect(words(screen.getByTestId('receipt-cmd_refused'))).toContain(
+      'Cancel: Helper · Sources for part 1 · Rejected',
+    );
+    expect(screen.getByTestId('head')).toContainElement(screen.getByTestId('receipt-cmd_refused'));
+    expect(screen.getByTestId('reins')).toHaveTextContent('');
+    expect(screen.queryByTestId('receipt-cmd_accepted')).toBeNull();
+    expect(screen.queryByTestId('receipt-cmd_applied')).toBeNull();
     expect(screen.getByTestId('open')).toHaveTextContent('true');
     expect(document.body.textContent).not.toContain(messages.Reins.cancelRun);
     expect(document.body.textContent).not.toContain('Command · Cancel');

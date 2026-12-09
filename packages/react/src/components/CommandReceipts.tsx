@@ -60,8 +60,7 @@ const cancelOfOne = (receipt: Receipt, types: CommandTypes) =>
   !receipt.target.startsWith('run:');
 
 function listed(receipt: Receipt, target: string, types: CommandTypes, openOnly: boolean) {
-  if (cancelOfOne(receipt, types))
-    return receipt.error !== undefined && (receipt.target === target || target.startsWith('run:'));
+  if (cancelOfOne(receipt, types)) return receipt.error !== undefined && target.startsWith('run:');
   return receipt.target === target && (!openOnly || isOpen(receipt));
 }
 

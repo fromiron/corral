@@ -367,7 +367,10 @@ export function ComposerActivity({
                       icon
                       session={store}
                       executionId={role.id}
-                      name={[role.name, projection?.tasks[delegated.taskId]?.label]
+                      name={[
+                        role.place ? role.name.slice(0, -role.place.length) : role.name,
+                        projection?.tasks[delegated.taskId]?.label,
+                      ]
                         .filter(Boolean)
                         .join(' · ')}
                     />
