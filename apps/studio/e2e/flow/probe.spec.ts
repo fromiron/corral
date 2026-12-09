@@ -1,5 +1,11 @@
 import { expect, type Page, test } from '@playwright/test';
-import { countVisibleLabels, createProbe, duplicateLabels, waitForStill } from './probe.ts';
+import {
+  countVisibleLabels,
+  createProbe,
+  duplicateLabels,
+  shiftedByResultLine,
+  waitForStill,
+} from './probe.ts';
 
 // The probe on small synthetic pages: no server, no app code.
 
@@ -90,6 +96,84 @@ test('items are followed by value across node swaps; vanished values are lost', 
   expect(result.items.find((item) => item.kind === 'part')?.id).toBe(
     'data-chat-item=a/data-chat-part=p1',
   );
+});
+
+const runPage = `
+<style>
+  body { margin: 0 } ol { margin: 0; padding: 0; list-style: none }
+  section { display: flex; flex-direction: column; gap: 12px }
+  [data-chat-item] { min-height: 40px } [data-testid="run-result"] { height: 16px }
+</style>
+<ol>
+  <li data-chat-item="ended"><section><p data-chat-part="answer">answer</p></section></li>
+  <li data-chat-item="next">next</li>
+  <li data-chat-item="last">last</li>
+</ol>
+<div data-testid="chat-composer"><textarea></textarea></div>`;
+
+const addResultLine = (tab: Page, item: string) =>
+  tab.evaluate((item) => {
+    const line = document.createElement('div');
+    line.dataset.testid = 'run-result';
+    document.querySelector(`[data-chat-item="${item}"] section`)?.append(line);
+  }, item);
+
+const nextFrames = (tab: Page) =>
+  tab.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+
+test('a result line that first appears lets the items below it go down once by its height', async ({
+  page: tab,
+}) => {
+  await tab.setContent(runPage);
+  const probe = createProbe(tab);
+  await probe.start('result line');
+  await addResultLine(tab, 'ended');
+  const result = await probe.stop();
+  const shift = (id: string) => result.items.find((item) => item.id === id);
+  for (const id of ['data-chat-item=next', 'data-chat-item=last']) {
+    expect(shift(id)).toMatchObject({
+      finalContainerShiftYPx: 28,
+      steps: 1,
+      resultLineAbovePx: 28,
+      resultLinesAbove: 1,
+    });
+    expect(shiftedByResultLine(shift(id) as never)).toBe(true);
+  }
+  expect(shift('data-chat-item=ended')?.resultLinesAbove).toBe(0);
+  expect(shift('data-chat-item=ended/data-chat-part=answer')?.resultLinesAbove).toBe(0);
+});
+
+test('any other move below a new result line, or a line already there growing, is still a move', async ({
+  page: tab,
+}) => {
+  await tab.setContent(runPage);
+  let probe = createProbe(tab);
+  await probe.start('result line and more');
+  await addResultLine(tab, 'ended');
+  await nextFrames(tab);
+  await tab.evaluate(() =>
+    document
+      .querySelector<HTMLElement>('[data-chat-item="last"]')
+      ?.style.setProperty('margin-top', '5px'),
+  );
+  let result = await probe.stop();
+  const last = result.items.find((item) => item.id === 'data-chat-item=last');
+  expect(last).toMatchObject({ finalContainerShiftYPx: 33, steps: 2 });
+  expect(shiftedByResultLine(last as never)).toBe(false);
+
+  probe = createProbe(tab);
+  await probe.start('line already there');
+  await tab.evaluate(() =>
+    document
+      .querySelector<HTMLElement>('[data-testid="run-result"]')
+      ?.style.setProperty('height', '44px'),
+  );
+  result = await probe.stop();
+  const next = result.items.find((item) => item.id === 'data-chat-item=next');
+  expect(next).toMatchObject({ finalContainerShiftYPx: 28, resultLinesAbove: 0 });
+  expect(shiftedByResultLine(next as never)).toBe(false);
 });
 
 test('nothing tracked and no edges read as null, not 0', async ({ page: tab }) => {
