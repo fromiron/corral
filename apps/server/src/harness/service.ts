@@ -54,7 +54,7 @@ import {
   type RoleSkillRef,
   WorkTool,
 } from '@corral/contracts';
-import { grantPolicyIdentity } from '@corral/core';
+import { corralRoster, grantPolicyIdentity } from '@corral/core';
 import {
   type Db,
   hasReviewOrigin,
@@ -1303,20 +1303,33 @@ export class HarnessService {
       .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
       .get(sessionId);
     if (!original || !session) return null;
+    const borrowed = roleId.startsWith('team_') ? definition.sourceTeam : undefined;
     const saved = this.db
       .prepare<
         [string],
         { definition_json: string }
       >(`SELECT v.definition_json FROM corrals c JOIN definition_versions v
       ON v.corral_id=c.id AND v.revision=c.definition_revision WHERE c.id=?`)
-      .get(definition.id);
-    const authored = saved
-      ? CorralDefinition.parse(JSON.parse(saved.definition_json)).roles.find(
-          (item) => item.id === roleId,
-        )
-      : original;
-    if (!authored) return null;
-    const target = this.projectMcp.target(definition, roleId, sessionId, !!saved);
+      .get(borrowed?.corralId ?? definition.id);
+    let authored = original;
+    if (borrowed || saved) {
+      if (!saved) return null;
+      const current = CorralDefinition.safeParse(JSON.parse(saved.definition_json));
+      if (!current.success) return null;
+      const lead = definition.nodes.find((node) => node.id === definition.entryNodeId);
+      const roles = borrowed
+        ? corralRoster(
+            current.data,
+            lead?.type === 'agent'
+              ? definition.roles.find((item) => item.id === lead.roleId)?.harness
+              : undefined,
+          ).roles
+        : current.data.roles;
+      const found = roles.find((item) => item.id === roleId);
+      if (!found) return null;
+      authored = found;
+    }
+    const target = this.projectMcp.target(definition, roleId, sessionId, !borrowed && !!saved);
     const assignment =
       target.kind === 'conversation_lead'
         ? this.projectMcp.leadRole(sessionId, authored)
