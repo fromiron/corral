@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { RunSummary, SessionEntry, WorkSession } from '@corral/core';
-import { act, createContext } from 'react';
+import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -61,8 +61,6 @@ vi.mock('./PendingTray.tsx', () => ({ PendingTray: () => null }));
 vi.mock('./SessionEntries.tsx', () => ({
   EntryCard: ({ entry }: { entry: SessionEntry }) => <p>{entry.text}</p>,
   RunCard: () => null,
-  RunChecks: createContext(null),
-  useRunChecks: () => null,
 }));
 vi.mock('./Composer.tsx', async () => {
   const { useSessionConnection } = await import('./SessionConnection.tsx');

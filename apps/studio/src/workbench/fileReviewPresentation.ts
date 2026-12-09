@@ -1,20 +1,5 @@
-import type { FileOperationView, IntegrationResultView } from '@corral/client';
+import type { FileOperationView } from '@corral/client';
 import type { FileCheckpoint } from '@corral/contracts';
-
-/** The persisted integration state also describes apply; outcomes identify a later revert. */
-export function integrationDisplayState(integration: IntegrationResultView) {
-  if (integration.files.some((file) => file.outcome === 'revert_conflict')) {
-    return integration.files.some((file) => file.outcome === 'reverted')
-      ? 'partlyReverted'
-      : 'notReverted';
-  }
-  if (integration.files.some((file) => file.outcome === 'reverted')) {
-    return integration.files.some((file) => file.outcome === 'applied')
-      ? 'partlyReverted'
-      : 'reverted';
-  }
-  return integration.state;
-}
 
 /** Repeated writes are separate effects even when their path and run match. */
 export function uniqueFileOperations(operations: FileOperationView[]) {

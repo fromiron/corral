@@ -1,32 +1,7 @@
-import type { FileOperationView, IntegrationResultView } from '@corral/client';
+import type { FileOperationView } from '@corral/client';
 import type { FileCheckpoint } from '@corral/contracts';
 import { expect, it } from 'vitest';
-import {
-  integrationDisplayState,
-  unchangedCheckpoints,
-  uniqueFileOperations,
-} from './fileReviewPresentation.ts';
-
-it('describes partial reverts without claiming the applied changes were partly applied', () => {
-  const result = {
-    state: 'partial',
-    files: [{ outcome: 'reverted' }, { outcome: 'revert_conflict' }],
-  } as IntegrationResultView;
-  expect(integrationDisplayState(result)).toBe('partlyReverted');
-  expect(
-    integrationDisplayState({
-      ...result,
-      state: 'applied',
-      files: [{ outcome: 'revert_conflict' }],
-    } as IntegrationResultView),
-  ).toBe('notReverted');
-  expect(
-    integrationDisplayState({
-      ...result,
-      files: [{ outcome: 'applied' }, { outcome: 'conflict' }],
-    } as IntegrationResultView),
-  ).toBe('partial');
-});
+import { unchangedCheckpoints, uniqueFileOperations } from './fileReviewPresentation.ts';
 
 it('deduplicates only the operation identity, retaining repeated writes to one path', () => {
   const first = {

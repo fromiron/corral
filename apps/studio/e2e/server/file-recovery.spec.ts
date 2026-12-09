@@ -27,7 +27,7 @@ async function api(page: Page, path: string, method = 'GET', body?: unknown) {
 }
 
 for (const locale of ['en', 'ko'] as const) {
-  test(`file recovery confirms revert, preserves external edits, and disables unchanged restores (${locale})`, async ({
+  test(`file recovery reverts an apply, preserves external edits, and disables unchanged restores (${locale})`, async ({
     page,
     corral,
   }) => {
@@ -69,33 +69,36 @@ for (const locale of ['en', 'ko'] as const) {
           editVersion: 1,
         });
       }
-      await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
-      await page.getByRole('button', { name: m.Review.approve, exact: true }).click();
-      await page.getByRole('button', { name: m.Review.plan, exact: true }).click();
-      await expect(page.getByTestId('integration-plan')).toContainText('a.txt');
+      // The apply is planned for a finished run: the worktree as a whole, with what the person
+      // changed outside the run set apart in the plan.
+      await page.goto(`${corral.server.url}/sessions/${sessionId}`);
       await page
-        .getByRole('button', {
-          name: locale === 'en' ? 'Apply 2 files' : '파일 2개 반영',
-          exact: true,
-        })
-        .click();
-      const integration = page.getByTestId('integration').first();
-      await expect(integration).toContainText(m.Review.integrationState.applied);
-      writeFileSync(join(original, 'b.txt'), 'external edit\n');
-      await integration.getByRole('button', { name: m.Review.revert, exact: true }).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toContainText(m.Review.confirmRevertNote);
-      await expect(dialog).toContainText('a.txt');
-      await dialog.screenshot({
-        path: test.info().outputPath(`revert-confirmation-${locale}.png`),
+        .getByRole('combobox', { name: m.Sessions.requestLabel, exact: true })
+        .fill('Say hello');
+      await page.getByRole('button', { name: m.Sessions.send, exact: true }).click();
+      await expect(page.getByTestId('chat-timeline').getByTestId('run-result-line')).toBeVisible({
+        timeout: 20_000,
       });
+      await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
+      const applying = page.getByTestId('run-apply');
+      const plan = applying.getByTestId('apply-plan');
+      await expect(plan).toContainText('a.txt');
+      await expect(plan).toContainText('b.txt');
+      await expect(plan).toContainText(m.RunResult.origin.person);
+      await applying.getByTestId('apply-original').click();
+      const receipt = applying.getByTestId('apply-receipt').first();
+      await expect(receipt).toHaveAttribute('data-state', 'applied');
       expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('applied\n');
-      await dialog.getByRole('button', { name: m.Review.cancelRevert, exact: true }).click();
-      expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('applied\n');
-      await integration.getByRole('button', { name: m.Review.revert, exact: true }).click();
-      await dialog.getByRole('button', { name: m.Review.confirmRevert, exact: true }).click();
-      await expect(integration).toContainText(m.Review.integrationState.partlyReverted);
-      await expect(integration).toContainText(m.Review.fileOutcome.revert_conflict);
+      writeFileSync(join(original, 'b.txt'), 'external edit\n');
+      // Reverting asks nothing first: what it could not put back is left as it is and named.
+      await receipt.getByRole('button', { name: m.Review.revert, exact: true }).click();
+      await expect(receipt).toHaveAttribute('data-state', 'revert:partial');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(receipt).toContainText('b.txt');
+      await expect(receipt).toContainText(m.RunResult.reason.original_changed);
+      await receipt.screenshot({
+        path: test.info().outputPath(`revert-partial-${locale}.png`),
+      });
       expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('before\n');
       expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('external edit\n');
       for (const label of ['First checkpoint', 'Second checkpoint']) {

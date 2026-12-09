@@ -15,6 +15,7 @@ export interface SessionSidebarState {
   readState: SessionReadState;
 }
 export const OpenedSession = z.strictObject({ throughRunId: Identifier.nullable() });
+export const MarkSessionUnread = z.strictObject({ throughRunId: Identifier });
 export type SettledSession = SessionTriageView & { undoRevision?: number };
 export type UndoneSettle = { revision: number; triage: SessionTriageView | null };
 export const RunNotificationMode = z.enum([

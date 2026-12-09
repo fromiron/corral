@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
 import { ModelsApi } from '@corral/client';
+import { DEFAULT_WORKTREE_CLEANUP } from '@corral/contracts';
 import { enMessages, koMessages } from '@corral/react';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -22,9 +23,14 @@ async function enterText(field: HTMLInputElement | null, value: string) {
   });
 }
 
-it.each(['ko', 'en'] as const)(
-  'finds and focuses a setting by its other-language name in %s',
-  async (locale) => {
+it.each([
+  ['ko', 'density'],
+  ['en', 'density'],
+  ['ko', 'run-completion-alerts'],
+  ['en', 'run-completion-alerts'],
+] as const)(
+  'finds and focuses a setting by its other-language name in %s for %s',
+  async (locale, row) => {
     localStorage.setItem('corral:locale', locale);
     const shell = await mountShell(await createShellWorld(), [
       '/projects/default?settings=shortcuts',
@@ -32,20 +38,22 @@ it.each(['ko', 'en'] as const)(
     try {
       const shown = locale === 'ko' ? koMessages : enMessages;
       const other = locale === 'ko' ? enMessages : koMessages;
+      const label = (m: typeof enMessages) =>
+        row === 'density' ? m.Preferences.density : m.RunNotifications.title;
       const input = () =>
         document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
       await vi.waitFor(() => expect(input()).toBeInstanceOf(HTMLInputElement));
-      await enterText(input(), other.Preferences.density);
+      await enterText(input(), label(other));
       const result = [
         ...document.querySelectorAll<HTMLButtonElement>('[data-settings-dialog] button'),
-      ].find((b) => b.getAttribute('aria-label')?.startsWith(`${shown.Preferences.density} (`));
-      assert(result, shown.Preferences.density);
+      ].find((b) => b.getAttribute('aria-label')?.startsWith(`${label(shown)} (`));
+      assert(result, label(shown));
       await act(async () => result.click());
       await vi.waitFor(() =>
-        expect(document.activeElement?.getAttribute('data-settings-match')).toBe('density'),
+        expect(document.activeElement?.getAttribute('data-settings-match')).toBe(row),
       );
       expect(shell.router.state.location.search.settings).toBe('general');
-      expect(document.activeElement?.textContent).toContain(shown.Preferences.density);
+      expect(document.activeElement?.textContent).toContain(label(shown));
     } finally {
       await shell.unmount();
     }
@@ -171,6 +179,54 @@ it('opens the project permission row from a Korean search without changing its s
     expect(
       document.activeElement?.querySelector('[data-permission-defaults="project"]'),
     ).not.toBeNull();
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('reveals a cleanup rule and the project history by their other-language names without running cleanup', async () => {
+  const world = await createShellWorld({ server: true });
+  const posts: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    if (init.method && init.method !== 'GET') posts.push(init.method);
+    if (url === '/api/v1/settings/worktree-cleanup')
+      return Response.json({ revision: '1', rules: DEFAULT_WORKTREE_CLEANUP });
+    return Response.json([]);
+  });
+  const shell = await mountShell(world, ['/projects/default?settings=shortcuts']);
+  try {
+    const pick = async (query: string, label: string) => {
+      const field = () =>
+        document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
+      await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLInputElement));
+      await enterText(field(), query);
+      const result = [...document.querySelectorAll<HTMLButtonElement>('search button')].find(
+        (b) => b.textContent === label,
+      );
+      assert(result, label);
+      await act(async () => result.click());
+    };
+    await pick(
+      koMessages.WorktreeCleanup.card.worktreeAfterDays,
+      enMessages.WorktreeCleanup.card.worktreeAfterDays,
+    );
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-settings-match')).toBe(
+        'cleanup:worktreeAfterDays',
+      ),
+    );
+    await pick(koMessages.WorktreeCleanup.history, enMessages.WorktreeCleanup.history);
+    await vi.waitFor(() =>
+      expect(
+        document
+          .querySelector('[role="tab"][aria-label="Cleanup history"]')
+          ?.getAttribute('aria-selected'),
+      ).toBe('true'),
+    );
+    expect(document.querySelector('[data-settings-dialog]')?.textContent).toContain(
+      enMessages.WorktreeCleanup.noHistory,
+    );
+    expect(posts).toEqual([]);
   } finally {
     await shell.unmount();
   }

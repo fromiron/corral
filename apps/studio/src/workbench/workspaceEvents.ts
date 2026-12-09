@@ -9,25 +9,25 @@ export function readWorkspaceAgain() {
   window.dispatchEvent(new Event(WORKSPACE_CHANGED));
 }
 
-let workspaceVersion = 0;
-const workspaceListeners = new Set<() => void>();
-
-function workspaceChanged() {
-  workspaceVersion += 1;
-  for (const listener of workspaceListeners) listener();
-}
-
-function subscribeWorkspace(listener: () => void) {
-  if (!workspaceListeners.size) window.addEventListener(WORKSPACE_CHANGED, workspaceChanged);
-  workspaceListeners.add(listener);
-  return () => {
-    workspaceListeners.delete(listener);
-    if (!workspaceListeners.size) window.removeEventListener(WORKSPACE_CHANGED, workspaceChanged);
+function eventVersion(name: string) {
+  let version = 0;
+  const listeners = new Set<() => void>();
+  const changed = () => {
+    version += 1;
+    for (const listener of listeners) listener();
   };
+  const subscribe = (listener: () => void) => {
+    if (!listeners.size) window.addEventListener(name, changed);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) window.removeEventListener(name, changed);
+    };
+  };
+  const read = () => version;
+  return () => useSyncExternalStore(subscribe, read, read);
 }
 
-const readWorkspaceVersion = () => workspaceVersion;
+export const useWorkspaceVersion = eventVersion(WORKSPACE_CHANGED);
 
-export function useWorkspaceVersion() {
-  return useSyncExternalStore(subscribeWorkspace, readWorkspaceVersion, readWorkspaceVersion);
-}
+export const useChecksVersion = eventVersion(CHECKS_CHANGED);

@@ -596,32 +596,21 @@ it('keeps the decision in the decision area, recorded on the exact comparison', 
   expect(view.startAuto).not.toHaveBeenCalled();
 });
 
-it('says in the decision area that the folder link could not be read, once approved', async () => {
+it('says in the decision area that the folder link could not be read, where a finished run would be applied', async () => {
   fixture.folder = { binding: undefined, failed: 'offline' };
   cleanups.push(async () => {
     fixture.folder = { binding: null };
   });
-  const view = await mount({ search: { scope: 'session', file: 'README.md' } });
+  const unrun = await mount({ search: { scope: 'session', file: 'README.md' } });
+  expect(unrun.container.querySelector('aside')?.textContent).not.toContain(
+    'Files.folderReadFailed',
+  );
+  const view = await mount({
+    search: { scope: 'session', file: 'README.md' },
+    runs: [run('run_a', '2026-11-10T01:00:00Z')],
+  });
   const area = view.container.querySelector('aside');
   if (!area) throw new Error('Missing the decision area');
-  expect(area.textContent).not.toContain('Files.folderReadFailed');
-  view.writes.decide.mockImplementation(async () => {
-    Object.assign(fixture.services.workspaces as object, {
-      decisions: async () => [
-        {
-          decisionId: 'decision_1',
-          from,
-          to,
-          decision: 'approved',
-          note: '',
-          createdAt: date,
-          stale: false,
-        },
-      ],
-    });
-  });
-  await view.click('Review.approve', area);
-  await act(async () => {});
   expect(area.textContent).toContain('Files.folderReadFailed');
   expect(area.textContent).not.toContain('Review.integrateHeading');
 });
