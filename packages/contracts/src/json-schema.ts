@@ -6,6 +6,11 @@ import {
   OpenBranchDraft,
 } from './conversation-draft.ts';
 import { ConversationGoalInput, GoalControl } from './conversation-goal.ts';
+import {
+  RunCompletionPage,
+  RunNotificationSettings,
+  SessionReadState,
+} from './conversation-signals.ts';
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
@@ -74,6 +79,21 @@ const SOURCES = {
     'SetRecoverySettings',
   ],
   'schedule.schema.json': [Schedule, 'urn:corral:schedule:1', 'Schedule'],
+  'run-completion-page.schema.json': [
+    RunCompletionPage,
+    'urn:corral:run-completion-page:1',
+    'RunCompletionPage',
+  ],
+  'run-notification-settings.schema.json': [
+    RunNotificationSettings,
+    'urn:corral:run-notification-settings:1',
+    'RunNotificationSettings',
+  ],
+  'session-read-state.schema.json': [
+    SessionReadState,
+    'urn:corral:session-read-state:1',
+    'SessionReadState',
+  ],
   'schedule-draft.schema.json': [ScheduleDraft, 'urn:corral:schedule-draft:1', 'ScheduleDraft'],
   'scheduled-occurrence.schema.json': [
     ScheduledOccurrence,

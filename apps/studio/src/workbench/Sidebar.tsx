@@ -89,7 +89,6 @@ import {
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 import { navigateFromOutside } from './panel/historyActions.ts';
-import { deviceStorage, readSeenMemory, sawRun } from './panel/memory.ts';
 import { changePreferences, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { watchRunList } from './runList.ts';
@@ -142,7 +141,7 @@ export function useCorralSidebar() {
         const [items, terminalItems, triage] = await Promise.all([
           workspaces?.inbox(current).catch(() => null) ?? Promise.resolve(null),
           terminals?.attention().catch(() => null) ?? Promise.resolve([]),
-          workspaces?.sessionTriage?.().catch(() => null) ?? Promise.resolve(null),
+          workspaces?.sessionSidebar?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         const nextRunKey = latestRuns
           .map((run) => `${run.runId}:${run.status}`)
@@ -161,7 +160,15 @@ export function useCorralSidebar() {
             )
           : attentionKey;
         const nextTriageKey = triage
-          ? JSON.stringify(triage.map(({ sessionId, revision }) => [sessionId, revision]))
+          ? JSON.stringify(
+              triage.map(({ sessionId, revision, readState }) => [
+                sessionId,
+                revision,
+                readState.openedAt,
+                readState.seenRunId,
+                readState.latestRunId,
+              ]),
+            )
           : triageKey;
         if (
           force ||
@@ -926,11 +933,7 @@ export const Sidebar = memo(function Sidebar({
                             !terminal &&
                             !model.waiting.includes(session.sessionId) &&
                             Boolean(presence && CALM.has(presence.kind));
-                          const lastRun = livePresence.get(session.sessionId)?.runId ?? null;
-                          const seen =
-                            Boolean(session.meeting) ||
-                            lastRun === null ||
-                            sawRun(readSeenMemory(deviceStorage(), session.sessionId), lastRun);
+                          const seen = !session.readState?.unread;
                           return (
                             <SidebarMenuSubItem
                               key={item.key}
