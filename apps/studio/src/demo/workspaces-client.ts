@@ -1,6 +1,6 @@
 import { ApiError, type WorkspacesApi } from '@corral/client';
-import type { Clock } from '@corral/contracts';
-import type { CorralRepository, RuntimeTransport } from '@corral/core';
+import type { Clock, NeedsYouItem } from '@corral/contracts';
+import { type CorralRepository, isAsideRun, type RuntimeTransport } from '@corral/core';
 import type { DemoWorkspaceCall } from '../runtime.ts';
 import { demoConversationSignals } from './conversation-signals.ts';
 
@@ -38,6 +38,41 @@ export function createDemoWorkspaces(
     throw new Error('Development tasks require the local server.');
   };
   const { sessionReads, ...signals } = demoConversationSignals(repository, transport, clock);
+  /** Stopped work in this browser's sessions, by the server's rules; the demo writes nothing uncertain. */
+  const needsYou = async (projectId?: string) => {
+    const projects = (await repository.listProjects()).filter(
+      (p) => !p.archivedAt && (projectId === undefined || p.projectId === projectId),
+    );
+    const sessions = (await Promise.all(projects.map((p) => repository.listSessions(p.projectId))))
+      .flat()
+      .filter((s) => !s.archivedAt);
+    const listed = new Map(sessions.map((s) => [s.sessionId, s]));
+    const items: NeedsYouItem[] = [];
+    for (const run of await transport.listRuns()) {
+      const s = run.sessionId ? listed.get(run.sessionId) : undefined;
+      if (s && (run.status === 'awaiting_user' || run.status === 'paused') && !isAsideRun(run))
+        items.push({
+          projectId: s.projectId,
+          kind: 'decision',
+          sessionId: s.sessionId,
+          sessionTitle: s.title,
+          runId: run.runId,
+          detail: run.status === 'paused' ? 'paused' : null,
+        });
+    }
+    for (const s of sessions)
+      for (const entry of s.entries)
+        if (entry.state === 'queued')
+          items.push({
+            projectId: s.projectId,
+            kind: 'queued',
+            sessionId: s.sessionId,
+            sessionTitle: s.title,
+            runId: null,
+            detail: null,
+          });
+    return items;
+  };
   const workspaces: WorkspacesClient = {
     ...signals,
     worktreeCandidates: async () => [],
@@ -214,38 +249,8 @@ export function createDemoWorkspaces(
       as(call('runIntegrationRevert', sessionId, operationId)),
     revertRunIntegration: (sessionId, operationId) =>
       as(call('revertRunIntegration', sessionId, operationId)),
-    /** Decisions and queued tasks come from this browser's sessions; file facts from the worker. */
-    inbox: async (projectId) => {
-      const sessions = (await repository.listSessions(projectId)).filter((s) => !s.archivedAt);
-      const runs = await transport.listRuns();
-      const items: Awaited<ReturnType<WorkspacesApi['inbox']>> = [];
-      const titles = new Map(sessions.map((s) => [s.sessionId, s.title]));
-      for (const run of runs)
-        if (run.status === 'awaiting_user' && run.sessionId && titles.has(run.sessionId))
-          items.push({
-            kind: 'decision',
-            sessionId: run.sessionId,
-            sessionTitle: titles.get(run.sessionId) ?? '',
-            runId: run.runId,
-            detail: null,
-          });
-      for (const s of sessions)
-        for (const entry of s.entries.filter((e) => e.state === 'queued'))
-          items.push({
-            kind: 'queued',
-            sessionId: s.sessionId,
-            sessionTitle: s.title,
-            runId: null,
-            detail: entry.text.slice(0, 120),
-          });
-      const facts = await as<typeof items>(
-        call(
-          'inboxFacts',
-          sessions.map((s) => ({ sessionId: s.sessionId, title: s.title })),
-        ),
-      );
-      return [...items, ...facts];
-    },
+    inbox: (projectId) => needsYou(projectId),
+    allInbox: () => needsYou(),
     /** The demo has no server workspace; Studio does not read evidence there. */
     sessionEvidence: async () => [],
     /** The demo lists no advice, so there is no opened row to record. */

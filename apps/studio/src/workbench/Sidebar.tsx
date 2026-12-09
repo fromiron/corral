@@ -1,4 +1,3 @@
-import type { InboxItemView } from '@corral/client';
 import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
 import {
@@ -82,6 +81,7 @@ import { shortcutLabel } from '../shortcuts.ts';
 import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
 import { useSettingsNavigation, workHref } from './navigation.ts';
+import { useNeedsYou } from './needsYouData.ts';
 import {
   completionBody,
   completionHref,
@@ -100,12 +100,7 @@ import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
-import {
-  needsYouCount,
-  sessionLiveStates,
-  sessionRunOpen,
-  uncertainSessionTerminal,
-} from './sessionList.ts';
+import { sessionLiveStates, sessionRunOpen, uncertainSessionTerminal } from './sessionList.ts';
 import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
   useRunNotifications,
@@ -117,10 +112,9 @@ import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
 
 const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
-const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal']);
 
 export function useCorralSidebar() {
-  const { repository, transport, workspaces, terminals } = useServices();
+  const { repository, transport, workspaces } = useServices();
   const td = useTranslations('Desktop');
   const tn = useTranslations('RunNotifications');
   const tp = useTranslations('Projects');
@@ -175,18 +169,33 @@ export function useCorralSidebar() {
   );
   const sound = notificationSound(completionSetting?.mode);
   soundEnabled.current = sound;
-  const [inbox, setInbox] = useState(0);
-  const [waiting, setWaiting] = useState<readonly string[]>([]);
-  const [terminalAttention, setTerminalAttention] = useState<InboxItemView[]>([]);
+  const items = useNeedsYou().value;
+  const inbox = items?.length ?? 0;
+  const waiting = useMemo(() => [...new Set(items?.map((item) => item.sessionId))], [items]);
+  const terminalAttention = useMemo(
+    () => items?.filter((item) => item.kind === 'uncertain_terminal') ?? [],
+    [items],
+  );
+  const itemsKey = useRef<string | null>(null);
+  if (items)
+    itemsKey.current = JSON.stringify(
+      items.map(({ sessionId, kind, runId, terminalId }) => [sessionId, kind, runId, terminalId]),
+    );
+  const seen = useRef<NotificationTarget[] | null>(null);
   useEffect(() => {
-    void terminals;
-    setTerminalAttention([]);
-  }, [terminals]);
+    if (!items) return;
+    const added = inboxNotificationTargets(items, seen.current ?? items);
+    seen.current = inboxNotificationTargets(items);
+    void desktop?.badge(items.length).catch(() => {});
+    if (added[0] && preferences.getState().notify && !document.hasFocus())
+      void desktop
+        ?.notify(td('notifyTitle'), td('notifyBody', { count: items.length }), added[0])
+        .catch(() => {});
+  }, [items, td]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void href;
     void version;
-    let seen: NotificationTarget[] | null = null;
     let runKey: string | null = null;
     let attentionKey: string | null = null;
     let triageKey: string | null = null;
@@ -194,26 +203,11 @@ export function useCorralSidebar() {
       try {
         if ('error' in result) throw result.error;
         const latestRuns = result.runs;
-        const [items, terminalItems] = await Promise.all([
-          workspaces?.inbox(current).catch(() => null) ?? Promise.resolve(null),
-          terminals?.attention().catch(() => null) ?? Promise.resolve([]),
-        ]);
         const nextRunKey = latestRuns
           .map((run) => `${run.runId}:${run.status}`)
           .sort()
           .join(',');
-        const nextAttentionKey = items
-          ? JSON.stringify(
-              items.map((item) => [
-                item.sessionId,
-                item.kind,
-                item.runId,
-                item.terminalId,
-                item.executionId,
-                item.kind === 'pull_request' ? item.detail : null,
-              ]),
-            )
-          : attentionKey;
+        const nextAttentionKey = itemsKey.current;
         const nextTriageKey = sidebarKey.current;
         if (
           force ||
@@ -236,31 +230,15 @@ export function useCorralSidebar() {
           triageKey = nextTriageKey;
         }
         if (!currentRead()) return;
-        if (terminalItems) setTerminalAttention(terminalItems);
         setRuns(latestRuns);
         setError(null);
-        if (items) {
-          setInbox(items.length);
-          setWaiting([
-            ...new Set(
-              items.filter((item) => !COUNTS_ONLY.has(item.kind)).map((item) => item.sessionId),
-            ),
-          ]);
-          const added = inboxNotificationTargets(items, seen ?? items);
-          seen = inboxNotificationTargets(items);
-          void desktop?.badge(items.length).catch(() => {});
-          if (added[0] && preferences.getState().notify && !document.hasFocus())
-            void desktop
-              ?.notify(td('notifyTitle'), td('notifyBody', { count: items.length }), added[0])
-              .catch(() => {});
-        }
       } catch (failure) {
         if (currentRead())
           setError(failureSentence(failure) === 'session' ? null : failureText(failure));
       }
     });
     return watcher.dispose;
-  }, [repository, transport, workspaces, terminals, current, href, version, td, failureText]);
+  }, [repository, transport, href, version, failureText]);
   useEffect(() => {
     if (sound) {
       window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
@@ -380,11 +358,8 @@ export const Sidebar = memo(function Sidebar({
   const followed = useLiveRunPresences(
     useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
   );
-  const waiting = useMemo(
-    () => needsYouCount(model.sessions, model.runs, model.terminalAttention, followed),
-    [model.sessions, model.runs, model.terminalAttention, followed],
-  );
-  // Rows read the held state (exit grace); the badge above and archiving read the live one.
+  const waiting = model.inbox;
+  // Rows read the held state (exit grace); archiving reads the live one.
   const livePresence = useMemo(
     () => sessionLiveStates(model.sessions, model.runs, followed),
     [model.sessions, model.runs, followed],

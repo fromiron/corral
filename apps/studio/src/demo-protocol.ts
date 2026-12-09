@@ -52,7 +52,6 @@ export const DEMO_WORKSPACE_METHODS = [
   'runIntegration',
   'runIntegrationRevert',
   'revertRunIntegration',
-  'inboxFacts',
 ] as const;
 export type DemoWorkspaceMethod = (typeof DEMO_WORKSPACE_METHODS)[number];
 

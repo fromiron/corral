@@ -1,4 +1,4 @@
-import type { InboxItemView } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import { expect, it, vi } from 'vitest';
 import {
   completionBody,
@@ -7,7 +7,8 @@ import {
   presentRunCompletion,
 } from './notifications.ts';
 
-const decision: InboxItemView = {
+const decision: NeedsYouItem = {
+  projectId: 'project_a',
   kind: 'decision',
   sessionId: 'session_a',
   runId: 'run_a',
@@ -35,25 +36,18 @@ it('a live notification opens its exact run or review, never the latest run', as
   expect(await notificationDestination(decision, source)).toBe(
     '/sessions/session_a?panel=run&view=run&run=run_a&respond=true',
   );
-  const review = { ...decision, kind: 'unreviewed' as const, runId: null };
-  source.inbox.mockResolvedValue([review]);
-  expect(await notificationDestination(review, source)).toBe('/sessions/session_a/review');
-  // A failed check opens that review's Checks view.
-  const check = { ...decision, kind: 'check_failed' as const, runId: null };
-  source.inbox.mockResolvedValue([check]);
-  expect(await notificationDestination(check, source)).toBe('/sessions/session_a?panel=checks');
-  // A PR item opens the session's Changes tab (features/pull-requests.md).
-  const pullRequest = { ...decision, kind: 'pull_request' as const, runId: null };
-  source.inbox.mockResolvedValue([pullRequest]);
-  expect(await notificationDestination(pullRequest, source)).toBe(
-    '/sessions/session_a?panel=changes',
-  );
+  const writes = { ...decision, kind: 'uncertain_write' as const, runId: null, detail: '2' };
+  source.inbox.mockResolvedValue([writes]);
+  expect(await notificationDestination(writes, source)).toBe('/sessions/session_a/review');
+  const queued = { ...decision, kind: 'queued' as const, runId: null, detail: null };
+  source.inbox.mockResolvedValue([queued]);
+  expect(await notificationDestination(queued, source)).toBe('/sessions/session_a');
 });
 
 it('deleted, archived, resolved or mismatched notification targets cannot navigate', async () => {
   const source = {
     getSession: vi.fn(async (): Promise<typeof session | null> => session),
-    inbox: vi.fn(async (): Promise<InboxItemView[]> => [decision]),
+    inbox: vi.fn(async (): Promise<NeedsYouItem[]> => [decision]),
   };
   expect(await notificationDestination({ ...decision, runId: 'run_other' }, source)).toBeNull();
   source.inbox.mockResolvedValue([]);
@@ -85,32 +79,6 @@ it('opens only the exact still-uncertain terminal and keeps two terminal identit
   expect(await notificationDestination({ ...terminal, terminalId: undefined }, source)).toBeNull();
   source.inbox.mockResolvedValue([]);
   expect(await notificationDestination(terminal, source)).toBeNull();
-});
-
-it('an advice target names its execution row, and only an advice carries one', async () => {
-  const advice: InboxItemView = {
-    kind: 'advice',
-    sessionId: 'session_a',
-    sessionTitle: 'Private title',
-    runId: 'run_a',
-    executionId: 'exec_a',
-    severity: 'concern',
-    detail: 'Private advice',
-  };
-  const other = { ...advice, executionId: 'exec_b' };
-  const targets = inboxNotificationTargets([advice, other, { ...decision, executionId: 'exec_a' }]);
-  expect(targets).toEqual([
-    { kind: 'advice', sessionId: 'session_a', runId: 'run_a', executionId: 'exec_a' },
-    { kind: 'advice', sessionId: 'session_a', runId: 'run_a', executionId: 'exec_b' },
-    { kind: 'decision', sessionId: 'session_a', runId: 'run_a' },
-  ]);
-  const [first, second] = targets;
-  if (!first || !second) throw new Error('targets');
-  const source = { getSession: vi.fn(async () => session), inbox: vi.fn(async () => [advice]) };
-  // The conversation's row of its run, with that row's advice open (features/inbox.md).
-  expect(await notificationDestination(first, source)).toBe('/sessions/session_a?advice=run_a');
-  // That row's advice is no longer listed: the notification leads nowhere.
-  expect(await notificationDestination(second, source)).toBeNull();
 });
 
 it('opens the conversation from a completion even when there is no inbox item', async () => {

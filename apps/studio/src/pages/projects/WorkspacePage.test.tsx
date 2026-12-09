@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
-import type {
-  InboxItemView,
-  SessionEvidenceView,
-  WorkspaceBindingView,
-  WorktreeView,
-} from '@corral/client';
+import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import type { NewSession, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
 import { tabStripItem, tabStripList } from '@corral/react/components';
 import {
@@ -85,12 +81,13 @@ const session = (sessionId: string, title: string): WorkSession => ({
   autoStart: true,
   entries: [],
 });
-const pending = (sessionId: string): InboxItemView => ({
+const pending = (sessionId: string): NeedsYouItem => ({
+  projectId: 'alpha',
   kind: 'queued',
   sessionId,
   sessionTitle: 'Fix the build',
   runId: null,
-  detail: 'Private request body',
+  detail: null,
 });
 const binding: WorkspaceBindingView = {
   bindingId: 'binding_1',
@@ -330,7 +327,6 @@ it('heads the project with its folder state, pending count and actions', async (
   const inbox = new URL(count?.getAttribute('href') ?? '', 'http://x');
   expect(inbox.pathname).toBe('/inbox');
   expect(inbox.searchParams.get('returnTo')).toBe('/projects/alpha');
-  expect(container.textContent).not.toContain('Private request body');
   expect(container.textContent).toContain('Source folder trusted');
   const buttons = [...container.querySelectorAll('button')].map((button) => button.textContent);
   expect(buttons).toContain('New conversation');
@@ -675,16 +671,23 @@ const ran = (sessionId: string, status: RunSummary['status']): RunSummary => ({
   startedAt: at(9),
 });
 const inboxItem = (
-  kind: InboxItemView['kind'],
+  kind: NeedsYouItem['kind'],
   sessionId: string,
   detail: string | null = null,
-): InboxItemView => ({ kind, sessionId, sessionTitle: sessionId, runId: null, detail });
+): NeedsYouItem => ({
+  projectId: 'alpha',
+  kind,
+  sessionId,
+  sessionTitle: sessionId,
+  runId: null,
+  detail,
+});
 
 /**
- * A waits for the person, B finished with writes to review, C runs, D has only a purpose, E
- * finished, X was cancelled and Y is empty.
+ * A waits for the person, B failed, C runs, D has only a purpose, E finished, X was cancelled
+ * and Y is empty.
  */
-function stateFixture(inbox: () => Promise<InboxItemView[]>) {
+function stateFixture(inbox: () => Promise<NeedsYouItem[]>) {
   fixture.data = {
     ...fixture.data,
     sessions: [
@@ -698,7 +701,7 @@ function stateFixture(inbox: () => Promise<InboxItemView[]>) {
     ],
     runs: [
       ran('A', 'awaiting_user'),
-      ran('B', 'succeeded'),
+      ran('B', 'failed'),
       ran('C', 'running'),
       ran('E', 'succeeded'),
       ran('X', 'cancelled'),
@@ -711,11 +714,8 @@ function stateFixture(inbox: () => Promise<InboxItemView[]>) {
   };
   return read;
 }
-const reviewItems = () => [
-  inboxItem('unreviewed', 'B', '3'),
-  inboxItem('check_failed', 'B', 'unit tests'),
-  inboxItem('queued', 'D', 'Private request body'),
-];
+/** B's failed run left writes to confirm; D has a request queued. */
+const waitingItems = () => [inboxItem('uncertain_write', 'B', '2'), inboxItem('queued', 'D')];
 
 /** Each group as shown: its disclosure, its list's name and the sessions listed in it. */
 function groups(container: HTMLElement) {
@@ -806,16 +806,16 @@ describe('the exit grace on the session groups', () => {
     countsMatch(container);
   });
 
-  it('moves a row that waits for the person or failed to Needs attention at once', async () => {
+  it('moves a row that waits for the person to Needs attention, and a failed one to Completed, at once', async () => {
     await poll([...base(), ran('C', 'awaiting_user')]);
     expect(where(container, 'C')).toBe('Needs attention');
     countsMatch(container);
     await poll([...base(), later('C', 'running')]);
     expect(where(container, 'C')).toBe('In progress');
     await poll([...base(), later('C', 'failed')]);
-    expect(where(container, 'C')).toBe('Needs attention');
+    expect(where(container, 'C')).toBe('Completed');
     countsMatch(container);
-    // Needs attention does not name the state: the row does, once.
+    // Completed does not name the failure: the row does, once.
     const row = container.querySelector(`[role="tabpanel"] [data-session-row="C"]`);
     expect(
       [...(row?.querySelectorAll('[data-presence-label]') ?? [])].map((el) => el.textContent),
@@ -827,11 +827,10 @@ describe('the exit grace on the session groups', () => {
 });
 
 it('groups the sessions by state, in order, each headed by its name and count', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   const { container } = await render();
   expect(groups(container).map(({ name, rows }) => [name, rows])).toEqual([
-    ['Needs attention', ['A']],
-    ['Review', ['B']],
+    ['Needs attention', ['A', 'B']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
     ['Completed', ['E']],
@@ -855,26 +854,11 @@ it('groups the sessions by state, in order, each headed by its name and count', 
   expect(panel.querySelector('[aria-label="Session status"]')).toBeNull();
 });
 
-it('names the review kinds on a reviewed row, never their counts or a request body', async () => {
-  stateFixture(async () => reviewItems());
-  const { container } = await render();
-  const review = groups(container).find((group) => group.name === 'Review');
-  const row = review?.details.querySelector('li');
-  expect(row?.textContent).toContain(messages.Inbox.kind.unreviewed);
-  expect(row?.textContent).toContain(messages.Inbox.kind.check_failed);
-  expect(row?.textContent).not.toMatch(/3 unreviewed|unit tests/);
-  // Other groups do not name review kinds, and no row shows a queued request's body.
-  for (const group of groups(container).filter((group) => group.name !== 'Review'))
-    expect(group.details.textContent).not.toContain(messages.Inbox.kind.unreviewed);
-  expect(container.textContent).not.toContain('Private request body');
-});
-
 it('starts Cancelled and Empty conversation collapsed and every other group open', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   const { container } = await render();
   expect(groups(container).map(({ name, details }) => [name, details.open])).toEqual([
     ['Needs attention', true],
-    ['Review', true],
     ['In progress', true],
     ['No run yet', true],
     ['Completed', true],
@@ -898,7 +882,7 @@ it('starts Cancelled and Empty conversation collapsed and every other group open
 });
 
 it('keeps only matching rows while searching, with every group open', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   const { container } = await render();
   // Titles and purposes match: A, D (by its purpose too), X and Y.
   await search(container, 'an');
@@ -910,7 +894,7 @@ it('keeps only matching rows while searching, with every group open', async () =
   ]);
   // Without a query the groups are as they started.
   await search(container, '');
-  expect(groups(container)).toHaveLength(7);
+  expect(groups(container)).toHaveLength(6);
   expect(groups(container).find((group) => group.name === 'Cancelled')?.details.open).toBe(false);
   await search(container, 'nothing like this');
   expect(groups(container)).toEqual([]);
@@ -921,7 +905,7 @@ it('groups by run state alone when the first inbox read fails, says so once and 
   let fail = true;
   const read = stateFixture(async () => {
     if (fail) throw new Error('inbox unavailable');
-    return reviewItems();
+    return waitingItems();
   });
   const { container } = await render();
   expect(read).toHaveBeenCalledTimes(1);
@@ -936,10 +920,10 @@ it('groups by run state alone when the first inbox read fails, says so once and 
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
   // Its own words: not the Needs you line, which here would read as the project failing.
   const failure = messages.Sessions.reviewLoadFailed;
-  expect(failure).toBe("Couldn't load items to review.");
+  expect(failure).toBe("Couldn't load what needs you.");
   expect(panel.textContent?.split(failure)).toHaveLength(2);
   expect(panel.textContent).not.toContain(messages.Inbox.loadFailed.replace('{project}', 'Alpha'));
-  // A failed read is not "nothing to review".
+  // A failed read is not "nothing needs you".
   expect(container.textContent).not.toContain(messages.Inbox.empty);
   expect(container.textContent).not.toMatch(/nothing (to review|needs you)/i);
   const retry = [...panel.querySelectorAll('button')].filter(
@@ -951,7 +935,10 @@ it('groups by run state alone when the first inbox read fails, says so once and 
   await settle();
   expect(read).toHaveBeenCalledTimes(2);
   expect(panel.textContent).not.toContain(failure);
-  expect(groups(container).find((group) => group.name === 'Review')?.rows).toEqual(['B']);
+  expect(groups(container).find((group) => group.name === 'Needs attention')?.rows).toEqual([
+    'A',
+    'B',
+  ]);
 });
 
 it('keeps the last items and says so when a later inbox read fails', async () => {
@@ -960,17 +947,19 @@ it('keeps the last items and says so when a later inbox read fails', async () =>
     let fail = false;
     const read = stateFixture(async () => {
       if (fail) throw new Error('inbox unavailable');
-      return reviewItems();
+      return waitingItems();
     });
     const { container } = await render();
-    expect(groups(container).find((group) => group.name === 'Review')?.rows).toEqual(['B']);
+    const attention = () =>
+      groups(container).find((group) => group.name === 'Needs attention')?.rows;
+    expect(attention()).toEqual(['A', 'B']);
     fail = true;
     await act(async () => vi.advanceTimersByTime(5000));
     await settle();
     expect(read).toHaveBeenCalledTimes(2);
     const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
     expect(panel.textContent?.split(messages.Sessions.reviewLoadFailed)).toHaveLength(2);
-    expect(groups(container).find((group) => group.name === 'Review')?.rows).toEqual(['B']);
+    expect(attention()).toEqual(['A', 'B']);
   } finally {
     vi.useRealTimers();
   }
@@ -988,11 +977,13 @@ function rowText(title: string, ...facts: string[]) {
 }
 
 it('says on each row only what its group does not', async () => {
-  stateFixture(async () => [...reviewItems(), inboxItem('uncertain_write', 'F')]);
-  const data = fixture.data as { sessions: WorkSession[] };
+  stateFixture(async () => [...waitingItems(), inboxItem('uncertain_write', 'F')]);
+  const data = fixture.data as { sessions: WorkSession[]; runs: RunSummary[] };
+  data.runs = [...data.runs, ran('G', 'failed')];
   data.sessions = [
     ...data.sessions.map((item) => (item.sessionId === 'E' ? { ...item, pinned: true } : item)),
     { ...session('F', 'Fix the upload'), updatedAt: at(8) },
+    { ...session('G', 'Grade the essays'), updatedAt: at(0) },
     {
       ...session('S', 'Ship the brief'),
       updatedAt: at(9),
@@ -1014,15 +1005,18 @@ it('says on each row only what its group does not', async () => {
   expect(row('F')?.textContent).toMatch(
     rowText('Fix the upload', messages.Inbox.kind.uncertain_write),
   );
-  // Review: the kinds only, not the run's "Succeeded".
+  // A failed run with writes to confirm: the writes, not the failure, are why.
   expect(row('B')?.textContent).toMatch(
-    rowText(
-      'Build the report',
-      messages.Inbox.kind.unreviewed,
-      messages.Inbox.kind.check_failed,
-      oneRun,
-    ),
+    rowText('Build the report', messages.Inbox.kind.uncertain_write, oneRun),
   );
+  // Completed: a run that failed says so; one that succeeded says nothing.
+  expect(groups(container).find((group) => group.name === 'Completed')?.rows).toEqual(['E', 'G']);
+  expect(row('G')?.textContent).toMatch(
+    rowText('Grade the essays', messages.Presence.state.failed, oneRun),
+  );
+  expect(
+    row('G')?.querySelector('[data-presence-label]')?.getAttribute('data-presence-label'),
+  ).toBe('run:run_G');
   // Every other group: no state word.
   expect(row('C')?.textContent).toMatch(rowText('Crunch the numbers', oneRun));
   expect(row('D')?.textContent).toMatch(rowText('Draft the plan'));
@@ -1102,7 +1096,7 @@ const retries = (container: HTMLElement) =>
   );
 
 it('a conversation row opens it with neither panel nor compose, so it restores its own panel', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   const { container } = await render();
   const link = rowOf(container, 'A');
   expect(link).not.toBeNull();
@@ -1110,7 +1104,7 @@ it('a conversation row opens it with neither panel nor compose, so it restores i
 });
 
 it('says Checks passed first on a row whose latest check passed with nothing written since', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   const read = evidenceFixture(async () => [
     evidence('E', { check: checked('pass') }),
     evidence('A', { check: checked('pass') }),
@@ -1132,7 +1126,7 @@ it('says Checks passed first on a row whose latest check passed with nothing wri
 });
 
 it('says Changed after checks once Corral wrote after the check, and Checks passed nowhere', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   evidenceFixture(async () => [evidence('E', { check: checked('pass', true) })]);
   const { container } = await render();
   expect(rowOf(container, 'E')?.textContent).toMatch(
@@ -1142,7 +1136,7 @@ it('says Changed after checks once Corral wrote after the check, and Checks pass
 });
 
 it('shows no check fact for a check that was cancelled, failed or could not decide', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   evidenceFixture(async () => [
     // A cancelled or still running check has not completed: the server sends none.
     evidence('E', { check: null }),
@@ -1154,26 +1148,21 @@ it('shows no check fact for a check that was cancelled, failed or could not deci
   expect(rowOf(container, 'E')?.textContent).toMatch(rowText('Edit the notes', '1 run'));
   expect(rowOf(container, 'X')?.textContent).toMatch(rowText('Cancelled export', '1 run'));
   expect(rowOf(container, 'C')?.textContent).toMatch(rowText('Crunch the numbers', '1 run'));
-  // A failed check is the Review group's to say, once.
+  // A failed check is its run's result to say.
   expect(rowOf(container, 'B')?.textContent).toMatch(
-    rowText(
-      'Build the report',
-      messages.Inbox.kind.unreviewed,
-      messages.Inbox.kind.check_failed,
-      '1 run',
-    ),
+    rowText('Build the report', messages.Inbox.kind.uncertain_write, '1 run'),
   );
   expect(container.textContent).not.toContain(fact.checks_passed);
   expect(container.textContent).not.toContain(fact.changed_after_checks);
 });
 
 it('says Approved · Applied in that order, after the check', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   evidenceFixture(async () => [
     evidence('C', { integration: 'applied', decision: approved() }),
     evidence('E', { integration: 'applied', decision: approved(), check: checked('pass') }),
     evidence('D', { decision: { decision: 'changes_requested', writesSince: false } }),
-    // Applying that did not finish cleanly is the Review group's; it never reads as applied.
+    // Applying that did not finish cleanly is its run's result to say; it never reads as applied.
     evidence('X', { integration: 'partial', decision: approved() }),
   ]);
   const { container } = await render();
@@ -1191,24 +1180,16 @@ it('says Approved · Applied in that order, after the check', async () => {
   );
 });
 
-it('drops Approved once Corral wrote after it; the Review group names the unreviewed writes', async () => {
-  stateFixture(async () => reviewItems());
-  evidenceFixture(async () => [evidence('B', { decision: approved(true) })]);
+it('drops Approved once Corral wrote after it', async () => {
+  stateFixture(async () => waitingItems());
+  evidenceFixture(async () => [evidence('E', { decision: approved(true) })]);
   const { container } = await render();
-  expect(groups(container).find((group) => group.name === 'Review')?.rows).toEqual(['B']);
-  expect(rowOf(container, 'B')?.textContent).toMatch(
-    rowText(
-      'Build the report',
-      messages.Inbox.kind.unreviewed,
-      messages.Inbox.kind.check_failed,
-      '1 run',
-    ),
-  );
+  expect(rowOf(container, 'E')?.textContent).toMatch(rowText('Edit the notes', '1 run'));
   expect(container.textContent).not.toContain(fact.approved);
 });
 
 it('never moves a session to another group for its facts', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   evidenceFixture(async () =>
     ['A', 'B', 'C', 'D', 'E', 'X', 'Y'].map((id) =>
       evidence(id, { check: checked('pass'), decision: approved(), integration: 'applied' }),
@@ -1217,8 +1198,7 @@ it('never moves a session to another group for its facts', async () => {
   const { container } = await render();
   expect(rowOf(container, 'Y')?.textContent).toContain(fact.applied);
   expect(groups(container).map(({ name, rows }) => [name, rows])).toEqual([
-    ['Needs attention', ['A']],
-    ['Review', ['B']],
+    ['Needs attention', ['A', 'B']],
     ['In progress', ['C']],
     ['No run yet', ['D']],
     ['Completed', ['E']],
@@ -1231,7 +1211,7 @@ it('drops every fact and says so in one line with a retry when a later evidence 
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   try {
     let fail = false;
-    const inbox = stateFixture(async () => reviewItems());
+    const inbox = stateFixture(async () => waitingItems());
     const read = evidenceFixture(async () => {
       if (fail) throw new Error('evidence unavailable');
       return [evidence('E', { check: checked('pass') })];
@@ -1253,7 +1233,10 @@ it('drops every fact and says so in one line with a retry when a later evidence 
     expect(container.textContent).not.toContain(messages.Sessions.notChecked);
     expect(container.textContent).not.toMatch(/no (record|check|decision)/i);
     // The inbox still groups the sessions.
-    expect(groups(container).find((group) => group.name === 'Review')?.rows).toEqual(['B']);
+    expect(groups(container).find((group) => group.name === 'Needs attention')?.rows).toEqual([
+      'A',
+      'B',
+    ]);
     expect(retries(container)).toHaveLength(1);
     fail = false;
     await act(async () => retries(container)[0]?.click());
@@ -1289,7 +1272,7 @@ it('says one line with one retry when both reads fail, and the retry reads both'
 it('never lets an older evidence answer replace a newer one', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   try {
-    stateFixture(async () => reviewItems());
+    stateFixture(async () => waitingItems());
     const answers: { resolve(list: SessionEvidenceView[]): void; reject(error: Error): void }[] =
       [];
     evidenceFixture(() => new Promise((resolve, reject) => answers.push({ resolve, reject })));
@@ -1313,7 +1296,7 @@ it('never lets an older evidence answer replace a newer one', async () => {
 });
 
 it('reads no evidence without a server workspace, as in the browser demo', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   const read = evidenceFixture(async () => [evidence('E', { check: checked('pass') })]);
   fixture.services = { ...fixture.services, mode: 'browser' };
   const { container } = await render();
@@ -1323,7 +1306,7 @@ it('reads no evidence without a server workspace, as in the browser demo', async
 });
 
 it('reads neither list and shows no facts or failure without any workspace client', async () => {
-  stateFixture(async () => reviewItems());
+  stateFixture(async () => waitingItems());
   fixture.services = { ...fixture.services, workspaces: null };
   const { container } = await render();
   expect(rowOf(container, 'E')?.textContent).toMatch(rowText('Edit the notes', '1 run'));

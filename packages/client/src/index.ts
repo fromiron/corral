@@ -1281,7 +1281,7 @@ export class TerminalsApi {
   constructor(options: HttpOptions) {
     this.http = new Http(options);
   }
-  attention(): Promise<InboxItemView[]> {
+  attention(): Promise<NeedsYouItem[]> {
     return this.http.json('/terminals/attention');
   }
   private path(sessionId: string, terminalId?: string) {
@@ -4177,7 +4177,7 @@ export class WorkspacesApi {
   ): Promise<{ runId: string; phase: 'start' | 'end'; tree: string }[]> {
     return this.send(`${this.s(sessionId)}/run-snapshots`);
   }
-  inbox(projectId: string): Promise<InboxItemView[]> {
+  inbox(projectId: string): Promise<NeedsYouItem[]> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/inbox`);
   }
   allInbox?(): Promise<NeedsYouItem[]> {
@@ -4233,21 +4233,6 @@ export interface IntegrationResultView {
   state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
-}
-
-export interface InboxItemView extends Omit<NeedsYouItem, 'kind' | 'projectId'> {
-  projectId?: string;
-  kind:
-    | NeedsYouItem['kind']
-    | 'integration'
-    | 'check_failed'
-    | 'unreviewed'
-    | 'recipe_stopped'
-    | 'lsp_proposal'
-    | 'advice'
-    | 'pull_request';
-  executionId?: string;
-  severity?: import('@corral/contracts').AdviceSeverity;
 }
 
 /** A session's latest recorded check, decision and applying, without text, paths or output. */

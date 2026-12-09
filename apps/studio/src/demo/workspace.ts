@@ -7,7 +7,6 @@ import {
   type FileChangeView,
   type FileOperationView,
   type FileSideView,
-  type InboxItemView,
   type IntegrationPlanFile,
   type IntegrationResultView,
   type ReviewCommentView,
@@ -1082,35 +1081,5 @@ export class DemoWorkspace implements FileTools {
       files,
     };
     return entry.revert;
-  }
-
-  /** What needs a person in these sessions, by the same rules as the server. */
-  inboxFacts(sessions: { sessionId: string; title: string }[]): InboxItemView[] {
-    const items: InboxItemView[] = [];
-    for (const s of sessions) {
-      const last = this.integrationsList.filter((i) => i.sessionId === s.sessionId).at(-1);
-      if (last && ['partial', 'conflict', 'failed'].includes(last.state))
-        items.push({
-          kind: 'integration',
-          sessionId: s.sessionId,
-          sessionTitle: s.title,
-          runId: null,
-          detail: last.state,
-        });
-      const c = this.copies.get(s.sessionId);
-      if (!c) continue;
-      const since = this.ops.filter(
-        (o) => o.sessionId === s.sessionId && (!c.reviewedAt || o.created_at > c.reviewedAt),
-      ).length;
-      if (since > 0)
-        items.push({
-          kind: 'unreviewed',
-          sessionId: s.sessionId,
-          sessionTitle: s.title,
-          runId: null,
-          detail: String(since),
-        });
-    }
-    return items;
   }
 }

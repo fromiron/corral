@@ -200,8 +200,8 @@ export function sessionPresence(
 
 const GROUP: Record<PresenceKind, PresenceGroup> = {
   awaiting_user: 'attention',
-  failed: 'attention',
-  interrupted: 'attention',
+  failed: 'completed',
+  interrupted: 'completed',
   paused: 'attention',
   starting: 'running',
   working: 'running',
@@ -213,7 +213,7 @@ const GROUP: Record<PresenceKind, PresenceGroup> = {
   empty: 'empty',
 };
 
-/** The session list group of a state; the review group is the inbox's call, not this one. */
+/** The session list group of a state; a conversation with an inbox item is the inbox's call. */
 export function sessionGroupOf(
   state: Pick<Presence, 'kind'>,
   terminalAttention: boolean,

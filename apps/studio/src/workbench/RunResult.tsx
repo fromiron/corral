@@ -19,6 +19,7 @@ import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import type { SessionPanel } from './panels/registry.ts';
 import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
 import {
@@ -78,6 +79,7 @@ export function RunResult({
   held,
   runNumber,
   onOpenBrief,
+  onOpenPanel,
 }: {
   result: ReturnType<typeof useRunResult>;
   sessionId: string;
@@ -85,6 +87,7 @@ export function RunResult({
   held: boolean;
   runNumber?: RunNumber | undefined;
   onOpenBrief: () => void;
+  onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
 }) {
   const t = useTranslations('RunResult');
   const tf = useTranslations('Files');
@@ -150,6 +153,8 @@ export function RunResult({
             <Captures bundle={bundle} />
             <Checks checks={bundle.checks} />
             <Criteria criteria={bundle.criteria} />
+            <Proposals bundle={bundle} />
+            <ConversationReview bundle={bundle} onOpenPanel={onOpenPanel} />
             {bundle.source === 'worktree' ? (
               <RunApply
                 sessionId={sessionId}
@@ -256,6 +261,29 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
         ) : (
           <AppliedState said={summary.integration} />
         ),
+    });
+  if (summary.proposals)
+    parts.push({ key: 'proposals', node: t('proposals', { count: summary.proposals }) });
+  const { check, integration, pullRequest } = summary.review;
+  if (check)
+    parts.push({
+      key: 'manual',
+      node: (
+        <>
+          <ToneMark tone="fail" />
+          <span className="text-destructive">{t('manualFailed', { name: check.name })}</span>
+        </>
+      ),
+    });
+  if (integration)
+    parts.push({
+      key: 'reviewApply',
+      node: <span className="text-warning">{t(`reviewApply.${integration.state}`)}</span>,
+    });
+  if (pullRequest?.reason)
+    parts.push({
+      key: 'pullRequest',
+      node: t(`pullRequest.${pullRequest.reason}`, { number: pullRequest.number }),
     });
   return parts.map((part, index) => (
     <Fragment key={part.key}>
@@ -499,5 +527,99 @@ function Criteria({ criteria }: { criteria: RunResultBundle['criteria'] }) {
         );
       })}
     </ol>
+  );
+}
+
+const recordRow = cn(
+  'flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded-sm py-0.5 text-left text-foreground no-underline hover:bg-muted',
+  focusRing,
+);
+const NEEDS_HAND = new Set(['pending', 'partial', 'failed', 'conflict']);
+
+function Proposals({ bundle }: { bundle: RunResultBundle }) {
+  const t = useTranslations('RunResult');
+  const tl = useTranslations('LspProposals');
+  if (!bundle.proposals.length) return null;
+  return (
+    <ul
+      aria-label={t('group.proposals')}
+      data-testid="run-result-proposals"
+      className="m-0 flex list-none flex-col p-0"
+    >
+      {bundle.proposals.map((proposal) => (
+        <li key={proposal.proposalId} className="min-w-0">
+          <Link
+            to="/sessions/$sessionId/review"
+            params={{ sessionId: bundle.sessionId }}
+            className={recordRow}
+          >
+            <span className="min-w-0 flex-1 break-words">{proposal.title}</span>
+            <span
+              className={cn(
+                'shrink-0',
+                NEEDS_HAND.has(proposal.state) ? 'text-warning' : 'text-muted-foreground',
+              )}
+            >
+              {tl(`states.${proposal.state}`)}
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const CHECK_TONE = { running: 'running', passed: 'pass', failed: 'fail', error: 'open' } as const;
+
+function ConversationReview({
+  bundle,
+  onOpenPanel,
+}: {
+  bundle: RunResultBundle;
+  onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
+}) {
+  const t = useTranslations('RunResult');
+  const review = bundle.sessionReview;
+  if (!review || (!review.check && !review.integration && !review.pullRequest)) return null;
+  const { check, integration, pullRequest } = review;
+  const tone = check ? CHECK_TONE[check.state] : null;
+  return (
+    <ul
+      aria-label={t('group.conversation')}
+      data-testid="run-result-conversation"
+      className="m-0 flex list-none flex-col p-0"
+    >
+      {check && tone ? (
+        <li className="min-w-0">
+          <button type="button" className={recordRow} onClick={() => onOpenPanel('checks')}>
+            <ToneMark tone={tone} />
+            <span className="min-w-0 break-words">
+              {t('conversation.check', { name: check.name })}
+            </span>
+            <span className={toneClass[tone]}>{t(`tone.${tone}`)}</span>
+          </button>
+        </li>
+      ) : null}
+      {integration ? (
+        <li className="min-w-0">
+          <Link
+            to="/sessions/$sessionId/review"
+            params={{ sessionId: bundle.sessionId }}
+            className={cn(recordRow, NEEDS_HAND.has(integration.state) && 'text-warning')}
+          >
+            {t(`reviewApply.${integration.state}`)}
+          </Link>
+        </li>
+      ) : null}
+      {pullRequest ? (
+        <li className="min-w-0">
+          <button type="button" className={recordRow} onClick={() => onOpenPanel('changes')}>
+            {pullRequest.reason
+              ? t(`pullRequest.${pullRequest.reason}`, { number: pullRequest.number })
+              : t('pullRequest.open', { number: pullRequest.number })}
+          </button>
+        </li>
+      ) : null}
+    </ul>
   );
 }

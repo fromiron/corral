@@ -386,6 +386,7 @@ export function RunCard({
           held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
           runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
           onOpenBrief={() => onPanel('changes', { brief: true })}
+          onOpenPanel={(panel) => onPanel(panel)}
         />
       ) : null}
     </section>
