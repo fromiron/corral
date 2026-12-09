@@ -13,6 +13,7 @@ import {
 import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { editText, memoryChannelPair } from '@corral/adapter-pi';
 import {
   type AgentHost,
   type EffectiveHarnessSnapshot,
@@ -405,6 +406,98 @@ describe('repository execution trust', () => {
 });
 
 describe('file broker', () => {
+  it('records the managed edit worker deadline before the Coordinator deadline without changing the file', async () => {
+    const clock = new FakeClock();
+    const { host: channel, worker } = memoryChannelPair();
+    const { db, service } = await setup((request, cancellation) => {
+      const result = editText(request, { spawn: () => channel, timers: clock, cancellation });
+      worker.send({ type: 'ready' });
+      return result;
+    });
+    worker.onFrame(() => clock.advance(10_000));
+    try {
+      db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const store = new SqliteRunStore(db);
+      const tools: ToolDescriptor[] = ['read_file', 'edit'].map((name) => ({
+        name,
+        source: 'corral',
+        exposure: 'direct',
+        schemaHash: 'a'.repeat(64),
+        sideEffect: name === 'edit' ? 'workspace' : 'none',
+      }));
+      const harness: EffectiveHarnessSnapshot = {
+        binding: { profileId: 'editor', revision: 1 },
+        snapshotHash: 'b'.repeat(64),
+        piVersion: '1.3.0',
+        policyRevision: 1,
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: tools.map((t) => t.name),
+        tools,
+        diagnostics: [],
+      };
+      const coordinator = new Coordinator({
+        clock,
+        timers: clock,
+        ids: new SequentialIdFactory(),
+        store,
+        files: service,
+        harnesses: { resolve: () => harness },
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async (_input, host) => {
+            await host.reportHarness!({
+              ok: true,
+              snapshotHash: harness.snapshotHash,
+              tools,
+              diagnostics: [],
+            });
+            await host.invokeTool({ name: 'read_file', args: { path: 'a.txt' } });
+            await host.invokeTool({
+              name: 'edit',
+              args: { path: 'a.txt', edits: [{ oldText: 'one', newText: 'private edit' }] },
+            });
+            return { outcome: 'failed' };
+          },
+        }),
+      });
+      const definition = linearCorral(['editor']);
+      Object.assign(definition.roles[0]!, {
+        harness: harness.binding,
+        allowedWorkTools: ['read_file', 'write_file'],
+      });
+      const start = coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'edit_deadline',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: 'auto',
+        definition,
+      });
+      if (!start.runId) throw new Error(start.receipt.error?.message);
+      const projection = await waitForProjection(
+        new InProcessTransport(coordinator),
+        start.runId,
+        (p) => TERMINAL_RUN_STATUSES.has(p.status),
+      );
+      const edit = Object.values(projection.toolCalls).find((call) => call.name === 'edit');
+      expect(clock.monotonicMs()).toBe(10_000);
+      const finished = store
+        .readEvents(start.runId, 0)
+        .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === edit?.toolCallId);
+      expect(finished?.payload).toMatchObject({
+        error: 'tool_timeout',
+        errorCode: 'TARGET_TERMINAL',
+        resultRef: null,
+      });
+      expect(readFileSync(join(service.copyOf('session_1')!.worktree, 'a.txt'), 'utf8')).toBe(
+        'one\n',
+      );
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
   it('returns managed-file diagnostics to the agent and stores only the reason for missing and failed deletions', async () => {
     const { db, service, clock } = await setup(undefined, {
       unlink: async () => {

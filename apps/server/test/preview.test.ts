@@ -3,9 +3,15 @@ import { request, Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import * as previewAdapter from '@corral/adapter-pi';
 import type { AgentHost, EffectiveHarnessSnapshot, ToolDescriptor } from '@corral/contracts';
 import { Coordinator, InMemoryRunStore } from '@corral/core';
 import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import {
+  LATEST_PROTOCOL_VERSION,
+  McpTimeoutError,
+  StreamableHttpTransport,
+} from '@earendil-works/pi-mcp';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PreviewService } from '../src/preview/service.ts';
 import { PreviewToolsBroker } from '../src/preview/tools.ts';
@@ -328,80 +334,169 @@ server.listen(0,'127.0.0.1',()=>fs.writeFileSync('port.json',JSON.stringify(serv
   40000,
 );
 
+async function startPreviewRun(permissionMode: 'auto' | 'accept_checks') {
+  const { root, service } = await setup();
+  const broker = new PreviewToolsBroker(service, {
+    sessionOfRun: () => 'session_1',
+    directory: join(root, 'evidence'),
+  });
+  cleanup.push(() => broker.dispose());
+  const clock = new FakeClock(),
+    store = new InMemoryRunStore(),
+    ready = new Gate(),
+    done = new Gate();
+  const names = ['preview_file', 'preview_action', 'read_file'];
+  const tools: ToolDescriptor[] = names.map((name) => ({
+    name,
+    source: 'corral',
+    exposure: 'direct',
+    schemaHash: 'a'.repeat(64),
+    sideEffect: 'external',
+  }));
+  const harness: EffectiveHarnessSnapshot = {
+    binding: { profileId: 'preview', revision: 1 },
+    snapshotHash: 'b'.repeat(64),
+    piVersion: '1.3.0',
+    policyRevision: 1,
+    policy: 'trusted-native',
+    resources: [],
+    allowedTools: names,
+    tools,
+    diagnostics: [],
+  };
+  let host!: AgentHost;
+  const coordinator = new Coordinator({
+    clock,
+    timers: clock,
+    store,
+    ids: new SequentialIdFactory(),
+    previewTools: broker,
+    files: { available: () => true, ownedWorktree: () => 'copy_1', execute: async () => ({}) },
+    harnesses: { resolve: () => harness },
+    agents: {
+      start: async (_input, h) => {
+        host = h;
+        ready.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'cancelled' };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['reader']);
+  Object.assign(definition.roles[0]!, { harness: harness.binding, allowedWorkTools: names });
+  const start = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'preview',
+    sessionId: 'session_1',
+    definition,
+    mode: 'mock',
+    permissionMode,
+  });
+  if (!start.runId) throw new Error(start.receipt.error?.message);
+  const runId = start.runId;
+  await ready.wait();
+  await host.reportHarness!({
+    ok: true,
+    snapshotHash: harness.snapshotHash,
+    tools,
+    diagnostics: [],
+  });
+  return { service, broker, clock, store, coordinator, host, runId, done };
+}
+
+it('records the MCP deadline on a ready preview before the Coordinator deadline', async () => {
+  const { service, broker, clock, store, host, runId, done } = await startPreviewRun('auto');
+  const received = new Gate();
+  const lateReply = new Gate();
+  const diagnostic = 'private preview diagnostic at https://private.invalid/action';
+  const transport = new StreamableHttpTransport({
+    url: 'https://preview.invalid/mcp',
+    openGetStream: false,
+    fetch: async (_url, init) => {
+      const { id, method, params } = JSON.parse(String(init?.body));
+      if (id === undefined) return new Response(null, { status: 202 });
+      if (params?.name === 'browser_click') {
+        received.open();
+        await lateReply.wait();
+        return Response.json({ jsonrpc: '2.0', id, error: { code: -32000, message: diagnostic } });
+      }
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: LATEST_PROTOCOL_VERSION,
+              capabilities: { tools: {} },
+              serverInfo: { name: 'fixture', version: '1' },
+            }
+          : { content: [] };
+      return Response.json({ jsonrpc: '2.0', id, result });
+    },
+  });
+  const factory = vi
+    .spyOn(previewAdapter, 'createPreviewBrowserTransport')
+    .mockReturnValue(transport);
+  const preflight = vi
+    .spyOn(broker, 'verifyBrowserPreflight')
+    .mockResolvedValue({ ok: true, executablePath: process.execPath });
+  try {
+    const opened = await host.invokeTool({
+      name: 'preview_file',
+      args: { path: 'site/index.html' },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const leaseId = opened.result.leaseId;
+    expect(service.list('session_1')).toContainEqual(
+      expect.objectContaining({ leaseId, state: 'ready' }),
+    );
+    const action = (tool: string, args: Record<string, unknown>) =>
+      host.invokeTool({ name: 'preview_action', args: { leaseId, tool, args } });
+    expect((await action('browser_press_key', { key: 'Tab' })).ok).toBe(true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = action('browser_click', { element: 'private element', target: 'button' });
+    await received.wait();
+    clock.advance(20_000);
+    await vi.advanceTimersByTimeAsync(20_000);
+    const result = await pending;
+    lateReply.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.ok).toBe(false);
+    const events = store.readEvents(runId, 0);
+    expect(
+      events.some(
+        (e) => e.type === 'tool.authorized' && e.payload.toolCallId === result.toolCallId,
+      ),
+    ).toBe(true);
+    const finished = events.find(
+      (e) => e.type === 'tool.finished' && e.payload.toolCallId === result.toolCallId,
+    );
+    expect(finished?.payload).toMatchObject({
+      error: 'tool_timeout',
+      errorCode: 'TARGET_TERMINAL',
+      resultRef: null,
+    });
+    expect(JSON.stringify(finished?.payload)).not.toContain(new McpTimeoutError(20_000).message);
+    expect(JSON.stringify(finished?.payload)).not.toContain(diagnostic);
+    expect(clock.monotonicMs()).toBe(20_000);
+    expect(store.getRun(runId)?.projection.status).toBe('running');
+  } finally {
+    vi.useRealTimers();
+    lateReply.open();
+    factory.mockRestore();
+    preflight.mockRestore();
+    done.open();
+  }
+});
+
 it.each(['auto', 'approved', 'commit_failure', 'missing'] as const)(
   'static preview %s commits exactly one current-attempt grant before the real listener or opens none',
   async (scenario) => {
-    const { root, service } = await setup();
-    const broker = new PreviewToolsBroker(service, {
-      sessionOfRun: () => 'session_1',
-      directory: join(root, 'evidence'),
-    });
-    cleanup.push(() => broker.dispose());
-    const clock = new FakeClock(),
-      store = new InMemoryRunStore(),
-      ready = new Gate(),
-      done = new Gate();
-    const names = ['preview_file', 'preview_action', 'read_file'];
-    const tools: ToolDescriptor[] = names.map((name) => ({
-      name,
-      source: 'corral',
-      exposure: 'direct',
-      schemaHash: 'a'.repeat(64),
-      sideEffect: 'external',
-    }));
-    const harness: EffectiveHarnessSnapshot = {
-      binding: { profileId: 'preview', revision: 1 },
-      snapshotHash: 'b'.repeat(64),
-      piVersion: '1.3.0',
-      policyRevision: 1,
-      policy: 'trusted-native',
-      resources: [],
-      allowedTools: names,
-      tools,
-      diagnostics: [],
-    };
-    let host!: AgentHost;
-    const coordinator = new Coordinator({
-      clock,
-      timers: clock,
-      store,
-      ids: new SequentialIdFactory(),
-      previewTools: broker,
-      files: { available: () => true, ownedWorktree: () => 'copy_1', execute: async () => ({}) },
-      harnesses: { resolve: () => harness },
-      agents: {
-        start: async (_input, h) => {
-          host = h;
-          ready.open();
-          return {
-            cancel: async () => done.open(),
-            waitForSettlement: async () => {
-              await done.wait();
-              return { outcome: 'cancelled' };
-            },
-          };
-        },
-      },
-    });
-    const definition = linearCorral(['reader']);
-    Object.assign(definition.roles[0]!, { harness: harness.binding, allowedWorkTools: names });
-    const start = coordinator.startRun({
-      schemaVersion: '0.1',
-      commandId: 'preview',
-      sessionId: 'session_1',
-      definition,
-      mode: 'mock',
-      permissionMode: scenario === 'approved' ? 'accept_checks' : 'auto',
-    });
-    if (!start.runId) throw new Error(start.receipt.error?.message);
-    const runId = start.runId;
-    await ready.wait();
-    await host.reportHarness!({
-      ok: true,
-      snapshotHash: harness.snapshotHash,
-      tools,
-      diagnostics: [],
-    });
+    const { service, store, coordinator, host, runId, done } = await startPreviewRun(
+      scenario === 'approved' ? 'accept_checks' : 'auto',
+    );
     const grants = () => store.readEvents(runId, 0).filter((e) => e.type === 'tool.authorized');
     const observed: ReturnType<typeof grants>[] = [];
     const listen = Server.prototype.listen;

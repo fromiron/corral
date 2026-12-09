@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import commandSchema from '../../../contracts/command.schema.json' with { type: 'json' };
 import envelopeSchema from '../../../contracts/event-envelope.schema.json' with { type: 'json' };
 import commands from '../../../examples/commands.json' with { type: 'json' };
-import { RunCommand, RunEvent } from '../src/index.ts';
+import { RunCommand, RunEvent, ToolAuthorized } from '../src/index.ts';
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats.default(ajv);
@@ -65,4 +65,62 @@ describe('RunEvent envelope', () => {
     expect(seedEnvelope(wrong)).toBe(true);
     expect(RunEvent.safeParse(wrong).success).toBe(false);
   });
+});
+
+it('M2 reads the origin of each reused grant and retains historical run-grant evidence', () => {
+  const common = {
+    executionId: 'writer_next',
+    attemptNo: 2,
+    toolCallId: 'call_next',
+    fingerprint: 'a'.repeat(64),
+    target: {
+      kind: 'project_folder',
+      tool: 'run_command',
+      id: 'folder',
+      argumentsHash: 'b'.repeat(64),
+    },
+  };
+  const accepts = (basis: object, approvalId?: string) =>
+    ToolAuthorized.shape.payload.safeParse({ ...common, basis, approvalId }).success;
+  const reuse = { kind: 'conversation_grant', originRunId: 'run_origin' };
+  expect({
+    historical: accepts({ kind: 'run_grant' }, 'approval_old'),
+    reused: accepts(reuse, 'approval_origin'),
+    missingRun: accepts({ kind: 'conversation_grant' }, 'approval_origin'),
+    missingApproval: accepts(reuse),
+  }).toEqual({ historical: true, reused: true, missingRun: false, missingApproval: false });
+});
+
+it('keeps content review evidence independent of each permission basis', () => {
+  const common = {
+    executionId: 'worker',
+    attemptNo: 1,
+    toolCallId: 'call',
+    fingerprint: 'a'.repeat(64),
+    target: { kind: 'project_tool', id: 'tool', tool: 'run_check', argumentsHash: 'b'.repeat(64) },
+  };
+  const evidence = { source: 'repository', digest: 'c'.repeat(64), reviewRef: 'decision_1' };
+  const policy = { mode: 'auto', source: 'builtin', policyVersion: 'role-allowlist@2' };
+  for (const permission of [
+    { approvalId: 'original', basis: { kind: 'approval' } },
+    { approvalId: 'original', basis: { kind: 'conversation_grant', originRunId: 'source_run' } },
+    { basis: { kind: 'rule', ...policy, matches: [{ policyIndex: 0, ruleIndex: 1 }] } },
+    { basis: { kind: 'trust', ...policy } },
+  ]) {
+    const payload = { ...common, ...permission, contentEvidence: evidence };
+    expect(ToolAuthorized.shape.payload.parse(payload)).toEqual(payload);
+  }
+  const parse = (source: string, digest: string, reviewRef?: string) =>
+    ToolAuthorized.shape.payload.safeParse({
+      ...common,
+      basis: { kind: 'mode', mode: 'auto', source: 'builtin', policyVersion: 'role-allowlist@2' },
+      contentEvidence: { source, digest, reviewRef },
+    }).success;
+  expect([
+    parse('repository', 'c'.repeat(64), 'review_1'),
+    parse('personal', 'd'.repeat(64), 'review_2'),
+    parse('builtin', 'c'.repeat(64), 'review_1'),
+    parse('repository', 'ccccccc', 'review_1'),
+    parse('repository', 'c'.repeat(64)),
+  ]).toEqual([true, true, false, false, false]);
 });

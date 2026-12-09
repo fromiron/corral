@@ -448,7 +448,7 @@ export function ApprovalPanel({
   const decide = async (
     approvalId: string,
     decision: 'approve' | 'reject',
-    options?: { routeId?: string; scope?: 'run' },
+    options?: { routeId?: string; scope?: 'conversation' },
   ) => {
     // Focus in this decision's card is handed on when the card leaves.
     handoff.current = document.activeElement?.closest(`[data-approval="${approvalId}"]`)
@@ -495,17 +495,16 @@ export function ApprovalPanel({
             ? t('limit.reject')
             : t(`rejectAs.${approval.kind}`)}
       </Button>
-      {approval.tool?.purpose === 'tool' ? (
-        // The same call again needs no answer until the run ends; a command is matched by its
-        // launch, so it reaches past the run's file changes, and any other change asks again.
+      {approval.tool?.purpose === 'tool' &&
+      approval.tool.allowScopes?.some((scope) => scope === 'conversation') ? (
         <Button
           variant="secondary"
-          data-approval-action="run"
+          data-approval-action="conversation"
           disabled={busy || !toolPlans[approval.tool.bodyRef]}
-          title={t(approval.tool.grantFingerprint ? 'toolRunCommand' : 'toolRun')}
-          onClick={() => void decide(approval.approvalId, 'approve', { scope: 'run' })}
+          title={t(approval.tool.grantFingerprint ? 'toolConversationCommand' : 'toolConversation')}
+          onClick={() => void decide(approval.approvalId, 'approve', { scope: 'conversation' })}
         >
-          {t('approveToolRun')}
+          {t('approveToolConversation')}
         </Button>
       ) : null}
       <Button

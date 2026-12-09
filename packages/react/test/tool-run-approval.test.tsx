@@ -10,10 +10,6 @@ import ko from '../src/messages/ko.json' with { type: 'json' };
 import { createRunSession } from '../src/run/session.ts';
 import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
-// A tool permission card offers one main decision, "Allow once", beside "Allow for this run";
-// the tool rules of later runs are a way out of the card, not a decision. What was decided is
-// said in words, with no internal ids.
-
 const RAW_ID = /(?:artv|crit|exec|call|appr)_[A-Za-z0-9]/;
 
 const permission = toolPermissionPlan(
@@ -51,7 +47,7 @@ const approval = (
   approvalId: string,
   status: 'pending' | 'approved',
   bodyRef: string,
-  scope?: 'once' | 'run',
+  scope?: 'once' | 'run' | 'conversation',
 ) => ({
   approvalId,
   kind: 'user_action' as const,
@@ -61,6 +57,7 @@ const approval = (
   ...(scope ? { scope } : {}),
   tool: {
     purpose: 'tool' as const,
+    allowScopes: ['once', 'conversation'] as ['once', 'conversation'],
     executionId: 'exec_0001',
     attemptNo: 1,
     toolCallId: `call_${approvalId}`,
@@ -107,7 +104,7 @@ describe('a tool permission card', () => {
   it.each([
     ['Deny', ['approval_tool', 'reject']],
     ['Allow once', ['approval_tool', 'approve']],
-    ['Allow for this run', ['approval_tool', 'approve', { scope: 'run' }]],
+    ['Allow for this conversation', ['approval_tool', 'approve', { scope: 'conversation' }]],
   ] as const)('%s sends the matching decision and scope', async (name, call) => {
     const { resolveApproval } = show({
       approval_tool: approval('approval_tool', 'pending', 'tool_body'),
@@ -130,7 +127,7 @@ describe('a tool permission card', () => {
     const decisions = [...card.querySelectorAll<HTMLElement>('[data-approval-action]')];
     expect(decisions.map((button) => [button.textContent, button.dataset.approvalAction])).toEqual([
       ['Deny', 'decline'],
-      ['Allow for this run', 'run'],
+      ['Allow for this conversation', 'conversation'],
       ['Allow once', 'primary'],
     ]);
     // The rules of later runs stay reachable from the card, outside its decisions.
@@ -140,7 +137,7 @@ describe('a tool permission card', () => {
     expect(visibleText(container)).not.toMatch(RAW_ID);
   });
 
-  it('the run-wide decision waits for the verified call like the main one', async () => {
+  it('the conversation decision waits for the verified call like the main one', async () => {
     const session = sessionStore({
       projection: projectionWith({
         status: 'awaiting_user',
@@ -156,7 +153,7 @@ describe('a tool permission card', () => {
       </IntlProvider>,
     );
     await vi.waitFor(() => expect(screen.getByRole('alert')).toBeVisible());
-    expect(screen.getByRole('button', { name: 'Allow for this run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
   });
 
@@ -204,12 +201,12 @@ describe('a tool permission card', () => {
   });
 
   it.each([
-    ['en', 'run_command', 'toolRunCommand'],
-    ['en', 'write_file', 'toolRun'],
-    ['ko', 'run_command', 'toolRunCommand'],
-    ['ko', 'write_file', 'toolRun'],
+    ['en', 'run_command', 'toolConversationCommand'],
+    ['en', 'write_file', 'toolConversation'],
+    ['ko', 'run_command', 'toolConversationCommand'],
+    ['ko', 'write_file', 'toolConversation'],
   ] as const)(
-    'the run-wide decision says how far it reaches for this kind of call (%s, %s)',
+    'the conversation decision says how far it reaches for this kind of call (%s, %s)',
     async (locale, name, key) => {
       const messages = locale === 'ko' ? ko : en;
       // A command is matched by its launch, so it reaches past file changes; another tool's call
@@ -246,19 +243,23 @@ describe('a tool permission card', () => {
           <ApprovalPanel session={session} onOpenArtifact={() => {}} headed={false} />
         </IntlProvider>,
       );
-      const run = screen.getByRole('button', { name: messages.Approvals.approveToolRun });
+      const run = screen.getByRole('button', { name: messages.Approvals.approveToolConversation });
       await vi.waitFor(() => expect(run).toBeEnabled());
       const reach = messages.Approvals[key];
       expect(reach).toBeTruthy();
       expect(run).toHaveAttribute('title', reach);
-      expect(reach).not.toBe(messages.Approvals[key === 'toolRun' ? 'toolRunCommand' : 'toolRun']);
+      expect(reach).not.toBe(
+        messages.Approvals[
+          key === 'toolConversation' ? 'toolConversationCommand' : 'toolConversation'
+        ],
+      );
     },
   );
 
   it('names the decisions in Korean', async () => {
     show({ approval_tool: approval('approval_tool', 'pending', 'tool_body') }, 'ko');
     expect(screen.getByRole('button', { name: '이번만 허용' })).toBeVisible();
-    expect(screen.getByRole('button', { name: '이 실행 동안 허용' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '이 대화 동안 허용' })).toBeVisible();
   });
 });
 
@@ -281,7 +282,7 @@ describe('the run session', () => {
     projection.approvals = { approval_tool: approval('approval_tool', 'pending', 'tool_body') };
     projection.controlRevision = 3;
     session.setState({ runId: 'run_1', projection });
-    await session.getState().resolveApproval('approval_tool', 'approve', { scope: 'run' });
+    await session.getState().resolveApproval('approval_tool', 'approve', { scope: 'conversation' });
     await session.getState().resolveApproval('approval_tool', 'approve');
     expect(sendCommand.mock.calls.map(([command]) => command)).toEqual([
       expect.objectContaining({
@@ -291,7 +292,7 @@ describe('the run session', () => {
           approvalId: 'approval_tool',
           decision: 'approve',
           subjectVersionId: 'tool_body',
-          scope: 'run',
+          scope: 'conversation',
         },
       }),
       expect.objectContaining({

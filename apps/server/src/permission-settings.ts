@@ -1,4 +1,5 @@
 import {
+  Identifier,
   type PermissionMode,
   type PermissionSetting,
   ResolvedPermissionMode,
@@ -108,6 +109,44 @@ export function registerPermissionSettings(
   settings: PermissionSettings,
   coordinator: Coordinator,
 ) {
+  const session = z.strictObject({ id: Identifier });
+  const origin = session.extend({ originRunId: Identifier, approvalId: Identifier });
+  for (const method of ['GET', 'DELETE'] as const) {
+    const base = '/api/v1/sessions/:id/permission-grants';
+    app.route({
+      method,
+      url: method === 'GET' ? base : base + '/:originRunId/:approvalId',
+      handler(request, reply) {
+        const params = (method === 'GET' ? session : origin).safeParse(request.params);
+        if (
+          !params.success ||
+          request.body !== undefined ||
+          !z.strictObject({}).safeParse(request.query).success
+        )
+          return reply
+            .code(400)
+            .send({ error: { code: 'SCHEMA_INVALID', message: 'Invalid grant request' } });
+        try {
+          settings.read('conversation', params.data.id);
+          if (method === 'GET')
+            return { grants: coordinator.listConversationGrants(params.data.id) };
+          const { id, originRunId, approvalId } = origin.parse(request.params);
+          if (!coordinator.revokeConversationGrant(id, originRunId, approvalId))
+            throw new WorkspaceError(
+              'TARGET_NOT_FOUND',
+              'Approval does not belong to this conversation',
+            );
+          return reply.code(204).send();
+        } catch (error) {
+          if (error instanceof WorkspaceError && error.code === 'TARGET_NOT_FOUND')
+            return reply.code(404).send({ error: { code: error.code, message: error.message } });
+          return reply.code(503).send({
+            error: { code: 'STORAGE_UNAVAILABLE', message: 'Approval storage is unavailable' },
+          });
+        }
+      },
+    });
+  }
   const paths = {
     personal: 'settings',
     project: 'projects/:id',
