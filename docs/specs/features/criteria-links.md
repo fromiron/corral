@@ -38,6 +38,8 @@
 - 인계의 기록(`MeetingHandoffReceipt`)은 인계가 실행에 넘긴 기준 줄을 `criteria`로, 지워지지 않은 원본 회의의 지금 제목을 `sourceTitle`로 함께 돌려준다. 기준 줄은 인계의 시작 입력에서 읽고 항목 매핑은 인계 시점에 고정한다.
 - 실행 출처는 `run.started.meetingHandoff`에 기록한다. 기준 개정의 항목 매핑은 해당 버전의 `patch.committed.after.criteriaItemMap`에 저장한다.
 
+일반 요청에 기본 기준이 붙어도 자동으로 이어가지 않는다. 사람이 설정한 [대화 목표](conversation-goal.md)는 종료된 작업을 별도로 판정한다.
+
 ## 수용 시나리오
 
 ```gherkin

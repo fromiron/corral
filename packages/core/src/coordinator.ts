@@ -188,6 +188,7 @@ import {
   decodeContextCheckpoint,
   encodeContextCheckpoint,
 } from './context-checkpoint.ts';
+import { ConversationGoals, type GoalStore, type GoalWork } from './conversation-goal.ts';
 import { ConversationGrants, sameGrantKey } from './conversation-grants.ts';
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
@@ -659,6 +660,7 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 }
 
 export interface CoordinatorDeps {
+  goalStore?: GoalStore;
   queueSteering?: QueueSteeringStore;
   permissionDefaults?(sessionId?: string, plannedWorktree?: boolean): PermissionDefaults;
   comparisonPermission?(sessionId: string, commandId: string): ResolvedPermissionMode | undefined;
@@ -1227,6 +1229,7 @@ class ConversationGrantExpired extends ToolRefusal {
 }
 
 export class Coordinator {
+  readonly goals?: ConversationGoals;
   private readonly queueSteering: CoordinatorDeps['queueSteering'];
   private readonly conversationGrants: ConversationGrants;
   private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
@@ -1330,6 +1333,7 @@ export class Coordinator {
     this.gates = resolveGates(deps.admission);
     this.observers = deps.admission?.observers ?? [];
     this.onRunEnded = deps.onRunEnded;
+    if (deps.goalStore) this.goals = new ConversationGoals(deps.goalStore, this.clock);
     this.onDirectivesExpired = deps.onDirectivesExpired;
     this.recover();
   }
@@ -2178,6 +2182,7 @@ export class Coordinator {
       sessionHarness?: HarnessBindingRef | null;
       meetingHandoff?: RunSnapshot['meetingHandoff'];
       scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
+      goalWork?: GoalWork;
     },
   ): StartRunResult {
     return this.startRunWithRecovery(
@@ -2189,6 +2194,7 @@ export class Coordinator {
       flow?.sessionHarness ?? undefined,
       flow?.meetingHandoff,
       flow?.scheduledOccurrence,
+      flow?.goalWork,
     );
   }
 
@@ -2260,6 +2266,7 @@ export class Coordinator {
     sessionHarness?: HarnessBindingRef,
     handoff?: RunSnapshot['meetingHandoff'],
     scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'],
+    goalWork?: GoalWork,
   ): StartRunResult {
     const parsed =
       'definition' in raw ? StartRunRequest.safeParse(raw) : CreateRunRequest.safeParse(raw);
@@ -2317,6 +2324,12 @@ export class Coordinator {
       return { runId: null, receipt };
     };
 
+    if (goalWork) {
+      if (!this.goals || !request.sessionId)
+        return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
+      const error = this.goals.check(request.sessionId, request.commandId, goalWork);
+      if (error) return refuse(error);
+    }
     if (
       (this.restoringFiles && !recovery && !branch) ||
       (this.restoringScopes.size > 0 &&
@@ -3007,6 +3020,17 @@ export class Coordinator {
       return refuse({ code: 'CAPABILITY_DENIED', message: 'branch model or resources changed' });
     const runId = this.ids.next('run');
     const definition = planned.definition;
+    const scheduledGoalRoles = goalWork
+      ? definition.nodes.flatMap((node) =>
+          node.type === 'agent' && node.invocation === 'scheduled'
+            ? definition.roles.filter((role) => role.id === node.roleId)
+            : [],
+        )
+      : [];
+    const judge =
+      scheduledGoalRoles.find((role) => role.outputContract === 'review') ?? scheduledGoalRoles[0];
+    if (goalWork && !judge)
+      return refuse({ code: 'CAPABILITY_DENIED', message: 'CAPABILITY_DENIED' });
     const carried = fork?.carried.map((copy) => ({
       ...copy,
       artifactVersionIds: copy.texts.map(() => this.ids.next('artifact_version')),
@@ -3293,6 +3317,11 @@ export class Coordinator {
           sessionId: request.sessionId ?? null,
         });
         if (request.sessionId) this.files?.recordRunTarget?.(runId, request.sessionId);
+        if (goalWork && request.sessionId && judge)
+          this.goals!.started(request.sessionId, runId, goalWork, {
+            roleId: judge.id,
+            modelProfile: judge.modelProfile,
+          });
         this.write(runId, events, projection);
         for (const source of (meetingContext ?? recovery?.state ?? branch?.state)?.sources ?? [])
           this.store.putArtifactText(runId, source.sourceRef, source.text);

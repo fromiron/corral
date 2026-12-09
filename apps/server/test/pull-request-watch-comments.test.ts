@@ -258,7 +258,7 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
       const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
       try {
         const index = MIGRATIONS.findIndex(
-          (step) => step.name === '0078_pull_request_comment_watches',
+          (step) => step.name === '0079_pull_request_comment_watches',
         );
         assert(index > 0);
         db.pragma('user_version=' + index);
