@@ -57,7 +57,7 @@ export class RunContinuations implements RestartContinuations {
       session.entries.some(
         (e) =>
           e.runId !== source.runId &&
-          e.intent === 'next' &&
+          (e.intent === 'next' || e.intent === 'queue') &&
           e.state === 'queued' &&
           e.createdAt > source.snapshot.startedAt &&
           !e.resend,
@@ -116,16 +116,18 @@ export class RunContinuations implements RestartContinuations {
     if (trigger === 'server_restart' && this.protectedRuns().includes(source.runId))
       return 'admission_refused';
     const target = this.db
-      .prepare<
-        [string],
-        { path: string | null; removed: string | null }
-      >(`SELECT coalesce(a.worktree_key,b.root_path) AS path,
-      CASE WHEN a.worktree_key IS NOT NULL THEN w.removed_at END AS removed
-      FROM runs r JOIN work_sessions s ON s.id=r.session_id LEFT JOIN workspace_bindings b ON b.project_id=s.project_id
-      LEFT JOIN workspace_access a ON a.owner_kind='run' AND a.owner_id=r.id
-      LEFT JOIN session_worktrees w ON w.session_id=s.id WHERE r.id=?`)
+      .prepare<[string], { source: string | null; path: string | null }>(`SELECT t.source,
+      CASE t.source WHEN 'worktree' THEN w.worktree_path WHEN 'pr_review' THEN w.worktree_path
+        WHEN 'direct' THEN b.root_path WHEN 'none' THEN NULL ELSE coalesce(a.worktree_key,b.root_path) END AS path
+      FROM runs r JOIN work_sessions s ON s.id=r.session_id
+      LEFT JOIN result_run_targets t ON t.run_id=r.id
+      LEFT JOIN workspace_bindings b ON b.project_id=s.project_id
+        AND (t.target_json IS NULL OR b.id=json_extract(t.target_json,'$.bindingId'))
+      LEFT JOIN session_worktrees w ON w.session_id=s.id AND w.binding_id=b.id AND w.removed_at IS NULL
+        AND w.copy_generation=json_extract(t.target_json,'$.copyGeneration')
+      LEFT JOIN workspace_access a ON a.owner_kind='run' AND a.owner_id=r.id WHERE r.id=?`)
       .get(source.runId);
-    if (target?.removed) return 'target_gone';
+    if (target?.source && target.source !== 'none' && !target.path) return 'target_gone';
     if (target?.path) {
       try {
         if (!statSync(target.path, { throwIfNoEntry: false })?.isDirectory()) return 'target_gone';

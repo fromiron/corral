@@ -24,7 +24,7 @@ afterEach(async () => {
 function workspace(shared = false) {
   const root = mkdtempSync(join(tmpdir(), 'corral-interruption-'));
   closes.push(() => rmSync(root, { recursive: true, force: true }));
-  return { root, clock: new FakeClock(), boots: 0, shared };
+  return { root, clock: new FakeClock(), boots: 0, shared, holdRecovery: true };
 }
 type Machine = ReturnType<typeof workspace>;
 type Attempt = { input: AgentStartInput; host: AgentHost; settle(result: AgentSettlement): void };
@@ -73,7 +73,9 @@ async function boot(machine: Machine) {
     ids: new SequentialIdFactory(`boot${generation}_`),
     live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES, agents: () => agents },
     agents,
-    recoveryJobs: { dispatch: (job: RecoveryJob) => jobs.push(job) },
+    ...(machine.holdRecovery
+      ? { recoveryJobs: { dispatch: (job: RecoveryJob) => jobs.push(job) } }
+      : {}),
   };
   const server = await startCorralServer(options);
   const db = openDatabase(join(options.workspace, '.corral', 'corral.db'));
@@ -654,6 +656,7 @@ it.each([
   ['worktree', 'automatic'],
   ['worktree', 'manual'],
   ['worktree', 'unrelated terminal'],
+  ['worktree', 'unconfirmed worker'],
 ] as const)('recovers the in-flight %s command with %s admission', async (mode, origin) => {
   const before = await boot(workspace(origin === 'unrelated terminal'));
   let root = await repository(before);
@@ -704,6 +707,11 @@ it.each([
       throw new Error(`command settled before the cut: ${JSON.stringify(result)}`);
     }),
   ]);
+  if (origin === 'unconfirmed worker')
+    writeFileSync(
+      join(before.machine.root, 'workspace', '.corral', 'acp', 'writers', sourceId),
+      'unconfirmed',
+    );
   const after = await reboot(before, async () => {
     writeFileSync(join(root, 'release'), '');
     expect((await call).ok).toBe(true);
@@ -733,6 +741,12 @@ it.each([
       .all(id);
   if (mode === 'worktree')
     expect(reserved()).toContainEqual({ owner_id: sourceId, state: 'uncertain' });
+  if (origin === 'unconfirmed worker') {
+    const owners = reserved();
+    await refused(after, id, sourceId, 'admission_refused');
+    expect(reserved()).toEqual(owners);
+    return;
+  }
   if (origin === 'unrelated terminal') {
     const doc = (await after.send('GET', `/sessions/${id}/worktree/document?path=note.txt`)).body;
     const target = after.db
@@ -854,15 +868,20 @@ it('honors an explicit stop committed before the worker stopped', async () => {
   await refused(after, sessionId, sourceId, 'stop_requested');
 });
 
-it('reports a missing direct folder without choosing a different target', async () => {
-  const before = await boot(workspace());
-  const root = await repository(before);
-  const id = await before.session();
-  const source = await before.start(id);
-  const after = await reboot(before);
-  rmSync(root, { recursive: true });
-  await refused(after, id, source.input.runId, 'target_gone');
-});
+it.each(['missing directory', 'project unlinked'] as const)(
+  'reports a missing direct folder without choosing a different target (%s)',
+  async (change) => {
+    const before = await boot(workspace());
+    const root = await repository(before);
+    const id = await before.session();
+    const source = await before.start(id);
+    const after = await reboot(before);
+    if (change === 'project unlinked')
+      expect((await after.send('DELETE', '/projects/default/workspace', {})).status).toBe(204);
+    else rmSync(root, { recursive: true });
+    await refused(after, id, source.input.runId, 'target_gone');
+  },
+);
 
 it('joins a pending automatic recovery when manual resume supplies the saved checkpoint', async () => {
   const { before, sessionId, sourceId, point } = await source();
@@ -932,4 +951,46 @@ it('wakes a living parent once when its awaited worker disappears without restar
   expect(repeated.ok && repeated.result.background_stopped).toBeUndefined();
   await s.drain();
   expect(s.runs(id)).toHaveLength(1);
+});
+
+it('dispatches a default-on recovery at startup without a client request', async () => {
+  const { before, sourceId, sessionId } = await source();
+  before.machine.holdRecovery = false;
+  const next = await reboot(before);
+  await vi.waitFor(() => expect(next.attempts).toHaveLength(1), wait);
+  expect(next.runs(sessionId)).toHaveLength(2);
+  await decision(next, sourceId, {
+    status: 'continued',
+    successorRunId: next.attempts[0]!.input.runId,
+  });
+});
+
+it('keeps a newer, never-started request with the conversation queue', async () => {
+  const { before, sourceId, sessionId } = await source();
+  before.machine.clock.advance(1);
+  const session = (await before.send('GET', `/sessions/${sessionId}`)).body;
+  expect(
+    (
+      await before.send('PATCH', `/sessions/${sessionId}`, {
+        autoStart: false,
+        expectedRevision: session.revision,
+      })
+    ).status,
+  ).toBe(200);
+  const saved = await before.send('POST', `/sessions/${sessionId}/entries`, {
+    intent: 'queue',
+    state: 'queued',
+    text: 'Next request',
+  });
+  expect(saved.status).toBe(201);
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'superseded');
+  expect((await after.send('GET', `/sessions/${sessionId}`)).body.entries).toContainEqual(
+    expect.objectContaining({
+      intent: 'queue',
+      state: 'queued',
+      text: 'Next request',
+      runId: null,
+    }),
+  );
 });

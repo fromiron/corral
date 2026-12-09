@@ -1686,6 +1686,8 @@ export class Coordinator {
       return prior.payloadHash === hash
         ? { runId: prior.runId, receipt: prior.receipt }
         : { runId: null, receipt: conflict(commandId, prior.receipt.runId) };
+    if (this.branchOwnsCommand(commandId))
+      return { runId: null, receipt: conflict(commandId, 'none') };
     const refuse = (code: CommandError['code']): StartRunResult => {
       const result = {
         runId: null,

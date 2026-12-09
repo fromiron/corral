@@ -4,7 +4,7 @@
 
 ## 계속할 때
 
-실제로 시작한 가장 최근 작업이 대상이다. 지원하는 runtime 체크포인트가 있으면 부팅 중 본문 정리를 미뤄 문맥을 넘기고 원래 권한 방식과 출처를 쓴다. 그 밖에는 원래 입력과 현재 권한 설정으로 새 Run을 시작한다. 파일을 다루는 새 Run은 자기 `before_run` 지점을 갖는다. 두 경로 모두 다음 안내를 에이전트에게 준다.
+실제로 시작한 가장 최근 작업이 대상이다. 부팅 시 작업자와 자식 대기가 모두 끝나 서버의 뒷정리만 남은 실행은 중단된 턴으로 세지 않는다. 지원하는 runtime 체크포인트가 있으면 부팅 중 본문 정리를 미뤄 문맥을 넘기고 원래 권한 방식과 출처를 쓴다. 그 밖에는 원래 입력과 현재 권한 설정으로 새 Run을 시작한다. 파일을 다루는 새 Run은 자기 `before_run` 지점을 갖는다. 두 경로 모두 다음 안내를 에이전트에게 준다.
 
 > Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.
 

@@ -6,6 +6,7 @@ import type {
   RunEvent,
   RunRecovery,
 } from '@corral/contracts';
+import { TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
 import type { RunStore, StoredRun } from './store/run-store.ts';
 
 const CONTINUE_PROMPT =
@@ -80,7 +81,9 @@ export function interruptedWork(
     !source.sessionId ||
     source.snapshot.meeting ||
     source.snapshot.aside ||
-    !executions.length
+    !executions.length ||
+    (trigger === 'server_restart' &&
+      executions.every((e) => TERMINAL_EXECUTION_STATUSES.has(e.status)))
   )
     reason = 'unsupported_interruption';
   return { sourceRunId: source.runId, trigger, interruptedAt, reason, stoppedChildren };
