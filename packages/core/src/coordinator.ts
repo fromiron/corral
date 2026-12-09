@@ -1105,6 +1105,8 @@ interface PreparedExecution {
 }
 
 interface ToolFrame {
+  requestBoundary?: CommandExecution['requestBoundary'];
+  requestCurrent?: () => boolean;
   grant(target?: DispatchTarget): EventDraft;
   descriptor?: ToolDescriptor;
   modeLease?: string;
@@ -9146,6 +9148,7 @@ export class Coordinator {
     grantFingerprint?: string,
     secret?: { request: SecretRequest; revalidate: () => Promise<boolean> },
     namedAsk = false,
+    restorePointUnavailable?: CommandPlan['restorePointUnavailable'],
   ): Promise<ToolApprovalGrant | null> {
     if (cancellation.aborted || run.stop.aborted) return null;
     const execution = run.projection.executions[input.executionId];
@@ -9162,6 +9165,7 @@ export class Coordinator {
     const sessionId = input.sessionId;
     if (
       !namedAsk &&
+      !restorePointUnavailable &&
       !secret &&
       plan.purpose === 'tool' &&
       sessionId &&
@@ -9206,6 +9210,7 @@ export class Coordinator {
     const request = this.requestApproval(run, 'user_action', [bodyRef], {
       tool: {
         purpose: secret ? 'secret' : (plan.purpose ?? 'check'),
+        ...(restorePointUnavailable ? { restorePointUnavailable } : {}),
         allowScopes: conversation ? ['once', 'conversation'] : ['once'],
         executionId: input.executionId,
         attemptNo: input.attemptNo,
@@ -10739,11 +10744,13 @@ export class Coordinator {
     };
 
     // Authorized calls of this execution; each may run once.
+    let requestBoundary: CommandExecution['requestBoundary'];
     const authorized = new Map<
       string,
       {
         proposal: ToolProposal;
         recordedArgs: Record<string, unknown>;
+        requestBoundary?: CommandExecution['requestBoundary'];
         ran: boolean;
         claimed: boolean;
         descriptorHash?: string;
@@ -10965,6 +10972,7 @@ export class Coordinator {
       if (repeated) this.afterRepeatedCall(run, executionId, proposal, repeated);
       if (error) return { ok: false, toolCallId, error };
       authorized.set(toolCallId, {
+        requestBoundary,
         proposal,
         recordedArgs,
         ran: false,
@@ -11192,6 +11200,8 @@ export class Coordinator {
               },
             ];
       const tool: ToolFrame = {
+        requestBoundary: call.requestBoundary,
+        requestCurrent: () => call.requestBoundary === requestBoundary,
         grant,
         askCheckPlan,
         ...(lease && permission === 'allow' ? { modeLease: lease } : {}),
@@ -12159,7 +12169,19 @@ export class Coordinator {
             executionId,
             payload: { effectId: lastCall.effectId, providerRequestId: null },
           });
-        if (drafts.length) this.commit(run, drafts);
+        if (drafts.length) {
+          const delivered = this.commit(run, drafts).filter(
+            (e): e is Extract<RunEvent, { type: 'directive.dispatched' }> =>
+              e.type === 'directive.dispatched' &&
+              run.projection.directives[e.payload.directiveId]?.origin === 'user',
+          );
+          if (delivered[0])
+            requestBoundary = {
+              modelCallId,
+              runSeq: delivered[0].runSeq,
+              directiveIds: delivered.map((e) => e.payload.directiveId),
+            };
+        }
       },
 
       observe: async (observation: AgentObservation) => {
@@ -13619,6 +13641,7 @@ export class Coordinator {
         if ('previewServiceId' in args && (!registration || !files.runPreviewService))
           throw new ToolRefusal('CAPABILITY_DENIED', 'registered preview service unavailable');
         const command: CommandExecution = {
+          ...(tool.requestBoundary ? { requestBoundary: tool.requestBoundary } : {}),
           ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
           runId: input.runId,
           executionId,
@@ -13707,6 +13730,8 @@ export class Coordinator {
             cancellation,
             undefined,
             { request, revalidate },
+            false,
+            plan.restorePointUnavailable,
           );
           if (!approvalGrant)
             throw new ToolRefusal(
@@ -13745,7 +13770,7 @@ export class Coordinator {
                 },
               ]),
           };
-        } else if (decision === 'ask') {
+        } else if (decision === 'ask' || plan.restorePointUnavailable) {
           const approval = toolPermissionPlan(harness, descriptor, {
             ...plan,
             request: command.request,
@@ -13756,9 +13781,12 @@ export class Coordinator {
             { toolCallId: tool.toolCallId },
             approval,
             cancellation,
-            commandGrantFingerprint(approval, plan.launchFingerprint),
+            plan.restorePointUnavailable
+              ? undefined
+              : commandGrantFingerprint(approval, plan.launchFingerprint),
             undefined,
             decisions.some((d) => d.namedAsk),
+            plan.restorePointUnavailable,
           );
           if (!approvalGrant) {
             if (cancellation.aborted)
@@ -13782,7 +13810,9 @@ export class Coordinator {
             throw new ToolRefusal('TARGET_TERMINAL', 'service launch cancelled');
           this.serviceRuns.add(run);
         }
-        const dispatch = () =>
+        const dispatch = () => {
+          if (plan.copyGeneration === 0 && tool.requestCurrent?.() === false)
+            throw new ToolRefusal('REVISION_CONFLICT', 'direct command request changed');
           authorize({
             kind: plan.copyGeneration === 0 ? 'project_folder' : 'worktree',
             id: plan.copyGeneration === 0 ? plan.workspaceBindingId : plan.worktreeId,
@@ -13801,6 +13831,7 @@ export class Coordinator {
               ),
             ...(approvalGrant ? { approval: approvalGrant } : {}),
           });
+        };
         result = (secretEnvironment ? SecretCommandReport : CommandReport).parse(
           registration
             ? await files.runPreviewService!(
