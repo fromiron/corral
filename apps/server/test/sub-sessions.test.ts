@@ -14,8 +14,13 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { RunEvent } from '@corral/contracts';
+import {
+  ConversationBranchesApi,
+  HttpSseTransport,
+  RestCorralRepository,
+  WorkspacesApi,
+} from '@corral/client';
+import type { AgentStartInput, RunEvent, RunReference } from '@corral/contracts';
 import {
   InProcessTransport,
   loopRoundEvidence,
@@ -24,11 +29,19 @@ import {
   waitForProjection,
 } from '@corral/core';
 import {
+  openDatabase,
   openReadOnlyDatabase,
   SqliteCorralRepository,
   SqliteRunStore,
 } from '@corral/storage-sqlite';
-import { collaborationCorral, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import {
+  collaborationCorral,
+  FakeClock,
+  Gate,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   copyHistoricalComparison,
@@ -59,6 +72,7 @@ const short = (id: string) => createHash('sha256').update(id).digest('hex').slic
 async function setup(
   agents: ConstructorParameters<typeof ScriptedAgentAdapter>[0] = { turns: 1 },
   live = false,
+  clock?: FakeClock,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-sub-session-http-'));
   const original = join(root, 'original');
@@ -68,7 +82,14 @@ async function setup(
   git(original, 'add', '.');
   git(original, 'commit', '-qm', 'first');
   const token = 'sub-sessions-http-fixture-0123456789abcdef';
-  const fake = live ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
+  const fake = live
+    ? fakeOpenAI({
+        configDir: join(root, 'config'),
+        codexLogin: {},
+        ...(clock ? { imageInput: true } : {}),
+      })
+    : null;
+  const ids = new SequentialIdFactory();
   if (fake) fake.live.agents = () => new ScriptedAgentAdapter(agents);
   const start = () =>
     startCorralServer({
@@ -76,6 +97,7 @@ async function setup(
       worktreeRoot: join(root, 'copies'),
       bootstrapToken: token,
       agents: new ScriptedAgentAdapter(agents),
+      ...(clock ? { clock, timers: clock, ids } : {}),
       ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
       port: 0,
     });
@@ -124,6 +146,14 @@ async function setup(
     original,
     get server() {
       return server;
+    },
+    async reopenDraftStorage() {
+      await server.close();
+      const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+      db.pragma('user_version = 72');
+      db.close();
+      server = await start();
+      login = await signIn();
     },
     async reopenPrePermissionComparison() {
       await server.close();
@@ -1501,3 +1531,436 @@ it.each(['valid', 'stale', 'capacity'] as const)(
     }
   },
 );
+
+describe('conversation branch drafts', () => {
+  async function fixture(hold?: Gate) {
+    const inputs: AgentStartInput[] = [];
+    const clock = new FakeClock();
+    const s = await setup(
+      {
+        turns: 1,
+        collaborate: false,
+        appendNotes: false,
+        script: async (input) => {
+          inputs.push(input);
+          if (input.inputs[0]?.text === 'Hold') await hold?.wait();
+          return null;
+        },
+        reply: (_n, i) => 'Answer for ' + i.runId,
+      },
+      true,
+      clock,
+    );
+    const start = (
+      id: string,
+      sessionId: string,
+      text: string,
+      references: RunReference[] = [],
+      throughRunId?: string,
+    ) => {
+      const definition = linearCorral(['writer']);
+      definition.input.brief = text;
+      const result = s.server.coordinator.startRun({
+        schemaVersion: '0.1',
+        mode: references.some((ref) => ref.kind === 'image_attachment') ? 'live' : 'mock',
+        sessionId,
+        commandId: id,
+        definition,
+        references,
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
+      });
+      assert(result.runId, result.receipt.error?.message);
+      clock.advance(1);
+      return result.runId;
+    };
+    const finish = async (runId: string) => {
+      await waitForProjection(
+        new InProcessTransport(s.server.coordinator),
+        runId,
+        (p) => p.status === 'succeeded',
+      );
+      const turn = s.server.coordinator.getConversationTurn(runId);
+      assert(turn?.artifactVersionId);
+      return turn.artifactVersionId;
+    };
+    const draft = (parent: string, commandId: string, anchor: unknown, files?: unknown) =>
+      s.post('/sessions/' + parent + '/branch-drafts', {
+        commandId,
+        anchor,
+        ...(files ? { files } : {}),
+      });
+    const get = async (path: string) => {
+      const r = await s.call(s.server.url + '/api/v1' + path);
+      return { status: r.status, body: await r.json() };
+    };
+    const points = (id: string, runId: string) =>
+      get('/sessions/' + id + '/branch-points/' + runId);
+    return Object.assign(s, {
+      start,
+      finish,
+      draft,
+      get,
+      points,
+      inputs,
+      clock,
+      coordinator: () => s.server.coordinator,
+    });
+  }
+
+  it('freezes an exclusive request and its editable inputs before any child Run, including after parent deletion', async () => {
+    const s = await fixture();
+    const first = s.start('first', s.parent, 'First');
+    const answer = await s.finish(first);
+    const attachment = {
+      kind: 'text_attachment' as const,
+      name: 'note.txt',
+      mime: 'text/plain' as const,
+      text: 'Frozen note',
+      bytes: 11,
+      sha256: createHash('sha256').update('Frozen note').digest('hex'),
+    };
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const image = await s.workspaces.uploadImage(s.parent, 'dot.png', new Blob([png]));
+    const refs: RunReference[] = [
+      attachment,
+      image,
+      { kind: 'result', runId: first, artifactVersionId: answer },
+    ];
+    const selected = s.start('selected', s.parent, 'Edit my request', refs, first);
+    await s.finish(selected);
+    writeFileSync(join(s.original, 'a.txt'), 'Uncommitted at open');
+    writeFileSync(join(s.original, 'untracked'), 'Carry');
+    writeFileSync(join(s.original, '.env'), 'Omit');
+    const anchor = { kind: 'request', runId: selected };
+    const response = await s.draft(s.parent, 'edit_here', anchor);
+    expect(response.status).toBe(201);
+    const result = await response.json();
+    expect(result).toMatchObject({
+      projectId: 'default',
+      title: 'Login work · branch',
+      sourceSessionId: s.parent,
+      anchor,
+      inclusive: false,
+      turns: [{ runId: first, request: 'First', answer: 'Answer for ' + first }],
+      composer: { text: 'Edit my request', references: refs },
+      files: {
+        kind: 'current',
+        source: 'direct',
+        head: git(s.original, 'rev-parse', 'HEAD'),
+        tree: expect.any(String),
+      },
+    });
+    const child = result.sessionId;
+    expect(s.coordinator().listRuns()).toHaveLength(2);
+    expect(s.inputs).toHaveLength(2);
+    expect(readFileSync(join(s.copy(child), 'a.txt'), 'utf8')).toBe('Uncommitted at open');
+    expect(readFileSync(join(s.copy(child), 'untracked'), 'utf8')).toBe('Carry');
+    expect(existsSync(join(s.copy(child), '.env'))).toBe(false);
+    writeFileSync(join(s.original, 'a.txt'), 'Changed after opening');
+    const later = s.start('later', s.parent, 'Parent later', [], selected);
+    await s.finish(later);
+    const old = await s.repository.getSession(s.parent);
+    assert(old);
+    await s.repository.deleteSession(s.parent, { expectedRevision: old.revision });
+    await s.reopenDraftStorage();
+    const branches = new ConversationBranchesApi({ baseUrl: s.server.url, fetch: s.call });
+    expect(await branches.read(child)).toEqual(result);
+    expect((await s.draft(s.parent, 'edit_here', anchor)).status).toBe(200);
+    const imageRead = await s.call(
+      s.server.url.replace(/\/$/, '') + '/api/v1/sessions/' + child + '/images/' + image.imageId,
+    );
+    expect(imageRead.status).toBe(200);
+    const work = s.start('use_draft', child, 'Edited request', result.composer.references);
+    await s.finish(work);
+    const firstInput = s.inputs.find((i) => i.runId === work);
+    expect(firstInput?.conversation?.turns).toMatchObject([
+      { runId: first, request: 'First', answer: 'Answer for ' + first },
+    ]);
+    expect(firstInput?.inputs.find((i) => i.name === 'brief')?.text).toContain(
+      'Answer for ' + first,
+    );
+    expect(firstInput?.images?.[0]?.sha256).toBe(image.sha256);
+    expect(readFileSync(join(s.original, 'a.txt'), 'utf8')).toBe('Changed after opening');
+  });
+
+  it('returns an editable request when a referenced result was already deleted, with the missing input identified', async () => {
+    const s = await fixture();
+    const peer = await s.repository.createSession({
+      projectId: 'default',
+      title: 'Reference source',
+    });
+    assert(peer.ok);
+    const other = s.start('other_turn', peer.session.sessionId, 'Reference text'),
+      version = await s.finish(other);
+    const ref = { kind: 'result' as const, runId: other, artifactVersionId: version };
+    const run = s.start('linked_request', s.parent, 'Edit this text', [ref]);
+    await s.finish(run);
+    const state = await s.repository.getSession(peer.session.sessionId);
+    assert(state);
+    await s.repository.deleteSession(peer.session.sessionId, { expectedRevision: state.revision });
+    const open = await s.draft(s.parent, 'unavailable_input', { kind: 'request', runId: run });
+    expect(open.status).toBe(201);
+    expect((await open.json()).composer).toEqual({
+      text: 'Edit this text',
+      references: [],
+      unavailableReferences: [ref],
+    });
+  });
+
+  it('includes exactly the anchored final answer and supports independent siblings and nested cuts', async () => {
+    const s = await fixture();
+    const first = s.start('first', s.parent, 'First'),
+      version = await s.finish(first);
+    const later = s.start('later', s.parent, 'Later', [], first);
+    await s.finish(later);
+    const anchor = { kind: 'answer', runId: first, artifactVersionId: version };
+    const points = await s.points(s.parent, first);
+    expect(points.status).toBe(200);
+    expect(points.body).toMatchObject({
+      request: { anchor: { kind: 'request', runId: first } },
+      answer: { anchor, checkpoint: null },
+    });
+    const [one, two] = await Promise.all([
+      s.draft(s.parent, 'same_cmd', anchor),
+      s.draft(s.parent, 'same_cmd', anchor),
+    ]);
+    expect([one.status, two.status].sort()).toEqual([200, 201]);
+    const child = await one.json();
+    expect(await two.json()).toEqual(child);
+    expect(child).toMatchObject({
+      anchor,
+      inclusive: true,
+      composer: null,
+      turns: [{ runId: first, artifactVersionId: version, answer: 'Answer for ' + first }],
+    });
+    expect((await s.draft(s.parent, 'same_cmd', { kind: 'request', runId: first })).status).toBe(
+      409,
+    );
+    const sibling = await (await s.draft(s.parent, 'sibling', anchor)).json();
+    expect(sibling.sessionId).not.toBe(child.sessionId);
+    writeFileSync(join(s.copy(sibling.sessionId), 'only-here'), 'Separate');
+    expect(existsSync(join(s.copy(child.sessionId), 'only-here'))).toBe(false);
+    const next = s.start('child', child.sessionId, 'Child request'),
+      childAnswer = await s.finish(next);
+    const follow = s.start('child_more', child.sessionId, 'Another request', [], next);
+    await s.finish(follow);
+    expect(
+      s.inputs.find((i) => i.runId === follow)?.conversation?.turns.map((t) => t.runId),
+    ).toEqual([first, next]);
+    const nested = await (
+      await s.draft(child.sessionId, 'nested', {
+        kind: 'answer',
+        runId: next,
+        artifactVersionId: childAnswer,
+      })
+    ).json();
+    expect(nested.turns.map((t: { runId: string }) => t.runId)).toEqual([first, next]);
+    const previous = await (
+      await s.draft(nested.sessionId, 'nested_edit', { kind: 'request', runId: first })
+    ).json();
+    expect(previous).toMatchObject({ turns: [], composer: { text: 'First' } });
+    expect(
+      (await s.draft(sibling.sessionId, 'foreign', { kind: 'request', runId: later })).status,
+    ).toBe(404);
+  });
+
+  it('does not recreate a deliberately deleted child on a late open and purges the private draft', async () => {
+    const s = await fixture();
+    const run = s.start('request', s.parent, 'Private draft text');
+    await s.finish(run);
+    const anchor = { kind: 'request', runId: run };
+    const opened = await s.draft(s.parent, 'late_open', anchor),
+      draft = await opened.json();
+    expect(opened.status).toBe(201);
+    const state = await s.repository.deletionPreview(draft.sessionId);
+    await s.repository.deleteSession(draft.sessionId, {
+      expectedRevision: state.revision,
+      copyGeneration: state.workingCopy!.copyGeneration,
+    });
+    const replay = await s.draft(s.parent, 'late_open', anchor);
+    expect(replay.status).toBe(404);
+    expect((await replay.json()).error.code).toBe('TARGET_NOT_FOUND');
+    const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    try {
+      const record = db
+        .prepare('SELECT * FROM conversation_branch_drafts WHERE command_id=?')
+        .get('late_open');
+      expect(JSON.stringify(record)).not.toContain('Private draft text');
+    } finally {
+      db.close();
+    }
+    expect(await s.repository.listSessions('default')).toHaveLength(1);
+  });
+
+  it('resumes a disconnected open with its reserved child and file tree after the parent changes', async () => {
+    const s = await fixture(),
+      release = new Gate(),
+      reserved = new Gate();
+    const prepare = WorkspaceService.prototype.prepareDraftCopy;
+    let childId = '';
+    const held = vi
+      .spyOn(WorkspaceService.prototype, 'prepareDraftCopy')
+      .mockImplementation(async function (this: WorkspaceService, ...args) {
+        childId = args[0];
+        reserved.open();
+        await release.wait();
+        return prepare.apply(this, args);
+      });
+    try {
+      const run = s.start('before_open', s.parent, 'Source');
+      await s.finish(run);
+      const anchor = { kind: 'request', runId: run },
+        commandId = 'lost_open';
+      writeFileSync(join(s.original, 'at-open'), 'reserved');
+      const abort = new AbortController();
+      const incoming = s.call(s.server.url + '/api/v1/sessions/' + s.parent + '/branch-drafts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commandId, anchor }),
+        signal: abort.signal,
+      });
+      const disconnected = expect(incoming).rejects.toMatchObject({ name: 'AbortError' });
+      await reserved.wait();
+      abort.abort();
+      await disconnected;
+      expect((await s.get('/sessions/' + childId + '/branch-draft')).status).toBe(409);
+      const premature = s.server.coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'too_early',
+        mode: 'mock',
+        sessionId: childId,
+        definition: linearCorral(['writer']),
+      });
+      expect(premature.receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
+      const changed = await s.draft(s.parent, commandId, {
+        kind: 'answer',
+        runId: run,
+        artifactVersionId: 'other_result',
+      });
+      expect((await changed.json()).error.code).toBe('IDEMPOTENCY_CONFLICT');
+      writeFileSync(join(s.original, 'at-open'), 'after disconnect');
+      const retry = s.draft(s.parent, commandId, anchor);
+      release.open();
+      const response = await retry;
+      expect(response.status).toBe(200);
+      expect((await response.json()).sessionId).toBe(childId);
+      expect(readFileSync(join(s.copy(childId), 'at-open'), 'utf8')).toBe('reserved');
+      expect(s.server.coordinator.listRuns()).toHaveLength(1);
+    } finally {
+      release.open();
+      held.mockRestore();
+    }
+  });
+
+  it('opens a fileless draft and refuses a trusted non-Git direct folder without sharing it', async () => {
+    const s = await fixture();
+    const project = await s.repository.createProject({ name: 'Text only' });
+    assert(project.ok);
+    const parent = await s.repository.createSession({
+      projectId: project.project.projectId,
+      title: 'No folder',
+    });
+    assert(parent.ok);
+    const id = parent.session.sessionId,
+      run = s.start('plain', id, 'Work without files');
+    await s.finish(run);
+    const anchor = { kind: 'request', runId: run };
+    const bare = await s.draft(id, 'fileless', anchor);
+    expect(bare.status).toBe(201);
+    expect((await bare.json()).files).toEqual({
+      kind: 'current',
+      source: 'none',
+      head: null,
+      tree: null,
+    });
+    const folder = join(s.root, 'non-git');
+    mkdirSync(folder);
+    await s.workspaces.bind(project.project.projectId, folder);
+    const untrusted = await s.draft(id, 'untrusted', anchor);
+    expect((await untrusted.json()).error.code).toBe('REPOSITORY_TRUST_REQUIRED');
+    await s.workspaces.configure(project.project.projectId, { trusted: true });
+    const denied = await s.draft(id, 'no_independent_copy', anchor);
+    expect((await denied.json()).error.code).toBe('CAPABILITY_DENIED');
+    expect(await s.repository.listSessions(project.project.projectId)).toHaveLength(2);
+  });
+
+  it('rejects the active writer and a missing or wrong checkpoint without creating a child', async () => {
+    const hold = new Gate();
+    const s = await fixture(hold);
+    try {
+      await s.workspaces.createWorktree(s.parent);
+      const started = await s.post('/runs/auto', {
+        schemaVersion: '0.1',
+        sessionId: s.parent,
+        commandId: 'waiting',
+        brief: 'Hold',
+        team: 'none',
+        choice: { modelProfile: 'model-a' },
+        mode: 'mock',
+      });
+      expect(started.status).toBe(201);
+      const run = (await started.json()).runId,
+        anchor = { kind: 'request', runId: run };
+      const blocked = await s.draft(s.parent, 'while_active', anchor);
+      expect(blocked.status).toBe(409);
+      expect(await blocked.json()).toMatchObject({
+        error: { code: 'RUN_ALREADY_ACTIVE', owner: { id: run } },
+      });
+      hold.open();
+      const artifactVersionId = await s.finish(run);
+      const points = await vi.waitFor(
+        async () => {
+          const x = await s.points(s.parent, run);
+          expect(x.body.request?.checkpoint?.tree).toEqual(expect.any(String));
+          expect(x.body.answer?.checkpoint?.tree).toEqual(expect.any(String));
+          return x.body;
+        },
+        { timeout: 10000 },
+      );
+      const fileChoice = (ref: { checkpointId: string; manifestHash: string }) => ({
+        kind: 'checkpoint',
+        checkpointId: ref.checkpointId,
+        manifestHash: ref.manifestHash,
+      });
+      const mismatch = await s.draft(
+        s.parent,
+        'mismatch',
+        anchor,
+        fileChoice(points.answer.checkpoint),
+      );
+      expect(mismatch.status).toBe(409);
+      const answer = { kind: 'answer', runId: run, artifactVersionId };
+      writeFileSync(join(s.copy(s.parent), 'after-answer'), 'Newer than answer');
+      const then = await (
+        await s.draft(s.parent, 'historical', answer, fileChoice(points.answer.checkpoint))
+      ).json();
+      expect(then.files).toMatchObject({
+        ...fileChoice(points.answer.checkpoint),
+        tree: points.answer.checkpoint.tree,
+      });
+      expect(existsSync(join(s.copy(then.sessionId), 'after-answer'))).toBe(false);
+      const ref =
+        'refs/corral/' +
+        s.parent +
+        '/checkpoints/' +
+        createHash('sha256').update(points.request.checkpoint.checkpointId).digest('hex');
+      git(s.copy(s.parent), 'update-ref', '-d', ref);
+      const invalid = await s.draft(
+        s.parent,
+        'changed',
+        anchor,
+        fileChoice(points.request.checkpoint),
+      );
+      expect(invalid.status).toBe(409);
+      expect((await invalid.json()).error.code).toBe('REVISION_CONFLICT');
+      expect((await s.repository.listSessions('default')).map((x) => x.sessionId).sort()).toEqual(
+        [s.parent, then.sessionId].sort(),
+      );
+    } finally {
+      hold.open();
+    }
+  });
+});

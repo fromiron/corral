@@ -24,6 +24,8 @@ import {
   restoreHostProcessGroupReservation,
 } from '@corral/adapter-pi/processes';
 import {
+  type BranchDraftFiles,
+  type BranchMessageAnchor,
   type BrokerFileToolName,
   CaptureCheckpoint,
   type CheckExecution,
@@ -65,6 +67,7 @@ import {
   type GitAdvancedCommand,
   type GitAdvancedOperation,
   GitAdvancedReconcile,
+  type GitCommitMessageProposalRequest,
   type GitConflict,
   GitConflictRequest,
   type GitDiff,
@@ -93,6 +96,7 @@ import {
   LspProposalSummary,
   LspQuery,
   LspReport,
+  type OpenBranchDraft,
   PiEditInput,
   PiWriteInput,
   type PortCandidate,
@@ -195,8 +199,9 @@ import {
 } from './paddock-setup.ts';
 import type { FffPathEngine, PathEngineStatus } from './path-engine.ts';
 import { RunAccessStore } from './run-access.ts';
-import { readUserGitDiff, readUserGitStatus } from './user-git.ts';
+import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
+import { stagedCommitPrompt } from './user-git-commit-message.ts';
 import { applyGitHunks, readGitHunks } from './user-git-hunks.ts';
 import {
   type LastCorralRebase,
@@ -4296,6 +4301,28 @@ export class WorkspaceService implements FileTools {
     return root;
   }
 
+  async assertCommitMessageTarget(sessionId: string, request: GitCommitMessageProposalRequest) {
+    this.documentTarget(sessionId, request.target, true);
+    const root = await this.userGitRoot({ kind: 'session', id: sessionId });
+    await assertGitRevision(root, request.expect);
+    this.documentTarget(sessionId, request.target, true);
+    return root;
+  }
+
+  async commitMessagePrompt(
+    sessionId: string,
+    request: GitCommitMessageProposalRequest,
+    signal: AbortSignal,
+  ) {
+    const root = await this.assertCommitMessageTarget(sessionId, request);
+    return this.lease(root, async () => {
+      signal.throwIfAborted();
+      const prompt = await stagedCommitPrompt(root, request.expect.head, signal);
+      await this.assertCommitMessageTarget(sessionId, request);
+      return prompt;
+    });
+  }
+
   async gitStatus(scope: FileBrowseScope): Promise<GitStatus> {
     const target = this.userGitTarget(scope);
     const root = await this.userGitRoot(scope);
@@ -5665,6 +5692,10 @@ export class WorkspaceService implements FileTools {
     if (session?.review_pr_origin_json && !row?.pinned_head_tree)
       return { mode: 'none', reason: 'missing' };
     if (row) return { mode: 'copy' };
+    const draft = this.db
+      .prepare('SELECT binding_id FROM conversation_branch_drafts WHERE session_id=?')
+      .get(sessionId) as { binding_id: string | null } | undefined;
+    if (draft) return { mode: 'none', reason: draft.binding_id ? 'missing' : 'unlinked' };
     const binding = session ? this.binding(session.project_id) : null;
     if (!binding) return { mode: 'none', reason: 'unlinked' };
     if (!binding.trusted) return { mode: 'none', reason: 'untrusted' };
@@ -8987,6 +9018,123 @@ export class WorkspaceService implements FileTools {
     return { head: row.base_commit, tree: reference.tree };
   }
 
+  async draftCheckpoint(sessionId: string, anchor: BranchMessageAnchor) {
+    const row = this.availableWorktree(sessionId);
+    if (!row) return null;
+    const kind = anchor.kind === 'request' ? 'before_run' : 'after_run';
+    const checkpoint = this.checkpoints(sessionId).find(
+      (item) =>
+        item.runId === anchor.runId &&
+        item.kind === kind &&
+        (item.target ?? 'working_copy') === 'working_copy' &&
+        item.state === 'ready',
+    );
+    if (!checkpoint?.tree || !checkpoint.manifestHash) return null;
+    const { state: _state, pinned: _pinned, manifestHash, ...manifest } = checkpoint;
+    if (sha256(Buffer.from(canonicalJson(manifest))) !== manifestHash) return null;
+    const tree = await gitText(row.worktree_path, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      this.checkpointRef(sessionId, checkpoint.checkpointId),
+    ]).catch(() => null);
+    if (tree !== checkpoint.tree) return null;
+    return { checkpointId: checkpoint.checkpointId, manifestHash, tree };
+  }
+
+  draftFileSource(sessionId: string) {
+    const binding = this.bindingOfSession(sessionId);
+    const mode = this.sessionFiles(sessionId);
+    const copy = this.worktreeView(sessionId);
+    if (copy?.missing || (mode.mode !== 'copy' && hasReviewOrigin(this.db, sessionId)))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+    if (mode.mode === 'none') {
+      if (mode.reason === 'untrusted')
+        throw new ToolRefusal('REPOSITORY_TRUST_REQUIRED', 'REPOSITORY_TRUST_REQUIRED');
+      if (mode.reason !== 'unlinked')
+        throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+      return null;
+    }
+    if (!binding?.trusted || !binding.is_git)
+      throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+    const parent = this.availableWorktree(sessionId);
+    if (parent && parent.binding_id !== binding.id)
+      throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+    return { binding, parent, path: parent?.worktree_path ?? binding.root_path };
+  }
+
+  async draftFiles(
+    sessionId: string,
+    anchor: BranchMessageAnchor,
+    choice: OpenBranchDraft['files'],
+    inherited: boolean,
+  ): Promise<{ files: BranchDraftFiles; bindingId: string | null }> {
+    const source = this.draftFileSource(sessionId);
+    if (choice?.kind === 'checkpoint' && (inherited || !source?.parent))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+    if (!source)
+      return {
+        bindingId: null,
+        files: { kind: 'current', source: 'none', head: null, tree: null },
+      };
+    const { binding, parent, path } = source;
+    return this.lease(path, async () => {
+      if (choice?.kind === 'checkpoint') {
+        const recorded = this.checkpoints(sessionId).find(
+          (item) => item.checkpointId === choice.checkpointId,
+        );
+        if (!recorded || recorded.state !== 'ready')
+          throw new WorkspaceError('TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+        const point = await this.draftCheckpoint(sessionId, anchor);
+        if (
+          !parent ||
+          point?.checkpointId !== choice.checkpointId ||
+          point.manifestHash !== choice.manifestHash
+        )
+          throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+        return {
+          bindingId: binding.id,
+          files: { ...choice, source: 'copy', head: parent.base_commit, tree: point.tree },
+        };
+      }
+      const head = await gitText(path, ['rev-parse', '--verify', 'HEAD^{commit}']).catch(
+        (error) => {
+          if (error instanceof GitError)
+            throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+          throw error;
+        },
+      );
+      const tree = await this.snapshotTree(path);
+      return {
+        bindingId: binding.id,
+        files: { kind: 'current', source: parent ? 'copy' : 'direct', head, tree },
+      };
+    });
+  }
+
+  async prepareDraftCopy(
+    sessionId: string,
+    parentId: string,
+    title: string,
+    origin: BranchDraftFiles,
+    bindingId: string | null,
+  ) {
+    if (origin.source === 'none') return;
+    const binding = this.bindingOfSession(sessionId);
+    if (!binding?.trusted || binding.id !== bindingId)
+      throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+    const seeded = await this.lease(`sub-session:${sessionId}`, () =>
+      this.seedSubSession(
+        parentId,
+        sessionId,
+        title,
+        { head: origin.head, tree: origin.tree },
+        false,
+      ),
+    );
+    if (seeded !== origin.tree) throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
+  }
+
   async branchFromCopy(
     parentId: string,
     sessionId: string,
@@ -9037,6 +9185,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     branchTitle: string,
     from?: { head: string; tree: string },
+    startSetup = true,
   ): Promise<string> {
     const checkpointId = `sub_${sessionId}`;
     const session = this.db
@@ -9049,6 +9198,7 @@ export class WorkspaceService implements FileTools {
       parentId,
       label: 'Sub-session start',
       branchTitle,
+      startSetup,
     };
     const started = this.subSessionStart(sessionId);
     if (started && this.worktree(sessionId)?.base_tree === started) return started;
@@ -9166,6 +9316,7 @@ export class WorkspaceService implements FileTools {
       checkpointId,
       label,
       branchTitle,
+      startSetup = true,
       parentId,
     }: {
       projectId: string;
@@ -9174,6 +9325,7 @@ export class WorkspaceService implements FileTools {
       checkpointId: string;
       label: string;
       branchTitle?: string;
+      startSetup?: boolean;
       parentId?: string;
     },
   ): Promise<string> {
@@ -9227,7 +9379,7 @@ export class WorkspaceService implements FileTools {
       await this.discardNewCopy(sessionId, projectId, head);
       throw error;
     }
-    await this.setupNewCopy(sessionId);
+    if (startSetup) await this.setupNewCopy(sessionId);
     return seeded;
   }
 

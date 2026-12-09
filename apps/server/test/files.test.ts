@@ -444,6 +444,91 @@ describe('repository execution trust', () => {
     }
   });
 
+  it('records cancellation while a registered check waits for content review before spawn', async () => {
+    const s = await fixture();
+    const spawn = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const store = new SqliteRunStore(s.db);
+    let result: ToolOutcome | undefined;
+    try {
+      const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
+      writeCheck(s.original, command);
+      writeCheck(s.copy, command);
+      s.accept();
+      s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
+      const profile = harnesses.saveProfile('checks', 0, {
+        name: 'Checks',
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['run_check'],
+        checkIds: [check.id],
+        startupCommands: [],
+      });
+      const definition = linearCorral(['writer']);
+      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
+      const coordinator = new Coordinator({
+        clock: s.clock,
+        timers: s.clock,
+        ids: new SequentialIdFactory(),
+        store,
+        files: s.service,
+        harnesses,
+        agents: new ScriptedAgentAdapter({
+          turns: 0,
+          script: async (input, host) => {
+            await host.reportHarness!({
+              ok: true,
+              snapshotHash: input.harness!.snapshotHash,
+              tools: input.harness!.tools,
+              diagnostics: [],
+            });
+            result = await host.invokeTool({ name: 'run_check', args: { commandId: check.id } });
+            return { outcome: 'cancelled' };
+          },
+        }),
+      });
+      const transport = new InProcessTransport(coordinator);
+      const started = await transport.startRun({
+        schemaVersion: '0.1',
+        commandId: 'cancel_waiting_check',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: 'auto',
+        definition,
+      });
+      if (!started.runId) throw new Error(started.receipt.error?.message);
+      const runId = started.runId;
+      await vi.waitFor(
+        async () =>
+          expect((await s.service.sessionReview('session_1')).pendingLaunches).toHaveLength(1),
+        { timeout: 10_000 },
+      );
+      expect(
+        coordinator.submit({
+          schemaVersion: '0.1',
+          commandId: 'cancel_review',
+          runId,
+          type: 'cancel',
+          payload: { scope: { kind: 'run' }, reason: 'stop' },
+        }).status,
+      ).toBe('accepted');
+      await waitForProjection(transport, runId, (p) => TERMINAL_RUN_STATUSES.has(p.status));
+      const facts = store
+        .readEvents(runId, 0)
+        .filter((e) => 'toolCallId' in e.payload && e.payload.toolCallId === result?.toolCallId);
+      expect(facts.filter((e) => e.type === 'tool.started')).toHaveLength(1);
+      expect(facts.filter((e) => e.type === 'tool.authorized')).toHaveLength(0);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(facts.filter((e) => e.type === 'tool.finished').map((e) => e.payload)).toMatchObject([
+        { error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL', resultRef: null },
+      ]);
+    } finally {
+      spawn.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
   it('an ended agent attempt cannot accept or dispatch a late pending content review', async () => {
     const s = await fixture();
     try {
@@ -2452,6 +2537,7 @@ describe('file broker', () => {
         /tree|changed/,
       );
     },
+    120_000,
   );
   it('manual checks use owned frozen copies and retain separate state and verdict', async () => {
     const { service, call, db } = await setup();

@@ -69,6 +69,7 @@ export interface GitStatus {
   branches?: string[];
   remotes?: string[];
   pushRemotes?: GitPushRemote[];
+  commitMessageModelReady?: boolean;
 }
 
 export type GitFileSide =
@@ -91,6 +92,11 @@ const GitWriteBase = z.strictObject({
   target: WorkspaceTarget,
   expect: z.strictObject({ head: GitOid.nullable(), indexHash: ContentHash }),
 });
+export const GitCommitMessageProposalRequest = GitWriteBase;
+export type GitCommitMessageProposalRequest = z.infer<typeof GitCommitMessageProposalRequest>;
+export interface GitCommitMessageProposal extends GitCommitMessageProposalRequest {
+  message: string;
+}
 export const GitAuthor = z.strictObject({
   name: z
     .string()

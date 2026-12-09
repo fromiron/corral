@@ -2652,3 +2652,68 @@ it.each(['stale', 'cancel', 'timeout'] as const)(
     }
   },
 );
+
+it('records one blocked native call when the person declines its named ask', async () => {
+  const s = setup(true, {
+    ...snapshot,
+    permissionPolicies: [{ default: 'ask', rules: [{ tool: 'echo', action: 'ask' }] }],
+  });
+  expect(s.result.runId).toBeTruthy();
+  await s.started.wait();
+  try {
+    await s.host().reportHarness!({
+      ok: true,
+      snapshotHash: snapshot.snapshotHash,
+      tools: [descriptor],
+      diagnostics: [],
+    });
+    const args = { text: 'private native input' };
+    const proposal = await s.host().authorizeTool({ name: 'echo', args });
+    expect(proposal.ok).toBe(true);
+    const starting = s.host().beginNativeTool!(proposal.toolCallId, hash(args));
+    const refused = expect(starting).rejects.toThrow('tool permission was not granted');
+    const card = await vi.waitFor(
+      () => {
+        const card = s.events().find((e) => e.type === 'approval.requested');
+        if (!card || card.type !== 'approval.requested')
+          throw new Error('waiting for native approval');
+        return card.payload;
+      },
+      { timeout: 10_000 },
+    );
+    expect(
+      s.coordinator.submit({
+        schemaVersion: '0.1',
+        runId: s.input().runId,
+        commandId: 'decline_native',
+        type: 'resolve_approval',
+        expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
+          .controlRevision,
+        payload: {
+          approvalId: card.approvalId,
+          subjectVersionId: card.subjectVersionIds[0]!,
+          decision: 'reject',
+        },
+      }).status,
+    ).toBe('applied');
+    await refused;
+
+    const facts = s
+      .events()
+      .filter((e) => 'toolCallId' in e.payload && e.payload.toolCallId === proposal.toolCallId);
+    expect(facts.filter((e) => e.type === 'tool.blocked').map((e) => e.payload)).toEqual([
+      {
+        executionId: s.input().executionId,
+        toolCallId: proposal.toolCallId,
+        reason: 'approval_declined',
+        errorCode: 'CAPABILITY_DENIED',
+      },
+    ]);
+    expect(facts.filter((e) => ['tool.started', 'tool.authorized'].includes(e.type))).toHaveLength(
+      0,
+    );
+    await expect(s.host().beginNativeTool!(proposal.toolCallId, hash(args))).rejects.toThrow();
+  } finally {
+    s.done.open();
+  }
+});

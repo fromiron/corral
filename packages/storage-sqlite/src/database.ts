@@ -1195,6 +1195,23 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       (session_id, fingerprint, policy_identity, target_identity) WHERE state='active';`,
   },
   EXECUTION_REVIEW_MIGRATION,
+  {
+    name: '0073_conversation_branch_drafts',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_branch_drafts (
+      command_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+      session_id TEXT UNIQUE REFERENCES work_sessions(id) ON DELETE SET NULL,
+      draft_json TEXT CHECK(draft_json IS NULL OR json_valid(draft_json)),
+      context_json TEXT CHECK(context_json IS NULL OR json_valid(context_json)),
+      binding_id TEXT, ready INTEGER NOT NULL CHECK(ready IN (0,1)),
+      CHECK((session_id IS NOT NULL AND draft_json IS NOT NULL AND context_json IS NOT NULL) OR
+        (session_id IS NULL AND draft_json IS NULL AND context_json IS NULL AND binding_id IS NULL AND ready=0))
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS erase_conversation_branch_draft BEFORE DELETE ON work_sessions
+    BEGIN
+      UPDATE conversation_branch_drafts SET session_id=NULL,draft_json=NULL,context_json=NULL,binding_id=NULL,ready=0
+        WHERE session_id=OLD.id;
+    END;`,
+  },
   RUN_RESULT_MIGRATION,
 ];
 
