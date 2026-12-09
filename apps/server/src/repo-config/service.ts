@@ -220,6 +220,8 @@ export class SharedConfig {
     }
     for (const server of servers)
       if (server.transport === 'stdio') add('mcp', server.id, server, server.argv, false);
+    for (const service of config?.previewServices ?? [])
+      add('service', service.id, service, service.command, false, service.cwd);
     for (const lsp of config?.lspServers ?? []) add('lsp', lsp.id, lsp, lsp.argv, false);
     for (const check of config?.checks ?? [])
       if (
