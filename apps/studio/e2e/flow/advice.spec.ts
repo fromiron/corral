@@ -393,12 +393,13 @@ test('advice lines change only their words, and late advice is written into the 
   await shot(page, 'tail-one-390');
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // It is read in the tail: its line opens its words there, and the line no longer repeats them.
+  // It is read from the tail: its line opens its words under the tail, and no longer repeats them.
   const written = tail.locator('[data-advice-line]');
   await written.click();
   await expect(written).toHaveAttribute('aria-expanded', 'true');
   await expect(written).not.toContainText('The answer blames');
-  await expect(tail.locator('[data-advice-text]')).toContainText('The answer blames the cache');
+  const words = page.locator(`[id="${await written.getAttribute('aria-controls')}"]`);
+  await expect(words.locator('[data-advice-text]')).toContainText('The answer blames the cache');
   await shot(page, 'tail-open-1280');
   await page.emulateMedia({ colorScheme: 'dark' });
   await shot(page, 'tail-open-1280-dark');
@@ -436,10 +437,7 @@ const LONG_ANSWER = Array.from(
 test.describe('advice a role never read', () => {
   test.use({ streamTokensPerSecond: 0 });
 
-  test('stays where it was drawn, and opens its words in the tail', async ({
-    page,
-    corral,
-  }) => {
+  test('stays where it was drawn, and opens its words in the tail', async ({ page, corral }) => {
     test.setTimeout(300_000);
     const reviewed = gate();
     const final = gate();
@@ -565,10 +563,11 @@ test.describe('advice a role never read', () => {
     await expect(tail).toHaveText(/^Outrider·Concern·The answer never times the login/);
     await expect(row.locator('[data-chat-part="tail"]')).not.toContainText('Name the cache');
 
-    // Opened in the tail, its words show there and the advice is marked seen once.
+    // Opened from the tail, its words show under it and the advice is marked seen once.
     await tail.click();
     await expect(tail).toHaveAttribute('aria-expanded', 'true');
-    await expect(row.locator('[data-chat-part="tail"] [data-advice-text]')).toBeVisible();
+    const words = page.locator(`[id="${await tail.getAttribute('aria-controls')}"]`);
+    await expect(words.locator('[data-advice-text]')).toBeVisible();
     await expect.poll(() => opened.length, { timeout: 10_000 }).toBe(1);
     await tail.scrollIntoViewIfNeeded();
     await shot(page, 'tail-open-long-1280');
