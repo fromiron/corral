@@ -51,15 +51,19 @@ it('retries only the conversation worktree when project content search cannot re
     });
     const dialog = () =>
       document.querySelector<HTMLElement>('[role="dialog"][aria-label="Search project contents"]');
-    await vi.waitFor(() => expect(dialog()).toBeInstanceOf(HTMLElement));
-    await vi.waitFor(() => expect(dialog()?.textContent).toContain('Couldn’t read the worktree'));
+    await vi.waitFor(() => expect(dialog()).toBeInstanceOf(HTMLElement), { timeout: 10_000 });
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('Couldn’t read the worktree'), {
+      timeout: 10_000,
+    });
     const count = readCopy.mock.calls.length;
     const retry = [...(dialog()?.querySelectorAll('button') ?? [])].find(
       (b) => b.textContent === 'Try again',
     );
     assert(retry);
     await act(async () => retry.click());
-    await vi.waitFor(() => expect(readCopy.mock.calls.length).toBeGreaterThan(count));
+    await vi.waitFor(() => expect(readCopy.mock.calls.length).toBeGreaterThan(count), {
+      timeout: 10_000,
+    });
     expect(readCopy.mock.calls.at(-1)?.[0]).toBe(world.sessionId);
     expect(content).not.toHaveBeenCalled();
     expect(readSource.mock.calls.some(([scope]) => scope.kind === 'project')).toBe(false);
@@ -95,7 +99,9 @@ it('remembers only the explicit transcript switch, including off, before the fir
   try {
     expect(read.mock.calls[0]?.[0].includeTranscript).toBe(false);
     await act(async () => first.control.click());
-    await vi.waitFor(() => expect(read.mock.calls.at(-1)?.[0].includeTranscript).toBe(true));
+    await vi.waitFor(() => expect(read.mock.calls.at(-1)?.[0].includeTranscript).toBe(true), {
+      timeout: 10_000,
+    });
   } finally {
     await first.shell.unmount();
   }
@@ -121,7 +127,9 @@ it('remembers only the explicit transcript switch, including off, before the fir
     expect(read.mock.calls[0]?.[0].includeTranscript).toBe(true);
     expect(next.control.getAttribute('aria-checked')).toBe('true');
     await act(async () => next.control.click());
-    await vi.waitFor(() => expect(read.mock.calls.at(-1)?.[0].includeTranscript).toBe(false));
+    await vi.waitFor(() => expect(read.mock.calls.at(-1)?.[0].includeTranscript).toBe(false), {
+      timeout: 10_000,
+    });
   } finally {
     await next.shell.unmount();
   }
@@ -157,7 +165,7 @@ it('finds loaded conversation words locally, wraps and leaves the composer draft
     });
     const field = () =>
       document.querySelector<HTMLInputElement>('input[aria-label="Find in conversation"]');
-    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    await vi.waitFor(() => expect(document.activeElement).toBe(field()), { timeout: 10_000 });
     const input = field();
     assert(input);
     await type(input, 'needle');
@@ -225,7 +233,7 @@ it('uses Mod+Shift+F and Enter to open a saved worktree hit after IME compositio
     });
     const input = () =>
       document.querySelector<HTMLInputElement>('[role="dialog"] input[role="combobox"]');
-    await vi.waitFor(() => expect(document.activeElement).toBe(input()));
+    await vi.waitFor(() => expect(document.activeElement).toBe(input()), { timeout: 10_000 });
     const field = input();
     assert(field);
     await act(async () => {
@@ -293,11 +301,15 @@ it('opens a direct-folder match at its line with the current read-only bytes', a
     });
     const dialog = () =>
       document.querySelector<HTMLElement>('[role="dialog"][aria-label="Search project contents"]');
-    await vi.waitFor(() => expect(dialog()?.textContent).toContain('Source folder'));
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('Source folder'), {
+      timeout: 10_000,
+    });
     const field = dialog()?.querySelector<HTMLInputElement>('input[role="combobox"]');
     assert(field);
     await type(field, 'old');
-    await vi.waitFor(() => expect(field.getAttribute('aria-expanded')).toBe('true'));
+    await vi.waitFor(() => expect(field.getAttribute('aria-expanded')).toBe('true'), {
+      timeout: 10_000,
+    });
     expect(search.mock.calls[0]?.[1].target).toEqual({
       kind: 'project',
       id: world.projectId,

@@ -202,7 +202,7 @@ it.each([true, false])(
   },
 );
 
-it('keeps Original HEAD usable when branches fail, pages on demand, and creates from the selected ref', async () => {
+it('keeps Source HEAD usable when branches fail, pages on demand, and creates from the selected ref', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -258,7 +258,7 @@ it('keeps Original HEAD usable when branches fail, pages on demand, and creates 
       await vi.waitFor(() => expect(row(label)).toBeDefined());
       await act(async () => row(label)?.click());
     };
-    expect(picker()?.textContent).toContain('Original HEAD');
+    expect(picker()?.textContent).toContain('Source HEAD');
     await pick('Retry');
     await pick('More branches');
     await pick('release');
@@ -272,7 +272,7 @@ it('keeps Original HEAD usable when branches fail, pages on demand, and creates 
     expect(picker()?.textContent).toContain('release');
     expect(container.textContent).toContain('Choose another base branch.');
     expect(container.textContent).not.toContain('private repository error');
-    await pick('Original HEAD');
+    await pick('Source HEAD');
     await act(async () => row('Make a worktree from main')?.click());
     expect(fixture.create).toHaveBeenLastCalledWith('session');
   } finally {

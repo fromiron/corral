@@ -318,7 +318,7 @@ it.each([
   ['an ordinary session', true, session],
   ['a PR review session', false, { ...session, reviewPrOrigin: { number: 128 } } as WorkSession],
 ] as const)(
-  'in %s, offers applying the latest finished run to the original folder with no approval first: %s',
+  'in %s, offers applying the latest finished run to the source folder with no approval first: %s',
   async (_, applies, own) => {
     fixture.binding = { id: 'binding' };
     const runResultBundle = vi.fn(async () => resultBundle({ runId: 'run_2' }));
@@ -350,7 +350,7 @@ it.each([
     };
     const { container } = await render(<ProofBriefPanel session={own} />);
     await settle();
-    const apply = button(container, 'Apply 1 file to the original folder');
+    const apply = button(container, 'Apply 1 file to the source folder');
     expect(Boolean(apply)).toBe(applies);
     if (!applies) return;
     expect(runResultBundle).toHaveBeenCalledWith('session', 'run_2');

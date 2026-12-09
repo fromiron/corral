@@ -14,41 +14,51 @@ import { WORKSPACE_CHANGED } from '../pages/FilesViews.tsx';
 import { useServices } from '../services.tsx';
 import { unchangedCheckpoints } from './fileReviewPresentation.ts';
 
-const kindLabels: Partial<Record<FileCheckpoint['kind'], string>> = {
-  before_run: 'Before Run',
-  before_request: 'Before request',
-  after_run: 'After Run',
-  runtime: 'Runtime boundary',
-  hunk_proposal: 'Selected hunk proposal',
-};
+const listed = (item: FileCheckpoint) => item.kind !== 'step_start' && item.state !== 'expired';
 
-export function ExcludedPaths({ plan }: { plan: CheckpointRestorePlan }) {
+export function ExcludedPaths({
+  plan,
+  title,
+}: {
+  plan: CheckpointRestorePlan;
+  title?: (count: number) => string;
+}) {
   const t = useTranslations('Checkpoints');
-  const listed = plan.excludedPaths ?? [];
+  const paths = plan.excludedPaths ?? [];
   const count = plan.excludedCounts
     ? plan.excludedCounts.ambiguous + plan.excludedCounts.unfinished
-    : listed.length;
+    : paths.length;
   if (!count) return null;
   return (
     <div data-restore-excluded="" className="mt-2">
-      <p style={{ fontVariationSettings: fontWeights.semibold }}>{t('excluded', { count })}</p>
+      <p style={{ fontVariationSettings: fontWeights.semibold }}>
+        {title ? title(count) : t('excluded', { count })}
+      </p>
       <ul className="max-h-40 overflow-y-auto">
-        {listed.map((item) => (
+        {paths.map((item) => (
           <li key={item.path}>
-            {t(`excludedReason.${item.reason}`)} · {item.path}
+            {item.path} · {t(`excludedReason.${item.reason}`)}
           </li>
         ))}
       </ul>
-      {count > listed.length ? (
+      {count > paths.length ? (
         <p className="text-muted-foreground">
-          {t('excludedMore', { count: count - listed.length })}
+          {t('excludedMore', { count: count - paths.length })}
         </p>
       ) : null}
     </div>
   );
 }
 
-export function CheckpointPanel({ sessionId, copy = true }: { sessionId: string; copy?: boolean }) {
+export function CheckpointPanel({
+  sessionId,
+  copy = true,
+  onRead,
+}: {
+  sessionId: string;
+  copy?: boolean;
+  onRead?: (listed: boolean) => void;
+}) {
   const { workspaces, mode, repository } = useServices();
   const t = useTranslations('Checkpoints');
   const failureText = useFailureText();
@@ -69,6 +79,7 @@ export function CheckpointPanel({ sessionId, copy = true }: { sessionId: string;
       repository.getSession(sessionId).catch(() => null),
     ]);
     if (data && mounted.current) {
+      onRead?.(data.checkpoints.some(listed));
       setItems(data.checkpoints);
       setRequests(
         Object.fromEntries(
@@ -79,16 +90,18 @@ export function CheckpointPanel({ sessionId, copy = true }: { sessionId: string;
       );
       setRestores(data.restores);
     }
-  }, [workspaces, repository, sessionId]);
+  }, [workspaces, repository, sessionId, onRead]);
   useEffect(() => {
     mounted.current = true;
     void reload().catch(() => {
-      if (mounted.current) setError(t('loadFailed'));
+      if (!mounted.current) return;
+      onRead?.(false);
+      setError(t('loadFailed'));
     });
     return () => {
       mounted.current = false;
     };
-  }, [reload, t]);
+  }, [reload, t, onRead]);
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -106,7 +119,7 @@ export function CheckpointPanel({ sessionId, copy = true }: { sessionId: string;
     return <p className="text-caption text-muted-foreground">{t('localOnly')}</p>;
   const offered = items.filter((item) => item.kind !== 'step_start');
   const unchanged = unchangedCheckpoints(offered);
-  const visible = offered.filter((item) => item.state !== 'expired');
+  const visible = offered.filter(listed);
   // The preview plans a restore and shows what it would change; restoring is its own button.
   const preview = (item: FileCheckpoint) =>
     act(async () => {
@@ -250,12 +263,6 @@ export function CheckpointPanel({ sessionId, copy = true }: { sessionId: string;
                 </time>
                 {item.runId ? ` · ${requests[item.runId] ?? t('requestUnavailable')}` : ''}
               </p>
-              {item.kind !== 'manual' &&
-              item.kind !== 'before_restore' &&
-              item.label &&
-              item.label !== kindLabels[item.kind] ? (
-                <p className="text-muted-foreground">{item.label}</p>
-              ) : null}
               {unchanged.has(item.checkpointId) ? (
                 <p className="text-muted-foreground">{t('unchanged')}</p>
               ) : null}

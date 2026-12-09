@@ -1,6 +1,7 @@
 import { ApiError, PermissionSettingsApi } from '@corral/client';
 import type { ConversationGrant, PermissionMode } from '@corral/contracts';
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useConversationGrants } from './conversationPermissions.ts';
 import { usePermissionSetting } from './usePermissionSetting.ts';
 import { useServerApi } from './useServerApi.ts';
@@ -50,7 +51,7 @@ export function useConversationPermission(
     sessionId,
     effective: value?.effective ?? null,
     default: value?.default ?? null,
-    mode: pending?.mode ?? value?.effective.mode ?? null,
+    mode: pending?.mode ?? (pending ? value?.default : value?.effective)?.mode ?? null,
     chosen: pending ? pending.mode !== null : value ? value.permissionMode !== null : false,
     saving: pending !== null,
     unread: !value && setting.error !== null,
@@ -100,11 +101,15 @@ export function useGrantList(sessionId: string) {
     } catch (error) {
       refusal = refusalOf(error instanceof ApiError ? error.code : null);
     }
-    change((now) =>
-      !refusal || refusal === 'missing'
-        ? { ...now, revoking: null, reads: now.reads + 1, withdrawn: [...now.withdrawn, key] }
-        : { ...now, revoking: null, refused: { ...now.refused, [key]: refusal } },
+    const kept = refusal && refusal !== 'missing' ? refusal : null;
+    flushSync(() =>
+      change((now) =>
+        kept
+          ? { ...now, revoking: null, refused: { ...now.refused, [key]: kept } }
+          : { ...now, revoking: null, reads: now.reads + 1, withdrawn: [...now.withdrawn, key] },
+      ),
     );
+    return !kept;
   };
   const listed = read.state === 'failed' ? null : (read.value?.grants ?? null);
   return {

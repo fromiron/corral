@@ -63,7 +63,7 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
     const page = document;
     return () => keepFocusAfterClose(page);
   }, []);
-  const projectScope = ['workspace', 'mcp', 'project-defaults'].includes(section);
+  const projectScope = ['workspace', 'mcp', 'project-defaults', 'schedules'].includes(section);
   // Sections that read the settings target project; on a narrow screen the picker joins them.
   const projectTarget = projectScope || section === 'harness' || section === 'diagnostics';
   const label = useSettingsSectionLabel();

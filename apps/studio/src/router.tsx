@@ -23,6 +23,7 @@ import { ReplayPage } from './pages/replay/ReplayPage.tsx';
 import { BriefReviewPage, loadBriefReview } from './pages/review/BriefReviewPage.tsx';
 import { RunPage } from './pages/run/RunPage.tsx';
 import { SessionPage } from './pages/session/SessionPage.tsx';
+import { ScheduleSettingsPage } from './pages/settings/ScheduleSettingsPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
 import { currentProject, projectOfRun } from './projects.ts';
 import type { StudioServices } from './services.tsx';
@@ -438,6 +439,15 @@ export const projectDefaultsRoute = createRoute({
   },
   component: () => <HarnessDefaultsPage scope="project" />,
 });
+export const scheduleSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings/schedules',
+  validateSearch: validateSettingsSearch,
+  beforeLoad: ({ search }) => {
+    throw settingsDialog('schedules', search);
+  },
+  component: () => <ScheduleSettingsPage />,
+});
 
 export const skillSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -535,6 +545,7 @@ export function createStudioRouter(
       harnessSettingsRoute,
       personalDefaultsRoute,
       projectDefaultsRoute,
+      scheduleSettingsRoute,
       skillSettingsRoute,
       hookSettingsRoute,
       mcpSettingsRoute,

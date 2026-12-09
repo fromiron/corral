@@ -693,7 +693,7 @@ export function ApprovalPanel({
               }
             />
             {refused?.error ? (
-              <Banner role="alert" status="error" className="mx-3 mb-3">
+              <Banner role="alert" status="error" className="mx-3 mb-3 w-auto">
                 <BannerTitle>{refusalText(refused.error)}</BannerTitle>
               </Banner>
             ) : null}
@@ -839,7 +839,7 @@ export function ApprovalPanel({
               </div>
             )}
             {refused?.error ? (
-              <Banner role="alert" status="error" className="mx-3 mb-3">
+              <Banner role="alert" status="error" className="mx-3 mb-3 w-auto">
                 <BannerTitle>{refusalText(refused.error)}</BannerTitle>
               </Banner>
             ) : null}
@@ -991,8 +991,18 @@ function permissionSummary(
           <dt className="text-muted-foreground">{t('toolSummary.shell')}</dt>
           <dd>{shellNames[command.shellId]}</dd>
           <dt className="text-muted-foreground">{t('toolSummary.workingDirectory')}</dt>
-          <dd className="break-words font-mono">
-            {command.cwd === '.' ? t('toolSummary.workingCopyRoot') : command.cwd}
+          <dd className="break-words">
+            {command.workspaceKind === 'project_folder'
+              ? t('toolSummary.sourceFolder')
+              : command.cwd === '.'
+                ? t('toolSummary.workingCopyRoot')
+                : null}
+            {command.cwd === '.' ? null : (
+              <>
+                {command.workspaceKind === 'project_folder' ? ' · ' : null}
+                <span className="font-mono">{command.cwd}</span>
+              </>
+            )}
           </dd>
           <dt className="text-muted-foreground">{t('toolSummary.mode')}</dt>
           <dd>

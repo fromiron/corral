@@ -168,13 +168,23 @@ const conversationChip = (
 // features/permission-surface.md "권한 칩".
 it('a conversation following the default names the mode that applies and where it comes from', async () => {
   const chip = await conversationChip(permission());
+  expect(chip.getAttribute('aria-label')).toBe('Permissions in this conversation');
   expect(chip.textContent).toContain(words.auto);
   expect(chip.textContent).not.toContain(words.default);
   expect(chip.hasAttribute('data-folds')).toBe(true);
   const rows = await open(chip);
   const followed = rows.find((row) => row.getAttribute('data-value') === 'default');
   expect(followed?.getAttribute('aria-selected')).toBe('true');
-  expect(followed?.textContent).toContain(`${words.auto} · ${words.source.project}`);
+  expect(followed?.textContent).toBe(`Follow defaults${words.auto} · ${words.source.project}`);
+});
+
+it('the Follow defaults row says what the defaults give even while a mode is chosen', async () => {
+  const chip = await conversationChip(
+    permission({ effective: { mode: 'ask', source: 'conversation' }, mode: 'ask', chosen: true }),
+  );
+  const followed = (await open(chip)).find((row) => row.getAttribute('data-value') === 'default');
+  expect(followed?.getAttribute('aria-selected')).not.toBe('true');
+  expect(followed?.textContent).toBe(`Follow defaults${words.auto} · ${words.source.project}`);
 });
 
 it('a conversation with a chosen mode keeps its name, and Default clears the choice', async () => {

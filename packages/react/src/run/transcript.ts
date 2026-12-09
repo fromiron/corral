@@ -262,14 +262,6 @@ export function buildTranscript(
     )
       asked.asking = true;
     if (
-      approval.status === 'rejected' &&
-      asked.status === 'failed' &&
-      asked.detail === 'tool_refused'
-    ) {
-      asked.status = 'blocked';
-      asked.detail = 'approval_declined';
-    }
-    if (
       approval.status === 'approved' &&
       approval.scope === 'conversation' &&
       asked.basis?.kind === 'approval'

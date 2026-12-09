@@ -390,6 +390,7 @@ function SessionComposer({
   });
   const grants = useGrantList(session.sessionId);
   const [grantsOpen, setGrantsOpen] = useState(false);
+  const grantsFrom = useRef<HTMLElement | null>(null);
   const admits = (sendIntent: SessionIntent) =>
     !going &&
     (sendIntent === 'next' || sendIntent === 'queue') &&
@@ -547,6 +548,7 @@ function SessionComposer({
       return;
     }
     onSent?.();
+    permission.dismissFailure();
     lastPick.current = pick;
     setLowered(false);
     const revision = draft.submit();
@@ -1181,7 +1183,14 @@ function SessionComposer({
       permission.dismissFailure();
       grants.load();
     },
-    ...(services.mode === 'browser' ? {} : { onOpenGrants: () => setGrantsOpen(true) }),
+    ...(services.mode === 'browser'
+      ? {}
+      : {
+          onOpenGrants: (from: HTMLElement | null) => {
+            grantsFrom.current = from;
+            setGrantsOpen(true);
+          },
+        }),
   };
   // The send target adapter: the join target, and what each key sends to it.
   const joinTarget: SendTarget = {
@@ -1502,7 +1511,11 @@ function SessionComposer({
         runs={runs}
         liveUnavailable={liveUnavailable}
         reasoningBlocked={reasoningBlocked}
-        error={error ?? (permission.failed ? tc('permissionMode.saveFailed') : null)}
+        error={
+          permission.failed
+            ? [error, tc('permissionMode.saveFailed')].filter(Boolean).join(' · ')
+            : error
+        }
         notice={notice}
       />
       {lowered ? (
@@ -1536,6 +1549,7 @@ function SessionComposer({
       <ConversationGrantsDialog
         open={grantsOpen}
         onOpenChange={setGrantsOpen}
+        returnTo={grantsFrom}
         store={grants}
         runNumber={runNumber}
       />

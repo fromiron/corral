@@ -49,12 +49,14 @@ vi.mock('@tanstack/react-router', () => ({
   }: {
     children?: ReactNode;
     'aria-label'?: string;
+    to?: string;
     search?: Record<string, unknown>;
     params?: Record<string, string>;
   }) => (
     <a
       href="#link"
       aria-label={props['aria-label']}
+      data-to={props.to}
       data-search={JSON.stringify(props.search)}
       data-session={props.params?.sessionId}
     >
@@ -1657,4 +1659,22 @@ it('places only the continued run’s origin beside its run-number button from t
   });
   expect(view.container.textContent).not.toContain('Resumed');
   expect(view.container.textContent).not.toContain('nothing was resumed automatically');
+});
+
+it('marks a run a schedule started with one word that opens the schedules, beside its run number', async () => {
+  const view = await show({
+    ...running(),
+    scheduledOccurrence: { occurrenceId: 'occurrence_one', dueAt: '2026-12-09T09:00:00.000Z' },
+  });
+  const head = part(view.container, 'head');
+  const origin = [...(head?.querySelectorAll('a') ?? [])].filter(
+    (el) => el.textContent === 'Scheduled',
+  );
+  expect(origin).toHaveLength(1);
+  expect(origin[0]?.closest('button')).toBeNull();
+  expect(
+    `${origin[0]?.getAttribute('data-to')} ${origin[0]?.getAttribute('data-search')}`,
+  ).toContain('schedules');
+  expect(view.container.textContent?.match(/Scheduled/g)).toHaveLength(1);
+  expect(head?.textContent).not.toContain('occurrence_one');
 });

@@ -243,7 +243,9 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   await page.getByRole('button', { name: /Make a worktree from/ }).click();
   await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
   await closePanel(page);
-  await page.getByRole('combobox', { name: 'Permissions for next request', exact: true }).click();
+  await page
+    .getByRole('combobox', { name: 'Permissions in this conversation', exact: true })
+    .click();
   await page
     .getByRole('option')
     .filter({ has: page.getByText('Ask', { exact: true }) })

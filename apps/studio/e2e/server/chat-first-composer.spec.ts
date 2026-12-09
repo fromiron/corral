@@ -74,7 +74,7 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await page.keyboard.press('Escape');
   await expect(model).not.toContainText('Not specified');
   await expect(
-    page.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
+    page.getByRole('combobox', { name: 'Permissions in this conversation', exact: true }),
   ).toContainText('Default policy');
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   for (const label of ['Check scope']) {
@@ -328,7 +328,10 @@ test('on a narrow composer the default policy leaves its mark, and a chosen poli
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await startChat(page, corral);
-  const policy = page.getByRole('combobox', { name: 'Permissions for next request', exact: true });
+  const policy = page.getByRole('combobox', {
+    name: 'Permissions in this conversation',
+    exact: true,
+  });
   const model = page.getByRole('button', { name: /^Model(: .+)?$/ });
   const nameWhole = () =>
     model.evaluate((chip) => {

@@ -334,12 +334,13 @@ SelectTrigger.displayName = 'SelectTrigger';
 interface SelectContentProps {
   'aria-label'?: string;
   align?: ComponentProps<typeof SelectPrimitive.Positioner>['align'];
+  side?: 'top' | 'bottom';
   className?: string;
   children: ReactNode;
 }
 
 const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
-  ({ className, children, align = 'start', 'aria-label': label }, ref) => {
+  ({ className, children, align = 'start', side = 'bottom', 'aria-label': label }, ref) => {
     const { open, value, actionsRef } = useSelectContext();
     const shape = popupShape;
     const containerRef = useRef<HTMLDivElement>(null);
@@ -426,7 +427,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
     return (
       <SelectPrimitive.Portal>
         <SelectPrimitive.Positioner
-          side="bottom"
+          side={side}
           align={align}
           sideOffset={6}
           alignItemWithTrigger={false}
@@ -751,6 +752,8 @@ function OptionsSelect<T extends string>({
   className,
   icon,
   align = 'start',
+  side,
+  whole = false,
   open,
   onOpenChange,
   trigger = (control) => control,
@@ -769,6 +772,8 @@ function OptionsSelect<T extends string>({
   className?: string;
   icon?: ReactNode;
   align?: 'start' | 'center' | 'end';
+  side?: 'top' | 'bottom';
+  whole?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Wraps the trigger, as a tooltip that explains it does; the trigger keeps its name. */
@@ -831,7 +836,11 @@ function OptionsSelect<T extends string>({
       <SelectContent
         aria-label={label}
         align={align}
-        className={hasHints ? 'max-w-[min(24rem,calc(100vw-2rem))]' : undefined}
+        side={side}
+        className={cn(
+          hasHints && 'max-w-[min(24rem,calc(100vw-2rem))]',
+          whole && 'max-h-[var(--available-height)]',
+        )}
       >
         {groups.map((group, index) => (
           <Fragment key={group.options[0]?.index}>

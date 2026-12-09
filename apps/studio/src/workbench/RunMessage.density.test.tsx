@@ -250,6 +250,34 @@ it.each(['en', 'ko'] as const)(
   },
 );
 
+it('leaves a call the person declined out of the calls that need attention', async () => {
+  const f = await render('running', 'en');
+  const original = f.projection.toolCalls.tool;
+  if (!original || !fixture.store) throw new Error('The tool fixture is missing');
+  const { phase: _phase, ...requested } = original;
+  const blocked = {
+    ...requested,
+    status: 'blocked' as const,
+    errorCode: 'CAPABILITY_DENIED' as const,
+  };
+  const projection: RunProjection = {
+    ...f.projection,
+    toolCalls: {
+      declined: {
+        ...blocked,
+        toolCallId: 'declined',
+        name: 'run_command',
+        reason: 'approval_declined',
+      },
+      refused: { ...blocked, toolCallId: 'refused', name: 'write_file', reason: 'policy_denied' },
+    },
+  };
+  await act(async () => fixture.store?.setState({ projection }));
+  const listed = [...f.container.querySelectorAll('li > code')].map((label) => label.textContent);
+  expect(listed).toEqual(['write_file']);
+  expect(f.container.textContent).toContain(messages.Desktop.toolPhase.blocked);
+});
+
 /** The page menu, whose first row is the conversation's density. */
 function PageMenu() {
   const densityRow = useChatDensityRow();

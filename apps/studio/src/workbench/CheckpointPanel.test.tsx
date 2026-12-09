@@ -67,7 +67,7 @@ it('shows checkpoint timestamps and source requests without merging identical tr
     expect(rows[0]?.textContent).toContain('First request');
     expect(rows[0]?.textContent?.match(/Before Run/g)).toHaveLength(1);
     expect(rows[1]?.textContent).toContain('Second request');
-    expect(rows[1]?.textContent).toContain('Message branch baseline');
+    expect(rows[1]?.textContent).not.toContain('Message branch baseline');
     expect(rows[1]?.textContent).toContain('No changes since the previous checkpoint');
     expect([...container.querySelectorAll('time')].map((time) => time.dateTime)).toEqual(
       checkpoints.map((item) => item.createdAt),
@@ -97,6 +97,7 @@ it('names a checkpoint saved before a restore in the app language, not by the se
           saved('kept', 'before_restore', 'Before checkpoint restore', 3),
           saved('merged', 'before_restore', 'Before whole-file integration', 2),
           saved('asked', 'before_request', 'Before request', 1),
+          { ...saved('direct', 'before_run', 'Before request', 0), target: 'original' },
         ],
         restores: [
           {
@@ -130,6 +131,7 @@ it('names a checkpoint saved before a restore in the app language, not by the se
     expect(rows[1]).toContain('복구 전');
     expect(rows[1]).not.toContain('체크포인트 복구 전');
     expect(rows[2]).toContain('요청 전');
+    expect(rows[3]).toContain('실행 전 · 원본 폴더');
     expect(container.textContent).not.toMatch(/Before|Checkpoints\./);
   } finally {
     await act(async () => root.unmount());
@@ -206,6 +208,7 @@ it.each(['en', 'ko'] as const)(
     const item = {
       checkpointId: 'before_request',
       kind: 'before_run',
+      label: 'Before request',
       target: 'original',
       state: 'ready',
       tree: 'a'.repeat(40),
@@ -254,16 +257,17 @@ it.each(['en', 'ko'] as const)(
       );
       const lanes = [...container.querySelectorAll('[data-testid="checkpoint-lane"]')];
       expect(lanes).toHaveLength(1);
+      expect(container.textContent).not.toContain('Before request');
       expect(lanes[0]?.textContent).toContain(words.Checkpoints.original);
       expect(container.textContent).not.toContain(words.Checkpoints.capture);
       await press(words.Checkpoints.preview);
       const excluded = container.querySelector('[data-restore-excluded]');
       expect(excluded?.textContent).toContain(
-        locale === 'en' ? '4 files are not restored' : '되돌리지 않는 파일 4개',
+        locale === 'en' ? '4 files are not restored' : '복구하지 않는 파일 4개',
       );
       expect([...(excluded?.querySelectorAll('li') ?? [])].map((row) => row.textContent)).toEqual([
-        `${words.Checkpoints.excludedReason.ambiguous} · src/shared.ts`,
-        `${words.Checkpoints.excludedReason.unfinished} · build/out.log`,
+        `src/shared.ts · ${words.Checkpoints.excludedReason.ambiguous}`,
+        `build/out.log · ${words.Checkpoints.excludedReason.unfinished}`,
       ]);
       expect(excluded?.textContent).toContain(locale === 'en' ? 'and 2 more' : '외 2개');
       expect(container.textContent).toContain(`${'c'.repeat(8)} → ${'a'.repeat(8)}`);
@@ -278,3 +282,55 @@ it.each(['en', 'ko'] as const)(
     }
   },
 );
+
+// features/permission-surface.md "직접 모드": the host shows the worktree setup on this view only
+// when a conversation without a worktree has no checkpoint to list, so the view says which it is.
+it.each([
+  ['a checkpoint of the source folder', [{ kind: 'before_run', state: 'ready' }], true],
+  [
+    'only an expired one and a step start',
+    [
+      { kind: 'before_run', state: 'expired' },
+      { kind: 'step_start', state: 'ready' },
+    ],
+    false,
+  ],
+  ['none', [], false],
+] as const)('tells its host what it lists without a worktree: %s', async (_name, given, listed) => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const onRead = vi.fn();
+  fixture.services = {
+    mode: 'server',
+    workspaces: {
+      checkpoints: async () => ({
+        checkpoints: given.map((item, index) => ({
+          ...item,
+          checkpointId: `point_${index}`,
+          target: 'original',
+          tree: 'a'.repeat(40),
+          createdAt: `2026-10-27T0${index}:00:00Z`,
+          pinned: false,
+        })),
+        restores: [],
+      }),
+    },
+    repository: { getSession: async () => ({ entries: [] }) },
+  };
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <CheckpointPanel sessionId="session" copy={false} onRead={onRead} />
+        </IntlProvider>,
+      ),
+    );
+    expect(onRead).toHaveBeenLastCalledWith(listed);
+    expect(container.querySelectorAll('[data-testid="checkpoint-lane"]')).toHaveLength(
+      listed ? 1 : 0,
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

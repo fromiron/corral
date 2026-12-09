@@ -1249,7 +1249,8 @@
       "service": "서비스",
       "foreground": "완료까지 실행",
       "timeout": "시간 제한",
-      "editFile": "파일 변경"
+      "editFile": "파일 변경",
+      "sourceFolder": "원본 폴더"
     },
     "continueHeading": "결정 {count}건",
     "continueAnswered": "답함",
@@ -1541,18 +1542,6 @@
       "failedCount": "{count}개 실패"
     },
     "toolReason": {
-      "arguments": "에이전트가 보낸 인자가 이 도구의 형식에 맞지 않았습니다.",
-      "refused": "허용된 범위를 벗어나 실행하지 않았습니다.",
-      "targetChanged": "대상이 그사이 바뀌었거나 사라져 실행하지 않았습니다.",
-      "capacity": "필요한 자리를 다른 작업이 쓰고 있어 시작하지 못했습니다.",
-      "cancelled": "끝나기 전에 취소되었습니다.",
-      "timeout": "기한 안에 끝나지 않았습니다.",
-      "failed": "도구가 일을 끝내지 못했습니다.",
-      "inputRefused": "이 검색·문서 요청은 받아들여지지 않아 보내지 않았습니다.",
-      "inputFailed": "요청은 보냈지만 쓸 수 있는 응답을 받지 못했습니다.",
-      "checkCapacity": "검사를 돌릴 자리가 없어 시작하지 못했습니다.",
-      "checkNotStarted": "검사를 시작하지 못했습니다.",
-      "terminationUnconfirmed": "프로세스가 끝났는지 확인하지 못했습니다.",
       "other": "이 호출은 끝까지 실행되지 않았습니다."
     },
     "retiredBody": "응답 본문은 더 이상 보관하지 않습니다."
@@ -3499,7 +3488,10 @@
         "project": "프로젝트",
         "personal": "내 설정",
         "builtin": "Corral"
-      }
+      },
+      "chipLabel": "이 대화의 권한",
+      "chipTip": "이 대화의 권한: {value}",
+      "follow": "기본값 따르기"
     },
     "autoHarnessDefault": "기본값 사용 · 프로젝트가 개인보다 우선",
     "requestOptions": "요청 옵션",
@@ -4624,9 +4616,9 @@
       "current": "{label}, 최신",
       "rewindHint": "{label}, Enter로 복원 미리보기"
     },
-    "excluded": "되돌리지 않는 파일 {count}개",
+    "excluded": "복구하지 않는 파일 {count}개",
     "excludedReason": {
-      "ambiguous": "다른 변경과 가를 수 없음",
+      "ambiguous": "다른 변경과 구별할 수 없음",
       "unfinished": "아직 끝나지 않은 명령이 씀"
     },
     "excludedMore": "외 {count}개",
@@ -4652,7 +4644,8 @@
       "unread": "되돌릴 내용을 읽지 못했습니다.",
       "reread": "다시 읽기",
       "changed": "목록을 읽은 뒤 파일이 바뀌어 되돌리지 않았습니다.",
-      "failed": "되돌리지 못했습니다."
+      "failed": "되돌리지 못했습니다.",
+      "excluded": "되돌리지 않는 파일 {count}개"
     }
   },
   "RunStatus": {
@@ -4731,6 +4724,96 @@
       "refused": "변경하지 않았습니다. 새 미리보기를 준비하세요."
     },
     "attachSelected": "선택한 변경 첨부"
+  },
+  "Schedules": {
+    "section": "예약",
+    "new": "예약 만들기",
+    "empty": "예약한 요청이 없습니다.",
+    "localOnly": "예약은 로컬 Corral 서버에서 사용할 수 있습니다.",
+    "follow": "{name} 예약대로 실행",
+    "next": "다음 {time}",
+    "when": {
+      "weekdays": "평일 {time}",
+      "daily": "매일 {time}",
+      "weekly": "매주 {days} {time}",
+      "hourly": "매시간",
+      "interval": "{minutes}분마다",
+      "once": "{time}에 한 번"
+    },
+    "fields": {
+      "name": "이름",
+      "request": "요청",
+      "when": "언제",
+      "where": "어디서",
+      "model": "모델",
+      "time": "시각",
+      "days": "요일",
+      "at": "날짜와 시각",
+      "minutes": "분"
+    },
+    "presets": {
+      "weekdays": "평일",
+      "daily": "매일",
+      "hourly": "매시간",
+      "weekly": "요일 고르기",
+      "once": "한 번",
+      "interval": "간격"
+    },
+    "destination": {
+      "worktree": "새 대화 · 워크트리",
+      "direct": "새 대화 · 원본 폴더"
+    },
+    "create": "만들기",
+    "save": "저장",
+    "edit": "고치기",
+    "editTitle": "예약 고치기",
+    "runNow": "지금 실행",
+    "delete": "지우기",
+    "cancel": "취소",
+    "deleteTitle": "‘{name}’ 예약을 지우시겠습니까?",
+    "deleteBody": "이미 시작한 실행과 그 기록은 남습니다.",
+    "history": "기록",
+    "noHistory": "아직 실행하지 않았습니다.",
+    "earlier": "이전 기록",
+    "manual": "직접",
+    "openRun": "실행 열기",
+    "scheduled": "예약",
+    "window": "{from} – {through}",
+    "daySeparator": "·",
+    "retry": "다시 시도",
+    "outcome": {
+      "started": "실행함",
+      "skipped": "건너뜀",
+      "blocked": "시작하지 않음",
+      "failed_to_start": "시작하지 못함",
+      "pending": "시작하는 중"
+    },
+    "reason": {
+      "missed_window": "그때 Corral이 꺼져 있었습니다.",
+      "previous_running": "앞선 실행이 아직 돌고 있었습니다.",
+      "conversation_busy": "대화에서 다른 실행이 돌고 있었습니다.",
+      "schedule_paused": "예약이 일시정지돼 있었습니다.",
+      "schedule_edited": "시작하기 전에 예약이 바뀌었습니다.",
+      "schedule_deleted": "시작하기 전에 예약을 지웠습니다.",
+      "project_missing": "프로젝트가 없어졌습니다.",
+      "session_missing": "대화가 없어졌습니다. 고치기에서 다른 대화를 고르세요.",
+      "session_unavailable": "대화가 받을 수 없었습니다. 고치기에서 다른 대화를 고르세요.",
+      "folder_unavailable": "폴더에 닿을 수 없었습니다.",
+      "folder_untrusted": "폴더를 신뢰하지 않았습니다. 폴더 및 도구에서 신뢰하세요.",
+      "content_review_required": "실행 내용을 먼저 검토해야 합니다.",
+      "setup_failed": "폴더를 준비하지 못했습니다.",
+      "model_unavailable": "모델을 쓸 수 없었습니다.",
+      "admission_refused": "Corral이 실행을 받지 않았습니다.",
+      "host_interrupted": "시작하는 동안 Corral이 멈췄습니다.",
+      "start_failed": "실행을 시작하지 못했습니다."
+    },
+    "problem": {
+      "conflict": "다른 곳에서 바뀌었습니다. 다시 확인하세요.",
+      "missing": "그 대화가 없어졌습니다. 다른 대화를 고르세요.",
+      "again": "처리하지 못했습니다. 다시 해 보세요.",
+      "invalid": "입력한 내용을 확인하세요.",
+      "readFailed": "예약을 읽지 못했습니다."
+    }
   },
   "InterruptedWork": {
     "setting": "중단된 실행 자동으로 이어 가기",
@@ -6886,7 +6969,7 @@
       "edit": "편집",
       "edit_hashline": "편집",
       "read_hashline": "읽기",
-      "run_command": "실행",
+      "run_command": "명령 실행",
       "search": "검색",
       "read_document": "읽기",
       "read_artifact": "읽기",
@@ -8657,9 +8740,9 @@
     },
     "detail": {
       "approval": "이 호출을 한 번 허용했습니다.",
-      "conversation_grant": "실행 #{number}에서 허용한 것을 다시 썼습니다.",
-      "conversation_grantEarlier": "앞선 실행에서 허용한 것을 다시 썼습니다.",
-      "run_grant": "이 실행에서 앞서 허용한 것을 다시 썼습니다.",
+      "conversation_grant": "실행 #{number}의 허용을 따랐습니다.",
+      "conversation_grantEarlier": "앞선 실행의 허용을 따랐습니다.",
+      "run_grant": "이 실행의 앞선 허용을 따랐습니다.",
       "rule": "이 실행의 하네스가 허용했습니다: {rules}.",
       "ruleAt": "정책 {policy}의 규칙 {rule}",
       "trust": "신뢰한 등록이어서 묻지 않았습니다.",
@@ -8671,7 +8754,7 @@
     },
     "reason": {
       "policy_denied": "규칙이 막았습니다",
-      "approval_declined": "거절했습니다",
+      "approval_declined": "직접 거절함",
       "mode_restricted": "이 실행 방식에서는 쓸 수 없습니다",
       "trust_required": "신뢰한 뒤에 쓸 수 있습니다",
       "needs_working_copy": "워크트리가 있어야 합니다",
@@ -8688,15 +8771,13 @@
       "input_timeout": "입력의 시간이 다 됐습니다",
       "check_not_started": "검사를 시작하지 못했습니다",
       "check_capacity": "검사를 돌릴 자리가 없었습니다",
-      "termination_unconfirmed": "프로세스가 끝났는지 확인하지 못했습니다",
-      "unknown": "끝내지 못했습니다"
+      "termination_unconfirmed": "프로세스가 끝났는지 확인하지 못했습니다"
     }
   },
   "PermissionDefaults": {
     "personalTitle": "신뢰한 프로젝트의 새 대화 권한",
-    "projectTitle": "신뢰한 동안 이 프로젝트의 새 대화 권한",
+    "projectTitle": "이 프로젝트를 신뢰할 때 새 대화의 권한",
     "corral": "Corral 기본값",
-    "followsCorral": "Corral의 기본값을 따릅니다.",
     "unread": "기본값을 읽지 못했습니다.",
     "reload": "다시 읽기",
     "saveFailed": "기본값을 저장하지 못했습니다."

@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { useSettingsNavigation } from './navigation.ts';
 import { useRunRecovery } from './recoveryData.ts';
 
 export function RecoveryRunLink({
@@ -50,6 +51,22 @@ export function RecoveryOrigin({
       {t('resumed')}
       <RecoveryRunLink direction="previous" runId={sourceRunId} sessionId={sessionId} />
     </span>
+  );
+}
+
+export function ScheduledOrigin() {
+  const t = useTranslations('Schedules');
+  const navigation = useSettingsNavigation();
+  return (
+    <Link
+      {...navigation.link('schedules')}
+      className={cn(
+        'rounded-sm text-caption text-muted-foreground underline underline-offset-2 hover:text-foreground',
+        focusRing,
+      )}
+    >
+      {t('scheduled')}
+    </Link>
   );
 }
 

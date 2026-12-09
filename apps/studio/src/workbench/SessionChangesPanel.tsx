@@ -297,6 +297,12 @@ export function SessionChangesPanel({
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
   const [revealBranch, setRevealBranch] = useState(0);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [sourcePoints, setSourcePoints] = useState<boolean | null>(null);
+  const [pointsOf, setPointsOf] = useState(session.sessionId);
+  if (pointsOf !== session.sessionId) {
+    setPointsOf(session.sessionId);
+    setSourcePoints(null);
+  }
   const childCopyChanged = refreshTick ? `${copyChanged ?? ''}\n${refreshTick}` : copyChanged;
   const choose = (next: ChangesView) => {
     setView(next);
@@ -440,7 +446,7 @@ export function SessionChangesPanel({
           </Button>
         </div>
       ) : null}
-      {missing ? (
+      {missing && (shown !== 'checkpoints' || sourcePoints === false) ? (
         // The copy's setup: the shared empty view, laid out as the sub-views lay out theirs.
         <div className="shrink-0 p-3">
           <WorkingCopyPanel sessionId={session.sessionId} projectId={session.projectId} />
@@ -496,7 +502,12 @@ export function SessionChangesPanel({
       </TabPanel>
       <TabPanel value="checkpoints" keepMounted className="min-h-0 flex-1 overflow-auto p-3">
         {visited.has('checkpoints') ? (
-          <CheckpointPanel key={session.sessionId} sessionId={session.sessionId} copy={!missing} />
+          <CheckpointPanel
+            key={session.sessionId}
+            sessionId={session.sessionId}
+            copy={!missing}
+            onRead={setSourcePoints}
+          />
         ) : null}
       </TabPanel>
       <TabPanel value="checks" keepMounted className="min-h-0 flex-1 overflow-auto p-3">

@@ -4,10 +4,18 @@ import { Select, Tooltip } from '@corral/react/components';
 import { Shield } from '@corral/react/icons';
 import { cloneElement, type ReactElement, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { FOLD_CHIP, FOLD_MARK } from './chipFold.ts';
+import { FOLD_CHIP, FOLD_CHIP_EARLY, FOLD_MARK, FOLD_MARK_EARLY } from './chipFold.ts';
 import type { ConversationPermission } from './conversationPermission.ts';
 
 const MODES = ['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto'] as const;
+
+export async function hasTrustedCheck(harnesses: HarnessApi, projectId: string) {
+  const config = await harnesses.projectTools(projectId);
+  if (config?.previewServices?.length) return true;
+  for (const check of config?.checks ?? [])
+    if ((await harnesses.inspectProjectTool(projectId, 'check', check.id)).trustedAt) return true;
+  return false;
+}
 
 function useModeOptions(projectId: string | undefined, harnesses: HarnessApi | null | undefined) {
   const t = useTranslations('Composer.permissionMode');
@@ -18,14 +26,7 @@ function useModeOptions(projectId: string | undefined, harnesses: HarnessApi | n
     if (!open || !projectId) return;
     setEmptyProject(null);
     try {
-      if (harnesses) {
-        const config = await harnesses.projectTools(projectId);
-        if (config?.previewServices?.length) return;
-        for (const check of config?.checks ?? []) {
-          if (request !== generation.current) return;
-          if ((await harnesses.inspectProjectTool(projectId, 'check', check.id)).trustedAt) return;
-        }
-      }
+      if (harnesses && (await hasTrustedCheck(harnesses, projectId))) return;
       if (request === generation.current) setEmptyProject(projectId);
     } catch {
       if (request === generation.current) setEmptyProject(null);
@@ -43,12 +44,9 @@ function useModeOptions(projectId: string | undefined, harnesses: HarnessApi | n
   return { inspect, modes };
 }
 
-const foldMark = (
-  <Shield data-policy-mark="" aria-hidden="true" strokeWidth={1.5} className={FOLD_MARK} />
-);
-const folded = (tip: string) => ({
-  icon: foldMark,
-  className: FOLD_CHIP,
+const folded = (tip: string, mark = FOLD_MARK, chip = FOLD_CHIP) => ({
+  icon: <Shield data-policy-mark="" aria-hidden="true" strokeWidth={1.5} className={mark} />,
+  className: chip,
   trigger: (control: ReactElement<{ 'aria-describedby'?: string }>) => (
     <Tooltip content={tip}>
       {cloneElement(control, { 'data-folds': '' } as Record<string, string>)}
@@ -113,17 +111,18 @@ export function PermissionChip({
   permission: ConversationPermission;
   grantCount: number;
   onOpen: () => void;
-  onOpenGrants?: () => void;
+  onOpenGrants?: (from: HTMLElement | null) => void;
   disabled?: boolean;
   projectId: string;
   harnesses: HarnessApi | null;
 }) {
   const t = useTranslations('Composer.permissionMode');
+  const opener = useRef<HTMLElement | null>(null);
   const { inspect, modes } = useModeOptions(projectId, harnesses);
-  const { effective, mode, chosen } = permission;
+  const { mode, chosen } = permission;
   const name = mode ? t(mode) : null;
-  const followed =
-    !chosen && effective ? `${t(effective.mode)} · ${t(`source.${effective.source}`)}` : null;
+  const defaults = permission.default;
+  const followed = defaults ? `${t(defaults.mode)} · ${t(`source.${defaults.source}`)}` : null;
   const row = (label: string, end: string | null) => (
     <span className="flex w-full min-w-0 items-baseline justify-between gap-6">
       <span>{label}</span>
@@ -133,17 +132,23 @@ export function PermissionChip({
   return (
     <Select
       variant="chip"
-      label={t('label')}
+      label={t('chipLabel')}
       placeholder={t('fieldLabel')}
+      side="top"
+      whole
       value={mode === null ? null : chosen ? mode : 'default'}
       disabled={disabled}
       onOpenChange={(open) => {
         void inspect(open);
-        if (open) onOpen();
+        if (open) {
+          opener.current =
+            document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          onOpen();
+        }
       }}
       onValueChange={(next) => {
         if (next === 'reload') void permission.reload();
-        else if (next === 'grants') onOpenGrants?.();
+        else if (next === 'grants') onOpenGrants?.(opener.current);
         else permission.choose(next === 'default' ? null : next);
       }}
       options={
@@ -152,7 +157,7 @@ export function PermissionChip({
           : [
               {
                 value: 'default' as const,
-                label: row(t('default'), followed),
+                label: row(t('follow'), followed),
                 ...(name && !chosen ? { triggerLabel: name } : {}),
               },
               ...modes,
@@ -169,7 +174,11 @@ export function PermissionChip({
       }
       {...(chosen
         ? { className: 'bg-muted' }
-        : folded(name ? t('tip', { value: name }) : t('label')))}
+        : folded(
+            name ? t('chipTip', { value: name }) : t('chipLabel'),
+            FOLD_MARK_EARLY,
+            FOLD_CHIP_EARLY,
+          ))}
     />
   );
 }

@@ -33,7 +33,6 @@ const REASONS = new Set([
   'check_capacity',
   'termination_unconfirmed',
 ]);
-const CODE = /^[a-z][a-z0-9_]*$/;
 
 export function useToolBasis() {
   const t = useTranslations('Permission');
@@ -41,18 +40,20 @@ export function useToolBasis() {
   const known = (tool: Tool) =>
     tool.detail && REASONS.has(tool.detail) ? t(`reason.${tool.detail}`) : null;
   return {
-    status: (tool: Tool, status: string) =>
-      [
-        tool.asking ? t('asking') : tool.status === 'blocked' ? (known(tool) ?? status) : status,
-        tool.status === 'failed' ? known(tool) : null,
+    status: (tool: Tool, status: string) => {
+      const reason = tool.asking ? null : known(tool);
+      const said =
+        tool.status === 'blocked' ||
+        (tool.status === 'cancelled' && tool.detail === 'tool_cancelled');
+      return [
+        tool.asking ? t('asking') : tool.status === 'blocked' ? (reason ?? status) : status,
+        said ? null : reason,
         tool.basis ? t(`basis.${tool.basis.kind}`) : null,
       ]
         .filter(Boolean)
-        .join(' · '),
-    reason: (tool: Tool) =>
-      tool.detail
-        ? (known(tool) ?? (CODE.test(tool.detail) ? t('reason.unknown') : tool.detail))
-        : null,
+        .join(' · ');
+    },
+    saysWhy: (tool: Tool) => Boolean(tool.detail && REASONS.has(tool.detail)),
     detail: (tool: Tool): ReactNode => {
       const { basis, reviewed } = tool;
       if (!basis && !reviewed) return null;
@@ -68,11 +69,13 @@ export function useToolBasis() {
                 : basis.kind === 'rule'
                   ? t('detail.rule', {
                       rules: basis.matches
-                        .map((match) =>
-                          t('detail.ruleAt', {
-                            policy: match.policyIndex + 1,
-                            rule: match.ruleIndex + 1,
-                          }),
+                        .map(
+                          (match) =>
+                            match.displayText ??
+                            t('detail.ruleAt', {
+                              policy: match.policyIndex + 1,
+                              rule: match.ruleIndex + 1,
+                            }),
                         )
                         .join(', '),
                     })

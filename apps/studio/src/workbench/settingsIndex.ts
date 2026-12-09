@@ -120,6 +120,12 @@ export function findSettings(query: string, available: Availability): SettingRow
                   (m) => m.PermissionDefaults.projectTitle,
                   'permissions access trust 권한 신뢰',
                 ),
+                row(
+                  'schedule-list',
+                  'schedules',
+                  (m) => m.Schedules.new,
+                  'schedule recurring cron 예약 반복',
+                ),
               ]
             : []),
           row('folder', 'workspace', (m) => m.Files.pathLabel, 'repository path 저장소 경로'),
