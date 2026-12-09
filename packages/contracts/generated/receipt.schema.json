@@ -73,6 +73,13 @@
       ],
       "additionalProperties": false
     },
+    "commandType": {
+      "type": "string",
+      "const": "cancel"
+    },
+    "restartInstructionAdded": {
+      "type": "boolean"
+    },
     "commandId": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -138,6 +145,7 @@
             "REPOSITORY_TRUST_REQUIRED",
             "MCP_TRUSTED_NATIVE_REQUIRED",
             "GIT_AUTHOR_REQUIRED",
+            "PULL_REQUEST_READ_FAILED",
             "GIT_NOT_INSTALLED",
             "GIT_CLONE_AUTH_REQUIRED",
             "GIT_CLONE_REPOSITORY_NOT_FOUND",

@@ -970,16 +970,33 @@ it('filters the project PR list in gh before the limit and only truncates on a 5
   expect(f.calls.filter((args) => args[0] === 'pr')).toHaveLength(3);
 });
 
-it('preserves the gh failure when rereading a review copy over HTTP', async () => {
+it('preserves the first remote read failure on review creation, observation and refresh', async () => {
   const f = await fixture();
   const { session } = (await f.create()).body;
   for (const [kind, result] of [
-    ['gh_signed_out', { code: 1, stderr: 'gh: Bad credentials (HTTP 401)' }],
-    ['gh_missing', { code: 'missing' }],
-    ['read_failed', { code: 'timeout' }],
+    ['gh_signed_out', { code: 1, stdout: '', stderr: 'gh: Bad credentials (HTTP 401)' }],
+    ['gh_missing', { code: 'missing', stdout: '' }],
+    ['read_failed', { code: 'timeout', stdout: '' }],
+    ['read_failed', { code: 0, stdout: 'private invalid response' }],
   ] as const) {
-    f.viewFailure.mockReturnValue({ ...result, stdout: '' });
+    f.viewFailure.mockReturnValue(result);
     expect(await f.api.pullRequest(session.sessionId, true)).toEqual({ kind, branch: 'topic' });
+    const response = {
+      status: kind === 'read_failed' ? 502 : 403,
+      body: {
+        error: {
+          code: kind === 'read_failed' ? 'PULL_REQUEST_READ_FAILED' : 'CAPABILITY_DENIED',
+          reason: kind,
+          message: 'The pull request could not be read',
+        },
+      },
+    };
+    expect(await f.create('create_' + kind, 8)).toEqual(response);
+    expect(
+      await f.request('sessions/' + session.sessionId + '/pr-review/refresh', {
+        operationId: 'refresh_' + kind,
+      }),
+    ).toEqual(response);
   }
 });
 

@@ -1877,8 +1877,7 @@
           },
           "required": [
             "taskId",
-            "previousExecutionId",
-            "instruction"
+            "previousExecutionId"
           ],
           "additionalProperties": false
         }
