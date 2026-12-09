@@ -60,7 +60,7 @@ import {
   valueCommand,
   withoutMentions,
 } from '../composerMenu.ts';
-import { useConversationGrants, useConversationPermission } from '../conversationPermission.ts';
+import { useConversationPermission, useGrantList } from '../conversationPermission.ts';
 import { useComposerSources } from '../conversationToolsData.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
@@ -370,7 +370,7 @@ function SessionComposer({
     plannedWorktree: Boolean(worktreeChosen),
     simulated: services.mode === 'browser',
   });
-  const grants = useConversationGrants(session.sessionId);
+  const grants = useGrantList(session.sessionId);
   const [grantsOpen, setGrantsOpen] = useState(false);
   const admits = (sendIntent: SessionIntent) =>
     !going &&
@@ -1111,7 +1111,7 @@ function SessionComposer({
     grantCount: grants.grants?.length ?? 0,
     onPermissionOpen: () => {
       permission.dismissFailure();
-      void grants.load();
+      grants.load();
     },
     ...(services.mode === 'browser' ? {} : { onOpenGrants: () => setGrantsOpen(true) }),
   };

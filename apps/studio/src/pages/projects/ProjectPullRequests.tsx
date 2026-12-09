@@ -3,6 +3,7 @@ import type {
   ProjectPullRequestItem,
   ProjectPullRequestList,
 } from '@corral/contracts';
+import { useFailureText } from '@corral/react';
 import { Badge, Button, cn, EmptyState, Select, Tooltip, useSize } from '@corral/react/components';
 import { ExternalLink } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -140,6 +141,7 @@ function PullRequestListRow({
   const t = useTranslations('PullRequests');
   const tl = useTranslations('PullRequests.list');
   const palette = useTranslations('CommandPalette');
+  const failureText = useFailureText();
   const { automation } = useServices();
   const navigate = useNavigate();
   const size = useSize();
@@ -151,7 +153,7 @@ function PullRequestListRow({
     try {
       await openPrReview(automation, navigate, projectId, item.number);
     } catch (failure) {
-      setOpening({ failure: prReviewFailure(failure, item.number, palette) });
+      setOpening({ failure: prReviewFailure(failure, item.number, palette, failureText) });
     }
   };
   const checks = item.checks;

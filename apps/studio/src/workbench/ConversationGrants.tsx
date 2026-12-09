@@ -1,6 +1,6 @@
 import { Button, Dialog, DialogContent, DialogTitle, useToolName } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
-import type { useConversationGrants } from './conversationPermission.ts';
+import type { useGrantList } from './conversationPermission.ts';
 import { useSessionAge } from './useSessionAge.ts';
 
 export function ConversationGrantsDialog({
@@ -11,7 +11,7 @@ export function ConversationGrantsDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  store: ReturnType<typeof useConversationGrants>;
+  store: ReturnType<typeof useGrantList>;
   runNumber: (runId: string) => number;
 }) {
   const t = useTranslations('Grants');

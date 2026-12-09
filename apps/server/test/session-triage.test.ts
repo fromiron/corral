@@ -142,3 +142,30 @@ it('records an explicit manual Settle with its own reason even after Proof Brief
     db.close();
   }
 });
+
+it('restores the evidence watermark so an approval that was new before settle remains new after undo', async () => {
+  const { db, clock, session, repo, triage } = await fixture();
+  const id = session.sessionId;
+  try {
+    db.prepare("UPDATE runs SET status='succeeded' WHERE id='run'").run();
+    const approve =
+      db.prepare(`INSERT INTO review_decisions (id,session_id,from_tree,to_tree,decision,note,created_at)
+      VALUES(?,?,'from','to','approved','',?)`);
+    approve.run('first', id, clock.nowIso());
+    triage.set(id, true, session.revision);
+    triage.set(id, false, (await repo.getSession(id))!.revision);
+    clock.advance(1000);
+    approve.run('second', id, clock.nowIso());
+    const before = (await repo.getSession(id))!;
+    const settled = triage.set(id, true, before.revision);
+    if (!settled.ok || !('undoRevision' in settled)) throw new Error('Missing settle receipt');
+    expect(triage.undo(id, settled.undoRevision!)).toMatchObject({
+      ok: true,
+      triage: before.triage,
+    });
+    await triage.refresh(id);
+    expect(triage.read(id)).toMatchObject({ settled: true, reason: 'proof_approved' });
+  } finally {
+    db.close();
+  }
+});

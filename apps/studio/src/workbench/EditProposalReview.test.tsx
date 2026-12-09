@@ -218,10 +218,11 @@ it('recovers a lost apply from history with the same operation and reviews an in
   await view.click('close');
   await view.render(null);
   await view.click('history');
-  const entry = [...document.querySelectorAll<HTMLButtonElement>('button')].find((node) =>
-    node.textContent?.includes('Rename a'),
+  const entry = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (node) => node.textContent === 'EditProposals.titles.replace',
   );
   expect(entry).toBeDefined();
+  expect(document.body.textContent).not.toContain('Rename a');
   await act(async () => entry?.click());
   await view.click('reconcile');
   expect(view.api.reconcileFileEdits).toHaveBeenCalledWith('session', { target, operationId });
@@ -233,6 +234,10 @@ it('recovers a lost apply from history with the same operation and reviews an in
     requestId: expect.any(String),
   });
   expect(document.body.textContent).toContain('after → before');
+  expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(
+    'EditProposals.titles.inverse',
+  );
+  expect(document.body.textContent).not.toContain('Restore a');
   expect(view.api.applyFileEdits).toHaveBeenCalledTimes(1);
 });
 

@@ -13,6 +13,7 @@ import {
   meetingDecisionCriteria,
   type WorkSession,
 } from '@corral/core';
+import { failureSentence, useFailureText } from '@corral/react';
 import { Button, fontWeights, Input, Select, Switch } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -72,9 +73,6 @@ function targetOptions(targets: WorkSession[], lastActive: (iso: string) => stri
         : item.title,
   }));
 }
-const failureText = (failure: unknown) =>
-  failure instanceof Error ? failure.message : String(failure);
-
 export function MeetingHandoff({
   session,
   decision,
@@ -93,6 +91,7 @@ export function MeetingHandoff({
   onClose?: (() => void) | undefined;
 }) {
   const t = useTranslations('MeetingsHandoff');
+  const failureText = useFailureText();
   const tc = useTranslations('Composer');
   const tplan = useTranslations('PlanPanel');
   const services = useServices();
@@ -210,7 +209,7 @@ export function MeetingHandoff({
     return () => {
       active = false;
     };
-  }, [api, open, services.repository, services.harnesses, session.projectId]);
+  }, [api, open, services.repository, services.harnesses, session.projectId, failureText]);
   const savePending = (request: MeetingHandoffRequest | null) => {
     setPending(request);
     try {
@@ -223,6 +222,11 @@ export function MeetingHandoff({
   const accept = async (next: MeetingHandoffReceipt) => {
     setReceipt(next);
     if (next.state !== 'uncertain' && next.state !== 'starting') savePending(null);
+    if (next.state === 'started') {
+      setOpen(false);
+      toggle.current?.focus();
+      onClose?.();
+    }
     window.dispatchEvent(new Event(changed));
     await onChange();
   };
@@ -335,26 +339,6 @@ export function MeetingHandoff({
       {error ? (
         <p className="text-danger wrap-anywhere" role="alert">
           {error}
-        </p>
-      ) : null}
-      {receipt ? (
-        <p role="status">
-          {t(`state.${receipt.state}`)}{' '}
-          {receipt.targetDeleted ? (
-            <span>
-              {t('deletedSession', {
-                title: receipt.targetTitle || t('untitledSession'),
-              })}
-            </span>
-          ) : (
-            <Link
-              to="/sessions/$sessionId"
-              params={{ sessionId: receipt.targetSessionId }}
-              className="underline"
-            >
-              {t('targetLink')}
-            </Link>
-          )}
         </p>
       ) : null}
     </>
@@ -494,6 +478,26 @@ export function MeetingHandoff({
           )}
         </div>
       ) : null}
+      {receipt ? (
+        <p role="status">
+          {t(`state.${receipt.state}`)}{' '}
+          {receipt.targetDeleted ? (
+            <span>
+              {t('deletedSession', {
+                title: receipt.targetTitle || t('untitledSession'),
+              })}
+            </span>
+          ) : (
+            <Link
+              to="/sessions/$sessionId"
+              params={{ sessionId: receipt.targetSessionId }}
+              className="underline"
+            >
+              {t('targetLink')}
+            </Link>
+          )}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -511,6 +515,7 @@ export function MeetingHandoffLinks({
   const services = useServices();
   const api = services.meetingHandoffs;
   const t = useTranslations('MeetingsHandoff');
+  const failureText = useFailureText();
   const [receipts, setReceipts] = useState<MeetingHandoffReceipt[]>([]);
   const [error, setError] = useState('');
   const [readError, setReadError] = useState('');
@@ -529,7 +534,8 @@ export function MeetingHandoffLinks({
           setReceipts(result.handoffs);
           setReadError('');
         } catch (failure) {
-          if (current()) setReadError(failureText(failure));
+          if (current())
+            setReadError(failureSentence(failure) === 'session' ? '' : failureText(failure));
         }
       },
       3000,
@@ -537,7 +543,7 @@ export function MeetingHandoffLinks({
     );
     retryRead.current = watcher.refresh;
     return watcher.dispose;
-  }, [api, sessionId]);
+  }, [api, sessionId, failureText]);
   const actOn = async (
     receipt: MeetingHandoffReceipt,
     action: 'cancel' | 'rediscuss' | 'start',

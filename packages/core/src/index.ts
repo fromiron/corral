@@ -19,6 +19,13 @@ export { canonicalJson } from './canonical-json.ts';
 export * from './command-recovery.ts';
 export * from './compiler/index.ts';
 export { reviewedOutputBinding } from './compiler/required-output-review.ts';
+export {
+  type CompletionBoundary,
+  decodeCompletionCursor,
+  emptyCompletionBoundary,
+  encodeCompletionCursor,
+  laterCompletionBoundary,
+} from './completion-cursor.ts';
 export * from './config.ts';
 export * from './conversation-goal.ts';
 export {

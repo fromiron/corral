@@ -1,6 +1,8 @@
 import type { TaskCandidates, UserTaskView } from '@corral/client';
+import { failureSentence, useFailureText } from '@corral/react';
 import { Button, fontWeights } from '@corral/react/components';
 import { Play, Square } from '@corral/react/icons';
+import { Link } from '@tanstack/react-router';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -9,11 +11,13 @@ import { DeploymentTasks } from './DeploymentTasks.tsx';
 
 const OUTPUT_LIMIT = 64 * 1024;
 const open = (task: UserTaskView) => task.state === 'running' || task.state === 'uncertain';
+const HELD_BY_TERMINAL = new Set(['terminalActive', 'terminalUnconfirmed']);
 
-/**
- * Package scripts of the session copy. Listing reads package.json only; a script runs
- * when a person starts it, and holds the copy's writer until its process group is gone.
- */
+interface TaskRefusal {
+  text: string;
+  terminal: boolean;
+}
+
 export function WorkbenchTasks({ sessionId, projectId }: { sessionId: string; projectId: string }) {
   return (
     <>
@@ -26,13 +30,22 @@ export function WorkbenchTasks({ sessionId, projectId }: { sessionId: string; pr
 function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string }) {
   const t = useTranslations('DevTasks');
   const groupsLabel = useTranslations('Tasks');
+  const refusal = useTranslations('Refusal');
+  const failureText = useFailureText();
+  const refused = useCallback(
+    (failure: unknown): TaskRefusal => ({
+      text: failureText(failure),
+      terminal: HELD_BY_TERMINAL.has(failureSentence(failure)),
+    }),
+    [failureText],
+  );
   const { workspaces, workspaceId, mode } = useServices();
   const [candidates, setCandidates] = useState<TaskCandidates | null>(null);
   const [tasks, setTasks] = useState<UserTaskView[]>([]);
   const [selected, select] = useState('');
   const [output, setOutput] = useState<{ id: string; text: string; offset: number } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TaskRefusal | null>(null);
   const [revision, setRevision] = useState(0);
   const alive = useRef(true);
   useEffect(() => {
@@ -61,7 +74,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
             : (value.tasks.find(open)?.operationId ?? value.tasks[0]?.operationId ?? ''),
         );
       } catch (reason) {
-        if (live) setError(reason instanceof Error ? reason.message : String(reason));
+        if (live) setError(refused(reason));
       } finally {
         reading = false;
       }
@@ -72,7 +85,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
       live = false;
       clearInterval(interval);
     };
-  }, [workspaces, sessionId, mode, revision]);
+  }, [workspaces, sessionId, mode, revision, refused]);
   const current = tasks.find((task) => task.operationId === selected);
   const running = current ? open(current) : false;
   useEffect(() => {
@@ -84,17 +97,12 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
     const read = async () => {
       if (reading) return;
       reading = true;
-      try {
-        const chunk = await workspaces.taskOutput(sessionId, selected, offset);
-        if (!live) return;
-        offset = chunk.nextOffset;
-        text = (text + chunk.text).slice(-OUTPUT_LIMIT);
-        setOutput({ id: selected, text, offset });
-      } catch {
-        /* The task list shows the receipt; output may be gone after a restart. */
-      } finally {
-        reading = false;
-      }
+      const chunk = await workspaces.taskOutput(sessionId, selected, offset).catch(() => null);
+      reading = false;
+      if (!live || !chunk) return;
+      offset = chunk.nextOffset;
+      text = (text + chunk.text).slice(-OUTPUT_LIMIT);
+      setOutput({ id: selected, text, offset });
     };
     void read();
     const interval = running ? setInterval(() => void read(), 1500) : undefined;
@@ -110,7 +118,10 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
       setError(null);
       try {
         const copy = await workspaces.worktree(sessionId);
-        if (!copy || copy.missing) throw new Error(t('noCopy'));
+        if (!copy || copy.missing) {
+          if (alive.current) setError({ text: t('noCopy'), terminal: false });
+          return;
+        }
         const task = await workspaces.startTask(sessionId, {
           operationId: `task_${crypto.randomUUID().replaceAll('-', '')}`,
           target: {
@@ -130,7 +141,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         ]);
         select(task.operationId);
       } catch (reason) {
-        if (alive.current) setError(reason instanceof Error ? reason.message : String(reason));
+        if (alive.current) setError(refused(reason));
       } finally {
         if (alive.current) {
           setPending(null);
@@ -138,7 +149,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         }
       }
     },
-    [workspaces, workspaceId, projectId, sessionId, t],
+    [workspaces, workspaceId, projectId, sessionId, t, refused],
   );
   const stop = useCallback(
     async (task: UserTaskView) => {
@@ -152,7 +163,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
             items.map((item) => (item.operationId === next.operationId ? next : item)),
           );
       } catch (reason) {
-        if (alive.current) setError(reason instanceof Error ? reason.message : String(reason));
+        if (alive.current) setError(refused(reason));
       } finally {
         if (alive.current) {
           setPending(null);
@@ -160,7 +171,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         }
       }
     },
-    [workspaces, sessionId],
+    [workspaces, sessionId, refused],
   );
   if (!enabled || !candidates) return null;
   const shown = output?.id === selected ? output.text : '';
@@ -210,8 +221,16 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
                         {script.command}
                       </span>
                       {last ? (
-                        <span className="shrink-0 text-muted-foreground">
-                          {t(`state.${last.state}`)}
+                        <span
+                          className={
+                            last.state === 'failed'
+                              ? 'shrink-0 text-danger'
+                              : 'shrink-0 text-muted-foreground'
+                          }
+                        >
+                          {last.state === 'failed' && typeof last.exitCode === 'number'
+                            ? t('failedWithCode', { code: last.exitCode })
+                            : t(`state.${last.state}`)}
                         </span>
                       ) : null}
                     </Button>
@@ -255,9 +274,25 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         </pre>
       ) : null}
       {error ? (
-        <p role="alert" className="break-words text-caption text-danger">
-          {error}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+          <p className="m-0 min-w-0 flex-1 basis-48 text-danger wrap-anywhere">{error.text}</p>
+          {error.terminal ? (
+            <Button
+              variant="tertiary"
+              size="compact"
+              className="shrink-0"
+              render={
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'terminal' }}
+                />
+              }
+            >
+              {refusal('openTerminal')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );
