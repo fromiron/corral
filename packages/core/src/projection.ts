@@ -701,7 +701,12 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'tool.blocked': {
       const call = p.toolCalls[event.payload.toolCallId];
       if (!call) return p;
-      const blocked: ToolCallView = { ...call, status: 'blocked', reason: event.payload.reason };
+      const blocked: ToolCallView = {
+        ...call,
+        status: 'blocked',
+        reason: event.payload.reason,
+        ...(event.payload.errorCode ? { errorCode: event.payload.errorCode } : {}),
+      };
       return { ...p, toolCalls: { ...p.toolCalls, [call.toolCallId]: blocked } };
     }
     case 'tool.finished': {

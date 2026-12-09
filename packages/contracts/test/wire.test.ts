@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import commandSchema from '../../../contracts/command.schema.json' with { type: 'json' };
 import envelopeSchema from '../../../contracts/event-envelope.schema.json' with { type: 'json' };
 import commands from '../../../examples/commands.json' with { type: 'json' };
-import { RunCommand, RunEvent, ToolAuthorized } from '../src/index.ts';
+import { RunCommand, RunEvent, ToolAuthorized, ToolBlocked, ToolFinished } from '../src/index.ts';
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats.default(ajv);
@@ -123,4 +123,17 @@ it('keeps content review evidence independent of each permission basis', () => {
     parse('repository', 'ccccccc', 'review_1'),
     parse('repository', 'c'.repeat(64)),
   ]).toEqual([true, true, false, false, false]);
+});
+
+it('decodes historical tool reasons verbatim and accepts the code on newly blocked calls', () => {
+  const base = { executionId: 'exec_one', toolCallId: 'tool_one' };
+  const oldBlocked = { ...base, reason: 'CAPABILITY_DENIED: historical role detail' };
+  const oldFinished = { ...base, resultRef: null, error: 'historical tool failure' };
+  expect(ToolBlocked.shape.payload.parse(oldBlocked)).toEqual(oldBlocked);
+  expect(ToolFinished.shape.payload.parse(oldFinished)).toEqual(oldFinished);
+  const current = { ...base, reason: 'invalid_arguments', errorCode: 'SCHEMA_INVALID' };
+  expect(ToolBlocked.shape.payload.parse(current)).toEqual(current);
+  expect(
+    ToolBlocked.shape.payload.safeParse({ ...current, errorCode: 'private/path' }).success,
+  ).toBe(false);
 });

@@ -87,6 +87,10 @@ export async function headless(args: string[], options: Options, io: CliIO) {
     throw new CliError('Execution requires --trust-hash matching the current shared config hash.');
   const check = view.commands.find((c) => c.id === options.check);
   if (!check) throw new CliError('Unknown check ID.');
+  const entry = view.entries?.['check:' + check.id];
+  if (!entry?.valid) throw new CliError('The registered entry is unavailable.');
+  if (entry.dynamic)
+    throw new CliError('Open the project session to review this invocation on its pinned tree.');
   return new Promise<number>((done, reject) => {
     if (io.signal.aborted) throw new CliError('Check was cancelled.');
     const grouped = process.platform !== 'win32';

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, type McpChallenge, type RegisteredMcpServer } from '@corral/contracts';
+import type { McpTransport } from '@earendil-works/pi-mcp';
 import { StdioTransport, StreamableHttpTransport } from '@earendil-works/pi-mcp';
 import { assertBrowserCall, OwnedBrowserLaunch, PreviewBrowserTarget } from './browser-policy.ts';
 import { acquireHostProcessGroup, type HostProcessReservation } from './processes/capacity.ts';
@@ -48,6 +49,37 @@ export function createPreviewBrowserTransport(
     options.leaseDirectory,
     { target: owned, executablePath: options.executablePath, revalidate },
   );
+}
+
+export function observeMcpDispatch(
+  transport: McpTransport,
+  server: RegisteredMcpServer,
+  dispatched: (id: string, tool?: string) => void | Promise<void>,
+) {
+  if (server.transport === 'stdio') {
+    const start = transport.start.bind(transport);
+    transport.start = async () => {
+      await start();
+      await dispatched(server.id);
+    };
+  }
+  const send = transport.send.bind(transport);
+  transport.send = async (message, options) => {
+    const sent = await send(message, options);
+    if ('method' in message) {
+      if (message.method === 'initialize' && server.transport === 'http')
+        await dispatched(server.id);
+      if (
+        message.method === 'tools/call' &&
+        message.params &&
+        typeof message.params === 'object' &&
+        'name' in message.params &&
+        typeof message.params.name === 'string'
+      )
+        await dispatched(server.id, message.params.name);
+    }
+    return sent;
+  };
 }
 
 export function createCorralMcpTransport(
@@ -219,12 +251,18 @@ export function createCorralMcpTransport(
       if (startRequested || closeRequested)
         throw new Error('MCP transport is already started or closed');
       startRequested = true;
-      await authorization(server.id);
       if (closeRequested) throw new Error('MCP transport is closed');
       reservation = await acquireHostProcessGroup();
       if (closeRequested) {
         releaseCapacity();
         throw new Error('MCP transport is closed');
+      }
+      try {
+        await authorization(server.id);
+        if (closeRequested) throw new Error('MCP transport is closed');
+      } catch (error) {
+        releaseCapacity();
+        throw error;
       }
       const starting = start();
       try {

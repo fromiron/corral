@@ -1,19 +1,26 @@
-import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   CorralDefinition,
-  canonicalJson,
   RegisteredCheck,
   type SharedConfigStatus,
   type SharedItem,
   VisualScenarioConfig,
 } from '@corral/contracts';
+import {
+  digest,
+  directoryIdentity,
+  type EntryContent,
+  executionContent,
+  hashValue,
+} from './content.ts';
 import { decodeText, fileLimit, PathError, readBytes, scopedPath } from './paths.ts';
 
-export const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+export { digest } from './content.ts';
 export interface ConfigInspection extends SharedConfigStatus {
   files: Record<string, string>;
+  contentHash?: string;
+  entries: Record<string, EntryContent>;
 }
 function skillMetadata(path: string, text: string) {
   const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
@@ -62,6 +69,7 @@ export function inspectConfig(root: string | null): ConfigInspection {
     notLoaded: [],
     diffAgainstTrusted: { added: [], modified: [], removed: [] },
     files: {},
+    entries: {},
   };
   if (!root) return view;
   const kindOf = (path: string) =>
@@ -82,7 +90,17 @@ export function inspectConfig(root: string | null): ConfigInspection {
       ids.add(`${item.kind}:${id}`);
     }
     view.items.push(item);
-    if (item.kind === 'check') view.commands.push({ ...item.definition, trusted: false });
+    if (item.kind === 'check' && root) {
+      const entry = executionContent(
+        root,
+        'check',
+        item.definition.id,
+        item.definition,
+        item.definition.argv,
+      );
+      view.entries['check:' + entry.id] = entry;
+      view.commands.push({ ...item.definition, trusted: false, digest: entry.digest });
+    }
   };
   try {
     const folder = scopedPath(root, '.corral');
@@ -168,7 +186,11 @@ export function inspectConfig(root: string | null): ConfigInspection {
       }
     };
     walk('');
-    view.diskHash = digest(canonicalJson(view.files));
+    view.diskHash = hashValue([
+      directoryIdentity(root),
+      view.files,
+      Object.values(view.entries).map((e) => e.digest),
+    ]);
     view.versionHash = view.diskHash;
     view.state = 'untrusted';
     view.diffAgainstTrusted.added = Object.keys(view.files).sort();

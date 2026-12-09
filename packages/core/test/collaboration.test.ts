@@ -3,6 +3,7 @@ import {
   type CorralDefinition,
   isWorkAgent,
   type RunEvent,
+  type ToolOutcome,
 } from '@corral/contracts';
 import {
   collaborationCorral,
@@ -293,6 +294,7 @@ describe('delegation: spawn and await', () => {
     for (const role of definition.roles) {
       if (role.id === 'writer') role.allowedCollaborationTools.push('spawn_subagents');
     }
+    let diagnostic = '';
     const { transport } = runtime({
       script: async (input, host) => {
         if (input.nodeId !== 'research') return null;
@@ -300,6 +302,7 @@ describe('delegation: spawn and await', () => {
           name: 'spawn_subagents',
           args: { tasks: [{ targetNodeId: 'helper', brief: 'part 1' }] },
         });
+        if (!spawn.ok) diagnostic = spawn.error.message;
         return spawn.ok ? null : { outcome: 'failed', error: spawn.error.message };
       },
     });
@@ -309,7 +312,10 @@ describe('delegation: spawn and await', () => {
     expect(final.status).toBe('failed');
     expect(byNode(final, 'helper')).toEqual([]);
     const blocked = events.find((e) => e.type === 'tool.blocked');
-    expect(blocked?.type === 'tool.blocked' && blocked.payload.reason).toContain('helper');
+    expect(diagnostic).toContain('helper');
+    expect(blocked).toMatchObject({
+      payload: { reason: 'tool_refused', errorCode: 'CAPABILITY_DENIED' },
+    });
   });
 
   it('refuses a spawn batch that does not fit, whole, and the parent does not wait forever', async () => {
@@ -320,9 +326,9 @@ describe('delegation: spawn and await', () => {
     // Research (1 live) + 2 helpers would exceed 2 resident executions: nothing is created.
     expect(byNode(final, 'helper')).toEqual([]);
     const blocked = events.find((e) => e.type === 'tool.blocked');
-    expect(blocked?.type === 'tool.blocked' && blocked.payload.reason).toMatch(
-      /^RESOURCE_CAPACITY/,
-    );
+    expect(blocked).toMatchObject({
+      payload: { reason: 'tool_capacity', errorCode: 'RESOURCE_CAPACITY' },
+    });
     expect(final.status).toBe('failed');
     expect(Object.values(final.executions).some((e) => e.status.startsWith('waiting'))).toBe(false);
   });
@@ -401,9 +407,18 @@ describe('questions answered by new responder tasks', () => {
 
   it('a timed-out question closes once, wakes the asker, and ignores a late reply', async () => {
     const responderGate = new Gate();
+    let answer: ToolOutcome | undefined;
     // A slow responder that answers anyway once it gets going: its answer arrives too late.
     const { transport, clock } = runtime({
       script: async (input, host) => {
+        if (input.nodeId === 'write') {
+          const invoke = host.invokeTool;
+          host.invokeTool = async (proposal) => {
+            const result = await invoke(proposal);
+            if (proposal.name === 'ask') answer = result;
+            return result;
+          };
+        }
         if (input.assignment.kind !== 'question') return null;
         await responderGate.wait();
         await host.invokeTool({
@@ -425,6 +440,18 @@ describe('questions answered by new responder tasks', () => {
     await drain();
 
     const [question] = Object.values(final.questions);
+    const ask = events.find((e) => e.type === 'tool.requested' && e.payload.name === 'ask');
+    if (ask?.type !== 'tool.requested') throw new Error('no ask call');
+    expect(
+      events.filter(
+        (e) => e.type === 'tool.finished' && e.payload.toolCallId === ask.payload.toolCallId,
+      ),
+    ).toMatchObject([{ payload: { error: 'tool_timeout', errorCode: 'TARGET_TERMINAL' } }]);
+    expect(answer).toMatchObject({
+      ok: true,
+      toolCallId: ask.payload.toolCallId,
+      result: { outcome: 'timed_out', questionId: question?.questionId },
+    });
     expect(question?.status).toBe('timed_out');
     expect(events.filter((e) => e.type === 'message.closed')).toHaveLength(1);
     expect(events.some((e) => e.type === 'message.answer_committed')).toBe(false);
@@ -451,7 +478,10 @@ describe('questions answered by new responder tasks', () => {
     const blocked = events.filter((e) => e.type === 'tool.blocked');
     expect(
       blocked.some(
-        (e) => e.type === 'tool.blocked' && e.payload.reason.startsWith('LIMIT_REACHED'),
+        (e) =>
+          e.type === 'tool.blocked' &&
+          e.payload.reason === 'tool_refused' &&
+          e.payload.errorCode === 'LIMIT_REACHED',
       ),
     ).toBe(true);
     const limit = events.find((e) => e.type === 'limit.reached');
