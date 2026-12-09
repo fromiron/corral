@@ -406,13 +406,12 @@
   }
 }
 
-/* A sent quote's passage, marked for a moment where it leads back to (ReplySelection.tsx). */
 ::highlight(corral-conversation-find) {
   background-color: color-mix(in srgb, var(--primary) 24%, transparent);
 }
 ::highlight(corral-conversation-find-current) {
-  background-color: var(--primary);
-  color: var(--primary-foreground);
+  background-color: var(--foreground);
+  color: var(--background);
 }
 
 ::highlight(corral-quote) {
