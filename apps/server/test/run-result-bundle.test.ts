@@ -459,6 +459,119 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   expect(s.server.coordinator.getSnapshot(first).projection.lastSeq).toBe(seq);
 });
 
+it('keeps finished review evidence in the result while the approved conversation settles with no items', async () => {
+  const s = await setup();
+  const previous = await s.finishRun();
+  const runId = await s.finishRun({ 'review.txt': 'changed' });
+  const id = s.sessionId;
+  const tree = (await s.ws.changes(id, { kind: 'run', runId })).to!;
+  const exec = Object.keys(s.server.coordinator.getSnapshot(runId).projection.executions)[0]!;
+  seedCheck(s, 'failed_check', tree, { kind: 'manual', sessionId: id });
+  s.db.prepare(`UPDATE verifications SET state='failed',exit_code=1,
+    report_json=json_set(report_json,'$.verdict','fail','$.exitCode',1) WHERE id='failed_check'`).run();
+  s.db.prepare(`INSERT INTO file_operations
+    (id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at)
+    VALUES ('write',?,?,?,'tool','write','review.txt','applied',?,?)`).run(id, runId, exec, stamp, stamp);
+  const proposal = (owner: string) => {
+    const summary = { runId: owner, executionId: exec, title: owner + ' proposal' };
+    s.db.prepare(`INSERT INTO lsp_proposals VALUES (?,?,?, ?,?,'pending','[]',?,?)`)
+      .run(owner, id, JSON.stringify(summary), JSON.stringify(summary), hash(owner), stamp, stamp);
+  };
+  proposal(runId);
+  proposal(previous);
+  s.db.prepare(`INSERT INTO review_decisions
+    (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('approval',?,'before',?,'approved','',?)`)
+    .run(id, tree, '2026-12-02T00:00:00.000Z');
+  s.db.prepare(`INSERT INTO integrations
+    (id,session_id,decision_id,from_tree,to_tree,state,created_at,updated_at)
+    VALUES ('partial_apply',?,'approval','before',?,'partial',?,?)`)
+    .run(id, tree, stamp, '2026-12-03T00:00:00.000Z');
+  s.db.prepare(`INSERT INTO pull_request_watches
+    (session_id,branch,number,url,base,head_sha,failed_checks_json,conflicting,needs,started_at)
+    VALUES (?,'feature',32,'https://github.com/example/repo/pull/32','main',?,'[]',0,'remarks',?)`)
+    .run(id, 'a'.repeat(40), stamp);
+  expect.soft((await s.ws.inbox('default')).map(i => i.kind).sort()).toEqual([]);
+  expect.soft((await s.repo.getSession(id))?.triage).toMatchObject({ settled: true, reason: 'proof_approved' });
+  const result = await (await s.bundle(runId)).json();
+  expect.soft(result).toMatchObject({
+    changes: { files: [{ path: 'review.txt' }] },
+    checks: [{ verificationId: 'failed_check', verdict: 'fail', match: 'end_tree' }],
+    integrations: [],
+    proposals: [{ proposalId: runId, executionId: exec, title: runId + ' proposal', hash: hash(runId), state: 'pending' }],
+    recipeStopReason: null,
+    sessionReview: {
+      check: { verificationId: 'failed_check', name: 'Unit', tree, state: 'failed' },
+      integration: { integrationId: 'partial_apply', state: 'partial' },
+      pullRequest: { number: 32, headSha: 'a'.repeat(40), reason: 'remarks' },
+    },
+  });
+  expect.soft(await (await s.bundle(previous)).json()).toMatchObject({
+    proposals: [{ proposalId: previous }], sessionReview: null, checks: [], integrations: [],
+  });
+  expect(s.db.prepare('SELECT needs FROM pull_request_watches WHERE session_id=?').get(id))
+    .toEqual({needs: 'remarks'});
+});
+
+it('keeps a terminal recipe stop reason on its own finished Run after another Run starts', async () => {
+  const s = await setup(false);
+  const stopped = await s.finishRun();
+  s.db.prepare(`UPDATE runs SET status='failed',
+    projection_json=json_set(projection_json,'$.status','failed','$.statusReason','review_recipe:attempt_limit')
+    WHERE id=?`).run(stopped);
+  expect.soft((await s.ws.inbox('default')).map(i=>i.kind)).toEqual([]);
+  expect.soft(await (await s.bundle(stopped)).json()).toMatchObject({status:'failed',recipeStopReason:'attempt_limit'});
+  const next = await s.finishRun();
+  expect(await (await s.bundle(stopped)).json()).toMatchObject({recipeStopReason:'attempt_limit', sessionReview:null});
+  expect(await (await s.bundle(next)).json()).toMatchObject({recipeStopReason:null});
+});
+
+it('feeds both badges the union of project rows, including queued requests and uncertain outcomes after the Run ended', async () => {
+  const s = await setup();
+  const ended = await s.finishRun();
+  const id = s.sessionId;
+  const copy = await s.ws.worktree(id);
+  assert(copy);
+  const at = stamp;
+  s.db.prepare(`INSERT INTO file_operations
+    (id,session_id,run_id,execution_id,tool_call_id,kind,path,state,created_at,updated_at)
+    VALUES ('write',?,?,'exec','call','write','relative.txt','uncertain',?,?)`).run(id,ended,at,at);
+  const target = { sessionId:id, copyGeneration:copy.copyGeneration, projectId:'default', hostId:'local', bindingId:copy.bindingId };
+  s.db.prepare(`INSERT INTO workbench_operations
+    (operation_id,request_hash,target_json,kind,state,created_at,updated_at)
+    VALUES ('terminal','hash',?,'terminal','uncertain',?,?)`).run(JSON.stringify(target),at,at);
+  s.db.prepare(`INSERT INTO workspace_access (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state)
+    VALUES ('user','terminal',?,?,?,1,'uncertain')`).run(id,s.copy,copy.copyGeneration);
+  const project = await s.repo.createProject({ name: 'Second' });
+  assert(project.ok);
+  const second = await s.repo.createSession({ projectId: project.project.projectId, title:'Second' });
+  assert(second.ok);
+  const sid=second.session.sessionId;
+  for(const text of ['one private queued request','second private request']) {
+    const added=await s.repo.addSessionEntry(sid,{state:'queued', intent:'queue', text});
+    assert(added.ok);
+  }
+  for(const status of ['paused','awaiting_user','pausing','failed']) {
+    s.db.prepare(`INSERT INTO runs (id,corral_id,definition_hash,snapshot_json,status,last_seq,projection_json,started_at,project_id,session_id)
+      SELECT ?,corral_id,definition_hash,snapshot_json,?,0,projection_json,?,?,? FROM runs WHERE id=?`)
+      .run(status,status,at,project.project.projectId,sid,ended);
+  }
+  const original = await s.ws.inbox('default');
+  const other = await s.ws.inbox(project.project.projectId);
+  expect.soft(original.map(i=>i.kind).sort()).toEqual(['uncertain_terminal','uncertain_write']);
+  expect.soft(other.filter(i=>i.kind==='decision').map(i=>[i.runId,i.detail]).sort()).toEqual([['awaiting_user',null],['paused','paused']]);
+  expect.soft(other.filter(i=>i.kind==='queued')).toHaveLength(2);
+  const feed=await s.call(s.api + '/inbox');
+  expect(feed.status).toBe(200);
+  const rows = await feed.json();
+  const order = (items: typeof other) => items.map(i=>JSON.stringify(i)).sort();
+  expect(order(rows)).toEqual(order([...original,...other]));
+  expect(rows).toHaveLength(6);
+  expect(JSON.stringify(rows)).not.toContain('private request');
+  s.db.prepare('UPDATE projects SET archived_at=? WHERE id=?').run(at,project.project.projectId);
+  expect(await s.ws.inbox(project.project.projectId)).toEqual([]);
+  expect(order(await (await s.call(s.api+'/inbox')).json())).toEqual(order(original));
+});
+
 it('shows missing end evidence as unavailable and never substitutes the live tree or fabricates a capture', async () => {
   const s = await setup();
   const run = await s.finishRun({ 'one.txt': 'done' });

@@ -169,9 +169,9 @@ it('notification destinations accept identities only, without URLs or host selec
     sessionId: 'session_a',
     runId: null,
   });
-  expect(notificationTarget({ kind: 'pull_request', sessionId: 'session_a', runId: null })).toEqual(
-    { kind: 'pull_request', sessionId: 'session_a', runId: null },
-  );
+  expect(notificationTarget({ kind: 'uncertain_write', sessionId: 'session_a', runId: null })).toEqual({
+    kind: 'uncertain_write', sessionId: 'session_a', runId: null
+  });
 });
 
 it('terminal notifications require an exact terminal identity and do not accept it on other kinds', async () => {
@@ -193,22 +193,11 @@ it('terminal notifications require an exact terminal identity and do not accept 
     expect(notificationTarget(value)).toBeNull();
 });
 
-it('advice notifications require the exact run and execution row and do not accept it on other kinds', async () => {
-  const { notificationTarget } = await import('../src/security.ts');
-  const target = {
-    kind: 'advice',
-    sessionId: 'session_a',
-    runId: 'run_a',
-    executionId: 'exec_a',
-  };
-  expect(notificationTarget(target)).toEqual(target);
-  for (const value of [
-    { ...target, executionId: undefined },
-    { ...target, executionId: '../other' },
-    { ...target, runId: null },
-    { ...target, terminalId: 'pty_a' },
-    { ...target, kind: 'decision' },
-    { kind: 'queued', sessionId: 'session_a', runId: null, executionId: 'exec_a' },
-  ])
-    expect(notificationTarget(value)).toBeNull();
+it('refuses finished-result identities as native notification targets', async () => {
+  const {notificationTarget} = await import('../src/security.ts');
+  for (const kind of ['integration','check_failed','unreviewed','recipe_stopped','lsp_proposal','advice','pull_request']) {
+    const target = {kind,sessionId:'session_a',runId: kind === 'recipe_stopped' || kind === 'advice' ? 'run_a' : null};
+    expect(notificationTarget(kind === 'advice' ? {...target, executionId:'exec_a'} : target)).toBeNull();
+  }
+  expect(notificationTarget({kind:'decision',sessionId:'session_a',runId:'run_a',executionId:'exec_a'})).toBeNull();
 });

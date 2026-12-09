@@ -7,9 +7,6 @@ import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
-// The server's advisor wiring (docs/specs/features/advisor.md): the Coordinator learns a run's
-// work folder from the file service, and advice an ended target never read reaches the inbox.
-
 vi.setConfig({ testTimeout: 40_000 });
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -45,7 +42,7 @@ function advised(): CorralDefinition {
   return definition;
 }
 
-it('a run names its linked folder to its reviews, and kept advice reaches the inbox', async () => {
+it('a run names its linked folder to its reviews, and kept advice remains readable in the result without an inbox item', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-advisor-wiring-'));
   const folder = join(root, 'project');
   mkdirSync(folder);
@@ -120,20 +117,15 @@ it('a run names its linked folder to its reviews, and kept advice reaches the in
   await vi.waitFor(() =>
     expect(server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
   );
-  const inbox = (await (await call(`${server.url}/api/v1/projects/default/inbox`)).json()) as {
-    kind: string;
-  }[];
-  expect(inbox.filter((item) => item.kind === 'advice')).toEqual([
-    {
-      kind: 'advice',
-      sessionId,
-      sessionTitle: 'Claims',
-      runId,
-      executionId: Object.values(server.coordinator.getSnapshot(runId).projection.executions).find(
-        (e) => e.nodeId === 'writer',
-      )?.executionId,
-      severity: 'concern',
-      detail: 'The figure has no source.',
-    },
-  ]);
+  const executionId = Object.values(server.coordinator.getSnapshot(runId).projection.executions)
+    .find((e) => e.nodeId === 'writer')!.executionId;
+  const bundle = async () => (await (await call(
+    server.url + '/api/v1/sessions/' + sessionId + '/runs/' + runId + '/result-bundle'
+  )).json()).advice;
+  const expected = { targetExecutionId: executionId, severity:'concern', note:'The figure has no source.\nCheck page 4.', delivery:'preserve' };
+  expect.soft(await workspaces.inbox('default')).toEqual([]);
+  expect.soft(await bundle()).toMatchObject([{ ...expected, personRead:false }]);
+  expect.soft(await bundle()).toMatchObject([{ personRead:false }]);
+  await workspaces.executionOpened(runId, executionId);
+  expect(await bundle()).toMatchObject([{ ...expected, personRead:true }]);
 });
