@@ -151,3 +151,41 @@ test('private runtime data does not affect shared config inspection', () => {
   for (let i = 0; i < 205; i++) writeFileSync(join(folder, 'evals', i + '.json'), '{}');
   expect(inspectConfig(root)).toEqual(shared);
 });
+
+test('one scenario review covers its resolved service and detects a change to its entry script', () => {
+  mkdirSync(folder);
+  const db = openDatabase(':memory:');
+  const script = join(root, 'serve.cjs');
+  try {
+    const tools = new SqliteProjectToolStore(db, new FakeClock());
+    const shared = new SharedConfig(db, tools);
+    const scenario = {
+      scenarioId: 'sample',
+      name: 'Sample',
+      revision: 1,
+      serviceCommandId: 'serve',
+      route: '/',
+      viewports: [{ label: 'small', width: 320, height: 240 }],
+      themes: ['light'],
+      readiness: { kind: 'text', value: 'Sample', timeoutMs: 1000 },
+    };
+    tools.save('default', 0, {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'serve', command: 'node serve.cjs' }],
+    });
+    writeFileSync(join(folder, 'scenarios.json'), JSON.stringify([scenario]));
+    writeFileSync(script, "console.log('first');\n");
+    const review = shared.status('default', root);
+    shared.trust('default', root, review.diskHash!);
+    expect.soft(shared.scenarioLaunch('default', 'sample')).toMatchObject({ trusted: true });
+    writeFileSync(script, "console.log('second');\n");
+    const changed = shared.status('default', root);
+    expect(changed.state).toBe('changed');
+    expect(changed.diskHash).not.toBe(review.diskHash);
+    expect(() => shared.trust('default', root, review.diskHash!)).toThrow(/changed/i);
+  } finally {
+    rmSync(script, { force: true });
+    db.close();
+  }
+});

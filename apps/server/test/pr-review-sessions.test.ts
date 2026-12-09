@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { ReviewPrOrigin, ToolOutcome } from '@corral/contracts';
+import type { RegisteredCheck, ReviewPrOrigin, ToolOutcome } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ import * as shells from '../src/processes/shells.ts';
 import * as browser from '../src/proof-brief/browser.ts';
 import type { GhResult, GhRunner } from '../src/pull-requests/gh.ts';
 import { ProjectPullRequests } from '../src/pull-requests/project-list.ts';
+import * as configPaths from '../src/repo-config/paths.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -29,6 +30,7 @@ async function fixture(
   shallow = false,
   list?: GhRunner,
   script?: ConstructorParameters<typeof ScriptedAgentAdapter>[0]['script'],
+  headChecks: RegisteredCheck[] = [],
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-review-'));
   const original = join(root, 'original');
@@ -45,7 +47,7 @@ async function fixture(
   const base = git('rev-parse', 'HEAD');
   git('switch', '-qc', 'topic');
   mkdirSync(join(original, '.corral'));
-  writeFileSync(join(original, '.corral', 'checks.json'), '[]');
+  writeFileSync(join(original, '.corral', 'checks.json'), JSON.stringify(headChecks));
   writeFileSync(join(original, 'a'), 'a');
   writeFileSync(join(original, 'b'), 'b');
   git('add', '.');
@@ -195,6 +197,127 @@ it('rejects a fork before reserving a worktree', async () => {
   f.pr.headRepositoryOwner.login = 'other';
   expect((await f.create()).body).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
   expect(f.git('worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+});
+
+function writeChecks(directory: string, checks: RegisteredCheck[]) {
+  mkdirSync(join(directory, '.corral'), { recursive: true });
+  writeFileSync(join(directory, '.corral', 'checks.json'), JSON.stringify(checks));
+}
+
+const sourceCheck: RegisteredCheck = {
+  id: 'label',
+  name: 'Label',
+  argv: ['node', '-p', '"original"'],
+  timeoutMs: 10000,
+};
+
+it('asks for folder trust before shared-config inspection or acceptance reads a file', async () => {
+  const f = await fixture();
+  writeChecks(f.original, [sourceCheck]);
+  const path = 'projects/default/shared-config';
+  const inspected = await f.request(path);
+  expect(inspected.body.items).toMatchObject([{ definition: sourceCheck }]);
+  await f.api.configure('default', { trusted: false });
+  const read = vi.spyOn(configPaths, 'readBytes');
+  const inspect = await f.request(path);
+  const trust = await f.request(path + '/trust', { expectedHash: inspected.body.diskHash });
+  for (const response of [inspect, trust]) {
+    expect.soft(response).toMatchObject({
+      status: 403,
+      body: {
+        error: { code: 'REPOSITORY_TRUST_REQUIRED', recovery: { kind: 'review_repository_trust' } },
+      },
+    });
+  }
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('rejects a digest from another project even when both folders contain identical commands', async () => {
+  const f = await fixture();
+  const other = await f.sessions.createProject({ name: 'Second project' });
+  assert(other.ok);
+  const second = join(f.root, 'second');
+  f.git('init', '-q', second);
+  for (const dir of [f.original, second]) writeChecks(dir, [sourceCheck]);
+  await f.api.bind(other.project.projectId, second);
+  await f.api.configure(other.project.projectId, { trusted: true });
+  const first = await f.automation.sharedConfig('default');
+  await f.automation.trustSharedConfig('default', first.diskHash!);
+  const otherId = other.project.projectId;
+  expect(await f.automation.sharedConfig(otherId)).toMatchObject({
+    state: 'untrusted',
+    trustedItems: [],
+  });
+  await expect(f.automation.trustSharedConfig(otherId, first.diskHash!)).rejects.toMatchObject({
+    status: 409,
+    code: 'REVISION_CONFLICT',
+  });
+  const own = await f.automation.sharedConfig(otherId);
+  expect(await f.automation.trustSharedConfig(otherId, own.diskHash!)).toMatchObject({
+    state: 'trusted',
+  });
+});
+
+it('keeps approval of a changed worktree entry out of a sibling with the same bytes', async () => {
+  const f = await fixture();
+  await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
+  const check = { ...sourceCheck, argv: ['node', 'entry.cjs'] };
+  writeChecks(f.original, [check]);
+  writeFileSync(join(f.original, 'entry.cjs'), "console.log('original');\n");
+  f.git('add', '-f', '.corral/checks.json', 'entry.cjs');
+  f.git('commit', '-qm', 'check');
+  const original = await f.automation.sharedConfig('default');
+  await f.automation.trustSharedConfig('default', original.diskHash!);
+  const copy = async (title: string) => {
+    const created = await f.sessions.createSession({ projectId: 'default', title });
+    assert(created.ok);
+    const id = created.session.sessionId;
+    await f.api.createWorktree(id);
+    writeFileSync(
+      join(f.files.copyOf(id)!.worktree, 'entry.cjs'),
+      "console.log('changed copy');\n",
+    );
+    return id;
+  };
+  const first = await copy('First');
+  const sibling = await copy('Sibling');
+  const view = await f.automation.reviewSharedConfig(first);
+  await f.automation.trustReviewSharedConfig(first, view.diskHash!);
+  const { verificationId } = await f.api.verify(first, check.id);
+  expect((await f.files.waitVerification(verificationId)).output.text.trim()).toBe('changed copy');
+  await expect(f.api.verify(sibling, check.id)).rejects.toMatchObject({
+    code: 'REPOSITORY_TRUST_REQUIRED',
+  });
+  await expect(f.automation.trustReviewSharedConfig(sibling, view.diskHash!)).rejects.toMatchObject(
+    {
+      code: 'REVISION_CONFLICT',
+    },
+  );
+  expect((await f.automation.sharedConfig('default')).trustedHash).toBe(original.diskHash);
+});
+
+it('requires separate PR review and executes the reviewed head command for a colliding project check ID', async () => {
+  const prCheck = { ...sourceCheck, argv: ['node', '-p', '"review head"'] };
+  const f = await fixture(false, undefined, undefined, [prCheck]);
+  writeChecks(f.original, [sourceCheck]);
+  const root = await f.automation.sharedConfig('default');
+  await f.automation.trustSharedConfig('default', root.diskHash!);
+  const id = (await f.create()).body.session.sessionId;
+  const pr = await f.automation.reviewSharedConfig(id);
+  expect(pr).toMatchObject({ state: 'untrusted', items: [{ definition: prCheck }] });
+  await expect(f.api.verify(id, sourceCheck.id)).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
+  await expect(f.automation.trustReviewSharedConfig(id, root.diskHash!)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  await f.automation.trustReviewSharedConfig(id, pr.diskHash!);
+  const { verificationId } = await f.api.verify(id, sourceCheck.id);
+  const report = await f.files.waitVerification(verificationId);
+  expect(report.output.text.trim()).toBe('review head');
+  expect((await f.automation.sharedConfig('default')).trustedItems).toMatchObject([
+    { definition: sourceCheck },
+  ]);
 });
 
 it('publishes one named detached review, pins the real diff, and gates execution on its own config approval', async () => {
