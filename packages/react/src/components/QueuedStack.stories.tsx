@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { QueuedStack } from './blocks/queued-stack.tsx';
 import { Button } from './ui/button.tsx';
 
@@ -42,5 +42,8 @@ export const Conversation: StoryObj<typeof meta> = {
     await expect(args.onEdit).toHaveBeenCalledWith(args.queue[0]);
     await userEvent.tab();
     await expect(canvas.getByRole('button', { name: /Remove queued message/ })).toHaveFocus();
+    await waitFor(() => expect(canvasElement.getAnimations({ subtree: true })).toHaveLength(0), {
+      timeout: 10_000,
+    });
   },
 };
