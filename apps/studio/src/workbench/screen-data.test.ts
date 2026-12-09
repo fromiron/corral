@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
-import { HarnessApi, HttpSseTransport, WorkspacesApi } from '@corral/client';
+import {
+  ConversationBranchesApi,
+  HarnessApi,
+  HttpSseTransport,
+  WorkspacesApi,
+} from '@corral/client';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { useBranchDraft, useBranchPoints } from './branchData.ts';
 import { useWorktreeCleanupReceipts } from './cleanupData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
 import { useRunRecovery } from './recoveryData.ts';
 import { useRunIntegrationRevert } from './runResultData.ts';
 import { useScheduleOccurrences } from './scheduleData.ts';
+import { useServerApi } from './useServerApi.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const fetch = vi.fn<typeof globalThis.fetch>();
@@ -175,4 +182,36 @@ it('previews MCP without registering it and repeats only the supplied add intent
   ]);
   await act(async () => readWorkspaceAgain());
   expect(receipts()).toMatchObject({ state: 'ready', value: { receipts: [] } });
+});
+
+it('opens the returned answer anchor with the same branch intent after a lost response and can read its draft', async () => {
+  vi.stubGlobal('fetch', fetch);
+  const anchor = { kind: 'answer', runId: 'r', artifactVersionId: 'answer' } as const;
+  const point = { anchor, checkpoint: null };
+  let replies = 0;
+  fetch.mockImplementation(async (url, init) => {
+    if (String(url) === '/api/v1/session') return Response.json({ csrfToken: 'fixture' });
+    if (String(url).endsWith('/branch-points/r'))
+      return Response.json({ request: null, answer: point });
+    if (init?.method === 'POST')
+      return ++replies === 1
+        ? Response.json({ error: { code: 'STORAGE_UNAVAILABLE' } }, { status: 503 })
+        : Response.json({ sessionId: 'child' });
+    return Response.json({ sessionId: 'child', anchor });
+  });
+  const points = await observe(() => useBranchPoints('p/s', 'r'));
+  expect(points()).toMatchObject({ state: 'ready', value: { answer: point } });
+  const api = await observe(() => useServerApi(ConversationBranchesApi));
+  const command = { commandId: 'branch-1', anchor, files: { kind: 'current' } } as const;
+  await expect(api()!.open('p/s', command)).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+  expect(await api()!.open('p/s', command)).toMatchObject({ sessionId: 'child' });
+  const posted = fetch.mock.calls
+    .filter(([, init]) => init?.method === 'POST')
+    .map(([url, init]) => [url, JSON.parse(String(init?.body))]);
+  expect(posted).toEqual([
+    ['/api/v1/sessions/p%2Fs/branch-drafts', command],
+    ['/api/v1/sessions/p%2Fs/branch-drafts', command],
+  ]);
+  const read = await observe(() => useBranchDraft('child'));
+  expect(read()).toMatchObject({ state: 'ready', value: { anchor } });
 });
