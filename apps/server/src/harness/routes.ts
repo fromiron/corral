@@ -13,6 +13,9 @@ import {
   HarnessPublish,
   Identifier,
   McpServerDraft,
+  ProjectMcpAddPreviewRequest,
+  ProjectMcpAddRequest,
+  ProjectMcpRoleTarget,
   ProjectToolConfig,
   ResourcePath,
 } from '@corral/contracts';
@@ -317,6 +320,22 @@ export function registerHarnessRoutes(
         ),
     ),
   );
+  app.post<ProjectParams>(`${prefix}/projects/:projectId/mcp-add/preview`, (req, reply) =>
+    action(reply, () =>
+      service.projectMcp.preview(
+        Identifier.parse(req.params.projectId),
+        ProjectMcpAddPreviewRequest.parse(req.body),
+      ),
+    ),
+  );
+  app.post<ProjectParams>(`${prefix}/projects/:projectId/mcp-add`, (req, reply) =>
+    action(reply, () =>
+      service.projectMcp.add(
+        Identifier.parse(req.params.projectId),
+        ProjectMcpAddRequest.parse(req.body),
+      ),
+    ),
+  );
   app.post<ProjectParams>(`${prefix}/projects/:projectId/mcp`, (request, reply) =>
     action(reply, async () => {
       const body = z
@@ -395,6 +414,16 @@ export function registerHarnessRoutes(
         }),
       );
     }),
+  );
+  app.get<CheckParams>(
+    `${prefix}/projects/:projectId/mcp-servers/:commandId/add-receipts`,
+    (req, reply) =>
+      action(reply, () =>
+        service.projectMcp.receipts(
+          Identifier.parse(req.params.projectId),
+          Identifier.parse(req.params.commandId),
+        ),
+      ),
   );
   app.get<CheckParams>(
     `${prefix}/projects/:projectId/mcp-servers/:commandId/usages`,
@@ -601,6 +630,7 @@ export function registerHarnessRoutes(
         .strictObject({
           binding: HarnessBindingRef.optional(),
           roleId: Identifier.optional(),
+          target: ProjectMcpRoleTarget.optional(),
           skills: AgentRole.shape.skills,
           mcpTools: AgentRole.shape.mcpTools,
           projectId: Identifier,
@@ -611,6 +641,7 @@ export function registerHarnessRoutes(
         return service.preview(
           {
             id: input.roleId,
+            target: input.target,
             harness: input.binding,
             skills: input.skills,
             mcpTools: input.mcpTools,
@@ -618,7 +649,7 @@ export function registerHarnessRoutes(
           input.projectId,
           input.runOverride,
         );
-      if (!input.binding || input.skills || input.mcpTools)
+      if (!input.binding || input.skills || input.mcpTools || input.target)
         throw new Error('role preview requires a role ID');
       return service.preview(input.binding, input.projectId, input.runOverride);
     }),
