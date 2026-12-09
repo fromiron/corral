@@ -179,9 +179,9 @@ it('keeps Mod+F in the embedded page and never forwards its rebound conversation
     'search.conversation': { mod: true, key: 'g' },
     'search.contents': { mod: true, shift: true, key: 'f' },
   });
-  expect(pageKey(key('f', { control: true }), chords, false)).toEqual({ action: 'find' });
-  expect(pageKey(key('g', { control: true }), chords, false)).toBeNull();
-  expect(pageKey(key('F', { control: true, shift: true }), chords, false)).toEqual({
+  expect(pageKey(key({ key: 'f', control: true }), chords, false)).toEqual({ action: 'find' });
+  expect(pageKey(key({ key: 'g', control: true }), chords, false)).toBeNull();
+  expect(pageKey(key({ key: 'F', control: true, shift: true }), chords, false)).toEqual({
     action: 'shortcut',
     id: 'search.contents',
   });

@@ -41,7 +41,7 @@ it('marks consecutive text nodes, follows a streaming reply, and reveals an alre
       [...(highlights.get('corral-conversation-find-current') ?? [])].map((r) => r.toString()),
     ).toEqual(['one match']);
     finder.step(1);
-    expect((placed.mock.calls[0]?.[0] as CustomEvent).detail.id).toBe('b');
+    expect(placed.mock.calls[0]?.[0]).toMatchObject({ detail: { id: 'b' } });
     timeline.insertAdjacentHTML(
       'beforeend',
       '<div data-chat-item="b"><article><div><p class="whitespace-pre-wrap">one match outside the window</p></div></article></div>',
