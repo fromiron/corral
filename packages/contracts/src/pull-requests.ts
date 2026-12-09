@@ -118,7 +118,11 @@ export const PullRequestWakeEvent = z.strictObject({
 });
 export type PullRequestWakeEvent = z.infer<typeof PullRequestWakeEvent>;
 
-export const SetPullRequestWatch = z.strictObject({ enabled: z.boolean(), number: z.int().positive() });
+export const SetPullRequestWatch = z.strictObject({
+  enabled: z.boolean(),
+  number: z.int().positive(),
+});
+export type SetPullRequestWatch = z.infer<typeof SetPullRequestWatch>;
 export const PullRequestRemarkSource = z.strictObject({
   kind: z.enum(['comment', 'review', 'review_comment']),
   id: z.string().min(1),
@@ -133,18 +137,26 @@ const commentStop = z.enum(['comment_limit', 'read_failure_limit']);
 const watchObservation = { at: z.iso.datetime(), number: z.int().positive(), headSha: CommitSha };
 export const PullRequestCommentEvent = z.discriminatedUnion('kind', [
   z.strictObject({
-    ...watchObservation, kind: z.literal('wake'), sources: z.array(PullRequestRemarkSource),
-    entryId: Identifier, runId: Identifier.nullable(), readByRunId: Identifier.nullable(),
+    ...watchObservation,
+    kind: z.literal('wake'),
+    sources: z.array(PullRequestRemarkSource),
+    entryId: Identifier,
+    runId: Identifier.nullable(),
+    readByRunId: Identifier.nullable(),
   }),
   z.strictObject({
-    ...watchObservation, kind: z.literal('skipped'), reason: z.literal('no_start'),
+    ...watchObservation,
+    kind: z.literal('skipped'),
+    reason: z.literal('no_start'),
     sources: z.array(PullRequestRemarkSource),
   }),
   z.strictObject({ ...watchObservation, kind: z.literal('stopped'), reason: commentStop }),
 ]);
 export type PullRequestCommentEvent = z.infer<typeof PullRequestCommentEvent>;
 export const PullRequestCommentWatch = z.strictObject({
-  enabled: z.boolean(), number: z.int().positive().nullable(), stopReason: commentStop.nullable(),
+  enabled: z.boolean(),
+  number: z.int().positive().nullable(),
+  stopReason: commentStop.nullable(),
   events: z.array(PullRequestCommentEvent).max(50),
 });
 export type PullRequestCommentWatch = z.infer<typeof PullRequestCommentWatch>;

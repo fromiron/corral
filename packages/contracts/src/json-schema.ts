@@ -22,8 +22,10 @@ import {
   ProjectPullRequestFilter,
   ProjectPullRequestItem,
   ProjectPullRequestList,
+  PullRequestCommentWatch,
   RefreshPrReviewSessionRequest,
   ReviewPrOrigin,
+  SetPullRequestWatch,
 } from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
@@ -64,6 +66,16 @@ const SOURCES = {
     ProjectPullRequestList,
     'urn:corral:project-pull-request-list:1',
     'ProjectPullRequestList',
+  ],
+  'pull-request-comment-watch.schema.json': [
+    PullRequestCommentWatch,
+    'urn:corral:pull-request-comment-watch:1',
+    'PullRequestCommentWatch',
+  ],
+  'set-pull-request-watch.schema.json': [
+    SetPullRequestWatch,
+    'urn:corral:set-pull-request-watch:1',
+    'SetPullRequestWatch',
   ],
   'git-write-command.schema.json': [
     GitWriteCommand,

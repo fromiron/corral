@@ -1220,9 +1220,11 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       sources_json TEXT CHECK(json_valid(sources_json)), entry_id TEXT, attachment_sha TEXT
     ) STRICT;
     CREATE INDEX IF NOT EXISTS pull_request_comment_events_by_session ON pull_request_comment_events(session_id, id);`,
-    data: (db) => addColumns(db, 'pull_request_watches', {
-      comment_watch_json: 'TEXT CHECK(comment_watch_json IS NULL OR json_valid(comment_watch_json))',
-    }),
+    data: (db) =>
+      addColumns(db, 'pull_request_watches', {
+        comment_watch_json:
+          'TEXT CHECK(comment_watch_json IS NULL OR json_valid(comment_watch_json))',
+      }),
   },
 ];
 

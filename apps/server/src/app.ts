@@ -75,6 +75,7 @@ import {
   SchemaVersion,
   SecretResponseSubmission,
   SessionSearchRequest,
+  SetPullRequestWatch,
   StartFrom,
   SubSessionRequest,
   TaskStart,
@@ -1853,9 +1854,18 @@ async function createCorralServer(
       if (!file?.isFile()) throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
       return file.size;
     },
-    observe: async (sessionId, context, prs, source, open) => {
+    commentWatchStartedAt: (id, context, number) =>
+      pullRequestWatch?.commentWatchStartedAt(id, context, number) ?? null,
+    observe: async (sessionId, context, prs, source, open, comments) => {
       sessionTriage.observeHead(sessionId, context.head, context.copyGeneration);
-      const merged = await pullRequestWatch?.observe(sessionId, context, prs, source, open);
+      const merged = await pullRequestWatch?.observe(
+        sessionId,
+        context,
+        prs,
+        source,
+        open,
+        comments,
+      );
       if (merged)
         sessionTriage.observe(
           sessionId,
@@ -2715,7 +2725,8 @@ async function createCorralServer(
         })
       ).ok,
     read: async (sessionId) => {
-      await pullRequests.view(sessionId, true, 'server');
+      const view = await pullRequests.view(sessionId, true, 'server');
+      return view.kind === 'open' || view.kind === 'none';
     },
     branch: (sessionId) => pullRequests.branch(sessionId),
     queued: (sessionId) => void sessionQueue?.onEntryQueued(sessionId),
@@ -4526,6 +4537,47 @@ async function createCorralServer(
           passive ? 'passive' : 'screen',
         )
         .catch(() => ({ kind: 'read_failed' as const }));
+    },
+  );
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/pull-request/watch',
+    async (request, reply) => {
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      return pullRequestWatch!.commentHistory(session);
+    },
+  );
+  app.put<SessionParams>(
+    '/api/v1/sessions/:sessionId/pull-request/watch',
+    async (request, reply) => {
+      const body = parse(SetPullRequestWatch, request, reply);
+      if (!body) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      if (
+        body.enabled &&
+        !session.archivedAt &&
+        !session.reviewPrOrigin &&
+        !pullRequestWatch!.watched(session.sessionId)
+      ) {
+        const view = await pullRequests
+          .view(session.sessionId, true, 'screen')
+          .catch(() => ({ kind: 'read_failed' as const }));
+        if (
+          view.kind === 'gh_missing' ||
+          view.kind === 'gh_signed_out' ||
+          view.kind === 'read_failed'
+        )
+          return workspaceFail(reply, new PrReadError(view.kind));
+      }
+      return (
+        (await pullRequestWatch!.setCommentWatch(session, body.number, body.enabled)) ??
+        fail(
+          reply,
+          'REVISION_CONFLICT',
+          'The conversation no longer watches this open pull request.',
+        )
+      );
     },
   );
   app.post<SessionParams>(
