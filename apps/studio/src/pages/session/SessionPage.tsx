@@ -1540,6 +1540,7 @@ function WorkSessionPage() {
                                 projectId: session.projectId,
                                 sessionId: session.sessionId,
                               })}
+                              openBrowserLink={browserTabs?.openMessageLink}
                               connection={{ lost, retry: refresh }}
                               session={session}
                               team={team}

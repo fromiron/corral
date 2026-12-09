@@ -51,6 +51,7 @@ import {
   useBrowserPage,
   useBrowserTabsContext,
   usePageFind,
+  useRejectedLink,
 } from './browserTabs.tsx';
 import { LoginDialog } from './LoginDialog.tsx';
 import { focusPageWhenLive, PAGE_ON_SCREEN, PAGE_STILL } from './pageFocus.ts';
@@ -108,7 +109,9 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   // What the field shows: the page's address until the person edits it.
   const [draft, setDraft] = useState<string | null>(null);
-  const [unsupported, setUnsupported] = useState(false);
+  const [typedUnsupported, setUnsupported] = useState(false);
+  const rejectedLink = useRejectedLink(tab.browserId);
+  const unsupported = typedUnsupported || Boolean(rejectedLink);
   const shown =
     page?.page === 'none' ? '' : (page?.url ?? (tab.at ? `${tab.at.origin}${tab.at.path}` : ''));
   const hasPage = Boolean(page && page.page !== 'none');
@@ -398,8 +401,9 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             aria-label={t('address')}
             aria-invalid={unsupported || undefined}
             readOnly={preview}
-            value={draft ?? shown}
+            value={draft ?? rejectedLink ?? shown}
             onChange={(event) => {
+              if (rejectedLink) tabs.pages.rejectLink(tabId, null);
               setDraft(event.currentTarget.value);
               setUnsupported(false);
             }}
@@ -621,14 +625,9 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
           {t('controlError')}
         </p>
       ) : null}
-      {screenshot === 'failed' ? (
+      {unsupported || screenshot === 'failed' ? (
         <p role="alert" className="px-3 py-1 text-caption text-danger">
-          {t('screenshotFailed')}
-        </p>
-      ) : null}
-      {unsupported ? (
-        <p role="alert" className="px-3 py-1 text-caption text-danger">
-          {t('onlyWeb')}
+          {t(unsupported ? 'onlyWeb' : 'screenshotFailed')}
         </p>
       ) : null}
       {/* Polite news of the page: loading, failing, closing itself, ending. */}

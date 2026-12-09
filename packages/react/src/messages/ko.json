@@ -5187,6 +5187,8 @@
     "team": "크루"
   },
   "Browser": {
+    "openBuiltIn": "내장 브라우저에서 열기",
+    "copyLink": "링크 복사",
     "findInPage": "페이지에서 찾기",
     "previousMatch": "이전 일치 항목",
     "nextMatch": "다음 일치 항목",

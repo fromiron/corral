@@ -1,4 +1,12 @@
-import { lazy, Suspense, useContext, useMemo } from 'react';
+import {
+  createContext,
+  lazy,
+  type ReactElement,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useMemo,
+} from 'react';
 import Markdown, { type Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useTranslations } from 'use-intl';
@@ -6,7 +14,18 @@ import { type AnswerPart, answerParts } from '../artifacts/answer.ts';
 import { CHART_HEIGHT, SHOWN_BLOCKS } from '../artifacts/charts/series.ts';
 import { AnswerHostContext } from './answerHost.ts';
 import { CodeBlock } from './CodeBlock.tsx';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './index.ts';
+import {
+  ContextMenu,
+  ContextMenuPopup,
+  ContextMenuTrigger,
+  MenuItem,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './index.ts';
 
 // Model output as Markdown, never as HTML. Raw HTML in the text is
 // dropped within Markdown; complete HTML documents stay readable as escaped source. Links
@@ -19,17 +38,78 @@ function safeUrl(url: string): string {
   return cleaned && SAFE_SCHEMES.test(cleaned) ? cleaned : '';
 }
 
+export const OpenMessageLinkContext = createContext<((href: string) => void) | undefined>(
+  undefined,
+);
+
+function MessageLink({ href, children }: { href?: string | undefined; children?: ReactNode }) {
+  const open = useContext(OpenMessageLinkContext);
+  if (!href) return <span>{children}</span>;
+  const anchor = (
+    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+      {children}
+    </a>
+  );
+  const url = open ? URL.parse(href) : null;
+  if (
+    !open ||
+    !url ||
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.origin === window.location.origin
+  )
+    return anchor;
+  return <MessageLinkMenu anchor={anchor} url={url.href} open={open} />;
+}
+
+function MessageLinkMenu({
+  anchor,
+  url,
+  open,
+}: {
+  anchor: ReactElement;
+  url: string;
+  open: (href: string) => void;
+}) {
+  const t = useTranslations('Browser');
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        render={anchor}
+        onKeyDown={(event) => {
+          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const el = event.currentTarget;
+          const box = el.getBoundingClientRect();
+          el.dispatchEvent(
+            new MouseEvent('contextmenu', {
+              bubbles: true,
+              cancelable: true,
+              button: 2,
+              clientX: box.left,
+              clientY: box.bottom,
+            }),
+          );
+        }}
+      />
+      <ContextMenuPopup>
+        <MenuItem onClick={() => open(url)}>{t('openBuiltIn')}</MenuItem>
+        <MenuItem
+          onClick={() => {
+            void navigator.clipboard?.writeText(url).catch(() => {});
+          }}
+        >
+          {t('copyLink')}
+        </MenuItem>
+      </ContextMenuPopup>
+    </ContextMenu>
+  );
+}
+
 type Translate = ReturnType<typeof useTranslations<'Markdown'>>;
 const markdownComponents = (t: Translate): Components => ({
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-  a: ({ href, children }) =>
-    href ? (
-      <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
-        {children}
-      </a>
-    ) : (
-      <span>{children}</span>
-    ),
+  a: MessageLink,
   img: ({ alt, src }) => {
     const host = (() => {
       try {
