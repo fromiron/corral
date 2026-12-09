@@ -332,7 +332,13 @@ it('finds the workspace auto-resume switch in Korean, preserves focus and reconc
     expect(row()?.textContent).toContain('The setting changed elsewhere');
     expect(document.activeElement).toBe(toggle);
     expect(writes).toHaveLength(1);
-    await act(async () => toggle.click());
+    await act(async () => {
+      for (const type of ['keydown', 'keyup']) {
+        toggle.dispatchEvent(
+          new KeyboardEvent(type, { key: ' ', code: 'Space', bubbles: true, cancelable: true }),
+        );
+      }
+    });
     await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
     expect(writes[1]).toEqual({ autoResumeInterruptedRuns: true, expectedRevision: 4 });
   } finally {
