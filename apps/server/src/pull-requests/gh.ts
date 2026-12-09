@@ -8,8 +8,26 @@ export function isGhSignedOut(result: GhResult) {
     result.code === 4 ||
     (typeof result.code === 'number' &&
       result.code !== 0 &&
-      /\bHTTP\s+401\b/i.test(result.stderr ?? ''))
+      /\bHTTP\s+401\b|^(?:To get started with GitHub CLI, please run:|You are not logged into any GitHub hosts\b)/im.test(
+        result.stderr ?? '',
+      ))
   );
+}
+
+export function ghReadFailure(result: GhResult) {
+  if (result.code === 'missing') return 'gh_missing';
+  return isGhSignedOut(result) ? 'gh_signed_out' : 'read_failed';
+}
+
+export async function repositoryReadFailure(gh: GhRunner, result: GhResult) {
+  const kind = ghReadFailure(result);
+  if (
+    kind !== 'read_failed' ||
+    !/\bHTTP\s+404\b|could not resolve to a Repository\b/i.test(result.stderr ?? '')
+  )
+    return kind;
+  const account = await gh(['api', 'user', '--jq', '.id']);
+  return ghReadFailure(account);
 }
 
 const GITHUB_REMOTE =

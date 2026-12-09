@@ -5,7 +5,7 @@ import {
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { gitText } from '../files/git.ts';
-import { type GhResult, type GhRunner, isGhSignedOut } from './gh.ts';
+import { type GhResult, type GhRunner, ghReadFailure } from './gh.ts';
 import { type RawPr, summarizeChecks, summarizeReview } from './service.ts';
 import { headInRepository } from './stack.ts';
 
@@ -53,11 +53,6 @@ type AccountScope = {
   observations: Map<string, Observation>;
 };
 
-function readFailure(result: GhResult) {
-  if (result.code === 'missing') return 'gh_missing';
-  return isGhSignedOut(result) ? 'gh_signed_out' : 'read_failed';
-}
-
 export class ProjectPullRequests {
   private account?: AccountScope;
 
@@ -74,7 +69,7 @@ export class ProjectPullRequests {
     const id = result.stdout.trim();
     if (result.code !== 0 || !/^[1-9]\d*$/.test(id)) {
       this.account = undefined;
-      return { failure: readFailure(result) } as const;
+      return { failure: ghReadFailure(result) } as const;
     }
     if (this.account?.id !== id) this.account = { id, pending: new Map(), observations: new Map() };
     return { account: this.account } as const;
@@ -95,6 +90,40 @@ export class ProjectPullRequests {
     return request;
   }
 
+  private async observe(repository: string, filter: ProjectPullRequestFilter) {
+    const list = (args: string[], limit: string) =>
+      this.deps.gh([
+        'pr',
+        'list',
+        '--repo',
+        repository,
+        '--state',
+        'open',
+        ...args,
+        '--limit',
+        limit,
+        '--json',
+        FIELDS,
+      ]);
+    const result = await list(FILTER_ARGS[filter], '51');
+    if (result.code !== 0) return ghReadFailure(result);
+    const rows: unknown = JSON.parse(result.stdout);
+    if (!Array.isArray(rows)) return 'read_failed';
+    if (!rows.length && filter !== 'all') {
+      const access = await list([], '1');
+      if (access.code !== 0) return ghReadFailure(access);
+      if (!Array.isArray(JSON.parse(access.stdout))) return 'read_failed';
+    }
+    return {
+      kind: 'ready',
+      repository,
+      filter,
+      observedAt: this.deps.now(),
+      truncated: rows.length > 50,
+      items: rows.slice(0, 50).map((row) => projectItem(row, repository)),
+    } satisfies Observation;
+  }
+
   private async read(
     project: Project,
     filter: ProjectPullRequestFilter,
@@ -102,54 +131,23 @@ export class ProjectPullRequests {
     account: AccountScope,
   ): Promise<ProjectPullRequestList> {
     const { repository } = project;
-    let failure: 'read_failed' | 'gh_missing' | 'gh_signed_out' = 'read_failed';
-    let observed: Observation | undefined;
-    try {
-      const result = await this.deps.gh([
-        'pr',
-        'list',
-        '--repo',
-        repository,
-        '--state',
-        'open',
-        ...FILTER_ARGS[filter],
-        '--limit',
-        '51',
-        '--json',
-        FIELDS,
-      ]);
-      if (result.code === 0) {
-        const rows = JSON.parse(result.stdout);
-        if (!Array.isArray(rows)) throw new Error('Expected an array of pull requests');
-        const items = rows.slice(0, 50).map((row) => projectItem(row, repository));
-        observed = {
-          kind: 'ready',
-          repository,
-          filter,
-          observedAt: this.deps.now(),
-          truncated: rows.length > 50,
-          items,
-        };
-      } else failure = readFailure(result);
-    } catch {}
-    if (failure !== 'read_failed') {
+    const result = await this.observe(repository, filter).catch(() => 'read_failed' as const);
+    if (result === 'gh_missing' || result === 'gh_signed_out') {
       if (this.account === account) this.account = undefined;
-      return { kind: failure, repository, filter, lastObserved: null };
+      return { kind: result, repository, filter, lastObserved: null };
     }
     const verified = await this.viewer();
     if (verified.account !== account)
       return { kind: verified.failure ?? 'read_failed', repository, filter, lastObserved: null };
-    const observation = observed ?? account.observations.get(key);
-    if (!observation) return { kind: failure, repository, filter, lastObserved: null };
+    const observation = result === 'read_failed' ? account.observations.get(key) : result;
+    if (!observation) return { kind: 'read_failed', repository, filter, lastObserved: null };
     const linked = await this.withSessions(project, observation);
     const rechecked = await this.viewer();
     if (rechecked.account !== account)
-      return { kind: failure, repository, filter, lastObserved: null };
-    if (observed) {
-      account.observations.set(key, observed);
-      return linked;
-    }
-    return { kind: failure, repository, filter, lastObserved: linked };
+      return { kind: rechecked.failure ?? 'read_failed', repository, filter, lastObserved: null };
+    if (result === 'read_failed') return { kind: result, repository, filter, lastObserved: linked };
+    account.observations.set(key, result);
+    return linked;
   }
 
   private candidates(project: Project) {
