@@ -234,75 +234,13 @@ describe('execution card tree', () => {
     expect(screen.queryByText(/Private/)).toBeNull();
   });
 
-  it('lists failures and waits in the header without sending a decision; a row leads to its card', async () => {
-    const onSteer = renderTree();
+  it('lists failures and waits in the header without sending a decision', async () => {
+    renderTree();
     fireEvent.click(screen.getByRole('button', { name: /1 failed/ }));
     const list = screen.getByRole('dialog');
     await vi.waitFor(() => expect(within(list).getByText('Tool timed out')).toBeVisible());
-    expect(
-      within(list).queryByRole('button', { name: /approve|reject|retry|dismiss/i }),
-    ).toBeNull();
+    expect(within(list).queryByRole('button')).toBeNull();
     expect(screen.getByRole('button', { name: /1 needs you/ })).toBeInTheDocument();
-    fireEvent.click(within(list).getByRole('button'));
-    expect(onSteer).toHaveBeenCalledWith('exec_first');
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  });
-
-  it('says a wait on a cancelled task by its mark alone and lists that task as what needs the person, unless a conversation beside it holds the restart', async () => {
-    const parked = projection();
-    parked.status = 'awaiting_user';
-    parked.executions.exec_lead = execution('exec_lead', 'research', {
-      status: 'waiting_children',
-      waitingOn: {
-        kind: 'children',
-        targetIds: ['exec_other'],
-        reasonCode: 'awaiting_delegated_tasks',
-        since: '2026-10-15T00:00:00.000Z',
-        deadline: null,
-        required: true,
-      },
-    });
-    parked.executions.exec_other = execution('exec_other', 'writer', {
-      parentExecutionId: 'exec_lead',
-      depth: 1,
-      status: 'cancelled',
-    });
-    parked.tasks = {
-      task_exec_other: {
-        taskId: 'task_exec_other',
-        label: 'Sources for part 1',
-        status: 'blocked',
-        activeExecutionId: null,
-        attemptCount: 1,
-      },
-    } as never;
-    const onSteer = vi.fn();
-    const session = sessionStore({
-      runId: 'run_tree',
-      definition: linearCorral(['research', 'writer']),
-      projection: parked,
-    });
-    const tree = (restartElsewhere: boolean) => (
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <ExecutionTree session={session} onSteer={onSteer} restartElsewhere={restartElsewhere} />
-      </IntlProvider>
-    );
-    const { rerender } = render(tree(false));
-    const waits = messages.Presence.state.awaiting_user;
-    expect(screen.getByTestId('execution-exec_lead')).not.toHaveTextContent(waits);
-    expect(
-      within(screen.getByTestId('execution-exec_lead')).getByRole('button', {
-        name: new RegExp(waits),
-      }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /1 needs you/ }));
-    const row = within(screen.getByRole('dialog')).getByRole('button');
-    expect(row).toHaveTextContent('Sources for part 1');
-    fireEvent.click(row);
-    expect(onSteer).toHaveBeenCalledWith('exec_other');
-    rerender(tree(true));
-    expect(screen.queryByRole('button', { name: /needs you/ })).toBeNull();
-    expect(screen.getByTestId('execution-exec_lead')).not.toHaveTextContent(waits);
   });
 
   // glossary.md, "Terms with an explanation": the tree's title is where Execution explains itself.

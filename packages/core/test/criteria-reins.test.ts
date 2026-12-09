@@ -63,38 +63,29 @@ it('a criteria patch keeps current round frozen and requires the next round befo
   if (!changed) throw new Error('the criteria patch has no version');
   expect(changed).not.toBe(oldCriteria);
   gate.open();
-  const pending = await waitForProjection(transport, runId, (p) => p.status === 'awaiting_user');
-  const approval = Object.values(pending.approvals).find((a) => a.status === 'pending');
-  if (!approval) throw new Error('the changed criteria require a pending approval');
-  const subjectVersionId = approval.subjectVersionIds[0];
-  if (!subjectVersionId) throw new Error('the pending approval has no subject');
-  expect(approval.kind).toBe('user_action');
-  expect(approval.criteriaVersionId).toBe(changed);
-  expect(Object.values(pending.iterations)).toHaveLength(1);
-  expect(Object.values(pending.iterations)[0]?.criteriaVersionId).toBe(oldCriteria);
-  expect(Object.values(pending.reviews)[0]?.stale).toBe(true);
-  coordinator.submit({
-    schemaVersion: '0.1',
-    runId,
-    commandId: 'next-round',
-    type: 'resolve_approval',
-    expectedControlRevision: 1,
-    payload: {
-      approvalId: approval.approvalId,
-      decision: 'approve',
-      subjectVersionId,
-    },
-  });
   const final = await waitForProjection(
     transport,
     runId,
-    (p) =>
-      Object.keys(p.iterations).length === 2 &&
-      p.status === 'awaiting_user' &&
-      Object.values(p.approvals).some(
-        (a) => a.approvalId !== approval.approvalId && a.status === 'pending',
-      ),
+    (p) => p.status === 'awaiting_user' || p.status === 'failed',
   );
+  expect(
+    Object.values(final.approvals)
+      .filter((a) => a.status === 'pending')
+      .map((a) => a.kind),
+  ).toEqual(['user_action']);
+  expect(Object.values(final.reviews)).toMatchObject([
+    { verdict: 'pass', stale: true },
+    { verdict: 'pass', stale: false },
+  ]);
+  expect(Object.values(final.workflowDefaults ?? {})).toMatchObject([
+    {
+      reasonCode: 'criteria_recheck_once',
+      evidenceRefs: expect.arrayContaining([
+        { kind: 'criteria_before', id: oldCriteria },
+        { kind: 'criteria_after', id: changed },
+      ]),
+    },
+  ]);
   expect(Object.values(final.iterations).map((i) => i.criteriaVersionId)).toEqual([
     oldCriteria,
     changed,

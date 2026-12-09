@@ -1,3 +1,4 @@
+import type { EventPayload } from '@corral/contracts';
 import type { CompiledPlan, PlanStep, PlanTarget } from './compiler/index.ts';
 
 // GraphRunner port. A runner only walks the compiled plan and
@@ -19,13 +20,35 @@ export type LoopStop = 'cap_reached' | 'stalled';
 /** How a Loop round ended: through `repeat` (revise), `exit` (pass), or why it stopped. */
 export type RoundOutcome = 'pass' | 'revise' | 'inconclusive' | 'cancelled' | LoopStop;
 
+type DefaultStopReason = Extract<
+  EventPayload<'workflow.default_selected'>,
+  { action: 'stop_branch' }
+>['reasonCode'];
+export class FlowBranchFailure extends Error {
+  readonly nodeId: string;
+  readonly reasonCode: DefaultStopReason;
+  readonly defaultEventId: string;
+  constructor(nodeId: string, reasonCode: DefaultStopReason, defaultEventId: string) {
+    super(reasonCode);
+    this.nodeId = nodeId;
+    this.reasonCode = reasonCode;
+    this.defaultEventId = defaultEventId;
+  }
+}
+
 export interface BranchArm {
+  workspace?: { splitActivationId: string; armIndex: number };
+  lineage?: readonly { splitActivationId: string; armIndex: number }[];
   splitActivationId: string;
   armIndex: number;
 }
 
 export interface RunnerCallbacks {
-  observeBranches?(waitingOnlyAt: (splitIds: ReadonlySet<string>) => boolean): void;
+  abandon?(
+    steps: StepRef[],
+    loops: { loopId: string; no: number }[],
+    reason?: string,
+  ): Promise<void>;
   split?(splitActivationId: string, targets: PlanTarget[]): Promise<void>;
   /** Runs one scheduled agent step to a settled result. */
   activate(nodeId: string, iteration: IterationRef | null, arm?: BranchArm): Promise<StepOutcome>;
@@ -60,11 +83,13 @@ export interface RunnerCallbacks {
 /** One step as one branch runs it: the node and the round it is in. */
 export interface StepRef {
   creatingSplit?: string;
+  applyingSplit?: string;
   nodeId: string;
   iteration: IterationRef | null;
 }
 
 export type RunnerResult =
+  | { kind: 'flow_stopped'; nodeId: string; reasonCode: DefaultStopReason; defaultEventId: string }
   | { kind: 'finished'; outputNodeId: string }
   | { kind: 'failed'; nodeId: string; reason: string }
   | { kind: 'rejected'; nodeId: string }
@@ -92,7 +117,9 @@ const TERMINAL_BRANCHES: Record<string, (nodeId: string) => RunnerResult> = {
  * Where a step leads: every target of the port it took (more than one starts parallel branches;
  * `port` is `node\u0000port`, as a Join's `gathers` names it), or how the run ends.
  */
-export type StepResult = { next: PlanTarget[]; port: string } | { end: RunnerResult };
+export type StepResult =
+  | { next: PlanTarget[]; port: string; missing?: FlowBranchFailure }
+  | { end: RunnerResult };
 
 /** Where a run starts: a box is entered, any other step is run. */
 export function entryTarget(plan: CompiledPlan): PlanTarget {
@@ -107,11 +134,15 @@ function inside(plan: CompiledPlan, nodeId: string, boxId: string): boolean {
   return false;
 }
 
-/**
- * The meaning of one plan step. Every runner executes steps through this, so they
- * may differ in how they walk the graph but never in what a step does. `rounds` holds the
- * current round of each open Loop and is updated in place: a Loop that is left is removed.
- */
+function submissionRule(plan: CompiledPlan, target: PlanTarget) {
+  const step = plan.steps[target.nodeId];
+  return (
+    step?.kind === 'decision' &&
+    step.rule === 'required_tasks_submitted' &&
+    !!step.branches.no?.length
+  );
+}
+
 export async function executeStep(
   plan: CompiledPlan,
   step: PlanStep,
@@ -140,7 +171,18 @@ export async function executeStep(
   switch (step.kind) {
     case 'agent': {
       // The Coordinator has already spent the step's retries; a connected error port takes over.
-      const outcome = await callbacks.activate(step.nodeId, iterationOf(step.loopId));
+      let outcome: StepOutcome;
+      try {
+        outcome = await callbacks.activate(step.nodeId, iterationOf(step.loopId));
+      } catch (error) {
+        if (
+          !(error instanceof FlowBranchFailure) ||
+          error.reasonCode !== 'required_task_stopped' ||
+          !step.next.some((t) => submissionRule(plan, t))
+        )
+          throw error;
+        return { next: step.next, port: step.nodeId + '\u0000out', missing: error };
+      }
       if (!outcome.ok) {
         if (step.error.length) return goTo(step.error, 'error');
         return { end: { kind: 'failed', nodeId: step.nodeId, reason: outcome.reason } };
@@ -263,7 +305,7 @@ interface Fork {
 }
 
 interface Token {
-  waitingAtJoin?: string;
+  missing?: FlowBranchFailure;
   target: PlanTarget;
   rounds: Record<string, number>;
   /** The marker of each Loop round the token is in, as the walk gave it when the round opened. */
@@ -294,13 +336,6 @@ export async function walkPlan(
   const joins = new Map<string, { arrived: Set<number>; fired: boolean }>();
   let result: RunnerResult | null = null;
   let failure: { error: unknown } | null = null;
-  callbacks.observeBranches?.(
-    (splits) =>
-      !result &&
-      !failure &&
-      live.length > 0 &&
-      live.every((token) => token.waitingAtJoin !== undefined && splits.has(token.waitingAtJoin)),
-  );
   let settle = () => {};
   const done = new Promise<void>((resolve) => {
     settle = resolve;
@@ -351,24 +386,98 @@ export async function walkPlan(
             delete token.marks[loopId];
           }
           if (name === 'activate' || name === 'decide' || name === 'loopEntered') {
-            const fork = token.forks.findLast((f) => f.isolated);
-            if (fork)
-              args.push({ splitActivationId: 'split_' + fork.instance, armIndex: fork.index });
+            const fork = token.forks.at(-1);
+            if (fork) {
+              const lineage = token.forks.map((f) => ({
+                splitActivationId: 'split_' + f.instance,
+                armIndex: f.index,
+              }));
+              const isolated = token.forks.findLast((f) => f.isolated);
+              args.push({
+                ...lineage.at(-1),
+                lineage,
+                ...(isolated
+                  ? {
+                      workspace: {
+                        splitActivationId: 'split_' + isolated.instance,
+                        armIndex: isolated.index,
+                      },
+                    }
+                  : {}),
+              });
+            }
           }
           return (fn as (...a: unknown[]) => unknown).apply(callbacks, args);
         },
       ]),
     ) as unknown as RunnerCallbacks;
 
+  let firstDead: FlowBranchFailure | undefined;
+  const lost = new Map<number, Map<number, FlowBranchFailure>>();
+  const gathersAny = new Set(
+    Object.values(plan.steps).flatMap((step) =>
+      step.kind === 'join' && step.policy === 'any' && step.gathers ? [step.gathers.port] : [],
+    ),
+  );
+  const lose = async (token: Token, cause: FlowBranchFailure) => {
+    token.stopped = true;
+    const victims: Token[] = [token];
+    const stopped: StepRef[] = [];
+    for (const fork of [...token.forks].reverse()) {
+      const arms = lost.get(fork.instance) ?? new Map<number, FlowBranchFailure>();
+      arms.set(fork.index, cause);
+      lost.set(fork.instance, arms);
+      if (
+        gathersAny.has(fork.port) &&
+        live.some(
+          (other) =>
+            !other.stopped &&
+            other.forks.some((f) => f.instance === fork.instance && !arms.has(f.index)),
+        )
+      )
+        break;
+      for (const other of live) {
+        if (other.stopped || !other.forks.some((f) => f.instance === fork.instance)) continue;
+        other.stopped = true;
+        victims.push(other);
+        if (other.current) stopped.push(other.current);
+      }
+    }
+    const close = new Map<string, number>();
+    for (const victim of victims)
+      for (const [loopId, mark] of Object.entries(victim.marks)) {
+        if (
+          opened.get(loopId) !== mark ||
+          live.some((other) => !other.stopped && other.marks[loopId] === mark)
+        )
+          continue;
+        opened.delete(loopId);
+        close.set(loopId, victim.rounds[loopId]!);
+      }
+    if (!live.some((other) => !other.stopped)) firstDead = cause;
+    await callbacks.abandon?.(
+      stopped,
+      [...close].map(([loopId, no]) => ({ loopId, no })),
+      cause.reasonCode,
+    );
+  };
+
   const spawn = (token: Token) => {
     live.push(token);
     // A new branch starts once the one that fanned out has started its own next step.
     Promise.resolve()
       .then(() => walk(token))
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         // A dropped request is no failure. Any other error is the branch's own, and the run's:
         // a round that closes while it surfaces does not unmake it.
         if (error instanceof BranchStopped || token.stopped || result || failure) return;
+        if (error instanceof FlowBranchFailure) {
+          if (inRound(token)) await lose(token, error);
+          return;
+        }
+        throw error;
+      })
+      .catch((error: unknown) => {
         failure = { error };
         settle();
       })
@@ -408,6 +517,7 @@ export async function walkPlan(
     rest.forEach((target, i) => {
       spawn({
         target,
+        missing: token.missing,
         rounds: { ...parent.rounds },
         marks: { ...parent.marks },
         forks: [...parent.forks, { ...fork, index: i + 1 }],
@@ -431,6 +541,11 @@ export async function walkPlan(
     const entry = joins.get(key) ?? { arrived: new Set<number>(), fired: false };
     joins.set(key, entry);
     if (entry.fired) return false;
+    const missing = lost.get(fork.instance)?.values().next().value;
+    if (step.policy === 'all' && missing) {
+      await lose(token, missing);
+      return false;
+    }
     entry.arrived.add(fork.index);
     const iteration = iterationOf(token, step.loopId);
     const activation = {
@@ -440,7 +555,6 @@ export async function walkPlan(
     };
     if (step.policy === 'all' && entry.arrived.size < gathers.width) return false;
     entry.fired = true;
-    if (fork.isolated) token.waitingAtJoin = activation.splitActivationId;
     if (step.policy === 'all') {
       await guarded(token).joined(step.nodeId, iteration, [], [], activation);
     } else {
@@ -469,7 +583,6 @@ export async function walkPlan(
         activation,
       );
     }
-    delete token.waitingAtJoin;
     token.forks = token.forks.slice(0, -1);
     return true;
   };
@@ -482,10 +595,16 @@ export async function walkPlan(
       if (signal?.aborted) return finish({ kind: 'stopped' });
       const step: PlanStep | undefined = plan.steps[token.target.nodeId];
       if (!step) throw new Error(`plan has no step ${token.target.nodeId}`);
+      if (token.missing && !submissionRule(plan, token.target)) throw token.missing;
+      delete token.missing;
       let outcome: StepResult;
       if (step.kind === 'join' && step.gathers) {
         if (token.forks.at(-1)?.isolated)
-          token.current = { nodeId: step.nodeId, iteration: iterationOf(token, step.loopId) };
+          token.current = {
+            nodeId: step.nodeId,
+            iteration: iterationOf(token, step.loopId),
+            applyingSplit: 'split_' + token.forks.at(-1)!.instance,
+          };
         if (!(await arrive(token, step))) return;
         outcome = { next: step.next, port: `${step.nodeId}\u0000out` };
       } else {
@@ -512,6 +631,7 @@ export async function walkPlan(
         if (token.stopped || result || failure || !inRound(token)) return;
         if (signal?.aborted) return finish({ kind: 'stopped' });
       }
+      if (outcome.missing) token.missing = outcome.missing;
       advance(token, outcome.next, outcome.port, instance);
     }
   };
@@ -526,6 +646,13 @@ export async function walkPlan(
   });
   await done;
   if (failure) throw (failure as { error: unknown }).error;
+  if (!result && firstDead)
+    return {
+      kind: 'flow_stopped',
+      nodeId: firstDead.nodeId,
+      reasonCode: firstDead.reasonCode,
+      defaultEventId: firstDead.defaultEventId,
+    };
   if (!result) throw new Error('every branch stopped without ending the run');
   return result;
 }

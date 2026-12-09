@@ -66,7 +66,7 @@ port.onFrame((raw) => {
         });
       const transport = createCorralMcpTransport(
         input.server,
-        input.cwd,
+        input.cwd ?? directory,
         directory,
         authorize,
         leases,

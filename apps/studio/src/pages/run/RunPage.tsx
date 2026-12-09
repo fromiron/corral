@@ -16,7 +16,6 @@ import {
 } from '@corral/core';
 import {
   executionViewPresence,
-  newestAttempt,
   projectionPresence,
   RunDisplayProvider,
   type RunSessionStore,
@@ -302,7 +301,7 @@ function RunWorkspace({
   const tp = useTranslations('Presence');
   const harness = useTranslations('Harness');
   const nameOf = useAgentName(definition);
-  const { artifact, result } = search;
+  const { execution, artifact, result } = search;
   const resultOpen = search.view === 'results' || result !== undefined;
   const documentOpen = resultOpen || artifact !== undefined;
   const Main = embedded ? 'div' : 'main';
@@ -316,15 +315,6 @@ function RunWorkspace({
   const events = useStore(session, (s) => s.events);
   const past = useRunPast(session, search.atSeq);
   const shown = past ? past.snapshot.projection : projection;
-  const [restartedFrom, setRestartedFrom] = useState<string | null>(null);
-  if (restartedFrom !== null && restartedFrom !== search.execution) setRestartedFrom(null);
-  const restarted =
-    restartedFrom !== null && restartedFrom === search.execution
-      ? shown?.executions[restartedFrom]
-      : undefined;
-  const execution = restarted
-    ? newestAttempt(Object.values(shown?.executions ?? {}), restarted).executionId
-    : search.execution;
   const shownEvents = past ? past.snapshot.events : events;
   const replayRecord = past?.snapshot.events.at(-1);
   // The work flow's tree and decisions show the same inspected Loop rounds.
@@ -604,7 +594,6 @@ function RunWorkspace({
   };
   const chooseExecution = (id: string, origin = activeElement()) => {
     rememberTrigger(origin);
-    setRestartedFrom(null);
     const nodeId = shown?.executions[id]?.nodeId ?? null;
     setSelectedNodeId(nodeId);
     setListedNodeId((current) => (current === nodeId ? current : null));
@@ -883,7 +872,6 @@ function RunWorkspace({
                           onSteer={chooseExecution}
                           selectedExecutionId={execution ?? null}
                           rounds={rounds}
-                          restartElsewhere={operable}
                           compact
                           wideCards
                           titled={false}
@@ -1148,18 +1136,7 @@ function RunWorkspace({
                       .join(' · ')}
                     steer={!selected.finished && takesInstruction(selectedExecution)}
                     cancel={!selectedExecution?.advisor}
-                    restart={!operable}
                     onSteer={() => openSteering(selected.executionId)}
-                    onRestarted={() => {
-                      setRestartedFrom(selected.executionId);
-                      const active = activeElement();
-                      if (
-                        !active ||
-                        active === document.body ||
-                        detailPane.current?.contains(active)
-                      )
-                        detailPane.current?.focus({ preventScroll: true });
-                    }}
                   />
                 ) : null}
                 {selected && panel === 'selection' ? (

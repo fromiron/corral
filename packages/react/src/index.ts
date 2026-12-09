@@ -65,8 +65,6 @@ export {
   cancelExecution,
   cancelledByPerson,
   executionCancellable,
-  restartableTasks,
-  taskRestartable,
   useCancelWaits,
 } from './run/executionControl.ts';
 export {
@@ -145,7 +143,7 @@ export {
   type SavedRevision,
   type SessionCommand,
 } from './run/session.ts';
-export { newestAttempt, takesInstruction, useSteerTarget } from './run/steer-target.ts';
+export { takesInstruction, useSteerTarget } from './run/steer-target.ts';
 export {
   buildTranscript,
   executionToolEntries,

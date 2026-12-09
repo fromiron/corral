@@ -6,7 +6,6 @@ import {
   executionViewPresence,
   type RunSessionStore,
   runDelegations,
-  taskRestartable,
 } from '@corral/react';
 import {
   Button,
@@ -14,7 +13,6 @@ import {
   cn,
   focusRing,
   fontWeights,
-  RestartTaskButton,
   Tooltip,
 } from '@corral/react/components';
 import { ArrowUpRight, GitBranch } from '@corral/react/icons';
@@ -78,9 +76,6 @@ export function DelegationLines({
       {shown.map((delegation) => {
         const execution = projection.executions[delegation.executionId];
         const presence = execution ? executionViewPresence(execution, projection) : null;
-        const restartable = Boolean(
-          session && execution && taskRestartable(projection, execution.executionId),
-        );
         const state = presence
           ? [tp(presence.labelKey), presence.detailKey ? tp(presence.detailKey) : null]
               .filter(Boolean)
@@ -121,7 +116,7 @@ export function DelegationLines({
             className={cn(
               'group/line flex min-w-0 items-center gap-x-2',
               (canOpen || children.length > 0) && 'min-h-(--control-height-compact)',
-              (children.length > 1 || restartable) && 'flex-wrap',
+              children.length > 1 && 'flex-wrap',
             )}
           >
             <Tooltip content={state} side="right">
@@ -203,20 +198,6 @@ export function DelegationLines({
                 executionId={execution.executionId}
                 name={task}
                 className={cn('size-6 shrink-0', REVEALED)}
-              />
-            ) : null}
-            {session && execution && restartable ? (
-              <RestartTaskButton
-                session={session}
-                executionId={execution.executionId}
-                name={task}
-                size="compact"
-                className="h-6 shrink-0"
-                saidClassName="order-last basis-full pb-1 pl-4.5"
-                focusAfter={(button) =>
-                  button.closest('li')?.querySelector<HTMLElement>('[data-delegation-focus]') ??
-                  null
-                }
               />
             ) : null}
             {canOpen &&

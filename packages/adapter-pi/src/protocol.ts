@@ -111,6 +111,12 @@ export const WorkerFrame = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('request_dispatched'), ...head, modelCallId: Identifier }),
   z.strictObject({
+    type: z.literal('request_not_dispatched'),
+    ...head,
+    modelCallId: Identifier,
+    reason: z.enum(['adapter_refused', 'target_cancelled']),
+  }),
+  z.strictObject({
     type: z.literal('authorize_tool'),
     ...head,
     requestId: RequestId,
