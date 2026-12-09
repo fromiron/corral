@@ -1605,12 +1605,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       let settled = false;
       session.agent.subscribe(async (event) => {
         if (event.type !== 'tool_execution_start' || cancelled) return;
-        const proposal = unavailableMcpProposal(
-          event.toolName,
-          start.harness.diagnostics.includes('needs_working_copy')
-            ? undefined
-            : start.harness.allowedTools,
-        );
+        const proposal = unavailableMcpProposal(event.toolName, start.harness.allowedTools);
         // This event precedes Pi's tool lookup; an absent tool never reaches tool_call.
         // Never put the reply in `authorized` or make the tool available to Pi.
         if (proposal) await call(proposal);

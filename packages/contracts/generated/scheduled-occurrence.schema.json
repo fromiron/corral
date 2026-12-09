@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "scheduleId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "revision": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "commandId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "manual": {
+      "type": "boolean"
+    },
+    "dueAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+    },
+    "firedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+    },
+    "missedThrough": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "outcome": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "started",
+            "skipped",
+            "blocked",
+            "failed_to_start"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "missed_window",
+            "previous_running",
+            "conversation_busy",
+            "schedule_paused",
+            "schedule_edited",
+            "schedule_deleted",
+            "project_missing",
+            "session_missing",
+            "session_unavailable",
+            "folder_unavailable",
+            "folder_untrusted",
+            "content_review_required",
+            "setup_failed",
+            "model_unavailable",
+            "admission_refused",
+            "host_interrupted",
+            "start_failed"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "errorCode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "SCHEMA_INVALID",
+            "ARCHIVE_FORMAT_RETIRED",
+            "GRAPH_INVALID",
+            "CAPABILITY_DENIED",
+            "REPOSITORY_TRUST_REQUIRED",
+            "MCP_TRUSTED_NATIVE_REQUIRED",
+            "GIT_AUTHOR_REQUIRED",
+            "PULL_REQUEST_READ_FAILED",
+            "GIT_NOT_INSTALLED",
+            "GIT_CLONE_AUTH_REQUIRED",
+            "GIT_CLONE_REPOSITORY_NOT_FOUND",
+            "GIT_CLONE_NETWORK_FAILED",
+            "GIT_CLONE_DESTINATION_EXISTS",
+            "GIT_CLONE_DESTINATION_UNWRITABLE",
+            "GIT_CLONE_CANCELLED",
+            "GIT_CLONE_TIMEOUT",
+            "GIT_CLONE_FAILED",
+            "STALE_CONTROL_REVISION",
+            "IDEMPOTENCY_CONFLICT",
+            "COMMAND_NOT_SUPPORTED",
+            "TARGET_NOT_FOUND",
+            "TARGET_TERMINAL",
+            "RUN_ALREADY_ACTIVE",
+            "REVISION_CONFLICT",
+            "RESOURCE_CAPACITY",
+            "CRITERIA_CHANGE_REQUIRES_NEW_RUN",
+            "APPROVAL_STALE",
+            "LIMIT_REACHED",
+            "STORAGE_UNAVAILABLE",
+            "SESSION_INVALID",
+            "ORIGIN_REJECTED",
+            "POLICY_ERROR",
+            "MODEL_UNAVAILABLE",
+            "REQUEST_OUTCOME_UNKNOWN"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "runId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sessionId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "permissionMode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "legacy",
+            "ask",
+            "accept_edits",
+            "accept_checks",
+            "auto"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "permissionModeSource": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "request",
+            "conversation",
+            "project",
+            "personal",
+            "builtin"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "target": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "worktree",
+            "direct"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "scheduleId",
+    "revision",
+    "commandId",
+    "manual",
+    "dueAt",
+    "firedAt",
+    "missedThrough",
+    "outcome",
+    "reason",
+    "errorCode",
+    "runId",
+    "sessionId",
+    "permissionMode",
+    "permissionModeSource",
+    "target"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:scheduled-occurrence:1",
+  "title": "ScheduledOccurrence"
+}

@@ -463,7 +463,7 @@ export class ProjectMcpAdds {
     if (request.sessionId && this.sessionProject(request.sessionId) !== projectId)
       throw missing('No such project conversation');
     const mode = request.sessionId ? runtime.files.sessionFiles(request.sessionId).mode : null;
-    const workspace =
+    const workspace: ProjectMcpAddPreview['workspace'] =
       mode === 'copy'
         ? 'working_copy'
         : mode === 'direct'
@@ -471,30 +471,25 @@ export class ProjectMcpAdds {
           : mode === 'none'
             ? 'unavailable'
             : 'project';
-    const availability = {
-      usableIn: 'working_copy' as const,
-      workspace,
-      ...(mode && mode !== 'copy' ? { workspaceReason: 'needs_working_copy' as const } : {}),
-    } satisfies Pick<ProjectMcpAddPreview, 'usableIn' | 'workspace' | 'workspaceReason'>;
     const shared = runtime.files.sharedConfig;
-    const useCopy = !!entry || (server.transport === 'stdio' && !!server.browser);
-    const copy =
-      useCopy && request.sessionId && mode === 'copy'
-        ? shared.sessionScope(request.sessionId)
+    const needsWorkspace = !!entry || (server.transport === 'stdio' && !!server.browser);
+    const target =
+      needsWorkspace && mode !== 'none'
+        ? shared.workspaceScope(projectId, request.sessionId)
         : undefined;
     const scopePin = shared.decisions.active(scope.key);
-    const targetEntry = old && copy ? shared.view(copy).entries['mcp:' + serverId] : undefined;
-    const targetPin = copy ? shared.decisions.active(copy.key) : null;
+    const targetEntry = old && target ? shared.view(target).entries['mcp:' + serverId] : undefined;
+    const targetPin = target ? shared.decisions.active(target.key) : null;
     const reviewed =
       !entry ||
       (!!old &&
         !entry.dynamic &&
         entry.valid &&
-        (copy && targetEntry
+        (target && targetEntry
           ? (
               targetPin ??
-              (!copy.reviewOrigin &&
-              shared.decisions.revision(copy.key) === 0 &&
+              (!target.reviewOrigin &&
+              shared.decisions.revision(target.key) === 0 &&
               entry.digest === targetEntry.digest
                 ? scopePin
                 : null)
@@ -523,8 +518,8 @@ export class ProjectMcpAdds {
       base: base.binding ? stateOf(base.binding.profileId) : null,
       personalHead: personal.binding ? stateOf(personal.binding.profileId) : null,
       entry: entry?.digest ?? null,
-      copy: [
-        copy?.key ?? null,
+      target: [
+        target?.key ?? null,
         targetEntry?.digest ?? null,
         targetPin?.ref ?? null,
         scopePin?.ref ?? null,
@@ -542,9 +537,9 @@ export class ProjectMcpAdds {
         stateOf(p.cloneId),
       ]),
     });
-    const canDiscover = !needsSignIn && reviewed && (!useCopy || !!copy);
+    const canDiscover = !needsSignIn && reviewed && (!needsWorkspace || !!target);
     const preview: ProjectMcpAddPreview = {
-      ...availability,
+      workspace,
       projectId,
       serverId,
       previousDefault: setting,
@@ -558,8 +553,8 @@ export class ProjectMcpAdds {
     };
     return {
       runtime,
-      useCopy,
-      copy,
+      needsWorkspace,
+      target,
       scope,
       setting,
       base,
@@ -573,7 +568,7 @@ export class ProjectMcpAdds {
       plans,
       personalProfile,
       preview,
-      availability,
+      workspace,
     };
   }
   receipts(projectId: string, serverId: string) {
@@ -622,16 +617,16 @@ export class ProjectMcpAdds {
       let reason: ProjectMcpAddReceipt['reason'];
       if (!initial.plans.some((p) => !p.change.reason)) reason = 'no_eligible_role';
       else if (initial.preview.needsSignIn) reason = 'needs_sign_in';
-      else if (initial.preview.needsContentReview && !(initial.old && initial.copy))
+      else if (initial.preview.needsContentReview && !(initial.old && initial.target))
         reason = 'needs_content_review';
-      else if (initial.useCopy && !initial.copy) reason = 'needs_working_copy';
+      else if (initial.needsWorkspace && !initial.target) reason = 'workspace_unavailable';
       else {
         try {
           const runtime = initial.runtime;
           let list: { name: string }[];
-          if (initial.copy) {
+          if (initial.target && initial.old) {
             const configRevision = initial.current!.revision;
-            const sessionId = initial.copy.sessionId!;
+            const sessionId = initial.target.sessionId;
             const context = await runtime.files.mcpProbeContext(
               projectId,
               initial.server.id,
@@ -668,6 +663,7 @@ export class ProjectMcpAdds {
               () => {
                 discovery.dispatched = true;
               },
+              initial.target?.root,
             );
           }
           const names = list.map((t) => t.name);
@@ -700,7 +696,7 @@ export class ProjectMcpAdds {
           else reason = 'discovery_failed';
           discovery.state = 'failed';
         }
-        if (initial.copy) {
+        if (initial.target && initial.old) {
           const execution = this.profiles.receiptOutcome<ProbeResult>(
             registrationProbeId(request.commandId),
           )?.executionTrust;
@@ -798,8 +794,8 @@ export class ProjectMcpAdds {
           });
         }
         const granted = plans.some((p) => p.change.grantedTools.length);
-        const usable = granted && !s.availability.workspaceReason;
-        if (granted && s.availability.workspaceReason) reason = s.availability.workspaceReason;
+        const usable = granted && s.workspace !== 'unavailable';
+        if (granted && !usable) reason = 'workspace_unavailable';
         const prior = s.overlay?.additions ?? [];
         const additions = prior.at(-1)?.revision === (s.current?.revision ?? 0) ? [...prior] : [];
         if (!s.old) additions.push({ revision, serverId: server.id });
@@ -828,7 +824,7 @@ export class ProjectMcpAdds {
           kind: 'project_mcp_add' as const,
           commandId: request.commandId,
           serverId: server.id,
-          ...s.availability,
+          workspace: s.workspace,
           state: usable ? ('usable' as const) : ('saved' as const),
           ...(usable ? {} : { reason: reason ?? ('no_eligible_role' as const) }),
           registration: {
