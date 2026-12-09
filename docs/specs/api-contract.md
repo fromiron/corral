@@ -404,6 +404,8 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 보관된 실행은 원래 권한의 값과 출처를 시작 이벤트 및 스냅샷에 함께 갖는다. 명시한 값은 `request`, 생략한 값은 `legacy/builtin`이다. 당시 실행 자체에 기록한 근거로 모든 허용을 복원할 수 있는 Run만 보존한다. 나머지 Run과 이에 종속된 기록은 목록과 대화 기록에서 제외되며 대화와 다른 Run은 계속 열 수 있다. 다른 Run이 같은 입력 첨부를 사용한 경우는 보존한다. 부분 비교의 두 Run은 원래 비교 요청에서 확인한 방식과 출처를 함께 사용한다. 권한 근거 형식이 폐기된 개인 아카이브를 가져오면 HTTP 422 `ARCHIVE_FORMAT_RETIRED`를 반환한다.
 
+예약 목록·편집·지금 실행·회차 기록의 HTTP 계약은 [예약 실행](features/scheduled-runs.md#계약)을 따른다.
+
 ### 대기 항목을 실행 중인 시도에 보내기
 
 `POST /api/v1/runs/:runId/commands`의 `steer_queued_entry`는 `schemaVersion`, `commandId`, `runId`, `payload: {entryId, expectedEntryRevision, targetExecutionId, attemptNo}`를 받는다. `GET /api/v1/sessions/:id`는 기다리는 항목이 있는 일반 대화에서 `queueSteeringOffers[entryId]: {entryRevision, reason}`을 함께 돌려준다. `expectedEntryRevision`에는 그 항목의 불투명한 `entryRevision`을 그대로 보낸다. `reason: null`인 기다리는 항목과 같은 대화의 살아 있는 현재 시도를 함께 선택한다. 조향할 수 없는 관찰 역할, 끝난 시도와 취소 중인 대상에는 보내지 않는다. 모델·팀의 시작 선택은 보존하고, 이미지·참조·작업 또는 검증 범위·명시적인 권한이나 하니스 선택·예약된 작업은 분리해서 보내지 않는다.
