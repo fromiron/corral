@@ -154,8 +154,13 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .getByTestId('chat-timeline')
       .getByRole('region', { name: 'Run #1', exact: true });
     await expect(card).toContainText(/^Assistant·Completed·/, { timeout: 20_000 });
-    await expect(card.getByTestId('run-change-summary')).toContainText(/1 changed file · \+\d+ −0/);
-    await expect(card.getByRole('link', { name: /1 changed file/ })).toHaveAttribute(
+    // The finished run says its result in one closed line; opened, it lists the file, which
+    // opens this run's review.
+    const result = card.getByTestId('run-result-line');
+    await expect(result).toContainText(/1 changed file\s*\+\d+ −0/);
+    await expect(result).toHaveAttribute('aria-expanded', 'false');
+    await result.click();
+    await expect(card.getByTestId('run-result-files').getByRole('link')).toHaveAttribute(
       'href',
       /scope=run/,
     );
@@ -253,27 +258,16 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await page.getByRole('button', { name: 'Send for changes' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Sent.' })).toBeVisible();
 
-    // Approve, see the plan, apply to the folder, then revert.
+    // One action is the approval and the apply to the folder; its receipt reverts it.
     await page.reload();
-    await page.getByRole('button', { name: 'Approve these changes' }).click();
+    const applying = page.getByTestId('run-apply');
+    await applying.getByTestId('apply-original').click();
+    const receipt = applying.getByTestId('apply-receipt').first();
+    await expect(receipt).toContainText(/Applied \d+ files? to the original folder\./);
     await expect(page.getByTestId('decision')).toContainText('Approved');
-    await page.getByRole('button', { name: 'Plan applying the approved changes' }).click();
-    await expect(page.getByTestId('integration-plan')).toContainText(
-      'notes/team_writer_role.md · Will write',
-    );
-    await page.getByRole('button', { name: /^Apply \d+ files?$/ }).click();
-    await expect(page.getByTestId('integration').first()).toContainText('Applied');
     expect(existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(true);
-    await page
-      .getByTestId('integration')
-      .first()
-      .getByRole('button', { name: 'Revert', exact: true })
-      .click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Revert applied files', exact: true })
-      .click();
-    await expect(page.getByTestId('integration').first()).toContainText('Reverted');
+    await receipt.getByRole('button', { name: 'Revert', exact: true }).click();
+    await expect(receipt).toContainText('The apply was reverted.');
     expect(existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(false);
     const parts = page.getByRole('region', { name: 'Apply or revert a part', exact: true });
     await parts.getByRole('button', { name: 'Apply or revert a part' }).click();

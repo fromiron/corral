@@ -4,7 +4,7 @@ import type { RunIntegrationRevert, RunResultBundle } from '@corral/contracts';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { RunResult } from './RunResult.tsx';
+import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import {
   applyRevert,
   bundleCheck,
@@ -52,6 +52,21 @@ function server(bundle: () => Promise<RunResultBundle>) {
   };
 }
 
+function Ended({ onOpenBrief }: { onOpenBrief: () => void }) {
+  const result = useRunResult('session', 'run_2', 'succeeded');
+  return (
+    <div data-counts-files={String(countsChangedFiles(result))}>
+      <RunResult
+        result={result}
+        sessionId="session"
+        runId="run_2"
+        held={false}
+        onOpenBrief={onOpenBrief}
+      />
+    </div>
+  );
+}
+
 async function mount(workspaces: ReturnType<typeof server>, onOpenBrief = vi.fn()) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.services = { workspaces };
@@ -62,21 +77,13 @@ async function mount(workspaces: ReturnType<typeof server>, onOpenBrief = vi.fn(
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () =>
-    root.render(
-      <RunResult
-        sessionId="session"
-        runId="run_2"
-        settled="succeeded"
-        held={false}
-        onOpenBrief={onOpenBrief}
-      />,
-    ),
-  );
+  await act(async () => root.render(<Ended onOpenBrief={onOpenBrief} />));
   await act(async () => {});
   return { container, onOpenBrief };
 }
 
+const countsFiles = (view: HTMLElement) =>
+  view.querySelector('[data-counts-files]')?.getAttribute('data-counts-files');
 const line = (view: HTMLElement) =>
   view.querySelector<HTMLButtonElement>('[data-testid="run-result-line"]');
 const open = async (view: HTMLElement) => {
@@ -118,6 +125,7 @@ it('says a finished run’s result in one line and reads no plan until the perso
   );
   expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
   expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
+  expect(countsFiles(container)).toBe('true');
   expect(container.querySelector('[data-testid="run-result-files"]')).toBeNull();
 
   await open(container);
@@ -191,6 +199,7 @@ it('lists what a direct-folder run’s commands were seen to change, and offers 
   );
   const { container } = await mount(workspaces);
   expect(line(container)?.textContent).toBe('Workbench.changeCount{"count":2}·Sessions.notChecked');
+  expect(countsFiles(container)).toBe('false');
   await open(container);
   expect(
     [...container.querySelectorAll('[data-testid="run-result-files"] li')].map(
@@ -212,15 +221,18 @@ it('offers no apply to the original from a PR review worktree, and says so', asy
   expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
 });
 
-it('says why a run’s changes cannot be read instead of calling them none', async () => {
-  const { container } = await mount(
-    server(async () =>
-      resultBundle({ changes: { kind: 'unavailable', reason: 'snapshot_missing' } }),
-    ),
+it('says once why a run’s changes cannot be read, instead of calling them none', async () => {
+  const workspaces = server(async () =>
+    resultBundle({ changes: { kind: 'unavailable', reason: 'copy_replaced' } }),
   );
-  expect(line(container)?.textContent).toBe('Sessions.notChecked');
+  workspaces.wholeCopyPlan.mockRejectedValue(
+    new ApiError(409, 'REVISION_CONFLICT', 'conflict', { reason: 'copy_changed' }),
+  );
+  const { container } = await mount(workspaces);
+  expect(line(container)?.textContent).toBe('RunResult.unread·Sessions.notChecked');
   await open(container);
-  expect(container.textContent).toContain('RunResult.unavailable.snapshot_missing');
+  expect(container.textContent).toContain('RunResult.unavailable.copy_replaced');
+  expect(container.textContent).not.toContain('RunResult.planGone');
 });
 
 it('reads the line again when a check ends, without the screen being opened again', async () => {

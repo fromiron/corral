@@ -54,17 +54,33 @@ function ToneMark({ tone }: { tone: CheckTone }) {
   return <Mark aria-hidden size={12} className={cn('shrink-0', toneClass[tone])} />;
 }
 
+export function useRunResult(sessionId: string | null, runId: string, settled: string) {
+  const checks = useChecksVersion();
+  const [retry, setRetry] = useState(0);
+  const read = useRunResultBundle(sessionId, runId, `${settled}\n${checks}\n${retry}`);
+  const bundle = ('value' in read ? read.value : null) ?? null;
+  return {
+    bundle: bundle && hasResult(bundle) ? bundle : null,
+    failed: !bundle && read.state === 'failed' && !QUIET.has(read.error?.code ?? ''),
+    retry: () => setRetry((count) => count + 1),
+  };
+}
+
+export function countsChangedFiles(result: ReturnType<typeof useRunResult>): boolean {
+  return result.bundle?.changes.kind === 'snapshot';
+}
+
 export function RunResult({
+  result,
   sessionId,
   runId,
-  settled,
   held,
   runNumber,
   onOpenBrief,
 }: {
+  result: ReturnType<typeof useRunResult>;
   sessionId: string;
   runId: string;
-  settled: string;
   held: boolean;
   runNumber?: RunNumber | undefined;
   onOpenBrief: () => void;
@@ -72,26 +88,22 @@ export function RunResult({
   const t = useTranslations('RunResult');
   const tf = useTranslations('Files');
   const { workspaces } = useServices();
-  const checks = useChecksVersion();
-  const [retry, setRetry] = useState(0);
-  const read = useRunResultBundle(sessionId, runId, `${settled}\n${checks}\n${retry}`);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
   const id = useId();
   if (!workspaces?.runResultBundle) return null;
-  const bundle = 'value' in read ? read.value : undefined;
+  const { bundle } = result;
   if (!bundle)
-    return read.state === 'failed' && !QUIET.has(read.error?.code ?? '') ? (
+    return result.failed ? (
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-caption">
         <p role="alert" className="m-0 text-destructive">
           {t('readFailed')}
         </p>
-        <Button variant="tertiary" onClick={() => setRetry((count) => count + 1)}>
+        <Button variant="tertiary" onClick={result.retry}>
           {tf('retry')}
         </Button>
       </div>
     ) : null;
-  if (!hasResult(bundle)) return null;
   return (
     <div data-testid="run-result" className="flex min-w-0 flex-col text-caption">
       <div className="flex min-w-0 items-start gap-x-3">
@@ -206,7 +218,7 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
   if (summary.verdict)
     parts.push({ key: 'criteria', node: tc('last', { verdict: tv(summary.verdict) }) });
   else if (summary.criteria)
-    parts.push({ key: 'criteria', node: tc('trigger', { count: summary.criteria }) });
+    parts.push({ key: 'criteria', node: t('criteria', { count: summary.criteria }) });
   if (summary.captures)
     parts.push({ key: 'captures', node: t('captures', { count: summary.captures }) });
   if (last && summary.integration)

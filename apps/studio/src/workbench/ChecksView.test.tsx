@@ -4,7 +4,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Checks } from './ChecksView.tsx';
-import { RunResult } from './RunResult.tsx';
+import { RunResult, useRunResult } from './RunResult.tsx';
 import { bundleCheck, resultBundle } from './runResult.fixture.ts';
 import { CHECKS_CHANGED, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
@@ -397,9 +397,9 @@ it('a run row reads its check again when a check starts or ends, without a reloa
   const Row = () => (
     <output>
       <RunResult
+        result={useRunResult('session', 'run_1', 'succeeded')}
         sessionId="session"
         runId="run_1"
-        settled="succeeded"
         held={false}
         onOpenBrief={() => {}}
       />

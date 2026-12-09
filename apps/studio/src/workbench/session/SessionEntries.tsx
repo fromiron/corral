@@ -26,7 +26,7 @@ import type { SessionSearch } from '../panels/routes.ts';
 import { editRequest, RESEND_REQUEST } from '../RefusalHelp.tsx';
 import { SentQuotes } from '../ReplySelection.tsx';
 import { RunMessage } from '../RunMessage.tsx';
-import { RunResult } from '../RunResult.tsx';
+import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { TextAttachmentList } from '../TextAttachments.tsx';
 import { EntryStatus } from './EntryStatus.tsx';
@@ -332,6 +332,7 @@ export function RunCard({
   const t = useTranslations('Sessions');
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
   const name = number > 0 ? t('runNumber', { number }) : run.runId;
+  const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
       aria-label={name}
@@ -346,6 +347,7 @@ export function RunCard({
         sessionId={run.sessionId ?? null}
         live={!ended}
         listedPresence={runPresence(run, [], [])}
+        changesBelow={countsChangedFiles(result)}
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
         {...(harnesses
@@ -371,9 +373,9 @@ export function RunCard({
       />
       {ended && run.sessionId ? (
         <RunResult
+          result={result}
           sessionId={run.sessionId}
           runId={run.runId}
-          settled={run.status}
           held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
           runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
           onOpenBrief={() => onPanel('changes', { brief: true })}

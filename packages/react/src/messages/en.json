@@ -2538,7 +2538,6 @@
     "connectionLost": "The server cannot be reached, so run states are unknown. They are not assumed finished or cancelled.",
     "retry": "Try again",
     "reviewLoadFailed": "Couldn't load items to review.",
-    "checked": "Checked: {name} {state}",
     "notChecked": "Not checked",
     "intentShort": {
       "explain": "Question"
@@ -2876,13 +2875,6 @@
     "staleDecision": "for an earlier version",
     "decisionScope": "Decisions and applying use the whole conversation's changes.",
     "integrateHeading": "Apply to the folder",
-    "integrateNote": "Writes the approved contents into the project source folder, file by file. No commit or push. A file changed in the folder is not overwritten.",
-    "plan": "Plan applying the approved changes",
-    "planOutcome": {
-      "apply": "Will write",
-      "skip": "Already so",
-      "conflict": "Conflict: not written"
-    },
     "apply": "Apply {count, plural, one {# file} other {# files}}",
     "integrationState": {
       "applying": "Applying",
@@ -2894,24 +2886,10 @@
       "partlyReverted": "Partly reverted",
       "notReverted": "Not reverted: files changed since applying"
     },
-    "fileOutcome": {
-      "planned": "Planned",
-      "applied": "Written",
-      "skipped": "Already so",
-      "conflict": "Conflict",
-      "failed": "Failed",
-      "reverted": "Reverted",
-      "revert_conflict": "Not reverted: changed after applying",
-      "uncertain": "Unknown"
-    },
     "revert": "Revert",
-    "revertNote": "Only files still as applied are reverted.",
     "retrySend": "Check the same request",
     "sendUnconfirmed": "The request or its record could not be confirmed. Check the same request before sending another.",
     "modelsUnavailable": "Model connection information is not available yet. Check model settings before sending.",
-    "confirmRevert": "Revert applied files",
-    "confirmRevertNote": "Revert these files in the original folder. Files changed outside Corral since applying are kept. A checkpoint is saved before reverting.",
-    "cancelRevert": "Cancel",
     "tabReview": "Review",
     "changesViews": "Changes views",
     "selectedRun": "Selected run",
@@ -2963,6 +2941,7 @@
       "running": "Checking",
       "pass": "{count, plural, one {# check passed} other {# checks passed}}"
     },
+    "criteria": "{count, plural, one {# criterion} other {# criteria}}",
     "captures": "{count, plural, one {# capture pair} other {# capture pairs}}",
     "state": {
       "applying": "Applying to the original",
@@ -3042,7 +3021,7 @@
       "inherited": "inherited from the parent conversation",
       "outside_run": "outside a run",
       "unknown": "origin unknown",
-      "person": "applied by a person",
+      "person": "changed by a person",
       "restore": "changed by a restore"
     },
     "receiptFailed": "The apply record could not be read.",
@@ -5901,10 +5880,6 @@
       "changed": "{share} of pixels changed",
       "noneChanged": "No pixels changed",
       "sizesDiffer": "The two images differ in size, so no pixel share was counted."
-    },
-    "hero": {
-      "open": "Open Brief",
-      "newlyFailing": "{count, plural, one {# check newly failing} other {# checks newly failing}}"
     },
     "openConversation": "Open conversation",
     "copyLink": "Copy link to Brief",

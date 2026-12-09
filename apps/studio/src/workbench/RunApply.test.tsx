@@ -126,7 +126,7 @@ it('shows what stands out before the consent and keeps this run’s own files to
     (row) => row.textContent,
   );
   expect(rows).toEqual([
-    'clash.tsRunResult.conflict · RunResult.reason.original_changed',
+    'RunResult.outcome.conflictclash.tsRunResult.conflict · RunResult.reason.original_changed',
     'earlier.tsRunResult.action.write · RunResult.origin.run{"number":1}',
     'outside.tsRunResult.action.delete · RunResult.origin.outside_run',
   ]);
@@ -331,7 +331,7 @@ it.each([
 ] as const)(
   'a %s apply reads as what happened and offers only what can be done',
   async (state, files, line, rows, revertible) => {
-    const workspaces = server(wholeCopyPlan([planFile('b.ts', 'conflict')]));
+    const workspaces = server(wholeCopyPlan([planFile('same.ts', 'skip')]));
     workspaces.runIntegration.mockResolvedValue(applyReceipt(state, [...files]));
     const view = await mount(workspaces, {
       integrations: [{ operationId: 'cmd_1', runId: 'run_2', state }],
@@ -349,3 +349,24 @@ it.each([
     );
   },
 );
+
+it('a conflict the plan still lists is said once, by the plan, and the receipt keeps the ones it no longer lists', async () => {
+  const workspaces = server(wholeCopyPlan([planFile('b.ts', 'conflict')]));
+  workspaces.runIntegration.mockResolvedValue(
+    applyReceipt('conflict', [
+      { path: 'b.ts', action: 'write', outcome: 'conflict', reason: 'original_changed' },
+      { path: 'gone.ts', action: 'write', outcome: 'conflict', reason: 'original_changed' },
+    ]),
+  );
+  const view = await mount(workspaces, {
+    integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'conflict' }],
+  });
+  expect(view.querySelector('[data-testid="apply-outcomes"]')?.textContent).toBe(
+    'gone.tsRunResult.outcome.conflict · RunResult.reason.original_changed',
+  );
+  expect(
+    [...view.querySelectorAll('[data-testid="apply-plan"] li')].map((row) => row.textContent),
+  ).toEqual([
+    'RunResult.outcome.conflictb.tsRunResult.conflict · RunResult.reason.original_changed',
+  ]);
+});

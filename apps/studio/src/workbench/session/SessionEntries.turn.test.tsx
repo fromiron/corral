@@ -21,6 +21,7 @@ import { EntryCard, RunCard } from './SessionEntries.tsx';
 const fixture = vi.hoisted(() => ({
   store: null as unknown,
   editRequest: vi.fn(),
+  resultCountsFiles: false,
 }));
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({
@@ -47,6 +48,8 @@ vi.mock('../../pages/Workbench.tsx', () => ({
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('../RunResult.tsx', () => ({
+  useRunResult: () => null,
+  countsChangedFiles: () => fixture.resultCountsFiles,
   RunResult: ({
     sessionId,
     runId,
@@ -122,6 +125,7 @@ beforeEach(() => {
     },
   );
   fixture.editRequest.mockClear();
+  fixture.resultCountsFiles = false;
   const projection = emptyProjection('run_turn');
   projection.status = 'succeeded';
   projection.artifacts.answer = {
@@ -384,6 +388,45 @@ it('a run no request names reads like any turn: its status is said once, by the 
   const card = container.querySelector('section');
   expect(card?.getAttribute('aria-label')).toBe('Run #2');
   expect(card?.textContent).not.toContain((runs[1] as RunSummary).runId);
+});
+
+it('a finished run’s changes are counted once: by its result line when that counts files, by the tail otherwise', async () => {
+  const projection = emptyProjection('run_turn');
+  projection.status = 'succeeded';
+  projection.toolCalls.edit = {
+    toolCallId: 'edit',
+    executionId: 'lead',
+    name: 'edit',
+    status: 'requested',
+    phase: 'finished',
+    reason: null,
+  };
+  fixture.store = sessionStore({ runId: 'run_turn', projection });
+  const tail = async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanup.push(() => {
+      root.unmount();
+      container.remove();
+    });
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <RunCard
+            run={runs[1] as RunSummary}
+            number={2}
+            artifactMetadataVersion="run_turn"
+            onPanel={vi.fn()}
+          />
+        </IntlProvider>,
+      ),
+    );
+    return container.querySelector('[data-chat-part="tail"]')?.textContent ?? '';
+  };
+  expect(await tail()).toContain('1 change');
+  fixture.resultCountsFiles = true;
+  expect(await tail()).not.toContain('1 change');
 });
 
 it('a run whose record is not read yet is still said with its listed state, once', async () => {

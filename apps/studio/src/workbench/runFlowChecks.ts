@@ -1,5 +1,5 @@
 import type { VerificationReport } from '@corral/contracts';
-import type { RunFlowCheck } from '@corral/react/components';
+import { type RunFlowCheck } from '@corral/react/components';
 
 type CheckRecord = {
   verificationId: string;
