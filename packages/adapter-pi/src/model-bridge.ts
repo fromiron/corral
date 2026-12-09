@@ -76,9 +76,11 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
   let reportHandoff: ((id: string, status: ModelTransportStatus) => Promise<void>) | undefined;
   let outbox = Promise.resolve();
   const handlers: ((frame: unknown) => void)[] = [];
-  const stop = () => {
+  const stop = (reason: 'adapter_refused' | 'target_cancelled' = 'adapter_refused') => {
     stopped = true;
+    const unused = permit;
     permit = null;
+    if (unused) void reportHandoff?.(unused.modelCallId, reason).catch(() => undefined);
     active?.abort.abort();
     active?.payload?.(false);
     active?.responseAck?.();
@@ -97,7 +99,7 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
     channel.send(value);
     return Promise.resolve();
   };
-  channel.onExit(stop);
+  channel.onExit(() => stop());
   channel.onFrame((raw) => {
     if (!isBridge(raw)) {
       for (const handler of handlers) handler(raw);
@@ -283,7 +285,7 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
         permit = Permit.parse(raw);
         void sendOut({ ...(raw as object), apiKey: null });
       } else {
-        if (frame.type === 'cancel') stop();
+        if (frame.type === 'cancel') stop('target_cancelled');
         void sendOut(raw);
       }
     },

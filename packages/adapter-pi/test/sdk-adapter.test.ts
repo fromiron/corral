@@ -1903,7 +1903,7 @@ describe('SDK worker through the product adapter (H2)', () => {
     expect(run.credentials).not.toHaveBeenCalled();
   });
 
-  it.each(['refused', 'cancelled', 'accepted'] as const)(
+  it.each(['refused', 'cancelled', 'accepted', 'unknown'] as const)(
     'waits for the SDK payload before reporting the transport outcome (%s)',
     async (decision) => {
       const entered = new Gate();
@@ -1945,6 +1945,7 @@ describe('SDK worker through the product adapter (H2)', () => {
               );
               if (options?.signal?.aborted) throw new Error('fixture cancelled');
               dispatches.push('local send');
+              if (decision === 'unknown') throw new Error('connection lost without a response');
               await options?.onResponse?.({ status: 200, headers: {} }, model);
               stream.push({ type: 'done', reason: 'stop', message: answer });
             } catch {
@@ -1962,14 +1963,20 @@ describe('SDK worker through the product adapter (H2)', () => {
       release.open();
       await handle.waitForSettlement();
       expect(whilePreparing).toEqual([]);
-      expect(dispatches).toEqual(decision === 'accepted' ? ['local send'] : []);
-      expect(evidence).toEqual([
-        decision === 'accepted'
-          ? 'call_1'
-          : decision === 'cancelled'
-            ? 'call_1/target_cancelled'
-            : 'call_1/adapter_refused',
-      ]);
+      expect(dispatches).toEqual(
+        decision === 'accepted' || decision === 'unknown' ? ['local send'] : [],
+      );
+      expect(evidence).toEqual(
+        decision === 'unknown'
+          ? []
+          : [
+              decision === 'accepted'
+                ? 'call_1'
+                : decision === 'cancelled'
+                  ? 'call_1/target_cancelled'
+                  : 'call_1/adapter_refused',
+            ],
+      );
     },
   );
 

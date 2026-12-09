@@ -137,6 +137,23 @@ it('the host records the validated HTTP handoff before a response or worker ackn
   }
 });
 
+it('confirms an unused permit was not delivered when its worker cancels before opening transport', async () => {
+  const pair = memoryChannelPair();
+  const faux = createFauxCore({});
+  const source = vi.fn(faux.streamSimple);
+  const channel = modelBridgeChannel(pair.host, { model: faux.getModel(), streamFn: source });
+  const outcomes: string[] = [];
+  channel.onModelTransport?.(async (id, status) => {
+    outcomes.push(`${id}/${status}`);
+  });
+  channel.send({ type: 'permit', modelCallId: 'unused', apiKey: null, maxOutputTokens: 32 });
+  channel.send({ type: 'cancel', reason: 'stopped' });
+  pair.worker.kill();
+  await Promise.resolve();
+  expect(source).not.toHaveBeenCalled();
+  expect(outcomes).toEqual(['unused/target_cancelled']);
+});
+
 it('ignores a late onResponse after per-stream cancel so the next permit still runs', async () => {
   const { host, worker } = memoryChannelPair();
   const faux = createFauxCore({ provider: 'faux', models: [{ id: 'fixture', name: 'Fixture' }] });

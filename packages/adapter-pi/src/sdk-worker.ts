@@ -559,8 +559,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 directives.set(directive.directiveId, directive);
               permit = await prepare();
             }
-            if (permit.type !== 'permit' || cancelled || options?.signal?.aborted)
-              throw new Error('request refused');
+            if (permit.type !== 'permit') throw new Error('request refused');
             // Exactly the questions the routing input held; the host left out those present.
             const parentQuestions = permit.parentQuestions ?? [];
             if ((requestPurpose === 'turn' || requestPurpose === 'retry') && parentQuestions.length)
