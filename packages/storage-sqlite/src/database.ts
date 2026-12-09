@@ -1214,6 +1214,15 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
   },
   RUN_RESULT_MIGRATION,
   RUN_SCHEDULES_MIGRATION,
+  {
+    name: '0076_worktree_cleanup',
+    sql: `CREATE TABLE IF NOT EXISTS worktree_cleanup_receipts (
+      command_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+      session_id TEXT NOT NULL, copy_generation INTEGER NOT NULL CHECK(copy_generation > 0),
+      receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS cleanup_receipts_project ON worktree_cleanup_receipts(project_id);`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

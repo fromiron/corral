@@ -2693,6 +2693,43 @@ export interface WorktreeCommandView {
   updated_at: string;
 }
 
+export class WorktreeCleanupApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  settings(): Promise<import('@corral/contracts').WorktreeCleanupSettings> {
+    return this.http.json('/settings/worktree-cleanup');
+  }
+  save(
+    input: import('@corral/contracts').WorktreeCleanupSettings,
+  ): Promise<import('@corral/contracts').WorktreeCleanupSettings> {
+    return this.http.json('/settings/worktree-cleanup', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  }
+  remove(
+    projectId: string,
+    sessionId: string,
+    input: import('@corral/contracts').ReclaimWorktree,
+  ): Promise<import('@corral/contracts').WorktreeCleanupReceipt> {
+    return this.http.json(
+      '/projects/' +
+        encodeURIComponent(projectId) +
+        '/worktree-candidates/' +
+        encodeURIComponent(sessionId) +
+        '/remove',
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+  }
+  receipts(projectId: string): Promise<import('@corral/contracts').WorktreeCleanupReceipt[]> {
+    return this.http.json(
+      '/projects/' + encodeURIComponent(projectId) + '/worktree-cleanup/receipts',
+    );
+  }
+}
+
 export class ProjectAutomationApi {
   private readonly http: Http;
   constructor(options: HttpOptions) {
