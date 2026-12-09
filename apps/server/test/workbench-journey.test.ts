@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HarnessApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import {
+  HarnessApi,
+  ProjectAutomationApi,
+  RestCorralRepository,
+  WorkspacesApi,
+} from '@corral/client';
 import type { GitWriteCommand } from '@corral/contracts';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -124,6 +129,10 @@ fs.writeFileSync('deployment-result.json', JSON.stringify({
         },
       ],
     });
+    const automation = new ProjectAutomationApi(options);
+    const review = await automation.sharedConfig('default');
+    assert(review.diskHash && review.entries?.['check:check']?.inputs['check.mjs']);
+    await automation.trustSharedConfig('default', review.diskHash);
     const created = await repository.createSession({ projectId: 'default', title: 'Journey' });
     assert(created.ok);
     const sessionId = created.session.sessionId;
