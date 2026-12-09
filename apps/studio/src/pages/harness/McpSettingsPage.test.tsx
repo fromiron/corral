@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {ApiError} from '@corral/client';
 import type {
   ProjectMcpAddPreviewRequest,
   ProjectMcpAddReceipt,
@@ -62,6 +63,12 @@ const receipt: ProjectMcpAddReceipt = {
   previousDefault: base,
   projectDefault: { ...base, revision: 2, binding: role.binding },
 };
+const reviewCommand=['node','reviewed-entry.js'];
+const pinnedTree='e'.repeat(40);
+const scopedReview={state:'trusted',diskHash:'c'.repeat(64),trustedHash:'c'.repeat(64),entries:{'mcp:docs':{dynamic:true,valid:true}},pendingLaunches:[
+ {reviewRef:'wrong-ref',sessionId:'s1',entryKey:'mcp:docs',command:'other program',tree:'other tree',owner:{operationId:'other'},state:'pending'},
+ {reviewRef:'exact-ref',sessionId:'s1',entryKey:'mcp:docs',command:reviewCommand,tree:pinnedTree,owner:{operationId:'pending-probe'},commandId:'docs',digest:'d'.repeat(64),state:'pending'}]};
+const automation={reviewSharedConfig:vi.fn(async()=>scopedReview),trustReviewSharedConfig:vi.fn(async()=>scopedReview)};
 const api = {
   previewMcpAdd: vi.fn(async (_project: string, request: ProjectMcpAddPreviewRequest) => ({
     projectId: 'p1',
@@ -84,9 +91,9 @@ const api = {
 };
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({
-    harnesses: api,
+    harnesses: api,automation,
     mode: 'server',
-    repository: { list: async () => [], get: async () => null },
+    repository: { list: async () => [], get: async () => null,getSession:async()=>({projectId:'p1',sessionId:'s1'}) },
   }),
 }));
 vi.mock('../settings/SettingsPage.tsx', () => ({
@@ -143,6 +150,8 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
   vi.unstubAllGlobals();
   navigation.item = undefined;
+  api.mcpAddReceipts.mockResolvedValue({receipts:[]});
+  automation.reviewSharedConfig.mockResolvedValue(scopedReview);
   api.projectTools.mockImplementation(async () => config([]));
 });
 
@@ -270,4 +279,42 @@ it('refuses a configuration with credentials before preview and retries an uncer
   expect(api.addProjectMcp.mock.calls[0]?.[1].draft).toMatchObject({
     argv: ['docs-mcp', 'two words'],
   });
+});
+
+async function pressNamed(label:string,scope:ParentNode=document){
+  const b=[...scope.querySelectorAll<HTMLButtonElement>('button')].find(x=>x.textContent?.trim()===label || x.getAttribute('aria-label')===label);
+  expect(b,label).toBeTruthy();await act(async()=>b?.click());
+}
+async function savedReview(){
+  navigation.item='docs';api.projectTools.mockResolvedValue(SAVED);
+  api.mcpAddReceipts.mockResolvedValue({receipts:[{...receipt,state:'saved',reason:'needs_content_review'}]});
+  api.addProjectMcp.mockRejectedValueOnce(new ApiError(403,'REPOSITORY_TRUST_REQUIRED','content review',{reviewRef:'exact-ref',recovery:{kind:'review_repository_trust'}}));
+  const view=await open();
+  await pressNamed('Review content',view);
+  return view;
+}
+it('reviews only the returned launch reference and pinned tree, then resumes the same saved addition',async()=>{
+  const view=await savedReview();
+  const dialog=document.querySelector('[role=dialog]');
+  expect(dialog?.textContent).toContain('reviewed-entry.js');
+  expect(dialog?.textContent).toContain(pinnedTree);
+  expect(dialog?.textContent).toContain('pending-probe');
+  expect(dialog?.textContent).not.toContain('other program');
+  expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();
+  await pressNamed(messages.SharedConfig.dialog.trust,dialog??document);
+  expect(automation.trustReviewSharedConfig).toHaveBeenCalledExactlyOnceWith('s1','c'.repeat(64),{reviewRef:'exact-ref',decision:'approve'});
+  expect(api.addProjectMcp.mock.calls).toHaveLength(2);
+  expect(api.addProjectMcp.mock.calls[0]).toEqual(api.addProjectMcp.mock.calls[1]);
+  expect(api.addProjectMcp.mock.calls[1]?.[1].resumeOperationId).toBe(receipt.commandId);
+  expect(view.textContent).toContain('Ready for the next run');
+});
+it('refuses to substitute another pending launch when the returned review reference is gone',async()=>{
+  automation.reviewSharedConfig.mockResolvedValue({...scopedReview,pendingLaunches:[scopedReview.pendingLaunches[0]!]});
+  await savedReview();
+  const dialog=document.querySelector('[role=dialog]');
+  expect(dialog?.textContent).toContain(messages.SharedConfig.dialog.moved);
+  const approve=[...(dialog?.querySelectorAll<HTMLButtonElement>('button')??[])].find(b=>b.textContent===messages.SharedConfig.dialog.trust);
+  expect(approve?.disabled).toBe(true);
+  expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();
+  expect(api.addProjectMcp).toHaveBeenCalledTimes(1);
 });
