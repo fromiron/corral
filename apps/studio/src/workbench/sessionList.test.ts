@@ -9,6 +9,7 @@ import {
   sessionFacts,
   sessionGroups,
   sessionListState,
+  sessionLiveStates,
   sessionPresences,
 } from './sessionList.ts';
 
@@ -66,6 +67,29 @@ it('counts each waiting run of a session, not the session once', () => {
     run('asks', 'awaiting_user', '2026-11-02T00:00:00Z'),
   ];
   expect(needsYouCount([session('asks')], runs, [item('uncertain_terminal', 'asks')])).toBe(3);
+});
+
+it('takes the state of a run a view on screen follows over the list’s: the badge and the row change with that view, and its end is not held unless a queued request is about to start', () => {
+  const listed = run('open', 'awaiting_user', '2026-11-01T00:00:00Z');
+  const working = runPresence({ status: 'running' }, [], []);
+  const done = runPresence({ status: 'succeeded' }, [], []);
+  expect(needsYouCount([session('open')], [listed], [])).toBe(1);
+  expect(needsYouCount([session('open')], [listed], [], new Map([[listed.runId, working]]))).toBe(
+    0,
+  );
+  const state = (followed: Map<string, typeof done>, of = session('open')) =>
+    sessionLiveStates([of], [listed], followed).get('open');
+  expect(state(new Map())).toMatchObject({ presence: { kind: 'awaiting_user' }, unheld: false });
+  expect(state(new Map([[listed.runId, done]]))).toMatchObject({
+    presence: { kind: 'succeeded' },
+    unheld: true,
+  });
+  const queued = {
+    ...session('open'),
+    autoStart: true,
+    entries: [{ state: 'queued' }],
+  } as unknown as WorkSession;
+  expect(state(new Map([[listed.runId, done]]), queued)).toMatchObject({ unheld: false });
 });
 
 it('does not count a waiting run whose session the sidebar does not list', () => {

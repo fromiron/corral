@@ -2,7 +2,7 @@
 
 - 상태: implemented
 - 기준: [스펙](../product-contract.md) §4.1–4.2, §5, [팀 그래프 모델](team-graph.md), [기술 설계](../technical-design.md) §4, §13
-- 비목표: Loop·Decision의 **실행**(GraphRunner·검토 루프는 [기술 설계](../technical-design.md)), 실행 중 구조 변경, 사람이 정하는 노드 위치, 실행 기록을 편집기 캔버스에 겹쳐 보이기(실행은 [실행 기록 관찰](execution-monitor.md)에서 본다), 승인 단계를 넣는 패턴(격리 Join의 합류 승인 설정은 범위에 포함한다)
+- 비목표: Loop·Decision의 **실행**(GraphRunner·검토 루프는 [기술 설계](../technical-design.md)), 실행 중 구조 변경, 사람이 정하는 노드 위치, 실행 기록을 편집기 캔버스에 겹쳐 보이기(실행은 [실행 기록 관찰](execution-monitor.md)에서 본다), 승인 단계를 넣는 패턴(격리 Join의 분기 워크트리 설정은 범위에 포함한다)
 
 ## 사용자 관측 동작
 

@@ -104,17 +104,5 @@
       "subjectVersionId": "artifact_draft_v2"
     },
     "expectedControlRevision": 5
-  },
-  {
-    "schemaVersion": "0.1",
-    "commandId": "cmd_10",
-    "runId": "run_demo_01",
-    "type": "restart_task",
-    "payload": {
-      "taskId": "task_writer_01",
-      "previousExecutionId": "exec_writer_01",
-      "instruction": "정정한 기준으로 다시 진행한다."
-    },
-    "expectedControlRevision": 6
   }
 ]

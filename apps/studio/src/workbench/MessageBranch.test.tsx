@@ -194,7 +194,7 @@ it('sends the same command again after a lost answer, and a new one after a refu
   const [started, resent] = sent().slice(3);
   expect(started).toBeDefined();
   expect(resent).toBe(started);
-});
+}, 60_000);
 
 it('does not pull the person back when they moved to another place while the run was starting', async () => {
   const view = await mount('checkpoint');

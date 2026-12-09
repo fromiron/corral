@@ -55,11 +55,6 @@
     "status": "payload_schema_to_implement"
   },
   {
-    "type": "task.blocked",
-    "requiredContent": "cause,requiredUserAction",
-    "status": "payload_schema_to_implement"
-  },
-  {
     "type": "message.question_created",
     "requiredContent": "questionId,taskId,sender,targetRole,body,refs,deadline",
     "status": "payload_schema_to_implement"
@@ -143,6 +138,11 @@
     "type": "directive.attached",
     "requiredContent": "contextSnapshotId,modelCallId",
     "status": "payload_schema_to_implement"
+  },
+  {
+    "type": "directive.requeued",
+    "requiredContent": "directiveId,modelCallId,interruptDirectiveId",
+    "status": "implemented"
   },
   {
     "type": "directive.dispatched",
@@ -273,6 +273,11 @@
     "type": "output.finalized",
     "requiredContent": "artifactVersionIds,approvalId",
     "status": "payload_schema_to_implement"
+  },
+  {
+    "type": "workflow.default_selected",
+    "requiredContent": "activationId,site,action,reasonCode,nodeId,iterationId,splitActivationId,armIndex,attemptNo,controlRevision,evidenceRefs",
+    "status": "implemented"
   },
   {
     "type": "workflow.branch_selected",

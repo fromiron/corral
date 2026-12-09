@@ -39,7 +39,6 @@ export type ExecutionActivity = z.infer<typeof ExecutionActivity>;
 export const TaskStatus = z.enum([
   'queued',
   'in_progress',
-  'blocked',
   'submitted',
   'completed',
   'failed',

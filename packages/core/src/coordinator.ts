@@ -62,7 +62,7 @@ import {
   type InputBinding,
   isHarnessMcpTool,
   isWorkAgent,
-  JoinWorktreeChoice,
+  type JoinWorktreeChoice,
   type JoinWorktrees,
   LspQuery,
   MAX_FORK_SOURCES,
@@ -175,6 +175,7 @@ import { advisorRole, advisorRoleIds } from './advisor/tools.ts';
 import {
   canReadArtifactBody,
   canReleaseArtifactBodies,
+  defaultEvidenceIds,
   stepResult,
   stepResultIds,
 } from './artifact-retention.ts';
@@ -250,6 +251,7 @@ import { type RunStats, runStats } from './run-stats.ts';
 import {
   type BranchArm,
   BranchStopped,
+  FlowBranchFailure,
   type GraphRunner,
   type IterationRef,
   type LoopStop,
@@ -258,6 +260,7 @@ import {
   type RunnerResult,
   SequentialPlanRunner,
   type StepOutcome,
+  type StepRef,
 } from './runner.ts';
 import { isAsideRun } from './session-runs.ts';
 import {
@@ -357,6 +360,8 @@ type EventDraft = {
     executionId?: string;
     taskId?: string;
     commandId?: string;
+    eventId?: string;
+    causedByEventIds?: string[];
     conversationGrant?: { approval: ToolApprovalGrant; roleId: string };
   };
 }[RunEventType];
@@ -397,10 +402,27 @@ export interface DecisionInput {
   projection: RunProjection;
 }
 
+type DefaultPayload = EventPayload<'workflow.default_selected'>;
+type DefaultRefs = DefaultPayload['evidenceRefs'];
+type DefaultScope = Pick<
+  DefaultPayload,
+  | 'activationId'
+  | 'nodeId'
+  | 'iterationId'
+  | 'splitActivationId'
+  | 'armIndex'
+  | 'attemptNo'
+  | 'controlRevision'
+  | 'evidenceRefs'
+>;
+type DefaultChoice<T = DefaultPayload> = T extends DefaultScope
+  ? Omit<T, keyof DefaultScope>
+  : never;
+type DefaultDraft = Extract<EventDraft, { type: 'workflow.default_selected' }>;
 type WorkflowDecision = Pick<
   EventPayload<'workflow.branch_selected'>,
   'reasonCode' | 'evidenceRefs' | 'configRevision'
-> & { branch: string };
+> & { branch: string; defaultDraft?: DefaultDraft };
 
 /** Chooses a Decision branch. Reviews and approvals provide it in P5; tests script it. */
 export interface DecisionPolicy {
@@ -436,6 +458,10 @@ export interface OneShotCommandEnvironment {
  * a run may use file tools only when `available` says its session has one.
  */
 export interface FileTools {
+  verifiedBranchArms?(
+    runId: string,
+    splitId: string,
+  ): Promise<{ armIndex: number; treeHash: string }[]>;
   branchApplyReceipt?(runId: string, operationId: string): Receipt['joinApply'];
   stopBranchSetup?(runId: string, splitId?: string): Promise<void>;
   createBranchWorktrees?(runId: string, splitId: string, labels: string[]): Promise<void>;
@@ -458,7 +484,6 @@ export interface FileTools {
   prepareRun?(runId: string, freshContinuation?: boolean): Promise<void>;
   releaseRun?(runId: string, terminationConfirmed: boolean): void;
   stopRunServices?(runId: string): Promise<void>;
-  hasUnsettledCommand?(runId: string): boolean;
   worktreeScope?(sessionId: string): string | null;
   /**
    * What makes a copy's restore wait, as a refusal names it, or nothing. With `sharedDevelopment`
@@ -842,8 +867,8 @@ interface RecipeRun {
 interface LiveRun {
   continuationInputs?: ResolvedInput[];
   interruption?: { executionId: string; trigger: TransientInterruption };
-  branchesWaitingOnlyAt?: (splitIds: ReadonlySet<string>) => boolean;
   preparingSplits: Set<string>;
+  applyingJoins: Map<string, Promise<void>>;
   stepWorkspaces: Map<string, WorkspaceRef>;
   recipes: Map<string, RecipeRun>;
   runId: string;
@@ -917,6 +942,13 @@ interface LiveRun {
   limits: RunLimits;
   criteriaVersionId: string;
   pendingCriteriaVersionId: string | null;
+  stepArms: Map<string, BranchArm>;
+  executionArms: Map<string, BranchArm>;
+  losingArms: Set<string>;
+  confirmedStops: Map<string, FlowBranchFailure>;
+  confirming: Map<string, Promise<void>>;
+  rechecked: Set<string>;
+  repeatChecks: Map<string, Promise<LoopStop | null>>;
   nodePatches: Map<
     string,
     {
@@ -1213,11 +1245,6 @@ class ConversationGrantExpired extends ToolRefusal {
 export class Coordinator {
   private readonly queueSteering: CoordinatorDeps['queueSteering'];
   private readonly conversationGrants: ConversationGrants;
-  private readonly joinDecisions = new Map<
-    string,
-    { commandId: string; result: Promise<Receipt> }
-  >();
-
   private readonly admitExternalRoles: CoordinatorDeps['admitExternalRoles'];
   private readonly externalContinuationTarget: CoordinatorDeps['externalContinuationTarget'];
   private readonly importedHistory: CoordinatorDeps['importedHistory'];
@@ -3150,6 +3177,7 @@ export class Coordinator {
       stop: { aborted: false },
       activations: new Map(),
       preparingSplits: new Set(),
+      applyingJoins: new Map(),
       stepWorkspaces: new Map(),
       handles: new Map(),
       rounds: new Map(),
@@ -3181,6 +3209,13 @@ export class Coordinator {
       },
       criteriaVersionId: snapshot.criteriaVersionId,
       pendingCriteriaVersionId: null,
+      stepArms: new Map(),
+      executionArms: new Map(),
+      losingArms: new Set(),
+      confirmedStops: new Map(),
+      confirming: new Map(),
+      rechecked: new Set(),
+      repeatChecks: new Map(),
       nodePatches: new Map(),
       assignments: new Map(),
       executionOutcomes: new Map(),
@@ -3971,38 +4006,6 @@ export class Coordinator {
 
   // ── run commands ──────────────────────────────────────────────────────────
 
-  lendsSessionCopy(runId: string): boolean {
-    const run = this.live.get(runId);
-    if (
-      !run ||
-      run.stop.aborted ||
-      run.projection.status !== 'awaiting_user' ||
-      !run.branchesWaitingOnlyAt
-    )
-      return false;
-    if ([...this.joinDecisions.keys()].some((key) => key.startsWith(`${runId}/`))) return false;
-    if (
-      Object.values(run.advisors.schedule.advisors).some((slot) => slot.phase === 'reviewing') ||
-      Object.values(run.projection.executions).some((execution) => {
-        if (TERMINAL_EXECUTION_STATUSES.has(execution.status)) return false;
-        const betweenReviews =
-          execution.status === 'waiting_message' &&
-          execution.waitingOn?.reasonCode === 'advisor_between_reviews' &&
-          run.advisors.advisors.get(execution.nodeId)?.executionId === execution.executionId &&
-          run.advisors.schedule.advisors[execution.nodeId]?.phase === 'idle';
-        return !betweenReviews;
-      })
-    )
-      return false;
-    const splits = new Set<string>();
-    for (const id of run.approvals.keys()) {
-      const approval = run.projection.approvals[id];
-      if (approval?.status !== 'pending' || !approval.joinWorktrees) return false;
-      splits.add(approval.joinWorktrees.splitActivationId);
-    }
-    return run.branchesWaitingOnlyAt(splits) && this.files?.hasUnsettledCommand?.(runId) === false;
-  }
-
   private sessionWriterActive(run: LiveRun) {
     return Object.values(run.projection.executions).some((execution) => {
       if (execution.workspaceRef || TERMINAL_EXECUTION_STATUSES.has(execution.status)) return false;
@@ -4024,96 +4027,6 @@ export class Coordinator {
           ))
       );
     });
-  }
-
-  async submitWithEffects(raw: RunCommand): Promise<Receipt> {
-    const receipt = this.submit(raw);
-    if (raw.type === 'resolve_approval' && receipt.status === 'accepted') {
-      const pending = this.joinDecisions.get(raw.runId + '/' + raw.payload.approvalId);
-      if (pending?.commandId === raw.commandId) return pending.result;
-    }
-    return receipt;
-  }
-
-  private startJoinDecision(
-    command: ResolveApprovalCommand,
-    hash: string,
-    gate: JoinWorktrees,
-    choice: JoinWorktreeChoice,
-  ): Receipt {
-    const { runId, commandId } = command;
-    const { approvalId } = command.payload;
-    const key = runId + '/' + approvalId;
-    const validated = this.resolveApproval(command, hash, undefined, 'validate');
-    if (validated.status === 'rejected') return validated;
-    const accepted: Receipt = {
-      ...validated,
-      target: 'join:' + approvalId,
-      acceptedSeq: this.projectionOf(runId)?.lastSeq ?? null,
-    };
-    this.persist(() =>
-      this.store.putCommand({
-        scope: runId,
-        commandId,
-        runId,
-        payloadHash: hash,
-        receipt: accepted,
-        directiveId: null,
-      }),
-    );
-    const work = async () => {
-      try {
-        const current = () => {
-          const run = this.live.get(runId);
-          if (
-            !run ||
-            run.stop.aborted ||
-            !WORKING.has(run.projection.status) ||
-            (choice === 'apply_and_continue' &&
-              run.projection.controlRevision !== gate.controlRevision) ||
-            !run.approvals.has(approvalId)
-          )
-            throw new ToolRefusal('REVISION_CONFLICT', 'Join approval changed');
-          if (choice === 'continue_without_apply') return;
-          if (this.sessionWriterActive(run))
-            throw new ToolRefusal(
-              'REVISION_CONFLICT',
-              'another step can write the session working copy',
-            );
-        };
-        const apply = await this.files!.finishBranchJoin!(
-          runId,
-          gate,
-          choice,
-          'join_' + hashOf([runId, commandId]),
-          current,
-        );
-        return this.resolveApproval(command, hash, undefined, 'completed', apply);
-      } catch (error) {
-        const receipt = rejected(commandId, runId, {
-          code: error instanceof ToolRefusal ? error.code : 'REVISION_CONFLICT',
-          message:
-            error instanceof ToolRefusal ? error.message : 'Join apply could not be confirmed',
-        });
-        if (error instanceof JoinApplyRefusal) receipt.joinApply = error.result;
-        this.persist(() =>
-          this.store.settleJoinCommand({
-            scope: runId,
-            commandId,
-            runId,
-            payloadHash: hash,
-            receipt,
-            directiveId: null,
-          }),
-        );
-        return receipt;
-      } finally {
-        this.joinDecisions.delete(key);
-      }
-    };
-    const result = Promise.resolve().then(work);
-    this.joinDecisions.set(key, { commandId, result });
-    return accepted;
   }
 
   submit(raw: RunCommand): Receipt {
@@ -4159,14 +4072,7 @@ export class Coordinator {
           code: 'CAPABILITY_DENIED',
           message: "advice comes only from an advisor's advise tool",
         });
-      if (command.type === 'resolve_approval') {
-        const gate = this.projectionOf(command.runId)?.approvals[command.payload.approvalId]
-          ?.joinWorktrees;
-        const choice = JoinWorktreeChoice.safeParse(command.payload.routeId);
-        if (gate && choice.success && command.payload.decision === 'approve')
-          return this.startJoinDecision(command, payloadHash, gate, choice.data);
-        return this.resolveApproval(command, payloadHash);
-      }
+      if (command.type === 'resolve_approval') return this.resolveApproval(command, payloadHash);
       if (command.type === 'compact_context') return this.compactContext(command, payloadHash);
       if (command.type === 'answer_user') return this.answerUser(command, payloadHash);
       if (command.type === 'answer_extension_ui')
@@ -4200,13 +4106,8 @@ export class Coordinator {
           target:
             command.type === 'compact_context'
               ? `execution:${command.payload.executionId}`
-              : command.type === 'restart_task'
-                ? `task:${command.payload.taskId}`
-                : `run:${run.runId}`,
+              : `run:${run.runId}`,
           ...cancelReceiptFields(command),
-          ...(command.type === 'restart_task'
-            ? { restartInstructionAdded: command.payload.instruction !== undefined }
-            : {}),
           requestedBoundary: boundary,
           relatedEventIds: events.map((e) => e.eventId),
         };
@@ -4331,7 +4232,6 @@ export class Coordinator {
     if (run.projection.status === 'cancelling' && command.type !== 'cancel')
       return refuse('TARGET_TERMINAL', 'the run is cancelling');
     if (command.type === 'patch') return this.patch(run, command, payloadHash);
-    if (command.type === 'restart_task') return this.restart(run, command, payloadHash);
     if (command.type === 'set_breakpoints') return this.setBreakpoints(run, command, payloadHash);
     if (command.type === 'pause') {
       const current = run.projection.status;
@@ -4356,10 +4256,7 @@ export class Coordinator {
       const drafts: EventDraft[] = [];
       if (run.projection.status === 'paused' || run.projection.status === 'pausing') {
         const waiting =
-          run.approvals.size > 0 ||
-          run.userInputs.size > 0 ||
-          run.extensionUi.size > 0 ||
-          Object.values(run.projection.tasks).some((t) => t.status === 'blocked');
+          run.approvals.size > 0 || run.userInputs.size > 0 || run.extensionUi.size > 0;
         drafts.push(
           runState(run.projection.status, waiting ? 'awaiting_user' : 'running', 'resumed'),
         );
@@ -4400,7 +4297,10 @@ export class Coordinator {
               .at(-1);
     if (scope.kind !== 'run' && !target)
       return refuse('TARGET_NOT_FOUND', 'the cancellation target does not exist');
-    if (target && TERMINAL_EXECUTION_STATUSES.has(target.status))
+    if (
+      target &&
+      (TERMINAL_EXECUTION_STATUSES.has(target.status) || run.confirming.has(target.executionId))
+    )
       return refuse('TARGET_TERMINAL', 'the cancellation target has ended');
     // A run with only its last review left is not cancelled: its advisors alone stop, and the run
     // ends as it would have without the review (features/advisor.md).
@@ -4434,13 +4334,6 @@ export class Coordinator {
       drafts.push(
         runState(run.projection.status, 'cancelling', run.endReason ?? 'cancel_requested'),
       );
-    else if (
-      target &&
-      run.projection.tasks[target.taskId]?.status !== 'completed' &&
-      this.requiredTask(run, target.executionId) &&
-      !['pausing', 'paused'].includes(run.projection.status)
-    )
-      drafts.push(runState(run.projection.status, 'awaiting_user', 'required_task_cancelling'));
     for (const id of stopping) {
       const e = run.projection.executions[id];
       if (!e) continue;
@@ -4475,6 +4368,13 @@ export class Coordinator {
       'accepted',
       'safe_boundary',
     );
+    let releaseConfirmation: (() => void) | undefined;
+    if (target && !stopsRun) {
+      const confirmation = new Promise<void>((resolve) => {
+        releaseConfirmation = resolve;
+      });
+      for (const id of affected) run.confirming.set(id, confirmation);
+    }
     if (stopsRun) run.stop.aborted = true;
     for (const id of stopping) this.requestCancel(run, id, command.payload.reason);
     for (const [questionId, q] of run.questions)
@@ -4542,9 +4442,11 @@ export class Coordinator {
           )
         )
           return;
+        const confirmationEventId = this.ids.next('event');
         const confirmed: EventDraft[] = [
           {
             type: 'cancel.confirmed',
+            eventId: confirmationEventId,
             commandId: command.commandId,
             payload: {
               scope,
@@ -4565,23 +4467,60 @@ export class Coordinator {
           run.projection.tasks[target.taskId]?.status !== 'completed' &&
           this.requiredTask(run, target.executionId)
         ) {
-          confirmed.push({
-            type: 'task.blocked',
-            taskId: target.taskId,
-            payload: {
-              taskId: target.taskId,
-              cause: 'required_task_cancelled',
-              requiredUserAction: 'restart_or_cancel',
+          const child = !!target.parentExecutionId;
+          const draft = this.defaultDraft(
+            run,
+            target.nodeId,
+            target.iterationId,
+            child
+              ? {
+                  site: 'required_task',
+                  reasonCode: 'required_child_cancelled',
+                  action: 'return_cancelled',
+                  confirmationEventId,
+                }
+              : {
+                  site: 'required_task',
+                  reasonCode: 'required_task_stopped',
+                  action: 'stop_branch',
+                  confirmationEventId,
+                },
+            Object.values(run.projection.artifacts)
+              .filter((a) => a.authorExecutionId === target.executionId)
+              .map((a) => ({ kind: 'artifact', id: a.artifactVersionId })),
+            target.executionId,
+            [confirmationEventId],
+          );
+          confirmed.push(draft);
+          run.confirmedStops.set(
+            target.executionId,
+            new FlowBranchFailure(target.nodeId, 'required_task_stopped', draft.eventId!),
+          );
+        }
+        this.commit(run, confirmed, (events) => {
+          const record = this.store.getCommand(run.runId, command.commandId);
+          if (!record) throw new Error('missing accepted cancellation');
+          this.store.confirmCancelCommand({
+            ...record,
+            receipt: {
+              ...record.receipt,
+              status: 'applied',
+              relatedEventIds: [
+                ...record.receipt.relatedEventIds,
+                ...events.filter((e) => e.commandId === command.commandId).map((e) => e.eventId),
+              ],
             },
           });
-          if (!['pausing', 'paused'].includes(run.projection.status))
-            confirmed.push(
-              runState(run.projection.status, 'awaiting_user', 'required_task_cancelled'),
-            );
-        }
-        this.commit(run, confirmed);
+        });
       })
-      .catch(() => this.failRun(run, 'cancellation_cleanup_failed'));
+      .catch(() => this.failRun(run, 'cancellation_cleanup_failed'))
+      .finally(() => {
+        if (releaseConfirmation) {
+          for (const id of affected) run.confirming.delete(id);
+          releaseConfirmation();
+          this.wake(run);
+        }
+      });
     return receipt;
   }
 
@@ -4766,130 +4705,6 @@ export class Coordinator {
     return receipt;
   }
 
-  private restart(
-    run: LiveRun,
-    command: Extract<RunCommand, { type: 'restart_task' }>,
-    payloadHash: string,
-  ): Receipt {
-    const { taskId, previousExecutionId, instruction } = command.payload;
-    if (['pausing', 'paused'].includes(run.projection.status))
-      return this.refuseControl(command, payloadHash, {
-        code: 'RESTART_NOT_ALLOWED',
-        message: 'Resume the run before restarting this task',
-      });
-    const task = run.projection.tasks[taskId],
-      previous = run.projection.executions[previousExecutionId],
-      original = [...run.startInputs.values()].find(
-        (input) => input.taskId === taskId && input.attemptNo === 1,
-      ),
-      spec = original && run.assignments.get(original.executionId);
-    const parent = previous?.parentExecutionId
-      ? run.projection.executions[previous.parentExecutionId]
-      : null;
-    if (!task || !previous)
-      return this.refuseControl(command, payloadHash, {
-        code: 'TARGET_NOT_FOUND',
-        message: 'the task or execution does not exist',
-      });
-    if (
-      previous.taskId !== taskId ||
-      previous.status !== 'cancelled' ||
-      task.status !== 'blocked' ||
-      task.attemptCount !== previous.attemptNo ||
-      !spec ||
-      !parent ||
-      !this.currentQuestionOwner(run, parent.executionId, parent.attemptNo) ||
-      !(
-        (parent.status === 'waiting_children' &&
-          parent.waitingOn?.targetIds.includes(previousExecutionId)) ||
-        run.interruptedChildWaits.get(parent.executionId)?.has(taskId)
-      )
-    )
-      return this.refuseControl(command, payloadHash, {
-        code: 'RESTART_NOT_ALLOWED',
-        message: 'the parent must still be waiting for this cancelled current task',
-      });
-    const spawned = Object.values(run.projection.executions).filter(
-      (e) => e.parentExecutionId !== null,
-    ).length;
-    if (spawned + this.reservedItemSpawns(run) + 1 > run.limits.maxSpawns)
-      return this.refuseControl(command, payloadHash, {
-        code: 'LIMIT_REACHED',
-        message: 'the spawn attempt limit was reached',
-      });
-    const results = Object.values(run.projection.artifacts)
-      .filter((artifact) => artifact.authorExecutionId === previousExecutionId)
-      .map((artifact) => ({
-        name: 'previous_attempt_result',
-        kind: 'explicit_version' as const,
-        artifactVersionId: artifact.artifactVersionId,
-        text: this.store.getArtifactText(run.runId, artifact.artifactVersionId) ?? '',
-      }));
-    const inputs = [...original.inputs, ...results];
-    if (instruction !== undefined)
-      inputs.push({
-        name: 'restart_instruction',
-        kind: 'run_input',
-        artifactVersionId: null,
-        text: instruction,
-      });
-    const prepared = this.prepareExecution(run, {
-      ...spec,
-      taskId,
-      previousExecutionId,
-      attemptNo: previous.attemptNo + 1,
-      inputs,
-    });
-    for (const draft of prepared.drafts)
-      if (draft.type === 'task.attempt_assigned')
-        draft.payload.restartInstructionAdded = instruction !== undefined;
-    const waiting =
-      run.approvals.size > 0 ||
-      run.userInputs.size > 0 ||
-      run.extensionUi.size > 0 ||
-      Object.values(run.projection.tasks).some(
-        (t) => t.taskId !== taskId && t.status === 'blocked',
-      );
-    const receipt = this.controlReceipt(
-      run,
-      command,
-      payloadHash,
-      [
-        ...prepared.drafts,
-        ...(parent.status === 'waiting_children' && parent.waitingOn
-          ? [
-              {
-                type: 'execution.state_changed',
-                executionId: parent.executionId,
-                payload: {
-                  executionId: parent.executionId,
-                  from: parent.status,
-                  to: parent.status,
-                  activity: parent.activity,
-                  waitingOn: {
-                    ...parent.waitingOn,
-                    targetIds: parent.waitingOn.targetIds.map((id) =>
-                      id === previousExecutionId ? prepared.input.executionId : id,
-                    ),
-                  },
-                },
-              } satisfies EventDraft,
-            ]
-          : []),
-        runState(run.projection.status, waiting ? 'awaiting_user' : 'running', 'task_restarted'),
-      ],
-      'applied',
-      'immediate',
-    );
-    const outcome = this.launch(run, prepared);
-    void outcome.then(() => this.wake(run));
-    this.wake(run);
-    return receipt;
-  }
-
-  // ── advisors (features/advisor.md) ───────────────────────────────────────
-
-  /** Reads a commit for the advisors' schedule. It only reads: a failure never reaches the run. */
   private observeForAdvisors(run: LiveRun, events: readonly RunEvent[]) {
     const advisors = run.advisors;
     if (advisors.advisors.size === 0) return;
@@ -5851,27 +5666,6 @@ export class Coordinator {
   /** A steer receipt follows its directive: queued until a request carries it. */
   private currentReceipt(record: StoredCommand): Receipt {
     if (record.receipt.queuedSteering || record.receipt.secretResponse) return record.receipt;
-    if (
-      record.receipt.status === 'accepted' &&
-      record.runId &&
-      record.receipt.target.startsWith('join:')
-    ) {
-      if (this.live.has(record.runId)) return record.receipt;
-      const receipt = rejected(
-        record.commandId,
-        record.runId,
-        {
-          code: 'REVISION_CONFLICT',
-          message: 'the host stopped before confirming the Join decision',
-        },
-        record.receipt.target,
-      );
-      const result = this.files?.branchApplyReceipt?.(
-        record.runId,
-        'join_' + hashOf([record.runId, record.commandId]),
-      );
-      return result ? { ...receipt, joinApply: result } : receipt;
-    }
     if (!record.directiveId || !record.runId) {
       if (!record.runId || record.receipt.status !== 'accepted') return record.receipt;
       const events = this.store.readEvents(record.runId, 0);
@@ -6302,6 +6096,7 @@ export class Coordinator {
             )));
       const retained = [
         ...new Set([
+          ...defaultEvidenceIds(run.projection),
           ...(superseded ? [] : (run.projection.output?.artifactVersionIds ?? [])),
           ...(stepsSuperseded ? [] : stepResultIds(run.projection)),
         ]),
@@ -6373,7 +6168,7 @@ export class Coordinator {
       const { actor, conversationGrant: _grant, ...rest } = draft;
       const event = RunEvent.parse({
         schemaVersion: '0.1',
-        eventId: this.ids.next('event'),
+        eventId: draft.eventId ?? this.ids.next('event'),
         runId: run.runId,
         runSeq: projection.lastSeq + 1,
         recordedAt: this.clock.nowIso(),
@@ -6601,7 +6396,7 @@ export class Coordinator {
       });
   }
 
-  private failRun(run: LiveRun, reason: string) {
+  private failRun(run: LiveRun, reason: string, defaultEventId?: string) {
     const status = run.projection.status;
     if (TERMINAL_RUN_STATUSES.has(status)) return;
     if (this.storageError) {
@@ -6610,6 +6405,7 @@ export class Coordinator {
     }
     if (
       run.preparingSplits.size ||
+      run.applyingJoins.size ||
       this.serviceRuns.has(run) ||
       this.previewRuns.has(run) ||
       this.stoppingServices.has(run)
@@ -6619,7 +6415,7 @@ export class Coordinator {
         if (!TERMINAL_EXECUTION_STATUSES.has(execution.status))
           this.requestCancel(run, execution.executionId, 'run failed');
       void this.stopOwnedServices(run).then(
-        () => this.failRun(run, reason),
+        () => this.failRun(run, reason, defaultEventId),
         () => this.failRun(run, 'service_termination_unconfirmed'),
       );
       return;
@@ -6667,7 +6463,11 @@ export class Coordinator {
     this.wakeApprovalWaiters(run);
     this.wake(run);
     try {
-      this.commit(run, [...drafts, ...this.closeRounds(run), runState(status, 'failed', reason)]);
+      this.commit(run, [
+        ...drafts,
+        ...this.closeRounds(run),
+        runState(status, 'failed', reason, defaultEventId),
+      ]);
     } catch {
       // Storage is gone; the next start marks this run interrupted.
     }
@@ -6873,6 +6673,9 @@ export class Coordinator {
         // finalizeOutput already ended the run; reaching here still running is a runner bug.
         this.failRun(run, `runner_finished_without_output: ${result.outputNodeId}`);
         return;
+      case 'flow_stopped':
+        this.failRun(run, result.reasonCode, result.defaultEventId);
+        return;
       case 'failed': {
         const lost = run.interruption;
         if (
@@ -6917,16 +6720,117 @@ export class Coordinator {
     }
   }
 
+  private defaultDraft(
+    run: LiveRun,
+    nodeId: string,
+    iterationId: string | null,
+    choice: DefaultChoice,
+    evidenceRefs: DefaultRefs,
+    executionId?: string,
+    causes?: string[],
+    arm?: Pick<BranchArm, 'splitActivationId' | 'lineage'> & { armIndex: number | null },
+  ): DefaultDraft {
+    const execution = executionId ? run.projection.executions[executionId] : undefined;
+    const branch =
+      arm ?? (executionId ? run.executionArms.get(executionId) : run.stepArms.get(nodeId));
+    const prior =
+      causes ??
+      this.store
+        .readEvents(run.runId, 0)
+        .filter((e) => !executionId || e.executionId === executionId)
+        .slice(-1)
+        .map((e) => e.eventId);
+    return {
+      type: 'workflow.default_selected',
+      eventId: this.ids.next('event'),
+      causedByEventIds: prior,
+      ...(execution ? { executionId, taskId: execution.taskId } : {}),
+      payload: {
+        activationId:
+          'activation_' +
+          hashOf([
+            run.runId,
+            nodeId,
+            iterationId,
+            branch?.lineage ?? branch?.splitActivationId ?? null,
+            branch?.armIndex ?? null,
+            executionId ?? null,
+          ]),
+        nodeId,
+        iterationId,
+        splitActivationId: branch?.splitActivationId ?? null,
+        armIndex: branch?.armIndex ?? null,
+        attemptNo: execution?.attemptNo ?? null,
+        controlRevision: run.projection.controlRevision,
+        evidenceRefs,
+        ...choice,
+      } as DefaultPayload,
+    };
+  }
+
+  private stopDefault(run: LiveRun, draft: DefaultDraft): never {
+    if (draft.payload.action !== 'stop_branch') throw new Error('invalid branch outcome');
+    this.commit(run, [draft]);
+    throw new FlowBranchFailure(draft.payload.nodeId, draft.payload.reasonCode, draft.eventId!);
+  }
+
   private callbacksFor(run: LiveRun): RunnerCallbacks {
     const workspace = (nodeId: string, arm?: BranchArm) => {
-      if (arm)
-        run.stepWorkspaces.set(nodeId, { kind: 'run_arm_paddock', runId: run.runId, ...arm });
+      if (arm) run.stepArms.set(nodeId, arm);
+      else run.stepArms.delete(nodeId);
+      const space = arm?.workspace ?? (arm && !arm.lineage ? arm : undefined);
+      if (space)
+        run.stepWorkspaces.set(nodeId, {
+          kind: 'run_arm_paddock',
+          runId: run.runId,
+          splitActivationId: space.splitActivationId,
+          armIndex: space.armIndex,
+        });
       else run.stepWorkspaces.delete(nodeId);
     };
-    return {
-      observeBranches: (waitingOnlyAt) => {
-        run.branchesWaitingOnlyAt = waitingOnlyAt;
-      },
+    const abandon = async (
+      stopped: StepRef[],
+      loops: { loopId: string; no: number }[],
+      reason = 'another branch reached the Join first',
+    ) => {
+      const settling: Promise<unknown>[] = [];
+      for (const step of stopped) {
+        if (step.applyingSplit) {
+          const join = run.applyingJoins.get(step.applyingSplit);
+          if (join) settling.push(join.catch(() => {}));
+        }
+        if (step.creatingSplit && this.files?.stopBranchSetup)
+          settling.push(this.files.stopBranchSetup(run.runId, step.creatingSplit));
+        const round = this.openRoundOf(run, step.nodeId);
+        run.stoppedSteps.add(`${step.nodeId}@${round ?? '-'}`);
+        this.withdrawApprovals(run, step.nodeId);
+        for (const id of run.projection.nodeExecutions[step.nodeId] ?? []) {
+          const execution = run.projection.executions[id];
+          if (execution && !TERMINAL_EXECUTION_STATUSES.has(execution.status)) {
+            this.requestCancel(run, id, reason);
+            const outcome = run.executionOutcomes.get(id);
+            if (outcome && execution.workspaceRef?.kind === 'run_arm_paddock')
+              settling.push(outcome);
+          }
+        }
+      }
+      const drafts: EventDraft[] = [];
+      for (const { loopId, no } of loops) {
+        this.withdrawApprovals(run, loopId);
+        const round = run.rounds.get(loopId);
+        if (round?.no !== no) continue;
+        drafts.push(this.roundFinished(run, loopId, round.iterationId, 'cancelled'));
+        run.rounds.delete(loopId);
+        run.loopEntries.delete(loopId);
+      }
+      if (drafts.length) this.commit(run, drafts);
+      await Promise.all(settling);
+    };
+    const decisions = new Map<string, Promise<string | null>>();
+    const joins = new Map<string, Promise<void>>();
+    const roundEntries = new Map<string, Promise<void>>();
+    const callbacks: RunnerCallbacks = {
+      abandon,
       split: async (id, targets) => {
         run.preparingSplits.add(id);
         try {
@@ -7005,6 +6909,7 @@ export class Coordinator {
           }
         }
         this.commit(run, [
+          ...(decision.defaultDraft ? [decision.defaultDraft] : []),
           {
             type: 'workflow.branch_selected',
             payload: {
@@ -7024,9 +6929,15 @@ export class Coordinator {
             },
           },
         ]);
+        if (decision.defaultDraft?.payload.action === 'take_revise') run.rechecked.add(nodeId);
         return decision.branch;
       },
-      loopCheck: (loopId, no) => this.loopCheck(run, loopId, no),
+      loopCheck: (loopId, no) => {
+        const round = run.rounds.get(loopId);
+        const prior = round?.no === no ? run.repeatChecks.get(round.iterationId) : undefined;
+        if (prior) return prior;
+        return this.loopCheck(run, loopId, no);
+      },
       finalize: async (outputNodeId) => this.finalizeOutput(run, outputNodeId),
       loopEntered: async (loopId, no, arm) => {
         workspace(loopId, arm);
@@ -7135,69 +7046,126 @@ export class Coordinator {
       },
       joined: async (joinId, _iteration, stopped, loops, fork) => {
         const request = this.requestOf(run, joinId);
-        const settling: Promise<unknown>[] = [];
+        if (fork?.winningArmIndex != null) {
+          for (const branch of run.executionArms.values())
+            for (const arm of branch.lineage ?? [])
+              if (
+                arm.splitActivationId === fork.splitActivationId &&
+                arm.armIndex !== fork.winningArmIndex
+              )
+                run.losingArms.add(arm.splitActivationId + ':' + arm.armIndex);
+        }
         const join = run.plan.steps[joinId];
-        if (join?.kind !== 'join') throw new Error(`${joinId} is not a Join`);
-        for (const step of stopped) {
-          if (step.creatingSplit && this.files?.stopBranchSetup)
-            settling.push(this.files.stopBranchSetup(run.runId, step.creatingSplit));
-          const round = this.openRoundOf(run, step.nodeId);
-          run.stoppedSteps.add(`${step.nodeId}@${round ?? '-'}`);
-          this.withdrawApprovals(run, step.nodeId);
-          for (const id of run.projection.nodeExecutions[step.nodeId] ?? []) {
-            const execution = run.projection.executions[id];
-            if (execution && !TERMINAL_EXECUTION_STATUSES.has(execution.status)) {
-              this.requestCancel(run, id, 'another branch reached the Join first');
-              const outcome = run.executionOutcomes.get(id);
-              if (outcome && execution.workspaceRef?.kind === 'run_arm_paddock')
-                settling.push(outcome);
-            }
-          }
-        }
+        if (join?.kind !== 'join') throw new Error('invalid Join');
+        await abandon(stopped, loops);
         const drafts: EventDraft[] = [];
-        for (const { loopId, no } of loops) {
-          this.withdrawApprovals(run, loopId);
-          const round = run.rounds.get(loopId);
-          if (round?.no !== no) continue;
-          drafts.push(this.roundFinished(run, loopId, round.iterationId, 'cancelled'));
-          run.rounds.delete(loopId);
-          run.loopEntries.delete(loopId);
-        }
-        if (settling.length || fork?.isolated) {
-          if (drafts.length) this.commit(run, drafts.splice(0));
-          await Promise.all(settling);
-          await this.boundary(run);
-          if (run.stop.aborted || !WORKING.has(run.projection.status) || request.dropped())
-            throw new BranchStopped();
-        }
+        if (run.stop.aborted || request.dropped()) throw new BranchStopped();
         if (fork?.isolated) {
-          const gate = await this.files!.sealBranchWorktrees!(
-            run.runId,
-            fork.splitActivationId,
-            fork.winningArmIndex,
-            run.projection.controlRevision,
-            this.sessionWriterActive(run),
-          );
-          if (run.stop.aborted || request.dropped()) throw new BranchStopped();
-          const subject = 'join_' + hashOf(gate);
-          const approval = this.requestApproval(
-            run,
-            'route',
-            [subject],
-            undefined,
-            [
-              { id: 'apply_and_continue', label: '워크트리에 적용하고 계속' },
-              { id: 'continue_without_apply', label: '적용하지 않고 계속' },
-            ],
-            joinId,
-            gate,
-          );
-          if ((await approval.decision) === 'reject') {
-            if (!request.dropped() && !run.stop.aborted)
-              this.endRun(run, 'cancelled', 'Join worktrees rejected');
-            throw new BranchStopped();
+          const operationId = 'join_' + hashOf([run.runId, joinId, fork.splitActivationId]);
+          const current = () => {
+            if (
+              run.stop.aborted ||
+              request.dropped() ||
+              TERMINAL_RUN_STATUSES.has(run.projection.status)
+            )
+              throw new BranchStopped();
+          };
+          let gate: JoinWorktrees | undefined;
+          let apply: Receipt['joinApply'];
+          let arms: { armIndex: number; treeHash: string }[] = [];
+          try {
+            gate = await this.files!.sealBranchWorktrees!(
+              run.runId,
+              fork.splitActivationId,
+              fork.winningArmIndex,
+              run.projection.controlRevision,
+              this.sessionWriterActive(run),
+            );
+            current();
+            arms = gate.arms.map(({ armIndex, treeHash }) => ({ armIndex, treeHash }));
+            if (gate.canApply && gate.mergeStatus === 'clean') {
+              const revision = gate.controlRevision;
+              apply =
+                this.files?.branchApplyReceipt?.(run.runId, operationId) ??
+                (await this.files!.finishBranchJoin!(
+                  run.runId,
+                  gate,
+                  'apply_and_continue',
+                  operationId,
+                  () => {
+                    current();
+                    if (
+                      run.projection.controlRevision !== revision ||
+                      !WORKING.has(run.projection.status) ||
+                      this.sessionWriterActive(run)
+                    )
+                      throw new ToolRefusal('REVISION_CONFLICT', 'Join target or writer changed');
+                  },
+                ));
+            }
+          } catch (error) {
+            if (error instanceof BranchStopped) throw error;
+            apply =
+              error instanceof JoinApplyRefusal
+                ? error.result
+                : this.files?.branchApplyReceipt?.(run.runId, operationId);
           }
-          if (request.dropped() || run.stop.aborted) throw new BranchStopped();
+          if (this.files?.verifiedBranchArms)
+            arms = await this.files
+              .verifiedBranchArms(run.runId, fork.splitActivationId)
+              .catch(() => []);
+          await this.boundary(run);
+          current();
+          if (
+            apply?.state === 'applied' &&
+            (!gate?.mergedTreeHash ||
+              apply.operationId !== operationId ||
+              !apply.beforeCheckpointId)
+          )
+            apply = { operationId, beforeCheckpointId: null, state: 'uncertain' };
+          const facts = {
+            site: 'isolated_join' as const,
+            operationId,
+            winningArmIndex: fork.winningArmIndex,
+            mergeStatus: gate?.mergeStatus ?? 'indeterminate',
+            mergedTreeHash: gate?.mergedTreeHash ?? null,
+            recoverableArms: arms,
+            beforeCheckpointId: apply?.beforeCheckpointId ?? null,
+          };
+          const arm = {
+            splitActivationId: fork.splitActivationId,
+            armIndex: fork.winningArmIndex,
+          };
+          const detail: DefaultChoice =
+            apply?.state === 'applied'
+              ? {
+                  ...facts,
+                  reasonCode: 'join_applied',
+                  action: 'apply_and_continue',
+                  applyState: 'applied',
+                }
+              : {
+                  ...facts,
+                  reasonCode: !gate
+                    ? 'join_seal_unconfirmed'
+                    : gate.mergeStatus === 'conflict'
+                      ? 'join_conflict'
+                      : 'join_apply_unconfirmed',
+                  action: 'stop_branch',
+                  applyState: apply?.state ?? (gate?.canApply ? 'refused' : 'not_attempted'),
+                };
+          const draft = this.defaultDraft(
+            run,
+            joinId,
+            request.round,
+            detail,
+            [],
+            undefined,
+            undefined,
+            arm,
+          );
+          if (detail.action === 'stop_branch') this.stopDefault(run, draft);
+          drafts.push(draft);
         }
         drafts.push({
           type: 'workflow.joined',
@@ -7220,11 +7188,68 @@ export class Coordinator {
       },
       loopLeft: async (loopId, no, outcome) => {
         const round = run.rounds.get(loopId);
-        if (round?.no !== no) throw new Error(`Loop ${loopId} round ${no} is not open`);
+        if (round?.no !== no) {
+          const parent = this.openRoundOf(run, loopId);
+          const closed = run.projection.loopIterations[loopId]?.some((id) => {
+            const iteration = run.projection.iterations[id];
+            return (
+              iteration?.no === no &&
+              iteration.parentIterationId === parent &&
+              iteration.outcome === outcome
+            );
+          });
+          if (closed) return;
+          throw new Error(`Loop ${loopId} round ${no} is not open`);
+        }
         this.commit(run, [this.roundFinished(run, loopId, round.iterationId, outcome)]);
+        run.repeatChecks.delete(round.iterationId);
         run.rounds.delete(loopId);
         // Another round of this entry follows only a revise; anything else leaves the Loop.
         if (outcome !== 'revise') run.loopEntries.delete(loopId);
+      },
+    };
+    return {
+      ...callbacks,
+      loopEntered: (loopId, no, arm) => {
+        const key = hashOf([
+          loopId,
+          no,
+          this.openRoundOf(run, loopId),
+          arm?.lineage ?? arm ?? null,
+        ]);
+        const existing = roundEntries.get(key);
+        if (existing) return existing;
+        const entering = callbacks.loopEntered(loopId, no, arm);
+        roundEntries.set(key, entering);
+        return entering;
+      },
+      decide: (nodeId, iteration, arm) => {
+        if (iteration && run.rounds.get(iteration.loopId)?.no !== iteration.no)
+          return Promise.resolve(null);
+        const key = hashOf([
+          nodeId,
+          iteration,
+          this.openRoundOf(run, nodeId),
+          arm?.lineage ?? arm ?? null,
+        ]);
+        const existing = decisions.get(key);
+        if (existing) return existing;
+        const choice = callbacks.decide(nodeId, iteration, arm);
+        decisions.set(key, choice);
+        return choice;
+      },
+      joined: (nodeId, iteration, steps, loops, fork) => {
+        if (!fork) return callbacks.joined(nodeId, iteration, steps, loops);
+        const key = hashOf([nodeId, iteration, fork.splitActivationId]);
+        const existing = joins.get(key);
+        if (existing) return existing;
+        const pending = callbacks.joined(nodeId, iteration, steps, loops, fork);
+        const outcome = fork.isolated
+          ? pending.finally(() => run.applyingJoins.delete(fork.splitActivationId))
+          : pending;
+        if (fork.isolated) run.applyingJoins.set(fork.splitActivationId, outcome);
+        joins.set(key, outcome);
+        return outcome;
       },
     };
   }
@@ -7512,29 +7537,29 @@ export class Coordinator {
 
     // A request dropped while its chooser ran asks nothing.
     if (dropped()) return null;
-    const connected = node.routes.filter((r) => (step.branches[r.id] ?? []).length > 0);
-    if (connected.length === 0) throw new Error(`${nodeId} has no connected route to pick`);
-    const subjects = [
-      ...new Set([
-        ...prepared.input.inputs.flatMap((i) => (i.artifactVersionId ? [i.artifactVersionId] : [])),
-        ...(answerId ? [answerId] : []),
-      ]),
-    ];
-    const requested = this.requestApproval(
+    return this.stopDefault(
       run,
-      'route',
-      subjects.length > 0 ? subjects : [run.criteriaVersionId],
-      undefined,
-      connected.map((r) => ({ id: r.id, label: r.label })),
-      nodeId,
+      this.defaultDraft(
+        run,
+        nodeId,
+        iterationId,
+        {
+          site: 'router',
+          action: 'stop_branch',
+          reasonCode: 'router_unresolved',
+          connectedRouteIds: node.routes
+            .filter((r) => step.branches[r.id]?.length)
+            .map((r) => r.id),
+        },
+        [
+          ...prepared.input.inputs.flatMap((i) =>
+            i.artifactVersionId ? [{ kind: 'artifact' as const, id: i.artifactVersionId }] : [],
+          ),
+          ...evidence,
+        ],
+        prepared.input.executionId,
+      ),
     );
-    if ((await requested.decision) === 'reject') return null;
-    const picked = run.projection.approvals[requested.approvalId]?.routeId;
-    if (!picked) throw new Error(`route approval ${requested.approvalId} names no route`);
-    return choice(picked, 'human_route', [
-      { kind: 'approval', id: requested.approvalId },
-      ...evidence,
-    ]);
   }
 
   /**
@@ -7551,65 +7576,59 @@ export class Coordinator {
     if (node?.type !== 'decision' || node.mode !== 'check')
       throw new Error(`${nodeId} is no check`);
     const profile = run.snapshot.definition.roles[0]?.modelProfile ?? '';
-    let previous: AgentStartInput | undefined;
-    for (;;) {
-      const prepared = this.prepareExecution(run, {
+    const prepared = this.prepareExecution(run, {
+      nodeId,
+      iterationId,
+      parentExecutionId: null,
+      depth: 0,
+      assignment: { kind: 'scheduled' },
+      role: checkRole(profile),
+      given: [
+        {
+          name: CHECKS_INPUT,
+          kind: 'run_input',
+          artifactVersionId: null,
+          text: JSON.stringify(node.checkIds),
+        },
+      ],
+    });
+    this.commit(run, prepared.drafts);
+    await this.launch(run, prepared);
+    await this.boundary(run);
+    const { input } = prepared;
+    const task = run.projection.tasks[input.taskId];
+    const [summary] = task?.status === 'completed' ? task.submittedArtifactVersionIds : [];
+    const { verdict, reports } = this.checkVerdict(run, input, node.checkIds);
+    if (verdict)
+      return {
+        branch: verdict,
+        reasonCode: 'check_verdict',
+        evidenceRefs: [
+          ...reports.map((id) => ({ kind: 'check' as const, id })),
+          ...(summary ? [{ kind: 'artifact' as const, id: summary }] : []),
+        ],
+        configRevision: run.projection.controlRevision,
+      };
+    if (dropped()) return null;
+    return this.stopDefault(
+      run,
+      this.defaultDraft(
+        run,
         nodeId,
         iterationId,
-        parentExecutionId: null,
-        depth: 0,
-        assignment: { kind: 'scheduled' },
-        role: checkRole(profile),
-        given: [
-          {
-            name: CHECKS_INPUT,
-            kind: 'run_input',
-            artifactVersionId: null,
-            text: JSON.stringify(node.checkIds),
-          },
+        { site: 'check', action: 'stop_branch', reasonCode: 'check_unverified' },
+        [
+          ...reports.map((id) => ({ kind: 'check' as const, id })),
+          ...Object.values(run.projection.toolCalls).flatMap((c) =>
+            c.executionId === input.executionId && c.name === 'run_check' && c.resultRef
+              ? [{ kind: 'check_result' as const, id: c.resultRef }]
+              : [],
+          ),
+          ...(summary ? [{ kind: 'artifact' as const, id: summary }] : []),
         ],
-        ...(previous
-          ? {
-              taskId: previous.taskId,
-              previousExecutionId: previous.executionId,
-              attemptNo: previous.attemptNo + 1,
-              inputs: previous.inputs,
-            }
-          : {}),
-      });
-      this.commit(run, prepared.drafts);
-      await this.launch(run, prepared);
-      await this.boundary(run);
-      const { input } = prepared;
-      const task = run.projection.tasks[input.taskId];
-      const [summary] = task?.status === 'completed' ? task.submittedArtifactVersionIds : [];
-      const { verdict, reports } = this.checkVerdict(run, input, node.checkIds);
-      if (verdict)
-        return {
-          branch: verdict,
-          reasonCode: 'check_verdict',
-          evidenceRefs: [
-            ...reports.map((id) => ({ kind: 'check' as const, id })),
-            ...(summary ? [{ kind: 'artifact' as const, id: summary }] : []),
-          ],
-          configRevision: run.projection.controlRevision,
-        };
-      // A request dropped while its checks ran asks nothing.
-      if (dropped()) return null;
-      const requested = this.requestApproval(
-        run,
-        'check',
-        summary ? [summary] : [run.criteriaVersionId],
-        undefined,
-        undefined,
-        nodeId,
-      );
-      if ((await requested.decision) === 'reject') return null;
-      await this.boundary(run);
-      // A request dropped while the approved retry waited makes no next attempt.
-      if (dropped()) return null;
-      previous = input;
-    }
+        input.executionId,
+      ),
+    );
   }
 
   /**
@@ -7704,6 +7723,10 @@ export class Coordinator {
       this.commit(run, prepared.drafts);
       const outcome = await this.launch(run, prepared);
       const { input } = prepared;
+      const confirmation = run.confirming.get(input.executionId);
+      if (confirmation) await confirmation;
+      const cancelled = run.confirmedStops.get(input.executionId);
+      if (cancelled) throw cancelled;
       const ended = run.projection.executions[input.executionId];
       // Only a failure is retried: never a cancellation, an unconfirmed stop or a run that ended.
       if (outcome.ok || input.attemptNo > retries || ended?.status !== 'failed') return outcome;
@@ -7961,7 +7984,10 @@ export class Coordinator {
       model: JSON.parse(canonicalJson(model)) as ModelProfileSnapshot,
       depth: spec.depth,
       round: spec.iterationId ? (run.projection.iterations[spec.iterationId]?.no ?? null) : null,
-      criteriaVersionId: run.criteriaVersionId,
+      criteriaVersionId:
+        (spec.iterationId
+          ? run.projection.iterations[spec.iterationId]?.criteriaVersionId
+          : null) ?? run.criteriaVersionId,
       ...(run.snapshot.definition.planOwnerRoleId === role.id ? { teamPlanOwner: true } : {}),
       assignment: spec.assignment,
       ...(item ? { item } : {}),
@@ -8085,6 +8111,10 @@ export class Coordinator {
       input.images,
     );
     if (resolvedImages.length) input.images = resolvedImages;
+    const branch = spec.parentExecutionId
+      ? run.executionArms.get(spec.parentExecutionId)
+      : run.stepArms.get(spec.nodeId);
+    if (branch) run.executionArms.set(executionId, branch);
     run.startInputs.set(executionId, input);
     run.assignments.set(executionId, spec);
     input.taskBrief = {
@@ -8135,7 +8165,7 @@ export class Coordinator {
           iterationId: spec.iterationId,
           modelProfile: role.modelProfile,
           configRevision: patch?.revision ?? run.projection.controlRevision,
-          criteriaVersionId: run.criteriaVersionId,
+          criteriaVersionId: input.criteriaVersionId,
           ...(spec.assignment.kind === 'advisor' ? { advisor: true as const } : {}),
           ...(spec.startFiles !== undefined
             ? {
@@ -8278,11 +8308,14 @@ export class Coordinator {
     requiredSources?: ReadonlySet<string>,
   ): ResolvedInput[] {
     const { brief, criteria } = run.snapshot.definition.input;
+    const pinnedCriteria =
+      (iterationId ? run.projection.iterations[iterationId]?.criteriaVersionId : null) ??
+      run.criteriaVersionId;
     return bindings.flatMap((binding): ResolvedInput[] => {
       if (binding.kind === 'run_input') {
         const text =
           binding.name === 'criteria'
-            ? (this.store.getArtifactText(run.runId, run.criteriaVersionId) ?? criteria.join('\n'))
+            ? (this.store.getArtifactText(run.runId, pinnedCriteria) ?? criteria.join('\n'))
             : brief;
         return [{ name: binding.name, kind: 'run_input', artifactVersionId: null, text }];
       }
@@ -8316,8 +8349,17 @@ export class Coordinator {
           ? [{ name: binding.name, kind: binding.kind, artifactVersionId: versionId, text }]
           : [];
       });
-      if (!resolved.length && !binding.optional)
+      if (!resolved.length && !binding.optional) {
+        if (binding.kind === 'task_output') {
+          const stopped = this.cancelledSubmission(
+            run,
+            source,
+            iterationId ? (at) => this.sameRound(run, at, iterationId) : undefined,
+          );
+          if (stopped) throw stopped;
+        }
         throw new Error(`input "${binding.name}" (${binding.kind}) has no submitted version`);
+      }
       return resolved;
     });
   }
@@ -8427,6 +8469,24 @@ export class Coordinator {
   }
 
   /** The latest completed submission of a node, optionally within the rounds a predicate accepts. */
+  private lostExecution(run: LiveRun, id: string) {
+    return (
+      run.executionArms
+        .get(id)
+        ?.lineage?.some((arm) => run.losingArms.has(arm.splitActivationId + ':' + arm.armIndex)) ??
+      false
+    );
+  }
+  private cancelledSubmission(
+    run: LiveRun,
+    nodeId: string,
+    within?: (round: string | null) => boolean,
+  ) {
+    const latest = run.projection.nodeExecutions[nodeId]?.findLast(
+      (id) => !within || within(run.projection.executions[id]?.iterationId ?? null),
+    );
+    return latest ? run.confirmedStops.get(latest) : undefined;
+  }
   private submittedOutputOf(
     run: LiveRun,
     nodeId: string,
@@ -8439,6 +8499,8 @@ export class Coordinator {
       const execution = run.projection.executions[executionId];
       if (within && !within(execution?.iterationId ?? null)) continue;
       const task = run.projection.tasks[execution?.taskId ?? ''];
+      if (this.lostExecution(run, executionId)) continue;
+      if (run.confirmedStops.has(executionId)) return [];
       if (task?.status === 'completed') return task.submittedArtifactVersionIds;
     }
     return [];
@@ -8929,11 +8991,17 @@ export class Coordinator {
     await this.boundary(run);
     const output = run.snapshot.definition.nodes.find((n) => n.id === outputNodeId);
     if (output?.type !== 'output') throw new Error('plan references a missing output node');
-    const versions = output.inputBindings.flatMap((b) =>
-      b.kind === 'task_output'
-        ? this.submittedOutputOf(run, b.sourceNodeId ?? '', visible(b.sourceNodeId ?? ''))
-        : [],
-    );
+    const versions = output.inputBindings.flatMap((binding) => {
+      if (binding.kind !== 'task_output' || !binding.sourceNodeId) return [];
+      const source = binding.sourceNodeId;
+      const scope = visible(source);
+      const submitted = this.submittedOutputOf(run, source, scope);
+      if (!submitted.length && !binding.optional) {
+        const stopped = this.cancelledSubmission(run, source, scope);
+        if (stopped) throw stopped;
+      }
+      return submitted;
+    });
     if (versions.length === 0) throw new Error('output has no submitted version');
     const requiredCandidates = this.checkRequiredOutputReviews(
       run,
@@ -9032,11 +9100,66 @@ export class Coordinator {
     });
     if (mode === 'rule') {
       const p = run.projection;
-      // An advisor's Task is not one of the run's required tasks.
-      const required = Object.values(p.tasks).filter((t) => !run.advisors.advisors.has(t.nodeId));
-      const unfinished = required.some(
-        (t) => t.status !== 'completed' && !TERMINAL_TASK.has(t.status),
+      const sources =
+        node?.type === 'decision'
+          ? node.inputBindings.flatMap((binding) =>
+              binding.kind === 'task_output' && binding.sourceNodeId && !binding.optional
+                ? [binding.sourceNodeId]
+                : [],
+            )
+          : [];
+      const currentArm = run.stepArms.get(nodeId);
+      const visible = (id: string) => {
+        const execution = p.executions[id];
+        if (!execution || !this.requiredTask(run, id) || this.lostExecution(run, id)) return false;
+        if (round && !this.sameRound(run, execution.iterationId, round)) return false;
+        const lineage = run.executionArms.get(id)?.lineage;
+        return !currentArm?.lineage?.some((scope) =>
+          lineage?.some(
+            (other) =>
+              other.splitActivationId === scope.splitActivationId &&
+              other.armIndex !== scope.armIndex,
+          ),
+        );
+      };
+      const producers = new Set<string>();
+      for (const [source, attempts] of Object.entries(p.nodeExecutions)) {
+        if (sources.length && !sources.includes(source)) continue;
+        const current = attempts.findLast(
+          (id) => visible(id) && (sources.length > 0 || !p.executions[id]?.parentExecutionId),
+        );
+        if (current) producers.add(current);
+      }
+      const required = Object.values(p.tasks).filter((task) => {
+        const id = this.latestTaskExecution(run, task.taskId);
+        if (!id || !visible(id)) return false;
+        for (
+          let owner = p.executions[id];
+          owner;
+          owner = owner.parentExecutionId ? p.executions[owner.parentExecutionId] : undefined
+        ) {
+          if (producers.has(owner.executionId)) return true;
+        }
+        return false;
+      });
+      const scope = round ? (at: string | null) => this.sameRound(run, at, round) : undefined;
+      const missing = sources.filter(
+        (source) => !this.submittedOutputOf(run, source, scope).length,
       );
+      const unfinished =
+        missing.length > 0 ||
+        required.some((t) => t.status !== 'completed' || !t.submittedArtifactVersionIds.length);
+      const step = run.plan.steps[nodeId];
+      if (unfinished && step?.kind === 'decision' && !step.branches.no?.length) {
+        const stopped =
+          required
+            .map((t) => run.confirmedStops.get(this.latestTaskExecution(run, t.taskId) ?? ''))
+            .find((cause) => cause !== undefined) ??
+          missing
+            .map((source) => this.cancelledSubmission(run, source, scope))
+            .find((cause) => cause !== undefined);
+        if (stopped) throw stopped;
+      }
       return choice(
         unfinished ? 'no' : 'yes',
         unfinished ? 'tasks_unfinished' : 'required_tasks_completed',
@@ -9073,7 +9196,6 @@ export class Coordinator {
         'user_action',
         [...submittedTo(bindings), ...(review ? [review] : [])],
         undefined,
-        undefined,
         nodeId,
       );
       return choice(await requested.decision, 'human_approval', [
@@ -9099,7 +9221,7 @@ export class Coordinator {
       );
       const reviews = [recorded, ...bound.slice(1).map((id) => this.recordReview(run, id))];
       if (
-        run.pendingCriteriaVersionId ||
+        recorded.criteriaVersionId !== (run.pendingCriteriaVersionId ?? run.criteriaVersionId) ||
         !candidates.length ||
         !reviews.length ||
         candidates.some((id) => !reviews.some((r) => r.targetVersionId === id)) ||
@@ -9169,49 +9291,59 @@ export class Coordinator {
         ],
       );
     }
-    if (run.pendingCriteriaVersionId) {
-      const requested = this.requestApproval(
-        run,
-        'user_action',
-        [recorded.targetVersionId, reviewVersionId],
-        undefined,
-        undefined,
-        nodeId,
-      );
-      return choice(
-        (await requested.decision) === 'approve' ? 'revise' : 'reject',
-        'criteria_changed',
-        [
-          { kind: 'review', id: reviewVersionId },
-          { kind: 'artifact', id: recorded.targetVersionId },
-          { kind: 'approval', id: requested.approvalId },
-        ],
-      );
+    const refs = [
+      { kind: 'review' as const, id: reviewVersionId },
+      { kind: 'artifact' as const, id: recorded.targetVersionId },
+    ];
+    const newest = () => run.pendingCriteriaVersionId ?? run.criteriaVersionId;
+    if (
+      recorded.valid &&
+      recorded.criteriaVersionId === newest() &&
+      recorded.verdict !== 'inconclusive'
+    )
+      return choice(recorded.verdict, 'review_verdict', refs);
+    const step = run.plan.steps[nodeId],
+      loopId = step?.loopId;
+    const owning = loopId ? run.rounds.get(loopId) : undefined;
+    const repeat =
+      step?.kind === 'decision' &&
+      step.branches.revise?.length === 1 &&
+      step.branches.revise[0]?.nodeId === loopId &&
+      step.branches.revise[0]?.port === 'repeat';
+    let mayRepeat = !!(recorded.valid && repeat && owning && !run.rechecked.has(nodeId));
+    if (mayRepeat && owning && loopId) {
+      const checked = this.loopCheck(run, loopId, owning.no);
+      mayRepeat = (await checked) === null;
+      if (dropped()) throw new BranchStopped();
+      if (mayRepeat) run.repeatChecks.set(owning.iterationId, checked);
     }
-    if (recorded.verdict !== 'inconclusive')
-      return choice(recorded.verdict, 'review_verdict', [
-        { kind: 'review', id: reviewVersionId },
-        { kind: 'artifact', id: recorded.targetVersionId },
-      ]);
-    // Not a usable verdict: the person decides whether the draft goes on.
-    const requested = this.requestApproval(
+    const changed = recorded.valid && recorded.criteriaVersionId !== newest();
+    const site = changed ? 'criteria' : 'review';
+    const evidence: DefaultRefs = changed
+      ? [
+          ...refs,
+          { kind: 'criteria_before', id: recorded.criteriaVersionId },
+          { kind: 'criteria_after', id: newest() },
+        ]
+      : refs;
+    const detail: DefaultChoice = mayRepeat
+      ? site === 'criteria'
+        ? { site, reasonCode: 'criteria_recheck_once', action: 'take_revise' }
+        : { site, reasonCode: 'review_recheck_once', action: 'take_revise' }
+      : site === 'criteria'
+        ? { site, reasonCode: 'criteria_unverified', action: 'stop_branch' }
+        : { site, reasonCode: 'review_unverified', action: 'stop_branch' };
+    if (dropped()) throw new BranchStopped();
+    const draft = this.defaultDraft(
       run,
-      'user_action',
-      [recorded.targetVersionId, reviewVersionId],
-      undefined,
-      undefined,
       nodeId,
+      round,
+      detail,
+      evidence,
+      run.projection.artifacts[reviewVersionId]?.authorExecutionId,
     );
-    const approved = (await requested.decision) === 'approve';
-    return choice(
-      approved ? (run.pendingCriteriaVersionId ? 'revise' : 'pass') : 'reject',
-      run.pendingCriteriaVersionId ? 'criteria_changed' : 'inconclusive_review_approval',
-      [
-        { kind: 'review', id: reviewVersionId },
-        { kind: 'artifact', id: recorded.targetVersionId },
-        { kind: 'approval', id: requested.approvalId },
-      ],
-    );
+    if (detail.action === 'stop_branch') return this.stopDefault(run, draft);
+    return { ...choice('revise', detail.reasonCode, refs), defaultDraft: draft };
   }
 
   /** Validates a submitted review against what its reviewer was given. */
@@ -9220,7 +9352,9 @@ export class Coordinator {
     const reviewed = (run.inputsByExecution.get(author) ?? []).flatMap((i) =>
       i.artifactVersionId ? [i.artifactVersionId] : [],
     );
-    const criteriaVersionId = run.criteriaVersionId;
+    const criteriaVersionId =
+      run.startInputs.get(author)?.criteriaVersionId ?? run.criteriaVersionId;
+    const newest = run.pendingCriteriaVersionId ?? run.criteriaVersionId;
     const text = this.store.getArtifactText(run.runId, reviewVersionId) ?? '';
     let parsed: ReturnType<typeof ReviewArtifact.safeParse> | null = null;
     try {
@@ -9275,6 +9409,7 @@ export class Coordinator {
     const review = problem || !parsed?.success ? null : parsed.data;
     const payload = {
       reviewVersionId,
+      valid: !!review,
       ...(design ? { design } : {}),
       targetVersionId: review?.targetArtifactVersionId ?? reviewed[0] ?? reviewVersionId,
       criteriaVersionId,
@@ -9292,13 +9427,13 @@ export class Coordinator {
     };
     this.commit(run, [
       { type: 'review.recorded', payload },
-      ...(run.pendingCriteriaVersionId
+      ...(criteriaVersionId !== newest
         ? [
             {
               type: 'review.stale' as const,
               payload: {
                 reviewVersionId,
-                newCriteriaVersionId: run.pendingCriteriaVersionId,
+                newCriteriaVersionId: newest,
                 cause: 'criteria_changed',
               },
             },
@@ -9322,10 +9457,8 @@ export class Coordinator {
       body: string;
       secretRequest?: SecretRequest;
     },
-    routes?: EventPayload<'approval.requested'>['routes'],
     /** The step that waits on it, so stopping that step's branch can withdraw it. */
     step?: string,
-    joinWorktrees?: JoinWorktrees,
   ): { approvalId: string; decision: Promise<'approve' | 'reject'> } {
     const approvalId = request?.secretRequest?.requestId ?? this.ids.next('approval');
     if (step) {
@@ -9350,9 +9483,7 @@ export class Coordinator {
               : (run.pendingCriteriaVersionId ?? run.criteriaVersionId),
             ...(request ? { tool: request.tool } : {}),
             ...(request?.secretRequest ? { secretRequest: request.secretRequest } : {}),
-            ...(routes ? { routes } : {}),
-            ...(joinWorktrees ? { joinWorktrees } : {}),
-            ...((kind === 'breakpoint' || joinWorktrees) && step ? { nodeId: step } : {}),
+            ...(kind === 'breakpoint' && step ? { nodeId: step } : {}),
           },
         },
         ...(request && ['paused', 'pausing'].includes(run.projection.status)
@@ -9396,7 +9527,6 @@ export class Coordinator {
       inputs.length
         ? [...new Set(inputs)]
         : [run.pendingCriteriaVersionId ?? run.criteriaVersionId],
-      undefined,
       undefined,
       nodeId,
     );
@@ -9470,11 +9600,7 @@ export class Coordinator {
       const resume = run.approvals.get(approvalId);
       if (!resume || run.projection.approvals[approvalId]?.status !== 'pending') continue;
       run.approvals.delete(approvalId);
-      const waiting =
-        run.approvals.size > 0 ||
-        run.userInputs.size > 0 ||
-        run.extensionUi.size > 0 ||
-        Object.values(run.projection.tasks).some((t) => t.status === 'blocked');
+      const waiting = run.approvals.size > 0 || run.userInputs.size > 0 || run.extensionUi.size > 0;
       this.commit(run, [
         {
           type: 'approval.resolved',
@@ -9769,8 +9895,7 @@ export class Coordinator {
         run.projection.status === 'awaiting_user' &&
         !run.approvals.size &&
         !run.extensionUi.size &&
-        !run.userInputs.size &&
-        !Object.values(run.projection.tasks).some((task) => task.status === 'blocked')
+        !run.userInputs.size
       )
         drafts.push(runState('awaiting_user', 'running', 'tool_approval_closed'));
       if (drafts.length) this.commit(run, drafts);
@@ -10101,8 +10226,6 @@ export class Coordinator {
     command: ResolveApprovalCommand,
     payloadHash: string,
     secretResponse?: SecretResponseRecord,
-    joinPhase?: 'validate' | 'completed',
-    joinApply?: Receipt['joinApply'],
   ): Receipt {
     const { runId } = command;
     const { approvalId, decision, subjectVersionId, routeId } = command.payload;
@@ -10117,13 +10240,9 @@ export class Coordinator {
       runId,
       directiveId: null,
     });
-    const save = (entry: StoredCommand) =>
-      joinPhase === 'completed'
-        ? this.store.settleJoinCommand(entry)
-        : this.store.putCommand(entry);
+    const save = (entry: StoredCommand) => this.store.putCommand(entry);
     const refuse = (error: CommandError): Receipt => {
       const receipt = rejected(command.commandId, runId, error, `approval:${approvalId}`);
-      if (joinApply) receipt.joinApply = joinApply;
       this.persist(() => save(record(receipt)));
       return receipt;
     };
@@ -10164,33 +10283,8 @@ export class Coordinator {
         message: `approval ${approvalId} is for ${approval.subjectVersionIds[0]}, not ${subjectVersionId}`,
       });
     }
-    // A route approval is approved by naming one of its routes; nothing else names a route.
-    const picksRoute = approval.kind === 'route' && decision === 'approve';
-    if (
-      picksRoute ? !approval.routes?.some((route) => route.id === routeId) : routeId !== undefined
-    )
-      return refuse({
-        code: 'SCHEMA_INVALID',
-        message: picksRoute
-          ? `approve ${approvalId} by naming one of its routes`
-          : `approval ${approvalId} takes no route`,
-      });
-    if (approval.joinWorktrees) {
-      if (joinPhase !== 'completed' && this.joinDecisions.has(runId + '/' + approvalId))
-        return refuse({ code: 'REVISION_CONFLICT', message: 'Join apply in progress' });
-      if (decision === 'approve' && !JoinWorktreeChoice.safeParse(routeId).success)
-        return refuse({ code: 'SCHEMA_INVALID', message: 'choose how to continue the Join' });
-      if (
-        routeId === 'apply_and_continue' &&
-        (!joinPhase ||
-          approval.joinWorktrees.mergeStatus !== 'clean' ||
-          approval.joinWorktrees.controlRevision !== run.projection.controlRevision)
-      )
-        return refuse({
-          code: 'REVISION_CONFLICT',
-          message: 'Join apply requires a current clean merge',
-        });
-    }
+    if (routeId !== undefined)
+      return refuse({ code: 'SCHEMA_INVALID', message: 'This approval has no route choice' });
     const toolCall =
       !approval.secretRequest && approval.tool?.purpose === 'tool' && decision === 'approve';
     if (
@@ -10201,16 +10295,6 @@ export class Coordinator {
         code: 'SCHEMA_INVALID',
         message: 'This approval does not offer the conversation scope',
       });
-    if (joinPhase === 'validate')
-      return {
-        commandId: command.commandId,
-        runId,
-        status: 'accepted',
-        acceptedSeq: null,
-        target: 'approval:' + approvalId,
-        requestedBoundary: 'immediate',
-        relatedEventIds: [],
-      };
     this.commit(
       run,
       [
@@ -10224,7 +10308,6 @@ export class Coordinator {
             actor: USER.id,
             subjectVersionIds: approval.subjectVersionIds,
             ...(secretResponse ? { secretResponse } : {}),
-            ...(picksRoute && routeId ? { routeId } : {}),
             ...(toolCall ? { scope: command.payload.scope ?? 'once' } : {}),
           },
         },
@@ -10233,10 +10316,7 @@ export class Coordinator {
           : [
               runState(
                 run.projection.status,
-                run.approvals.size > 1 ||
-                  run.extensionUi.size > 0 ||
-                  run.userInputs.size > 0 ||
-                  Object.values(run.projection.tasks).some((t) => t.status === 'blocked')
+                run.approvals.size > 1 || run.extensionUi.size > 0 || run.userInputs.size > 0
                   ? 'awaiting_user'
                   : 'running',
                 'approval_resolved',
@@ -10250,7 +10330,6 @@ export class Coordinator {
             commandId: command.commandId,
             runId,
             status: secretResponse ? 'accepted' : 'applied',
-            ...(joinApply ? { joinApply } : {}),
             ...(secretResponse ? { secretResponse } : {}),
             acceptedSeq: first?.runSeq ?? null,
             target: `approval:${approvalId}`,
@@ -10400,6 +10479,7 @@ export class Coordinator {
     }
     if (
       run.preparingSplits.size ||
+      run.applyingJoins.size ||
       this.serviceRuns.has(run) ||
       this.previewRuns.has(run) ||
       this.stoppingServices.has(run)
@@ -10420,6 +10500,7 @@ export class Coordinator {
   /** Run-owned services outlive a tool call, but never a pause or confirmed Run ending. */
   private async stopOwnedServices(run: LiveRun): Promise<void> {
     await Promise.all([
+      ...[...run.applyingJoins.values()].map((join) => join.catch(() => {})),
       ...(run.preparingSplits.size ? [this.files?.stopBranchSetup?.(run.runId)] : []),
       this.stopCommandAndPreviewServices(run),
     ]);
@@ -10502,8 +10583,7 @@ export class Coordinator {
     if (
       run.projection.status === 'awaiting_user' &&
       run.extensionUi.size + run.userInputs.size === 1 &&
-      !run.approvals.size &&
-      !Object.values(run.projection.tasks).some((task) => task.status === 'blocked')
+      !run.approvals.size
     )
       drafts.push(runState('awaiting_user', 'running', 'extension_ui_closed'));
     return drafts;
@@ -10967,8 +11047,12 @@ export class Coordinator {
   ): AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
-    let lastCall: { modelCallId: string; contextSnapshotId: string; effectId: string } | null =
-      null;
+    let lastCall: {
+      modelCallId: string;
+      contextSnapshotId: string;
+      effectId: string;
+      preparedSeq: number;
+    } | null = null;
     let partialWriter: PartialOutputWriter | undefined;
     let harnessState: 'unloaded' | 'loaded' | 'simulated' | 'failed' = 'unloaded';
     let toolsRevision = 1;
@@ -12526,7 +12610,7 @@ export class Coordinator {
             )
             .flatMap((d) => (d ? [delivered(d, (id) => this.advisorName(run, id))] : []));
           const directiveIds = queued.map((d) => d.directiveId);
-          this.commit(run, [
+          const preparedEvents = this.commit(run, [
             ...(record
               ? [
                   {
@@ -12582,7 +12666,12 @@ export class Coordinator {
               },
             },
           ]);
-          lastCall = { modelCallId, contextSnapshotId, effectId };
+          lastCall = {
+            modelCallId,
+            contextSnapshotId,
+            effectId,
+            preparedSeq: preparedEvents.at(-1)!.runSeq,
+          };
           this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
           return {
             modelCallId,
@@ -12612,15 +12701,40 @@ export class Coordinator {
           TERMINAL_RUN_STATUSES.has(run.projection.status)
         )
           return;
+        const preparedSeq = lastCall.preparedSeq;
+        const interrupt =
+          !run.cancelRequested.has(executionId) &&
+          run.projection.directiveOrder
+            .map((id) => run.projection.directives[id])
+            .findLast(
+              (d) =>
+                d?.targetExecutionId === executionId &&
+                d.delivery === 'interrupt' &&
+                d.status === 'queued' &&
+                d.acceptedSeq > preparedSeq,
+            );
         const drafts: EventDraft[] = [];
         for (const directiveId of call.directiveIds) {
           const directive = run.projection.directives[directiveId];
-          if (directive?.status === 'attached_to_request' && directive.modelCallId === modelCallId)
-            drafts.push({
-              type: 'directive.undelivered',
-              executionId,
-              payload: { directiveId, status: 'not_delivered', reason },
-            });
+          if (directive?.status !== 'attached_to_request' || directive.modelCallId !== modelCallId)
+            continue;
+          drafts.push(
+            interrupt
+              ? {
+                  type: 'directive.requeued',
+                  executionId,
+                  payload: {
+                    directiveId,
+                    modelCallId,
+                    interruptDirectiveId: interrupt.directiveId,
+                  },
+                }
+              : {
+                  type: 'directive.undelivered',
+                  executionId,
+                  payload: { directiveId, status: 'not_delivered', reason },
+                },
+          );
         }
         if (drafts.length) this.commit(run, drafts);
       },
@@ -12654,7 +12768,11 @@ export class Coordinator {
           throw new Error('scope cancelled');
         }
         const drafts: EventDraft[] = call.directiveIds
-          .filter((id) => run.projection.directives[id]?.status === 'attached_to_request')
+          .filter(
+            (id) =>
+              run.projection.directives[id]?.status === 'attached_to_request' &&
+              run.projection.directives[id]?.modelCallId === modelCallId,
+          )
           .map((directiveId) => ({
             type: 'directive.dispatched',
             executionId,
@@ -12900,7 +13018,10 @@ export class Coordinator {
       pendingChildContinuation:
         this.parentQuestions(run, input).length > 0 ||
         [...(run.interruptedChildWaits.get(input.executionId) ?? [])].some(
-          (id) => !['completed', 'failed'].includes(run.projection.tasks[id]?.status ?? ''),
+          (id) =>
+            !['completed', 'failed', 'cancelled'].includes(
+              run.projection.tasks[id]?.status ?? '',
+            ) || run.confirming.has(this.latestTaskExecution(run, id) ?? ''),
         ) ||
         [...run.itemBatches.values()].some(
           (batch) =>
@@ -13163,6 +13284,11 @@ export class Coordinator {
         return;
       const task = run.projection.tasks[taskId];
       if (!task || task.status === 'completed' || task.status === 'failed') return;
+      if (task.status === 'cancelled') {
+        const id = this.latestTaskExecution(run, taskId);
+        if (id && run.confirming.has(id)) await run.confirming.get(id);
+        return;
+      }
       const active = task.activeExecutionId
         ? run.projection.executions[task.activeExecutionId]
         : undefined;
@@ -13183,6 +13309,15 @@ export class Coordinator {
     }
   }
 
+  private latestTaskExecution(run: LiveRun, taskId: string) {
+    const task = run.projection.tasks[taskId];
+    return (
+      task?.activeExecutionId ??
+      run.projection.nodeExecutions[task?.nodeId ?? '']?.findLast(
+        (id) => run.projection.executions[id]?.taskId === taskId,
+      )
+    );
+  }
   private childResults(run: LiveRun, taskIds: string[]) {
     return taskIds.map((taskId) => {
       const task = run.projection.tasks[taskId];
@@ -13366,6 +13501,11 @@ export class Coordinator {
         error: { code: 'TARGET_TERMINAL', message: error.message },
       };
     const taskIds = [...new Set([...requested, ...batches.flatMap((batch) => batch.taskIds)])];
+    const confirmations = taskIds.flatMap((taskId) => {
+      const pending = run.confirming.get(this.latestTaskExecution(run, taskId) ?? '');
+      return pending ? [pending] : [];
+    });
+    if (confirmations.length) await Promise.all(confirmations);
     const parentQuestions = this.parentQuestions(run, input);
     if (parentQuestions.length) {
       const interrupted = run.interruptedChildWaits.get(input.executionId) ?? new Set<string>();
@@ -13374,7 +13514,9 @@ export class Coordinator {
     } else {
       const interrupted = run.interruptedChildWaits.get(input.executionId);
       for (const taskId of taskIds)
-        if (['completed', 'failed'].includes(run.projection.tasks[taskId]?.status ?? ''))
+        if (
+          ['completed', 'failed', 'cancelled'].includes(run.projection.tasks[taskId]?.status ?? '')
+        )
           interrupted?.delete(taskId);
     }
     return {
@@ -14780,8 +14922,17 @@ function secretValueKey(request: SecretRequest) {
   return canonicalJson([request.runId, request.executionId, request.attemptNo, request.requestId]);
 }
 
-function runState(from: RunProjection['status'], to: RunProjection['status'], reasonCode: string) {
-  return { type: 'run.state_changed', payload: { from, to, reasonCode } } satisfies EventDraft;
+function runState(
+  from: RunProjection['status'],
+  to: RunProjection['status'],
+  reasonCode: string,
+  defaultEventId?: string,
+) {
+  return {
+    type: 'run.state_changed',
+    payload: { from, to, reasonCode, ...(defaultEventId ? { defaultEventId } : {}) },
+    ...(defaultEventId ? { causedByEventIds: [defaultEventId] } : {}),
+  } satisfies EventDraft;
 }
 
 function outputNameOf(definition: CorralDefinition, nodeId: string): string {
