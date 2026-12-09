@@ -335,7 +335,10 @@ const navigationPath =
 function callerError(failure: unknown) {
   if (failure instanceof DOMException) return new DOMException(failure.message, failure.name);
   if (failure instanceof Error)
-    return Object.create(Object.getPrototypeOf(failure), Object.getOwnPropertyDescriptors(failure));
+    return Object.defineProperties(
+      Object.setPrototypeOf(new Error(), Object.getPrototypeOf(failure)),
+      Object.getOwnPropertyDescriptors(failure),
+    );
   return failure;
 }
 
@@ -395,13 +398,8 @@ export class Http {
       const controller = new AbortController();
       const response = this.fetchImpl(url, { ...options, signal: controller.signal }).then(
         async (received) => {
-          const body = received.body === null ? null : await received.arrayBuffer();
-          return () =>
-            new Response(body, {
-              status: received.status,
-              statusText: received.statusText,
-              headers: received.headers,
-            });
+          await received.clone().arrayBuffer();
+          return () => received.clone();
         },
       );
       const entry = { controller, callers: 0, response };
@@ -412,28 +410,40 @@ export class Http {
       void response.then(settled, settled);
       read = entry;
     }
-    read.callers++;
+    const shared = read;
+    shared.callers++;
     let onAbort: (() => void) | undefined;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      shared.callers--;
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
+    };
     try {
       const response = signal
         ? await Promise.race([
-            read.response,
+            shared.response,
             new Promise<never>((_, reject) => {
-              onAbort = () => reject(signal.reason);
+              onAbort = () => {
+                release();
+                if (!shared.callers) {
+                  if (this.pending.get(key) === shared) this.pending.delete(key);
+                  shared.controller.abort();
+                }
+                reject(signal.reason);
+              };
               if (signal.aborted) onAbort();
               else signal.addEventListener('abort', onAbort, { once: true });
             }),
           ])
-        : await read.response;
+        : await shared.response;
+      signal?.throwIfAborted();
       return response();
     } catch (failure) {
       throw signal?.aborted ? signal.reason : callerError(failure);
     } finally {
-      if (onAbort) signal?.removeEventListener('abort', onAbort);
-      if (--read.callers === 0 && signal?.aborted) {
-        if (this.pending.get(key) === read) this.pending.delete(key);
-        read.controller.abort();
-      }
+      release();
     }
   }
 

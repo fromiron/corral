@@ -12376,6 +12376,7 @@
                 "REPOSITORY_TRUST_REQUIRED",
                 "MCP_TRUSTED_NATIVE_REQUIRED",
                 "GIT_AUTHOR_REQUIRED",
+                "PULL_REQUEST_READ_FAILED",
                 "GIT_NOT_INSTALLED",
                 "GIT_CLONE_AUTH_REQUIRED",
                 "GIT_CLONE_REPOSITORY_NOT_FOUND",

@@ -2,7 +2,13 @@ import { type CorralDefinition, DEFAULT_LIMITS, type RunEvent } from '@corral/co
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { Gate } from '../../testkit/src/gate.ts';
-import { HttpSseTransport, MeetingsApi, openSession, RestCorralRepository } from '../src/index.ts';
+import {
+  Http,
+  HttpSseTransport,
+  MeetingsApi,
+  openSession,
+  RestCorralRepository,
+} from '../src/index.ts';
 
 const event = (runSeq: number): RunEvent => ({
   schemaVersion: '0.1',
@@ -31,7 +37,7 @@ describe('HTTP boundaries and replay', () => {
     const options = { baseUrl: '', fetch };
     const repo = new RestCorralRepository(options);
     const other = new RestCorralRepository(options);
-    const http = repo['http'];
+    const http = new Http(options);
     const reads = [
       repo.listSessions('p'),
       other.listSessions('p'),
@@ -88,7 +94,7 @@ describe('HTTP boundaries and replay', () => {
       init?.signal?.throwIfAborted();
       return Response.json([]);
     });
-    const http = new RestCorralRepository({ baseUrl: '', fetch })['http'];
+    const http = new Http({ baseUrl: '', fetch });
     const read = (c: AbortController) => http.json('/projects', { signal: c.signal });
     const a = new AbortController(),
       b = new AbortController(),
@@ -99,9 +105,9 @@ describe('HTTP boundaries and replay', () => {
     await expect(first).rejects.toMatchObject({ name: 'AbortError' });
     expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
     b.abort();
+    const third = read(c);
     await expect(second).rejects.toMatchObject({ name: 'AbortError' });
     expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-    const third = read(c);
     expect(fetch).toHaveBeenCalledTimes(2);
     gate.open();
     expect(await third).toEqual([]);
@@ -117,7 +123,7 @@ describe('HTTP boundaries and replay', () => {
       await gate.wait();
       return Response.json([]);
     });
-    const http = new RestCorralRepository({ baseUrl: '', fetch })['http'];
+    const http = new Http({ baseUrl: '', fetch });
     const paths = ['/sessions/s/previews/events', '/sessions/s/images/i'];
     const streams = paths.flatMap((path) =>
       [1, 2].map(() =>
