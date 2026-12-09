@@ -245,7 +245,7 @@ async function fixture(
         if (finished) return null;
         throw new Error('waiting for an approval or dispatch');
       },
-      { timeout: 10000 },
+      { timeout: 10_000 },
     );
     return { card: decision, result };
   };
