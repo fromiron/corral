@@ -140,6 +140,11 @@
     "status": "payload_schema_to_implement"
   },
   {
+    "type": "directive.requeued",
+    "requiredContent": "directiveId,modelCallId,interruptDirectiveId",
+    "status": "implemented"
+  },
+  {
     "type": "directive.dispatched",
     "requiredContent": "modelCallId,executionEpoch",
     "status": "payload_schema_to_implement"
