@@ -3,6 +3,7 @@ import { Identifier } from './ids.ts';
 
 export const ErrorCode = z.enum([
   'SCHEMA_INVALID',
+  'ARCHIVE_FORMAT_RETIRED',
   'GRAPH_INVALID',
   'CAPABILITY_DENIED',
   'GIT_AUTHOR_REQUIRED',

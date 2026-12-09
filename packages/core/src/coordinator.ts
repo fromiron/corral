@@ -422,6 +422,7 @@ export interface FileTools {
     registration: PreviewServiceRegistration,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<CommandReport>;
   planCommand?(input: CommandExecution, cancellation: ToolCancellation): Promise<CommandPlan>;
   runCommand?(
@@ -430,6 +431,7 @@ export interface FileTools {
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
     secret?: OneShotCommandEnvironment,
+    authorizeDispatch?: () => void,
   ): Promise<CommandReport>;
   runStartFiles?(runId: string): RuntimeFiles | null;
   /** null when the run works in a folder that file checkpoints do not cover. */
@@ -466,6 +468,7 @@ export interface FileTools {
     plan: import('@corral/contracts').CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<import('@corral/contracts').LspReport>;
   planCheck?(
     input: import('@corral/contracts').CheckExecution,
@@ -476,6 +479,7 @@ export interface FileTools {
     plan: import('@corral/contracts').CheckPlan,
     approvedFingerprint: string | null,
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<import('@corral/contracts').VerificationReport & { stale: boolean }>;
   execute(
     input: {
@@ -488,6 +492,7 @@ export interface FileTools {
       toolCallId: string;
     },
     cancellation: ToolCancellation,
+    authorizeDispatch?: () => void,
   ): Promise<Record<string, unknown>>;
 }
 
@@ -1014,6 +1019,7 @@ interface ToolFrame {
   effectId: string;
   toolCallId: string;
   opening: EventDraft[];
+  planning: EventDraft[];
   closing(
     resultRef: string | null,
     error?: string | null,
@@ -10180,7 +10186,7 @@ export class Coordinator {
     const previous = run.projection.workPlans?.[key];
     const refuse = (message: string): ToolOutcome => {
       if (!this.storageError && !TERMINAL_RUN_STATUSES.has(run.projection.status))
-        this.commit(run, [...tool.opening, ...tool.closing(null, message)]);
+        this.commit(run, [...tool.planning, ...tool.closing(null, message)]);
       return {
         ok: false,
         toolCallId: tool.toolCallId,
@@ -10458,7 +10464,13 @@ export class Coordinator {
     // Authorized calls of this execution; each may run once.
     const authorized = new Map<
       string,
-      { proposal: ToolProposal; ran: boolean; claimed: boolean; descriptorHash?: string }
+      {
+        proposal: ToolProposal;
+        recordedArgs: Record<string, unknown>;
+        ran: boolean;
+        claimed: boolean;
+        descriptorHash?: string;
+      }
     >();
 
     const advisor = input.assignment.kind === 'advisor';
@@ -10506,6 +10518,7 @@ export class Coordinator {
           proposal,
           mode: run.snapshot.permissionMode,
           source: run.snapshot.permissionModeSource,
+          recordedArgs: authorized.get(toolCallId)!.recordedArgs,
           descriptor: permissionDescriptor(proposal.name),
           harness: advisorStyle ?? harness,
           matches,
@@ -10592,6 +10605,9 @@ export class Coordinator {
         run.projection.questions[questionId]?.status !== 'open';
       const withheld =
         Boolean(harness) || ['ask_user', 'update_plan', 'advise'].includes(proposal.name);
+      const recordedArgs = withheld
+        ? { hash: hashOf(proposal.args), bytes: utf8ToBytes(canonicalJson(proposal.args)).length }
+        : summarizeArgs(proposal.args);
       this.commit(run, [
         {
           type: 'tool.requested',
@@ -10605,15 +10621,7 @@ export class Coordinator {
             ...(recordedIntent(proposal, withheld)
               ? { intent: recordedIntent(proposal, withheld) }
               : {}),
-            validatedArgs: error
-              ? {}
-              : // An advice's text is kept only where it is delivered or preserved, never here.
-                withheld
-                ? {
-                    hash: hashOf(proposal.args),
-                    bytes: utf8ToBytes(canonicalJson(proposal.args)).length,
-                  }
-                : summarizeArgs(proposal.args),
+            validatedArgs: error ? {} : recordedArgs,
           },
         },
         error
@@ -10674,6 +10682,7 @@ export class Coordinator {
       if (error) return { ok: false, toolCallId, error };
       authorized.set(toolCallId, {
         proposal,
+        recordedArgs,
         ran: false,
         claimed: false,
         ...(harness ? { descriptorHash: hashOf(descriptors.get(proposal.name) ?? null) } : {}),
@@ -10838,7 +10847,7 @@ export class Coordinator {
           'preview_action',
           'generate_image',
         ].includes(call.proposal.name);
-      const opening: EventDraft[] = [
+      const planning: EventDraft[] = [
         {
           type: 'effect.admitted',
           executionId,
@@ -10850,7 +10859,6 @@ export class Coordinator {
             modelCallId: null,
           },
         },
-        ...(brokerGrant ? [] : [grant()]),
         { type: 'tool.started', executionId, payload: { executionId, toolCallId, effectId } },
       ];
       const closing = (
@@ -10887,7 +10895,10 @@ export class Coordinator {
         grant,
         askCheckPlan,
         ...(lease && permission === 'allow' ? { modeLease: lease } : {}),
-        opening,
+        planning,
+        get opening() {
+          return brokerGrant ? planning : [planning[0]!, grant(), planning[1]!];
+        },
         closing,
         toolCallId,
         effectId,
@@ -10993,7 +11004,7 @@ export class Coordinator {
         await this.boundary(run, executionId);
         requireActive();
         if (reason) {
-          this.commit(run, [...tool.opening, ...tool.closing(null, reason)]);
+          this.commit(run, [...tool.planning, ...tool.closing(null, reason)]);
           const context = this.recipeForExecution(run, executionId);
           // A candidate whose round has ended stops no recipe: the round's end stands.
           if (context && this.inOpenRound(run, executionId))
@@ -12399,7 +12410,10 @@ export class Coordinator {
     const cancelled = () =>
       run.stop.aborted || !this.currentQuestionOwner(run, input.executionId, input.attemptNo);
     if (batches.some((batch) => batch.waiting)) {
-      this.commit(run, [...tool.opening, ...tool.closing(null, 'item batch already has a waiter')]);
+      this.commit(run, [
+        ...tool.planning,
+        ...tool.closing(null, 'item batch already has a waiter'),
+      ]);
       return {
         ok: false,
         toolCallId: tool.toolCallId,
@@ -12875,7 +12889,7 @@ export class Coordinator {
       : (proposal.args.artifactVersionId as string);
     const text = id ? this.store.getArtifactText(run.runId, id) : null;
     if (!id || text === null) {
-      this.commit(run, [...tool.opening, ...tool.closing(null, 'original source unavailable')]);
+      this.commit(run, [...tool.planning, ...tool.closing(null, 'original source unavailable')]);
       return {
         ok: false,
         toolCallId: tool.toolCallId,
@@ -12899,7 +12913,7 @@ export class Coordinator {
           );
     } catch {
       this.commit(run, [
-        ...tool.opening,
+        ...tool.planning,
         ...tool.closing(null, 'original image is unavailable or exceeds this model vision limits'),
       ]);
       return {
@@ -13211,6 +13225,12 @@ export class Coordinator {
     let cancelTimer = this.timers.after(30_000, timeout);
     this.commit(run, tool.opening);
     try {
+      const authorize = (target: DispatchTarget) => {
+        if (cancellation.aborted || !tool.stillAuthorized?.())
+          throw new ToolRefusal('TARGET_TERMINAL', 'tool dispatch is no longer authorized');
+        this.commit(run, [tool.grant(target)]);
+        launchDispatched = true;
+      };
       const fileTarget = (): DispatchTarget => {
         const lease = this.files?.ownedWorktree?.(input.runId, input.workspaceRef);
         if (tool.modeLease && lease !== tool.modeLease)
@@ -13423,8 +13443,8 @@ export class Coordinator {
             throw new ToolRefusal('TARGET_TERMINAL', 'service launch cancelled');
           this.serviceRuns.add(run);
         }
-        this.commit(run, [
-          tool.grant({
+        const dispatch = () =>
+          authorize({
             kind: plan.copyGeneration === 0 ? 'project_folder' : 'worktree',
             id: plan.copyGeneration === 0 ? plan.workspaceBindingId : plan.worktreeId,
             ...(registration
@@ -13441,13 +13461,25 @@ export class Coordinator {
                   ) === index,
               ),
             ...(approvalGrant ? { approval: approvalGrant } : {}),
-          }),
-        ]);
-        launchDispatched = true;
+          });
         result = (secretEnvironment ? SecretCommandReport : CommandReport).parse(
           registration
-            ? await files.runPreviewService!(command, plan, registration, approved, cancellation)
-            : await files.runCommand(command, plan, approved, cancellation, secretEnvironment),
+            ? await files.runPreviewService!(
+                command,
+                plan,
+                registration,
+                approved,
+                cancellation,
+                dispatch,
+              )
+            : await files.runCommand(
+                command,
+                plan,
+                approved,
+                cancellation,
+                secretEnvironment,
+                dispatch,
+              ),
         );
       } else if (proposal.name === 'run_check' || proposal.name === 'lsp_query') {
         const files = this.files,
@@ -13465,7 +13497,10 @@ export class Coordinator {
           selection,
         };
         let plan: CheckPlan;
-        let execute: (approved: string | null) => Promise<Record<string, unknown>>;
+        let execute: (
+          approved: string | null,
+          dispatch: () => void,
+        ) => Promise<Record<string, unknown>>;
         if (proposal.name === 'run_check') {
           if (!files.planCheck || !files.runCheck)
             throw new ToolRefusal('CAPABILITY_DENIED', 'check runner unavailable');
@@ -13479,14 +13514,14 @@ export class Coordinator {
           };
           plan = CheckPlan.parse(await files.planCheck(check, cancellation));
           const runCheck = files.runCheck.bind(files);
-          execute = (approved) => runCheck(check, plan, approved, cancellation);
+          execute = (approved, dispatch) => runCheck(check, plan, approved, cancellation, dispatch);
         } else {
           if (!files.planLsp || !files.runLsp)
             throw new ToolRefusal('CAPABILITY_DENIED', 'language server runner unavailable');
           const query = { ...owner, query: LspQuery.parse(proposal.args) };
           plan = CheckPlan.parse(await files.planLsp(query, cancellation));
           const runLsp = files.runLsp.bind(files);
-          execute = (approved) => runLsp(query, plan, approved, cancellation);
+          execute = (approved, dispatch) => runLsp(query, plan, approved, cancellation, dispatch);
         }
         if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'launch cancelled');
         cancelTimer();
@@ -13517,8 +13552,8 @@ export class Coordinator {
             throw new ToolRefusal('REVISION_CONFLICT', 'check authorization changed');
         }
         cancelTimer = this.timers.after(plan.timeoutMs + 120000, timeout);
-        this.commit(run, [
-          tool.grant({
+        result = await execute(approved, () =>
+          authorize({
             kind: 'project_tool',
             id: plan.commandId,
             name: plan.commandId,
@@ -13528,36 +13563,27 @@ export class Coordinator {
             ...(tool.modeLease ? { targetLease: tool.modeLease } : {}),
             ...(approvalGrant ? { approval: approvalGrant } : {}),
           }),
-        ]);
-        launchDispatched = true;
-        result = await execute(approved);
+        );
       } else if (proposal.name === 'read') {
         const path = String(proposal.args.path);
         if (path.startsWith('skills/')) {
           if (!input.harness || !this.harnesses?.readSkill)
             throw new ToolRefusal('CAPABILITY_DENIED', 'skill broker unavailable');
-          this.commit(run, [
-            tool.grant({
-              kind: 'execution',
-              id: executionId,
-              name: input.harness.binding.profileId,
-            }),
-          ]);
           result = this.harnesses.readSkill(input.harness, path);
         } else {
           if (!this.files) throw new ToolRefusal('CAPABILITY_DENIED', 'worktree unavailable');
-          this.commit(run, [tool.grant(fileTarget())]);
           result = await this.files.execute(
             {
               name: 'read',
               ...(input.workspaceRef ? { workspaceRef: input.workspaceRef } : {}),
-              args: { path },
+              args: proposal.args,
               runId: run.runId,
               executionId,
               attemptNo: input.attemptNo,
               toolCallId: tool.toolCallId,
             },
             cancellation,
+            () => authorize(fileTarget()),
           );
         }
         const lines = String(result.text ?? '').split('\n');
@@ -13566,6 +13592,8 @@ export class Coordinator {
           throw new ToolRefusal('SCHEMA_INVALID', 'read offset is beyond the end of the file');
         if (utf8ToBytes(lines[offset - 1] ?? '').length > 50 * 1024)
           throw new ToolRefusal('LIMIT_REACHED', 'the requested line exceeds the read size limit');
+        if (path.startsWith('skills/'))
+          authorize({ kind: 'execution', id: executionId, name: input.harness!.binding.profileId });
       } else if (brokerFileTool(proposal.name)) {
         const files = this.files;
         if (!files) throw new ToolRefusal('CAPABILITY_DENIED', 'no worktree for this run');
@@ -13574,7 +13602,6 @@ export class Coordinator {
             'CAPABILITY_DENIED',
             'Meeting repository access is no longer available.',
           );
-        this.commit(run, [tool.grant(fileTarget())]);
         result = await files.execute(
           {
             name: proposal.name as BrokerFileToolName,
@@ -13586,6 +13613,7 @@ export class Coordinator {
             toolCallId: tool.toolCallId,
           },
           cancellation,
+          () => authorize(fileTarget()),
         );
       } else {
         const tools = this.tools;

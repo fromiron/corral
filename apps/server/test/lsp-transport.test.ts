@@ -35,6 +35,22 @@ function fixture(mode = 'normal') {
   };
 }
 const live = { aborted: false, onCancel: () => () => {} };
+it('validates the query before granting and starts no language server if the grant fails', async () => {
+  const spawn = vi.fn(spawnOwnedProcess as typeof import('node:child_process').spawn);
+  const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers, spawn });
+  const input = { ...fixture(), operation: 'definition' as const };
+  const grant = vi.fn(() => {
+    throw new Error('grant failed');
+  });
+  await expect(runner.query(input, live, grant)).rejects.toThrow(/position/);
+  expect(grant).not.toHaveBeenCalled();
+  await expect(
+    runner.query({ ...input, position: { line: 0, character: 1 } }, live, grant),
+  ).rejects.toThrow();
+  expect(grant).toHaveBeenCalledOnce();
+  expect(spawn).not.toHaveBeenCalled();
+});
+
 it('obtains rename and resolved code-action edits without applying them or running commands', async () => {
   const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers });
   const input = fixture();

@@ -27,7 +27,7 @@ export interface VerificationInput {
   configRevision: number;
   fingerprint: string;
   command: RegisteredCheck;
-  /** Recheck launch identity/trust against the frozen copy immediately before spawning. */
+  authorizeDispatch?: () => void;
   beforeLaunch?: (directory: string) => Promise<string | undefined>;
 }
 
@@ -176,6 +176,7 @@ export class VerificationRunner {
             cancelCleanup = this.timers.after(8000, () => finish(null, null, false));
           };
           try {
+            input.authorizeDispatch?.();
             child = this.spawn(launch.executable, launch.args, {
               cwd: directory,
               shell: false,
