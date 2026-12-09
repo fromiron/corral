@@ -389,6 +389,18 @@ describe('a target that ends before it reads the directive', () => {
     expect(s.directive('late')?.status).toBe('not_delivered');
   });
 
+  it('records a confirmed pre-transport refusal for ordinary steering only once', async () => {
+    const s = setup();
+    const writer = await s.agent(0);
+    s.steer(writer.input.executionId, 'Keep the API.', 'unsent');
+    const permit = await writer.host.prepareModelRequest();
+    await writer.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
+    await writer.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
+    expect(s.directive('unsent')?.status).toBe('not_delivered');
+    expect(s.events().filter((e) => e.type === 'directive.undelivered')).toHaveLength(1);
+    expect(s.events().filter((e) => e.type === 'directive.dispatched')).toHaveLength(0);
+  });
+
   it('a directive on a request whose start was never seen is delivery_unknown when the target ends', async () => {
     const s = setup();
     const writer = await s.agent(0);

@@ -12425,6 +12425,33 @@ export class Coordinator {
         }
       },
 
+      modelRequestNotDispatched: async (modelCallId, reason) => {
+        const call = run.projection.modelCalls[modelCallId];
+        if (
+          !call ||
+          call.executionId !== executionId ||
+          call.finished ||
+          lastCall?.modelCallId !== modelCallId ||
+          run.projection.effects[lastCall.effectId]?.dispatched ||
+          TERMINAL_EXECUTION_STATUSES.has(
+            run.projection.executions[executionId]?.status ?? 'failed',
+          ) ||
+          TERMINAL_RUN_STATUSES.has(run.projection.status)
+        )
+          return;
+        const drafts: EventDraft[] = [];
+        for (const directiveId of call.directiveIds) {
+          const directive = run.projection.directives[directiveId];
+          if (directive?.status === 'attached_to_request' && directive.modelCallId === modelCallId)
+            drafts.push({
+              type: 'directive.undelivered',
+              executionId,
+              payload: { directiveId, status: 'not_delivered', reason },
+            });
+        }
+        if (drafts.length) this.commit(run, drafts);
+      },
+
       modelRequestDispatched: async (modelCallId: string) => {
         const call = run.projection.modelCalls[modelCallId];
         if (
@@ -12435,7 +12462,9 @@ export class Coordinator {
         )
           throw new Error('unknown or closed model request');
         if (
-          run.cancelRequested.has(executionId) ||
+          TERMINAL_EXECUTION_STATUSES.has(
+            run.projection.executions[executionId]?.status ?? 'failed',
+          ) ||
           TERMINAL_RUN_STATUSES.has(run.projection.status)
         ) {
           this.commit(run, [
