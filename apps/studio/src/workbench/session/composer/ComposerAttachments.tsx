@@ -11,7 +11,13 @@ import { FileText, ImageIcon, LoaderCircle, Paperclip, X } from '@corral/react/i
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { type AttachRefusal, type RefusedFile, sortFiles } from '../../attachmentIntake.ts';
+import {
+  type AttachRefusal,
+  namePastedImages,
+  type RefusedFile,
+  sortFiles,
+} from '../../attachmentIntake.ts';
+import type { Intake } from '../../fileDrop.ts';
 import { useImageUploads } from '../../ImageAttachments.tsx';
 import { useTextReads } from '../../TextAttachments.tsx';
 
@@ -47,7 +53,7 @@ export function ComposerAttachments({
   files: TextAttachment[];
   disabled: boolean;
   dropping: boolean;
-  intake: RefObject<((files: File[]) => void) | null>;
+  intake: RefObject<Intake | null>;
   imageFiles: RefObject<HTMLInputElement | null>;
   textFiles: RefObject<HTMLInputElement | null>;
   onImages(value: ImageAttachment[]): void;
@@ -74,9 +80,17 @@ export function ComposerAttachments({
   const [refused, setRefused] = useState<RefusedFile[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const working = uploads.busy || reads.loading;
-  const add = async (incoming: File[]) => {
-    if (!incoming.length) return;
-    if (disabled || working) {
+  const add = async (arrived: File[], pasted = false) => {
+    if (!arrived.length) return;
+    const busy = disabled || working;
+    const incoming = pasted
+      ? namePastedImages(arrived, [
+          ...images.map((image) => image.name),
+          ...pending.map((item) => item.file.name),
+          ...(busy ? refused.map((item) => item.name) : []),
+        ])
+      : arrived;
+    if (busy) {
       const reason: AttachRefusal = working ? 'attachBusy' : 'sendBusy';
       setRefused((said) => [...said, ...incoming.map((file) => ({ name: file.name, reason }))]);
       return;
@@ -137,10 +151,12 @@ export function ComposerAttachments({
   const refusedText = refused.length
     ? t('notAttached', {
         items: format.list(
-          refused.map((item) =>
+          [...new Set(refused.map((item) => item.reason))].map((reason) =>
             t('refusedFile', {
-              name: item.name,
-              reason: t(`refused.${item.reason}`, { max: IMAGE_MAX_COUNT }),
+              name: format.list(
+                refused.filter((item) => item.reason === reason).map((item) => item.name),
+              ),
+              reason: t(`refused.${reason}`, { max: IMAGE_MAX_COUNT }),
             }),
           ),
         ),

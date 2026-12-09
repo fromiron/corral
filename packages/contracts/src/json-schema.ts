@@ -27,6 +27,7 @@ import {
 } from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
+import { WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 
 // JSON Schema is generated from the Zod source. The files under
@@ -114,6 +115,11 @@ const SOURCES = {
     ReviewDecisionRequest,
     'urn:corral:review-decision-request:1',
     'ReviewDecisionRequest',
+  ],
+  'whole-copy-apply.schema.json': [
+    WholeCopyApply,
+    'urn:corral:whole-copy-apply:1',
+    'WholeCopyApply',
   ],
   'visual-scenario.schema.json': [
     VisualScenarioConfig,

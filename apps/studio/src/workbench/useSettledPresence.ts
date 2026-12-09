@@ -50,6 +50,7 @@ function step(holds: PresenceHolds, key: string, live: LivePresence, now: number
   // A run seen ended stays ended: a later in-progress value of that run is an older list (a
   // cached one drawn first), so it neither shows nor starts a hold. Another run is news.
   const taken = ended && !ENDED.has(live.presence.kind) ? ended : live.presence;
+  if (live.unheld) return { runId: live.runId, taken, shown: taken, since: null, holdUntil: null };
   const result = settle(entry?.shown ?? null, taken, { since: entry?.since ?? null, now });
   return {
     runId: live.runId,

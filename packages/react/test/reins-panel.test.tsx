@@ -227,7 +227,7 @@ describe('ReinsPanel', () => {
     },
   );
 
-  it('compact entry identifies a particular execution of the same node and its scope', () => {
+  it('compact entry identifies a particular execution of the same node, a later attempt by its number, and its scope', () => {
     const session = fakeSession();
     const projection = emptyProjection('run_0001');
     projection.executionOrder = ['exec_first', 'exec_second'];
@@ -243,6 +243,15 @@ describe('ReinsPanel', () => {
     );
     expect(screen.getByText('Agent execution 2')).toBeInTheDocument();
     expect(screen.getByText('this execution only')).toBeInTheDocument();
+    act(() =>
+      session.setState({
+        projection: {
+          ...projection,
+          executions: { exec_second: { executionId: 'exec_second', attemptNo: 2 } } as never,
+        },
+      }),
+    );
+    expect(screen.getByText('Agent execution 2 · Attempt 2')).toBeInTheDocument();
   });
   it('compact entry puts delivery and scope as chips on the heading row and states nothing twice', () => {
     render(
@@ -566,108 +575,6 @@ describe('ReinsPanel', () => {
     ).toBeInTheDocument();
   });
 });
-
-function parkedSession(status: string, sendCommand: unknown) {
-  const session = fakeSession();
-  session.setState({
-    sendCommand,
-    receipts: {
-      cmd_cancel: {
-        commandId: 'cmd_cancel',
-        runId: 'run_0001',
-        status: 'applied',
-        commandType: 'cancel',
-        acceptedSeq: 12,
-        target: 'execution:exec_0002',
-        requestedBoundary: 'safe_boundary',
-        relatedEventIds: [],
-      },
-    },
-    projection: {
-      status,
-      controlRevision: 4,
-      executionOrder: ['exec_parent', 'exec_0002'],
-      directiveOrder: [],
-      directives: {},
-      tasks: {
-        task_2: { taskId: 'task_2', status: 'blocked', activeExecutionId: null, attemptCount: 1 },
-      },
-      executions: {
-        exec_0002: {
-          executionId: 'exec_0002',
-          taskId: 'task_2',
-          nodeId: 'writer',
-          status: 'cancelled',
-          attemptNo: 1,
-          parentExecutionId: 'exec_parent',
-        },
-        exec_parent: {
-          executionId: 'exec_parent',
-          status: 'waiting_children',
-          waitingOn: { targetIds: ['exec_0002'] },
-        },
-      },
-    } as never,
-  } as never);
-  return session;
-}
-
-it('restarts a cancelled task from Reins at once, with no instruction, under a name that says so; the applied cancel leaves no receipt and nothing says instructions are over', async () => {
-  const sendCommand = vi.fn(async () => ({ status: 'applied' }) as never);
-  renderPanel(parkedSession('awaiting_user', sendCommand), {
-    executionId: 'exec_0002',
-    nodeLabel: 'Writer',
-    finished: true,
-  });
-  expect(screen.queryByTestId('receipt-cmd_cancel')).toBeNull();
-  expect(screen.queryByText(messages.Reins.receipts)).toBeNull();
-  expect(screen.queryByText(messages.Reins.finished)).toBeNull();
-  expect(screen.queryByText(messages.Reins.deliveryValue)).toBeNull();
-  expect(screen.getAllByRole('textbox')).toHaveLength(1);
-  expect(screen.queryByRole('button', { name: messages.Reins.restart })).toBeNull();
-  const restart = screen.getByRole('button', { name: messages.Reins.restartPlain });
-  expect(restart).toBeEnabled();
-  await userEvent.click(restart);
-  expect(sendCommand).toHaveBeenCalledTimes(1);
-  expect(sendCommand).toHaveBeenCalledWith({
-    type: 'restart_task',
-    expectedControlRevision: 4,
-    payload: { taskId: 'task_2', previousExecutionId: 'exec_0002' },
-  });
-});
-
-it.each(['awaiting_user', 'paused', 'pausing'])(
-  'names the restart by its instruction and honors %s before restarting the latest cancelled attempt',
-  async (status) => {
-    const sendCommand = vi.fn(async () => ({ status: 'applied' }) as never);
-    renderPanel(parkedSession(status, sendCommand), {
-      executionId: 'exec_0002',
-      nodeLabel: 'Writer',
-      finished: true,
-    });
-    await userEvent.type(
-      screen.getByLabelText('Instruction for the new attempt'),
-      'Try again with sources',
-    );
-    const restart = screen.getByRole('button', { name: messages.Reins.restartDirected });
-    if (status !== 'awaiting_user') {
-      expect(restart).toBeDisabled();
-      expect(screen.getByText('Resume the run before restarting this task.')).toBeVisible();
-      expect(sendCommand).not.toHaveBeenCalled();
-      return;
-    }
-    await userEvent.click(restart);
-    expect(sendCommand).toHaveBeenCalledWith({
-      type: 'restart_task',
-      expectedControlRevision: 4,
-      payload: {
-        taskId: 'task_2',
-        previousExecutionId: 'exec_0002',
-        instruction: 'Try again with sources',
-      },
-    });
-  },
-);
 
 it('cancels one execution at once, with no confirmation, and sends one command while its answer is awaited', async () => {
   const session = fakeSession();

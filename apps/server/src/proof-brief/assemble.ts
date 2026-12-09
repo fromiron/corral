@@ -151,6 +151,7 @@ export function reviewInputs(
   definition: CorralDefinition,
   startVersion: string,
   readNote: (id: string) => string | null,
+  candidates?: ReadonlySet<string>,
 ) {
   let version = startVersion,
     lines = definition.input.criteria;
@@ -192,7 +193,8 @@ export function reviewInputs(
   const seenNotes = new Set<string>();
   let verdict: CriteriaMatrixBlock['latestVerdict'] = null;
   for (const r of Object.values(projection.reviews)) {
-    if (r.criteriaVersionId !== version) continue;
+    if (r.criteriaVersionId !== version || (candidates && !candidates.has(r.targetVersionId)))
+      continue;
     const execution = authorOf(r.reviewVersionId);
     const counter = isAdversary(execution);
     if (!counter) verdict = r.verdict;
@@ -237,5 +239,5 @@ export function reviewInputs(
       }
     }
   }
-  return { lines, findings, verdict, itemMap };
+  return { version, lines, findings, verdict, itemMap };
 }

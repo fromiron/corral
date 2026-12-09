@@ -98,7 +98,7 @@ async function setup(
 
 describe('existing parent questions (ABS-11)', () => {
   it.each([2, 3])(
-    'restart preserves the remaining item reservation at maxSpawns=%s',
+    'cancelling a serial item closes the dependent batch at maxSpawns=%s',
     async (maxSpawns) => {
       const interrupted = new Gate();
       const resumeParent = new Gate();
@@ -129,7 +129,6 @@ describe('existing parent questions (ABS-11)', () => {
         expect(batch.result.remaining).toBe(1);
         interrupted.open();
         await resumeParent.wait();
-        if (maxSpawns === 2) return { outcome: 'cancelled' };
         for (;;) {
           const awaited = await host.invokeTool({
             name: 'await_tasks',
@@ -144,7 +143,7 @@ describe('existing parent questions (ABS-11)', () => {
               args: { questionId: question.questionId, body: 'Continue' },
             });
         }
-        return finish(host, 'both items completed after retry');
+        return finish(host, 'first item stopped');
       }, maxSpawns);
       await interrupted.wait();
       const child = state.started.find((input) => input.nodeId === 'child')!;
@@ -158,53 +157,22 @@ describe('existing parent questions (ABS-11)', () => {
           reason: 'retry item',
         },
       });
-      const blocked = await waitForProjection(
+      await waitForProjection(
         state.transport,
         state.runId,
-        (p) => p.tasks[child.taskId]?.status === 'blocked',
+        (p) => p.tasks[child.taskId]?.status === 'cancelled',
       );
-      const receipt = await state.transport.sendCommand({
-        schemaVersion: '0.1',
-        runId: state.runId,
-        commandId: 'restart_reserved_item',
-        expectedControlRevision: blocked.controlRevision,
-        type: 'restart_task',
-        payload: {
-          taskId: child.taskId,
-          previousExecutionId: child.executionId,
-          instruction: 'retry',
-        },
+      resumeParent.open();
+      await waitForProjection(state.transport, state.runId, (p) =>
+        ['failed', 'succeeded', 'cancelled'].includes(p.status),
+      );
+      expect(
+        state.started.filter((i) => i.nodeId === 'child').map((i) => [i.item?.index, i.attemptNo]),
+      ).toEqual([[1, 1]]);
+      expect(state.coordinator.getReceipt(state.runId, 'cancel_reserved_item')).toMatchObject({
+        status: 'applied',
+        commandType: 'cancel',
       });
-      if (maxSpawns === 2) {
-        await state.transport.sendCommand({
-          schemaVersion: '0.1',
-          runId: state.runId,
-          commandId: 'stop_reserved_batch',
-          type: 'cancel',
-          payload: { scope: { kind: 'run' }, reason: 'no capacity for a retry' },
-        });
-        resumeParent.open();
-        await waitForProjection(state.transport, state.runId, (p) => p.status === 'cancelled');
-        expect(receipt.status).toBe('rejected');
-        expect(receipt.error?.code).toBe('LIMIT_REACHED');
-        expect(state.started.filter((input) => input.nodeId === 'child')).toHaveLength(1);
-      } else {
-        resumeParent.open();
-        expect(receipt.status).toBe('applied');
-        const final = await waitForProjection(state.transport, state.runId, (p) =>
-          ['succeeded', 'failed'].includes(p.status),
-        );
-        expect(final.status, JSON.stringify(final.executions)).toBe('succeeded');
-        expect(
-          state.started
-            .filter((input) => input.nodeId === 'child')
-            .map((input) => [input.item?.index, input.attemptNo]),
-        ).toEqual([
-          [1, 1],
-          [1, 2],
-          [2, 1],
-        ]);
-      }
     },
   );
   it('active parent receives both scoped questions and reads referenced child drafts', async () => {
@@ -329,7 +297,7 @@ describe('existing parent questions (ABS-11)', () => {
     expect(Object.values(final.questions).every((q) => q.status === 'cancelled')).toBe(true);
     expect(Object.values(final.executions).every((e) => e.status === 'cancelled')).toBe(true);
   });
-  it('restarts a child after its question interrupted the parent wait', async () => {
+  it('returns confirmed cancellation after a question interrupted the parent wait', async () => {
     const interrupted = new Gate();
     const resumeParent = new Gate();
     let originalQuestion = '';
@@ -383,26 +351,12 @@ describe('existing parent questions (ABS-11)', () => {
         reason: 'try again',
       },
     });
-    const blocked = await waitForProjection(
+    await waitForProjection(
       state.transport,
       state.runId,
-      (p) => p.tasks[child.taskId]?.status === 'blocked',
+      (p) => p.tasks[child.taskId]?.status === 'cancelled',
     );
-    const restarted = await state.transport.sendCommand({
-      schemaVersion: '0.1',
-      commandId: 'restart_child',
-      runId: state.runId,
-      expectedControlRevision: blocked.controlRevision,
-      type: 'restart_task',
-      payload: {
-        taskId: child.taskId,
-        previousExecutionId: child.executionId,
-        instruction: 'try again',
-      },
-    });
     resumeParent.open();
-    expect(restarted.error).toBeUndefined();
-    expect(restarted.status).toBe('applied');
     const final = await waitForProjection(state.transport, state.runId, (p) =>
       ['succeeded', 'failed'].includes(p.status),
     );
@@ -410,9 +364,7 @@ describe('existing parent questions (ABS-11)', () => {
     expect(staleReply?.ok).toBe(false);
     expect(final.questions[originalQuestion]?.status).toBe('cancelled');
     expect(state.started.filter((s) => s.nodeId === 'parent')).toHaveLength(1);
-    expect(state.started.filter((s) => s.nodeId === 'child').map((s) => s.attemptNo)).toEqual([
-      1, 2,
-    ]);
+    expect(state.started.filter((s) => s.nodeId === 'child').map((s) => s.attemptNo)).toEqual([1]);
   });
 
   it('a child ending with a pending question closes it before draining tools', async () => {

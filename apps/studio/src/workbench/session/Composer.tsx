@@ -40,7 +40,6 @@ import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { isStashChord } from '../../shortcuts.ts';
-import { namePastedImages } from '../attachmentIntake.ts';
 import { sessionRunMode } from '../autoChoice.ts';
 import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
@@ -697,12 +696,7 @@ function SessionComposer({
       Boolean(pasted) && [...(event.clipboardData.types ?? [])].includes('text/html');
     if (pastedFiles.length && !richText) {
       event.preventDefault();
-      drop.intake.current?.(
-        namePastedImages(
-          pastedFiles,
-          images.map((image) => image.name),
-        ),
-      );
+      drop.intake.current?.(pastedFiles, true);
       return;
     }
     if (fromInlineKey || pasteStatus === 'inline') return;

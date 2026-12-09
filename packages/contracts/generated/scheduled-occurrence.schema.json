@@ -120,7 +120,6 @@
             "REVISION_CONFLICT",
             "RESOURCE_CAPACITY",
             "CRITERIA_CHANGE_REQUIRES_NEW_RUN",
-            "RESTART_NOT_ALLOWED",
             "APPROVAL_STALE",
             "LIMIT_REACHED",
             "STORAGE_UNAVAILABLE",

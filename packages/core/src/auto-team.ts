@@ -908,7 +908,10 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         !models?.[lead.modelProfile]?.workerIsolation
       ) {
         const selected = deps.projectLead?.(request.sessionId, lead);
-        if (selected) Object.assign(lead, selected);
+        if (selected) {
+          if (sourceTeam) sourceTeam.inheritedHarness = lead.harness;
+          Object.assign(lead, selected);
+        }
       }
       const definition = context.sessionAdvisor
         ? withSessionAdvisor(conversation, context.sessionAdvisor)

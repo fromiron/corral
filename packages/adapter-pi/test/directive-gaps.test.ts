@@ -9,7 +9,10 @@ import type {
 } from '@corral/contracts';
 import {
   Coordinator,
+  type CoordinatorDeps,
   InProcessTransport,
+  planSessionCreate,
+  planSessionEntry,
   type RunProjection,
   resolveProfileContext,
   waitForProjection,
@@ -28,6 +31,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest';
 import { PiAgentAdapter } from '../src/adapter.ts';
 import { memoryChannelPair } from '../src/channel.ts';
+import { modelBridgeChannel, workerModelBridge } from '../src/model-bridge.ts';
 import type { SdkResources } from '../src/protocol.ts';
 import { runSdkWorker } from '../src/sdk-worker.ts';
 import { runWorker } from '../src/worker.ts';
@@ -106,6 +110,8 @@ function runtime(
   responses: FauxResponseStep[],
   options: {
     worker?: Worker;
+    bridged?: boolean;
+    queue?: { sessionId: string; store: NonNullable<CoordinatorDeps['queueSteering']> };
     workerGate?: Gate;
     wrapStream?: (stream: StreamFn) => StreamFn;
     contextPolicy?: ProfileContextPolicy;
@@ -146,22 +152,29 @@ function runtime(
   const adapter = new PiAgentAdapter({
     spawn: () => {
       const { host, worker } = pair();
-      later(() => runWorker(worker, { streamFn: stream, resolveModel: () => faux.getModel() }));
-      return host;
+      const bridge = options.bridged ? workerModelBridge(worker) : null;
+      later(() =>
+        runWorker(bridge?.port ?? worker, {
+          streamFn: bridge?.streamFn ?? stream,
+          resolveModel: () => faux.getModel(),
+        }),
+      );
+      return bridge ? modelBridgeChannel(host, { model: faux.getModel(), streamFn: stream }) : host;
     },
     spawnSdk: () => {
       const { host, worker } = pair();
+      const bridge = options.bridged ? workerModelBridge(worker) : null;
       const directory = mkdtempSync(join(tmpdir(), 'corral-directive-gaps-'));
       scratch.push(directory);
       later(() =>
-        runSdkWorker(worker, {
-          streamFn: stream,
+        runSdkWorker(bridge?.port ?? worker, {
+          streamFn: bridge?.streamFn ?? stream,
           resolveModel: () => faux.getModel(),
           directory,
           now: () => 1000,
         }),
       );
-      return host;
+      return bridge ? modelBridgeChannel(host, { model: faux.getModel(), streamFn: stream }) : host;
     },
     harness:
       options.harness ??
@@ -189,6 +202,7 @@ function runtime(
         }
       : liveModels,
     agents: adapter,
+    queueSteering: options.queue?.store,
     ...(sdk ? { harnesses: { resolve: () => harness } } : {}),
   });
   const transport = new InProcessTransport(coordinator);
@@ -223,6 +237,7 @@ function runtime(
     const { runId, receipt } = await transport.startRun({
       schemaVersion: '0.1',
       commandId: 'cmd_live',
+      ...(options.queue ? { sessionId: options.queue.sessionId } : {}),
       definition,
       mode: 'live',
     });
@@ -1772,6 +1787,128 @@ describe('empty and whitespace-only text', () => {
     },
   );
 });
+
+it.each([
+  ['sdk', false],
+  ['sdk', true],
+  ['pi-core', false],
+  ['pi-core', true],
+] as const)(
+  'continues the %s execution when a second queue interrupt cuts an attached directive before transport (bridged %s)',
+  async (worker, bridged) => {
+    const sessionId = 'session_carry';
+    const now = '2026-10-15T00:00:00.000Z';
+    const created = planSessionCreate({ projectId: 'default', title: 'Carry' }, { sessionId, now });
+    if (!created.ok) throw new Error(created.message);
+    let session = created.session;
+    const texts = ['Use the red pencil.', 'Use the blue ruler.'];
+    for (const [i, text] of texts.entries()) {
+      const item = planSessionEntry(
+        session,
+        sessionId,
+        { intent: 'queue', state: 'queued', text },
+        { now, entryId: 'item_' + i },
+      );
+      if (!item.ok) throw new Error(item.message);
+      session = item.session;
+    }
+    const workerGate = new Gate(),
+      preparing = new Gate(),
+      cut = new Gate();
+    const seen: unknown[][] = [];
+    let physical = 0,
+      launches = 0;
+    const { transport, coordinator, start } = runtime(writeThenSubmit(seen), {
+      worker,
+      workerGate,
+      bridged,
+      queue: {
+        sessionId,
+        store: {
+          readSession: () => session,
+          writeSession: (s) => {
+            session = s;
+          },
+          startPending: () => false,
+        },
+      },
+      wrapStream: (next) => async (model, context, options) => {
+        if (++physical !== 1) return next(model, context, options);
+        const stream = createAssistantMessageEventStream();
+        options?.signal?.addEventListener('abort', () => cut.open(), { once: true });
+        preparing.open();
+        await cut.wait();
+        try {
+          await options?.onPayload?.({ messages: context.messages }, model);
+          if (options?.signal?.aborted) throw new Error('cut before transport');
+          launches++;
+          const message = fauxAssistantMessage('Must not launch');
+          stream.push({ type: 'done', reason: 'stop', message });
+        } catch {
+          const error = { ...fauxAssistantMessage(''), stopReason: 'aborted' as const };
+          stream.push({ type: 'error', reason: 'aborted', error });
+        }
+        return stream;
+      },
+    });
+    const { runId, executionId, events } = await start();
+    const command = (index: number) => {
+      const entryId = 'item_' + index;
+      const offer = coordinator.queueSteeringOffers(session)?.[entryId];
+      if (!offer || offer.reason) throw new Error('No eligible queued entry: ' + offer?.reason);
+      return {
+        schemaVersion: '0.1' as const,
+        type: 'steer_queued_entry' as const,
+        commandId: 'steer_' + index,
+        runId,
+        payload: {
+          entryId,
+          expectedEntryRevision: offer.entryRevision,
+          targetExecutionId: executionId,
+          attemptNo: 1,
+        },
+      };
+    };
+    const first = command(0);
+    const a = await transport.sendCommand(first);
+    workerGate.open();
+    await preparing.wait();
+    const held = coordinator.getSnapshot(runId).projection;
+    const second = command(1);
+    const b = await transport.sendCommand(second);
+    const final = await waitForProjection(transport, runId, settled);
+    expect(final.status).toBe('succeeded');
+    expect(launches).toBe(0);
+    const ids = [a, b].map((r) => r.queuedSteering!.directiveId);
+    const calls = final.executions[executionId]!.modelCallIds;
+    expect(held.directives[ids[0]!]!).toMatchObject({
+      modelCallId: calls[0],
+      status: 'attached_to_request',
+    });
+    expect(final.modelCalls[calls[0]!]!.interrupted).toBe(true);
+    expect(final.modelCalls[calls[1]!]!.directiveIds).toEqual(ids);
+    const messages = userTexts({ messages: seen[0] ?? [] }).filter((text) =>
+      text.startsWith(prefixOf(worker)),
+    );
+    expect(messages).toEqual(
+      ids.map((id, i) => `${prefixOf(worker)}${id}):${worker === 'sdk' ? '\n' : ' '}${texts[i]}`),
+    );
+    expect(events.filter((e) => e.type === 'directive.requeued').map((e) => e.payload)).toEqual([
+      { directiveId: ids[0], modelCallId: calls[0], interruptDirectiveId: ids[1] },
+    ]);
+    const delivered = events
+      .filter((e) => e.type === 'directive.dispatched')
+      .map((e) => [e.payload.directiveId, e.payload.modelCallId]);
+    expect(delivered).toEqual(ids.map((id) => [id, calls[1]]));
+    expect(events.filter((e) => e.type === 'directive.undelivered')).toEqual([]);
+    expect(session.entries.map((e) => [e.entryId, e.state, e.steering?.status])).toEqual([
+      ['item_0', 'sent', 'delivered'],
+      ['item_1', 'sent', 'delivered'],
+    ]);
+    expect(await transport.sendCommand(first)).toEqual(a);
+    expect(await transport.sendCommand(second)).toEqual(b);
+  },
+);
 
 it.each(['sdk', 'pi-core'] as const)(
   'persists no delivered event while the %s worker prepares a directive payload that validation refuses',

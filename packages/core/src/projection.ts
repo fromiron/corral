@@ -241,6 +241,7 @@ export interface PatchView extends EventPayload<'patch.committed'> {
 }
 
 export interface ReviewView {
+  valid?: boolean;
   design?: EventPayload<'review.recorded'>['design'];
   stale: boolean;
   newCriteriaVersionId: string | null;
@@ -353,6 +354,7 @@ export interface RunProjection {
   interruptedBy: string | null;
   output: { nodeId: string; artifactVersionIds: string[] } | null;
   /** Actual workflow routes; absent in older snapshots. */
+  workflowDefaults?: Record<string, EventPayload<'workflow.default_selected'>>;
   workflowBranches?: Record<string, WorkflowBranchView>;
   /** The latest `limit.reached` fact and its sequence, so the approval right after can name it. */
   lastLimit?: { runSeq: number } & EventPayload<'limit.reached'>;
@@ -670,6 +672,19 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         contextSnapshotId: event.payload.contextSnapshotId,
         modelCallId: event.payload.modelCallId,
       });
+    case 'directive.requeued': {
+      const directive = p.directives[event.payload.directiveId];
+      if (
+        directive?.status !== 'attached_to_request' ||
+        directive.modelCallId !== event.payload.modelCallId
+      )
+        return p;
+      return updateDirective(p, event.payload.directiveId, {
+        status: 'queued',
+        modelCallId: null,
+        contextSnapshotId: null,
+      });
+    }
     case 'directive.dispatched':
       return updateDirective(p, event.payload.directiveId, { status: 'delivered' });
     case 'directive.undelivered':
@@ -774,6 +789,8 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       return updateTask(p, event.payload.taskId, { status: 'completed' });
     case 'workflow.joined':
       return p;
+    case 'workflow.default_selected':
+      return { ...p, workflowDefaults: { ...p.workflowDefaults, [event.eventId]: event.payload } };
     case 'workflow.branch_selected':
       return {
         ...p,
@@ -863,6 +880,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         event.payload;
       const review: ReviewView = {
         ...(event.payload.design ? { design: event.payload.design } : {}),
+        ...(event.payload.valid !== undefined ? { valid: event.payload.valid } : {}),
         stale: false,
         newCriteriaVersionId: null,
         reviewVersionId,
@@ -997,8 +1015,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         },
       };
     }
-    case 'task.blocked':
-      return updateTask(p, event.payload.taskId, { status: 'blocked' });
     case 'review.stale': {
       const review = p.reviews[event.payload.reviewVersionId];
       return review

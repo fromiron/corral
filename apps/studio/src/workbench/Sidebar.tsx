@@ -79,6 +79,7 @@ import {
 import { useServices } from '../services.tsx';
 import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
+import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
 import { useSettingsNavigation, workHref } from './navigation.ts';
 import {
@@ -312,14 +313,17 @@ export const Sidebar = memo(function Sidebar({
   const compact = size.variant === 'compact';
   const heights = useMemo(() => sidebarRowHeights(compact), [compact]);
   const [projectHeight, setProjectHeight] = useState<number | undefined>(undefined);
+  const followed = useLiveRunPresences(
+    useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
+  );
   const waiting = useMemo(
-    () => needsYouCount(model.sessions, model.runs, model.terminalAttention),
-    [model.sessions, model.runs, model.terminalAttention],
+    () => needsYouCount(model.sessions, model.runs, model.terminalAttention, followed),
+    [model.sessions, model.runs, model.terminalAttention, followed],
   );
   // Rows read the held state (exit grace); the badge above and archiving read the live one.
   const livePresence = useMemo(
-    () => sessionLiveStates(model.sessions, model.runs),
-    [model.sessions, model.runs],
+    () => sessionLiveStates(model.sessions, model.runs, followed),
+    [model.sessions, model.runs, followed],
   );
   const shownPresence = useSettledPresence(livePresence);
   const rows = useMemo(() => {

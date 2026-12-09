@@ -1402,6 +1402,7 @@
       "causedByEventIds": [],
       "type": "review.recorded",
       "payload": {
+        "valid": true,
         "reviewVersionId": "ref_e660b7503aab46cbaea45f22",
         "targetVersionId": "ref_6dd201bb3331d0d5fedc6cd8",
         "criteriaVersionId": "ref_98040dce6af64b75672202d0",
@@ -2768,6 +2769,7 @@
       "causedByEventIds": [],
       "type": "review.recorded",
       "payload": {
+        "valid": true,
         "reviewVersionId": "ref_4123fa924a9c831f499e6e49",
         "targetVersionId": "ref_3b22581d9535a15413761e20",
         "criteriaVersionId": "ref_98040dce6af64b75672202d0",

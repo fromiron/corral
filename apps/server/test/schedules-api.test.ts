@@ -155,6 +155,16 @@ it('publishes fresh worktrees only for accepted runs and records the current pol
     target: 'worktree',
   });
   await s.finish(first.runId);
+  const startedSession = '/sessions/' + first.sessionId;
+  expect(await s.ok(startedSession + '/runs/' + first.runId + '/result-bundle')).toMatchObject({
+    source: 'worktree',
+    target: { sessionId: first.sessionId, copyGeneration: 1 },
+  });
+  expect(await s.ok(startedSession + '/integration-plan?runId=' + first.runId)).toMatchObject({
+    baseline: execFileSync('git', ['-C', s.original, 'rev-parse', 'HEAD^{tree}'], {
+      encoding: 'utf8',
+    }).trim(),
+  });
   await s.ok('/projects/default/permission-mode', 'POST', {
     expectedRevision: 0,
     permissionMode: 'ask',
