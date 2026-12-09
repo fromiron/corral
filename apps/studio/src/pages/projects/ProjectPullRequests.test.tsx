@@ -293,3 +293,26 @@ it('without gh says so alone, or above the last rows it observed', async () => {
   expect(kept.container.querySelector('time')?.getAttribute('dateTime')).toBe(OBSERVED);
   expect(kept.container.querySelector('[data-slot="empty-state"]')).toBeNull();
 });
+
+it('refreshes the signed-out project list after login elsewhere without offering a terminal', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ kind: 'gh_signed_out', lastObserved: null })
+      .mockResolvedValue(ready('all', [item(7)]));
+    const f = await render({ listProjectPullRequests: list });
+    expect(f.container.textContent).toContain('gh auth login');
+    expect(f.buttons(f.container)).not.toContain('Sign in from the terminal');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(f.row(7)).not.toBeNull();
+    expect(list.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+      ['alpha', 'all'],
+      ['alpha', 'all'],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

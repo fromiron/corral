@@ -135,7 +135,12 @@ async function mount(
       disconnect() {}
     },
   );
-  const sendCommand = vi.fn(async () => ({ error: null, status: 'accepted' }));
+  const sendCommand = vi.fn(
+    async (): Promise<{
+      error: { code: string; reason: string; message: string } | null;
+      status: string;
+    }> => ({ error: null, status: 'accepted' }),
+  );
   const runStore = createStore(() => ({
     runId: 'run_live',
     projection: snapshot,
@@ -230,9 +235,24 @@ it('/compact says why and sends nothing when no execution is running', async () 
   const { container, sendCommand } = await mount(null);
   await chooseCompact(container);
   expect(sendCommand).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain(
-    'No execution is still running, so compaction was not sent.',
-  );
+  expect(document.body.textContent).toContain('Send a request, then compact while it’s running.');
+});
+
+it.each([
+  ['TARGET_TERMINAL', 'compact_idle', 'Send a request, then compact while it’s running.'],
+  ['TARGET_TERMINAL', 'stale_attempt', 'The run changed. Try again.'],
+  ['STALE_CONTROL_REVISION', 'stale_revision', 'The run changed. Try again.'],
+  ['CAPABILITY_DENIED', 'compact_unavailable', 'This run does not support compaction.'],
+  ['CAPABILITY_DENIED', 'compact_pending', 'Compaction is already pending.'],
+])('shows the compact refusal %s / %s in the existing alert', async (code, reason, line) => {
+  const { container, sendCommand } = await mount(active);
+  sendCommand.mockResolvedValueOnce({ error: { code, reason, message: code }, status: 'refused' });
+  await chooseCompact(container);
+  expect(
+    [...container.querySelectorAll('[role="alert"]')]
+      .map((alert) => alert.textContent)
+      .filter(Boolean),
+  ).toEqual([line]);
 });
 
 async function enter(container: HTMLElement, text: string) {

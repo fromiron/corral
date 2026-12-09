@@ -16,6 +16,7 @@ Element.prototype.getAnimations ??= () => [];
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
   gitPanel: null as { revealBranch?: number } | null,
+  navigate: vi.fn(),
 }));
 vi.mock('use-intl', () => {
   const say = (namespace: string) => (key: string, values?: Record<string, unknown>) =>
@@ -39,7 +40,7 @@ vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../router.tsx', () => ({ reviewRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children?: React.ReactNode }) => <a href="/">{children}</a>,
-  useNavigate: () => () => {},
+  useNavigate: () => fixture.navigate,
   useRouterState: ({ select }: { select: (state: { location: { href: string } }) => string }) =>
     select({ location: { href: '/sessions/s1' } }),
 }));
@@ -67,6 +68,7 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   fixture.gitPanel = null;
+  fixture.navigate.mockClear();
   vi.unstubAllGlobals();
 });
 const settle = async () => {
@@ -76,7 +78,11 @@ const settle = async () => {
 async function render(
   view: PullRequestView,
   extra: Record<string, unknown> = {},
-  { session: own = {}, automation }: { session?: Partial<WorkSession>; automation?: unknown } = {},
+  {
+    session: own = {},
+    automation,
+    terminals,
+  }: { session?: Partial<WorkSession>; automation?: unknown; terminals?: unknown } = {},
 ) {
   const session = { sessionId: 's1', projectId: 'project', ...own } as WorkSession;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -109,6 +115,7 @@ async function render(
       ...extra,
     },
     ...(automation ? { automation } : {}),
+    ...(terminals ? { terminals } : {}),
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -187,6 +194,47 @@ it('shows an open PR with its checks, review and a link that opens GitHub in a n
 it('has no row when there is nothing to show, and names a missing gh once', async () => {
   expect((await render({ kind: 'hidden', reason: 'nothing_to_open' })).row()).toBeNull();
   expect((await render({ kind: 'gh_missing' })).row()?.textContent).toBe('PullRequests.ghMissing');
+});
+
+it('opens an addressed login shell from the signed-out conversation with a working copy', async () => {
+  const target = {
+    hostId: 'h',
+    projectId: 'project',
+    sessionId: 's1',
+    bindingId: 'binding',
+    copyGeneration: 1,
+  };
+  const terminals = {
+    list: vi.fn(async () => ({
+      target,
+      available: true,
+      terminals: [],
+      shells: [{ id: 'bash', label: 'Bash' }],
+    })),
+    create: vi.fn(async () => ({
+      terminalId: 'terminal_login',
+      target,
+      state: 'starting',
+      generation: 'p',
+      controller: null,
+    })),
+  };
+  const signedOut = { kind: 'gh_signed_out' } as const;
+  const f = await render(signedOut, {}, { terminals });
+  expect(f.row()?.textContent).toContain('PullRequests.ghSignedOut(gh auth login)');
+  const action = f.button('PullRequests.terminalLogin');
+  expect(action).toBeDefined();
+  await act(async () => action?.click());
+  expect(terminals.create).toHaveBeenCalledTimes(1);
+  expect(fixture.navigate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      params: { sessionId: 's1' },
+      search: { panel: 'terminal', terminal: 'terminal_login' },
+    }),
+  );
+  const withoutCopy = await render(signedOut, { worktree: async () => null }, { terminals });
+  expect(withoutCopy.row()).toBeNull();
+  expect(terminals.create).toHaveBeenCalledTimes(1);
 });
 
 it('reads GitHub when the tab shows and only the copy after a Git change', async () => {

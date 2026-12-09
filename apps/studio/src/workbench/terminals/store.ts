@@ -15,6 +15,7 @@ import {
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { isRegionKey, shortcutFor } from '../../shortcuts.ts';
 import { WORKSPACE_CHANGED } from '../workspaceEvents.ts';
+import { isLive } from './creation.ts';
 import { createXterm, type XtermRuntime } from './xterm.ts';
 
 export type TerminalClient = Pick<
@@ -38,8 +39,16 @@ export interface TerminalBuffer {
   error: string | null;
   busy: boolean;
   appliedSequence: number;
+  submittedLines?: number;
   hasSelection: boolean;
 }
+export const terminalAcceptsInput = (value: TerminalBuffer) =>
+  value.controlling &&
+  value.terminal.state === 'running' &&
+  value.connection === 'connected' &&
+  !value.inputUnknown &&
+  !value.busy;
+
 export interface TerminalSession {
   list: TerminalList | null;
   loading: boolean;
@@ -61,6 +70,7 @@ export interface TerminalStore
   stop(id: string): Promise<void>;
   /** The terminal's foreground read now from the host; `unknown` when it cannot be read. */
   readForeground(id: string): Promise<TerminalForeground>;
+  mostRecentLive(sessionId: string): string | undefined;
   reconnect(id: string): Promise<void>;
   checkInput(id: string): Promise<void>;
   sendInput(id: string, data: string): void;
@@ -123,10 +133,10 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
     state.setState({ terminals: { ...state.getState().terminals, [id]: next } });
     const runtime = runtimes.get(id);
     if (runtime) {
-      runtime.terminal.options.disableStdin = !canInput(next);
+      runtime.terminal.options.disableStdin = !terminalAcceptsInput(next);
       if (
-        canInput(next) &&
-        !canInput(value) &&
+        terminalAcceptsInput(next) &&
+        !terminalAcceptsInput(value) &&
         runtime.host.isConnected &&
         runtime.host.clientWidth > 0
       ) {
@@ -144,12 +154,6 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
         },
       });
   };
-  const canInput = (value: TerminalBuffer) =>
-    value.controlling &&
-    value.terminal.state === 'running' &&
-    value.connection === 'connected' &&
-    !value.inputUnknown &&
-    !value.busy;
   const upsert = (terminal: TerminalView) => {
     const id = terminal.terminalId;
     const previous = get(id);
@@ -242,7 +246,12 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
     try {
       while (queue.frames.length && !disposed) {
         const value = get(id);
-        if (!value || !canInput(value) || !value.terminal.controller || queues.get(id) !== queue)
+        if (
+          !value ||
+          !terminalAcceptsInput(value) ||
+          !value.terminal.controller ||
+          queues.get(id) !== queue
+        )
           break;
         const controller = value.terminal.controller;
         const frame = queue.frames.shift();
@@ -292,6 +301,9 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
             throw new Error('Terminal input acknowledgement did not match.');
           queue.bytes -= inputBytes;
           patch(id, {
+            ...(frame.kind === 'input' && /[\r\n]/.test(frame.data)
+              ? { submittedLines: (latest.submittedLines ?? 0) + 1 }
+              : {}),
             rateLimited: false,
             error: null,
             terminal: {
@@ -320,7 +332,7 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
   }
   function enqueue(id: string, frame: Frame) {
     const value = get(id);
-    if (!value || !canInput(value)) return;
+    if (!value || !terminalAcceptsInput(value)) return;
     const queue = queues.get(id) ?? { frames: [], bytes: 0, running: false };
     queues.set(id, queue);
     if (frame.kind === 'resize') {
@@ -515,8 +527,20 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
       session(sessionId, { loading: false });
     }
   }
+  const focusOrder = new Map<string, number>();
+  let focusSequence = 0;
   const store: TerminalStore = {
     ...state,
+    mostRecentLive(sessionId) {
+      const terminals = state.getState().sessions[sessionId]?.list?.terminals ?? [];
+      let recent: string | undefined;
+      for (const terminal of terminals) {
+        if (!isLive(terminal)) continue;
+        const id = terminal.terminalId;
+        if (!recent || (focusOrder.get(id) ?? 0) > (focusOrder.get(recent) ?? 0)) recent = id;
+      }
+      return recent;
+    },
     async refresh(sessionId) {
       session(sessionId, { loading: true, error: null });
       try {
@@ -661,6 +685,10 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
         }
         patch(id, { hasSelection: runtime.terminal.hasSelection() });
         container.append(runtime.host);
+        const rememberFocus = () => {
+          focusOrder.set(id, ++focusSequence);
+        };
+        container.addEventListener('focusin', rememberFocus);
         runtime.terminal.textarea?.setAttribute('aria-label', label);
         if (descriptionId)
           runtime.terminal.textarea?.setAttribute('aria-describedby', descriptionId);
@@ -694,6 +722,7 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
         measure();
         // Detaching a pane keeps parser state, bounded scrollback and the output stream alive.
         return () => {
+          container.removeEventListener('focusin', rememberFocus);
           observer?.disconnect();
           if (mounts.get(id) === owner) {
             mounts.delete(id);
@@ -756,6 +785,7 @@ export function terminalStore(client: TerminalClient, options: Options = {}): Te
     },
     dispose() {
       disposed = true;
+      state.setState({ terminals: {}, sessions: {} });
       for (const listener of selectionListeners.values()) listener.dispose();
       selectionListeners.clear();
       for (const stop of streams.values()) stop();
