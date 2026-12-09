@@ -60,7 +60,6 @@ export interface NoteSendDeps {
   /** Whether that intent can be sent now. */
   unavailable: (intent: SendInput['intent'], explicitQueue: boolean) => boolean;
   steerTarget: () => string;
-  permissionMode: () => SendInput['permissionMode'];
   /** The composer's Outrider re-check before a send; false sends nothing. */
   advisorConfirmed: () => Promise<boolean>;
   /** Sentences: a refusal's kind, and the Outrider's unconfirmed send. */
@@ -209,7 +208,7 @@ export function createNoteSender(read: () => NoteSendDeps) {
       references: [],
       attachments: [attachment],
       images: image ? [image] : [],
-      permissionMode: now.permissionMode(),
+      permissionMode: undefined,
       revision: 0,
     };
   };

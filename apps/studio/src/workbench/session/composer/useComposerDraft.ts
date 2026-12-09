@@ -2,7 +2,6 @@ import type { RunReference, TextAttachment } from '@corral/contracts';
 import {
   type ImageAttachment,
   ImageAttachments,
-  PermissionMode,
   RunReferences,
   TEXT_ATTACHMENT_MAX_COUNT,
   textAttachmentKey,
@@ -40,10 +39,7 @@ import {
 // session's stored draft and filled by captures, "edit the request again" and a sent draft.
 
 /** What a request brings back into the box: the same from every way back. */
-export type TakenBackRequest = Pick<
-  SessionEntry,
-  'text' | 'permissionMode' | 'attachments' | 'images' | 'references'
->;
+export type TakenBackRequest = Pick<SessionEntry, 'text' | 'attachments' | 'images' | 'references'>;
 
 /** References a request may bring back: none of its attachments, and a valid start list. */
 const validReferences = (value: unknown): value is RunReference[] =>
@@ -78,9 +74,6 @@ export function useComposerDraft({
   const services = useServices();
   const { repository, transport } = services;
   const [text, setText] = useState(restored.text);
-  const [permissionMode, setPermissionMode] = useState<PermissionMode | undefined>(
-    restored.permissionMode,
-  );
   const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
   const attachmentsRef = useRef<TextAttachment[]>(restored.attachments ?? []);
   const [pinTokens, setPinTokensState] = useState<Record<string, string>>(restored.pinTokens ?? {});
@@ -176,9 +169,8 @@ export function useComposerDraft({
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
-      ...(permissionMode ? { permissionMode } : {}),
     };
-  }, [text, lock, attachments, pinTokens, images, permissionMode]);
+  }, [text, lock, attachments, pinTokens, images]);
   const composerDraft = useMemo(
     () => ({
       ...inputDraft,
@@ -321,7 +313,6 @@ export function useComposerDraft({
       setAttachmentEpoch((epoch) => epoch + 1);
       setAttachmentsBusy(false);
       setImagesBusy(false);
-      setPermissionMode(undefined);
       setChosen(null);
       setLock(null);
       setText('');
@@ -380,8 +371,6 @@ export function useComposerDraft({
         (typeof value !== 'object' ||
           !value ||
           typeof value.text !== 'string' ||
-          (value.permissionMode !== undefined &&
-            !PermissionMode.safeParse(value.permissionMode).success) ||
           (value.attachments !== undefined && !validTextAttachments(value.attachments)) ||
           (value.images !== undefined && !ImageAttachments.safeParse(value.images).success) ||
           (value.references !== undefined && !validReferences(value.references)))
@@ -410,11 +399,10 @@ export function useComposerDraft({
 
   /**
    * What every way back into the box brings with the text (features/composer-flow.md "대기
-   * 요청과 넘겨받기"): its permission mode, text attachments, images, and its references as chips
+   * 요청과 넘겨받기"): its text attachments, images, and its references as chips
    * on their own tokens. The text itself is written by the caller.
    */
   const restore = (request: TakenBackRequest) => {
-    setPermissionMode(request.permissionMode);
     setAttachments(request.attachments ?? []);
     setImages(request.images ?? []);
     restoreChips(request.text, request.references ?? []);
@@ -423,7 +411,6 @@ export function useComposerDraft({
     resetAttachments();
     const merged = mergeTakenBack({ text, attachments, images }, request);
     setText(merged.text);
-    setPermissionMode(request.permissionMode);
     setAttachments(merged.attachments);
     setImages(merged.images);
     restoreChips(request.text, request.references ?? [], merged.fresh ? [] : picked);
@@ -475,8 +462,6 @@ export function useComposerDraft({
     missingChips,
     text,
     setText,
-    permissionMode,
-    setPermissionMode,
     attachments,
     attachmentsRef,
     setAttachments,

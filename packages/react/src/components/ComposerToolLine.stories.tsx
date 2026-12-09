@@ -128,8 +128,21 @@ function ToolLine({
               modelOpen={false}
               onModelOpenChange={() => {}}
               onAutoChange={setChoice}
-              permissionMode={policy}
-              onPermissionMode={() => {}}
+              permission={{
+                sessionId: 'session',
+                effective: { mode: policy ?? 'auto', source: policy ? 'conversation' : 'builtin' },
+                mode: policy ?? 'auto',
+                chosen: policy !== undefined,
+                saving: false,
+                unread: false,
+                failed: false,
+                dismissFailure: () => {},
+                reload: async () => {},
+                choose: () => {},
+                remembered: async () => policy ?? null,
+              }}
+              grantCount={0}
+              onPermissionOpen={() => {}}
             />
           }
         />
