@@ -301,6 +301,7 @@ const point: RunResultBundle['restorePoint'] = {
   checkpointId: 'before',
   manifestHash: 'b'.repeat(64),
   target: 'working_copy',
+  latestRestore: null,
 };
 const restores = (view: HTMLElement) => view.querySelectorAll('[data-testid="run-restore"]');
 
