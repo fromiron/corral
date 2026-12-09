@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
+import { migrate, MIGRATIONS, openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterAll, afterEach, expect, test } from 'vitest';
 import { inspectConfig } from '../src/repo-config/inspect.ts';
@@ -186,6 +186,39 @@ test('one scenario review covers its resolved service and detects a change to it
     expect(() => shared.trust('default', root, review.diskHash!)).toThrow(/changed/i);
   } finally {
     rmSync(script, { force: true });
+    db.close();
+  }
+});
+
+test('0072 reapplies with active, superseded and revoked content decisions intact', () => {
+  const db = openDatabase(':memory:');
+  try {
+    expect(MIGRATIONS[71]?.name).toMatch(/^0072_/);
+    const store = new SqliteProjectToolStore(db, new FakeClock());
+    const shared = new SharedConfig(db, store);
+    mkdirSync(folder);
+    const write = (id: string) =>
+      writeFileSync(
+        join(folder, 'checks.json'),
+        JSON.stringify([{ id, name: id, argv: ['node', '--version'], timeoutMs: 1000 }]),
+      );
+    const trust = () => shared.trust('default', root, shared.status('default', root).diskHash!);
+    write('a');
+    trust();
+    write('b');
+    trust();
+    shared.revoke('default');
+    write('c');
+    const active = trust();
+    const records = () =>
+      db.prepare('SELECT * FROM execution_review_versions ORDER BY rowid').all();
+    const before = records();
+    expect(before.length).toBeGreaterThanOrEqual(3);
+    db.pragma('user_version=71');
+    migrate(db);
+    expect(records()).toEqual(before);
+    expect(shared.status('default', root)).toEqual(active);
+  } finally {
     db.close();
   }
 });

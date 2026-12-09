@@ -157,10 +157,17 @@ describe('repository execution trust', () => {
     return { ...s, shared, review, accept, input, manual, copy };
   }
 
-  it('runs the same reviewed check twice without a launch approval after an unrelated edit', async () => {
+  it.each([
+    {
+      title: 'runs the same reviewed check twice without a launch approval after an unrelated edit',
+      ask: false,
+    },
+    { title: 'a named role ask still waits when the repository content is trusted', ask: true },
+  ])('$title', async ({ ask }) => {
     const s = await fixture();
     let detach = () => {};
     try {
+      if (ask) expect((await s.service.planCheck(s.input, cancel)).trusted).toBe(true);
       s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
       const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
       const profile = harnesses.saveProfile('reviewer', 0, {
@@ -169,6 +176,14 @@ describe('repository execution trust', () => {
         resources: [],
         allowedTools: ['run_check'],
         checkIds: [check.id],
+        ...(ask
+          ? {
+              permissionPolicy: {
+                default: 'deny' as const,
+                rules: [{ tool: 'run_check', action: 'ask' as const }],
+              },
+            }
+          : {}),
         startupCommands: [],
       });
       const definition = linearCorral(['reviewer']);
@@ -234,6 +249,12 @@ describe('repository execution trust', () => {
         },
       });
       await waitForProjection(transport, runId, (run) => TERMINAL_RUN_STATUSES.has(run.status));
+      if (ask) {
+        expect(prompts).toEqual(['check']);
+        expect(outcomes).toMatchObject([{ ok: false }]);
+        expect(s.service.verifications('session_1', null)).toEqual([]);
+        return;
+      }
       expect(prompts).toEqual([]);
       expect(outcomes).toMatchObject([
         { ok: true, result: { verdict: 'pass' } },
@@ -241,6 +262,21 @@ describe('repository execution trust', () => {
       ]);
     } finally {
       detach();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('revoking content between planning and dispatch also invalidates an exact tool approval', async () => {
+    const s = await fixture();
+    try {
+      const plan = await s.service.planCheck(s.input, cancel);
+      s.shared.revoke('default');
+      await expect(
+        s.service.runCheck(s.input, plan, plan.fingerprint, cancel),
+      ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(s.service.verifications('session_1', null)).toEqual([]);
+    } finally {
       await s.service.dispose();
       s.db.close();
     }

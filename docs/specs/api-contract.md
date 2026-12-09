@@ -167,7 +167,8 @@ bootstrap 링크는 해당 서버 프로세스가 실행 중인 동안 다른 �
 | POST /sessions/:id/hunks/preview | `HunkRequest`: from·to tree·path | `HunkSet`: patchHash와 hunk의 id·patch. 파일을 바꾸지 않는다 |
 | POST /sessions/:id/hunks/plan | `HunkPlanRequest`: 미리보기의 것 + planId·patchHash·hunkIds(1–200)·action(`apply_original`·`revert_working_copy`) | 고른 hunk를 담은 체크포인트(kind `hunk_proposal`)를 만들고 `checkpoints/restore`로 적용할 `CheckpointRestorePlan`. 같은 planId에 다른 내용은 409 `REVISION_CONFLICT`. [사본 관문](#3-오류)을 거친다 |
 | POST /sessions/:id/reviewed | — | 지금 사본 전체를 읽음 기록으로 남김("읽음 기록 이후" 범위의 기준). 파일 검토·승인 아님 |
-| GET·POST /sessions/:id/verifications | POST `{commandId}` | 검증 명령 실행(202)과 결과 목록. `stale`은 실행 tree가 현재 사본과 다름, `configChanged`는 그 검사의 등록 명령 정의가 지금과 다르거나 삭제됨(다른 검사 변경은 제외) |
+| GET·POST /sessions/:id/shared-config · /trust | GET 검토, POST `{expectedHash, reviewRef?, decision?}` | 실제 대상의 [내용 신뢰와 1회 검토](features/repo-config.md#one-shot-review). 1회 결정은 해당 작업 또는 attempt만 사용 |
+| GET·POST /sessions/:id/verifications | POST `{commandId, operationId?}` | 검증 명령 실행(202)과 결과 목록. `stale`은 실행 tree가 현재 사본과 다름, `configChanged`는 그 검사의 등록 명령 정의가 지금과 다르거나 삭제됨(다른 검사 변경은 제외) |
 | GET /sessions/:id/file-operations | — | broker가 한 파일 쓰기 기록(planned·applied·failed·uncertain) |
 | GET·POST /sessions/:id/comments, PATCH …/comments/:commentId | `{from, to, path, side, startLine, endLine, quote, body}` / `{state}` | 두 tree에 묶인 검토 의견. 초안만 지울 수 있음 |
 | POST /sessions/:id/feedback/text, POST /sessions/:id/feedback | `{commentIds}` / 보낸 결과 | 의견 묶음의 본문과, 지시·새 Run으로 보낸 기록 |
