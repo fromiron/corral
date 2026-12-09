@@ -117,6 +117,7 @@ it('sends the default policy by its name and Default as no choice', async () => 
 function permission(given: Partial<ConversationPermission> = {}): ConversationPermission {
   return {
     sessionId: 'session',
+    default: { mode: 'auto', source: 'project' },
     effective: { mode: 'auto', source: 'project' },
     mode: 'auto',
     chosen: false,

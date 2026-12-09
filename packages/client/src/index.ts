@@ -208,7 +208,7 @@ import {
   type LspProposalSummary,
   type ManagedHook,
   type McpServerDraft,
-  PermissionSetting,
+  PersonalPermissionSetting,
   type PortCandidate,
   PreviewCandidateList,
   ProjectPermissionSetting,
@@ -2770,7 +2770,7 @@ export type PermissionSettingView<S extends PermissionSettingScope> = S extends 
   ? SessionPermissionSetting
   : S extends { kind: 'project' }
     ? ProjectPermissionSetting
-    : PermissionSetting;
+    : PersonalPermissionSetting;
 export class PermissionSettingsApi {
   private readonly http: Http;
   constructor(options: HttpOptions) {
@@ -2798,7 +2798,7 @@ export class PermissionSettingsApi {
         ? SessionPermissionSetting
         : scope.kind === 'project'
           ? ProjectPermissionSetting
-          : PermissionSetting;
+          : PersonalPermissionSetting;
     const request = async (init?: RequestInit) =>
       schema.parse(await this.http.json(path, init)) as PermissionSettingView<S>;
     return {

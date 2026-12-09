@@ -24,12 +24,15 @@ export const PermissionSetting = z.strictObject({
   revision: z.int().nonnegative(),
 });
 export type PermissionSetting = z.infer<typeof PermissionSetting>;
-export const ProjectPermissionSetting = PermissionSetting.extend({
+export const PersonalPermissionSetting = PermissionSetting.extend({
   inherited: ResolvedPermissionMode,
 });
+export type PersonalPermissionSetting = z.infer<typeof PersonalPermissionSetting>;
+export const ProjectPermissionSetting = PersonalPermissionSetting;
 export type ProjectPermissionSetting = z.infer<typeof ProjectPermissionSetting>;
 export const SessionPermissionSetting = PermissionSetting.extend({
   effective: ResolvedPermissionMode,
+  default: ResolvedPermissionMode,
 });
 export type SessionPermissionSetting = z.infer<typeof SessionPermissionSetting>;
 export const SetPermissionMode = z.strictObject({

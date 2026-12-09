@@ -13,6 +13,7 @@ vi.mock('../../services.tsx', () => ({ useServices: () => ({ mode: 'server' }) }
 Element.prototype.getAnimations ??= () => [];
 
 const words = messages.Composer.permissionMode;
+const builtin = `${words.source.builtin} · ${words.auto}`;
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -57,7 +58,7 @@ async function shown(projectId?: string) {
     return Response.json({
       permissionMode: server.stored,
       revision: server.revision,
-      ...(projectId ? { inherited: { mode: 'auto', source: 'personal' } } : {}),
+      inherited: { mode: 'auto', source: projectId ? 'personal' : 'builtin' },
     });
   });
   const container = document.createElement('div');
@@ -93,14 +94,14 @@ async function shown(projectId?: string) {
 it('my default is one of the five modes or Corral’s own, saved as it is chosen', async () => {
   const f = await shown();
   expect(f.cards().map((card) => card.getAttribute('aria-label'))).toEqual([
-    messages.PermissionDefaults.corral,
+    builtin,
     words.legacy,
     words.ask,
     words.accept_edits,
     words.accept_checks,
     words.auto,
   ]);
-  expect(f.chosen()).toBe(messages.PermissionDefaults.corral);
+  expect(f.chosen()).toBe(builtin);
   await f.choose(words.accept_edits);
   expect(f.server.saved).toEqual([
     {
@@ -110,9 +111,9 @@ it('my default is one of the five modes or Corral’s own, saved as it is chosen
   ]);
   expect(f.chosen()).toBe(words.accept_edits);
   expect(f.container.querySelector('[data-mode-says]')?.textContent).toBe(words.accept_editsHint);
-  await f.choose(messages.PermissionDefaults.corral);
+  await f.choose(builtin);
   expect(f.server.saved.at(-1)?.body).toEqual({ permissionMode: null, expectedRevision: 2 });
-  expect(f.chosen()).toBe(messages.PermissionDefaults.corral);
+  expect(f.chosen()).toBe(builtin);
 });
 
 it('a project that sets nothing names what it follows and draws that mode', async () => {
@@ -139,7 +140,7 @@ it('a refused save goes back to the card that holds and says so', async () => {
   const f = await shown();
   f.server.refuse = true;
   await f.choose(words.auto);
-  expect(f.chosen()).toBe(messages.PermissionDefaults.corral);
+  expect(f.chosen()).toBe(builtin);
   expect(f.container.querySelector('[role="alert"]')?.textContent).toBe(
     messages.PermissionDefaults.saveFailed,
   );

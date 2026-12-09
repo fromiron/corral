@@ -68,6 +68,7 @@ function setting() {
     return Response.json({
       permissionMode: server.stored,
       revision: server.revision,
+      default: { mode: 'auto', source: 'project' },
       effective: server.stored
         ? { mode: server.stored, source: 'conversation' }
         : { mode: 'auto', source: 'project' },
@@ -140,6 +141,7 @@ const grant = (approvalId: string, name?: string): ConversationGrant => ({
     argumentsHash: 'a'.repeat(64),
     ...(name ? { name } : {}),
   },
+  summary: name ?? 'run_command',
   grantedAt: '2026-12-09T00:00:00Z',
 });
 

@@ -1,5 +1,10 @@
 import type { ConversationGrant } from '@corral/contracts';
+import { redactPortableText } from './redact.ts';
 import type { ConversationGrantKey, RunStore, StoredConversationGrant } from './store/run-store.ts';
+
+export function grantDisplaySummary(text: string) {
+  return redactPortableText(text).replace(/\s+/gu, ' ').trim().slice(0, 200);
+}
 
 export function sameGrantKey(a: ConversationGrantKey, b: ConversationGrantKey) {
   return (
@@ -41,12 +46,13 @@ export class ConversationGrants {
             compare(a.originRunId, b.originRunId) ||
             compare(a.approvalId, b.approvalId),
         )
-        .map(({ originRunId, approvalId, fingerprint, target, grantedAt }) => ({
+        .map(({ originRunId, approvalId, fingerprint, target, grantedAt, summary }) => ({
           originRunId,
           approvalId,
           fingerprint,
           target,
           grantedAt,
+          summary: summary ?? (grantDisplaySummary(target.name ?? target.tool) || target.tool),
         })),
     );
   }
