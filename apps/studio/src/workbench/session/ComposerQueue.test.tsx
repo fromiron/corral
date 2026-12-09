@@ -282,3 +282,33 @@ it('names the day of a resend that is not today', async () => {
   expect(view.container.textContent).toContain('Resends at 11/28/26, 10:43');
   vi.useRealTimers();
 });
+
+it.each([
+  ['not_delivered', 'Not delivered'],
+  ['delivery_unknown', 'Delivery unknown'],
+] as const)(
+  'keeps the restored request and its %s status on its original card',
+  async (status, label) => {
+    const first = entry('first', 'First');
+    const restored = entry('second', 'Restored', {
+      steering: {
+        sessionId: 'session',
+        entryId: 'second',
+        entryRevision: 'revision',
+        executionId: 'exec',
+        attemptNo: 1,
+        directiveId: 'dir',
+        commandId: 'cmd',
+        runId: 'run',
+        status,
+        reason: 'host_restarted',
+      },
+    });
+    const f = await mount([first, restored], false, { running: true, autoStart: true });
+    const edit = f.buttons('Edit queued request: Restored')[0];
+    const card = edit?.closest('[data-queue-id]') ?? edit?.closest('.group\\/qm');
+    expect(card?.textContent).toContain(label);
+    expect(edit?.parentElement?.classList.contains('opacity-0')).toBe(false);
+    expect(f.handlers.onStart).not.toHaveBeenCalled();
+  },
+);

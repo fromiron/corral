@@ -2441,6 +2441,10 @@
     }
   },
   "Sessions": {
+    "queueSendNow": "Send now",
+    "queueDeliveryUnknown": "Delivery unknown",
+    "queueSendStale": "The queue or run changed. Try again.",
+    "queueSendFailed": "Couldn’t send this request now.",
     "markRead": "Mark read",
     "markUnread": "Mark unread",
     "settle": "Settle",
@@ -3259,6 +3263,7 @@
     "homeTitle": "What should we work on?"
   },
   "Composer": {
+    "branchInputsUnavailable": "Some inputs are unavailable.",
     "advisor": {
       "name": "Outrider",
       "on": "On · {model}",
@@ -4813,6 +4818,20 @@
     "privateEmpty": "No title or purpose matches. Enable private messages and results to search their text.",
     "sourceCount": "{count, plural, one {# source} other {# sources}}",
     "sourceNumber": "Source {number}"
+  },
+  "ConversationBranch": {
+    "title": "{title} · branch",
+    "edit": "Edit in a branch",
+    "here": "Branch here",
+    "beforeNumber": "Before request #{number}",
+    "throughNumber": "Through answer #{number}",
+    "before": "Before this request",
+    "through": "Through this answer",
+    "noFiles": "No files",
+    "opening": "Opening branch…",
+    "checkpointChanged": "The checkpoint changed. Choose the files again.",
+    "pointGone": "This point is no longer available.",
+    "failed": "Couldn’t open the branch."
   },
   "MessageBranch": {
     "requestOpen": "Run this request again",

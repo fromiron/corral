@@ -74,9 +74,12 @@ vi.mock('../RefusalHelp.tsx', async (original) => ({
   editRequest: fixture.editRequest,
 }));
 vi.mock('../MessageBranch.tsx', () => ({
-  MessageBranch: ({ runId }: { runId: string }) => (
-    <button type="button" aria-label="Run this request again" data-run={runId} />
-  ),
+  MessageBranch: ({ runId, anchor }: { runId?: string; anchor?: { runId: string } }) =>
+    anchor ? (
+      <button type="button" aria-label="Edit in a branch" data-run={anchor.runId} />
+    ) : (
+      <button type="button" aria-label="Run this request again" data-run={runId} />
+    ),
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, className }: { children?: ReactNode; className?: string }) => (
@@ -685,10 +688,9 @@ it('the source message takes the carried request’s edit and branch when the re
     carriedHere: true,
   });
   expect(f.status()?.textContent).toBe(m.carriedStarted);
-  const edit = f.button(messages.MessageBody.editAsNew);
-  expect(edit).toBeDefined();
-  await act(async () => edit?.click());
-  expect(fixture.editRequest).toHaveBeenCalledWith(carriedStarted.text, carriedStarted);
+  const edit = f.button('Edit in a branch');
+  expect(edit?.dataset.run).toBe(carriedStarted.runId);
+  expect(f.button(messages.MessageBody.editAsNew)).toBeUndefined();
   expect(f.button('Run this request again')?.dataset.run).toBe('run_next');
   // The instruction itself has no run row: the carried request's row follows it.
   expect(f.container.querySelector('[data-testid="turn-run"]')).toBeNull();
@@ -707,7 +709,7 @@ it('a carried request without its source here draws its own message, saying it s
   expect(f.container.textContent).toContain(carriedStarted.text);
   expect(f.container.querySelector('[data-testid="turn-run"]')).not.toBeNull();
   // Its own actions.
-  expect(f.button(messages.MessageBody.editAsNew)).toBeDefined();
+  expect(f.button('Edit in a branch')?.dataset.run).toBe('run_next');
 });
 
 it('a carried request drawing its own message under another item writes a started request’s line', async () => {
@@ -715,7 +717,7 @@ it('a carried request drawing its own message under another item writes a starte
   const f = await show(carriedStarted, { sourceShown: true });
   expect(f.container.textContent).toContain(carriedStarted.text);
   expect(f.said()).toBe('');
-  expect(f.button(messages.MessageBody.editAsNew)).toBeDefined();
+  expect(f.button('Edit in a branch')?.dataset.run).toBe('run_next');
 });
 
 it('a carried request taken out of the queue, or back to edit, leaves the message not delivered', async () => {
@@ -851,4 +853,24 @@ it('a cancelled run’s retry and restore go once a later request has started', 
   const earlier = await show(request(), { runs, superseded: true });
   expect(earlier.button(messages.Sessions.retryRequest)).toBeUndefined();
   expect(earlier.button(messages.Sessions.restoreRequest)).toBeUndefined();
+});
+
+it.each([
+  ['accepted', 'Accepted'],
+  ['delivered', 'Delivered'],
+] as const)('shows the promoted request’s %s in its single status slot', async (status, label) => {
+  const steering = {
+    status,
+    sessionId: 'session_meta',
+    entryId: 'queued',
+    entryRevision: 'rev',
+    executionId: 'exec_writer',
+    attemptNo: 1,
+    directiveId: 'directive',
+    runId: 'run_live',
+    commandId: 'cmd',
+    modelCallId: 'call',
+  };
+  const f = await show(entry({ state: 'sent', intent: 'queue', steering }));
+  expect(f.status()?.textContent).toBe(label);
 });

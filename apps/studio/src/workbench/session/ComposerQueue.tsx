@@ -21,6 +21,7 @@ export function ComposerQueue({
   autoStartShown = true,
   onAutoStartChange,
   running,
+  promotion,
   startDisabled,
   onStart,
   onEdit,
@@ -33,12 +34,18 @@ export function ComposerQueue({
   autoStartShown?: boolean;
   onAutoStartChange: (value: boolean) => void;
   running: boolean;
+  promotion?: {
+    available: (entry: SessionEntry) => boolean;
+    send: (entry: SessionEntry) => Promise<void>;
+    busy: boolean;
+  };
   startDisabled: boolean;
   onStart: (entry: SessionEntry) => void;
   onEdit: (entry: SessionEntry) => void;
   onRemove: (entry: SessionEntry) => void;
 }) {
   const t = useTranslations('Sessions');
+  const status = useTranslations('Status');
   const format = useFormatter();
   const now = useNow({ updateInterval: 60_000 });
   const day = (date: Date) => format.dateTime(date, { dateStyle: 'short' });
@@ -78,6 +85,7 @@ export function ComposerQueue({
   const entryFor = (item: QueuedMessage) => queued.find((entry) => entry.entryId === item.id);
   return (
     <QueueLine
+      showActions
       items={items}
       header={
         autoStartShown ? (
@@ -102,6 +110,16 @@ export function ComposerQueue({
       renderActions={(item) => {
         const entry = entryFor(item);
         if (!entry) return null;
+        if (running && promotion?.available(entry))
+          return (
+            <Button
+              variant="ghost"
+              disabled={promotion.busy}
+              onClick={() => void promotion.send(entry)}
+            >
+              {t('queueSendNow')}
+            </Button>
+          );
         const start = !running ? (
           <Button variant="ghost" disabled={startDisabled} onClick={() => onStart(entry)}>
             {t('startNow')}
@@ -112,7 +130,15 @@ export function ComposerQueue({
         return start;
       }}
       renderMeta={(item) => {
-        const resend = entryFor(item)?.resend;
+        const entry = entryFor(item);
+        const delivery = entry?.steering?.status;
+        if (delivery === 'not_delivered' || delivery === 'delivery_unknown')
+          return (
+            <span className="pointer-events-none shrink-0 text-caption text-muted-foreground">
+              {delivery === 'not_delivered' ? status('not_delivered') : t('queueDeliveryUnknown')}
+            </span>
+          );
+        const resend = entry?.resend;
         return resend ? (
           <span className="pointer-events-none shrink-0 text-caption text-muted-foreground">
             {t('resendAt', { time: resendTime(resend.notBefore) })}
@@ -131,6 +157,7 @@ export function ComposerQueue({
  */
 export function QueueLine({
   items,
+  showActions = false,
   header,
   onEdit,
   onRemove,
@@ -138,6 +165,7 @@ export function QueueLine({
   renderMeta,
 }: {
   items: QueuedMessage[];
+  showActions?: boolean;
   /** Above the cards, at their right (the conversation's auto-start switch). */
   header?: ReactNode;
   onEdit: (item: QueuedMessage) => void;
@@ -171,6 +199,7 @@ export function QueueLine({
       >
         <QueuedStack
           queue={items}
+          showActions={showActions}
           bottom={0}
           onEdit={onEdit}
           onRemove={onRemove}
