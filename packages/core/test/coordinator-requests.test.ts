@@ -174,9 +174,9 @@ describe('Coordinator model requests', () => {
     const afterChildCancel = state;
     expect(Object.keys(s.projection().modelCalls)).toHaveLength(1);
     await observe(s.host(1), first.modelCallId, 10);
-    const next=await s.host(1).prepareModelRequest();
+    const next = await s.host(1).prepareModelRequest();
     expect(Object.keys(s.projection().modelCalls)).toHaveLength(2);
-    await observe(s.host(1),next.modelCallId,10);
+    await observe(s.host(1), next.modelCallId, 10);
     s.send('cancel', { scope: { kind: 'run' }, reason: 'cleanup' }, 'cancel');
     await pending;
     await waiting;

@@ -63,10 +63,29 @@ it('a criteria patch keeps current round frozen and requires the next round befo
   if (!changed) throw new Error('the criteria patch has no version');
   expect(changed).not.toBe(oldCriteria);
   gate.open();
-  const final = await waitForProjection(transport,runId,p=>p.status==='awaiting_user'||p.status==='failed');
-  expect(Object.values(final.approvals).filter(a=>a.status==='pending').map(a=>a.kind)).toEqual(['user_action']);
-  expect(Object.values(final.reviews)).toMatchObject([{verdict:'pass',stale:true},{verdict:'pass',stale:false}]);
-  expect(Object.values(final.workflowDefaults??{})).toMatchObject([{reasonCode:'criteria_recheck_once',evidenceRefs:expect.arrayContaining([{kind:'criteria_before',id:oldCriteria},{kind:'criteria_after',id:changed}])}]);
+  const final = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'awaiting_user' || p.status === 'failed',
+  );
+  expect(
+    Object.values(final.approvals)
+      .filter((a) => a.status === 'pending')
+      .map((a) => a.kind),
+  ).toEqual(['user_action']);
+  expect(Object.values(final.reviews)).toMatchObject([
+    { verdict: 'pass', stale: true },
+    { verdict: 'pass', stale: false },
+  ]);
+  expect(Object.values(final.workflowDefaults ?? {})).toMatchObject([
+    {
+      reasonCode: 'criteria_recheck_once',
+      evidenceRefs: expect.arrayContaining([
+        { kind: 'criteria_before', id: oldCriteria },
+        { kind: 'criteria_after', id: changed },
+      ]),
+    },
+  ]);
   expect(Object.values(final.iterations).map((i) => i.criteriaVersionId)).toEqual([
     oldCriteria,
     changed,

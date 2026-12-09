@@ -398,7 +398,6 @@ const STATUS: Record<ErrorCode, number> = {
   REVISION_CONFLICT: 409,
   RESOURCE_CAPACITY: 409,
   CRITERIA_CHANGE_REQUIRES_NEW_RUN: 409,
-  RESTART_NOT_ALLOWED: 409,
   APPROVAL_STALE: 409,
   LIMIT_REACHED: 409,
   STORAGE_UNAVAILABLE: 503,
@@ -661,7 +660,6 @@ async function createCorralServer(
     clock,
     hostId: workspace.id,
     allowSharedDevelopment: options.allowSharedDevelopment,
-    lendsSessionCopy: (runId) => coordinator.lendsSessionCopy(runId),
     worktreeRoot,
     forbidden: [join(workspace.root, '.corral'), userConfigDir()],
     setup: { ended: (sessionId) => void sessionQueue?.onSetupEnded(sessionId) },
@@ -4883,14 +4881,12 @@ async function createCorralServer(
       const body = MaterializeJoinBranches.safeParse(request.body ?? {});
       if (!body.success) return fail(reply, 'SCHEMA_INVALID', 'invalid branch selection');
       try {
-        const approval = Object.values(
-          coordinator.findSnapshot(runId)?.projection.approvals ?? {},
-        ).find(
-          (a) => a.status === 'pending' && a.joinWorktrees?.splitActivationId === splitActivationId,
-        );
-        if (!approval?.joinWorktrees)
-          return fail(reply, 'TARGET_NOT_FOUND', 'no pending Join for this split');
-        const offered = approval.joinWorktrees.arms.map((arm) => arm.armIndex);
+        const selection = Object.values(
+          coordinator.findSnapshot(runId)?.projection.workflowDefaults ?? {},
+        ).find((d) => d.site === 'isolated_join' && d.splitActivationId === splitActivationId);
+        if (selection?.site !== 'isolated_join' || !selection.recoverableArms.length)
+          return fail(reply, 'TARGET_NOT_FOUND', 'no sealed arm for this Join');
+        const offered = selection.recoverableArms.map((arm) => arm.armIndex);
         if (body.data.armIndices?.some((index) => !offered.includes(index)))
           return fail(reply, 'SCHEMA_INVALID', 'the arm is not part of this Join');
         return await files.materializeBranches(
@@ -4921,7 +4917,7 @@ async function createCorralServer(
       // Advice comes only from an advisor's advise tool, never from a screen (features/advisor.md).
       if (body.type === 'submit_advice')
         return fail(reply, 'CAPABILITY_DENIED', 'advice is not a command a person sends');
-      const receipt = await coordinator.submitWithEffects(request.body as never);
+      const receipt = await coordinator.submit(request.body as never);
       return reply.code(receiptStatus(receipt)).send(receipt);
     },
   );

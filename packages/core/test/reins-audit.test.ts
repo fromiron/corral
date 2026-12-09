@@ -207,7 +207,7 @@ describe('Reins integration counterexamples', () => {
       expect((await reading).ok).toBe(false);
       await drain();
       expect(s.projection().executions[child.executionId]?.status).toBe('cancelled');
-      expect(s.projection().status).toBe(kind === 'run' ? 'cancelled' : 'awaiting_user');
+      expect(s.projection().status).toBe(kind === 'run' ? 'cancelled' : 'running');
       expect(store.readEvents(s.runId, 0).some((event) => event.type === 'cancel.confirmed')).toBe(
         true,
       );

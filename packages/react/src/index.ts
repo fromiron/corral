@@ -65,7 +65,6 @@ export {
   cancelExecution,
   cancelledByPerson,
   executionCancellable,
-  taskRestartable,
   useCancelWaits,
 } from './run/executionControl.ts';
 export {

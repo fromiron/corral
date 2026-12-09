@@ -101,7 +101,7 @@ function runtime(
   let n = 0;
   const runCheck = vi.fn<NonNullable<NonNullable<CoordinatorDeps['files']>['runCheck']>>(
     async (input, plan) => {
-      if(options.reportGate)await options.reportGate.wait();
+      if (options.reportGate) await options.reportGate.wait();
       const outcome = script[input.commandId]?.shift() ?? 'pass';
       const report: VerificationReport = {
         verificationId: `check_${++n}`,
@@ -268,15 +268,27 @@ describe('check decision', () => {
     expect(attempts(final, 'fix')).toHaveLength(1);
   });
 
-  it.each(['stale','error'] as const)('a %s report stops the branch and retains one attempt',async outcome=>{
-    const s=runtime({types:[outcome,'pass']});
-    const runId=await started(s);
-    const final=await waitForProjection(s.transport,runId,finished);
-    expect(final).toMatchObject({status:'failed',statusReason:'check_unverified',approvals:{}});
-    expect(attempts(final,'check')).toHaveLength(1);
-    expect(branches(s.store.readEvents(runId,0))).toEqual([]);
-    expect(Object.values(final.workflowDefaults??{})).toMatchObject([{reasonCode:'check_unverified',evidenceRefs:expect.arrayContaining([{kind:'check',id:'check_1'}])}]);
-  });
+  it.each(['stale', 'error'] as const)(
+    'a %s report stops the branch and retains one attempt',
+    async (outcome) => {
+      const s = runtime({ types: [outcome, 'pass'] });
+      const runId = await started(s);
+      const final = await waitForProjection(s.transport, runId, finished);
+      expect(final).toMatchObject({
+        status: 'failed',
+        statusReason: 'check_unverified',
+        approvals: {},
+      });
+      expect(attempts(final, 'check')).toHaveLength(1);
+      expect(branches(s.store.readEvents(runId, 0))).toEqual([]);
+      expect(Object.values(final.workflowDefaults ?? {})).toMatchObject([
+        {
+          reasonCode: 'check_unverified',
+          evidenceRefs: expect.arrayContaining([{ kind: 'check', id: 'check_1' }]),
+        },
+      ]);
+    },
+  );
 
   it('asks before launching an untrusted check, as for any check', async () => {
     const s = runtime({}, { trusted: false });
@@ -314,19 +326,32 @@ describe('check decision', () => {
     expect(refused(runtime({}, { files: { runCheck: undefined } }))).toBe('CAPABILITY_DENIED');
   });
 
-  it.each(['failed','succeeded'] as const)('preserves the independent arm outcome %s after an unverified check',async status=>{
-    const gate=new Gate();
-    const peer={nodeId:'a',gate};
-    const s=runtime({types:['stale']},{definition:parallel(),...(status==='failed'?{failing:peer}:{held:peer})});
-    const runId=await started(s);
-    const waiting=await waitForProjection(s.transport,runId,p=>Object.values(p.workflowDefaults??{}).some(d=>d.reasonCode==='check_unverified')||finished(p));
-    expect(waiting.status).toBe('running');
-    gate.open();
-    const final=await waitForProjection(s.transport,runId,finished);
-    expect(final.status).toBe(status);
-    expect(Object.values(final.approvals)).toEqual([]);
-    expect(attempts(final,'m')).toHaveLength(status==='succeeded'?1:0);
-  });
+  it.each(['failed', 'succeeded'] as const)(
+    'preserves the independent arm outcome %s after an unverified check',
+    async (status) => {
+      const gate = new Gate();
+      const peer = { nodeId: 'a', gate };
+      const s = runtime(
+        { types: ['stale'] },
+        { definition: parallel(), ...(status === 'failed' ? { failing: peer } : { held: peer }) },
+      );
+      const runId = await started(s);
+      const waiting = await waitForProjection(
+        s.transport,
+        runId,
+        (p) =>
+          Object.values(p.workflowDefaults ?? {}).some(
+            (d) => d.reasonCode === 'check_unverified',
+          ) || finished(p),
+      );
+      expect(waiting.status).toBe('running');
+      gate.open();
+      const final = await waitForProjection(s.transport, runId, finished);
+      expect(final.status).toBe(status);
+      expect(Object.values(final.approvals)).toEqual([]);
+      expect(attempts(final, 'm')).toHaveLength(status === 'succeeded' ? 1 : 0);
+    },
+  );
 
   // "병렬 실행": a check Decision stopped while its checks ran asks the person nothing.
   it('asks nothing once a Join stopped the check while its checks ran', async () => {
@@ -364,29 +389,43 @@ describe('check decision', () => {
     expect(Object.values(final.approvals).filter((a) => a.kind === 'check')).toEqual([]);
   });
 
-  it('discards the report after an any winner closes the real check Loop round',async()=>{
-    const d=parallel();
-    for(const node of d.nodes)if(node.id==='w'||node.id==='check')node.parentId='loop';
-    d.nodes.push({id:'loop',type:'loop',label:'Check loop',maxIterations:2});
-    for(const edge of d.controlEdges){
-      if(edge.target==='w'){edge.target='loop';edge.targetPort='enter';}
-      if(edge.source==='check'){edge.target='loop';edge.targetPort=edge.sourcePort==='pass'?'exit':'repeat';}
+  it('discards the report after an any winner closes the real check Loop round', async () => {
+    const d = parallel();
+    for (const node of d.nodes) if (node.id === 'w' || node.id === 'check') node.parentId = 'loop';
+    d.nodes.push({ id: 'loop', type: 'loop', label: 'Check loop', maxIterations: 2 });
+    for (const edge of d.controlEdges) {
+      if (edge.target === 'w') {
+        edge.target = 'loop';
+        edge.targetPort = 'enter';
+      }
+      if (edge.source === 'check') {
+        edge.target = 'loop';
+        edge.targetPort = edge.sourcePort === 'pass' ? 'exit' : 'repeat';
+      }
     }
-    d.controlEdges.push(edge('loop_body','loop','body','w'),edge('loop_next','loop','next','j'));
-    const peer=new Gate(),report=new Gate();
-    const s=runtime({types:['stale']},{definition:d,reportGate:report,held:{nodeId:'a',gate:peer}});
-    const runId=await started(s);
-    await vi.waitFor(()=>expect(s.runCheck).toHaveBeenCalledOnce(),{timeout:10000});
+    d.controlEdges.push(
+      edge('loop_body', 'loop', 'body', 'w'),
+      edge('loop_next', 'loop', 'next', 'j'),
+    );
+    const peer = new Gate(),
+      report = new Gate();
+    const s = runtime(
+      { types: ['stale'] },
+      { definition: d, reportGate: report, held: { nodeId: 'a', gate: peer } },
+    );
+    const runId = await started(s);
+    await vi.waitFor(() => expect(s.runCheck).toHaveBeenCalledOnce(), { timeout: 10000 });
     peer.open();
-    await waitForProjection(s.transport,runId,p=>Object.values(p.iterations).some(i=>i.outcome==='cancelled'));
+    await waitForProjection(s.transport, runId, (p) =>
+      Object.values(p.iterations).some((i) => i.outcome === 'cancelled'),
+    );
     report.open();
-    const final=await waitForProjection(s.transport,runId,finished);
+    const final = await waitForProjection(s.transport, runId, finished);
     expect(final.status).toBe('succeeded');
-    expect(Object.values(final.workflowDefaults??{})).toEqual([]);
-    expect(branches(s.store.readEvents(runId,0))).toEqual([]);
-    expect(attempts(final,'check')).toHaveLength(1);
+    expect(Object.values(final.workflowDefaults ?? {})).toEqual([]);
+    expect(branches(s.store.readEvents(runId, 0))).toEqual([]);
+    expect(attempts(final, 'check')).toHaveLength(1);
   });
-
 });
 
 // p → a and w → check → Join j → m → output.

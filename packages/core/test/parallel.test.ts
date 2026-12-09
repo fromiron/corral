@@ -312,8 +312,8 @@ describe('parallel branches', () => {
     expect(executions(final, 'm')).toHaveLength(1);
     expect(executions(final, 'b').map((e) => e.status)).toEqual(['cancelled']);
     expect(joins(events)[0]).toMatchObject({ policy: 'any', cancelledNodeIds: ['b'] });
-    expect(Object.values(final.tasks).find(t=>t.nodeId==='b')?.status).toBe('cancelled');
-    expect(events.filter(e=>e.type==='workflow.default_selected')).toHaveLength(0);
+    expect(Object.values(final.tasks).find((t) => t.nodeId === 'b')?.status).toBe('cancelled');
+    expect(events.filter((e) => e.type === 'workflow.default_selected')).toHaveLength(0);
   });
 
   it('#188: an any Join run succeeds only once the stopped branch has ended', async () => {
@@ -368,10 +368,68 @@ describe('parallel branches', () => {
       ),
     ).toMatchObject({ payload: { reason: 'cancelled' } });
     expect(joins(events)[0]?.cancelledNodeIds).toEqual(['gate']);
-    if(!pending?.subjectVersionIds[0])throw new Error('missing losing approval');
-    const late = await transport.sendCommand({schemaVersion:'0.1',commandId:'late_loser',runId,type:'resolve_approval',expectedControlRevision:final.controlRevision,payload:{approvalId:pending.approvalId,subjectVersionId:pending.subjectVersionIds[0],decision:'approve'}});
+    if (!pending?.subjectVersionIds[0]) throw new Error('missing losing approval');
+    const late = await transport.sendCommand({
+      schemaVersion: '0.1',
+      commandId: 'late_loser',
+      runId,
+      type: 'resolve_approval',
+      expectedControlRevision: final.controlRevision,
+      payload: {
+        approvalId: pending.approvalId,
+        subjectVersionId: pending.subjectVersionIds[0],
+        decision: 'approve',
+      },
+    });
     expect(late.status).toBe('rejected');
-    expect(events.filter(e=>e.type==='approval.resolved'&&e.payload.approvalId===pending.approvalId)).toHaveLength(1);
+    expect(
+      events.filter(
+        (e) => e.type === 'approval.resolved' && e.payload.approvalId === pending.approvalId,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('does not use the completed submission of a losing any arm to satisfy the next rule', async () => {
+    const hold = new Gate(),
+      transport = runtime({ a: hold });
+    const d = forked('any', {
+      nodes: [
+        agent('b', 'p'),
+        {
+          id: 'gate',
+          label: 'Hold',
+          type: 'decision',
+          mode: 'approval',
+          rule: 'human_approval',
+          inputBindings: [{ kind: 'task_output', sourceNodeId: 'b', name: 'draft' }],
+        },
+      ],
+      edges: [edge('p', 'out', 'b'), edge('b', 'out', 'gate'), edge('gate', 'approve', 'j')],
+    });
+    d.nodes.push({
+      id: 'has_result',
+      label: 'Submitted',
+      type: 'decision',
+      mode: 'rule',
+      rule: 'required_tasks_submitted',
+      inputBindings: [{ kind: 'task_output', sourceNodeId: 'b', name: 'draft' }],
+    });
+    d.controlEdges.find((e) => e.source === 'j')!.target = 'has_result';
+    d.controlEdges.push(edge('has_result', 'yes', 'm'), edge('has_result', 'no', 'm'));
+    const { runId, events } = await run(transport, d);
+    const open = await waitForProjection(transport, runId, (p) =>
+      Object.values(p.approvals).some((a) => a.status === 'pending'),
+    );
+    expect(
+      Object.values(open.tasks).find((t) => t.nodeId === 'b')?.submittedArtifactVersionIds.length,
+    ).toBe(1);
+    hold.open();
+    const final = await waitForProjection(transport, runId, finished);
+    expect(final.status).toBe('succeeded');
+    expect(
+      events.find((e) => e.type === 'workflow.branch_selected' && e.payload.nodeId === 'has_result')
+        ?.payload,
+    ).toMatchObject({ selectedPort: 'no', reasonCode: 'tasks_unfinished' });
   });
 
   it('ends the run when one branch fails, and stops the other', async () => {

@@ -77,9 +77,6 @@
       "type": "string",
       "const": "cancel"
     },
-    "restartInstructionAdded": {
-      "type": "boolean"
-    },
     "commandId": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -164,7 +161,6 @@
             "REVISION_CONFLICT",
             "RESOURCE_CAPACITY",
             "CRITERIA_CHANGE_REQUIRES_NEW_RUN",
-            "RESTART_NOT_ALLOWED",
             "APPROVAL_STALE",
             "LIMIT_REACHED",
             "STORAGE_UNAVAILABLE",

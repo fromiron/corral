@@ -1136,7 +1136,6 @@ function RunWorkspace({
                       .join(' · ')}
                     steer={!selected.finished && takesInstruction(selectedExecution)}
                     cancel={!selectedExecution?.advisor}
-                    restart={!operable}
                     onSteer={() => openSteering(selected.executionId)}
                   />
                 ) : null}

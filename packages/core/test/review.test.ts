@@ -164,7 +164,7 @@ describe('review loop and approvals', () => {
         expect(events.find((event) => event.type === 'review.recorded')?.payload).toMatchObject({
           design: { scope: 'targeted', releaseReady: false },
         });
-      if(scope==='targeted')await resolve(transport,runId,'reject');
+      if (scope === 'targeted') await resolve(transport, runId, 'reject');
       else expect(p.statusReason).toBe('review_unverified');
       await waitForProjection(transport, runId, done);
     }
@@ -453,10 +453,14 @@ describe('review loop and approvals', () => {
       expect(recorded.map((e) => e.type === 'review.recorded' && e.payload.verdict)).toEqual([
         'inconclusive',
       ]);
-      expect(recorded[0]?.payload).toMatchObject({valid:false});
+      expect(recorded[0]?.payload).toMatchObject({ valid: false });
       expect(pending(asked)).toBeNull();
       expect(executionsOf(asked, 'write')).toHaveLength(1);
-      expect(asked).toMatchObject({output:null,status:'failed',statusReason:'review_unverified'});
+      expect(asked).toMatchObject({
+        output: null,
+        status: 'failed',
+        statusReason: 'review_unverified',
+      });
     }
   });
 

@@ -67,8 +67,6 @@ export function describeEvent(
       return of('taskSubmitted', { node: actor });
     case 'task.completed':
       return of('taskCompleted');
-    case 'task.blocked':
-      return of('taskBlocked', { cause: str(p.cause) });
     case 'message.question_created':
       return of('questionCreated', {
         node: labelOf(str(p.senderExecutionId)),
@@ -228,9 +226,6 @@ const REASONS = new Set([
   'cancel_requested',
   'cancel_confirmed',
   'backend_restarted',
-  'required_task_cancelled',
-  'required_task_cancelling',
-  'task_restarted',
   'cancellation_cleanup_failed',
   'termination_unconfirmed',
   'execution_failed',

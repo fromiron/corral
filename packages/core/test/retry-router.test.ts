@@ -283,19 +283,33 @@ describe('router', () => {
     expect(selected?.evidenceRefs.map((r) => r.kind)).toContain('artifact');
   });
 
-  it.each([1,2])('an invalid chooser result stops without choosing from %i connected exits',async count=>{
-    const {transport}=runtime(answering('private unresolved route'));
-    const d=routed();
-    if(count===1){ d.nodes=d.nodes.filter(n=>n.id!=='fix').map(n=>n.id==='output'?output('ship'):n); d.controlEdges=d.controlEdges.filter(e=>e.target!=='fix'&&e.source!=='fix'); }
-    const {runId,events}=await run(transport,d);
-    const final=await waitForProjection(transport,runId,finished);
-    expect(final.statusReason).toBe('router_unresolved');
-    expect(pendingApproval(final)).toBeNull();
-    expect(branch(events)).toEqual([]);
-    const decision=events.find(e=>e.type==='workflow.default_selected');
-    expect(decision?.payload).toMatchObject({action:'stop_branch',connectedRouteIds:count===1?['ship']:['fix','ship']});
-    expect(events.find(e=>e.type==='run.state_changed'&&e.payload.to==='failed')?.causedByEventIds).toContain(decision?.eventId);
-  });
+  it.each([1, 2])(
+    'an invalid chooser result stops without choosing from %i connected exits',
+    async (count) => {
+      const { transport } = runtime(answering('private unresolved route'));
+      const d = routed();
+      if (count === 1) {
+        d.nodes = d.nodes
+          .filter((n) => n.id !== 'fix')
+          .map((n) => (n.id === 'output' ? output('ship') : n));
+        d.controlEdges = d.controlEdges.filter((e) => e.target !== 'fix' && e.source !== 'fix');
+      }
+      const { runId, events } = await run(transport, d);
+      const final = await waitForProjection(transport, runId, finished);
+      expect(final.statusReason).toBe('router_unresolved');
+      expect(pendingApproval(final)).toBeNull();
+      expect(branch(events)).toEqual([]);
+      const decision = events.find((e) => e.type === 'workflow.default_selected');
+      expect(decision?.payload).toMatchObject({
+        action: 'stop_branch',
+        connectedRouteIds: count === 1 ? ['ship'] : ['fix', 'ship'],
+      });
+      expect(
+        events.find((e) => e.type === 'run.state_changed' && e.payload.to === 'failed')
+          ?.causedByEventIds,
+      ).toContain(decision?.eventId);
+    },
+  );
 
   it('ends with needs_user when the chosen route is not connected', async () => {
     const definition = routed();

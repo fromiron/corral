@@ -2,13 +2,11 @@ import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } f
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { keepInput, keptInput } from '../keptInputs.ts';
-import { taskRestartable } from '../run/executionControl.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
 import { CancelExecutionButton } from './ExecutionCancel.tsx';
 import { ExecutionSteering } from './ExecutionSteering.tsx';
 import { Badge, Button, cn, fontWeights, Textarea } from './index.ts';
-import { RestartTaskFields } from './RestartTask.tsx';
 import { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 import { TermHint } from './TermHint.tsx';
 
@@ -186,8 +184,7 @@ export function ReinsPanel({
 
   const execution = projection?.executions?.[target.executionId];
   const taskLabel = execution ? projection?.tasks?.[execution.taskId]?.label : null;
-  const restartable = taskRestartable(projection, target.executionId);
-  const ended = target.finished && !restartable;
+  const ended = target.finished;
 
   const compose =
     !target.finished || draft ? (
@@ -266,19 +263,17 @@ export function ReinsPanel({
         // When the instruction arrives and what it reaches sit beside the heading as chips.
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {heading}
-          {restartable
-            ? null
-            : (
-                [
-                  ['delivery', 'deliveryValue'],
-                  ['scope', 'scopeValue'],
-                ] as const
-              ).map(([name, value]) => (
-                <Badge key={name} data-reins-chip>
-                  <span className="sr-only">{t(name)}: </span>
-                  {t(value)}
-                </Badge>
-              ))}
+          {(
+            [
+              ['delivery', 'deliveryValue'],
+              ['scope', 'scopeValue'],
+            ] as const
+          ).map(([name, value]) => (
+            <Badge key={name} data-reins-chip>
+              <span className="sr-only">{t(name)}: </span>
+              {t(value)}
+            </Badge>
+          ))}
         </div>
       ) : (
         heading
@@ -311,14 +306,12 @@ export function ReinsPanel({
               <dd>
                 {target.nodeLabel} · execution {target.executionId}
               </dd>
-              {restartable ? null : (
-                <>
-                  <dt className="text-muted-foreground">{t('delivery')}</dt>
-                  <dd>{t('deliveryValue')}</dd>
-                  <dt className="text-muted-foreground">{t('scope')}</dt>
-                  <dd>{t('scopeValue')}</dd>
-                </>
-              )}
+              <>
+                <dt className="text-muted-foreground">{t('delivery')}</dt>
+                <dd>{t('deliveryValue')}</dd>
+                <dt className="text-muted-foreground">{t('scope')}</dt>
+                <dd>{t('scopeValue')}</dd>
+              </>
             </dl>
 
             {ended ? <p className="text-caption text-muted-foreground">{t('finished')}</p> : null}
@@ -334,7 +327,6 @@ export function ReinsPanel({
           className="self-start"
         />
       )}
-      <RestartTaskFields session={session} executionId={target.executionId} />
       <CommandReceipts session={session} target={`execution:${target.executionId}`} />
       <SettingsPatchPanel
         key={`${projection?.runId}:${execution?.nodeId}`}

@@ -13,7 +13,6 @@ import {
   ScriptedAgentAdapter,
   SequentialIdFactory,
 } from '@corral/testkit';
-import { scrubRunEvents } from '../src/public-event.ts';
 import { describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import {
@@ -24,6 +23,7 @@ import {
   waitForProjection,
   walkPlan,
 } from '../src/index.ts';
+import { scrubRunEvents } from '../src/public-event.ts';
 
 const sites = ['router', 'isolated_join', 'check', 'review', 'criteria', 'required_task'] as const;
 type Site = (typeof sites)[number];
@@ -129,7 +129,14 @@ function defaults(events: readonly RunEvent[], site: Site) {
 function setup(
   site: Site,
   variant: Variant = 'problem',
-  options: { parallel?: 'any' | 'all'; redeliver?: boolean; configure?:(d:CorralDefinition)=>void; onStart?:(input:AgentStartInput)=>Promise<void> } = {},
+  options: {
+    parallel?: 'any' | 'all';
+    redeliver?: boolean;
+    configure?: (d: CorralDefinition) => void;
+    onStart?: (input: AgentStartInput) => Promise<void>;
+    cancelRound?: number;
+    applying?: { entered: Gate; release: Gate };
+  } = {},
 ) {
   const { parallel, redeliver } = options;
   const clock = new FakeClock(),
@@ -187,9 +194,13 @@ function setup(
           name: 'await_tasks',
           args: { taskIds: spawn.result.taskIds },
         });
-        receiptAtConsumption=c.getReceipt(input.runId,'cancel_task');
+        receiptAtConsumption = c.getReceipt(input.runId, 'cancel_task');
       }
-      if (site === 'required_task' && ['worker', 'helper'].includes(input.nodeId)) {
+      if (
+        site === 'required_task' &&
+        ['worker', 'helper'].includes(input.nodeId) &&
+        (!options.cancelRound || options.cancelRound === input.round)
+      ) {
         target = input;
         const draft = await host.invokeTool({
           name: 'write_artifact',
@@ -226,9 +237,14 @@ function setup(
         })),
       };
     },
-    finishBranchJoin: async (_run, _gate, choice, operationId) => {
+    finishBranchJoin: async (_run, _gate, choice, operationId, guard) => {
+      if (options.applying) {
+        options.applying.entered.open();
+        await options.applying.release.wait();
+      }
+      guard();
       joinChoices.push(choice);
-      return {state:"applied",beforeCheckpointId:"before_apply",operationId};
+      return { state: 'applied', beforeCheckpointId: 'before_apply', operationId };
     },
     trustedCheckFingerprints: () => ['d'.repeat(64)],
     planCheck: async (input) => ({
@@ -434,14 +450,16 @@ function setup(
     joinChoices,
     peer,
     ready,
-    trigger,patch,
+    trigger,
+    patch,
     cancel,
     release,
     settled,
     snapshot,
     events,
     child: () => target,
-    childResult: () => childResult, receiptAtConsumption:()=>receiptAtConsumption,
+    childResult: () => childResult,
+    receiptAtConsumption: () => receiptAtConsumption,
     replayStart: () => expect(c.startRun(request).runId).toBe(runId),
   };
 }
@@ -625,106 +643,453 @@ describe('crew flow defaults', () => {
     },
   );
 
-  it('a missing inner all arm does not consume a surviving outer any',async()=>{
-    const f=setup('router','problem',{parallel:'any',configure:d=>{
-      const left=d.nodes.find(n=>n.id==='left')!;
-      d.nodes.push({...left,id:'inner'}, {...left,id:'sibling'},{id:'required',type:'join',label:'Inner',policy:'all'});
-      d.controlEdges.find(e=>e.target==='decision')!.target='inner';
-      for(const edge of d.controlEdges)if(['left','right'].includes(edge.source))edge.target='required';
-      for(const [source,target] of [['inner','decision'],['inner','sibling'],['sibling','required'],['required','join']] as const)
-        d.controlEdges.push({id:source+'_'+target,source,target,sourcePort:'out',targetPort:'in'});
-    }});
-    await f.ready();f.trigger();
-    await waitForProjection(f.transport,f.runId,p=>Object.keys(p.workflowDefaults??{}).length>0||terminal(p.status));
-    f.peer.open();
-    const final=await f.settled();
-    expect(final.status).toBe('succeeded');
-    expect(f.events().filter(e=>e.type==='workflow.joined').map(e=>e.payload.nodeId)).toEqual(['join']);
-    expect(defaults(f.events(),'router')[0]?.payload).toMatchObject({splitActivationId:expect.any(String),armIndex:expect.any(Number)});
-  });
-  it('both missing any arms produce two scoped choices and one causal Run failure',async()=>{
-    const f=setup('router','problem',{parallel:'any',configure:d=>{
-      const router=d.nodes.find(n=>n.type==='decision')!;
-      d.nodes=d.nodes.map(n=>n.id==='peer'?{...router,id:'peer'}:n);
-      d.controlEdges.find(e=>e.source==='peer')!.sourcePort='left';
-    }});
-    await f.ready();f.trigger();f.peer.open();
-    const final=await f.settled();
-    expect(final).toMatchObject({status:'failed',statusReason:'router_unresolved'});
-    const choices=Object.values(final.workflowDefaults??{});
-    expect(new Set(choices.map(d=>d.activationId)).size).toBe(2);
-    expect(new Set(choices.map(d=>d.splitActivationId)).size).toBe(1);
-    expect(f.events().filter(e=>e.type==='run.state_changed'&&e.payload.to==='failed')).toHaveLength(1);
-  });
-  it('keeps a shared Loop round until its remaining any arm reaches the exit',async()=>{
-    const f=setup('router','problem',{parallel:'any',configure:d=>{
-      d.nodes.push({id:'round',type:'loop',label:'Round',maxIterations:2},{id:'end_round',type:'decision',mode:'rule',rule:'required_tasks_submitted',label:'Finish',parentId:'round',inputBindings:[{kind:'task_output',sourceNodeId:'writer',name:'draft'}]});
-      d.entryNodeId='round';
-      for(const n of d.nodes)if(!['round','output'].includes(n.id))n.parentId='round';
-      d.controlEdges.find(e=>e.target==='output')!.target='end_round';
-      d.controlEdges.push({id:'end_yes',source:'end_round',sourcePort:'yes',target:'round',targetPort:'exit'},{id:'end_no',source:'end_round',sourcePort:'no',target:'round',targetPort:'repeat'});
-      d.controlEdges.push({id:'round_in',source:'round',sourcePort:'body',target:'writer',targetPort:'in'},{id:'round_out',source:'round',sourcePort:'next',target:'output',targetPort:'in'});
-    }});
-    await f.ready();f.trigger();
-    const open=await waitForProjection(f.transport,f.runId,p=>Object.keys(p.workflowDefaults??{}).length>0||terminal(p.status));
-    expect(Object.values(open.iterations).map(i=>i.outcome)).toEqual([null]);
-    f.peer.open();
-    const final=await f.settled();
-    expect(final.status).toBe('succeeded');
-    expect(Object.values(final.iterations).map(i=>i.outcome)).toEqual(['pass']);
-  });
-  it('a late valid verdict retains both its original inputs when another Loop promotes the latest of two changes',async()=>{
-    const peerStart=new Gate(),peerRound=new Gate(),finishPeer=new Gate();
-    const f=setup('criteria','problem',{redeliver:true,onStart:async input=>{
-      if(input.nodeId==='before_peer')await peerStart.wait();
-      if(input.nodeId==='peer_body'){peerRound.open();await finishPeer.wait();}
-    },configure:d=>{
-      const agent=d.nodes.find(n=>n.id==='write')!;
-      if(agent.type!=='agent'||agent.invocation==='observer')throw new Error('missing writer');
-      const peer={...agent,inputBindings:[{kind:'run_input' as const,name:'brief'}]};
-      const {parentId:_, ...outside}=peer;
-      d.nodes.push({...outside,id:'before_peer'},{id:'other',type:'loop',label:'Independent loop',maxIterations:2},{...peer,id:'peer_body',parentId:'other'},{id:'peer_end',type:'decision',mode:'rule',rule:'required_tasks_submitted',label:'Done',parentId:'other',inputBindings:[{kind:'task_output',sourceNodeId:'peer_body',name:'draft'}]},{id:'gather',type:'join',label:'Finish',policy:'all'});
-      for(const e of d.controlEdges)if(e.target==='output')e.target='gather';
-      for(const [source,sourcePort,target,targetPort] of [['research','out','before_peer','in'],['before_peer','out','other','enter'],['other','body','peer_body','in'],['peer_body','out','peer_end','in'],['peer_end','yes','other','exit'],['peer_end','no','other','repeat'],['other','next','gather','in'],['gather','out','output','in']] as const)
-        d.controlEdges.push({id:source+'_'+target,source,sourcePort,target,targetPort});
-    }});
+  it('a missing inner all arm does not consume a surviving outer any', async () => {
+    const f = setup('router', 'problem', {
+      parallel: 'any',
+      configure: (d) => {
+        const left = d.nodes.find((n) => n.id === 'left')!;
+        d.nodes.push(
+          { ...left, id: 'inner' },
+          { ...left, id: 'sibling' },
+          { id: 'required', type: 'join', label: 'Inner', policy: 'all' },
+        );
+        d.controlEdges.find((e) => e.target === 'decision')!.target = 'inner';
+        for (const edge of d.controlEdges)
+          if (['left', 'right'].includes(edge.source)) edge.target = 'required';
+        for (const [source, target] of [
+          ['inner', 'decision'],
+          ['inner', 'sibling'],
+          ['sibling', 'required'],
+          ['required', 'join'],
+        ] as const)
+          d.controlEdges.push({
+            id: source + '_' + target,
+            source,
+            target,
+            sourcePort: 'out',
+            targetPort: 'in',
+          });
+      },
+    });
     await f.ready();
-    const original=f.snapshot().currentCriteriaVersionId;
-    f.patch('first_patch');f.patch('last_patch');
-    const latest=f.snapshot().currentCriteriaVersionId;
-    peerStart.open();await peerRound.wait();
-    f.release.open();finishPeer.open();
-    const final=await f.settled();
+    f.trigger();
+    await waitForProjection(
+      f.transport,
+      f.runId,
+      (p) => Object.keys(p.workflowDefaults ?? {}).length > 0 || terminal(p.status),
+    );
+    f.peer.open();
+    const final = await f.settled();
     expect(final.status).toBe('succeeded');
-    expect(Object.values(final.reviews).map(r=>[r.criteriaVersionId,r.verdict,r.stale])).toEqual([[original,'pass',true],[latest,'pass',false]]);
-    expect(Object.values(final.workflowDefaults??{})).toMatchObject([{reasonCode:'criteria_recheck_once',evidenceRefs:expect.arrayContaining([{kind:'criteria_before',id:original},{kind:'criteria_after',id:latest}])}]);
+    expect(
+      f
+        .events()
+        .filter((e) => e.type === 'workflow.joined')
+        .map((e) => e.payload.nodeId),
+    ).toEqual(['join']);
+    expect(defaults(f.events(), 'router')[0]?.payload).toMatchObject({
+      splitActivationId: expect.any(String),
+      armIndex: expect.any(Number),
+    });
   });
-  it('records no repeat at the final Loop boundary on duplicate delivery',async()=>{
-    const f=setup('criteria','problem',{redeliver:true,configure:d=>{const loop=d.nodes.find(n=>n.type==='loop')!;loop.maxIterations=1;}});
-    await f.ready();f.trigger();
-    const final=await f.settled();
+  it('both missing any arms produce two scoped choices and one causal Run failure', async () => {
+    const f = setup('router', 'problem', {
+      parallel: 'any',
+      configure: (d) => {
+        const router = d.nodes.find((n) => n.type === 'decision')!;
+        d.nodes = d.nodes.map((n) => (n.id === 'peer' ? { ...router, id: 'peer' } : n));
+        d.controlEdges.find((e) => e.source === 'peer')!.sourcePort = 'left';
+      },
+    });
+    await f.ready();
+    f.trigger();
+    f.peer.open();
+    const final = await f.settled();
+    expect(final).toMatchObject({ status: 'failed', statusReason: 'router_unresolved' });
+    const choices = Object.values(final.workflowDefaults ?? {});
+    expect(new Set(choices.map((d) => d.activationId)).size).toBe(2);
+    expect(new Set(choices.map((d) => d.splitActivationId)).size).toBe(1);
+    expect(
+      f.events().filter((e) => e.type === 'run.state_changed' && e.payload.to === 'failed'),
+    ).toHaveLength(1);
+  });
+  it('keeps a shared Loop round until its remaining any arm reaches the exit', async () => {
+    const f = setup('router', 'problem', {
+      parallel: 'any',
+      configure: (d) => {
+        d.nodes.push(
+          { id: 'round', type: 'loop', label: 'Round', maxIterations: 2 },
+          {
+            id: 'end_round',
+            type: 'decision',
+            mode: 'rule',
+            rule: 'required_tasks_submitted',
+            label: 'Finish',
+            parentId: 'round',
+            inputBindings: [{ kind: 'task_output', sourceNodeId: 'writer', name: 'draft' }],
+          },
+        );
+        d.entryNodeId = 'round';
+        for (const n of d.nodes) if (!['round', 'output'].includes(n.id)) n.parentId = 'round';
+        d.controlEdges.find((e) => e.target === 'output')!.target = 'end_round';
+        d.controlEdges.push(
+          {
+            id: 'end_yes',
+            source: 'end_round',
+            sourcePort: 'yes',
+            target: 'round',
+            targetPort: 'exit',
+          },
+          {
+            id: 'end_no',
+            source: 'end_round',
+            sourcePort: 'no',
+            target: 'round',
+            targetPort: 'repeat',
+          },
+        );
+        d.controlEdges.push(
+          {
+            id: 'round_in',
+            source: 'round',
+            sourcePort: 'body',
+            target: 'writer',
+            targetPort: 'in',
+          },
+          {
+            id: 'round_out',
+            source: 'round',
+            sourcePort: 'next',
+            target: 'output',
+            targetPort: 'in',
+          },
+        );
+      },
+    });
+    await f.ready();
+    f.trigger();
+    const open = await waitForProjection(
+      f.transport,
+      f.runId,
+      (p) => Object.keys(p.workflowDefaults ?? {}).length > 0 || terminal(p.status),
+    );
+    expect(Object.values(open.iterations).map((i) => i.outcome)).toEqual([null]);
+    f.peer.open();
+    const final = await f.settled();
+    expect(final.status).toBe('succeeded');
+    expect(Object.values(final.iterations).map((i) => i.outcome)).toEqual(['pass']);
+  });
+  it('a late valid verdict retains both its original inputs when another Loop promotes the latest of two changes', async () => {
+    const peerStart = new Gate(),
+      peerRound = new Gate(),
+      finishPeer = new Gate();
+    const f = setup('criteria', 'problem', {
+      redeliver: true,
+      onStart: async (input) => {
+        if (input.nodeId === 'before_peer') await peerStart.wait();
+        if (input.nodeId === 'peer_body') {
+          peerRound.open();
+          await finishPeer.wait();
+        }
+      },
+      configure: (d) => {
+        const agent = d.nodes.find((n) => n.id === 'write')!;
+        if (agent.type !== 'agent' || agent.invocation === 'observer')
+          throw new Error('missing writer');
+        const peer = { ...agent, inputBindings: [{ kind: 'run_input' as const, name: 'brief' }] };
+        const { parentId: _, ...outside } = peer;
+        d.nodes.push(
+          { ...outside, id: 'before_peer' },
+          { id: 'other', type: 'loop', label: 'Independent loop', maxIterations: 2 },
+          { ...peer, id: 'peer_body', parentId: 'other' },
+          {
+            id: 'peer_end',
+            type: 'decision',
+            mode: 'rule',
+            rule: 'required_tasks_submitted',
+            label: 'Done',
+            parentId: 'other',
+            inputBindings: [{ kind: 'task_output', sourceNodeId: 'peer_body', name: 'draft' }],
+          },
+          { id: 'gather', type: 'join', label: 'Finish', policy: 'all' },
+        );
+        for (const e of d.controlEdges) if (e.target === 'output') e.target = 'gather';
+        for (const [source, sourcePort, target, targetPort] of [
+          ['research', 'out', 'before_peer', 'in'],
+          ['before_peer', 'out', 'other', 'enter'],
+          ['other', 'body', 'peer_body', 'in'],
+          ['peer_body', 'out', 'peer_end', 'in'],
+          ['peer_end', 'yes', 'other', 'exit'],
+          ['peer_end', 'no', 'other', 'repeat'],
+          ['other', 'next', 'gather', 'in'],
+          ['gather', 'out', 'output', 'in'],
+        ] as const)
+          d.controlEdges.push({
+            id: source + '_' + sourcePort + '_' + target,
+            source,
+            sourcePort,
+            target,
+            targetPort,
+          });
+      },
+    });
+    await f.ready();
+    const original = f.snapshot().currentCriteriaVersionId;
+    f.patch('first_patch');
+    f.patch('last_patch');
+    const latest = f.snapshot().currentCriteriaVersionId;
+    peerStart.open();
+    await peerRound.wait();
+    f.release.open();
+    finishPeer.open();
+    const final = await f.settled();
+    expect(final.status).toBe('succeeded');
+    expect(
+      Object.values(final.reviews).map((r) => [r.criteriaVersionId, r.verdict, r.stale]),
+    ).toEqual([
+      [original, 'pass', true],
+      [latest, 'pass', false],
+    ]);
+    expect(Object.values(final.workflowDefaults ?? {})).toMatchObject([
+      {
+        reasonCode: 'criteria_recheck_once',
+        evidenceRefs: expect.arrayContaining([
+          { kind: 'criteria_before', id: original },
+          { kind: 'criteria_after', id: latest },
+        ]),
+      },
+    ]);
+  });
+  it('records no repeat at the final Loop boundary on duplicate delivery', async () => {
+    const f = setup('criteria', 'problem', {
+      redeliver: true,
+      configure: (d) => {
+        const loop = d.nodes.find((n) => n.type === 'loop')!;
+        loop.maxIterations = 1;
+      },
+    });
+    await f.ready();
+    f.trigger();
+    const final = await f.settled();
     expect(final.statusReason).toBe('criteria_unverified');
-    expect(Object.values(final.workflowDefaults??{}).map(d=>d.action)).toEqual(['stop_branch']);
+    expect(Object.values(final.workflowDefaults ?? {}).map((d) => d.action)).toEqual([
+      'stop_branch',
+    ]);
     expect(final.nodeExecutions.review).toHaveLength(1);
   });
-  it.each([true,false])('a cancelled prerequisite uses its authored no exit when present (%s)',async wired=>{
-    const f=setup('required_task','scheduled',{configure:d=>{
-      const worker=d.nodes.find(n=>n.id==='worker')!;
-      d.nodes.push({id:'submitted',type:'decision',mode:'rule',rule:'required_tasks_submitted',label:'Inputs',inputBindings:[{kind:'task_output',sourceNodeId:'worker',name:'result'}]},{...worker,id:'fallback'});
-      const output=d.nodes.find(n=>n.type==='output')!;
-      output.inputBindings=[{kind:'task_output',sourceNodeId:'worker',name:'primary',optional:true},{kind:'task_output',sourceNodeId:'fallback',name:'secondary',optional:true}];
-      d.controlEdges.find(e=>e.source==='worker')!.target='submitted';
-      d.controlEdges.push({id:'yes',source:'submitted',sourcePort:'yes',target:'output',targetPort:'in'});
-      if(wired)d.controlEdges.push({id:'no',source:'submitted',sourcePort:'no',target:'fallback',targetPort:'in'},{id:'fallback_out',source:'fallback',sourcePort:'out',target:'output',targetPort:'in'});
-      else d.nodes=d.nodes.filter(n=>n.id!=='fallback');
-      if(!wired)output.inputBindings=output.inputBindings.filter(b=>b.sourceNodeId==='worker');
-    }});
-    await f.ready();f.trigger();
-    const final=await f.settled();
-    expect(final.status).toBe(wired?'succeeded':'failed');
-    const branches=f.events().filter(e=>e.type==='workflow.branch_selected'&&e.payload.nodeId==='submitted');
-    if(wired)expect(branches).toMatchObject([{payload:{selectedPort:'no',reasonCode:'tasks_unfinished'}}]);
-    else expect(final.statusReason).toBe('required_task_stopped');
+  it.each([true, false])(
+    'a cancelled prerequisite uses its authored no exit when present (%s)',
+    async (wired) => {
+      const f = setup('required_task', 'scheduled', {
+        configure: (d) => {
+          const worker = d.nodes.find((n) => n.id === 'worker')!;
+          d.nodes.push(
+            {
+              id: 'submitted',
+              type: 'decision',
+              mode: 'rule',
+              rule: 'required_tasks_submitted',
+              label: 'Inputs',
+              inputBindings: [{ kind: 'task_output', sourceNodeId: 'worker', name: 'result' }],
+            },
+            { ...worker, id: 'fallback' },
+          );
+          const output = d.nodes.find((n) => n.type === 'output')!;
+          output.inputBindings = [
+            { kind: 'task_output', sourceNodeId: 'worker', name: 'primary', optional: true },
+            { kind: 'task_output', sourceNodeId: 'fallback', name: 'secondary', optional: true },
+          ];
+          d.controlEdges.find((e) => e.source === 'worker')!.target = 'submitted';
+          d.controlEdges.push({
+            id: 'yes',
+            source: 'submitted',
+            sourcePort: 'yes',
+            target: 'output',
+            targetPort: 'in',
+          });
+          if (wired)
+            d.controlEdges.push(
+              {
+                id: 'no',
+                source: 'submitted',
+                sourcePort: 'no',
+                target: 'fallback',
+                targetPort: 'in',
+              },
+              {
+                id: 'fallback_out',
+                source: 'fallback',
+                sourcePort: 'out',
+                target: 'output',
+                targetPort: 'in',
+              },
+            );
+          else d.nodes = d.nodes.filter((n) => n.id !== 'fallback');
+          if (!wired)
+            output.inputBindings = output.inputBindings.filter((b) => b.sourceNodeId === 'worker');
+        },
+      });
+      await f.ready();
+      f.trigger();
+      const final = await f.settled();
+      expect(final.status).toBe(wired ? 'succeeded' : 'failed');
+      const branches = f
+        .events()
+        .filter((e) => e.type === 'workflow.branch_selected' && e.payload.nodeId === 'submitted');
+      if (wired)
+        expect(branches).toMatchObject([
+          { payload: { selectedPort: 'no', reasonCode: 'tasks_unfinished' } },
+        ]);
+      else expect(final.statusReason).toBe('required_task_stopped');
+    },
+  );
+  it('revalidates the live session writer after a clean plan and before the first edit', async () => {
+    const applying = { entered: new Gate(), release: new Gate() },
+      startWriting = new Gate(),
+      writing = new Gate(),
+      done = new Gate();
+    const f = setup('isolated_join', 'problem', {
+      applying,
+      onStart: async (input) => {
+        if (input.nodeId === 'reader') await startWriting.wait();
+        if (input.nodeId === 'live_writer') {
+          writing.open();
+          await done.wait();
+        }
+      },
+      configure: (d) => {
+        const agent = d.nodes.find((n) => n.id === 'writer')!;
+        if (agent.type !== 'agent') throw new Error('Missing writer');
+        d.roles.push({
+          ...d.roles.find((r) => r.id === agent.roleId)!,
+          id: 'writes_files',
+          allowedWorkTools: ['write_artifact', 'write_file'],
+        });
+        d.nodes.push(
+          { ...agent, id: 'outer' },
+          { ...agent, id: 'reader' },
+          { ...agent, id: 'live_writer', roleId: 'writes_files' },
+          { id: 'combined', type: 'join', label: 'Both', policy: 'all' },
+        );
+        d.entryNodeId = 'outer';
+        d.controlEdges.find((e) => e.target === 'output')!.target = 'combined';
+        for (const [source, target] of [
+          ['outer', 'writer'],
+          ['outer', 'reader'],
+          ['reader', 'live_writer'],
+          ['live_writer', 'combined'],
+          ['combined', 'output'],
+        ] as const)
+          d.controlEdges.push({
+            id: source + '_' + target,
+            source,
+            sourcePort: 'out',
+            target,
+            targetPort: 'in',
+          });
+      },
+    });
+    await f.ready();
+    f.trigger();
+    await applying.entered.wait();
+    startWriting.open();
+    await writing.wait();
+    applying.release.open();
+    try {
+      const seen = await waitForProjection(
+        f.transport,
+        f.runId,
+        (p) =>
+          Object.values(p.workflowDefaults ?? {}).some((d) => d.site === 'isolated_join') ||
+          terminal(p.status),
+      );
+      expect(Object.values(seen.workflowDefaults ?? {})).toMatchObject([
+        { mergeStatus: 'clean', applyState: 'refused', action: 'stop_branch' },
+      ]);
+      expect(f.joinChoices).toEqual([]);
+    } finally {
+      done.open();
+    }
+    expect((await f.settled()).statusReason).toBe('join_apply_unconfirmed');
+  });
+  it('keeps the Run cancel receipt pending until a guarded Join application exits', async () => {
+    const applying = { entered: new Gate(), release: new Gate() };
+    const f = setup('isolated_join', 'problem', { applying, redeliver: true });
+    await f.ready();
+    f.trigger();
+    await applying.entered.wait();
+    f.cancel(true);
+    try {
+      for (let i = 0; i < 50; i++) await Promise.resolve();
+      expect(f.snapshot().status).toBe('cancelling');
+      expect(f.c.getReceipt(f.runId, 'cancel_run')?.status).toBe('accepted');
+    } finally {
+      applying.release.open();
+    }
+    await f.settled();
+    expect(f.c.getReceipt(f.runId, 'cancel_run')?.status).toBe('applied');
+    expect(f.joinChoices).toEqual([]);
+    expect(
+      f
+        .events()
+        .filter((e) => e.type === 'workflow.joined' || e.type === 'workflow.default_selected'),
+    ).toEqual([]);
+  });
+  it('a cancelled second attempt cannot borrow the first Loop round submission', async () => {
+    const f = setup('required_task', 'scheduled', {
+      cancelRound: 2,
+      configure: (d) => {
+        const worker = d.nodes.find((n) => n.id === 'worker')!;
+        const fallback = { ...worker, id: 'fallback' };
+        worker.parentId = 'round';
+        d.entryNodeId = 'round';
+        d.nodes.push({ id: 'round', type: 'loop', label: 'Recheck', maxIterations: 3 }, fallback, {
+          id: 'available',
+          parentId: 'round',
+          type: 'decision',
+          mode: 'rule',
+          rule: 'required_tasks_submitted',
+          label: 'Submitted',
+          inputBindings: [{ kind: 'task_output', sourceNodeId: 'worker', name: 'work' }],
+        });
+        if (fallback.type !== 'agent' || fallback.invocation === 'observer')
+          throw new Error('missing fallback');
+        fallback.inputBindings = [
+          { kind: 'task_output', sourceNodeId: 'worker', name: 'optional', optional: true },
+        ];
+        const output = d.nodes.find((n) => n.type === 'output')!;
+        output.inputBindings = [{ kind: 'task_output', sourceNodeId: 'fallback', name: 'result' }];
+        d.controlEdges = (
+          [
+            ['round', 'body', 'worker', 'in'],
+            ['worker', 'out', 'available', 'in'],
+            ['available', 'yes', 'round', 'repeat'],
+            ['available', 'no', 'round', 'exit'],
+            ['round', 'next', 'fallback', 'in'],
+            ['fallback', 'out', 'output', 'in'],
+          ] as const
+        ).map(([source, sourcePort, target, targetPort], i) => ({
+          id: 'e' + i,
+          source,
+          sourcePort,
+          target,
+          targetPort,
+        }));
+      },
+    });
+    await f.ready();
+    f.trigger();
+    const final = await f.settled();
+    expect(final.status).toBe('succeeded');
+    expect(
+      f
+        .events()
+        .filter((e) => e.type === 'workflow.branch_selected')
+        .map((e) => e.payload.selectedPort),
+    ).toEqual(['yes', 'no']);
+    expect(
+      f.starts.find((i) => i.nodeId === 'fallback')?.inputs.filter((i) => i.name === 'optional'),
+    ).toEqual([]);
   });
   it.each(cases)(
     '$site / $variant records $rule once and reaches $status without a person',
@@ -745,7 +1110,8 @@ describe('crew flow defaults', () => {
         payload: {
           site,
           action,
-          reasonCode: rule,activationId:expect.any(String),
+          reasonCode: rule,
+          activationId: expect.any(String),
           controlRevision: expect.any(Number),
           evidenceRefs: expect.any(Array),
         },
@@ -763,7 +1129,7 @@ describe('crew flow defaults', () => {
         expect(f.starts.map((i) => i.nodeId)).not.toContain('left');
       }
       if (site === 'isolated_join') {
-        expect(f.joinChoices).toEqual(variant==='problem'?['apply_and_continue']:[]);
+        expect(f.joinChoices).toEqual(variant === 'problem' ? ['apply_and_continue'] : []);
         if (variant !== 'failed')
           expect(records[0]).toMatchObject({
             payload: {
@@ -814,11 +1180,19 @@ describe('crew flow defaults', () => {
           payload: { attemptNo: 1 },
         });
         expect(final.tasks[task.taskId]?.status).toBe('cancelled');
-        expect(f.c.getReceipt(f.runId,'cancel_task')).toMatchObject({status:'applied',commandType:'cancel',target:'execution:'+task.executionId});
-        const confirmed=events.find(e=>e.type==='cancel.confirmed'&&e.commandId==='cancel_task');
-        expect(records[0]).toMatchObject({payload:{confirmationEventId:confirmed?.eventId}});
+        expect(f.c.getReceipt(f.runId, 'cancel_task')).toMatchObject({
+          status: 'applied',
+          commandType: 'cancel',
+          target: 'execution:' + task.executionId,
+        });
+        const confirmed = events.find(
+          (e) => e.type === 'cancel.confirmed' && e.commandId === 'cancel_task',
+        );
+        expect(records[0]).toMatchObject({ payload: { confirmationEventId: confirmed?.eventId } });
         expect(confirmed?.runSeq).toBeLessThan(records[0]!.runSeq);
-        expect(events.some(e=>e.type==='run.state_changed'&&e.payload.to==='awaiting_user')).toBe(false);
+        expect(
+          events.some((e) => e.type === 'run.state_changed' && e.payload.to === 'awaiting_user'),
+        ).toBe(false);
         expect(f.starts.filter((i) => i.taskId === task.taskId)).toHaveLength(1);
         if (variant !== 'scheduled')
           expect(f.childResult()).toMatchObject({
@@ -830,24 +1204,45 @@ describe('crew flow defaults', () => {
             },
           });
       }
-      if(site==='required_task'&&variant!=='scheduled')expect(f.receiptAtConsumption()).toMatchObject({status:'applied',commandType:'cancel'});
-      const replay=scrubRunEvents(events);
-      const selected=replay.find(e=>e.type==='workflow.default_selected');
-      if(selected?.type!=='workflow.default_selected')throw new Error('missing exported selection');
-      expect(replay.map(e=>e.eventId)).toEqual(expect.arrayContaining(selected.causedByEventIds));
-      if(status==='failed'){
-        const end=replay.find(e=>e.type==='run.state_changed'&&e.payload.to==='failed');
-        expect(end?.payload).toMatchObject({reasonCode:rule,defaultEventId:selected.eventId});
+      if (site === 'required_task' && variant !== 'scheduled')
+        expect(f.receiptAtConsumption()).toMatchObject({
+          status: 'applied',
+          commandType: 'cancel',
+        });
+      const replay = scrubRunEvents(events);
+      const selected = replay.find((e) => e.type === 'workflow.default_selected');
+      if (selected?.type !== 'workflow.default_selected')
+        throw new Error('missing exported selection');
+      expect(replay.map((e) => e.eventId)).toEqual(
+        expect.arrayContaining(selected.causedByEventIds),
+      );
+      if (status === 'failed') {
+        const end = replay.find((e) => e.type === 'run.state_changed' && e.payload.to === 'failed');
+        expect(end?.payload).toMatchObject({ reasonCode: rule, defaultEventId: selected.eventId });
       }
-      if(site==='required_task'){
-        expect(selected.payload).toMatchObject({confirmationEventId:replay.find(e=>e.type==='cancel.confirmed')?.eventId});
-        const privateSelection=events.find(e=>e.type==='workflow.default_selected');
-        if(privateSelection?.type!=='workflow.default_selected')throw new Error('missing retained draft');
-        const artifact=privateSelection.payload.evidenceRefs.find(r=>r.kind==='artifact');
-        expect(f.c.getArtifactText(f.runId,artifact?.id??'')).toBe('Preserved private draft');
-        expect(selected.payload.evidenceRefs.some(r=>r.kind==='artifact'&&replay.some(e=>e.type==='artifact.version_created'&&e.payload.artifactVersionId===r.id))).toBe(true);
+      if (site === 'required_task') {
+        expect(selected.payload).toMatchObject({
+          confirmationEventId: replay.find((e) => e.type === 'cancel.confirmed')?.eventId,
+        });
+        const privateSelection = events.find((e) => e.type === 'workflow.default_selected');
+        if (privateSelection?.type !== 'workflow.default_selected')
+          throw new Error('missing retained draft');
+        const artifact = privateSelection.payload.evidenceRefs.find((r) => r.kind === 'artifact');
+        expect(f.c.getArtifactText(f.runId, artifact?.id ?? '')).toBe('Preserved private draft');
+        expect(
+          selected.payload.evidenceRefs.some(
+            (r) =>
+              r.kind === 'artifact' &&
+              replay.some(
+                (e) =>
+                  e.type === 'artifact.version_created' && e.payload.artifactVersionId === r.id,
+              ),
+          ),
+        ).toBe(true);
       }
-      expect(JSON.stringify(replay)).not.toMatch(/unrecognized private answer|invalid private review|Preserved private draft|Inspect|Publish|check.mjs|refs\/corral\//);
+      expect(JSON.stringify(replay)).not.toMatch(
+        /unrecognized private answer|invalid private review|Preserved private draft|Inspect|Publish|check.mjs|refs\/corral\//,
+      );
       f.replayStart();
       expect(defaults(f.events(), site)).toEqual(records);
     },

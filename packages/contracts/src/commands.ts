@@ -148,17 +148,6 @@ export const ResolveApprovalCommand = z.strictObject({
 });
 export type ResolveApprovalCommand = z.infer<typeof ResolveApprovalCommand>;
 
-export const RestartTaskCommand = z.strictObject({
-  ...requiredRevision,
-  type: z.literal('restart_task'),
-  payload: z.strictObject({
-    taskId: Identifier,
-    previousExecutionId: Identifier,
-    instruction: z.string().min(1).optional(),
-  }),
-});
-export type RestartTaskCommand = z.infer<typeof RestartTaskCommand>;
-
 export const AnswerExtensionUiCommand = z.strictObject({
   ...requiredRevision,
   type: z.literal('answer_extension_ui'),
@@ -214,7 +203,6 @@ export const RunCommand = z.discriminatedUnion('type', [
   CancelCommand,
   PatchCommand,
   ResolveApprovalCommand,
-  RestartTaskCommand,
   SetBreakpointsCommand,
 ]);
 export type RunCommand = z.infer<typeof RunCommand>;

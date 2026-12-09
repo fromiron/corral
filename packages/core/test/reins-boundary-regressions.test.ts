@@ -103,8 +103,14 @@ it('a confirmed cancelled child stays terminal across pause and resume', async (
   });
   await drain();
   s.send('pause', { scope: 'run' });
-  expect(s.projection().status).toBe('paused');
-  s.send('resume',{scope:'run'});
+  const parentBoundary = parent.prepareModelRequest().catch(() => null);
+  await waitForProjection(
+    new InProcessTransport(s.coordinator),
+    s.runId,
+    (p) => p.status === 'paused',
+  );
+  s.send('resume', { scope: 'run' });
+  await parentBoundary;
   expect(s.projection().status).toBe('running');
   expect(s.hosts.size).toBe(2);
   expect(s.projection().tasks[child.taskId]?.status).toBe('cancelled');
@@ -171,7 +177,7 @@ it('no-progress approval is a safe pause boundary without approving it', async (
   expect(s.projection().status).toBe('paused');
   expect(s.projection().approvals[approval.approvalId]?.status).toBe('pending');
   s.send('resume', { scope: 'run' });
-  expect(s.projection().status).toBe('running');
+  expect(s.projection().status).toBe('awaiting_user');
   expect(Object.keys(s.projection().modelCalls)).toHaveLength(6);
   s.send('resolve_approval', {
     approvalId: approval.approvalId,
