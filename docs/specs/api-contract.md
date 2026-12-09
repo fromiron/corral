@@ -364,6 +364,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `approval.resolved` | decision, actor, subjectVersions. 허용 범위와 이미 기다리던 호출을 닫는 이유는 [도구 승인의 범위](#도구-승인의-범위)를 따른다. 취소·만료·시도 종료는 runtime actor와 cancelled/timeout/execution_ended를 남긴다 |
 | `directive.accepted` | directiveId,targetExecutionId,text,delivery(`next_request`·`interrupt`),origin(`user`·`advice`),attachments(선택, 텍스트 첨부 전체). 명령 ID는 envelope에 있다 |
 | `directive.attached` | contextSnapshotId,modelCallId |
+| `directive.requeued` | directiveId,modelCallId,interruptDirectiveId. 미전송이 확인된 물리 요청에서 다음 요청으로 같은 지시를 넘긴다. 원래 접수와 시도는 보존된다 |
 | `directive.dispatched` | modelCallId,executionEpoch |
 | `directive.undelivered` | reason |
 | `advice.admitted` | adviceId,observerExecutionId,targetExecutionId,severity,delivery(`next_request`·`interrupt`·`preserve`),directiveId(전달될 때),note(`preserve`일 때의 조언 글),criterion(조언이 밝힌 기준 번호와 그때 읽은 기준 버전, 밝혔을 때만) |

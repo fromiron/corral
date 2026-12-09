@@ -731,6 +731,14 @@ export const DirectiveAttached = event(
     modelCallId: Identifier,
   }),
 );
+export const DirectiveRequeued = event(
+  'directive.requeued',
+  z.strictObject({
+    directiveId: Identifier,
+    modelCallId: Identifier,
+    interruptDirectiveId: Identifier,
+  }),
+);
 export const DirectiveDispatched = event(
   'directive.dispatched',
   z.strictObject({
@@ -1241,6 +1249,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   BreakpointsChanged,
   DirectiveAccepted,
   DirectiveAttached,
+  DirectiveRequeued,
   DirectiveDispatched,
   DirectiveUndelivered,
   AdviceAdmitted,
