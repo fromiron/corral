@@ -364,36 +364,6 @@ describe('approvals still waiting when a run fails', () => {
       }),
     ],
     [
-      'route',
-      () => ({
-        nodes: [
-          agent('w', 'p'),
-          {
-            id: 'router',
-            type: 'decision',
-            label: 'router',
-            mode: 'router',
-            routes: [
-              { id: 'fix', label: 'Fix it' },
-              { id: 'ship', label: 'Ship it' },
-            ],
-            inputBindings: [{ kind: 'task_output', name: 'draft', sourceNodeId: 'w' }],
-          } as CorralNode,
-          agent('fix', 'w'),
-          agent('ship', 'w'),
-        ],
-        edges: [
-          edge('p', 'out', 'w'),
-          edge('w', 'out', 'router'),
-          edge('router', 'fix', 'fix'),
-          edge('router', 'ship', 'ship'),
-          edge('fix', 'out', 'j'),
-          edge('ship', 'out', 'j'),
-        ],
-      }),
-      ['a', 'router'],
-    ],
-    [
       'breakpoint',
       () => ({
         nodes: [agent('b', 'p')],
@@ -770,32 +740,6 @@ function stoppingFor(s: ReturnType<typeof scripted>, runId: string, reason: stri
 }
 
 describe('a rejection that ends the run', () => {
-  const router = (): { nodes: CorralNode[]; edges: ControlEdge[] } => ({
-    nodes: [
-      agent('w', 'p'),
-      {
-        id: 'router',
-        type: 'decision',
-        label: 'router',
-        mode: 'router',
-        routes: [
-          { id: 'fix', label: 'Fix it' },
-          { id: 'ship', label: 'Ship it' },
-        ],
-        inputBindings: [{ kind: 'task_output', name: 'draft', sourceNodeId: 'w' }],
-      } as CorralNode,
-      agent('fix', 'w'),
-      agent('ship', 'w'),
-    ],
-    edges: [
-      edge('p', 'out', 'w'),
-      edge('w', 'out', 'router'),
-      edge('router', 'fix', 'fix'),
-      edge('router', 'ship', 'ship'),
-      edge('fix', 'out', 'j'),
-      edge('ship', 'out', 'j'),
-    ],
-  });
   const cases: [string, () => { nodes: CorralNode[]; edges: ControlEdge[] }, string[], string][] = [
     [
       'user_action',
@@ -806,7 +750,6 @@ describe('a rejection that ends the run', () => {
       [],
       'rejected: gate',
     ],
-    ['route', router, ['router'], 'rejected: router'],
   ];
 
   it.each(cases)(

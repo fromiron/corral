@@ -10,6 +10,7 @@ import { isNote, noteImages } from '../../browser/noteChips.ts';
 import type { Blocked, SendChoice } from '../../composerIntent.ts';
 import { type MentionItem, mentionLabel } from '../../composerMenu.ts';
 import { SourceAttachments } from '../../context/SourceAttachments.tsx';
+import type { Intake } from '../../fileDrop.ts';
 import { useSettingsNavigation } from '../../navigation.ts';
 import { RefusalHelp } from '../../RefusalHelp.tsx';
 import { refusalKind } from '../../refusal.ts';
@@ -111,7 +112,7 @@ export function ComposerNotices({
   >;
   imageFiles: RefObject<HTMLInputElement | null>;
   textFiles: RefObject<HTMLInputElement | null>;
-  intake: RefObject<((files: File[]) => void) | null>;
+  intake: RefObject<Intake | null>;
   dropping: boolean;
   busy: boolean;
   destinationId: string;

@@ -5,7 +5,7 @@ import type {
   SessionSettleReason,
   SessionTriageView,
 } from '@corral/contracts';
-import type { Db } from '@corral/storage-sqlite';
+import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 
 type ObservationKind = Exclude<SessionSettleReason, 'manual' | 'proof_approved'>;
 type Activity = { at: string; reason: SessionResurfaceReason };
@@ -286,7 +286,7 @@ export class SessionTriage {
   async refreshList(projectId?: string) {
     const rows = this.db
       .prepare(`
-      SELECT s.id FROM work_sessions s JOIN projects p ON p.id=s.project_id
+      SELECT s.id FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id
       WHERE s.archived_at IS NULL
         AND (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
         AND (
@@ -310,7 +310,7 @@ export class SessionTriage {
     const rows = this.db
       .prepare(`
       SELECT s.id AS sessionId,s.revision,s.updated_at AS updatedAt,s.triage_json
-      FROM work_sessions s JOIN projects p ON p.id=s.project_id
+      FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id
       WHERE (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
         AND s.archived_at IS NULL AND s.triage_json IS NOT NULL
       ORDER BY s.id

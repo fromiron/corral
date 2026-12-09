@@ -154,7 +154,7 @@ export interface RunStore {
   saveProjection(runId: string, projection: RunProjection): void;
   appendEvents(runId: string, events: readonly RunEvent[]): void;
   putCommand(command: StoredCommand): void;
-  settleJoinCommand(command: StoredCommand): void;
+  confirmCancelCommand(command: StoredCommand): void;
   putArtifactText(runId: string, artifactVersionId: string, text: string): void;
 
   /** End body ownership. Later writes to discarded IDs are refused. */
@@ -264,15 +264,16 @@ export class InMemoryRunStore implements RunStore {
     this.commands.set(key, command);
   }
 
-  settleJoinCommand(command: StoredCommand) {
+  confirmCancelCommand(command: StoredCommand) {
     const key = `${command.scope}\u0000${command.commandId}`;
     const previous = this.commands.get(key);
     if (
       previous?.payloadHash !== command.payloadHash ||
       previous.receipt.status !== 'accepted' ||
-      !previous.receipt.target.startsWith('join:')
+      previous.receipt.commandType !== 'cancel' ||
+      previous.receipt.target !== command.receipt.target
     )
-      throw new Error('Join receipt changed');
+      throw new Error('Cancel receipt changed');
     this.commands.set(key, command);
   }
 

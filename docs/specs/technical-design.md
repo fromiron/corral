@@ -176,7 +176,7 @@ stateDiagram-v2
   running --> pausing: pause
   pausing --> paused: effects drained
   paused --> running: resume
-  running --> awaiting_user: gate or required task blocked
+  running --> awaiting_user: explicit approval or input
   awaiting_user --> running: resolved
   running --> cancelling: cancel
   pausing --> cancelling: cancel
@@ -200,9 +200,9 @@ WaitingOn에는 `kind, targetIds, reasonCode, since, deadline, required`를 둔�
 
 ### 6.3 Task
 
-Task는 역할 소유와 실행 시도 소유를 구별한다. `assignedRoleId`는 고정, `activeExecutionId`는 시도마다 바뀔 수 있다. 작업이 blocked인 이유는 부모의 질문·승인일 수 있다. Task를 cancel하면 그 Task의 active attempt와 소유 후손을 cancel한다.
+Task는 역할 소유와 실행 시도 소유를 구별한다. `assignedRoleId`는 고정, `activeExecutionId`는 시도마다 바뀔 수 있다. Task를 cancel하면 그 Task의 active attempt와 소유 후손을 cancel한다.
 
-명시적 restart는 cancelled/failed인 시도에 대해 부모가 아직 기다리고 있고 control flow가 그 Task 뒤로 진행하지 않은 경우만 허용한다. 같은 Task의 두 active attempt가 생기지 않도록 DB transaction에서 CAS한다. 자동 owner 반환이나 다른 역할로의 재할당은 없다.
+범위 취소의 영수증과 확인 이벤트를 확정한 뒤 부모의 대기를 풀고 해당 시도를 끝낸다. 종료 후 복구는 새 요청이나 가능한 단계의 다시 실행으로 한다.
 
 ## 7. Pi Adapter와 worker 프로토콜
 
@@ -326,7 +326,7 @@ directive 내용은 snapshot에서 역추적 가능해야 한다. 스냅샷은 �
 
 `write_artifact`가 만들어낸 초안은 바로 control flow에 노출하지 않는다. `submit_result`가 출력 계약을 통과해야 Task의 공식 output이 된다. reviewer Task의 제출이 유효한 review schema여도 그 verdict가 pass인지 별도로 판단한다.
 
-Final Approval은 draftVersionId + reviewVersionId + criteriaVersionId를 묶은 대상을 가진다. 함께 묶는 검토는 확정하려는 버전을 대상으로 기록된 검토 가운데, 낡지 않았고 현재 기준을 쓴 것 중 가장 최근에 기록된 것이다. 판정이 무엇이든 같다. Corral이 읽지 못해 판정 불가로 기록한 검토도 포함한다: 승인하는 사람이 보는 것은 그 버전에 대한 마지막 검토 시도다. 같은 검토를 다시 기록하면 그 기록이 가장 최근이다. 그런 검토가 없으면 검토 없이 묶는다. 기준 patch는 Loop가 아직 종료되지 않은 상태에서만 허용하며 다음 회차 기준으로 적용한다. pending 기준 변경이 있으면 옛 기준 pass로 Loop를 종료하지 않고 다음 회차 진입 확인으로 이동한다. 이미 Loop가 종료되어 Final Approval에 도달했다면 기준 변경은 `CRITERIA_CHANGE_REQUIRES_NEW_RUN`으로 거절한다. 완료한 그래프 구간을 몰래 되돌리지 않는다. Loop 내부의 승인 요청은 기준 변경 시 stale로 바꾸고 새 대상 snapshot으로 다시 만든다. UI에서 ‘승인’만 눌러 새 버전이 자동 포함되지 않는다.
+Final Approval은 draftVersionId + reviewVersionId + criteriaVersionId를 묶은 대상을 가진다. 함께 묶는 검토는 확정하려는 버전을 대상으로 기록된 검토 가운데, 낡지 않았고 현재 기준을 쓴 것 중 가장 최근에 기록된 것이다. 판정이 무엇이든 같다. Corral이 읽지 못해 판정 불가로 기록한 검토도 포함한다: 승인하는 사람이 보는 것은 그 버전에 대한 마지막 검토 시도다. 같은 검토를 다시 기록하면 그 기록이 가장 최근이다. 그런 검토가 없으면 검토 없이 묶는다. 기준 patch는 Loop가 아직 종료되지 않은 상태에서만 허용하며 다음 회차 기준으로 적용한다. 리뷰 시도의 고정 후보와 기준으로 본래 판정을 보존하고 현재 기준과의 일치를 따로 기록한다. [기본 길](features/team-graph.md#검토의-기본-길)이 허용한 때만 해당 Loop 본문을 다시 돈다. 이미 Loop가 종료되어 Final Approval에 도달했다면 기준 변경은 `CRITERIA_CHANGE_REQUIRES_NEW_RUN`으로 거절한다. 완료한 그래프 구간을 몰래 되돌리지 않는다. Loop 내부의 승인 요청은 기준 변경 시 stale로 바꾸고 새 대상 snapshot으로 다시 만든다. UI에서 ‘승인’만 눌러 새 버전이 자동 포함되지 않는다.
 
 ## 10. 사용량·patch·경합
 
@@ -353,7 +353,7 @@ queued execution의 설정 freeze는 `execution.activated` 시점이다. 생성�
 | cancel vs tool completion | cancel 먼저 | 감사·usage만 허용, Task 부활 금지 |
 | reply vs question timeout | timeout 먼저 | late reply ignored |
 | approve vs criteria patch | patch 먼저 | STALE_APPROVAL |
-| restart vs 늦은 이전 결과 | restart epoch 먼저 | 이전 epoch 결과는 감사만, 새 시도 오염 금지 |
+| 범위 취소 뒤 늦은 결과 | 확인된 현재 시도의 취소 우선 | 원래 시도의 사용량과 관측만 기록 |
 | D&D template edit vs live Run | 별개 definition revision | Run base snapshot 불변 |
 
 ## 11. SQLite 데이터 모델

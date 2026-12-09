@@ -99,8 +99,8 @@ class FailingStore implements RunStore {
     if (this.failWhen?.(projection)) throw new Error('disk I/O error');
     this.inner.saveProjection(runId, projection);
   };
-  settleJoinCommand: RunStore['settleJoinCommand'] = (command) =>
-    this.inner.settleJoinCommand(command);
+  confirmCancelCommand: RunStore['confirmCancelCommand'] = (command) =>
+    this.inner.confirmCancelCommand(command);
   putCommand: RunStore['putCommand'] = (command) => this.inner.putCommand(command);
   putArtifactText: RunStore['putArtifactText'] = (runId, id, text) =>
     this.inner.putArtifactText(runId, id, text);
