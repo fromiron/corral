@@ -5569,6 +5569,8 @@
     "attachFailed": "항목을 첨부하지 못했습니다."
   },
   "DevTasks": {
+    "add": "작업 추가",
+    "project": "프로젝트",
     "title": "작업",
     "scripts": "패키지 스크립트",
     "run": "{script} 실행",

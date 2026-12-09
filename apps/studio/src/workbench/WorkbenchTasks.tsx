@@ -1,9 +1,10 @@
 import type { TaskCandidates, UserTaskView } from '@corral/client';
 import { Button, fontWeights } from '@corral/react/components';
 import { Play, Square } from '@corral/react/icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { AddProjectTask } from './AddProjectTask.tsx';
 import { DeploymentTasks } from './DeploymentTasks.tsx';
 
 const OUTPUT_LIMIT = 64 * 1024;
@@ -24,6 +25,7 @@ export function WorkbenchTasks({ sessionId, projectId }: { sessionId: string; pr
 
 function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string }) {
   const t = useTranslations('DevTasks');
+  const groupsLabel = useTranslations('Tasks');
   const { workspaces, workspaceId, mode } = useServices();
   const [candidates, setCandidates] = useState<TaskCandidates | null>(null);
   const [tasks, setTasks] = useState<UserTaskView[]>([]);
@@ -102,7 +104,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
     };
   }, [workspaces, sessionId, selected, running, mode]);
   const start = useCallback(
-    async (script: string) => {
+    async (script: string, projectTaskId?: string) => {
       if (!workspaces || !workspaceId) return;
       setPending(script);
       setError(null);
@@ -119,6 +121,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
             copyGeneration: copy.copyGeneration,
           },
           script,
+          ...(projectTaskId ? { projectTaskId } : {}),
         });
         if (!alive.current) return;
         setTasks((items) => [
@@ -161,70 +164,86 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
   );
   if (!enabled || !candidates) return null;
   const shown = output?.id === selected ? output.text : '';
+  const groups: { label: string; rows: { name: string; command: string; taskId?: string }[] }[] = [
+    { label: t('project'), rows: candidates.projectTasks ?? [] },
+    { label: t('scripts'), rows: candidates.scripts },
+  ].filter((group) => group.rows.length);
   return (
     <section
       aria-label={t('title')}
       data-testid="workbench-tasks"
       className="flex min-w-0 flex-col gap-2 border-b border-border pb-3"
     >
-      <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {t('title')}
-      </h3>
-      {candidates.scripts.length ? (
-        <ul aria-label={t('scripts')} className="max-h-48 space-y-0.5 overflow-y-auto">
-          {candidates.scripts.map((script) => {
-            const live = tasks.find((task) => task.script === script.name && open(task));
-            const last = live ?? tasks.find((task) => task.script === script.name);
-            return (
-              <li
-                key={script.name}
-                className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-0.5"
-              >
-                <Button
-                  variant={last && last.operationId === selected ? 'secondary' : 'ghost'}
-                  disabled={!last}
-                  aria-pressed={Boolean(last) && last?.operationId === selected}
-                  onClick={() => last && select(last.operationId)}
-                  title={script.command}
-                  className="min-w-0 flex-1 justify-start gap-2 text-left"
-                >
-                  <span className="shrink-0 font-mono">{script.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                    {script.command}
-                  </span>
-                  {last ? (
-                    <span className="shrink-0 text-muted-foreground">
-                      {t(`state.${last.state}`)}
-                    </span>
-                  ) : null}
-                </Button>
-                {live ? (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t('stop', { script: script.name })}
-                    disabled={pending !== null || live.state !== 'running'}
-                    onClick={() => void stop(live)}
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t('title')}
+        </h3>
+        <AddProjectTask projectId={projectId} onSaved={() => setRevision((n) => n + 1)} />
+      </div>
+      {groups.length ? (
+        groups.map((group) => (
+          <Fragment key={group.label}>
+            {groups.length > 1 ? (
+              <h4 className="text-caption text-muted-foreground">{group.label}</h4>
+            ) : null}
+            <ul aria-label={group.label} className="max-h-48 space-y-0.5 overflow-y-auto">
+              {group.rows.map((script) => {
+                const matches = (task: UserTaskView) =>
+                  task.script === script.name && task.projectTaskId === script.taskId;
+                const live = tasks.find((task) => matches(task) && open(task));
+                const last = live ?? tasks.find(matches);
+                return (
+                  <li
+                    key={script.taskId ?? script.name}
+                    className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-0.5"
                   >
-                    <Square />
-                  </Button>
-                ) : (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t('run', { script: script.name })}
-                    disabled={pending !== null}
-                    onClick={() => void start(script.name)}
-                  >
-                    <Play />
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                    <Button
+                      variant={last && last.operationId === selected ? 'secondary' : 'ghost'}
+                      disabled={!last}
+                      aria-pressed={Boolean(last) && last?.operationId === selected}
+                      onClick={() => last && select(last.operationId)}
+                      title={script.command}
+                      className="min-w-0 flex-1 justify-start gap-2 text-left"
+                    >
+                      <span className="shrink-0 font-mono">{script.name}</span>
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        {script.command}
+                      </span>
+                      {last ? (
+                        <span className="shrink-0 text-muted-foreground">
+                          {t(`state.${last.state}`)}
+                        </span>
+                      ) : null}
+                    </Button>
+                    {live ? (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t('stop', { script: script.name })}
+                        disabled={pending !== null || live.state !== 'running'}
+                        onClick={() => void stop(live)}
+                      >
+                        <Square />
+                      </Button>
+                    ) : (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t('run', { script: script.name })}
+                        disabled={pending !== null}
+                        onClick={() => void start(script.name, script.taskId)}
+                      >
+                        <Play />
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Fragment>
+        ))
       ) : (
-        <p className="text-caption text-muted-foreground">{t('empty')}</p>
+        <p className="text-caption text-muted-foreground">{groupsLabel('empty')}</p>
       )}
       {current ? (
         <pre

@@ -5569,6 +5569,8 @@
     "attachFailed": "Could not attach the entry."
   },
   "DevTasks": {
+    "add": "Add task",
+    "project": "Project",
     "title": "Tasks",
     "scripts": "Package scripts",
     "run": "Run {script}",
