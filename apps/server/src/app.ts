@@ -28,6 +28,7 @@ import {
   canonicalJson,
   currentAutoReasoning,
   type DecisionCancellation,
+  DefineProjectTask,
   DocumentCommand,
   type ErrorCode,
   type GitCommitMessageProposal,
@@ -220,7 +221,7 @@ import { registerPreviewRoutes } from './preview/routes.ts';
 import { PreviewService } from './preview/service.ts';
 import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
-import { changeProject } from './project-lifecycle.ts';
+import { changeProject, projectTasks } from './project-lifecycle.ts';
 import { registerAgentLibraryRoutes } from './projects/agent-library-routes.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
@@ -1316,6 +1317,26 @@ async function createCorralServer(
       if (!cmd) return reply;
       const result = changeProject(db, clock, request.params.projectId, cmd);
       return result.ok ? result.event : fail(reply, result.code, result.code);
+    },
+  );
+  app.get<{ Params: { projectId: string } }>(
+    '/api/v1/projects/:projectId/tasks',
+    async (request, reply) =>
+      projectTasks(db, request.params.projectId) ??
+      fail(reply, 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND'),
+  );
+  app.post<{ Params: { projectId: string } }>(
+    '/api/v1/projects/:projectId/tasks',
+    async (request, reply) => {
+      const input = parse(DefineProjectTask, request, reply);
+      if (!input) return reply;
+      const result = changeProject(db, clock, request.params.projectId, {
+        type: 'define_task',
+        ...input,
+      });
+      return result.ok
+        ? { revision: result.event.revision, task: result.event.task }
+        : fail(reply, result.code, result.code);
     },
   );
   app.get('/api/v1/projects', async () => corrals.listProjects());
@@ -3681,11 +3702,14 @@ async function createCorralServer(
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/worktree/tasks',
     async (request, reply) => {
-      if (!(await sessionOr404(reply, request.params.sessionId))) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
       try {
         const sessionId = request.params.sessionId;
+        const defined = projectTasks(db, session.projectId)?.tasks ?? [];
+        const candidates = await files.taskCandidates(sessionId);
         return {
-          candidates: await files.taskCandidates(sessionId),
+          candidates: defined.length ? { ...candidates, projectTasks: defined } : candidates,
           tasks: await files.tasks(sessionId),
         };
       } catch (error) {

@@ -1586,6 +1586,20 @@ export class RestCorralRepository implements CorralRepository {
     return (await response.json()) as WorkSession;
   }
 
+  projectTasks(
+    id: string,
+  ): Promise<{ revision: number; tasks: import('@corral/contracts').DefinedProjectTask[] }> {
+    return this.http.json(`/projects/${encodeURIComponent(id)}/tasks`);
+  }
+  defineProjectTask(
+    id: string,
+    input: import('@corral/contracts').DefineProjectTask,
+  ): Promise<{ revision: number; task: import('@corral/contracts').DefinedProjectTask }> {
+    return this.http.json(`/projects/${encodeURIComponent(id)}/tasks`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
   projectCommand(
     projectId: string,
     command: import('@corral/contracts').ProjectLifecycleCommand,

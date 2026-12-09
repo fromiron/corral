@@ -1,6 +1,8 @@
 import {
   type Clock,
   canonicalJson,
+  type DefinedProjectTask,
+  type DefineProjectTask,
   type ErrorCode,
   type ProjectLifecycleCommand,
   type ProjectLifecycleEvent,
@@ -8,7 +10,12 @@ import {
 import { DEFAULT_PROJECT_ID } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 
-export function changeProject(db: Db, clock: Clock, id: string, cmd: ProjectLifecycleCommand) {
+export function changeProject(
+  db: Db,
+  clock: Clock,
+  id: string,
+  cmd: ProjectLifecycleCommand | ({ type: 'define_task' } & DefineProjectTask),
+) {
   return db.transaction(() => {
     const rejected = (code: ErrorCode) => ({ ok: false as const, code });
     const request = canonicalJson({ id, ...cmd });
@@ -32,7 +39,10 @@ export function changeProject(db: Db, clock: Clock, id: string, cmd: ProjectLife
     if (cmd.expectedRevision !== project.revision) return rejected('REVISION_CONFLICT');
     const at = clock.nowIso();
     const event: ProjectLifecycleEvent = {
-      type: cmd.type === 'pin_project' ? 'project.meta-updated' : 'project.deleted',
+      type: cmd.type === 'remove_project' ? 'project.deleted' : 'project.meta-updated',
+      ...(cmd.type === 'define_task'
+        ? { task: { taskId: cmd.commandId, name: cmd.name, command: cmd.command } }
+        : {}),
       commandId: cmd.commandId,
       projectId: id,
       revision: project.revision + 1,
@@ -52,4 +62,23 @@ export function changeProject(db: Db, clock: Clock, id: string, cmd: ProjectLife
     ).run(cmd.commandId, id, request, JSON.stringify(event), at);
     return { ok: true as const, event };
   })();
+}
+
+export function projectTasks(db: Db, projectId: string) {
+  const project = db
+    .prepare<[string], { revision: number }>(
+      'SELECT revision FROM projects WHERE id=? AND deleted_at IS NULL',
+    )
+    .get(projectId);
+  if (!project) return null;
+  const tasks = db
+    .prepare<[string], string>(
+      "SELECT json_extract(event,'$.task') FROM project_lifecycle_events WHERE project_id=? AND json_type(event,'$.task')='object' ORDER BY rowid",
+    )
+    .pluck()
+    .all(projectId);
+  return {
+    revision: project.revision,
+    tasks: tasks.map((value) => JSON.parse(value) as DefinedProjectTask),
+  };
 }
