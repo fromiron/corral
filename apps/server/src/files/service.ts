@@ -648,6 +648,7 @@ export class WorkspaceService implements FileTools {
   private readonly allowSharedDevelopment: boolean;
   /** Folders that may never be linked: Corral's own data and credentials. */
   private readonly forbidden: string[];
+  private readonly beforeBindFolder?: (root: string) => void;
   /** Per-worktree write lease: one Corral write at a time. */
   private readonly leases = new Map<string, Promise<unknown>>();
   private readonly endCaptures = new Map<string, Promise<string | null>>();
@@ -673,6 +674,7 @@ export class WorkspaceService implements FileTools {
     worktreeRoot: string;
     gitAuthors?: ProjectGitAuthors;
     forbidden: string[];
+    beforeBindFolder?: (root: string) => void;
     hostId?: string;
     allowSharedDevelopment?: boolean;
     timers?: Scheduler;
@@ -686,6 +688,7 @@ export class WorkspaceService implements FileTools {
     setup?: SetupOptions;
   }) {
     this.db = options.db;
+    this.beforeBindFolder = options.beforeBindFolder;
     this.runEndEvidence = new RunEndEvidence(options.db, this, options.worktreeRoot);
     this.gitAuthors = options.gitAuthors ?? new ProjectGitAuthors(options.db);
     this.pathEngine = options.pathEngine ?? null;
@@ -977,6 +980,7 @@ export class WorkspaceService implements FileTools {
       if (inside === '' || (!inside.startsWith('..') && !isAbsolute(inside)))
         throw new WorkspaceError('CAPABILITY_DENIED', 'Corral’s own data cannot be a work folder');
     }
+    this.beforeBindFolder?.(root);
     let isGit = false;
     try {
       const top = await gitText(root, ['rev-parse', '--show-toplevel']);

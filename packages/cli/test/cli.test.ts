@@ -53,6 +53,60 @@ function runtime(beforeReply?: () => Promise<void>) {
 }
 
 describe('CLI command/query parity', () => {
+  it('moves Studio discovery outside an attached project before it becomes a working folder', async () => {
+    const cwd = workspace(),
+      state = workspace(),
+      alternate = workspace();
+    vi.stubEnv('XDG_RUNTIME_DIR', state);
+    vi.stubEnv('XDG_STATE_HOME', alternate);
+    const server = await startCorralServer({
+      workspace: cwd,
+      staticDir: studioFixture(cwd),
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+      port: 0,
+    });
+    const id = readFileSync(join(cwd, '.corral', 'workspace-id'), 'utf8').trim();
+    const first = join(state, 'corral', id, 'server-runtime.json'),
+      second = join(alternate, 'corral', id, 'server-runtime.json');
+    try {
+      const login = await fetch(server.url + '/api/v1/session', {
+        method: 'POST',
+        headers: { origin: server.url, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          token: new URLSearchParams(new URL(server.bootstrapUrl).hash.slice(1)).get('bootstrap'),
+        }),
+      });
+      const headers = {
+        origin: server.url,
+        'content-type': 'application/json',
+        cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+        'x-corral-csrf': login.headers.get('x-corral-csrf')!,
+      };
+      expect(existsSync(first)).toBe(true);
+      const bound = await fetch(server.url + '/api/v1/projects/default/workspace', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: state }),
+      });
+      expect(bound.status).toBe(201);
+      expect(existsSync(first)).toBe(false);
+      expect(statSync(second).mode & 0o777).toBe(0o600);
+      const file = join(cwd, 'workflow.json');
+      writeFileSync(file, JSON.stringify(linearCorral(['writer'])));
+      expect(
+        await runCli(['exec', file, '--demo', '--json'], {
+          cwd,
+          signal: new AbortController().signal,
+          write: () => {},
+        }),
+      ).toBe(0);
+      expect(server.coordinator.listRuns()).toHaveLength(1);
+    } finally {
+      await server.close();
+      vi.unstubAllEnvs();
+    }
+    expect(existsSync(second)).toBe(false);
+  });
   it('ignores a stale Studio record and refuses explicit nonloopback and foreign workspace links', async () => {
     const cwd = workspace(),
       second = workspace(),

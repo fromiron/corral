@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Http, type HttpOptions, HttpSseTransport } from '@corral/client';
 import type { AutoModelChoice, CreateRunRequest, StartRunRequest } from '@corral/contracts';
 import type { StartRunResult } from '@corral/core';
-import { acquireDatabaseLock } from '@corral/storage-sqlite';
+import { acquireDatabaseLock, type Db, openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { z } from 'zod';
 
 const Record = z.strictObject({
@@ -15,10 +15,33 @@ const Record = z.strictObject({
   bootstrap: z.string().min(1),
 });
 type Record = z.infer<typeof Record>;
-function statePath(id: string) {
-  const base =
-    process.env.XDG_RUNTIME_DIR || process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
-  return join(base, 'corral', id, 'server-runtime.json');
+function realLocation(path: string): string {
+  const absolute = resolve(path);
+  if (existsSync(absolute)) return realpathSync.native(absolute);
+  return join(realLocation(dirname(absolute)), basename(absolute));
+}
+function contains(root: string, path: string) {
+  const suffix = relative(realLocation(root), realLocation(path));
+  return !suffix || (!suffix.startsWith('..' + sep) && suffix !== '..' && !isAbsolute(suffix));
+}
+function statePaths(id: string, roots: readonly string[]) {
+  const bases = new Set([
+    process.env.XDG_RUNTIME_DIR,
+    process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
+  ]);
+  return [...bases].flatMap((base) => {
+    if (!base || !isAbsolute(base)) return [];
+    const path = join(base, 'corral', id, 'server-runtime.json');
+    return roots.some((root) => contains(root, path)) ? [] : [path];
+  });
+}
+export function studioWorkingFolders(db: Db): string[] {
+  return db
+    .prepare<[], string>(
+      'SELECT root_path FROM workspace_bindings UNION SELECT worktree_path FROM session_worktrees WHERE removed_at IS NULL',
+    )
+    .pluck()
+    .all();
 }
 function read(path: string) {
   try {
@@ -36,10 +59,8 @@ export function publishStudio(
   workspaceId: string,
   backendSessionId: string,
   bootstrap: string,
+  roots: string[],
 ) {
-  const path = statePath(workspaceId);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  rmSync(path, { force: true });
   const raw = JSON.stringify({
     origin,
     workspaceId,
@@ -47,8 +68,40 @@ export function publishStudio(
     bootstrap,
     pid: process.pid,
   } satisfies Record);
-  writeFileSync(path, raw, { flag: 'wx', mode: 0o600 });
-  return () => forget(path, raw);
+  let path: string | null = null;
+  function publish() {
+    for (const target of statePaths(workspaceId, roots)) {
+      try {
+        mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+        rmSync(target, { force: true });
+        writeFileSync(target, raw, { flag: 'wx', mode: 0o600 });
+        path = target;
+        return;
+      } catch (error) {
+        if (
+          !['EACCES', 'EPERM', 'EROFS', 'ENOTDIR', 'ENOENT'].includes(
+            (error as NodeJS.ErrnoException).code ?? '',
+          )
+        )
+          throw error;
+      }
+    }
+  }
+  function close() {
+    if (path) forget(path, raw);
+    path = null;
+  }
+  publish();
+  return {
+    close,
+    exclude(root: string) {
+      roots.push(root);
+      if (path && contains(root, path)) {
+        close();
+        publish();
+      }
+    },
+  };
 }
 function ownerAlive(root: string, pid: number) {
   try {
@@ -95,8 +148,19 @@ export async function openExecStudio(
     if (explicit) throw new Error('Studio workspace does not match.');
     return null;
   }
-  const path = statePath(id);
-  const raw = explicit ? null : read(path);
+  let path: string | undefined;
+  if (!explicit) {
+    const roots = [workspace];
+    if (!statePaths(id, roots).some(existsSync)) return null;
+    const db = openReadOnlyDatabase(join(workspace, '.corral', 'corral.db'));
+    try {
+      roots.push(...studioWorkingFolders(db));
+    } finally {
+      db.close();
+    }
+    path = statePaths(id, roots).find(existsSync);
+  }
+  const raw = path ? read(path) : null;
   if (!explicit && !raw) return null;
   let origin: string, token: string;
   try {
@@ -132,7 +196,7 @@ export async function openExecStudio(
       throw new Error();
   } catch {
     if (raw !== null) {
-      forget(path, raw);
+      if (path) forget(path, raw);
       return null;
     }
     throw new Error('Studio link is unavailable or belongs to another workspace.');

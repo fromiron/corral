@@ -264,7 +264,7 @@ import { TITLE_PROMPT, titleMessages, titleTurn } from './session-title.ts';
 import { SessionTriage } from './session-triage.ts';
 import { boundedSseWriter, flushSseRecord, MAX_SSE_BUFFER_BYTES } from './sse.ts';
 import { credentialsDamage, damagedFile, ensurePortFree } from './startup-errors.ts';
-import { publishStudio } from './studio-runtime.ts';
+import { publishStudio, studioWorkingFolders } from './studio-runtime.ts';
 import { openComparison, openSubSession, recordBranchRequest } from './sub-sessions.ts';
 import {
   configRevision,
@@ -688,6 +688,7 @@ async function createCorralServer(
   const store = new SqliteRunStore(db);
   const inputs = new InputRegistry(db, { ...options.inputs, clock });
   // linked folders, session worktrees and the file broker.
+  let studioRuntime: ReturnType<typeof publishStudio> | undefined;
   const worktreeRoot = options.worktreeRoot ?? defaultWorktreeRoot();
   db.prepare(
     "UPDATE execution_review_launches SET state='rejected' WHERE state IN ('pending','approved')",
@@ -699,6 +700,7 @@ async function createCorralServer(
     allowSharedDevelopment: options.allowSharedDevelopment,
     worktreeRoot,
     forbidden: [join(workspace.root, '.corral'), userConfigDir()],
+    beforeBindFolder: (root) => studioRuntime?.exclude(root),
     setup: { ended: (sessionId) => void sessionQueue?.onSetupEnded(sessionId) },
     timers: options.timers ?? systemTimers,
     ...(options.fff
@@ -5806,8 +5808,14 @@ async function createCorralServer(
   const address = app.server.address();
   port = typeof address === 'object' && address ? address.port : port;
   const url = `http://127.0.0.1:${port}`;
-  if (studioPage !== null)
-    resources.defer(publishStudio(url, workspace.id, backendSessionId, token));
+  if (studioPage !== null) {
+    studioRuntime = publishStudio(url, workspace.id, backendSessionId, token, [
+      workspace.root,
+      worktreeRoot,
+      ...studioWorkingFolders(db),
+    ]);
+    resources.defer(studioRuntime.close);
+  }
 
   return {
     url,
