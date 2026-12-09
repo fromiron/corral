@@ -131,6 +131,13 @@ it('keeps content review evidence independent of each permission basis', () => {
     { approvalId: 'original', basis: { kind: 'approval' } },
     { approvalId: 'original', basis: { kind: 'conversation_grant', originRunId: 'source_run' } },
     { basis: { kind: 'rule', ...policy, matches: [{ policyIndex: 0, ruleIndex: 1 }] } },
+    {
+      basis: {
+        kind: 'rule',
+        ...policy,
+        matches: [{ policyIndex: 0, ruleIndex: 1, displayText: 'run_check' }],
+      },
+    },
     { basis: { kind: 'trust', ...policy } },
   ]) {
     const payload = { ...common, ...permission, contentEvidence: evidence };

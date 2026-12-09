@@ -1652,7 +1652,7 @@ it('records the exact scoped rule once at dispatch and gives refused or cancelle
       mode: 'auto',
       source: 'request',
       harness: { snapshotHash: harness().snapshotHash },
-      matches: [{ policyIndex: 0, ruleIndex: 1 }],
+      matches: [{ policyIndex: 0, ruleIndex: 1, displayText: 'write_file(path^=…)' }],
     },
     target: { tool: 'write_file', kind: 'worktree', id: 'copy_1' },
   });

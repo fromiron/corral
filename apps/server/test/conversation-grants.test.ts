@@ -441,10 +441,12 @@ it('M2 reuses the originating approval in the next Run after a mode change', asy
       approvalId: card.approvalId,
       fingerprint: card.tool?.grantFingerprint ?? card.tool?.fingerprint,
       target: origin.target,
+      summary: line,
       grantedAt: s.grants(source)[0]!.recordedAt,
     },
   ]);
-  expect(JSON.stringify(listed)).not.toContain(line);
+  expect(JSON.stringify(origin.target)).not.toContain(line);
+  expect(JSON.stringify(publicRecord.events)).not.toContain(line);
   expect(JSON.stringify(listed)).not.toContain(s.root);
 }, 90000);
 
@@ -591,7 +593,7 @@ it('M2 keeps a secret request one-use even with a conversation grant for its com
   await s.allow(source);
   await s.finish(source);
   const next = await s.start();
-  const { card } = await s.begin(next, {
+  const { card, result } = await s.begin(next, {
     command: line,
     requiredSecretEnvVars: ['TEST_SLOT'],
     reason: 'Fixture',
@@ -605,6 +607,20 @@ it('M2 keeps a secret request one-use even with a conversation grant for its com
     expectedRevision: request.revision,
     decision: 'decline',
   });
+  expect(await result).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
+  const terminal = s
+    .events(next)
+    .filter(
+      (event) =>
+        (event.type === 'tool.blocked' || event.type === 'tool.finished') &&
+        event.payload.toolCallId === card?.tool?.toolCallId,
+    );
+  expect(terminal).toMatchObject([
+    {
+      type: 'tool.blocked',
+      payload: { reason: 'approval_declined', errorCode: 'CAPABILITY_DENIED' },
+    },
+  ]);
   expect(s.grants(next)).toHaveLength(0);
   expect((await s.grantsIn(s.sessionId)).grants).toHaveLength(1);
 });
@@ -1956,3 +1972,90 @@ it('keeps an inherited saved-team writer grant through a lead-only add, a fresh 
     await endpoint.close();
   }
 }, 180000);
+
+it.each(['direct', 'worktree'] as const)(
+  'the command approval card names its %s working location before anyone decides',
+  async (folder) => {
+    const s = await fixture('trusted-native', folder);
+    const id = await s.start();
+    const { card, result } = await s.begin(id);
+    if (!card?.tool) throw new Error('Missing approval');
+    const body = s.server.coordinator.getArtifactText(id, card.tool.bodyRef);
+    expect(JSON.parse(body!).arguments).toMatchObject({
+      cwd: '.',
+      workspaceKind: folder === 'direct' ? 'project_folder' : 'worktree',
+    });
+    await s.resolve(id, card, 'once', 'reject');
+    await result;
+  },
+);
+
+it('lists a redacted command after its approval body is released and the server reopens', async () => {
+  const s = await fixture();
+  const id = await s.start();
+  const sample = 'ghp_' + 'z'.repeat(25);
+  const call = await s.begin(id, { command: `echo ${sample} ${s.original}/fixture.md` });
+  if (!call.card?.tool) throw new Error('Missing approval');
+  const body = call.card.tool.bodyRef;
+  await s.resolve(id, call.card, 'conversation');
+  expect((await call.result).ok).toBe(true);
+  await s.finish(id);
+  await s.reopen();
+  expect(s.server.coordinator.getArtifactText(id, body)).toBeNull();
+  const grants = (await s.grantsIn(s.sessionId)).grants;
+  expect(grants).toMatchObject([{ summary: 'echo [redacted] [path]' }]);
+  expect(JSON.stringify(grants)).not.toContain(sample);
+  expect(JSON.stringify(grants)).not.toContain(s.original);
+  expect(JSON.stringify(s.grants(id))).not.toContain('echo ');
+});
+
+it('records one blocked terminal when the person declines a planned command, without starting it', async () => {
+  const s = await fixture();
+  const id = await s.start();
+  const call = await s.begin(id);
+  if (!call.card?.tool) throw new Error('Missing approval');
+  const toolCallId = call.card.tool.toolCallId;
+  await s.resolve(id, call.card, 'once', 'reject');
+  expect(await call.result).toMatchObject({
+    ok: false,
+    error: { code: 'CAPABILITY_DENIED', message: 'command launch was not approved' },
+  });
+  const events = s.events(id);
+  expect(
+    events.filter((e) => e.type === 'tool.started' && e.payload.toolCallId === toolCallId),
+  ).toHaveLength(1);
+  const terminals = events.filter(
+    (e) =>
+      (e.type === 'tool.blocked' || e.type === 'tool.finished') &&
+      e.payload.toolCallId === toolCallId,
+  );
+  expect(terminals).toMatchObject([
+    {
+      type: 'tool.blocked',
+      payload: { reason: 'approval_declined', errorCode: 'CAPABILITY_DENIED' },
+    },
+  ]);
+  expect(s.grants(id)).toHaveLength(0);
+  expect(
+    s.db.prepare('SELECT COUNT(*) AS n FROM command_operations WHERE run_id=?').get(id),
+  ).toEqual({ n: 0 });
+});
+
+it('shows what a remembered session choice falls back to without changing the chosen mode', async () => {
+  const s = await fixture();
+  const url = '/sessions/' + s.sessionId + '/permission-mode';
+  const project = '/projects/default/permission-mode';
+  await s.json(url, 'POST', {
+    permissionMode: 'ask',
+    expectedRevision: (await s.json(url)).revision,
+  });
+  const previous = await s.json(project);
+  await s.json(project, 'POST', {
+    permissionMode: 'accept_edits',
+    expectedRevision: previous.revision,
+  });
+  expect(await s.json(url + '?target=worktree')).toMatchObject({
+    effective: { mode: 'ask', source: 'conversation' },
+    default: { mode: 'accept_edits', source: 'project' },
+  });
+});
