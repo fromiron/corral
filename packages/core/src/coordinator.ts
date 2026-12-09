@@ -4334,16 +4334,23 @@ export class Coordinator {
 
   private compactContext(command: CompactContextCommand, payloadHash: string): Receipt {
     const run = this.live.get(command.runId);
-    const refuse = (code: CommandError['code'], message: string) =>
-      this.refuseControl(command, payloadHash, { code, message });
+    const refuse = (
+      code: CommandError['code'],
+      reason:
+        | 'compact_idle'
+        | 'stale_revision'
+        | 'stale_attempt'
+        | 'compact_unavailable'
+        | 'compact_pending',
+    ) => this.refuseControl(command, payloadHash, { code, reason, message: code });
     if (
       !run ||
       TERMINAL_RUN_STATUSES.has(run.projection.status) ||
       run.projection.status === 'cancelling'
     )
-      return refuse('TARGET_TERMINAL', 'the run has ended or is cancelling');
+      return refuse('TARGET_TERMINAL', 'compact_idle');
     if (command.expectedControlRevision !== run.projection.controlRevision)
-      return refuse('STALE_CONTROL_REVISION', 'control revision changed');
+      return refuse('STALE_CONTROL_REVISION', 'stale_revision');
     const execution = run.projection.executions[command.payload.executionId];
     if (
       !execution ||
@@ -4351,10 +4358,10 @@ export class Coordinator {
       TERMINAL_EXECUTION_STATUSES.has(execution.status) ||
       run.cancelRequested.has(execution.executionId)
     )
-      return refuse('TARGET_TERMINAL', 'execution attempt is no longer current');
+      return refuse('TARGET_TERMINAL', 'stale_attempt');
     const handle = run.handles.get(execution.executionId);
     if (run.snapshot.mode !== 'live' || !handle?.requestCompaction)
-      return refuse('CAPABILITY_DENIED', 'manual compaction requires a live managed runtime');
+      return refuse('CAPABILITY_DENIED', 'compact_unavailable');
     if (
       Object.values(run.projection.compactions ?? {}).some(
         (item) =>
@@ -4363,7 +4370,7 @@ export class Coordinator {
           ['queued', 'started'].includes(item.phase),
       )
     )
-      return refuse('CAPABILITY_DENIED', 'compaction is already pending');
+      return refuse('CAPABILITY_DENIED', 'compact_pending');
     const receipt = this.controlReceipt(
       run,
       command,

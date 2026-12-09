@@ -2472,3 +2472,34 @@ describe('fork and breakpoints', () => {
     expect(await transport.getArtifactText(runId, aVersion)).toBeNull();
   });
 });
+
+it('tells an idle compact caller to wait for live work using the same bounded refusal on retry', async () => {
+  const server = await start();
+  const runtime = new HttpSseTransport({
+    baseUrl: server.url,
+    fetch: (await browser(server)).call,
+  });
+  const started = server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'old_work',
+    definition: linearCorral(['writer']),
+    mode: 'mock',
+  });
+  const runId = started.runId!;
+  const p = await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
+  const command = {
+    schemaVersion: '0.1' as const,
+    commandId: 'idle_compact',
+    runId,
+    type: 'compact_context' as const,
+    expectedControlRevision: p.controlRevision,
+    payload: { executionId: p.executionOrder[0]!, attemptNo: 1 },
+  };
+  const refused = await runtime.sendCommand(command);
+  expect(refused.error).toEqual({
+    code: 'TARGET_TERMINAL',
+    reason: 'compact_idle',
+    message: 'TARGET_TERMINAL',
+  });
+  expect(await runtime.sendCommand(command)).toEqual(refused);
+});
