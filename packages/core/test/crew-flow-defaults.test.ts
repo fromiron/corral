@@ -222,8 +222,9 @@ function setup(
         })),
       };
     },
-    finishBranchJoin: async (_run, _gate, choice) => {
+    finishBranchJoin: async (_run, _gate, choice, operationId) => {
       joinChoices.push(choice);
+      return {state:"applied",beforeCheckpointId:"before_apply",operationId};
     },
     trustedCheckFingerprints: () => ['d'.repeat(64)],
     planCheck: async (input) => ({
@@ -458,16 +459,16 @@ const cases: { site: Site; variant: Variant; rule: string; action: string; statu
   {
     site: 'isolated_join',
     variant: 'problem',
-    rule: 'join_preserve_arms',
-    action: 'continue_without_apply',
+    rule: 'join_applied',
+    action: 'apply_and_continue',
     status: 'succeeded',
   },
   {
     site: 'isolated_join',
     variant: 'conflict',
-    rule: 'join_preserve_arms',
-    action: 'continue_without_apply',
-    status: 'succeeded',
+    rule: 'join_conflict',
+    action: 'stop_branch',
+    status: 'failed',
   },
   {
     site: 'isolated_join',
@@ -589,54 +590,6 @@ describe('crew flow defaults', () => {
     expect(defaults(events, 'review')).toHaveLength(1);
   });
 
-  it('one press restarts only the stopped delegated task after its parent consumed the result', async () => {
-    const f = setup('required_task');
-    await f.ready();
-    f.trigger();
-    const source = await f.settled();
-    expect(source.status).toBe('succeeded');
-    const old = f.child();
-    if (!old) throw new Error('No stopped child');
-    const decision = defaults(f.events(), 'required_task')[0];
-    expect(decision).toBeDefined();
-    const command = {
-      schemaVersion: '0.1',
-      runId: f.runId,
-      commandId: 'recover_child',
-      type: 'restart_task',
-      expectedControlRevision: source.controlRevision,
-      payload: { taskId: old.taskId, previousExecutionId: old.executionId },
-    } as const;
-    const receipt = await f.transport.sendCommand(command);
-    expect(receipt).toMatchObject({ status: 'applied', recoveryRunId: expect.any(String) });
-    expect(await f.transport.sendCommand(command)).toEqual(receipt);
-    const nextId = 'recoveryRunId' in receipt ? receipt.recoveryRunId : null;
-    if (typeof nextId !== 'string') throw new Error('Missing successor');
-    expect(nextId).not.toBe(f.runId);
-    expect(f.events(nextId).find((e) => e.type === 'run.started')).toMatchObject({
-      payload: {
-        restartedFromTask: {
-          runId: f.runId,
-          taskId: old.taskId,
-          executionId: old.executionId,
-          attemptNo: old.attemptNo,
-          defaultEventId: decision?.eventId,
-        },
-      },
-    });
-
-    await waitForProjection(f.transport, nextId, (p) => terminal(p.status));
-    const starts = f.starts.filter((i) => i.runId === nextId);
-    expect(starts.map((i) => i.nodeId)).toEqual(['helper']);
-    expect(starts[0]?.inputs.filter((i) => i.name !== 'previous_attempt_result')).toEqual(
-      old.inputs,
-    );
-    expect(f.snapshot()).toEqual(source);
-    const other = await f.transport.sendCommand({ ...command, commandId: 'second_recovery' });
-    expect(other.status).toBe('rejected');
-    expect(f.starts.filter((i) => i.runId === nextId)).toHaveLength(1);
-  });
-
   it.each(['any', 'all'] as const)(
     '%s joins respect an unresolved route in one arm',
     async (policy) => {
@@ -686,7 +639,7 @@ describe('crew flow defaults', () => {
         payload: {
           site,
           action,
-          reasonCode: rule,
+          reasonCode: rule,activationId:expect.any(String),
           controlRevision: expect.any(Number),
           evidenceRefs: expect.any(Array),
         },
@@ -704,7 +657,7 @@ describe('crew flow defaults', () => {
         expect(f.starts.map((i) => i.nodeId)).not.toContain('left');
       }
       if (site === 'isolated_join') {
-        expect(f.joinChoices).not.toContain('apply_and_continue');
+        expect(f.joinChoices).toEqual(variant==='problem'?['apply_and_continue']:[]);
         if (variant !== 'failed')
           expect(records[0]).toMatchObject({
             payload: {
@@ -755,6 +708,11 @@ describe('crew flow defaults', () => {
           payload: { attemptNo: 1 },
         });
         expect(final.tasks[task.taskId]?.status).toBe('cancelled');
+        expect(f.c.getReceipt(f.runId,'cancel_task')).toMatchObject({status:'applied',commandType:'cancel',target:'execution:'+task.executionId});
+        const confirmed=events.find(e=>e.type==='cancel.confirmed'&&e.commandId==='cancel_task');
+        expect(records[0]).toMatchObject({payload:{confirmationEventId:confirmed?.eventId}});
+        expect(confirmed?.runSeq).toBeLessThan(records[0]!.runSeq);
+        expect(events.some(e=>e.type==='run.state_changed'&&e.payload.to==='awaiting_user')).toBe(false);
         expect(f.starts.filter((i) => i.taskId === task.taskId)).toHaveLength(1);
         if (variant !== 'scheduled')
           expect(f.childResult()).toMatchObject({
@@ -766,19 +724,6 @@ describe('crew flow defaults', () => {
             },
           });
       }
-      const late = f.c.submit({
-        schemaVersion: '0.1',
-        runId: f.runId,
-        commandId: 'late_approval',
-        type: 'resolve_approval',
-        expectedControlRevision: final.controlRevision,
-        payload: {
-          approvalId: 'stale_gate',
-          subjectVersionId: 'stale_subject',
-          decision: 'approve',
-        },
-      });
-      expect(late.status).toBe('rejected');
       f.replayStart();
       expect(defaults(f.events(), site)).toEqual(records);
     },

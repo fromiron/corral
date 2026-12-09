@@ -172,9 +172,9 @@ compiler는 아래 규칙을 순서와 무관하게 모두 검사하고, 어긴 
 
 일반 검토에서 현재 후보와 기준을 명시한 올바른 검토의 판정이 `inconclusive`이고, 정의의 `revise`가 이 Loop의 `repeat`에 연결되어 있으면 그 길로 한 번 더 검토한다(`review_recheck_once`). 검토 원문의 판정은 그대로 둔다. 관측한 후보·검토 버전을 기록한다. 대상이 다른 검토, 해석할 수 없는 검토, 재검토 길이 없거나 이미 쓴 경우에는 `review_unverified`로 그 분기를 끝낸다. 사람은 보존된 후보와 검토를 읽고 수정하거나 다시 검토할 수 있다.
 
-검토 도중 사람이 기준을 바꾸면 현재 회차의 검토는 옛 기준으로 남긴다. 같은 재검토 길이 열려 있으면 새 회차에서 가장 최근에 승인된 기준 버전으로 다시 검토한다(`criteria_recheck_once`). 재검토할 수 없으면 `criteria_unverified`로 끝낸다. 옛 검토가 통과했어도 새 기준의 통과 근거가 되지 않는다. 두 기준과 후보·검토 버전은 선택 기록에서 함께 읽을 수 있다.
+검토 도중 사람이 기준을 바꾸면 현재 회차의 검토는 옛 기준으로 남긴다. 같은 재검토 길이 열려 있으면 새 회차에서 가장 최근에 확정된 기준 버전으로 다시 검토한다(`criteria_recheck_once`). 재검토할 수 없으면 `criteria_unverified`로 끝낸다. 옛 검토가 통과했어도 새 기준의 통과 근거가 되지 않는다. 두 기준과 후보·검토 버전은 선택 기록에서 함께 읽을 수 있다.
 
-재검토 기회는 Run 안의 같은 Decision 노드에 하나이며 두 사유가 함께 쓴다. 기준 변경을 먼저 처리한다. 이미 소진된 Loop·레시피·실행 한도는 기회를 늘리지 않는다. 필수 출력의 검토 및 레시피의 후보·검사·기준 무결성 검증이 먼저다. 자체 중단 사유가 있는 레시피는 그 사유로 끝난다.
+검토 시도가 받은 후보와 기준 버전에 맞는 원래 판정은 바꾸지 않고 현재 기준과의 신선도는 따로 기록한다. 다른 Loop가 먼저 열려도 검토한 회차의 기준은 그대로다. 재검토 기회는 Run 안의 같은 Decision 노드에 하나이며 두 사유가 함께 쓴다. 기준 변경을 먼저 처리한다. 이미 소진된 Loop·레시피·실행 한도는 기회를 늘리지 않는다. 필수 출력의 검토 및 레시피의 후보·검사·기준 무결성 검증이 먼저다. 자체 중단 사유가 있는 레시피는 그 사유로 끝난다.
 
 ### 병렬 실행
 
@@ -509,45 +509,30 @@ Scenario: any Join이 멈춘 분기는 그 뒤에 아무것도 시작하지 않�
   Then L의 회차는 열리지 않는다
   Given B의 Decision이 판정을 시작하려던 참이다
   Then 그 Decision의 경로 선택은 기록되지 않는다
-  Given B의 check Decision이 다음 시도를 승인받고 일시정지가 풀리기를 기다리던 참이다
-  Then 다음 시도는 만들어지지 않는다
+  Given B의 check Decision이 검사 결과를 기다리던 참이다
+  Then 늦은 보고서는 폐기된 회차의 경로를 고르지 않는다
   Given B의 review Decision이 리뷰 레시피의 근거를 확인하던 참이다
   Then 레시피는 멈추지 않고 평가도 기록되지 않는다
   Given B가 all Join K를 지나던 참이고 K 뒤에서 둘로 갈라진다
   Then K 뒤의 단계는 하나도 시작하지 않는다
 
-Scenario: 회차가 끝난 뒤에 Join에 닿은 분기는 이어지지 않는다
-  Given Loop L 안에서 갈라진 분기 A와 B가 any Join J로 모이고 J 뒤에 L 안의 Output이 있다
-  And A의 Decision이 연결 없는 inconclusive로 끝나 L의 회차가 끝났다
-  When 바로 뒤에 B가 J에 닿는다
-  Then J는 이어지지 않고 Output은 확정되지 않으며 Run은 A의 Decision의 needs_user로 끝난다
-
-Scenario: 끝난 회차에서 시작하려던 단계는 시작하지 않는다
-  Given Loop L의 회차가 연결 없는 inconclusive로 끝났고 같은 회차의 분기 B가 단계 X를 시작하려던 참이다
-  Then X의 실행은 만들어지지 않는다
-  Given B가 L 안의 Loop C에 들어가려던 참이다
-  Then C의 회차는 열리지 않고 C의 리뷰 레시피가 기준 파일을 고정하지 못해도 Run의 끝은 바뀌지 않는다
-  Given L 안의 리뷰 레시피 Loop C가 시도 수의 끝에서 다시 돌려던 참이다
-  Then C의 레시피는 멈추지 않고 Run의 끝은 바뀌지 않는다
-  Given 끝난 회차에서 돌던 C의 후보 실행이 결과를 제출하다가 기준 파일이 바뀐 것을 안다
-  Then C의 레시피는 멈추지 않고 Run의 끝은 바뀌지 않는다
-
-Scenario: Loop 밖의 분기가 먼저 any Join에 닿으면 Run은 이어진다
-  Given 분기 A는 Loop L을 돌고 분기 B는 L 밖에 있으며 둘은 any Join J로 모인다
-  And A의 Decision이 연결 없는 inconclusive로 L의 회차를 끝냈다
-  When A가 Run을 끝내기 전에 B가 J에 닿는다
-  Then J가 A를 멈추고 Run은 이어진다
+Scenario: 분기 안에서 기본 길이 멈춘다
+  Given 바깥 any의 한 arm 안에서 안쪽 all의 필수 arm이 멈춘다
+  When 다른 바깥 arm이 도착한다
+  Then 안쪽 all만 실패하고 바깥 any는 살아 있는 arm의 결과로 이어진다
+  And 살아 있는 arm이 소유한 Loop 회차는 열린 채로 남는다
+  When 어느 arm에서도 Output에 닿지 못한다
+  Then Coordinator가 최초 원인과 그 근거를 남기고 한 번 실패로 끝낸다
 
 Scenario: 이미 멈춘 분기는 바깥 Join이 다시 멈추지 않는다
   Given any Join J1이 분기 Z를 멈췄고 Z의 단계가 아직 끝나는 중이다
   When J1 바깥의 any Join J2가 이어진다
   Then J2의 기록에 Z의 단계는 없다
 
-Scenario: 회차가 끝난 뒤에 끝난 분기는 Run의 끝을 바꾸지 않는다
-  Given Loop L 안에서 갈라진 분기 A와 B가 있다
-  And A의 Decision이 연결 없는 inconclusive로 끝나 L의 회차가 끝났다
-  When 바로 뒤에 B의 approval Decision이 연결 없는 거절로 끝난다
-  Then Run은 A의 Decision의 needs_user로 끝난다
+Scenario: 폐기된 arm의 늦은 결과
+  Given any가 승자를 고르고 패자의 승인과 실행을 철회했다
+  When 패자의 실제 승인 응답이나 검사 보고서가 늦게 온다
+  Then 현재 회차에 선택이나 효과를 추가하지 않는다
 
 Scenario: Join은 한 포트의 모든 분기를 모은다
   Given 세 갈래로 갈라진 분기 중 둘만 Join J로 들어간다

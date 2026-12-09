@@ -17,17 +17,17 @@ Coordinator가 그래프의 물음에 기본 길을 택하면 Run 기록에 `wor
 | `payload.site` | `reasonCode` | `action` |
 |---|---|---|
 | `router` | `router_unresolved` | `stop_branch` |
-| `isolated_join` | `join_preserve_arms` / `join_seal_unconfirmed` | `continue_without_apply` / `stop_branch` |
+| `isolated_join` | `join_applied` / `join_conflict` / `join_seal_unconfirmed` / `join_apply_unconfirmed` | `apply_and_continue` / `stop_branch` |
 | `check` | `check_unverified` | `stop_branch` |
 | `review` | `review_recheck_once` / `review_unverified` | `take_revise` / `stop_branch` |
 | `criteria` | `criteria_recheck_once` / `criteria_unverified` | `take_revise` / `stop_branch` |
 | `required_task` | `required_child_cancelled` / `required_task_stopped` | `return_cancelled` / `stop_branch` |
 
-payload에는 `nodeId`, `iterationId`(없으면 null), `splitActivationId`(없으면 null), `attemptNo`(실행 시도가 없으면 null), `controlRevision`, `site`, `reasonCode`, `action`, `evidenceRefs`가 있다. `runId`, 해당하는 `taskId`·`executionId`, 원인 이벤트의 `causedByEventIds`는 이벤트 봉투에 둔다. `evidenceRefs[]`는 `{kind, id}`로, 종류는 `artifact`, `review`, `check`, `tree`, `criteria_before`, `criteria_after`다. router에는 `connectedRouteIds`, 격리 Join에는 `winningArmIndex`(all이면 null)와 `mergeStatus`(`clean | conflict | indeterminate`)가 더 있다. 분기 기록은 같은 분기 인스턴스의 봉인 기록을 가리킨다. 사용자 본문이나 도구 인자를 복사하지 않는다.
+payload에는 `activationId`(노드·회차·공유 또는 격리 분기의 인스턴스·arm·시도에 묶인 식별자), `nodeId`, `iterationId`(없으면 null), `splitActivationId`(없으면 null), `attemptNo`(실행 시도가 없으면 null), `controlRevision`, `site`, `reasonCode`, `action`, `evidenceRefs`가 있다. `runId`, 해당하는 `taskId`·`executionId`, 원인 이벤트의 `causedByEventIds`는 이벤트 봉투에 둔다. `evidenceRefs[]`는 `{kind, id}`로, 종류는 `artifact`, `review`, `check`, `tree`, `criteria_before`, `criteria_after`다. router에는 `connectedRouteIds`, 격리 Join에는 `winningArmIndex`(all이면 null)와 `mergeStatus`(`clean | conflict | indeterminate`)가 더 있다. Join의 `operationId`, `applyState`, `mergedTreeHash`, `beforeCheckpointId`, `recoverableArms`는 실제 적용 결과와 확인된 arm tree만 싣는다. 작업 취소의 `confirmationEventId`는 해당 명령의 확인 이벤트를 가리킨다. 사용자 본문이나 도구 인자를 복사하지 않는다.
 
 실제 결과와 선택 기록은 같은 Coordinator 커밋에 확정한다. 재검토는 `workflow.branch_selected.selectedPort = revise`와 해당 기본 길의 `reasonCode`, 격리 합류는 `workflow.joined`, 자식 정지는 취소 확정과 부모에게 돌려줄 상태를 연결한다. 같은 활성화(Run·노드·회차·분기 인스턴스·대상 시도)의 중복 전달이나 재접속은 같은 기록과 같은 효과를 돌려준다. 기록을 확정할 수 없으면 다음 일을 시작하지 않는다. 취소 fence, 현재 시도·회차·소유권·제어 revision을 확정 직전에 확인한다. 폐기된 회차, 먼저 끝난 any의 패자, 이미 취소된 Run에서 늦게 온 근거는 새 선택을 만들지 않는다. 확정 뒤의 취소는 이미 기록한 결정을 보존하고 이후 효과를 차단한다.
 
-`stop_branch`는 그 분기에서 시도와 자료를 보존하고 더 진행하지 않는 결과다. `any`는 다른 살아 있는 분기가 도착하면 그 분기로 합류할 수 있다. `all`의 필수 분기가 사라지거나 유효한 출력에 닿을 길이 없으면 Run은 `failed`와 해당 `reasonCode`로 한 번 끝난다. 부분 자료를 완료 출력으로 승격하지 않는다. 사람이 나중에 다른 길을 택하면 새 실행 기록이 원래 근거를 가리킨다. 이미 읽은 파일이나 이전 Run의 결정을 덮어쓰지 않는다.
+`stop_branch`는 그 분기에서 시도와 자료를 보존하고 더 진행하지 않는 결과다. `any`는 다른 살아 있는 분기가 도착하면 그 분기로 합류할 수 있다. `all`의 필수 분기가 사라지면 그 모임 하나가 실패해 감싼 분기로 전파된다. 가능한 분기가 소유한 공유 Loop 회차는 유지한다. 유효한 출력에 닿을 길이 없을 때만 Run은 `failed`와 해당 `reasonCode`로 한 번 끝난다. 부분 자료를 완료 출력으로 승격하지 않는다. 사람이 나중에 다른 길을 택하면 새 실행 기록이 원래 근거를 가리킨다. 이미 읽은 파일이나 이전 Run의 결정을 덮어쓰지 않는다.
 
 ## 동시성과 파일
 
@@ -93,6 +93,4 @@ credential·원시 사용자 본문·내부 경로를 공개 이벤트·export·
 
 종료한 arm의 트리는 공통 커밋을 부모로 하는 커밋으로 만들어 `refs/corral/run/<runId>/arm/<splitActivationId>/<armIndex>`에 고정한다. 외부 필터·병합 드라이버를 끄고 지원되는 `git merge-tree --write-tree`로 arm 번호 순으로 접는다. 중간 병합 커밋은 양쪽 부모를 보존한다. 충돌 파일을 기록한다. 지원되지 않는 Git, 비정상 종료, 심볼릭 링크·서브모듈·경로 충돌은 수동 병합이 필요하다.
 
-격리 Join의 기본 길은 `continue_without_apply`다. 현재 분기·시도·revision과 소유 프로세스 종료를 확인하고 각 arm의 ref와 tree를 봉인한다. 깨끗한 병합, 충돌, 자동 병합 판정 불가 모두 세션 파일을 건드리지 않고 보존한 결과로 합류한다. 뒤 단계는 세션 tree와 arm tree를 구별하고 자료 입력은 실제 제출 버전을 쓴다. 봉인이나 종료를 확인할 수 없으면 `join_seal_unconfirmed`로 멈추고 확인할 수 있는 ref와 작업 사본을 남긴다. 보존·기록을 확정하기 전에 정리하지 않는다.
-
-사람은 Run의 분기 인스턴스에서 기존 `materialize-branches`로 보존한 arm을 열어 비교·병합할 수 있다. 나중의 적용은 별개의 명시적 변경이다. 적용할 때 현재 세션과의 3-way 병합, 다른 writer, 사전 체크포인트, 사본 세대·HEAD·index·작업 트리를 다시 확인한다. 공유 호스트의 외부 변경을 발견하면 변경 전 거절하거나 결과를 `partial` 또는 `uncertain`으로 기록한다. 삭제·교체할 파일을 경로별로 보관한 뒤 원래 blob과 비교하고 새 파일은 빈 경로에만 설치한다. 보관한 파일 전체를 적용 마지막에 재검증하고, 그 사이 열린 핸들로 바뀐 내용이나 같은 자리에 생긴 파일을 보존한다. 이후 편집 위로 자동 재시도하거나 롤백하지 않는다.
+격리 Join은 선택한 arm(`all`은 모두, `any`는 승자)의 봉인과 세션 사본을 포함한 병합 계획을 확인한다. 깨끗한 계획만 기존 보호된 반영 경로로 적용한다. 대상 tree, 사본 세대·HEAD·index, writer를 다시 확인하고 적용 전 체크포인트를 만든다. 살아 있는 대상에 적용됐음이 확인된 뒤에만 `join_applied`로 다음 단계에 그 사본을 넘긴다. 충돌, 봉인 미확정, 적용 거절·일부 적용·불확실한 적용은 해당 모임의 실패다. 확인된 arm ref만 복구 대상으로 보이며 소유자 미확정 예약을 유지한다. 같은 활성화의 재전달은 같은 작업 결과를 읽는다. 공유 사본에서 동시에 저장된 사람의 내용은 보존하고 자동 덮어쓰기나 롤백을 하지 않는다. 사람은 적용 전 체크포인트를 복원하거나 확인된 분기를 materialize-branches로 열 수 있다.

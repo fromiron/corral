@@ -593,9 +593,10 @@ it('keeps the copy reserved after the step that launched a service has finished'
 });
 
 it.each(['clean', 'conflict'] as const)(
-  'the default preserves %s isolated arms for later comparison without writing the session',
+  'a %s isolated Join advances only on the applied session tree and keeps the original checkpoint',
   async (mergeStatus) => {
     const s = await setup(true);
+    let downstream: ToolOutcome | undefined;
     const before = await git.gitText(s.path, ['rev-parse', 'HEAD']);
     const adapter = new ScriptedAgentAdapter({
       turns: 1,
@@ -607,6 +608,7 @@ it.each(['clean', 'conflict'] as const)(
           });
           if (!wrote.ok) throw new Error(wrote.error.message);
         }
+        if(input.nodeId==='after') downstream=await host.invokeTool({name:'read_file',args:{path:'arm-draft'}});
         return null;
       },
     });
@@ -616,18 +618,21 @@ it.each(['clean', 'conflict'] as const)(
       runId,
       (p) => p.status === 'awaiting_user' || p.status === 'succeeded' || p.status === 'failed',
     );
-    expect(final.status).toBe('succeeded');
+    expect(final.status).toBe(mergeStatus==='clean'?'succeeded':'failed');
     const events = new SqliteRunStore(s.db).readEvents(runId, 0);
     const defaults = events.filter((e) => String(e.type) === 'workflow.default_selected');
     expect(defaults).toHaveLength(1);
     expect(defaults[0]).toMatchObject({
-      payload: { site: 'isolated_join', mergeStatus, action: 'continue_without_apply' },
+      payload: { site: 'isolated_join', mergeStatus, action: mergeStatus==='clean'?'apply_and_continue':'stop_branch' },
     });
     expect(events.filter((e) => e.type === 'approval.requested')).toHaveLength(0);
-    expect(existsSync(join(s.path, 'arm-draft'))).toBe(false);
+    expect(existsSync(join(s.path,'arm-draft'))).toBe(mergeStatus==='clean');
     expect(await git.gitText(s.path, ['rev-parse', 'HEAD'])).toBe(before);
     const joined = events.find((e) => e.type === 'workflow.joined');
-    const split = joined?.payload.splitActivationId;
+    const payload=defaults[0]?.payload;
+    const split = (payload && 'splitActivationId' in payload ? payload.splitActivationId : null) ?? joined?.payload.splitActivationId;
+    if(mergeStatus==='clean') expect(downstream).toMatchObject({ok:true,result:{text:'a1'}});
+    else expect(downstream).toBeUndefined();
     if (!split) throw new Error('Missing sealed branches');
     const recovered = await s.service.materializeBranches(runId, split, [0, 1]);
     expect(recovered.branches).toHaveLength(2);
@@ -636,6 +641,13 @@ it.each(['clean', 'conflict'] as const)(
     expect(await git.gitText(s.path, ['show', left.branch + ':arm-draft'])).toBe('a1');
     if (mergeStatus === 'conflict')
       expect(await git.gitText(s.path, ['show', right.branch + ':arm-draft'])).toBe('b');
+    if(mergeStatus==='clean'){
+      const id=payload && 'beforeCheckpointId' in payload ? payload.beforeCheckpointId : null;
+      const cp=s.service.checkpoints('s1').checkpoints.find(c=>c.checkpointId===id);
+      if(!cp?.manifestHash) throw new Error('missing pre-application checkpoint');
+      const restored=await s.service.restoreCheckpoint('s1',{operationId:'restore_join_before',checkpointId:cp.checkpointId,manifestHash:cp.manifestHash});
+      expect(restored.state).toBe('applied');
+    }
     expect(existsSync(join(s.path, 'arm-draft'))).toBe(false);
   },
 );
