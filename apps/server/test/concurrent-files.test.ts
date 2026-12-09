@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { codexReviewer } from '@corral/adapter-acp';
 import { recoverSdkWorkers, sdkProcessChannel } from '@corral/adapter-pi';
 import {
   type AgentAdapter,
@@ -21,6 +22,7 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
+import * as acpPeer from '../../../packages/adapter-acp/src/reviewer.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
 import { ImageStore } from '../src/images.ts';
@@ -93,12 +95,12 @@ function branchHost(
     waitForProjection(new InProcessTransport(coordinator), id, (p) =>
       TERMINAL_RUN_STATUSES.has(p.status),
     );
-  const start = (sessionId: string, commandId: string) => {
+  const start = (sessionId: string, commandId: string, definition = linearCorral(['worker'])) => {
     const result = coordinator.startRun({
       schemaVersion: '0.1',
       sessionId,
       commandId,
-      definition: linearCorral(['worker']),
+      definition,
       mode: 'live',
     });
     assert(result.runId, result.receipt.error?.message);
@@ -237,6 +239,116 @@ it('resumes the original child after setup waits and after reopening the databas
     }
   } finally {
     vi.restoreAllMocks();
+    await service.dispose();
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('requires the original ACP reviewer to settle after its binding is removed from a Run with a Pi continuation', async () => {
+  const { db, root, service } = await setup();
+  const reviewing = new Gate();
+  const exit = new Gate();
+  const peer = vi.spyOn(acpPeer, 'runReview').mockImplementationOnce(async () => {
+    reviewing.open();
+    return {
+      result: exit.wait().then(() => {
+        throw new Error('reviewer exited');
+      }),
+      terminationMode: 'normal',
+      cancel: async () => exit.open(),
+    };
+  });
+  const pi = new ScriptedAgentAdapter({ turns: 1 });
+  const team = linearCorral(['writer', 'reviewer']);
+  const reviewerRole = team.roles.find((role) => role.id === 'reviewer_role');
+  assert(reviewerRole);
+  reviewerRole.outputContract = 'review';
+  const reviewer = codexReviewer({
+    roleId: reviewerRole.id,
+    command: 'fixture',
+    snapshot: async () => [],
+  });
+  const original = branchHost(db, service, 'original', {
+    start: (input, host) => (input.role.id === reviewerRole.id ? reviewer : pi).start(input, host),
+  });
+  const sourceId = original.start('s1', 'review', team);
+  try {
+    await reviewing.wait();
+    const source = original.store.getRun(sourceId);
+    assert(source);
+    expect(source.snapshot.continuationTarget).toMatchObject({ kind: 'pi', nodeId: 'writer' });
+    const execution = Object.values(source.projection.executions).find(
+      (e) => e.nodeId === 'reviewer',
+    );
+    assert(execution);
+    expect(source.projection.usage[execution.executionId]).toMatchObject({
+      kind: 'external_acp',
+      attemptNo: execution.attemptNo,
+      totalTokens: null,
+    });
+    const pending = join(root, 'before-exit.db');
+    const settled = join(root, 'after-exit.db');
+    await db.backup(pending);
+    exit.open();
+    await original.finish(sourceId);
+    expect(original.store.readEvents(sourceId, 0)).toContainEqual(
+      expect.objectContaining({
+        type: 'execution.settled',
+        payload: expect.objectContaining({
+          executionId: execution.executionId,
+          terminationMode: 'normal',
+        }),
+      }),
+    );
+    await db.backup(settled);
+    const point = { sourceRunId: sourceId, requestStart: true as const, contextOnly: true };
+    const body = {
+      ...point,
+      commandId: 'rerun',
+      expectedHash: original.coordinator.branchPreview(point).hash,
+    };
+    for (const file of [pending, settled]) {
+      const reopened = openDatabase(file);
+      const files = new WorkspaceService({
+        db: reopened,
+        clock: new FakeClock(),
+        worktreeRoot: join(root, 'copies'),
+        forbidden: [],
+      });
+      try {
+        const recovered = await recoverRequestWorkers(reopened, join(root, 'sdk-workers'));
+        await files.recoverSealedBranches([]);
+        files.confirmWorkerRecovery([]);
+        const after = branchHost(reopened, files, 'restarted', pi, {
+          confirm: () => {
+            throw new Error('unexpected worker sweep');
+          },
+          requestSourceState: (run, ids) => recovered(run, ids, () => []),
+        });
+        const result = await after.send(body);
+        const child = result.runId ? await after.finish(result.runId) : null;
+        if (file === pending) {
+          const error = {
+            code: 'RUN_ALREADY_ACTIVE',
+            owner: { kind: 'run', id: sourceId, sessionId: 's1', state: 'uncertain' },
+          };
+          expect(result).toMatchObject({ runId: null, receipt: { error } });
+          expect(() => after.coordinator.branchPreview(point)).toThrowError(
+            expect.objectContaining(error),
+          );
+        } else {
+          expect(child?.branchedFrom?.runId).toBe(sourceId);
+        }
+      } finally {
+        await files.dispose();
+        reopened.close();
+      }
+    }
+  } finally {
+    exit.open();
+    await original.finish(sourceId);
+    peer.mockRestore();
     await service.dispose();
     db.close();
     rmSync(root, { recursive: true, force: true });

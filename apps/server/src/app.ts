@@ -586,11 +586,7 @@ async function createCorralServer(
   resources.defer(() => {
     db.close();
   });
-  const recoveredWorkers = await recoverRequestWorkers(
-    db,
-    workerLeaseDirectory,
-    options.acpReviewer?.roleId,
-  );
+  const recoveredWorkers = await recoverRequestWorkers(db, workerLeaseDirectory);
   const corrals = new SqliteCorralRepository(db, {
     clock,
     newCorralId: () => ids.next('artifact').replace(/^art_/, 'corral_'),
