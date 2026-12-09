@@ -62,13 +62,13 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 | ID | 항목 | 주체 | 고칠 명세 | 의존 | 상태 |
 |---|---|---|---|---|---|
-| M1-1 | 사람을 부른 횟수 재기(신뢰한 워크트리 / 원본 폴더 직접 / 새 프로젝트) | 작업자 P | (테스트 지표) | 없음 | 진행 중 |
-| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 진행 중 |
+| M1-1 | 사람을 부른 횟수 재기(신뢰한 워크트리 / 원본 폴더 직접 / 새 프로젝트) | 작업자 P | (테스트 지표) | 없음 | 병합됨 |
+| M1-2a | A-1 워크트리 대화: 기본 권한 "자동", 대화별 기억, 서버가 푸는 기본값, 허용 근거 기록 | 작업자 P | `execution-and-safety.md`, `product-contract.md`, `api-contract.md`, `features/composer-flow.md` | M1-1 | 병합됨, 리뷰 중 |
 | M1-2b | A-1 화면: 권한 칩이 대화의 값을 따름, 도구 행의 허용 근거 표시, 기본값 설정 | UI/UX | `features/composer-flow.md`, `features/execution-monitor.md` | M1-2a 계약 | 대기 |
 | M1-3 | A-7 실행 하나를 확인 없이 멈춤(전체 중지는 확인 유지) | UI/UX | `features/session-panel.md`, `features/delegation-view.md` | 없음 | 진행 중 |
-| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 구현 끝, 작업자 P 뒤에 병합 |
+| M1-4a | B14 프로젝트별 Git 작성자 기억(저장·API·데이터 훅) | 작업자 G | `workbench.md` | 없음 | 병합됨, 리뷰 중 |
 | M1-4b | B03·B04 합치기·리베이스 검토 화면의 작성자 입력 | UI/UX | `workbench.md`, `features/sub-sessions.md` | M1-4a | 대기 |
-| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 병합됨, 리뷰 대기 |
+| M1-5 | B01·B02 모델 없는 재현 테스트와 고침 | 작업자 F | `features/fork-and-breakpoints.md` | 없음 | 병합됨, 리뷰 중 |
 | M1-6 | 영역 순환(F6)과 이전·다음 대화 단축키 | UI/UX | `features/session-panel.md`, `workbench.md` | 없음 | 진행 중 |
 | M1-7 | 파일 끌어놓기와 이미지 붙여넣기 | UI/UX | `features/composer-flow.md`, `features/request-inputs.md` | 없음 | 진행 중 |
 | M1-8 | "올리기" 꺼내기 | UI/UX | `workbench.md` | 없음 | 대기 |
@@ -137,7 +137,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 ### 작업자가 잠근 계약
 
-#### Git 작성자 (M1-4a, 작업자 G) — 최종 보고와 병합 전까지 잠정
+#### Git 작성자 (M1-4a, 작업자 G) — 병합됨, 잠김
 
 - 훅: `useProjectGitAuthor(projectId)` (`apps/studio/src/workbench/useProjectGitAuthor.ts`). `read(): Promise<ProjectGitAuthor>`, `remember(author: GitAuthor): Promise<{ source: 'remembered', author: GitAuthor }>`.
 - 클라이언트: `WorkspacesApi.projectGitAuthor(projectId)`, `rememberProjectGitAuthor(projectId, author)`.
@@ -150,7 +150,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 다시 보내기: 작성자를 적어 다시 보낼 때는 새 operation ID를 쓴다. 응답을 잃었을 때는 원래 ID와 본문을 그대로 다시 보낸다.
 - 리베이스는 원래 커밋의 작성자를 지키고, 고른 신원을 커미터로 쓴다.
 
-#### 권한 (M1-2a, 작업자 P) — 최종 보고와 병합 전까지 잠정
+#### 권한 (M1-2a, 작업자 P) — 병합됨, 잠김
 
 - `PermissionMode = 'legacy' | 'ask' | 'accept_edits' | 'accept_checks' | 'auto'`. `legacy`가 "기본 정책"의 전송 이름이다. 저장에서 `null`은 기억된 선택을 지운다. 시작 요청에서 필드가 없으면 서버가 푼다.
 - `ResolvedPermissionMode = { mode, source: 'request' | 'conversation' | 'project' | 'personal' | 'builtin' }`. Run 스냅샷과 `run.started`가 `permissionMode`와 `permissionModeSource`를 필수로 싣는다.
@@ -173,7 +173,9 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 ## 6. 지표
 
+대표 요청: `git rev-parse --short HEAD`와 `git status --short`를 돌리고, 보고서 형식을 물은 뒤, 보고서를 써서 낸다(`apps/server/test/permission-interruptions.test.ts`). 남은 호출: 신뢰한 워크트리는 형식 물음 하나, 새 프로젝트는 폴더 신뢰와 형식 물음.
+
 | 측정 | 신뢰한 워크트리 | 원본 폴더 직접 | 새 프로젝트 |
 |---|---|---|---|
 | 바꾸기 전 대표 요청의 사람 호출 수 | 3 | 3 | 4 |
-| 묶음 1 뒤 | | | |
+| 묶음 1의 서버 쪽 뒤(`572f7491b`) | 1 | 3 | 2 |
