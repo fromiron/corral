@@ -94,6 +94,7 @@ interface AgentTreeNode {
   summaryExcluded?: boolean;
   /** An agent that watches from outside the flow: it counts as an agent, never as running. */
   outsideFlow?: boolean;
+  needsYou?: boolean;
 }
 
 /** Words the tree shows; every default is the kit's English text. */
@@ -788,7 +789,7 @@ function SummaryBar({
   titleAction?: ReactNode;
   onResolve?: (agent: AgentTreeNode, action: AgentTreeAction) => void;
 }) {
-  const { labels, showCost } = useTree();
+  const { labels, showCost, onSelect } = useTree();
   const size = useSize();
   const shape = useShape();
   const icons = useIcons();
@@ -799,9 +800,15 @@ function SummaryBar({
   const [open, setOpen] = useState<'waiting' | 'failed' | null>(null);
   const included = all.filter((node) => !node.summaryExcluded);
   const running = included.filter((a) => a.status === 'running' && !a.outsideFlow).length;
-  const waiting = included.filter((a) => a.status === 'waiting').length;
+  const needsYou = (a: AgentTreeNode) => a.needsYou ?? a.status === 'waiting';
+  const waiting = included.filter(needsYou).length;
   const failed = included.filter((a) => a.status === 'failed').length;
-  const list = open ? included.filter((a) => a.status === open) : [];
+  const list =
+    open === 'waiting'
+      ? included.filter(needsYou)
+      : open
+        ? included.filter((a) => a.status === open)
+        : [];
   const showPop = open !== null && list.length > 0;
 
   useEffect(() => {
@@ -908,32 +915,53 @@ function SummaryBar({
             >
               {list.map((agent, i) => {
                 const text = open === 'waiting' ? agent.ask : agent.error;
+                const identity = (
+                  <>
+                    <span className="grid w-5 shrink-0 place-items-center">
+                      <AgentStatusIcon status={agent.status} />
+                    </span>
+                    <span
+                      dir="auto"
+                      className={cn(size.type.body, 'min-w-0 shrink truncate text-foreground')}
+                      style={{ fontVariationSettings: fontWeights.semibold }}
+                    >
+                      {agent.name}
+                    </span>
+                    <span
+                      dir="auto"
+                      className={cn(
+                        size.type.caption,
+                        'min-w-0 flex-1 truncate text-start text-muted-foreground',
+                      )}
+                    >
+                      {agent.subtitle ?? agent.task}
+                    </span>
+                  </>
+                );
                 return (
                   <div
                     key={agent.id}
                     className={cn('grid min-w-0 gap-1 p-2', i > 0 && 'border-t border-border')}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="grid w-5 shrink-0 place-items-center">
-                        <AgentStatusIcon status={agent.status} />
-                      </span>
-                      <span
-                        dir="auto"
-                        className={cn(size.type.body, 'min-w-0 shrink truncate text-foreground')}
-                        style={{ fontVariationSettings: fontWeights.semibold }}
-                      >
-                        {agent.name}
-                      </span>
-                      <span
-                        dir="auto"
+                    {onSelect && agent.selectable !== false ? (
+                      <button
+                        type="button"
+                        data-needs-you={agent.id}
+                        onClick={() => {
+                          setOpen(null);
+                          onSelect(agent);
+                        }}
                         className={cn(
-                          size.type.caption,
-                          'min-w-0 flex-1 truncate text-muted-foreground',
+                          shape.bg,
+                          '-m-1 flex min-w-0 cursor-pointer items-center gap-2 p-1 hover:bg-hover',
+                          focusRing,
                         )}
                       >
-                        {agent.task}
-                      </span>
-                    </span>
+                        {identity}
+                      </button>
+                    ) : (
+                      <span className="flex min-w-0 items-center gap-2">{identity}</span>
+                    )}
                     {text && (
                       <span
                         dir="auto"

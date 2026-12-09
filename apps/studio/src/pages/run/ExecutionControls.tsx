@@ -11,6 +11,7 @@ export function ExecutionControls({
   cancel,
   restart,
   onSteer,
+  onRestarted,
 }: {
   session: RunSessionStore;
   executionId: string;
@@ -19,6 +20,7 @@ export function ExecutionControls({
   cancel: boolean;
   restart: boolean;
   onSteer: () => void;
+  onRestarted: () => void;
 }) {
   const m = useTranslations('RunMonitor');
   const restartable = useStore(session, (state) => taskRestartable(state.projection, executionId));
@@ -43,6 +45,7 @@ export function ExecutionControls({
           executionId={executionId}
           name={name}
           saidClassName="basis-full"
+          onRestarted={onRestarted}
         />
       ) : null}
     </div>

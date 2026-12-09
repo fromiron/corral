@@ -10,6 +10,7 @@ import { ReinsPanel } from '../src/components/ReinsPanel.tsx';
 import { forgetKeptInputs } from '../src/keptInputs.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import type { RunSessionState, RunSessionStore } from '../src/run/session.ts';
+import { useSteerTarget } from '../src/run/steer-target.ts';
 
 function fakeSession(steer = vi.fn(async () => ({}) as never)): RunSessionStore {
   return createStore<RunSessionState>(() => ({
@@ -717,4 +718,68 @@ it('offers no cancel for an execution that is already being cancelled or has end
   expect(screen.queryByRole('button', { name: /^Cancel/ })).toBeNull();
   act(() => session.setState({ projection: withStatus('cancelled') }));
   expect(screen.queryByRole('button', { name: /^Cancel/ })).toBeNull();
+});
+
+function ChosenReins({ session, chosen }: { session: RunSessionStore; chosen: string }) {
+  return <ReinsPanel session={session} target={useSteerTarget(session, chosen)} compact />;
+}
+
+it('follows the task to its new attempt after a restart sent from Reins: the heading names that attempt, the instruction field takes the focus and nothing says the execution has finished', async () => {
+  const sendCommand = vi.fn(async () => ({ status: 'applied' }) as never);
+  const session = parkedSession('awaiting_user', sendCommand);
+  render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <ChosenReins session={session} chosen="exec_0002" />
+    </IntlProvider>,
+  );
+  expect(screen.getByText('Agent execution 2')).toBeVisible();
+  await userEvent.type(screen.getByLabelText(messages.Reins.restartInstruction), 'Use sources');
+  await userEvent.click(screen.getByRole('button', { name: messages.Reins.restartDirected }));
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  const parked = session.getState().projection as never as {
+    executionOrder: string[];
+    tasks: Record<string, object>;
+    executions: Record<string, object>;
+  };
+  act(() =>
+    session.setState({
+      projection: {
+        ...parked,
+        status: 'running',
+        executionOrder: [...parked.executionOrder, 'exec_0003'],
+        tasks: {
+          task_2: {
+            taskId: 'task_2',
+            status: 'running',
+            activeExecutionId: 'exec_0003',
+            attemptCount: 2,
+          },
+        },
+        executions: {
+          ...parked.executions,
+          exec_0003: {
+            executionId: 'exec_0003',
+            taskId: 'task_2',
+            nodeId: 'writer',
+            status: 'active',
+            attemptNo: 2,
+            parentExecutionId: 'exec_parent',
+          },
+          exec_parent: {
+            executionId: 'exec_parent',
+            status: 'waiting_children',
+            waitingOn: { targetIds: ['exec_0003'] },
+          },
+        },
+      } as never,
+    }),
+  );
+  expect(screen.getByText('Agent execution 3 · Attempt 2')).toBeVisible();
+  expect(screen.queryByText('Agent execution 2')).toBeNull();
+  expect(screen.queryByText(messages.Reins.finished)).toBeNull();
+  expect(screen.queryByLabelText(messages.Reins.restartInstruction)).toBeNull();
+  const field = screen.getByRole('textbox', { name: messages.Reins.instruction });
+  expect(field).toHaveValue('');
+  expect(field).toHaveFocus();
+  expect(screen.getByRole('button', { name: /^Cancel: / })).toBeEnabled();
 });

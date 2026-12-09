@@ -1,5 +1,10 @@
 import { type ProjectSummary, pendingInteractions, type RunSummary } from '@corral/core';
-import { AnswerDraftTarget, type RunSessionState, useSeverityName } from '@corral/react';
+import {
+  AnswerDraftTarget,
+  type RunSessionState,
+  restartableTasks,
+  useSeverityName,
+} from '@corral/react';
 import {
   Banner,
   BannerActions,
@@ -553,10 +558,8 @@ export function InboxPage() {
                   </p>
                 )}
                 <div className="flex shrink-0 items-center gap-1">
-                  {destination && respondsHere ? (
-                    <Button variant="tertiary" size="compact" render={destinationLink(destination)}>
-                      {t(`open.${destinationKind(destination)}`)}
-                    </Button>
+                  {destination && respondsHere && current?.item.runId ? (
+                    <DecisionRunLink runId={current.item.runId} destination={destination} />
                   ) : handledRun ? (
                     <Button variant="tertiary" size="compact" render={destinationLink(handledRun)}>
                       {t('open.run')}
@@ -616,6 +619,19 @@ function destinationKind(destination: InboxDestination) {
   return destination.search.panel ?? 'session';
 }
 
+const parkedTask = (state: RunSessionState, runId: string) =>
+  state.runId === runId ? (restartableTasks(state.projection)[0] ?? null) : null;
+
+function DecisionRunLink({ runId, destination }: { runId: string; destination: InboxDestination }) {
+  const t = useTranslations('Inbox');
+  const parked = useStore(useServices().runFor(runId), (state) => parkedTask(state, runId));
+  return parked ? null : (
+    <Button variant="tertiary" size="compact" render={destinationLink(destination)}>
+      {t(`open.${destinationKind(destination)}`)}
+    </Button>
+  );
+}
+
 /**
  * The selected decision's run, opened for it alone: the same response area as the Run page.
  * The item counts as handled only after a command sent here has a success receipt and nothing
@@ -656,6 +672,7 @@ function DecisionResponse({
     return session.subscribe(track);
   }, [session]);
   const pending = ready ? pendingInteractions(events, projection).length : null;
+  const parked = useStore(session, (state) => parkedTask(state, runId));
   const answered = Object.entries(receipts).some(
     ([commandId, receipt]) =>
       sent.has(commandId) && receipt.status === 'applied' && receipt.error === undefined,
@@ -700,11 +717,24 @@ function DecisionResponse({
           }
         />
       </AnswerDraftTarget.Provider>
-      {pending === 0 && !answered ? (
+      {pending !== 0 || answered ? null : parked ? (
+        <Button
+          className="justify-self-start"
+          render={
+            <Link
+              to="/sessions/$sessionId"
+              params={{ sessionId }}
+              search={{ delegationRun: runId, delegationTask: parked }}
+            />
+          }
+        >
+          {t('open.session')}
+        </Button>
+      ) : (
         <p role="status" className="text-body text-muted-foreground">
           {t('nothingWaiting')}
         </p>
-      ) : null}
+      )}
     </div>
   );
 }

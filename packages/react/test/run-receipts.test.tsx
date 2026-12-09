@@ -561,6 +561,40 @@ describe('a command’s name', () => {
     expect(document.body.textContent).not.toContain('Command · Cancel');
   });
 
+  it('says no boundary for a refused command, in the titled block or on a line: its reason and next step stand there instead', () => {
+    const refused = {
+      ...receipt('cmd_refused', 'rejected', { commandType: 'cancel', target: 'run:run_receipts' }),
+      error: { code: 'TARGET_TERMINAL', message: 'the cancellation target has ended' },
+    } as never;
+    const session = sessionStore({
+      runId: 'run_receipts',
+      projection: { ...emptyProjection('run_receipts'), status: 'running' },
+      receipts: {
+        cmd_refused: refused,
+        cmd_waiting: receipt('cmd_waiting', 'accepted'),
+      },
+    });
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <section data-testid="block">
+          <CommandReceipts session={session} target="run:run_receipts" />
+        </section>
+        <section data-testid="lines">
+          <CommandReceipts session={session} target="run:run_receipts" lines />
+        </section>
+      </IntlProvider>,
+    );
+    const boundary = messages.Reins.boundary.immediate;
+    const why = messages.Failure.code.TARGET_TERMINAL;
+    for (const place of ['block', 'lines']) {
+      const within_ = within(screen.getByTestId(place));
+      const gone = within_.getByTestId('receipt-cmd_refused');
+      expect(gone).not.toHaveTextContent(boundary);
+      expect(gone).toHaveTextContent(why);
+      expect(within_.getByTestId('receipt-cmd_waiting')).toHaveTextContent(boundary);
+    }
+  });
+
   it('leaves no receipt block in Reins after an applied cancel of its execution', () => {
     const session = sessionStore({
       runId: 'run_receipts',

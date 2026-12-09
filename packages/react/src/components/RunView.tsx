@@ -19,6 +19,7 @@ import { useIcon } from '../lib/icon-context.tsx';
 import { useAgentName } from '../run/advisor.ts';
 import type { ModelPrices } from '../run/cost.ts';
 import { useRunDisplay, useRunDisplayPast } from '../run/display.tsx';
+import { taskRestartable } from '../run/executionControl.ts';
 import {
   runFlowExecutionIterationId,
   runFlowExecutionLoopId,
@@ -405,10 +406,12 @@ export function ExecutionTree({
   rounds,
   titled = true,
   steers = false,
+  restartElsewhere = false,
   inspectRound,
 }: {
   session: RunSessionStore;
   onSteer: (executionId: string) => void;
+  restartElsewhere?: boolean;
   /**
    * Selecting a card picks whom the Reins instruct. An Outrider takes no person's instruction
    * (features/advisor.md), so its card is no control here: static content, like the run's root
@@ -677,6 +680,13 @@ export function ExecutionTree({
     const taskName = execution.parentExecutionId
       ? projection.tasks[execution.taskId]?.label
       : undefined;
+    const awaits = executionAwaits(projection, execution);
+    const calls =
+      awaits === 'person'
+        ? { statusShown: 'mark' as const, needsYou: false }
+        : !past && !restartElsewhere && taskRestartable(projection, id)
+          ? { needsYou: true }
+          : {};
     return {
       id,
       name: labelOf(execution.nodeId),
@@ -693,10 +703,11 @@ export function ExecutionTree({
         : {}),
       model: model?.modelId ?? execution.modelProfile,
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
-      status: executionAgentStatus(execution.status, executionAwaits(projection, execution)),
+      status: executionAgentStatus(execution.status, awaits),
       statusLabel: watching
         ? presenceText('detail.watching')
-        : statusLabel(execution.status, executionAwaits(projection, execution)),
+        : statusLabel(execution.status, awaits),
+      ...calls,
       ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),

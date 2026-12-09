@@ -213,6 +213,10 @@ export function DelegationLines({
                 size="compact"
                 className="h-6 shrink-0"
                 saidClassName="order-last basis-full pb-1 pl-4.5"
+                focusAfter={(button) =>
+                  button.closest('li')?.querySelector<HTMLElement>('[data-delegation-focus]') ??
+                  null
+                }
               />
             ) : null}
             {canOpen &&

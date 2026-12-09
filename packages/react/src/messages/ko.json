@@ -3223,8 +3223,8 @@
       "pdfTooLarge": "10 MiB 초과",
       "pdfTextTooLong": "글이 64 KiB를 넘는 PDF",
       "pdfUnreadable": "읽을 수 없는 PDF",
-      "attachBusy": "다른 첨부가 진행 중이었음",
-      "sendBusy": "보내는 중이었음"
+      "attachBusy": "다른 첨부를 올리는 중",
+      "sendBusy": "보내는 중"
     },
     "attachImages": "이미지 첨부",
     "removeImage": "이미지 {name} 제거",

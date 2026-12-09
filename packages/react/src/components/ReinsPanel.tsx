@@ -1,3 +1,4 @@
+import type { RunProjection } from '@corral/core';
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -24,6 +25,25 @@ export interface SteerTarget {
  * says who receives the instruction, when it takes effect and how far it reaches. Directive badges
  * change only on committed events.
  */
+function TargetLine({
+  projection,
+  executionId,
+}: {
+  projection: RunProjection | null;
+  executionId: string;
+}) {
+  const t = useTranslations('Reins');
+  const run = useTranslations('Run');
+  const number = (projection?.executionOrder.indexOf(executionId) ?? -1) + 1;
+  const attemptNo = projection?.executions[executionId]?.attemptNo ?? 1;
+  return (
+    <p className="text-body">
+      {number ? t('executionNumber', { number }) : executionId}
+      {attemptNo > 1 ? ` · ${run('attempt', { no: attemptNo })}` : null}
+    </p>
+  );
+}
+
 interface Draft {
   runId: string | null;
   executionId: string;
@@ -95,6 +115,8 @@ export function ReinsPanel({
     draft?.commandId ? s.receipts[draft.commandId] : undefined,
   );
   const text = draft?.text ?? '';
+  const area = useRef<HTMLElement>(null);
+  const [restarted, setRestarted] = useState<string | null>(null);
   const targetKey = target ? draftKey(runId, target.executionId) : null;
   useEffect(() => {
     if (!targetKey) return;
@@ -188,6 +210,20 @@ export function ReinsPanel({
   const taskLabel = execution ? projection?.tasks?.[execution.taskId]?.label : null;
   const restartable = taskRestartable(projection, target.executionId);
   const ended = target.finished && !restartable;
+  const focusHeld = () => {
+    const active = document.activeElement;
+    return !active || active === document.body || Boolean(area.current?.contains(active));
+  };
+  const followsRestart =
+    restarted !== null &&
+    restarted !== target.executionId &&
+    projection?.executions?.[restarted]?.taskId === execution?.taskId &&
+    focusHeld();
+  const onRestarted = () => {
+    const field = document.getElementById(inputId);
+    if (field && focusHeld()) field.focus();
+    else setRestarted(target.executionId);
+  };
 
   const compose =
     !target.finished || draft ? (
@@ -221,6 +257,7 @@ export function ReinsPanel({
           }
           onKeyDown={onKeyDown}
           rows={3}
+          autoFocus={followsRestart}
         />
         {!draftMatches && draft ? (
           <>
@@ -261,7 +298,7 @@ export function ReinsPanel({
 
   const heading = title(target.nodeLabel);
   return (
-    <section aria-labelledby={`${inputId}-heading`} className="flex flex-col gap-3">
+    <section ref={area} aria-labelledby={`${inputId}-heading`} className="flex flex-col gap-3">
       {compact ? (
         // When the instruction arrives and what it reaches sit beside the heading as chips.
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -285,13 +322,7 @@ export function ReinsPanel({
       )}
       {compact ? (
         <>
-          <p className="text-body">
-            {projection?.executionOrder.includes(target.executionId)
-              ? t('executionNumber', {
-                  number: projection.executionOrder.indexOf(target.executionId) + 1,
-                })
-              : target.executionId}
-          </p>
+          <TargetLine projection={projection} executionId={target.executionId} />
           {compose}
           {ended ? <p className="text-body text-muted-foreground">{t('finished')}</p> : null}
           {(projection?.directiveOrder ?? []).some(
@@ -334,7 +365,11 @@ export function ReinsPanel({
           className="self-start"
         />
       )}
-      <RestartTaskFields session={session} executionId={target.executionId} />
+      <RestartTaskFields
+        session={session}
+        executionId={target.executionId}
+        onRestarted={onRestarted}
+      />
       <CommandReceipts session={session} target={`execution:${target.executionId}`} />
       <SettingsPatchPanel
         key={`${projection?.runId}:${execution?.nodeId}`}

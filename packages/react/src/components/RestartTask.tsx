@@ -36,13 +36,17 @@ export function useRestartTask(session: RunSessionStore, executionId: string) {
     keepInput(key, text || null);
     setDrafts((current) => ({ ...current, [key]: text }));
   };
-  const send = (text?: string) => {
+  const send = (text?: string, onAccepted?: () => void) => {
     setSaid(null);
     void restartTask(session, executionId, text).then((outcome) => {
       if (outcome.kind === 'paused') setSaid({ key, kind: 'paused' });
       if (outcome.kind !== 'sent') return;
-      if (outcome.receipt.error) setSaid({ key, kind: 'refused', error: outcome.receipt.error });
-      else if (text !== undefined) write('');
+      if (outcome.receipt.error) {
+        setSaid({ key, kind: 'refused', error: outcome.receipt.error });
+        return;
+      }
+      if (text !== undefined) write('');
+      onAccepted?.();
     });
   };
   const mine = said?.key === key ? said : null;
@@ -76,6 +80,8 @@ export function RestartTaskButton({
   size,
   className,
   saidClassName,
+  focusAfter,
+  onRestarted,
 }: {
   session: RunSessionStore;
   executionId: string;
@@ -83,6 +89,8 @@ export function RestartTaskButton({
   size?: ComponentProps<typeof Button>['size'];
   className?: string;
   saidClassName?: string;
+  focusAfter?: (button: HTMLElement) => HTMLElement | null;
+  onRestarted?: () => void;
 }) {
   const t = useTranslations('Reins');
   const restart = useRestartTask(session, executionId);
@@ -96,7 +104,16 @@ export function RestartTaskButton({
         loading={restart.waits}
         aria-label={t('restartNamed', { name })}
         data-restart-task={executionId}
-        onClick={() => restart.send()}
+        onClick={(event) => {
+          const pressed = event.currentTarget;
+          const next = focusAfter?.(pressed);
+          restart.send(undefined, () => {
+            const active = document.activeElement;
+            if (next?.isConnected && (!active || active === document.body || active === pressed))
+              next.focus();
+            onRestarted?.();
+          });
+        }}
         className={className}
       >
         {t('restart')}
@@ -120,16 +137,18 @@ const sendOnModEnter = (send: () => void) => (event: KeyboardEvent<HTMLTextAreaE
 export function RestartTaskFields({
   session,
   executionId,
+  onRestarted,
 }: {
   session: RunSessionStore;
   executionId: string;
+  onRestarted?: () => void;
 }) {
   const t = useTranslations('Reins');
   const id = useId();
   const restart = useRestartTask(session, executionId);
   if (!restart.restartable) return null;
   const directed = restart.instruction.trim() !== '';
-  const send = () => restart.send(restart.instruction);
+  const send = () => restart.send(restart.instruction, onRestarted);
   return (
     <form
       data-restart-task={executionId}

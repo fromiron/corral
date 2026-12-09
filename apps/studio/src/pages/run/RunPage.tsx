@@ -16,6 +16,7 @@ import {
 } from '@corral/core';
 import {
   executionViewPresence,
+  newestAttempt,
   projectionPresence,
   RunDisplayProvider,
   type RunSessionStore,
@@ -301,7 +302,7 @@ function RunWorkspace({
   const tp = useTranslations('Presence');
   const harness = useTranslations('Harness');
   const nameOf = useAgentName(definition);
-  const { execution, artifact, result } = search;
+  const { artifact, result } = search;
   const resultOpen = search.view === 'results' || result !== undefined;
   const documentOpen = resultOpen || artifact !== undefined;
   const Main = embedded ? 'div' : 'main';
@@ -315,6 +316,15 @@ function RunWorkspace({
   const events = useStore(session, (s) => s.events);
   const past = useRunPast(session, search.atSeq);
   const shown = past ? past.snapshot.projection : projection;
+  const [restartedFrom, setRestartedFrom] = useState<string | null>(null);
+  if (restartedFrom !== null && restartedFrom !== search.execution) setRestartedFrom(null);
+  const restarted =
+    restartedFrom !== null && restartedFrom === search.execution
+      ? shown?.executions[restartedFrom]
+      : undefined;
+  const execution = restarted
+    ? newestAttempt(Object.values(shown?.executions ?? {}), restarted).executionId
+    : search.execution;
   const shownEvents = past ? past.snapshot.events : events;
   const replayRecord = past?.snapshot.events.at(-1);
   // The work flow's tree and decisions show the same inspected Loop rounds.
@@ -594,6 +604,7 @@ function RunWorkspace({
   };
   const chooseExecution = (id: string, origin = activeElement()) => {
     rememberTrigger(origin);
+    setRestartedFrom(null);
     const nodeId = shown?.executions[id]?.nodeId ?? null;
     setSelectedNodeId(nodeId);
     setListedNodeId((current) => (current === nodeId ? current : null));
@@ -872,6 +883,7 @@ function RunWorkspace({
                           onSteer={chooseExecution}
                           selectedExecutionId={execution ?? null}
                           rounds={rounds}
+                          restartElsewhere={operable}
                           compact
                           wideCards
                           titled={false}
@@ -1138,6 +1150,16 @@ function RunWorkspace({
                     cancel={!selectedExecution?.advisor}
                     restart={!operable}
                     onSteer={() => openSteering(selected.executionId)}
+                    onRestarted={() => {
+                      setRestartedFrom(selected.executionId);
+                      const active = activeElement();
+                      if (
+                        !active ||
+                        active === document.body ||
+                        detailPane.current?.contains(active)
+                      )
+                        detailPane.current?.focus({ preventScroll: true });
+                    }}
                   />
                 ) : null}
                 {selected && panel === 'selection' ? (
@@ -1498,7 +1520,13 @@ function RunHeader({
           </span>
         </div>
         {failure}
-        <div className={cn('ml-auto flex shrink-0 items-center gap-1', HEAD_ACTIONS)}>
+        <div
+          className={cn(
+            'ml-auto flex shrink-0 items-center gap-1 [&>section>div:not([aria-live])]:justify-end',
+            NARROW_HEAD_RECEIPTS,
+            HEAD_ACTIONS,
+          )}
+        >
           {TERMINAL_RUN_STATUSES.has(projection.status) ? (
             <ExportReplayButton runId={projection.runId} size="compact" />
           ) : null}
@@ -1522,6 +1550,14 @@ const HEAD_ACTIONS = [
   '@max-[44rem]/run-head:[&_button_svg]:inline',
   '@max-[44rem]/run-head:[&_button:has([data-run-action-label])]:w-7',
   '@max-[44rem]/run-head:[&_button:has([data-run-action-label])]:px-0',
+].join(' ');
+
+const NARROW_HEAD_RECEIPTS = [
+  '@max-[44rem]/run-head:max-w-full @max-[44rem]/run-head:min-w-0 @max-[44rem]/run-head:shrink',
+  '@max-[44rem]/run-head:flex-wrap @max-[44rem]/run-head:justify-end',
+  '@max-[44rem]/run-head:has-[[aria-live]:not(:empty)]:basis-full',
+  '@max-[44rem]/run-head:[&>section:has(>[aria-live]:not(:empty))]:basis-full',
+  '@max-[44rem]/run-head:[&>[aria-live]:not(:empty)]:basis-full',
 ].join(' ');
 
 /** Diagnostics live in the run inspector, not in a second expanding workspace header. */

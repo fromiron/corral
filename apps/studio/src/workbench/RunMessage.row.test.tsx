@@ -49,12 +49,14 @@ vi.mock('@tanstack/react-router', () => ({
   }: {
     children?: ReactNode;
     'aria-label'?: string;
+    'data-delegation-focus'?: boolean;
     search?: Record<string, unknown>;
     params?: Record<string, string>;
   }) => (
     <a
       href="#link"
       aria-label={props['aria-label']}
+      data-delegation-focus={props['data-delegation-focus']}
       data-search={JSON.stringify(props.search)}
       data-session={props.params?.sessionId}
     >
@@ -1647,6 +1649,31 @@ it('a cancelled task that can start again restarts from its line in one press: o
     payload: { taskId: 'task_d1', previousExecutionId: 'd1' },
   });
   expect(document.querySelector('[role="dialog"], [role="alertdialog"], textarea')).toBeNull();
+});
+
+it('an accepted restart leaves the focus on its line’s link when the button goes with the old attempt', async () => {
+  const f = await show(parked());
+  const sendCommand = vi.fn(async () => ({ commandId: 'cmd_restart', status: 'applied' }) as never);
+  act(() => fixture.store?.setState({ sendCommand }));
+  const restart = restartOf(delegationLines(f.container)[0]);
+  restart?.focus();
+  await pressAndSettle(restart);
+  const restarted = parked();
+  restarted.status = 'running';
+  delegated(restarted, 'd1b', 'Helper', {
+    label: 'Sources for part 1',
+    taskId: 'task_d1',
+    attemptNo: 2,
+  });
+  Object.assign(restarted.tasks.task_d1 ?? {}, { attemptCount: 2 });
+  const lead = restarted.executions.lead as ExecutionView;
+  if (lead.waitingOn) lead.waitingOn = { ...lead.waitingOn, targetIds: ['d1b'] };
+  await f.set(restarted);
+  const line = delegationLines(f.container).find((item) =>
+    item.textContent?.includes('Sources for part 1'),
+  );
+  expect(line?.querySelector('button[aria-label^="Restart task"]')).toBeNull();
+  expect(document.activeElement).toBe(line?.querySelector('[data-delegation-focus]'));
 });
 
 it('a restart from the line says a refusal under that line, and a paused run is told to resume without a command', async () => {

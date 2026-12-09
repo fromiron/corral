@@ -39,6 +39,12 @@ export function taskRestartable(projection: Projection, executionId: string): bo
   );
 }
 
+export function restartableTasks(projection: Projection): string[] {
+  return Object.values(projection?.executions ?? {}).flatMap((execution) =>
+    taskRestartable(projection, execution.executionId) ? [execution.taskId] : [],
+  );
+}
+
 export function cancelledByPerson(projection: Projection, executionId: string): boolean {
   if (!projection || projection.status === 'cancelling' || projection.status === 'cancelled')
     return false;

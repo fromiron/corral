@@ -3223,8 +3223,8 @@
       "pdfTooLarge": "over 10 MiB",
       "pdfTextTooLong": "PDF text over 64 KiB",
       "pdfUnreadable": "unreadable PDF",
-      "attachBusy": "another attach was in progress",
-      "sendBusy": "a send was in progress"
+      "attachBusy": "another attachment in progress",
+      "sendBusy": "a send in progress"
     },
     "attachImages": "Attach images",
     "removeImage": "Remove image {name}",

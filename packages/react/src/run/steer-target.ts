@@ -7,11 +7,13 @@ import type { SteerTarget } from '../components/ReinsPanel.tsx';
 import { agentName } from './advisor.ts';
 import type { RunSessionStore } from './session.ts';
 
+type Execution = RunProjection['executions'][string];
+
 /**
- * Who the Reins steer: the execution the user chose; otherwise the latest one still working.
- * After the run ends the last execution stays shown read-only, so expired instructions remain
- * visible. An Outrider takes no person's instruction (features/advisor.md): it is never the
- * target, and choosing one targets nothing rather than another execution.
+ * Who the Reins steer: the newest attempt of the chosen execution's task (features/reins.md);
+ * otherwise the latest one still working. After the run ends the last execution stays shown
+ * read-only, so expired instructions remain visible. An Outrider takes no person's instruction
+ * (features/advisor.md): it is never the target, and choosing one targets nothing, never another.
  */
 export function useSteerTarget(
   session: RunSessionStore,
@@ -26,8 +28,9 @@ export function useSteerTarget(
     // A chosen execution the run does not have, or an Outrider, targets nothing, never another.
     if (chosen && !takesInstruction(projection.executions[chosen])) return null;
     const instructable = executions.filter(takesInstruction);
+    const picked = chosen ? projection.executions[chosen] : undefined;
     const execution =
-      (chosen ? projection.executions[chosen] : undefined) ??
+      (picked ? newestAttempt(instructable, picked) : undefined) ??
       [...instructable].reverse().find((e) => !TERMINAL_EXECUTION_STATUSES.has(e.status)) ??
       instructable.at(-1);
     if (!execution) return null;
@@ -40,9 +43,15 @@ export function useSteerTarget(
   }, [projection, definition, chosen, advisorWord]);
 }
 
+export function newestAttempt(executions: readonly Execution[], of: Execution): Execution {
+  return executions.reduce(
+    (newest, execution) =>
+      execution.taskId === of.taskId && execution.attemptNo > newest.attemptNo ? execution : newest,
+    of,
+  );
+}
+
 /** Whether a person may instruct this execution at all: it exists and is not an Outrider. */
-export function takesInstruction(
-  execution: RunProjection['executions'][string] | undefined,
-): execution is RunProjection['executions'][string] {
+export function takesInstruction(execution: Execution | undefined): execution is Execution {
   return !!execution && !execution.advisor;
 }
