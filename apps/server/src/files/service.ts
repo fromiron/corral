@@ -228,6 +228,7 @@ import {
 import {
   GitWriteError,
   type GitWriteRun,
+  githubPushRepository,
   gitWriteFailure,
   indexLocked,
   lockFailure,
@@ -5632,6 +5633,7 @@ export class WorkspaceService implements FileTools {
       if (!admitted.admitted) return this.gitOperation(sessionId, command.operationId);
       const owner = { kind: 'user', id: command.operationId } as const;
       const push: PushEvidence = {};
+      let pushedRepository: string | null = null;
       const recordPush = () => {
         if (
           !this.workbenchOperations.updateRunning(command.operationId, {
@@ -5728,6 +5730,7 @@ export class WorkspaceService implements FileTools {
                 );
               },
             );
+          pushedRepository = await githubPushRepository(root, command.remote).catch(() => null);
           push.cleanupConfirmed = false;
           recordPush();
         }
@@ -5799,6 +5802,22 @@ export class WorkspaceService implements FileTools {
             command.lease.submittedHead,
             command.lease.expectedRemoteOid,
           ]).catch(() => {});
+        }
+        if (
+          command.kind === 'push' &&
+          cleaned &&
+          pushedRepository &&
+          judged.result.kind === 'applied' &&
+          judged.result.head &&
+          judged.result.head === command.expect.head &&
+          (command.lease?.expectedRemoteOid ?? intent.remoteBefore) !== judged.result.head &&
+          pushedRepository === (await githubPushRepository(root, command.remote).catch(() => null))
+        ) {
+          judged.result.pushed = {
+            repository: pushedRepository,
+            branch: command.branch,
+            commit: judged.result.head,
+          };
         }
         this.workbenchOperations.finish(
           command.operationId,

@@ -185,6 +185,7 @@ export type GitWriteResult = (
       head: GitOid | null;
       indexHash: string;
       commit?: GitOid;
+      pushed?: { repository: string; branch: string; commit: GitOid };
       signed?: boolean;
       hooksRan?: boolean;
     }

@@ -1219,3 +1219,174 @@ it('reviews and stages one real index hunk through the scoped HTTP boundary', as
   expect((await f.request(`${a.prefix}/sequence?root=/tmp`)).status).toBe(400);
   expect((await f.request(`${a.prefix}/conflict?target=broken`)).status).toBe(400);
 });
+
+it('merges only the observed checked session push and leaves branch deletion to its own command', async () => {
+  let branch = '',
+    head = '',
+    base = '',
+    state = 'OPEN',
+    outcome = 'SUCCESS',
+    mergeable = 'MERGEABLE';
+  let children = true;
+  const writes: string[][] = [];
+  const number = 14,
+    repository = 'acme/widgets',
+    url = 'https://github.com/acme/widgets/pull/14';
+  const f = await fixture(
+    {
+      clock: new FakeClock(),
+      gh: async (args) => {
+        if (args[1] === 'list' && args.includes('--base'))
+          return { code: 0, stdout: JSON.stringify(children ? [{ number: 19 }] : []) };
+        if (args[1] === 'list' || (args[1] === 'view' && args[0] === 'pr')) {
+          const pr = {
+            number,
+            url,
+            state,
+            title: 'Opened elsewhere',
+            isDraft: false,
+            headRefName: branch,
+            headRefOid: head,
+            baseRefName: 'main',
+            baseRefOid: base,
+            headRepositoryOwner: { login: 'acme' },
+            headRepository: { name: 'widgets' },
+            mergeable,
+            statusCheckRollup: [{ conclusion: outcome, status: 'COMPLETED' }],
+            updatedAt: '2026-01-01T00:00:00Z',
+          };
+          return { code: 0, stdout: JSON.stringify(args[1] === 'list' ? [pr] : pr) };
+        }
+        if (args.includes('PUT')) {
+          writes.push(args);
+          state = 'MERGED';
+          return { code: 0, stdout: 'a'.repeat(40) };
+        }
+        if (args.includes('graphql')) {
+          writes.push(args);
+          return { code: 0, stdout: '{}' };
+        }
+        if (args[0] === 'repo')
+          return {
+            code: 0,
+            stdout: JSON.stringify({ id: 'repo_id', defaultBranchRef: { name: 'main' } }),
+          };
+        return { code: 1, stdout: '' };
+      },
+    },
+    true,
+  );
+  const copy = f.copies[0]!;
+  const remote = join(f.root, 'bare.git');
+  execFileSync('git', ['init', '--bare', '-q', remote]);
+  const ssh = join(f.root, 'transport.sh');
+  writeFileSync(
+    ssh,
+    `case "$*" in *git-receive-pack*) exec git-receive-pack '${remote}';; *git-upload-pack*) exec git-upload-pack '${remote}';; *) exit 1;; esac\n`,
+  );
+  git(f.original, 'config', 'core.sshCommand', `sh '${ssh}'`);
+  git(f.original, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+  git(f.original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(f.original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  base = git(f.original, 'rev-parse', 'HEAD').toString().trim();
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Session change');
+  head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  branch = git(copy.path, 'branch', '--show-current').toString().trim();
+  const target = {
+    repository,
+    number,
+    copyGeneration: copy.generation,
+    head: { branch, commit: head },
+    base: { branch: 'main', commit: base },
+  };
+  const request = async (action: string, operationId: string, value = target) => {
+    const res = await f.call(
+      f.server.url + '/api/v1/sessions/' + copy.sessionId + '/pull-request/' + action,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operationId, target: value }),
+      },
+    );
+    return { status: res.status, body: await res.json() };
+  };
+  const view = () => f.workspaces.pullRequest(copy.sessionId, true);
+  expect(await view()).not.toHaveProperty('mergeTarget');
+  expect
+    .soft((await request('merge', 'no_push')).body)
+    .toMatchObject({ error: { reason: 'head_not_pushed' } });
+  const status = await f.status(copy.prefix);
+  assert(status.target.kind === 'session');
+  const { kind: _kind, ...workspace } = status.target;
+  git(copy.path, 'push', remote, 'HEAD:refs/heads/' + branch);
+  const noOp = await f.workspaces.gitChange(copy.sessionId, {
+    operationId: 'noop_push',
+    kind: 'push',
+    remote: 'origin',
+    branch,
+    runHooks: false,
+    target: workspace,
+    expect: { head, indexHash: status.indexHash },
+  });
+  expect(noOp).toMatchObject({ state: 'succeeded' });
+  expect(noOp.result).not.toHaveProperty('pushed');
+  expect(await view()).not.toHaveProperty('mergeTarget');
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'A new session push');
+  head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  target.head.commit = head;
+  const push = await f.workspaces.gitChange(copy.sessionId, {
+    operationId: 'confirmed_push',
+    kind: 'push',
+    remote: 'origin',
+    branch,
+    runHooks: false,
+    target: workspace,
+    expect: { head, indexHash: status.indexHash },
+  });
+  expect(push.state).toBe('succeeded');
+  expect(
+    git(remote, 'rev-parse', 'refs/heads/' + branch)
+      .toString()
+      .trim(),
+  ).toBe(head);
+  expect.soft(await view()).toMatchObject({ mergeTarget: target });
+  outcome = 'FAILURE';
+  expect
+    .soft((await request('merge', 'red')).body)
+    .toMatchObject({ error: { reason: 'checks_not_passed' } });
+  outcome = 'SUCCESS';
+  mergeable = 'UNKNOWN';
+  expect
+    .soft((await request('merge', 'unknown')).body)
+    .toMatchObject({ error: { reason: 'not_mergeable' } });
+  mergeable = 'MERGEABLE';
+  expect
+    .soft(
+      (
+        await request('merge', 'moved', {
+          ...target,
+          base: { branch: 'main', commit: 'b'.repeat(40) },
+        })
+      ).body,
+    )
+    .toMatchObject({ error: { code: 'REVISION_CONFLICT' } });
+  expect(writes).toEqual([]);
+  const [one, two] = await Promise.all([
+    request('merge', 'merge_once'),
+    request('merge', 'merge_once'),
+  ]);
+  expect(one).toEqual({ status: 200, body: { number, url, mergeCommit: 'a'.repeat(40) } });
+  expect(two).toEqual(one);
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toContain('sha=' + head);
+  expect(await request('merge', 'merge_once')).toEqual(one);
+  expect((await request('merge', 'merge_once', { ...target, number: 23 })).status).toBe(409);
+  expect((await request('delete-branch', 'has_child')).body).toMatchObject({
+    error: { reason: 'branch_is_base' },
+  });
+  expect(writes).toHaveLength(1);
+  children = false;
+  expect((await request('delete-branch', 'delete_once')).body).toEqual({ number, branch });
+  expect((await request('delete-branch', 'delete_once')).body).toEqual({ number, branch });
+  expect(writes).toHaveLength(2);
+});

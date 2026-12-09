@@ -59,6 +59,7 @@ import {
   type PullRequestDraft,
   PullRequestDraftRequest,
   PullRequestImagesConfig,
+  PullRequestMergeCommand,
   PullRequestPushCheck,
   QueuedMeetingMessage,
   type Receipt,
@@ -213,6 +214,7 @@ import { ProofBriefService } from './proof-brief/service.ts';
 import { recordedRuns } from './pull-requests/evidence.ts';
 import { type GhRunner, ghRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 import { PrImagesError, PullRequestImages } from './pull-requests/images.ts';
+import { PullRequestOperations } from './pull-requests/operations.ts';
 import { ProjectPullRequests } from './pull-requests/project-list.ts';
 import { PULL_REQUEST_SYSTEM_PROMPT, pullRequestPrompt } from './pull-requests/prompt.ts';
 import { PrReadError, PrReviewSessions } from './pull-requests/review-sessions.ts';
@@ -1850,7 +1852,23 @@ async function createCorralServer(
     now: () => clock.nowIso(),
     newId: () => ids.next('artifact').replace(/^art_/, 'session_'),
   });
+  const prOperations = new PullRequestOperations(
+    db,
+    () => clock.nowIso(),
+    (id) => files.workspaceTarget(id),
+  );
   const pullRequests = new PullRequestService({
+    hasPushed: (sessionId, generation, repo, branch, head) =>
+      Boolean(
+        db
+          .prepare(`
+      SELECT 1 FROM workbench_operations WHERE kind='git.push' AND state='succeeded'
+        AND json_extract(target_json,'$.sessionId')=? AND json_extract(target_json,'$.copyGeneration')=?
+        AND json_extract(result_json,'$.pushed.repository')=? AND json_extract(result_json,'$.pushed.branch')=?
+        AND json_extract(result_json,'$.pushed.commit')=? LIMIT 1
+    `)
+          .get(sessionId, generation, repo.toLowerCase(), branch, head),
+      ),
     reviewSession: (id) => {
       const session = corrals.session(id);
       return session?.reviewPrOrigin ? session : null;
@@ -4675,6 +4693,27 @@ async function createCorralServer(
       );
     },
   );
+  for (const action of ['merge', 'delete-branch'] as const) {
+    app.post<SessionParams>(
+      `/api/v1/sessions/:sessionId/pull-request/${action}`,
+      async (request, reply) => {
+        const body = parse(PullRequestMergeCommand, request, reply);
+        if (!body) return reply;
+        const session = await sessionOr404(reply, request.params.sessionId);
+        if (!session) return reply;
+        try {
+          const result = await prOperations.run(session.sessionId, `pr.${action}`, body, () =>
+            pullRequests.settlePullRequest(session.sessionId, body.target, action),
+          );
+          return result.ok
+            ? result.value
+            : fail(reply, result.code, result.message, undefined, result.reason);
+        } catch (error) {
+          return workspaceFail(reply, error);
+        }
+      },
+    );
+  }
   app.post<SessionParams>('/api/v1/sessions/:sessionId/pull-request', async (request, reply) => {
     const body = parse(OpenPullRequest, request, reply);
     if (!body) return reply;

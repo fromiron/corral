@@ -3446,6 +3446,18 @@ export class WorkspacesApi {
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as PullRequestDraft;
   }
+  mergePullRequest?(
+    sessionId: string,
+    command: import('@corral/contracts').PullRequestMergeCommand,
+  ): Promise<import('@corral/contracts').MergedPullRequest> {
+    return this.send(`${this.s(sessionId)}/pull-request/merge`, 'POST', command);
+  }
+  deletePullRequestBranch?(
+    sessionId: string,
+    command: import('@corral/contracts').PullRequestMergeCommand,
+  ): Promise<import('@corral/contracts').DeletedPullRequestBranch> {
+    return this.send(`${this.s(sessionId)}/pull-request/delete-branch`, 'POST', command);
+  }
   openPullRequest(
     sessionId: string,
     request: OpenPullRequest,
