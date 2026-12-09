@@ -42,7 +42,7 @@
 
 ### 이어가기와 경합
 
-성공 판정의 수용, 작업 완료와 사용량 계상은 Coordinator 명령을 통한다. `record_goal_judgement`는 호스트 전용이다. `{commandId, sessionId, goalId, expectedGoalRevision, roundNo, runId, judgeExecutionId, judgeAttemptNo, criteriaVersionId, evidenceHash, assessment}`를 고정된 요청과 대조한다. 같은 호출 ID로 호스트가 계측한 사용량을 이 명령과 함께 기록한다. 클라이언트가 보낸 판정이나 사용량을 접수하지 않는다. 일치하는 현재 시도에서만 회차를 마감한다.
+성공 판정의 수용, 작업 완료와 사용량 계상은 Coordinator 명령을 통한다. `Coordinator.recordGoalJudgement(command)`는 호스트 전용 `record_goal_judgement` 명령의 영수증을 돌려준다. `{type, commandId, sessionId, goalId, expectedGoalRevision, roundNo, runId, judgeExecutionId, judgeAttemptNo, criteriaVersionId, evidenceHash, assessment}`를 고정된 요청과 대조한다. 같은 호출 ID로 호스트가 계측한 사용량을 이 명령과 함께 기록한다. 클라이언트가 보낸 판정이나 사용량을 접수하지 않는다. 일치하는 현재 시도에서만 회차를 마감한다. 이미 처리한 동일 명령은 늦게 다시 도착해도 같은 영수증만 읽는다. 다음 회차가 진행 중일 때 이전 회차 판정을 새 ID로 제출하면 `REVISION_CONFLICT`다.
 
 `met`이면 끝난다. 보완이 필요하고 이미 `roundNo === 1 + maxContinuations`이면 `continuation_limit`으로 끝난다. 그 밖에는 회차 마감과 다음 `continue_goal` 예약을 같은 커밋에 쓴다. 이 명령의 소유자는 마감된 **원본 판정 시도**다. 예약된 본문은 `{type:'continue_goal', commandId, goalId, expectedGoalRevision, sourceRoundNo, sourceRunId, judgeExecutionId, judgeAttemptNo, criteriaVersionId, evidenceHash}`이고 세션은 경로로 고정한다. Coordinator가 발급한 같은 ID와 본문으로 발송하며, 같은 세션 명령 API로도 그 예약만 재전달할 수 있다. 임의로 판정·횟수·모델을 지정하는 시작 API가 아니다.
 
