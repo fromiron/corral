@@ -13,7 +13,7 @@ import {
 import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { editText, memoryChannelPair } from '@corral/adapter-pi';
+import { editText, memoryChannelPair, probeMcp } from '@corral/adapter-pi';
 import {
   type AgentHost,
   type EffectiveHarnessSnapshot,
@@ -43,6 +43,7 @@ import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
 import { HarnessService } from '../src/harness/service.ts';
 import * as ownedProcesses from '../src/processes/owned-process.ts';
 import { SharedConfig } from '../src/repo-config/service.ts';
+import { stdioProgram } from './fixtures/stdio-mcp.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
 // These integration cases create real Git worktrees and capture multiple trees
@@ -117,6 +118,17 @@ async function setup(
       { aborted: false, onCancel: () => () => {} },
     );
   return { db, service, call, original, clock };
+}
+
+function withCheck(source: string) {
+  return setup(undefined, undefined, undefined, (original) =>
+    writeFileSync(join(original, 'check.cjs'), source),
+  );
+}
+
+function reviewLocalCheck(service: WorkspaceService) {
+  const scope = service.sharedConfig.projectScope('default')!;
+  service.sharedConfig.trustScope(scope, service.sharedConfig.view(scope).diskHash!);
 }
 
 describe('repository execution trust', () => {
@@ -444,6 +456,91 @@ describe('repository execution trust', () => {
     }
   });
 
+  it('records cancellation while a registered check waits for content review before spawn', async () => {
+    const s = await fixture();
+    const spawn = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const store = new SqliteRunStore(s.db);
+    let result: ToolOutcome | undefined;
+    try {
+      const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
+      writeCheck(s.original, command);
+      writeCheck(s.copy, command);
+      s.accept();
+      s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
+      const profile = harnesses.saveProfile('checks', 0, {
+        name: 'Checks',
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['run_check'],
+        checkIds: [check.id],
+        startupCommands: [],
+      });
+      const definition = linearCorral(['writer']);
+      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
+      const coordinator = new Coordinator({
+        clock: s.clock,
+        timers: s.clock,
+        ids: new SequentialIdFactory(),
+        store,
+        files: s.service,
+        harnesses,
+        agents: new ScriptedAgentAdapter({
+          turns: 0,
+          script: async (input, host) => {
+            await host.reportHarness!({
+              ok: true,
+              snapshotHash: input.harness!.snapshotHash,
+              tools: input.harness!.tools,
+              diagnostics: [],
+            });
+            result = await host.invokeTool({ name: 'run_check', args: { commandId: check.id } });
+            return { outcome: 'cancelled' };
+          },
+        }),
+      });
+      const transport = new InProcessTransport(coordinator);
+      const started = await transport.startRun({
+        schemaVersion: '0.1',
+        commandId: 'cancel_waiting_check',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: 'auto',
+        definition,
+      });
+      if (!started.runId) throw new Error(started.receipt.error?.message);
+      const runId = started.runId;
+      await vi.waitFor(
+        async () =>
+          expect((await s.service.sessionReview('session_1')).pendingLaunches).toHaveLength(1),
+        { timeout: 10_000 },
+      );
+      expect(
+        coordinator.submit({
+          schemaVersion: '0.1',
+          commandId: 'cancel_review',
+          runId,
+          type: 'cancel',
+          payload: { scope: { kind: 'run' }, reason: 'stop' },
+        }).status,
+      ).toBe('accepted');
+      await waitForProjection(transport, runId, (p) => TERMINAL_RUN_STATUSES.has(p.status));
+      const facts = store
+        .readEvents(runId, 0)
+        .filter((e) => 'toolCallId' in e.payload && e.payload.toolCallId === result?.toolCallId);
+      expect(facts.filter((e) => e.type === 'tool.started')).toHaveLength(1);
+      expect(facts.filter((e) => e.type === 'tool.authorized')).toHaveLength(0);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(facts.filter((e) => e.type === 'tool.finished').map((e) => e.payload)).toMatchObject([
+        { error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL', resultRef: null },
+      ]);
+    } finally {
+      spawn.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
   it('an ended agent attempt cannot accept or dispatch a late pending content review', async () => {
     const s = await fixture();
     try {
@@ -586,11 +683,21 @@ describe('repository execution trust', () => {
     try {
       const { McpService } = await import('../src/harness/mcp-service.ts');
       const { McpCredentials } = await import('../src/harness/mcp-credentials.ts');
+      const marker = join(temp(), 'processes');
+      writeFileSync(marker, '');
+      const pids = () => readFileSync(marker, 'utf8').split('\n').filter(Boolean);
+      writeFileSync(
+        join(s.copy, 'echo.cjs'),
+        stdioProgram +
+          "\nrequire('node:fs').appendFileSync(" +
+          JSON.stringify(marker) +
+          ", process.pid + '\\n');",
+      );
       const server = {
         id: 'dynamic',
         name: 'Dynamic',
         transport: 'stdio' as const,
-        argv: ['sh', '-c', 'sh "$1"', 'entry', 'script.sh'],
+        argv: ['sh', '-c', 'node "$1"', 'entry', 'echo.cjs'],
         timeoutMs: 5000,
         exposure: 'direct' as const,
       };
@@ -600,7 +707,7 @@ describe('repository execution trust', () => {
         { checks: [], lspServers: [], mcpServers: [server] },
       );
       s.service.registerPersonalMcp('default', server);
-      const tool = 'mcp__dynamic__sample';
+      const tool = 'mcp__dynamic__echo';
       const input = {
         runId: 'run_1',
         sessionId: 'session_1',
@@ -631,28 +738,42 @@ describe('repository execution trust', () => {
         leaseDirectory: temp(),
       });
       const open = async () => {
-        const ready = mcp.authorization(input, server.id).then(
-          () => null,
-          (error) => error,
-        );
+        const prior = pids();
+        const cancel = new AbortController();
+        const ready = probeMcp({
+          server,
+          cwd: s.copy,
+          leaseDirectory: temp(),
+          signal: cancel.signal,
+          authorization: (id) => mcp.authorization(input, id),
+          dispatched: () => mcp.dispatched(input, server.id),
+        });
+        void ready.catch(() => {});
         try {
-          const view = await vi.waitFor(async () => {
-            const v = await s.service.sessionReview('session_1');
-            expect(v.pendingLaunches).toHaveLength(1);
-            return v;
-          });
+          const view = await vi.waitFor(
+            async () => {
+              const v = await s.service.sessionReview('session_1');
+              expect(v.pendingLaunches).toHaveLength(1);
+              return v;
+            },
+            { timeout: 30000 },
+          );
+          expect(pids()).toEqual(prior);
           const ref = view.pendingLaunches![0]!.reviewRef;
           await s.service.sessionReview('session_1', {
             expectedHash: view.diskHash!,
             reviewRef: ref,
           });
-          expect(await ready).toBeNull();
-          mcp.dispatched(input, server.id);
+          expect(await ready).toMatchObject([{ name: tool }]);
+          const after = pids();
+          expect(after).toHaveLength(prior.length + 1);
+          expect(prior).not.toContain(after.at(-1));
           expect((await mcp.checkTool(input, tool, {}))?.reviewRef).toBe(ref);
           return ref;
         } finally {
           s.service.cancelPendingContent({ runId: input.runId });
-          await ready;
+          cancel.abort();
+          await ready.catch(() => {});
         }
       };
       const first = await open();
@@ -661,7 +782,7 @@ describe('repository execution trust', () => {
       await s.service.dispose();
       s.db.close();
     }
-  });
+  }, 90000);
   it('keeps the digest, previous command and actual launch in each local check record after revocation', async () => {
     const s = await fixture();
     try {
@@ -2137,7 +2258,7 @@ describe('file broker', () => {
           launches++;
           return spawn(...args);
         });
-      const { service, db, clock } = await setup();
+      const { service, db, clock } = await withCheck('process.exit(7)');
       const done = new Gate(),
         ready = new Gate();
       try {
@@ -2146,7 +2267,7 @@ describe('file broker', () => {
             {
               id: 'checked',
               name: 'Check',
-              argv: [process.execPath, '-e', 'process.exit(7)'],
+              argv: [process.execPath, 'check.cjs'],
               timeoutMs: 10000,
             },
           ],
@@ -2159,22 +2280,8 @@ describe('file broker', () => {
           checkIds: ['checked'],
           lspServerIds: [],
         };
-        const plan = await service.planCheck(
-          {
-            runId: 'run_1',
-            executionId: 'exec_init',
-            attemptNo: 1,
-            effectId: 'init',
-            selection,
-            commandId: 'checked',
-          },
-          { aborted: false, onCancel: () => () => {} },
-        );
+        reviewLocalCheck(service);
         const waitsForApproval = scenario === 'declined' || scenario === 'stale';
-        service.projectTools.setTrust(
-          { projectId: 'default', kind: 'check', id: 'checked', fingerprint: plan.fingerprint },
-          !waitsForApproval,
-        );
         db.prepare("DELETE FROM runs WHERE id='run_1'").run();
         if (scenario === 'callback') {
           const broker = service.runCheck.bind(service);
@@ -2202,6 +2309,13 @@ describe('file broker', () => {
           tools: [],
           diagnostics: [],
           projectTools: selection,
+          ...(waitsForApproval
+            ? {
+                permissionPolicies: [
+                  { default: 'deny', rules: [{ tool: 'run_check', action: 'ask' }] },
+                ],
+              }
+            : {}),
         };
         let host!: AgentHost;
         const store = new SqliteRunStore(db);
@@ -2233,7 +2347,7 @@ describe('file broker', () => {
           commandId: 'run_registered_check',
           sessionId: 'session_1',
           mode: 'mock',
-          permissionMode: 'auto',
+          permissionMode: waitsForApproval ? 'accept_checks' : 'auto',
           definition,
         });
         if (!start.runId) throw new Error(start.receipt.error?.message);
@@ -2332,7 +2446,7 @@ describe('file broker', () => {
           {
             id: 'ok',
             name: 'OK',
-            argv: [process.execPath, '-e', 'process.exit(0)'],
+            argv: [process.execPath, '--version'],
             timeoutMs: 10000,
           },
         ],
@@ -2452,23 +2566,23 @@ describe('file broker', () => {
         /tree|changed/,
       );
     },
+    120_000,
   );
   it('manual checks use owned frozen copies and retain separate state and verdict', async () => {
-    const { service, call, db } = await setup();
+    const { service, call, db } = await withCheck(
+      "require('fs').writeFileSync('a.txt','changed only by check'); console.log('checked');",
+    );
     await service.configure('default', {
       verifyCommands: [
         {
           id: 'copy',
           name: 'Copy check',
-          argv: [
-            process.execPath,
-            '-e',
-            "require('fs').writeFileSync('a.txt','changed only by check'); console.log('checked');",
-          ],
+          argv: [process.execPath, 'check.cjs'],
           timeoutMs: 10000,
         },
       ],
     });
+    reviewLocalCheck(service);
     const access = new WorkspaceAccessStore(db);
     const owner = { kind: 'user', id: 'human_save' } as const;
     const copy = service.copyOf('session_1');
@@ -2498,17 +2612,18 @@ describe('file broker', () => {
     expect(db.prepare('SELECT report_json FROM verifications WHERE id = ?').get(id)).toBeTruthy();
   });
   it('manual cancellation is session scoped and shutdown drains owned checks', async () => {
-    const { service } = await setup();
+    const { service } = await withCheck('setInterval(()=>{},1000)');
     await service.configure('default', {
       verifyCommands: [
         {
           id: 'wait',
           name: 'Wait',
-          argv: [process.execPath, '-e', 'setInterval(()=>{},1000)'],
+          argv: [process.execPath, 'check.cjs'],
           timeoutMs: 10000,
         },
       ],
     });
+    reviewLocalCheck(service);
     const id = await service.verify('session_1', 'default', 'wait');
     expect(() => service.cancelVerification('other_session', id)).toThrow();
     service.cancelVerification('session_1', id);
@@ -2919,7 +3034,7 @@ describe('change review evidence', () => {
       const check = {
         id: 'quick',
         name: 'Quick',
-        argv: [process.execPath, '-e', 'console.log(1)'],
+        argv: [process.execPath, '--version'],
         timeoutMs: 10000,
       };
       const other = { ...check, id: 'other', name: 'Other' };
@@ -2931,7 +3046,7 @@ describe('change review evidence', () => {
       await service.configure('default', { verifyCommands: [check, other] });
       expect(await read()).toMatchObject({ stale: false, configChanged: false });
       await service.configure('default', {
-        verifyCommands: [{ ...check, argv: [process.execPath, '-e', 'console.log(2)'] }, other],
+        verifyCommands: [{ ...check, argv: [process.execPath, '-v'] }, other],
       });
       expect(await read()).toMatchObject({ stale: false, configChanged: true });
       await service.configure('default', { verifyCommands: [other] });

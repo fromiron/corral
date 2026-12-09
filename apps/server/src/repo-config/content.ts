@@ -10,7 +10,7 @@ export const hashValue = (value: unknown) => digest(canonicalJson(value));
 export type DisplayCommand = string | string[];
 export interface EntryContent {
   id: string;
-  kind: 'check' | 'scenario' | 'setup' | 'mcp' | 'lsp';
+  kind: 'check' | 'scenario' | 'setup' | 'mcp' | 'lsp' | 'service';
   digest: string;
   command: DisplayCommand;
   inputs: Record<string, { hash: string; text?: string }>;
@@ -228,7 +228,11 @@ export function executionContent(
       inspectShell(args[at + 1] ?? '', depth + 1);
       return;
     }
-    if (['-e', '-p', '--eval', '--print', '-c', '--version', '-v'].includes(args[0] ?? '')) return;
+    if (args.length === 1 && ['--version', '-v'].includes(args[0]!)) return;
+    if (['deno', 'bun'].includes(bin) && args[0] === 'eval') {
+      dynamic = true;
+      return;
+    }
     if (
       args.some(
         (a) =>

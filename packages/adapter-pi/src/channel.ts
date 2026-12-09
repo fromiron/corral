@@ -15,7 +15,11 @@ import { recordWorkerLease, recoverSdkWorkers } from './worker-leases.ts';
 // spawned when needed). The protocol does not depend on it, so tests use a memory pair and
 // the server uses a child process.
 
+export type ModelTransportStatus = 'started' | 'adapter_refused' | 'target_cancelled';
 export interface Channel {
+  onModelTransport?(
+    handler: (modelCallId: string, status: ModelTransportStatus) => Promise<void>,
+  ): void;
   send(frame: unknown): void;
   sendAsync?(frame: unknown): Promise<void>;
   onFrame(handler: (frame: unknown) => void): void;

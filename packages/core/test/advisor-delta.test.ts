@@ -24,6 +24,7 @@ import {
   InProcessTransport,
   type RunProjection,
   redactCredentialsAndPaths,
+  redactCredentialsMap,
   waitForProjection,
 } from '../src/index.ts';
 
@@ -974,4 +975,17 @@ describe('buildReviewInput on a Coordinator Run', () => {
     expect(result.text).toContain('Request 2 · model');
     expect(result.cursor?.modelCallId).toBe(projection.executions[executionId]?.modelCallIds[1]);
   });
+});
+
+it('masks HTTP credentials while preserving other URL components and raw span positions', () => {
+  const raw = "HTTPS://reader:p'ass%40word@host.test:8443/a?q=a@b and http://readonly@host.test/";
+  const result = redactCredentialsMap(raw, true);
+  expect(result.text).toBe(
+    'HTTPS://[redacted]@host.test:8443/a?q=a@b and http://[redacted]@host.test/',
+  );
+  expect(result.mapSpan(raw.indexOf('reader'), 6)).toBeNull();
+  expect(result.mapSpan(raw.indexOf('host.test'), 9)).toBe(result.text.indexOf('host.test'));
+  expect(redactCredentialsAndPaths('http://host.test/a?contact=a@b', [])).toBe(
+    'http://host.test/a?contact=a@b',
+  );
 });

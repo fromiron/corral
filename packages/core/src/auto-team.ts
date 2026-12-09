@@ -510,7 +510,10 @@ export function autoRoster(input: Omit<AutoDefinitionInput, 'template'>): Conver
 }
 
 /** Corral: a saved Corral's roles as delegates; its graph becomes guidance. */
-export function corralRoster(corral: CorralDefinition): ConversationRoster {
+export function corralRoster(
+  corral: CorralDefinition,
+  harness?: HarnessBindingRef,
+): ConversationRoster {
   const label = (id: string) => corral.nodes.find((node) => node.id === id)?.label ?? id;
   const advisors = advisorRoleIds(corral);
   const flow = corral.controlEdges
@@ -521,7 +524,9 @@ export function corralRoster(corral: CorralDefinition): ConversationRoster {
     // watch there, and their roles are no one's delegate.
     roles: corral.roles
       .filter((role) => !advisors.has(role.id))
-      .map((role) => delegateRole(role, `team_${role.id}`)),
+      .map((role) =>
+        delegateRole(harness && !role.harness ? { ...role, harness } : role, `team_${role.id}`),
+      ),
     ...(flow ? { guidance: `${corral.name}: ${flow}.` } : {}),
   };
   if (!corral.nodes.some((node) => isWorkAgent(node) && node.stepInstruction)) return roster;
@@ -700,6 +705,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     | Pick<CorralRecord, 'definition' | 'definitionRevision'>
     | null
     | Promise<Pick<CorralRecord, 'definition' | 'definitionRevision'> | null>;
+  projectLead?(sessionId: string, role: AgentRole): Pick<AgentRole, 'harness' | 'mcpTools'> | null;
   /**
    * the work style a session turn uses in a trusted folder when none was chosen, so
    * the lead can run commands and previews; null leaves the turn without one.
@@ -880,20 +886,26 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         const corral = (await deps.corral?.(request.team.corralId)) ?? null;
         if (signal?.aborted) throw cancelled();
         if (!corral) return missingCorral(request);
-        roster = corralRoster(corral.definition);
+        roster = corralRoster(corral.definition, harness);
         sourceTeam = {
           corralId: request.team.corralId,
           name: corral.definition.name,
           revision: corral.definitionRevision,
         };
-        // A Corral role without its own work style works in the session's.
-        if (harness)
-          roster = {
-            ...roster,
-            roles: roster.roles.map((role) => (role.harness ? role : { ...role, harness })),
-          };
       }
       const conversation = conversationDefinition({ ...common, ...(roster ? { roster } : {}) });
+      const lead = conversation.roles[0];
+      if (
+        lead?.harness &&
+        request.mode === 'live' &&
+        request.sessionId &&
+        !request.harness &&
+        request.taskScope !== 'review_only' &&
+        !models?.[lead.modelProfile]?.workerIsolation
+      ) {
+        const selected = deps.projectLead?.(request.sessionId, lead);
+        if (selected) Object.assign(lead, selected);
+      }
       const definition = context.sessionAdvisor
         ? withSessionAdvisor(conversation, context.sessionAdvisor)
         : conversation;

@@ -748,7 +748,18 @@ export class ModelRegistry implements ModelResolver {
     );
   }
 
-  /** The named profile when it can run, else the first that can (as modelReadiness.ts reads). */
+  textProfile(profileId: string | null, exactProfile = false) {
+    const runnable = (view: ReturnType<ModelRegistry['profilesView']>[number]) =>
+      view.available &&
+      view.method !== null &&
+      !(view.method === 'oauth' && view.subscriptionSupported === false);
+    const views = this.profilesView();
+    return (
+      views.find((view) => view.profileId === profileId && runnable(view)) ??
+      (exactProfile ? undefined : views.find(runnable))
+    );
+  }
+
   async requestOneText(
     request: {
       systemPrompt: string;
@@ -756,6 +767,8 @@ export class ModelRegistry implements ModelResolver {
       operationId: string;
       profileId: string | null;
       exactProfile?: boolean;
+      sessionId?: string;
+      maxTokens?: number;
     },
     signal?: AbortSignal,
   ): Promise<
@@ -766,14 +779,7 @@ export class ModelRegistry implements ModelResolver {
     }>
   > {
     const { systemPrompt, operationId } = request;
-    const runnable = (view: ReturnType<ModelRegistry['profilesView']>[number]) =>
-      view.available &&
-      view.method !== null &&
-      !(view.method === 'oauth' && view.subscriptionSupported === false);
-    const views = this.profilesView();
-    const profile =
-      views.find((view) => view.profileId === request.profileId && runnable(view)) ??
-      (request.exactProfile ? undefined : views.find(runnable));
+    const profile = this.textProfile(request.profileId, request.exactProfile);
     const resolution = profile ? this.resolve(profile.profileId, 'live') : null;
     if (!resolution?.ok || !resolution.snapshot.provider || !resolution.snapshot.modelId) {
       return {
@@ -796,12 +802,11 @@ export class ModelRegistry implements ModelResolver {
     const sized = resolution.snapshot.contextPolicy
       ? { ...model, contextWindow: resolution.snapshot.contextPolicy.contextWindow }
       : model;
-    // The lowest level the model offers: off where it can be switched off; none if it has none.
     const lowest = reasoningCapabilities(sized).levels[0];
     const sent = reasoningRequest(
       sized,
       {
-        maxTokens: TEAM_ASSISTANT_MAX_OUTPUT_TOKENS,
+        maxTokens: Math.min(request.maxTokens ?? Infinity, TEAM_ASSISTANT_MAX_OUTPUT_TOKENS),
         cacheRetention: resolution.snapshot.cachePolicy?.retention,
         signal: signal
           ? AbortSignal.any([signal, AbortSignal.timeout(TEAM_ASSISTANT_TIMEOUT_MS)])
@@ -822,7 +827,11 @@ export class ModelRegistry implements ModelResolver {
         sent.options,
         {
           requestId: operationId,
-          owner: { kind: 'draft', id: operationId },
+          owner: {
+            kind: 'draft',
+            id: operationId,
+            ...(request.sessionId && { sessionId: request.sessionId }),
+          },
           purpose: 'draft',
           revision: 0,
         },
@@ -830,9 +839,12 @@ export class ModelRegistry implements ModelResolver {
         resolution.snapshot,
       ).result();
       if (answer.stopReason === 'error' || answer.stopReason === 'aborted') {
+        const failure = providerFailure(answer.errorMessage ?? '');
+        const status = failure.status;
+        const rejected =
+          status !== null && status >= 400 && status < 500 && status !== 408 && status !== 499;
         const uncertain =
-          answer.stopReason === 'aborted' ||
-          providerFailure(answer.errorMessage ?? '').code === 'UNKNOWN';
+          answer.stopReason === 'aborted' || (failure.code === 'UNKNOWN' && !rejected);
         return unavailable(
           uncertain
             ? 'The model request outcome is unconfirmed. This operation will not be sent again.'

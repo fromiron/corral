@@ -239,6 +239,23 @@ SSE는 영속 이벤트(`event: domain`, `id: runSeq`) 외에 모델 출력 조�
 
 SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 event는 재적용하지 않는다. Last-Event-ID와 after가 충돌하면 서버 계약으로 하나를 선택하고 오류/우선순위를 문서화한다. 첫 구현은 Last-Event-ID가 유효하면 우선한다. 범위 밖 cursor·다른 Run cursor는 400이다.
 
+### 커밋 메시지 제안
+
+Worktree Git 상태의 `commitMessageModelReady`는 보관하지 않은 대화의 선택 모델을 현재 연결·실행 설정으로 쓸 수 있는지 나타내는 불리언이다. 원본 폴더 상태에서는 생략한다. 메시지가 있으면 기존 커밋 명령을 쓴다. 메시지가 비고 커밋 조건과 이 값이 맞으면 인증된 `POST /api/v1/sessions/:id/worktree/git/commit-message-proposal`에 `{operationId,target:WorkspaceTarget,expect:{head,indexHash}}`를 보낸다. 성공은 200과 `{operationId,target,expect,message}`다. 제안 시점과 답이 왔을 때 사본 세대·HEAD·semantic index hash를 확인한다. 커밋에는 별도의 작업 ID와 제안의 target·expect, 검토한 staged 목록과 메시지를 넣는다. 사이에 stage가 바뀌면 기존 커밋 명령이 거절한다.
+
+모델 입력에는 실제 index의 staged 변경만 쓴다. 변경 파일 이름과 줄 수는 UTF-8 6,000바이트 안에서 행 단위로 싣고, 넘친 행 수와 전체 통계를 알린다. patch는 UTF-8 40,000바이트 이내, 최대 24개 파일이다. 이 한도를 넘거나 비교할 텍스트 blob이 1 MiB를 넘으면 파일 목록·통계만 보낸다. 바이너리·링크·서브모듈은 내용 없이 표시한다. 비교 검색의 민감한 파일명 규칙을 이름 변경 양쪽에 적용해 해당 이름과 내용을 모두 제외하고, 경로와 자격 증명은 모델에 보내기 전에 가린다. HTTP·HTTPS URL의 사용자명과 비밀번호도 파일명·patch·응답에서 가린 뒤 전송하거나 저장한다. 미추적 파일과 stage되지 않은 편집을 보내지 않는다. 모델 출력 한도는 512토큰이다. 제안은 72자 이내 제목과 선택 본문이며 메시지 전체는 2,048자(UTF-16 코드 단위) 이내다. 모델의 기존 draft 요청 이력에 시도와 사용량만 남긴다. patch·파일 목록·생성문은 공개 이벤트나 내보내기에 넣지 않는다.
+
+동일 operationId와 같은 요청은 진행 중인 제안을 공유하고 완료되면 기록된 결과를 돌려준다. 재전송이 모델 요청을 추가하지 않는다. 한 요청 안의 제공자 재시도와 사용량 측정은 [모델 런타임](llm-runtime.md)의 규칙을 따른다. 다른 요청에 같은 ID를 재사용하면 409 `REVISION_CONFLICT`다. 최초 요청의 연결을 중단하면 생성을 취소하고 늦은 답을 폐기한다. 같은 ID로 취소된 제안을 재생성하지 않는다. 사본의 쓰기 잠금은 모델을 기다리는 동안 잡지 않는다. 대화를 삭제하면 그 대화의 제안문과 요청 기록을 지운다. 나중에 도착한 답이 기록을 되살릴 수 없다.
+
+| 오류 | 다음 행동 |
+| --- | --- |
+| 502 `MODEL_UNAVAILABLE` | reason이 `no_model`이면 모델 연결·선택을 확인한다. `generation_failed`이면 모델 호출에서 쓸 수 있는 제안을 받지 못했다. 시도에 사용량이 들 수 있으며, 직접 입력하거나 사람이 새 ID로 다시 제안한다. |
+| 409 `REQUEST_OUTCOME_UNKNOWN` | 제공자 요청이 처리됐는지 또는 서버 중단 전에 접수한 제안의 결과를 확인할 수 없다. 같은 ID를 다시 보내도 추가 모델 호출 없이 미확인 결과를 읽으며 직접 입력할 수 있다. |
+| 409 `TARGET_TERMINAL` | 취소했거나 보관된 대화다. 늦은 제안을 버린다. |
+| 409 `REVISION_CONFLICT` | 대상·HEAD·index가 바뀌었거나 stage된 것이 없다. 현재 Git 상태를 다시 읽고 새 제안 여부를 결정한다. |
+| 403 `CAPABILITY_DENIED` | 신뢰가 없거나 미해결 충돌·민감 파일만 있어 제안할 수 없다. 변경을 검토하거나 메시지를 직접 쓴다. |
+| 400 `SCHEMA_INVALID` · 404 `TARGET_NOT_FOUND` · 503 `STORAGE_UNAVAILABLE` | 각각 요청 형식, 대화·사본, 같은 작업 ID의 접수 결과를 확인한다. |
+
 ### 대화 정리·검색과 작업공간 조회
 
 - `PATCH /sessions/:id/triage`는 `{settled, expectedRevision}`으로 목록 표시 상태를 바꾼다. 세션 조회는 있으면 정리 근거·시간과 최근 활성 복귀 근거·시간을 반환한다. [세션 목록과 검색](workbench.md#세션-목록과-검색)이 정리와 복귀를 정한다.
@@ -255,6 +272,13 @@ SSE event는 `id: runSeq`, `event: domain`을 가진다. SnapshotSeq 이하 even
 배포·결과 확인 명령에는 원래 `CORRAL_DEPLOYMENT_OPERATION`, `CORRAL_DEPLOYMENT_ENVIRONMENT`, `CORRAL_DEPLOYMENT_COMMIT`(unborn이면 빈 문자열), `CORRAL_DEPLOYMENT_TREE`를 전달한다. 결과 확인 명령은 출력 한도 안의 단일 JSON `DeploymentReadback`을 반환한다: `operationId`, `environment`, `sourceCommit`(unborn이면 null), `sourceTree`, `deploymentId`, `status`(`pending`/`succeeded`/`failed`), `url`(또는 null). command exit 0·출력 잘림 없음·프로세스 정리와 원래 operation/환경/source의 일치를 모두 확인해야 결과로 채택한다. 한 번 확인된 deploymentId가 다른 값으로 바뀐 응답은 대체하지 않는다. URL은 자격 증명·query·fragment가 없는 HTTPS 또는 loopback HTTP만 허용한다.
 
 배포 명령의 로그나 URL처럼 보이는 텍스트만으로 성공을 판정하지 않는다. 명시 종료로 예약을 해제한 뒤에는 같은 operation에서 확인 명령을 재시작하지 않는다. 외부 배포 결과 미확인은 남으며 실제 provider 검증과 로컬 fixture 결과는 별도 증거다.
+
+### 메시지에서 가지 초안 열기
+
+- `GET /api/v1/sessions/:sessionId/branch-points/:runId`는 `{request,answer}`를 돌려준다. 각 값은 null 또는 `{anchor,checkpoint}`다. `anchor`는 `{kind:'request',runId}` 또는 `{kind:'answer',runId,artifactVersionId}`다. 확인된 해당 지점의 `checkpoint`는 `{checkpointId,manifestHash,tree}`, 없으면 null이다. 행은 자신의 종류에 맞는 값으로 동작을 고른다.
+- `POST /api/v1/sessions/:sessionId/branch-drafts`에 `{commandId,anchor,files?,title?}`를 보낸다. `files`는 기본 `{kind:'current'}` 또는 `{kind:'checkpoint',checkpointId,manifestHash}`다. 처음은 201이고 재전송은 200이다. `GET /api/v1/sessions/:childId/branch-draft`로 같은 자료를 읽는다.
+- 결과는 `{sessionId,projectId,title,sourceSessionId,anchor,inclusive,turns,composer,files}`다. 제목과 프로젝트는 초안을 열 때의 값이다. `turns[]`는 해당 지점까지의 `runId,request,answer,status,artifactVersionId,references`를 보유한다. `composer`는 요청이면 `{text,references}`, 답변이면 null이다. `references` 안의 텍스트와 이미지는 기존 입력 형식과 해시를 유지하고 이미지 본문은 새 세션의 인증된 이미지 읽기로 연다. 초안을 열기 전에 원본이 이미 사라져 다시 붙일 수 없는 참조는 해당 턴 또는 작성창의 `unavailableReferences`에 따로 기록한다. 읽을 수 있는 다른 입력과 요청 본문은 계속 제공한다. 파일 출처는 `kind,source,head,tree`와 그때 파일이면 `checkpointId,manifestHash`를 갖는다. `source`는 `copy|direct|none`이고 파일이 없으면 커밋과 tree도 null이다. 이 읽기는 비공개이며 캐시하지 않는다.
+- 서버는 원본 세션과 실제 요청·최종 답변을 대조한다. `TARGET_NOT_FOUND`는 메시지·부모·체크포인트를 다시 읽을 때, `RUN_ALREADY_ACTIVE`는 소유 실행의 종료를 기다릴 때, `REVISION_CONFLICT`는 바뀐 파일·참조를 다시 선택할 때, `IDEMPOTENCY_CONFLICT`는 다른 의도에 새 ID가 필요할 때 쓴다. `CAPABILITY_DENIED`는 독립 사본이나 입력을 마련할 수 없는 출처, `REPOSITORY_TRUST_REQUIRED`는 저장소 신뢰 검토, `LIMIT_REACHED`는 입력·문맥 크기, `SCHEMA_INVALID`는 명령 형식 오류다. 늦은 응답이나 연결 종료 뒤 같은 ID·같은 본문을 보내면 같은 초안을 읽거나 이미 고정한 파일에서 준비를 잇는다. 응답을 기다리다 떠나도 Run을 시작하지 않는다. 가지 대화를 명시적으로 삭제하면 비공개 기록과 입력을 지운다. 삭제 뒤 뒤늦게 도착한 같은 열기 명령은 `TARGET_NOT_FOUND`이고 가지를 되살리지 않는다.
 
 ## 2. Receipt
 
@@ -378,7 +402,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | 이벤트 | 값 | 뜻 |
 |---|---|---|
 | blocked | `policy_denied` | 유효한 도구 정책이 호출을 막음 |
-| blocked | `approval_declined` | 사람이 이름 붙은 묻기 규칙이나 권한 방식·기본 정책이 요구한 승인을 거절함 |
+| blocked | `approval_declined` | 사람이 이름 붙은 묻기 규칙이나 권한 방식·기본 정책이 요구한 승인을 거절함. 네이티브 호출도 시작 전에 같은 차단을 한 번 기록함 |
 | blocked | `mode_restricted` | 현재 실행 방식에서는 이 도구를 쓰거나 필요한 승인을 물을 수 없음 |
 | blocked | `trust_required` | 필요한 실행 신뢰를 확인할 수 없음 |
 | blocked | `invalid_arguments` | 제안한 인자가 도구 계약에 맞지 않음 |
@@ -388,7 +412,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | blocked, finished | `tool_cancelled`, `tool_timeout` | 호출·범위가 취소됨, 호출·질문·승인의 기한이 끝남 |
 | blocked, finished | `tool_failed` | 작업 또는 결과 전달을 끝내지 못함 |
 | finished | `input_refused`, `input_response_failed`, `input_cancelled`, `input_timeout` | 검색·문서 입력의 발송 전 거절, 발송 후 응답 실패, 취소, 기한 만료 |
-| finished | `check_not_started`, `check_capacity` | 등록 검사가 시작되지 못함, 호스트 용량 부족으로 시작되지 못함(`RESOURCE_CAPACITY`) |
+| finished | `check_not_started`, `check_capacity` | 등록 검사가 시작되지 못함(내용 검토를 기다리다 취소된 호출은 `tool_cancelled`·`TARGET_TERMINAL`), 호스트 용량 부족으로 시작되지 못함(`RESOURCE_CAPACITY`) |
 | finished | `termination_unconfirmed` | 호스트가 프로세스 종료를 확인하지 못함 |
 
 셸이 중지·시간 초과 보고서를 전달하면 `resultRef`는 그 보고서를 가리키고, 종료 까닭은 `tool_cancelled`·`tool_timeout`, 코드는 `TARGET_TERMINAL`이다. 이때 보고서를 전달한 효과는 `succeeded`다. 프로세스의 0이 아닌 종료 코드나 실제로 실행한 검사의 실패 판정은 보고서에 남고 도구 종료의 `error`는 `null`이다. 이미지 요청과 네이티브 도구의 원격 결과를 단정할 수 없으면 효과의 결말을 그대로 기록한다.

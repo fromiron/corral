@@ -425,3 +425,62 @@ it('carries a reply quote as a text attachment with its source on the listing li
         .runId,
     ).toBeNull();
 });
+
+it('delivers the captured pixels for a draft result reference after its original Run is gone', async () => {
+  const image = {
+    kind: 'image_attachment' as const,
+    imageId: 'original_version',
+    name: 'result.png',
+    mime: 'image/png' as const,
+    width: 1,
+    height: 1,
+    bytes: 3,
+    sha256: '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+  };
+  const ref = { kind: 'result' as const, runId: 'deleted_run', artifactVersionId: image.imageId };
+  const pixels = { ...image, data: 'AQID' };
+  const starts: AgentStartInput[] = [];
+  const clock = new FakeClock();
+  const context = {
+    turns: [],
+    runReferences: [],
+    results: [{ ...ref, name: 'Result', version: 1, text: 'Recorded image result', image }],
+  };
+  const coordinator = new Coordinator({
+    clock,
+    timers: clock,
+    ids: new SequentialIdFactory(),
+    draftConversation: (id) => (id === 'child' ? { ready: true, context } : null),
+    models: {
+      resolve: (profile) => ({
+        ok: true,
+        snapshot: { profile, provider: null, modelId: null, auth: 'mock', imageInput: true },
+      }),
+    },
+    images: {
+      read: (id, reference) =>
+        id === 'child' && reference.imageId === image.imageId ? pixels : null,
+    },
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      beforeReply: async (_n, input) => {
+        starts.push(input);
+      },
+    }),
+  });
+  const started = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'send_draft',
+    sessionId: 'child',
+    definition: linearCorral(['writer']),
+    references: [ref],
+    mode: 'mock',
+  });
+  expect(started.receipt.error).toBeUndefined();
+  await waitForProjection(
+    new InProcessTransport(coordinator),
+    started.runId!,
+    (p) => p.status === 'succeeded',
+  );
+  expect(starts[0]?.images).toEqual([pixels]);
+});
