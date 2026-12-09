@@ -150,7 +150,7 @@ function harnessFixture(
     done,
     host: () => host,
     input: () => input,
-    events: () => store.readEvents(result.runId!, 0),
+    events: () => store.readEvents(coordinator.startResult(request.commandId)?.runId ?? '', 0),
   };
 }
 
