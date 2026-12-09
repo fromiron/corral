@@ -61,18 +61,20 @@ export class ConversationSignals {
     }));
   }
 
+  private completionPosition(id: string, runId: string) {
+    return this.db
+      .prepare<[string, string], { position: number }>(`
+        SELECT e.rowid AS position FROM runs r JOIN run_events e ON e.run_id=r.id
+        WHERE r.session_id=? AND r.id=? AND ${terminal} ORDER BY e.rowid DESC LIMIT 1`)
+      .get(id, runId);
+  }
+
   open(id: string, throughRunId: string | null) {
     return this.db.transaction(() => {
       if (!this.db.prepare(`SELECT 1 FROM ${publishedWorkSessions} WHERE id=?`).get(id))
         return null;
       const event =
-        throughRunId === null
-          ? { position: 0 }
-          : this.db
-              .prepare<[string, string], { position: number }>(`
-        SELECT e.rowid AS position FROM runs r JOIN run_events e ON e.run_id=r.id
-        WHERE r.session_id=? AND r.id=? AND ${terminal} ORDER BY e.rowid DESC LIMIT 1`)
-              .get(id, throughRunId);
+        throughRunId === null ? { position: 0 } : this.completionPosition(id, throughRunId);
       if (!event) return null;
       this.db
         .prepare(`INSERT INTO session_visits(session_id,opened_at,through_event) VALUES(?,?,?)
@@ -80,6 +82,19 @@ export class ConversationSignals {
           through_event=max(through_event,excluded.through_event)`)
         .run(id, this.clock.nowIso(), event.position);
       return this.rows(null, id)[0]!.readState;
+    })();
+  }
+
+  markUnread(id: string, throughRunId: string) {
+    return this.db.transaction(() => {
+      const event = this.completionPosition(id, throughRunId);
+      if (!event) return null;
+      this.db
+        .prepare(`UPDATE session_visits SET through_event=min(through_event, coalesce((
+        SELECT max(e.rowid) FROM runs r JOIN run_events e ON e.run_id=r.id
+        WHERE r.session_id=? AND e.rowid<? AND ${terminal}), 0)) WHERE session_id=?`)
+        .run(id, event.position, id);
+      return this.rows(null, id)[0]?.readState ?? null;
     })();
   }
 

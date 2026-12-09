@@ -46,6 +46,12 @@ export function findSettings(query: string, available: Availability): SettingRow
     ),
     row('density', 'general', (m) => m.Preferences.density, 'compact spacing 간격 밀도'),
     row('send-key', 'general', (m) => m.Desktop.sendKey, 'enter return composer 줄바꿈 보내기'),
+    row(
+      'run-completion-alerts',
+      'general',
+      (m) => m.RunNotifications.title,
+      'finished failed notifications sound 성공 실패 소리 알림',
+    ),
     row('language', 'general', (m) => m.Desktop.language, 'locale english korean 한국어 영어'),
     ...(available.server
       ? [

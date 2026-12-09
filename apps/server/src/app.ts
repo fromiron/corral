@@ -50,6 +50,7 @@ import {
   ImageAttachment,
   ImageAttachments,
   ImageInput,
+  MarkSessionUnread,
   MaterializeJoinBranches,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
@@ -4459,6 +4460,14 @@ async function createCorralServer(
     if (!body) return reply;
     return (
       signals.open(request.params.sessionId, body.throughRunId) ??
+      fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completed Run not found.')
+    );
+  });
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/unread', (request, reply) => {
+    const body = parse(MarkSessionUnread, request, reply);
+    if (!body) return reply;
+    return (
+      signals.markUnread(request.params.sessionId, body.throughRunId) ??
       fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completed Run not found.')
     );
   });

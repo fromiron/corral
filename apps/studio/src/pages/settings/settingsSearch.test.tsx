@@ -23,9 +23,14 @@ async function enterText(field: HTMLInputElement | null, value: string) {
   });
 }
 
-it.each(['ko', 'en'] as const)(
-  'finds and focuses a setting by its other-language name in %s',
-  async (locale) => {
+it.each([
+  ['ko', 'density'],
+  ['en', 'density'],
+  ['ko', 'run-completion-alerts'],
+  ['en', 'run-completion-alerts'],
+] as const)(
+  'finds and focuses a setting by its other-language name in %s for %s',
+  async (locale, row) => {
     localStorage.setItem('corral:locale', locale);
     const shell = await mountShell(await createShellWorld(), [
       '/projects/default?settings=shortcuts',
@@ -33,20 +38,22 @@ it.each(['ko', 'en'] as const)(
     try {
       const shown = locale === 'ko' ? koMessages : enMessages;
       const other = locale === 'ko' ? enMessages : koMessages;
+      const label = (m: typeof enMessages) =>
+        row === 'density' ? m.Preferences.density : m.RunNotifications.title;
       const input = () =>
         document.querySelector<HTMLInputElement>('[data-settings-dialog] input[type="search"]');
       await vi.waitFor(() => expect(input()).toBeInstanceOf(HTMLInputElement));
-      await enterText(input(), other.Preferences.density);
+      await enterText(input(), label(other));
       const result = [
         ...document.querySelectorAll<HTMLButtonElement>('[data-settings-dialog] button'),
-      ].find((b) => b.getAttribute('aria-label')?.startsWith(`${shown.Preferences.density} (`));
-      assert(result, shown.Preferences.density);
+      ].find((b) => b.getAttribute('aria-label')?.startsWith(`${label(shown)} (`));
+      assert(result, label(shown));
       await act(async () => result.click());
       await vi.waitFor(() =>
-        expect(document.activeElement?.getAttribute('data-settings-match')).toBe('density'),
+        expect(document.activeElement?.getAttribute('data-settings-match')).toBe(row),
       );
       expect(shell.router.state.location.search.settings).toBe('general');
-      expect(document.activeElement?.textContent).toContain(shown.Preferences.density);
+      expect(document.activeElement?.textContent).toContain(label(shown));
     } finally {
       await shell.unmount();
     }

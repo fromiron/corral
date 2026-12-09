@@ -1,6 +1,11 @@
 import type { InboxItemView } from '@corral/client';
 import { expect, it, vi } from 'vitest';
-import { inboxNotificationTargets, notificationDestination } from './notifications.ts';
+import {
+  completionBody,
+  inboxNotificationTargets,
+  notificationDestination,
+  presentRunCompletion,
+} from './notifications.ts';
 
 const decision: InboxItemView = {
   kind: 'decision',
@@ -106,4 +111,97 @@ it('an advice target names its execution row, and only an advice carries one', a
   expect(await notificationDestination(first, source)).toBe('/sessions/session_a?advice=run_a');
   // That row's advice is no longer listed: the notification leads nowhere.
   expect(await notificationDestination(second, source)).toBeNull();
+});
+
+it('opens the conversation from a completion even when there is no inbox item', async () => {
+  const source = { getSession: vi.fn(async () => session), inbox: vi.fn(async () => []) };
+  expect(
+    await notificationDestination(
+      { kind: 'completion', sessionId: 'session_a', runId: 'run_a' },
+      source,
+    ),
+  ).toBe('/sessions/session_a');
+  expect(source.inbox).not.toHaveBeenCalled();
+});
+
+it('presents success and failure with the conversation title, a silent OS alert and only the selected cue', async () => {
+  const events: {
+    title: string;
+    options: NotificationOptions;
+    close: ReturnType<typeof vi.fn>;
+    onclick: (() => void) | null;
+  }[] = [];
+  vi.stubGlobal(
+    'Notification',
+    class {
+      static permission = 'granted';
+      onclick: (() => void) | null = null;
+      close = vi.fn();
+      title: string;
+      options: NotificationOptions;
+      constructor(title: string, options: NotificationOptions) {
+        this.title = title;
+        this.options = options;
+        events.push(this);
+      }
+    },
+  );
+  let focused = false;
+  const play = vi.fn(),
+    open = vi.fn(),
+    native = vi.fn(async () => true);
+  const labels = { succeeded: 'Run finished', failed: 'Run failed' };
+  const surface = { labels, name: async () => 'Design review', focused: () => focused, play, open };
+  const success = { sessionId: 'session_one', runId: 'run_one', outcome: 'succeeded' } as const;
+  const failure = { ...success, runId: 'run_two', outcome: 'failed' } as const;
+  try {
+    await presentRunCompletion(success, 'off', surface);
+    expect(events).toHaveLength(0);
+    expect(play).not.toHaveBeenCalled();
+    await presentRunCompletion(success, 'notifications', surface);
+    expect(events[0]).toMatchObject({
+      title: 'Run finished',
+      options: { body: 'Design review', silent: true },
+    });
+    expect(play).not.toHaveBeenCalled();
+    events[0]!.onclick?.();
+    expect(open).toHaveBeenCalledWith({
+      kind: 'completion',
+      sessionId: 'session_one',
+      runId: 'run_one',
+    });
+    await presentRunCompletion(failure, 'notifications-and-sound', { ...surface, native });
+    expect(native).toHaveBeenCalledWith('Run failed', 'Design review', {
+      kind: 'completion',
+      sessionId: 'session_one',
+      runId: 'run_two',
+    });
+    expect(play).toHaveBeenCalledWith('failed');
+    focused = true;
+    await presentRunCompletion(success, 'notifications-and-sound', surface);
+    expect(events).toHaveLength(1);
+    expect(play).toHaveBeenCalledWith('succeeded');
+    focused = false;
+    await presentRunCompletion(failure, 'sound', surface);
+    expect(events).toHaveLength(1);
+    expect(play).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses the project name if the title is missing or a local path, and never uses a raw ID as the notification body', () => {
+  for (const title of [
+    '',
+    'session_a',
+    'Edit `/private/source`',
+    'C:/private/notes',
+    '/home/person/private',
+    'file:///home/person/private',
+    'Open C:\\private\\notes.txt',
+  ]) {
+    expect(completionBody({ ...session, title }, 'Design')).toBe('Design');
+  }
+  expect(completionBody({ ...session, title: 'Design review' }, 'Design')).toBe('Design review');
+  expect(completionBody({ ...session, title: '' }, 'project_a')).toBeNull();
 });

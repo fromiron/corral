@@ -192,7 +192,6 @@ export function notificationText(value: unknown): { title: string; body: string 
   return clean.title ? clean : null;
 }
 
-/** Only local inbox identities; destinations are resolved by the current Studio. */
 export function notificationTarget(value: unknown): {
   kind: string;
   sessionId: string;
@@ -214,6 +213,7 @@ export function notificationTarget(value: unknown): {
     typeof kind !== 'string' ||
     ![
       'decision',
+      'completion',
       'queued',
       'uncertain_write',
       'uncertain_terminal',
@@ -227,7 +227,7 @@ export function notificationTarget(value: unknown): {
     ].includes(kind) ||
     !identifier(sessionId) ||
     !(runId === null || identifier(runId)) ||
-    ((kind === 'decision' || kind === 'recipe_stopped' || kind === 'advice') && !runId) ||
+    (['decision', 'recipe_stopped', 'advice', 'completion'].includes(kind) && !runId) ||
     (kind === 'uncertain_terminal'
       ? !identifier(terminalId) || runId !== null
       : Object.hasOwn(value, 'terminalId')) ||

@@ -3838,6 +3838,12 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').SessionReadState> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/opened`, 'POST', { throughRunId });
   }
+  markSessionUnread(
+    sessionId: string,
+    throughRunId: string,
+  ): Promise<import('@corral/contracts').SessionReadState> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/unread`, 'POST', { throughRunId });
+  }
   undoSessionSettle(
     sessionId: string,
     expectedRevision: number,
