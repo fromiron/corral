@@ -182,6 +182,7 @@ import {
   decodeContextCheckpoint,
   encodeContextCheckpoint,
 } from './context-checkpoint.ts';
+import { ConversationGrants, sameGrantKey } from './conversation-grants.ts';
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
 import { withEditingMode } from './editing-mode.ts';
@@ -205,7 +206,6 @@ import {
   emptyProjection,
   type RunProjection,
   toolGrantKey,
-  toolRunGrant,
 } from './projection.ts';
 import {
   buildProviderHandoff,
@@ -233,11 +233,13 @@ import {
 } from './runner.ts';
 import { isAsideRun } from './session-runs.ts';
 import {
+  type ConversationGrantKey,
   InMemoryRunStore,
   type RunSnapshot,
   type RunStore,
   type RunSummary,
   type StoredCommand,
+  type StoredConversationGrant,
   type StoredConversationTurn,
   type StoredRun,
 } from './store/run-store.ts';
@@ -246,6 +248,7 @@ import {
   brokerFileTool,
   commandGrantFingerprint,
   type DispatchTarget,
+  grantPolicyIdentity,
   type PermissionDefaults,
   resolvePermissionMode,
   type ToolApprovalGrant,
@@ -312,6 +315,7 @@ type EventDraft = {
     executionId?: string;
     taskId?: string;
     commandId?: string;
+    conversationGrant?: { approval: ToolApprovalGrant; roleId: string };
   };
 }[RunEventType];
 
@@ -425,6 +429,7 @@ export interface FileTools {
   trustedCheckFingerprints?(
     selection: NonNullable<EffectiveHarnessSnapshot['projectTools']>,
   ): string[];
+  grantTargetIdentity?(sessionId: string): string | null;
   ownedWorktree?(runId: string, workspaceRef?: WorkspaceRef): string | null;
   resolvePreviewService?(runId: string, id: string): PreviewServiceRegistration;
   runPreviewService?(
@@ -676,6 +681,12 @@ export interface CoordinatorDeps {
 
 /** Resolves immutable, trusted revisions without importing extension code. */
 export interface HarnessResolver {
+  currentGrantPolicy?(
+    definition: CorralDefinition,
+    roleId: string,
+    sessionId: string,
+    frozen: EffectiveHarnessSnapshot | undefined,
+  ): string | null;
   resolve(
     binding: HarnessBindingRef | undefined,
     definition: CorralDefinition,
@@ -817,6 +828,8 @@ interface LiveRun {
     {
       input: AgentStartInput;
       effectId: string | null;
+      conversation?: ConversationGrantKey;
+      coveredBy?: StoredConversationGrant;
       revalidateSecret?: () => Promise<boolean>;
       due: number;
       expire(reason: 'cancelled' | 'timeout' | 'execution_ended'): void;
@@ -1119,8 +1132,14 @@ function toolRefusal(decision: GateDecision): Refusal | null {
 }
 
 class StorageUnavailableError extends Error {}
+class ConversationGrantExpired extends ToolRefusal {
+  constructor() {
+    super('CAPABILITY_DENIED', 'Conversation approval is no longer current');
+  }
+}
 
 export class Coordinator {
+  private readonly conversationGrants: ConversationGrants;
   private readonly joinDecisions = new Map<
     string,
     { commandId: string; result: Promise<Receipt> }
@@ -1193,6 +1212,13 @@ export class Coordinator {
     this.ids = deps.ids;
     this.agents = deps.agents;
     this.store = deps.store ?? new InMemoryRunStore();
+    this.conversationGrants = new ConversationGrants(this.store, (grant) => {
+      const origin = this.store.getRun(grant.originRunId);
+      return (
+        origin?.sessionId === grant.sessionId &&
+        this.grantKeyCurrent(origin.snapshot, grant.roleId, grant)
+      );
+    });
     this.modelAttempts = deps.modelAttempts;
     this.runner = deps.runner ?? new SequentialPlanRunner();
     this.decisions = deps.decisions;
@@ -6061,7 +6087,7 @@ export class Coordinator {
     let projection = run.projection;
     const events: RunEvent[] = [];
     for (const draft of drafts) {
-      const { actor, ...rest } = draft;
+      const { actor, conversationGrant: _grant, ...rest } = draft;
       const event = RunEvent.parse({
         schemaVersion: '0.1',
         eventId: this.ids.next('event'),
@@ -6089,6 +6115,7 @@ export class Coordinator {
     try {
       this.store.transaction(write);
     } catch (error) {
+      if (error instanceof ConversationGrantExpired) throw error;
       this.closeAdmission(error);
       throw new StorageUnavailableError(this.storageError ?? 'storage failed');
     }
@@ -6126,8 +6153,41 @@ export class Coordinator {
     const { events, projection } = this.prepare(run, drafts);
     let committedProjection = projection;
     let releases: ReturnType<Coordinator['releaseSettledBodies']> = [];
+    const minted: StoredConversationGrant[] = [];
     this.persist(() => {
       this.write(run.runId, events, projection);
+      for (const [index, draft] of drafts.entries()) {
+        const claim = draft.conversationGrant;
+        const key = claim?.approval.conversation;
+        if (!claim || !key) continue;
+        const event = events[index];
+        if (
+          event?.type !== 'tool.authorized' ||
+          !this.grantKeyCurrent(run.snapshot, claim.roleId, key)
+        )
+          throw new ConversationGrantExpired();
+        if (claim.approval.kind === 'conversation_grant') {
+          const current = this.conversationGrants.find(key);
+          if (
+            !current ||
+            current.originRunId !== claim.approval.originRunId ||
+            current.approvalId !== claim.approval.approvalId
+          )
+            throw new ConversationGrantExpired();
+        } else {
+          const origin = {
+            ...key,
+            roleId: claim.roleId,
+            originRunId: run.runId,
+            originEventId: event.eventId,
+            approvalId: claim.approval.approvalId,
+            target: event.payload.target,
+            grantedAt: event.recordedAt,
+          };
+          this.conversationGrants.mint(origin);
+          minted.push(origin);
+        }
+      }
       extra?.(events);
       if (canReleaseArtifactBodies(projection)) releases = this.releaseSettledBodies(run.runId);
       const own = releases.find((change) => change.runId === run.runId);
@@ -6144,6 +6204,7 @@ export class Coordinator {
             void Promise.resolve().then(() => this.pump(subscriber));
     notifyObservers(this.observers, committedProjection, events, () => this.observerContext(run));
     this.observeForAdvisors(run, events);
+    for (const grant of minted) this.coverConversationApprovals(grant);
     return events;
   }
 
@@ -9005,15 +9066,79 @@ export class Coordinator {
     run.stepApprovals.delete(step);
   }
 
+  listConversationGrants(sessionId: string) {
+    if (this.storageError) throw new StorageUnavailableError(this.storageError);
+    return this.conversationGrants.list(sessionId);
+  }
+
+  revokeConversationGrant(sessionId: string, originRunId: string, approvalId: string) {
+    let found = false;
+    this.persist(() => {
+      found = this.store.retireConversationGrant(sessionId, originRunId, approvalId, 'revoked');
+    });
+    return found;
+  }
+
+  private grantKeyCurrent(snapshot: RunSnapshot, roleId: string, key: ConversationGrantKey) {
+    const pinned = snapshot.harnesses?.[roleId];
+    if (this.files?.grantTargetIdentity?.(key.sessionId) !== key.targetIdentity) return false;
+    return (
+      this.harnesses?.currentGrantPolicy?.(snapshot.definition, roleId, key.sessionId, pinned) ===
+      key.policyIdentity
+    );
+  }
+
+  private coverConversationApprovals(grant: StoredConversationGrant) {
+    for (const run of this.live.values()) {
+      const covered = [...run.toolApprovals].filter(([id, pending]) => {
+        const view = run.projection.approvals[id];
+        return (
+          pending.conversation &&
+          sameGrantKey(grant, pending.conversation) &&
+          view?.status === 'pending' &&
+          run.approvals.has(id) &&
+          this.toolApprovalCurrent(run, view) &&
+          this.grantKeyCurrent(run.snapshot, pending.input.role.id, pending.conversation)
+        );
+      });
+      if (!covered.length) continue;
+      const drafts: EventDraft[] = covered.map(([approvalId, pending]) => ({
+        type: 'approval.resolved',
+        executionId: pending.input.executionId,
+        payload: {
+          approvalId,
+          decision: 'approve',
+          actor: RUNTIME.id,
+          subjectVersionIds: run.projection.approvals[approvalId]!.subjectVersionIds,
+          reason: 'allowed_for_conversation',
+        },
+      }));
+      if (
+        run.projection.status === 'awaiting_user' &&
+        run.approvals.size === covered.length &&
+        !run.limitApproval
+      )
+        drafts.push(runState('awaiting_user', 'running', 'approval_resolved'));
+      this.commit(run, drafts);
+      for (const [id, pending] of covered) {
+        pending.coveredBy = grant;
+        const wake = run.approvals.get(id);
+        run.approvals.delete(id);
+        wake?.('approve');
+      }
+      this.wake(run);
+    }
+  }
+
   private async requestToolApproval(
     run: LiveRun,
     input: AgentStartInput,
     tool: { toolCallId: string; effectId?: string },
     plan: CheckPlan | ToolPermissionPlan,
     cancellation: ToolCancellation,
-    /** What an approval for the run grants, when not the call's own fingerprint (commands). */
     grantFingerprint?: string,
     secret?: { request: SecretRequest; revalidate: () => Promise<boolean> },
+    namedAsk = false,
   ): Promise<ToolApprovalGrant | null> {
     if (cancellation.aborted || run.stop.aborted) return null;
     const execution = run.projection.executions[input.executionId];
@@ -9026,15 +9151,55 @@ export class Coordinator {
         (!tool.effectId || run.projection.effects[tool.effectId]?.status !== 'admitted'))
     )
       return null;
-    const key = !secret && plan.purpose === 'tool' ? (grantFingerprint ?? plan.fingerprint) : null;
-    const grant = key ? toolRunGrant(run.projection, key) : null;
-    if (grant && key) return { kind: 'run_grant', approvalId: grant.approvalId, fingerprint: key };
+    let conversation: ConversationGrantKey | undefined;
+    const sessionId = input.sessionId;
+    if (
+      !namedAsk &&
+      !secret &&
+      plan.purpose === 'tool' &&
+      sessionId &&
+      input.workspaceRef?.kind !== 'run_arm_paddock' &&
+      (grantFingerprint ||
+        brokerFileTool(plan.descriptor.name) ||
+        ['read', 'run_check', 'preview_file'].includes(plan.descriptor.name) ||
+        plan.descriptor.source !== 'corral')
+    ) {
+      const targetIdentity = this.files?.grantTargetIdentity?.(sessionId);
+      const policyIdentity =
+        targetIdentity &&
+        this.harnesses?.currentGrantPolicy?.(
+          run.snapshot.definition,
+          input.role.id,
+          sessionId,
+          input.harness,
+        );
+      if (targetIdentity && policyIdentity)
+        conversation = {
+          sessionId,
+          targetIdentity,
+          policyIdentity,
+          fingerprint: toolGrantKey({ grantFingerprint, fingerprint: plan.fingerprint }),
+        };
+    }
+    if (conversation) {
+      const key = conversation;
+      const existing = this.store.transaction(() => this.conversationGrants.find(key));
+      if (existing)
+        return {
+          kind: 'conversation_grant',
+          originRunId: existing.originRunId,
+          approvalId: existing.approvalId,
+          fingerprint: existing.fingerprint,
+          conversation,
+        };
+    }
     if (run.uiRequestCount >= 100) return null;
     const bodyRef = this.ids.next('artifact_version');
     const timeoutMs = 300000;
     const request = this.requestApproval(run, 'user_action', [bodyRef], {
       tool: {
         purpose: secret ? 'secret' : (plan.purpose ?? 'check'),
+        allowScopes: conversation ? ['once', 'conversation'] : ['once'],
         executionId: input.executionId,
         attemptNo: input.attemptNo,
         ...(tool.effectId ? { effectId: tool.effectId } : {}),
@@ -9080,6 +9245,7 @@ export class Coordinator {
     };
     run.toolApprovals.set(request.approvalId, {
       input,
+      conversation,
       effectId: secret?.request.effectId ?? tool.effectId ?? null,
       ...(secret
         ? {
@@ -9119,16 +9285,22 @@ export class Coordinator {
     off = cancellation.onCancel(() => expire('cancelled'));
     try {
       if ((await request.decision) !== 'approve') return null;
-      if (key && run.projection.approvals[request.approvalId]?.reason === 'allowed_for_run') {
-        const covering = toolRunGrant(run.projection, key);
-        return covering
-          ? { kind: 'run_grant', approvalId: covering.approvalId, fingerprint: key }
-          : null;
-      }
+      const covering = run.toolApprovals.get(request.approvalId)?.coveredBy;
+      if (covering && conversation)
+        return {
+          kind: 'conversation_grant',
+          originRunId: covering.originRunId,
+          approvalId: covering.approvalId,
+          fingerprint: covering.fingerprint,
+          conversation,
+        };
       return {
         kind: 'approval',
         approvalId: request.approvalId,
         fingerprint: secret?.request.planFingerprint ?? plan.fingerprint,
+        ...(run.projection.approvals[request.approvalId]?.scope === 'conversation' && conversation
+          ? { conversation }
+          : {}),
       };
     } finally {
       cleanup();
@@ -9587,16 +9759,15 @@ export class Coordinator {
           message: 'Join apply requires a current clean merge',
         });
     }
-    // Only approving a tool call reaches past it: for the rest of the Run, the same fingerprint.
     const toolCall =
       !approval.secretRequest && approval.tool?.purpose === 'tool' && decision === 'approve';
-    if (command.payload.scope === 'run' && !toolCall)
+    if (
+      command.payload.scope === 'conversation' &&
+      (!toolCall || approval.tool?.allowScopes?.length !== 2)
+    )
       return refuse({
         code: 'SCHEMA_INVALID',
-        message:
-          decision === 'approve'
-            ? `approval ${approvalId} is not a tool call; only a tool call is allowed for the run`
-            : 'a rejection has no scope',
+        message: 'This approval does not offer the conversation scope',
       });
     if (joinPhase === 'validate')
       return {
@@ -9608,22 +9779,6 @@ export class Coordinator {
         requestedBoundary: 'immediate',
         relatedEventIds: [],
       };
-    // Allowed for the run, the Run's other waiting calls with the same key need no answer either:
-    // each is approved by the runtime and recorded as passing on this approval.
-    const key = toolCall && approval.tool ? toolGrantKey(approval.tool) : null;
-    const covered =
-      key && command.payload.scope === 'run'
-        ? Object.values(run.projection.approvals).filter(
-            (other) =>
-              other.approvalId !== approvalId &&
-              other.status === 'pending' &&
-              !other.secretRequest &&
-              other.tool?.purpose === 'tool' &&
-              toolGrantKey(other.tool) === key &&
-              run.approvals.has(other.approvalId) &&
-              this.toolApprovalCurrent(run, other),
-          )
-        : [];
     this.commit(
       run,
       [
@@ -9641,25 +9796,12 @@ export class Coordinator {
             ...(toolCall ? { scope: command.payload.scope ?? 'once' } : {}),
           },
         },
-        ...covered.map(
-          (other): EventDraft => ({
-            type: 'approval.resolved',
-            executionId: other.tool!.executionId,
-            payload: {
-              approvalId: other.approvalId,
-              decision: 'approve',
-              actor: RUNTIME.id,
-              subjectVersionIds: other.subjectVersionIds,
-              reason: 'allowed_for_run',
-            },
-          }),
-        ),
         ...(['paused', 'pausing'].includes(run.projection.status)
           ? []
           : [
               runState(
                 run.projection.status,
-                run.approvals.size > 1 + covered.length ||
+                run.approvals.size > 1 ||
                   run.extensionUi.size > 0 ||
                   run.userInputs.size > 0 ||
                   Object.values(run.projection.tasks).some((t) => t.status === 'blocked')
@@ -9688,11 +9830,6 @@ export class Coordinator {
     );
     run.approvals.delete(approvalId);
     resume(decision);
-    for (const other of covered) {
-      const waiting = run.approvals.get(other.approvalId);
-      run.approvals.delete(other.approvalId);
-      waiting?.('approve');
-    }
     this.wake(run);
     const stored = this.store.getCommand(runId, command.commandId);
     if (!stored) throw new Error(`command ${command.commandId} was not recorded`);
@@ -10640,7 +10777,11 @@ export class Coordinator {
       subject?: DispatchTarget,
     ): EventDraft => {
       requireOwned();
+      const authority = approved?.conversation ? approved : (subject?.approval ?? approved);
       return {
+        ...(authority?.conversation
+          ? { conversationGrant: { approval: authority, roleId: input.role.id } }
+          : {}),
         type: 'tool.authorized',
         executionId,
         payload: toolGrantPayload({
@@ -10655,7 +10796,7 @@ export class Coordinator {
           descriptor: permissionDescriptor(proposal.name),
           harness: advisorStyle ?? harness,
           matches,
-          approved,
+          approved: authority,
           subject,
         }),
       };
@@ -10837,7 +10978,12 @@ export class Coordinator {
           proposal.name === 'generate_image' ? ('external' as const) : ('workspace' as const),
       };
       const plan = toolPermissionPlan(
-        harness ?? { snapshotHash: hashOf(run.snapshot), policyRevision: 1 },
+        harness ?? {
+          snapshotHash: brokerFileTool(proposal.name)
+            ? grantPolicyIdentity(null, input.role)
+            : hashOf(run.snapshot),
+          policyRevision: 1,
+        },
         descriptor,
         proposal.name === 'generate_image'
           ? {
@@ -10848,30 +10994,39 @@ export class Coordinator {
       );
       const listeners = run.cancelListeners.get(executionId) ?? new Set<() => void>();
       run.cancelListeners.set(executionId, listeners);
-      return this.requestToolApproval(run, input, { toolCallId }, plan, {
-        get aborted() {
-          return (
-            run.cancelRequested.has(executionId) ||
-            run.closingExecutions.has(executionId) ||
-            parentRefusal(proposal) !== null
-          );
+      return this.requestToolApproval(
+        run,
+        input,
+        { toolCallId },
+        plan,
+        {
+          get aborted() {
+            return (
+              run.cancelRequested.has(executionId) ||
+              run.closingExecutions.has(executionId) ||
+              parentRefusal(proposal) !== null
+            );
+          },
+          onCancel(fn) {
+            const owners = [listeners];
+            let parentId = proposal.parentToolCallId;
+            while (parentId) {
+              const parent = nativeCloseListeners.get(parentId) ?? new Set<() => void>();
+              nativeCloseListeners.set(parentId, parent);
+              owners.push(parent);
+              parentId = authorized.get(parentId)?.proposal.parentToolCallId;
+            }
+            for (const owner of owners) owner.add(fn);
+            if (this.aborted) fn();
+            return () => {
+              for (const owner of owners) owner.delete(fn);
+            };
+          },
         },
-        onCancel(fn) {
-          const owners = [listeners];
-          let parentId = proposal.parentToolCallId;
-          while (parentId) {
-            const parent = nativeCloseListeners.get(parentId) ?? new Set<() => void>();
-            nativeCloseListeners.set(parentId, parent);
-            owners.push(parent);
-            parentId = authorized.get(parentId)?.proposal.parentToolCallId;
-          }
-          for (const owner of owners) owner.add(fn);
-          if (this.aborted) fn();
-          return () => {
-            for (const owner of owners) owner.delete(fn);
-          };
-        },
-      });
+        undefined,
+        undefined,
+        permissionDecision(proposal).namedAsk,
+      );
     };
     const executeTool = async (toolCallId: string): Promise<ToolOutcome> => {
       if (authorized.get(toolCallId)?.claimed)
@@ -13585,6 +13740,8 @@ export class Coordinator {
             approval,
             cancellation,
             commandGrantFingerprint(approval, plan.launchFingerprint),
+            undefined,
+            decisions.some((d) => d.namedAsk),
           );
           if (!approvalGrant) {
             if (cancellation.aborted)

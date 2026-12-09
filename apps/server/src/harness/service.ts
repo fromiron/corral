@@ -54,6 +54,7 @@ import {
   type RoleSkillRef,
   WorkTool,
 } from '@corral/contracts';
+import { grantPolicyIdentity } from '@corral/core';
 import { type Db, SqliteHarnessStore, SqliteProjectToolStore } from '@corral/storage-sqlite';
 import builtinManifest from '../../resources/builtin/manifest.json' with { type: 'json' };
 import { managedHookSource } from './managed-hook.ts';
@@ -1228,26 +1229,98 @@ export class HarnessService {
     }
   }
 
+  currentGrantPolicy(
+    definition: CorralDefinition,
+    roleId: string,
+    sessionId: string,
+    frozen: EffectiveHarnessSnapshot | undefined,
+  ) {
+    const original = definition.roles.find((item) => item.id === roleId);
+    const session = this.db
+      .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
+      .get(sessionId);
+    if (!original || !session) return null;
+    const saved = this.db
+      .prepare<
+        [string],
+        { definition_json: string }
+      >(`SELECT v.definition_json FROM corrals c JOIN definition_versions v
+      ON v.corral_id=c.id AND v.revision=c.definition_revision WHERE c.id=?`)
+      .get(definition.id);
+    const role = saved
+      ? CorralDefinition.parse(JSON.parse(saved.definition_json)).roles.find(
+          (item) => item.id === roleId,
+        )
+      : original;
+    if (!role) return null;
+    if (!frozen) {
+      if (role.harness || role.skills || role.mcpTools?.length) return null;
+      const content = grantPolicyIdentity(undefined, role);
+      return content === grantPolicyIdentity(undefined, original) ? content : null;
+    }
+    const override = frozen.layers?.find((layer) => layer.scope === 'run')?.binding;
+    const management: number[] = [];
+    const currentProfile = (binding: HarnessBindingRef) => {
+      const head = this.db
+        .prepare<[string], { revision: number }>(
+          'SELECT revision FROM harness_profile_revisions WHERE profile_id=? ORDER BY revision DESC LIMIT 1',
+        )
+        .get(binding.profileId);
+      const state = this.store.profileManagement(binding.profileId);
+      if (!head || state.archivedAt) throw new Error('grant policy is unavailable');
+      management.push(state.managementRevision);
+      return this.profile({ profileId: binding.profileId, revision: head.revision });
+    };
+    try {
+      const base = roleBinding(role, override);
+      if (!base) return null;
+      const current = this.resolveLayers(
+        base,
+        session.project_id,
+        override,
+        role,
+        true,
+        currentProfile,
+      ).snapshot;
+      const content = grantPolicyIdentity(current, role);
+      if (content !== grantPolicyIdentity(frozen, original)) return null;
+      return hash(
+        canonicalJson({
+          content,
+          management,
+          personalSelection: this.store.getDefault('personal', 'default').revision,
+          projectSelection: this.store.getDefault('project', session.project_id).revision,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SqliteError') throw error;
+      return null;
+    }
+  }
+
   private resolveLayers(
     binding: HarnessBindingRef,
     projectId: string,
     runOverride?: HarnessBindingRef,
     role?: HarnessPreviewRole,
     library = true,
+    currentProfile?: (ref: HarnessBindingRef) => HarnessProfileRevision,
   ) {
+    const profileFor = currentProfile ?? ((ref: HarnessBindingRef) => this.profile(ref));
     const layers: {
       scope: 'personal' | 'project' | 'role' | 'run';
       profile: HarnessProfileRevision;
     }[] = [];
     for (const scope of ['personal', 'project'] as const) {
       const selection = this.store.getDefault(scope, scope === 'personal' ? 'default' : projectId);
-      if (selection.binding) layers.push({ scope, profile: this.profile(selection.binding) });
+      if (selection.binding) layers.push({ scope, profile: profileFor(selection.binding) });
     }
     layers.push({
       scope: 'role',
-      profile: role && !role.harness ? this.minimalProfile() : this.profile(binding),
+      profile:
+        role && !role.harness && !currentProfile ? this.minimalProfile() : profileFor(binding),
     });
-    if (runOverride) layers.push({ scope: 'run', profile: this.profile(runOverride) });
+    if (runOverride) layers.push({ scope: 'run', profile: profileFor(runOverride) });
     return this.compose(layers, binding, projectId, role, library);
   }
 

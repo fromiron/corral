@@ -26,15 +26,21 @@ import {
   commandGrantFingerprint,
   emptyProjection,
   type FileTools,
+  grantPolicyIdentity,
   InMemoryRunStore,
   type RunProjection,
-  toolRunGrant,
+  toolGrantKey,
   validToolPermissionPlan,
 } from '../src/index.ts';
 
-// "Allow for this run" (harness-contract, api-contract `resolve_approval.scope`): a tool approval
-// approved with `scope: run` lets later calls of the same Run with exactly its fingerprint pass
-// without asking, recorded with the approval they relied on.
+const recordedApproval = (projection: RunProjection, key: string) =>
+  Object.values(projection.approvals).find(
+    (a) =>
+      a.status === 'approved' &&
+      a.scope === 'conversation' &&
+      a.tool &&
+      toolGrantKey(a.tool) === key,
+  ) ?? null;
 
 const hash = (value: unknown) => bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
 const corral = (name: string, sideEffect: ToolDescriptor['sideEffect']): ToolDescriptor => ({
@@ -116,6 +122,7 @@ function setup(
     ids: new SequentialIdFactory(),
     store,
     files: {
+      grantTargetIdentity: () => 'worktree_fixture',
       available: () => true,
       execute: async (value, _cancellation, dispatch) => {
         dispatch?.();
@@ -125,6 +132,11 @@ function setup(
       ...options.files,
     } as FileTools,
     harnesses: {
+      currentGrantPolicy: (definition, roleId) =>
+        grantPolicyIdentity(
+          options.resolve?.(roleId) ?? harness(),
+          definition.roles.find((role) => role.id === roleId)!,
+        ),
       resolve: (_binding, _definition, roleId) =>
         JSON.parse(
           JSON.stringify(options.resolve ? options.resolve(roleId) : harness()),
@@ -142,7 +154,7 @@ function setup(
       },
     },
   });
-  const start = (commandId = 'start') => {
+  const start = (commandId = 'start', sessionId = 'session_one') => {
     const definition = options.definition?.() ?? linearCorral(options.agents ?? ['writer']);
     for (const role of definition.roles) {
       role.harness = harness().binding;
@@ -156,6 +168,7 @@ function setup(
     const result = coordinator.startRun({
       schemaVersion: '0.1',
       commandId,
+      sessionId,
       definition,
       mode: 'mock',
       ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
@@ -185,7 +198,7 @@ function setup(
     runId: string,
     approvalId: string,
     decision: 'approve' | 'reject',
-    scope?: 'once' | 'run',
+    scope?: 'once' | 'conversation',
   ) => {
     const approval = coordinator.getSnapshot(runId).projection.approvals[approvalId]!;
     return coordinator.submit({
@@ -207,7 +220,7 @@ function setup(
     runId: string,
     execution: Started,
     proposal: { name: string; args: Record<string, unknown> },
-    answer?: 'once' | 'run' | 'reject',
+    answer?: 'once' | 'conversation' | 'reject',
   ) => {
     const before = approvals(runId).length;
     const auth = await execution.host.authorizeTool(proposal);
@@ -330,8 +343,8 @@ function setup(
     ask,
     startAll,
     authorized,
-    runGrants: (runId: string) =>
-      authorized(runId).filter((event) => event.payload.basis.kind === 'run_grant'),
+    reusedGrants: (runId: string) =>
+      authorized(runId).filter((event) => event.payload.basis.kind === 'conversation_grant'),
     written,
   };
 }
@@ -410,22 +423,22 @@ it('records the owned file edit as mode-authorized without creating a human appr
   await s.finish(writer);
 });
 
-describe('allow for this run', () => {
+describe('allow for this conversation', () => {
   it('a second call with the same fingerprint runs without asking and names the approval it relied on', async () => {
     const s = setup();
     const runId = s.start();
     const writer = await s.next(0);
-    const first = await s.call(runId, writer, write('notes.md'), 'run');
+    const first = await s.call(runId, writer, write('notes.md'), 'conversation');
     expect(first.outcome.ok).toBe(true);
     expect(
       s.events(runId).find((event) => event.type === 'approval.resolved')?.payload,
-    ).toMatchObject({ approvalId: first.asked, decision: 'approve', scope: 'run' });
+    ).toMatchObject({ approvalId: first.asked, decision: 'approve', scope: 'conversation' });
 
     const second = await s.call(runId, writer, write('notes.md'));
     expect(second.outcome.ok).toBe(true);
     expect(second.newApprovals).toBe(0);
     const fingerprint = s.approvals(runId)[0]!.payload.tool!.fingerprint;
-    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
+    expect(s.reusedGrants(runId).map((event) => event.payload)).toMatchObject([
       {
         executionId: writer.input.executionId,
         toolCallId: second.toolCallId,
@@ -453,12 +466,12 @@ describe('allow for this run', () => {
     const s = setup();
     const runId = s.start();
     const writer = await s.next(0);
-    await s.call(runId, writer, write('notes.md'), 'run');
+    await s.call(runId, writer, write('notes.md'), 'conversation');
     const other = await s.call(runId, writer, write('other.md'), 'once');
     expect(other.newApprovals).toBe(1);
     const changed = await s.call(runId, writer, write('notes.md', 'changed'), 'once');
     expect(changed.newApprovals).toBe(1);
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
@@ -469,7 +482,7 @@ describe('allow for this run', () => {
     await s.call(runId, writer, write('notes.md'), 'once');
     const again = await s.call(runId, writer, write('notes.md'), 'once');
     expect(again.newApprovals).toBe(1);
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     expect(
       s
         .events(runId)
@@ -509,7 +522,7 @@ describe('allow for this run', () => {
       });
       const runId = s.start();
       const writer = await s.next(0);
-      await s.call(runId, writer, write('notes.md'), 'run');
+      await s.call(runId, writer, write('notes.md'), 'conversation');
       await s.finish(writer);
       const editor = await s.next(1);
       expect(editor.input.harness?.policyRevision).toBe(editorRevision);
@@ -517,7 +530,7 @@ describe('allow for this run', () => {
       const later = await s.call(runId, editor, write('notes.md'), asks ? 'once' : undefined);
       expect(later.outcome.ok).toBe(true);
       expect(later.newApprovals).toBe(asks);
-      expect(s.runGrants(runId)).toHaveLength(1 - asks);
+      expect(s.reusedGrants(runId)).toHaveLength(1 - asks);
       editor.settle({ outcome: 'cancelled' });
     },
   );
@@ -526,7 +539,7 @@ describe('allow for this run', () => {
     const s = setup();
     const runId = s.start();
     const writer = await s.next(0);
-    await s.call(runId, writer, write('notes.md'), 'run');
+    await s.call(runId, writer, write('notes.md'), 'conversation');
     await writer.host.updateHarnessTools!({
       snapshotHash: writer.input.harness!.snapshotHash,
       expectedRevision: 1,
@@ -540,24 +553,25 @@ describe('allow for this run', () => {
     });
     const again = await s.call(runId, writer, write('notes.md'), 'once');
     expect(again.newApprovals).toBe(1);
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
-  it('another Run asks again, and the grant ends with its Run', async () => {
+  it('another conversation asks again even when the original Run ended', async () => {
     const s = setup();
     const first = s.start('first');
     const writer = await s.next(0);
-    await s.call(first, writer, write('notes.md'), 'run');
+    await s.call(first, writer, write('notes.md'), 'conversation');
     await s.finish(writer);
     await vi.waitFor(() =>
       expect(s.coordinator.getSnapshot(first).projection.status).toBe('succeeded'),
     );
-    // The ended Run still records the approval; it authorizes nothing outside its Run.
     const fingerprint = s.approvals(first)[0]!.payload.tool!.fingerprint;
-    expect(toolRunGrant(s.coordinator.getSnapshot(first).projection, fingerprint)).not.toBeNull();
+    expect(
+      recordedApproval(s.coordinator.getSnapshot(first).projection, fingerprint),
+    ).not.toBeNull();
 
-    const second = s.start('second');
+    const second = s.start('second', 'session_two');
     const next = await s.next(1);
     const again = await s.call(second, next, write('notes.md'), 'once');
     expect(again.newApprovals).toBe(1);
@@ -568,11 +582,11 @@ describe('allow for this run', () => {
     next.settle({ outcome: 'cancelled' });
   });
 
-  it('the grants are rebuilt identically from the event log mid-Run', async () => {
+  it('replay preserves the approval evidence for the durable conversation grant', async () => {
     const s = setup();
     const runId = s.start();
     const writer = await s.next(0);
-    const granted = await s.call(runId, writer, write('notes.md'), 'run');
+    const granted = await s.call(runId, writer, write('notes.md'), 'conversation');
     await s.call(runId, writer, write('other.md'), 'once');
     const fingerprint = (path: string) =>
       s
@@ -583,18 +597,20 @@ describe('allow for this run', () => {
     const live = s.coordinator.getSnapshot(runId).projection;
     const replayed = s.events(runId).reduce(applyEvent, emptyProjection(runId));
     expect(replayed.approvals).toEqual(live.approvals);
-    expect(toolRunGrant(replayed, fingerprint('notes.md'))?.approvalId).toBe(granted.asked);
-    expect(toolRunGrant(replayed, fingerprint('other.md'))).toBeNull();
-    // The stored projection, as a reader reloads it, holds the same grant.
     expect(
-      toolRunGrant(s.store.getRun(runId)!.projection, fingerprint('notes.md'))?.approvalId,
+      s.coordinator.listConversationGrants('session_one').map((grant) => grant.approvalId),
+    ).toEqual([granted.asked]);
+    expect(recordedApproval(replayed, fingerprint('notes.md'))?.approvalId).toBe(granted.asked);
+    expect(recordedApproval(replayed, fingerprint('other.md'))).toBeNull();
+    expect(
+      recordedApproval(s.store.getRun(runId)!.projection, fingerprint('notes.md'))?.approvalId,
     ).toBe(granted.asked);
     // The live Run keeps using it.
     expect((await s.call(runId, writer, write('notes.md'))).newApprovals).toBe(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
-  it.each(['run', 'once'] as const)(
+  it.each(['conversation', 'once'] as const)(
     'a rejection with scope %s: run is SCHEMA_INVALID and leaves the approval open; once is a plain rejection',
     async (scope) => {
       const s = setup();
@@ -606,7 +622,7 @@ describe('allow for this run', () => {
       await vi.waitFor(() => expect(s.approvals(runId)).toHaveLength(1));
       const approvalId = s.approvals(runId)[0]!.payload.approvalId;
       const receipt = s.resolve(runId, approvalId, 'reject', scope);
-      if (scope === 'run') {
+      if (scope === 'conversation') {
         expect(receipt.status).toBe('rejected');
         expect(receipt.error?.code).toBe('SCHEMA_INVALID');
         expect(s.coordinator.getSnapshot(runId).projection.approvals[approvalId]?.status).toBe(
@@ -622,7 +638,7 @@ describe('allow for this run', () => {
     },
   );
 
-  it('scope run on an approval that is not a tool call is SCHEMA_INVALID', async () => {
+  it('conversation scope on an approval that is not a tool call is SCHEMA_INVALID', async () => {
     const s = setup({ requireApproval: true });
     const runId = s.start();
     const writer = await s.next(0);
@@ -630,7 +646,7 @@ describe('allow for this run', () => {
     await vi.waitFor(() => expect(s.approvals(runId)).toHaveLength(1));
     const finalOutput = s.approvals(runId)[0]!.payload;
     expect(finalOutput.kind).toBe('final_output');
-    const refused = s.resolve(runId, finalOutput.approvalId, 'approve', 'run');
+    const refused = s.resolve(runId, finalOutput.approvalId, 'approve', 'conversation');
     expect(refused.error?.code).toBe('SCHEMA_INVALID');
     expect(s.resolve(runId, finalOutput.approvalId, 'approve').status).toBe('applied');
     expect(
@@ -641,7 +657,7 @@ describe('allow for this run', () => {
     );
   });
 
-  it('a waiting identical call in another execution of the Run is allowed with the run-wide approval', async () => {
+  it('a waiting identical call in another execution of the Run is allowed with the conversation approval', async () => {
     const s = setup({ definition: forkedCorral });
     const runId = s.start();
     await s.finish(await s.next(0));
@@ -652,7 +668,9 @@ describe('allow for this run', () => {
     expect(other.approval.tool!.executionId).toBe(b.input.executionId);
     expect(other.approval.tool!.executionId).not.toBe(first.approval.tool!.executionId);
     expect(other.approval.tool!.fingerprint).toBe(first.approval.tool!.fingerprint);
-    expect(s.resolve(runId, first.approval.approvalId, 'approve', 'run').status).toBe('applied');
+    expect(s.resolve(runId, first.approval.approvalId, 'approve', 'conversation').status).toBe(
+      'applied',
+    );
     expect((await first.outcome).ok).toBe(true);
     expect((await other.outcome).ok).toBe(true);
     expect(
@@ -661,15 +679,15 @@ describe('allow for this run', () => {
         .filter((event) => event.type === 'approval.resolved')
         .map((event) => event.payload),
     ).toEqual([
-      expect.objectContaining({ approvalId: first.approval.approvalId, scope: 'run' }),
+      expect.objectContaining({ approvalId: first.approval.approvalId, scope: 'conversation' }),
       expect.objectContaining({
         approvalId: other.approval.approvalId,
         decision: 'approve',
         actor: 'coordinator',
-        reason: 'allowed_for_run',
+        reason: 'allowed_for_conversation',
       }),
     ]);
-    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
+    expect(s.reusedGrants(runId).map((event) => event.payload)).toMatchObject([
       {
         executionId: b.input.executionId,
         toolCallId: other.toolCallId,
@@ -685,7 +703,7 @@ describe('allow for this run', () => {
     b.settle({ outcome: 'cancelled' });
   });
 
-  it('a waiting identical call whose execution was cancelled ends on its own path, untouched by the run-wide approval', async () => {
+  it('a waiting identical call whose execution was cancelled ends on its own path, untouched by the conversation approval', async () => {
     const s = setup({ definition: forkedCorral });
     const runId = s.start();
     await s.finish(await s.next(0));
@@ -699,17 +717,19 @@ describe('allow for this run', () => {
     expect(
       s.coordinator.getSnapshot(runId).projection.approvals[other.approval.approvalId],
     ).toMatchObject(closed);
-    expect(s.resolve(runId, first.approval.approvalId, 'approve', 'run').status).toBe('applied');
+    expect(s.resolve(runId, first.approval.approvalId, 'approve', 'conversation').status).toBe(
+      'applied',
+    );
     expect((await first.outcome).ok).toBe(true);
     expect(
       s.coordinator.getSnapshot(runId).projection.approvals[other.approval.approvalId],
     ).toMatchObject(closed);
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     expect(s.written).toEqual([{ path: 'notes.md', text: 'notes' }]);
     a.settle({ outcome: 'cancelled' });
   });
 
-  it('a language server launch approval cannot be allowed for the run and still asks each time', async () => {
+  it('a language server launch approval cannot be allowed for the conversation and still asks each time', async () => {
     const query = {
       serverId: 'typescript',
       path: 'source.ts',
@@ -752,7 +772,7 @@ describe('allow for this run', () => {
       const approval = s.approvals(runId).at(-1)!.payload;
       expect(approval.tool?.purpose).toBe('lsp');
       if (round === 1)
-        expect(s.resolve(runId, approval.approvalId, 'approve', 'run').error?.code).toBe(
+        expect(s.resolve(runId, approval.approvalId, 'approve', 'conversation').error?.code).toBe(
           'SCHEMA_INVALID',
         );
       expect(s.resolve(runId, approval.approvalId, 'approve').status).toBe('applied');
@@ -767,7 +787,7 @@ describe('allow for this run', () => {
           (e) => e.type === 'tool.finished' && e.payload.toolCallId === declined.outcome.toolCallId,
         )?.payload,
     ).toMatchObject({ error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' });
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
@@ -888,7 +908,7 @@ function endedClean(events: readonly RunEvent[], projection: RunProjection) {
   ).toEqual(['rejected: gate']);
 }
 
-describe('allow for this run on a command', () => {
+describe('allow for this conversation on a command', () => {
   const report = {
     operationId: 'command_any',
     state: 'completed' as const,
@@ -976,7 +996,7 @@ describe('allow for this run on a command', () => {
       );
       const runId = s.start();
       const writer = await s.next(0);
-      if (mode === 'grant') await s.call(runId, writer, command(), 'run');
+      if (mode === 'grant') await s.call(runId, writer, command(), 'conversation');
       const before = s.runCommand.mock.calls.length;
       const { approval, outcome } = await s.ask(
         runId,
@@ -994,7 +1014,7 @@ describe('allow for this run on a command', () => {
         envSlots: ['API_TOKEN'],
         reason: 'Run other-script with OTHER_VAR',
       });
-      expect(s.resolve(runId, approval.approvalId, 'approve', 'run').error?.code).toBe(
+      expect(s.resolve(runId, approval.approvalId, 'approve', 'conversation').error?.code).toBe(
         'CAPABILITY_DENIED',
       );
       const submission = {
@@ -1215,7 +1235,7 @@ describe('allow for this run on a command', () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
-    const first = await s.call(runId, writer, command(), 'run');
+    const first = await s.call(runId, writer, command(), 'conversation');
     expect(first.outcome.ok).toBe(true);
     // The request carries the call's exact fingerprint, which the body proves, and the launch
     // key a grant for the run is matched by.
@@ -1233,7 +1253,7 @@ describe('allow for this run on a command', () => {
     expect(second.outcome.ok).toBe(true);
     expect(second.newApprovals).toBe(0);
     expect(s.plans[1]!.fingerprint).not.toBe(s.plans[0]!.fingerprint);
-    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
+    expect(s.reusedGrants(runId).map((event) => event.payload)).toMatchObject([
       {
         executionId: writer.input.executionId,
         toolCallId: second.toolCallId,
@@ -1272,11 +1292,11 @@ describe('allow for this run on a command', () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
-    await s.call(runId, writer, command(), 'run');
+    await s.call(runId, writer, command(), 'conversation');
     change(s.world);
     const again = await s.call(runId, writer, next, 'reject');
     expect(again.newApprovals).toBe(1);
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     expect(s.runCommand).toHaveBeenCalledTimes(1);
     writer.settle({ outcome: 'cancelled' });
   });
@@ -1288,20 +1308,20 @@ describe('allow for this run on a command', () => {
     await s.call(runId, writer, command(), 'once');
     const again = await s.call(runId, writer, command(), 'once');
     expect(again.newApprovals).toBe(1);
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     writer.settle({ outcome: 'cancelled' });
   });
 
-  it('another Run asks again for the same command', async () => {
+  it('another conversation asks again for the same command', async () => {
     const s = commandSetup();
     const first = s.start('first');
     const writer = await s.next(0);
-    await s.call(first, writer, command(), 'run');
+    await s.call(first, writer, command(), 'conversation');
     await s.finish(writer);
     await vi.waitFor(() =>
       expect(s.coordinator.getSnapshot(first).projection.status).toBe('succeeded'),
     );
-    const second = s.start('second');
+    const second = s.start('second', 'session_two');
     const next = await s.next(1);
     const again = await s.call(second, next, command(), 'once');
     expect(again.newApprovals).toBe(1);
@@ -1319,15 +1339,15 @@ describe('allow for this run on a command', () => {
     const runId = s.start();
     const writer = await s.next(0);
     // A command allowed for the run: a file write still asks, and the other way round.
-    expect((await s.call(runId, writer, command(), 'run')).newApprovals).toBe(1);
-    expect((await s.call(runId, writer, write('notes.md'), 'run')).newApprovals).toBe(1);
+    expect((await s.call(runId, writer, command(), 'conversation')).newApprovals).toBe(1);
+    expect((await s.call(runId, writer, write('notes.md'), 'conversation')).newApprovals).toBe(1);
     // Each grant covers its own call only.
     expect((await s.call(runId, writer, command())).newApprovals).toBe(0);
     expect((await s.call(runId, writer, write('notes.md'))).newApprovals).toBe(0);
     const [commandGrant, writeGrant] = s.approvals(runId).map((event) => event.payload);
     expect(commandGrant!.tool!.grantFingerprint).toBeDefined();
     expect(writeGrant!.tool!.grantFingerprint).toBeUndefined();
-    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
+    expect(s.reusedGrants(runId).map((event) => event.payload)).toMatchObject([
       expect.objectContaining({
         approvalId: commandGrant!.approvalId,
         fingerprint: commandGrant!.tool!.grantFingerprint,
@@ -1340,23 +1360,23 @@ describe('allow for this run on a command', () => {
     writer.settle({ outcome: 'cancelled' });
   });
 
-  it('a command grant is rebuilt identically from the event log', async () => {
+  it('replay preserves the original approval and command reuse fingerprint', async () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
-    const granted = await s.call(runId, writer, command(), 'run');
+    const granted = await s.call(runId, writer, command(), 'conversation');
     const key = s.approvals(runId)[0]!.payload.tool!.grantFingerprint!;
     const replayed = s.events(runId).reduce(applyEvent, emptyProjection(runId));
     expect(replayed.approvals).toEqual(s.coordinator.getSnapshot(runId).projection.approvals);
-    expect(toolRunGrant(replayed, key)?.approvalId).toBe(granted.asked);
+    expect(recordedApproval(replayed, key)?.approvalId).toBe(granted.asked);
     // The exact fingerprint the approval carries is not a key a later call can match.
     const exact = s.approvals(runId)[0]!.payload.tool!.fingerprint;
     expect(exact).not.toBe(key);
-    expect(toolRunGrant(replayed, exact)).toBeNull();
+    expect(recordedApproval(replayed, exact)).toBeNull();
     writer.settle({ outcome: 'cancelled' });
   });
 
-  it('a waiting identical command is allowed with the card the person allowed for the run', async () => {
+  it('a waiting identical command is allowed with the card the person allowed for the conversation', async () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
@@ -1372,7 +1392,7 @@ describe('allow for this run on a command', () => {
     await vi.waitFor(() => expect(s.approvals(runId)).toHaveLength(3));
     const [one, two, other] = s.approvals(runId).map((event) => event.payload);
     expect(one!.tool!.grantFingerprint).toBe(two!.tool!.grantFingerprint);
-    expect(s.resolve(runId, two!.approvalId, 'approve', 'run').status).toBe('applied');
+    expect(s.resolve(runId, two!.approvalId, 'approve', 'conversation').status).toBe('applied');
     expect((await pending[0])!.ok).toBe(true);
     expect((await pending[1])!.ok).toBe(true);
     expect(
@@ -1381,14 +1401,18 @@ describe('allow for this run on a command', () => {
         .filter((event) => event.type === 'approval.resolved')
         .map((event) => event.payload),
     ).toEqual([
-      expect.objectContaining({ approvalId: two!.approvalId, scope: 'run', actor: 'local_user' }),
+      expect.objectContaining({
+        approvalId: two!.approvalId,
+        scope: 'conversation',
+        actor: 'local_user',
+      }),
       expect.objectContaining({
         approvalId: one!.approvalId,
         decision: 'approve',
-        reason: 'allowed_for_run',
+        reason: 'allowed_for_conversation',
       }),
     ]);
-    expect(s.runGrants(runId).map((event) => event.payload)).toMatchObject([
+    expect(s.reusedGrants(runId).map((event) => event.payload)).toMatchObject([
       expect.objectContaining({
         toolCallId: calls[0]!.toolCallId,
         approvalId: two!.approvalId,
@@ -1410,7 +1434,7 @@ describe('allow for this run on a command', () => {
     writer.settle({ outcome: 'cancelled' });
   });
 
-  it('a waiting identical command past its deadline is left to its own deadline by the run-wide approval', async () => {
+  it('a waiting identical command past its deadline is left to its own deadline by the conversation approval', async () => {
     const late = lateTimers();
     const s = commandSetup({ timers: late.timers });
     const runId = s.start();
@@ -1427,12 +1451,12 @@ describe('allow for this run on a command', () => {
     expect(second!.tool!.grantFingerprint).toBe(first!.tool!.grantFingerprint);
     // The first is past its deadline, while its timer has not fired yet.
     s.clock.advance(150_000);
-    expect(s.resolve(runId, second!.approvalId, 'approve', 'run').status).toBe('applied');
+    expect(s.resolve(runId, second!.approvalId, 'approve', 'conversation').status).toBe('applied');
     expect((await calls[1]!.outcome).ok).toBe(true);
     expect(s.coordinator.getSnapshot(runId).projection.approvals[first!.approvalId]?.status).toBe(
       'pending',
     );
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     // Its own deadline ends it as a refusal; only the allowed call launched.
     late.fire(300_000);
     expect((await calls[0]!.outcome).ok).toBe(false);
@@ -1445,14 +1469,14 @@ describe('allow for this run on a command', () => {
     writer.settle({ outcome: 'cancelled' });
   });
 
-  it('a decision on a waiting card the run-wide approval already closed is APPROVAL_STALE and changes nothing', async () => {
+  it('a decision on a waiting card the conversation approval already closed is APPROVAL_STALE and changes nothing', async () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
     const calls = await s.startAll(writer, [command(), command()]);
     await vi.waitFor(() => expect(s.approvals(runId)).toHaveLength(2));
     const [first, second] = s.approvals(runId).map((event) => event.payload);
-    expect(s.resolve(runId, second!.approvalId, 'approve', 'run').status).toBe('applied');
+    expect(s.resolve(runId, second!.approvalId, 'approve', 'conversation').status).toBe('applied');
     expect((await calls[0]!.outcome).ok).toBe(true);
     expect((await calls[1]!.outcome).ok).toBe(true);
     const events = s.events(runId).length;
@@ -1464,7 +1488,7 @@ describe('allow for this run on a command', () => {
     expect(s.coordinator.getSnapshot(runId).projection).toEqual(projection);
     expect(projection.approvals[first!.approvalId]).toMatchObject({
       status: 'approved',
-      reason: 'allowed_for_run',
+      reason: 'allowed_for_conversation',
     });
     expect(s.runCommand).toHaveBeenCalledTimes(2);
     writer.settle({ outcome: 'cancelled' });
@@ -1474,7 +1498,7 @@ describe('allow for this run on a command', () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
-    await s.call(runId, writer, command(), 'run');
+    await s.call(runId, writer, command(), 'conversation');
     // The next call is planning when the Run is told to pause, so once it passes on the grant it
     // waits at the boundary before its launch; there its execution is cancelled.
     const hold = new Gate();
@@ -1494,7 +1518,7 @@ describe('allow for this run on a command', () => {
     ).not.toBe('rejected');
     hold.open();
     await vi.waitFor(() => expect(s.plans).toHaveLength(2));
-    expect(s.runGrants(runId)).toHaveLength(0);
+    expect(s.reusedGrants(runId)).toHaveLength(0);
     expect(s.cancel(runId, writer.input.executionId).status).not.toBe('rejected');
     expect((await pending).ok).toBe(false);
     expect(s.authorized(runId).some((e) => e.payload.toolCallId === auth.toolCallId)).toBe(false);
@@ -1516,14 +1540,14 @@ describe('allow for this run on a command', () => {
       });
       const runId = s.start();
       const writer = await s.next(0);
-      await s.call(runId, writer, command(), 'run');
+      await s.call(runId, writer, command(), 'conversation');
       await s.finish(writer);
       const editor = await s.next(1);
       expect(editor.input.harness?.snapshotHash).toBe(editorSnapshot);
       const later = await s.call(runId, editor, command(), asks ? 'once' : undefined);
       expect(later.outcome.ok).toBe(true);
       expect(later.newApprovals).toBe(asks);
-      expect(s.runGrants(runId)).toHaveLength(1 - asks);
+      expect(s.reusedGrants(runId)).toHaveLength(1 - asks);
       // The launch is the same; only the registration and policy around it differ.
       expect(s.plans[1]!.launchFingerprint).toBe(s.plans[0]!.launchFingerprint);
       editor.settle({ outcome: 'cancelled' });
@@ -1534,7 +1558,7 @@ describe('allow for this run on a command', () => {
     const s = commandSetup();
     const runId = s.start();
     const writer = await s.next(0);
-    await s.call(runId, writer, command(), 'run');
+    await s.call(runId, writer, command(), 'conversation');
     const entered = new Gate();
     s.runCommand.mockImplementation(
       async (_input, _plan, _approved, cancellation, _secret, dispatch) => {
@@ -1548,7 +1572,7 @@ describe('allow for this run on a command', () => {
     if (!auth.ok) throw new Error(auth.error.message);
     const pending = writer.host.executeTool(auth.toolCallId);
     await entered.wait();
-    expect(s.runGrants(runId)).toHaveLength(1);
+    expect(s.reusedGrants(runId)).toHaveLength(1);
     s.coordinator.submit({
       schemaVersion: '0.1',
       commandId: 'cancel_granted',

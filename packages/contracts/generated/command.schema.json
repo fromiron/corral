@@ -1813,7 +1813,7 @@
               "type": "string",
               "enum": [
                 "once",
-                "run"
+                "conversation"
               ]
             }
           },

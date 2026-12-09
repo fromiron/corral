@@ -213,9 +213,7 @@ export interface ApprovalView {
   nodeId?: string;
   /** The route the person picked, once a `route` approval is approved. */
   routeId?: string;
-  /** How far an approved tool call reaches; `run` also covers the Run's same-fingerprint calls. */
-  scope?: 'once' | 'run';
-  /** Why the runtime closed it, when it did (`allowed_for_run`: another approval covered it). */
+  scope?: EventPayload<'approval.resolved'>['scope'];
   reason?: EventPayload<'approval.resolved'>['reason'];
   /** The exact versions this decision is about; the first is the one being approved. */
   subjectVersionIds: string[];
@@ -1215,26 +1213,9 @@ function updateModelCall(
   return { ...p, modelCalls: { ...p.modelCalls, [id]: { ...current, ...change } } };
 }
 
-/** The key "allow for this run" matches a later call by: a command's launch, else the call. */
-export const toolGrantKey = (tool: NonNullable<ApprovalView['tool']>) =>
-  tool.grantFingerprint ?? tool.fingerprint;
-
-/**
- * The Run's "allow for this run" grant for a call with exactly this key: an approved tool approval
- * resolved with `scope: run`. It is read from the approvals alone, so a projection rebuilt from the
- * Run's events has the same grants, and another Run has none.
- */
-export function toolRunGrant(projection: RunProjection, key: string): ApprovalView | null {
-  for (const approval of Object.values(projection.approvals))
-    if (
-      approval.status === 'approved' &&
-      approval.scope === 'run' &&
-      approval.tool?.purpose === 'tool' &&
-      toolGrantKey(approval.tool) === key
-    )
-      return approval;
-  return null;
-}
+export const toolGrantKey = (
+  tool: Pick<NonNullable<ApprovalView['tool']>, 'fingerprint' | 'grantFingerprint'>,
+) => tool.grantFingerprint ?? tool.fingerprint;
 
 /**
  * Directives directly applied to an artifact: those fixed into the snapshot of the model
