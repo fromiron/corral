@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { GitSequenceState, GitStatus } from '@corral/contracts';
 import { forgetKeptInputs } from '@corral/react';
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createTranslator, IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -187,7 +187,7 @@ const switchNamed = (label: string) =>
       document.getElementById(element.getAttribute('aria-labelledby') ?? '')?.textContent === label,
   );
 
-it('with nothing staged, Push stands under the head line, says how many commits it sends and leaves where they went', async () => {
+it('with nothing staged, Push stands under the head line, says how many commits it sends and leaves a receipt in words', async () => {
   let ahead = 2;
   const gitChange = vi.fn(async (_session: string, command: Command) => {
     ahead = 0;
@@ -210,8 +210,7 @@ it('with nothing staged, Push stands under the head line, says how many commits 
   expect(sent).not.toHaveProperty('lease');
   expect(pushes(view)).toHaveLength(0);
   const said = view.container.querySelector('[role="status"]');
-  expect(said?.textContent).toContain(t('done.push', { to: 'origin/feature' }));
-  expect(said?.textContent).toContain(HEAD.slice(0, 7));
+  expect(said?.textContent).toBe(t('done.push'));
   expect(said?.closest('details')).toBeNull();
 });
 
@@ -232,7 +231,10 @@ it('offers no push that has nothing to send or nowhere to go, and none inside th
   expect(pushes(view)[0]?.closest('details')).toBeNull();
 });
 
-it('keeps Push from being pressed while the upstream has commits this worktree lacks, and says how many', async () => {
+const described = (element: Element | undefined) =>
+  document.getElementById(element?.getAttribute('aria-describedby') ?? '')?.textContent;
+
+it('keeps Push from being pressed while the upstream has commits this worktree lacks, says how many as its reason, and offers no Pull', async () => {
   const gitChange = vi.fn();
   const view = await mount({
     gitStatus: vi.fn(async () =>
@@ -242,29 +244,102 @@ it('keeps Push from being pressed while the upstream has commits this worktree l
   });
   const [push] = view.buttons(t('pushCount', { count: 1 }));
   expect(push?.disabled).toBe(true);
-  expect(view.container.textContent).toContain(t('pushDiverged', { count: 2 }));
+  expect(view.container.textContent?.split(t('pushDiverged', { count: 2 }))).toHaveLength(2);
+  expect(described(push)).toBe(t('pushDiverged', { count: 2 }));
   expect(view.container.textContent).not.toContain(t('behind', { count: 2 }));
+  expect(view.buttons(t('fetch'))).toHaveLength(1);
+  expect(view.buttons(t('pull'))).toHaveLength(0);
   await act(async () => push?.click());
   expect(gitChange).not.toHaveBeenCalled();
-});
+  for (const cleanup of cleanups.splice(0)) await cleanup();
 
-it('publishes a branch without an upstream once, then offers it again only when HEAD moves', async () => {
-  let oid = HEAD;
-  const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
-  const view = await mount({
-    gitStatus: vi.fn(async () => status({ upstream: null, oid })),
+  const behind = await mount({
+    gitStatus: vi.fn(async () =>
+      status({ upstream: { name: 'origin/feature', ahead: 0, behind: 2 } }),
+    ),
     gitChange,
   });
-  expect(view.container.textContent?.split(t('noUpstream'))).toHaveLength(2);
-  await view.press(t('publish', { remote: 'origin' }));
+  expect(behind.buttons(t('pull'))).toHaveLength(1);
+});
+
+it('gives a Push held by another Git change that change as its reason', async () => {
+  let release: (value: unknown) => void = () => {};
+  const gitChange = vi.fn(
+    (_session: string, command: Command) =>
+      new Promise((resolve) => {
+        release = () => resolve(applied(command));
+      }),
+  );
+  const view = await mount({ gitStatus: vi.fn(async () => status()), gitChange });
+  const [push] = view.buttons(t('pushCount', { count: 2 }));
+  expect(described(push)).toBeUndefined();
+  await act(async () => view.buttons(t('fetch'))[0]?.click());
+  expect(push?.disabled).toBe(true);
+  expect(described(push)).toBe(t('changing'));
+  await act(async () => release(null));
+  await settled();
+});
+
+const firstPush = (firstPushCommitCount: number | null) => ({
+  ...status({ upstream: null }),
+  pushRemotes: [{ remote: 'origin', defaultBranch: 'main', firstPushCommitCount }],
+});
+
+it('counts a first push from Git status, offers none for zero and names the remote when the count is unknown', async () => {
+  const counted = await mount({ gitStatus: vi.fn(async () => firstPush(3)), gitChange: vi.fn() });
+  expect(counted.container.textContent?.split(t('noUpstream'))).toHaveLength(2);
+  expect(counted.buttons(t('pushCount', { count: 3 }))).toHaveLength(1);
+  expect(counted.buttons(t('publish', { remote: 'origin' }))).toHaveLength(0);
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+
+  const nothing = await mount({ gitStatus: vi.fn(async () => firstPush(0)), gitChange: vi.fn() });
+  expect(pushes(nothing)).toHaveLength(0);
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+
+  const unknown = await mount({
+    gitStatus: vi.fn(async () => firstPush(null)),
+    gitChange: vi.fn(),
+  });
+  expect(unknown.buttons(t('publish', { remote: 'origin' }))).toHaveLength(1);
+});
+
+it('after a first push the status carries the upstream: no Push returns and the receipt names no destination', async () => {
+  let pushed = false;
+  const gitChange = vi.fn(async (_session: string, command: Command) => {
+    pushed = true;
+    return applied(command);
+  });
+  const view = await mount({
+    gitStatus: vi.fn(async () =>
+      pushed ? status({ upstream: { name: 'origin/feature', ahead: 0, behind: 0 } }) : firstPush(2),
+    ),
+    gitChange,
+  });
+  await view.press(t('pushCount', { count: 2 }));
   expect(gitChange.mock.calls[0]?.[1]).toMatchObject({
     kind: 'push',
     remote: 'origin',
     branch: 'feature',
   });
   expect(pushes(view)).toHaveLength(0);
-  expect(view.container.querySelector('[role="status"]')?.textContent).toContain(
-    t('done.push', { to: 'origin/feature' }),
+  expect(view.container.querySelector('[role="status"]')?.textContent).toBe(t('done.push'));
+});
+
+it('sends a branch whose upstream has another name once, says where it went, and offers it again only when HEAD moves', async () => {
+  let oid = HEAD;
+  const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
+  const view = await mount({
+    gitStatus: vi.fn(async () =>
+      status({ upstream: { name: 'origin/main', ahead: 1, behind: 0 }, oid }),
+    ),
+    gitChange,
+  });
+  expect(view.container.textContent).toContain('→ origin/main');
+  await view.press(t('publish', { remote: 'origin' }));
+  expect(gitChange.mock.calls[0]?.[1]).toMatchObject({ kind: 'push', branch: 'feature' });
+  expect(pushes(view)).toHaveLength(0);
+  expect(view.container.querySelector('[role="status"]')?.textContent).toBe(
+    t('done.pushTo', { to: 'origin/feature' }),
   );
   oid = 'c'.repeat(40);
   await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
@@ -289,15 +364,26 @@ it('offers no publish while the branch still sits on the commit its worktree was
   expect(worked.buttons(t('publish', { remote: 'origin' }))).toHaveLength(1);
 });
 
-it('asks once before pushing to the default branch, keeps by default and sends only on the confirmation', async () => {
-  const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
-  const view = await mount(
-    { gitStatus: vi.fn(async () => status()), gitChange },
-    { defaultBranchRead: { branch: 'feature', isDefault: true } },
+const onRemote = (branch: string, defaultBranch: string | null) => ({
+  ...status({ branch, upstream: { name: `origin/${branch}`, ahead: 2, behind: 0 } }),
+  pushRemotes: [{ remote: 'origin', defaultBranch, firstPushCommitCount: null }],
+});
+const confirmPush = () =>
+  act(async () =>
+    [...(openDialog()?.querySelectorAll('button') ?? [])]
+      .find((button) => button.textContent === t('push'))
+      ?.click(),
   );
+
+it('asks before pushing to the remote’s default branch, keeps by default, sends on the confirmation and asks that conversation no more', async () => {
+  const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
+  const view = await mount({
+    gitStatus: vi.fn(async () => onRemote('develop', 'develop')),
+    gitChange,
+  });
   await view.press(t('pushCount', { count: 2 }));
   const dialog = openDialog();
-  expect(dialog?.textContent).toContain(t('pushDefault.title', { to: 'origin/feature' }));
+  expect(dialog?.textContent).toContain(t('pushDefault.title', { to: 'origin/develop' }));
   expect(dialog?.textContent).toContain(t('pushDefault.count', { count: 2 }));
   expect(dialog?.textContent).toContain(HEAD.slice(0, 7));
   expect(dialog?.textContent).not.toContain(HEAD.slice(0, 8));
@@ -307,32 +393,35 @@ it('asks once before pushing to the default branch, keeps by default and sends o
   expect(openDialog()).toBeNull();
   expect(gitChange).not.toHaveBeenCalled();
   await view.press(t('pushCount', { count: 2 }));
-  await act(async () =>
-    [...(openDialog()?.querySelectorAll('button') ?? [])]
-      .find((button) => button.textContent === t('push'))
-      ?.click(),
-  );
+  expect(openDialog()).not.toBeNull();
+  await confirmPush();
   await settled();
   expect(gitChange).toHaveBeenCalledTimes(1);
-  expect(gitChange.mock.calls[0]?.[1]).toMatchObject({ kind: 'push', branch: 'feature' });
+  expect(gitChange.mock.calls[0]?.[1]).toMatchObject({ kind: 'push', branch: 'develop' });
+  await view.press(t('pushCount', { count: 2 }));
+  expect(openDialog()).toBeNull();
+  expect(gitChange).toHaveBeenCalledTimes(2);
 });
 
-it('asks for a branch named main when the default was not read, and not when the read says it is another', async () => {
-  const main = () =>
-    status({ branch: 'main', upstream: { name: 'origin/main', ahead: 1, behind: 0 } });
-  const unread = await mount({ gitStatus: vi.fn(async () => main()), gitChange: vi.fn() });
-  await unread.press(t('pushCount', { count: 1 }));
+it('never guesses the default branch from a name: main is asked only when Git status names it the remote’s default', async () => {
+  for (const read of [undefined, null, 'develop'] as const) {
+    const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
+    const main =
+      read === undefined
+        ? status({ branch: 'main', upstream: { name: 'origin/main', ahead: 2, behind: 0 } })
+        : onRemote('main', read);
+    const view = await mount({ gitStatus: vi.fn(async () => main), gitChange });
+    await view.press(t('pushCount', { count: 2 }));
+    expect(openDialog(), String(read)).toBeNull();
+    expect(gitChange, String(read)).toHaveBeenCalledTimes(1);
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  }
+  const view = await mount({
+    gitStatus: vi.fn(async () => onRemote('main', 'main')),
+    gitChange: vi.fn(),
+  });
+  await view.press(t('pushCount', { count: 2 }));
   expect(openDialog()?.textContent).toContain(t('pushDefault.title', { to: 'origin/main' }));
-  for (const cleanup of cleanups.splice(0)) await cleanup();
-
-  const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
-  const read = await mount(
-    { gitStatus: vi.fn(async () => main()), gitChange },
-    { defaultBranchRead: { branch: 'main', isDefault: false } },
-  );
-  await read.press(t('pushCount', { count: 1 }));
-  expect(openDialog()).toBeNull();
-  expect(gitChange).toHaveBeenCalledTimes(1);
 });
 
 it('says why a push failed beside the button and keeps what Git printed behind a disclosure', async () => {
@@ -351,7 +440,7 @@ it('says why a push failed beside the button and keeps what Git printed behind a
     (details) => details.querySelector('summary')?.textContent === t('gitOutput'),
   );
   expect(output?.open).toBe(false);
-  expect(output?.textContent).toContain(raw);
+  expect(output?.querySelector('[tabindex="0"]')?.textContent).toBe(raw);
   expect(view.buttons(t('pushCount', { count: 2 }))).toHaveLength(1);
 });
 
@@ -384,13 +473,15 @@ it('makes the commit the one primary action while files are staged, with Push be
   expect(commit?.compareDocumentPosition(push as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-it('writes the upstream once and HEAD as seven characters with the whole value behind it', async () => {
+it('writes a same-named upstream as its remote and HEAD as seven characters, each with the whole value behind it', async () => {
   const view = await mount({
     gitStatus: vi.fn(async () =>
       status({ upstream: { name: 'origin/feature', ahead: 0, behind: 3 } }),
     ),
     gitChange: vi.fn(),
   });
+  const upstream = view.container.querySelector('[title="origin/feature"]');
+  expect(upstream?.querySelector('[aria-hidden="true"]')?.textContent).toBe('→ origin');
   expect(view.container.textContent?.split('origin/feature')).toHaveLength(2);
   expect(view.container.textContent).toContain(t('behind', { count: 3 }));
   expect(view.container.textContent).not.toContain(t('ahead', { count: 0 }));
@@ -427,8 +518,7 @@ it('opens the author as two fields when nobody is known, sends what was typed, a
     author: { name: 'Person', email: 'person@example.test' },
   });
   const said = view.container.querySelector('[role="status"]');
-  expect(said?.textContent).toContain(t('done.commit'));
-  expect(said?.textContent).toContain('c'.repeat(7));
+  expect(said?.textContent).toBe(t('done.commit'));
   expect(view.field(t('author.name'))).toBeNull();
   expect(view.container.textContent).toContain('Person <person@example.test>');
   await view.type(t('commitMessage'), 'A second change');
@@ -459,7 +549,7 @@ it('never sends back an identity it only displayed, and sends one the person edi
   await view.type(t('author.name'), 'A<');
   expect(view.container.textContent).toContain(t('author.invalid'));
   expect(view.buttons(t('commit', { count: 1 }))[0]?.disabled).toBe(true);
-  await view.press(t('author.revert'));
+  await view.press(t('author.keep'));
   expect(view.field(t('author.name'))).toBeNull();
   expect(view.buttons(t('commit', { count: 1 }))[0]?.disabled).toBe(false);
 
@@ -526,7 +616,7 @@ function sequenceFixture() {
   };
 }
 
-it('finishes a clean merge with one press and leaves the merged branch and its commit beside where it started', async () => {
+it('arrives on the review of the branch the address names, changes nothing until Merge, and leaves the merged branch in words', async () => {
   const git = sequenceFixture();
   const changeGitSequence = vi.fn(async (_session: string, command: Command) => {
     git.finish();
@@ -557,8 +647,8 @@ it('finishes a clean merge with one press and leaves the merged branch and its c
     },
     { mergeBranch: 'corral/sub-1' },
   );
-  await view.press(ts('reviewMerge'));
   const dialog = openDialog();
+  expect(changeGitSequence).not.toHaveBeenCalled();
   expect(dialog?.textContent).toContain(ts('review.merge'));
   expect(dialog?.textContent).toContain('corral/sub-1');
   expect(dialog?.textContent).toContain('d'.repeat(7));
@@ -571,8 +661,7 @@ it('finishes a clean merge with one press and leaves the merged branch and its c
   expect(sent).not.toHaveProperty('author');
   expect(openDialog()).toBeNull();
   const said = view.container.querySelector('[role="status"]');
-  expect(said?.textContent).toContain(t('done.merge', { branch: 'corral/sub-1' }));
-  expect(said?.textContent).toContain(MERGED.slice(0, 7));
+  expect(said?.textContent).toBe(t('done.merge', { branch: 'corral/sub-1' }));
   expect(view.buttons(ts('reviewContinue'))).toHaveLength(0);
   expect(view.buttons(ts('reviewMerge'))).toHaveLength(1);
 });
@@ -619,7 +708,6 @@ it('keeps the merge review open when the server requires an author, then sends t
     },
     { mergeBranch: 'corral/sub-1' },
   );
-  await view.press(ts('reviewMerge'));
   await view.press(ts('run.merge'));
   const dialog = openDialog();
   expect(dialog).not.toBeNull();
@@ -636,4 +724,78 @@ it('keeps the merge review open when the server requires an author, then sends t
     author: { name: 'Person', email: 'person@example.test' },
   });
   expect(openDialog()).toBeNull();
+});
+
+const ParentLink = (props: ComponentProps<'a'>) => (
+  <a href="/sessions/parent?panel=git&merge=feature" {...props} />
+);
+const parentLink = <ParentLink />;
+const mergeLinks = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLAnchorElement>('a')].filter(
+    (link) => link.textContent === t('mergeIntoParent'),
+  );
+
+it('in a sub-session with commits its parent lacks, Merge into parent stands first under the head line and Push steps behind it', async () => {
+  const view = await mount(
+    { gitStatus: vi.fn(async () => status()), gitChange: vi.fn() },
+    { parentLink },
+  );
+  const [merge] = mergeLinks(view.container);
+  const [push] = view.buttons(t('pushCount', { count: 2 }));
+  expect(mergeLinks(view.container)).toHaveLength(1);
+  expect(merge?.getAttribute('href')).toBe('/sessions/parent?panel=git&merge=feature');
+  expect(merge?.closest('details')).toBeNull();
+  expect(merge?.compareDocumentPosition(push as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+
+  const staged = await mount(
+    { gitStatus: vi.fn(async () => status({ staged: true })), gitChange: vi.fn() },
+    { parentLink },
+  );
+  const [commit] = staged.buttons(t('commit', { count: 1 }));
+  const [beside] = mergeLinks(staged.container);
+  expect(commit?.compareDocumentPosition(beside as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(pushes(staged)).toHaveLength(0);
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+
+  const nothingToSend = await mount(
+    {
+      gitStatus: vi.fn(async () =>
+        status({ upstream: { name: 'origin/feature', ahead: 0, behind: 0 } }),
+      ),
+      gitChange: vi.fn(),
+    },
+    { parentLink },
+  );
+  expect(mergeLinks(nothingToSend.container)).toHaveLength(1);
+  expect(pushes(nothingToSend)).toHaveLength(0);
+});
+
+it('offers no Merge into parent while a merge or rebase is in progress', async () => {
+  const merging = await mount(
+    {
+      gitStatus: vi.fn(async () => status()),
+      gitSequence: vi.fn(async () => ({
+        target: copy,
+        head: HEAD,
+        indexHash: INDEX,
+        workingTreeHash: 'f'.repeat(64),
+        ownerOperationId: 'git_merge',
+        sequence: {
+          kind: 'merge',
+          identity: 'e'.repeat(64),
+          originalHead: HEAD,
+          onto: 'd'.repeat(40),
+          headName: 'refs/heads/feature',
+          reason: null,
+        },
+        conflicts: [],
+        localBranches: [{ name: 'feature', oid: HEAD }],
+      })),
+      gitChange: vi.fn(),
+    },
+    { parentLink },
+  );
+  expect(merging.buttons(ts('reviewContinue'))).toHaveLength(1);
+  expect(mergeLinks(merging.container)).toHaveLength(0);
 });
