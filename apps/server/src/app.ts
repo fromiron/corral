@@ -2874,6 +2874,7 @@ async function createCorralServer(
     log: (sessionId, code) => console.warn(`session queue: ${sessionId} ${code}`),
   });
   goalRunner = new GoalRunner({
+    recoveryPending: (id) => continuations.read(id)?.status === 'pending',
     coordinator,
     files,
     registry: registry ?? undefined,

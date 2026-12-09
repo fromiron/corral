@@ -668,6 +668,14 @@ it('closes interrupted work with its recorded cause when startup has no recovery
       },
     }),
     id = await before.session();
+  expect(
+    (
+      await before.send('PUT', '/settings/recovery', {
+        autoResumeInterruptedRuns: false,
+        expectedRevision: 0,
+      })
+    ).ok,
+  ).toBe(true);
   const first = await admitted(before, id);
   await vi.waitFor(() => expect(hold.waiting).toBe(1), wait);
   await before.close();
@@ -676,6 +684,11 @@ it('closes interrupted work with its recorded cause when startup has no recovery
   expect(h).toMatchObject({ roundNo: 1, latestResultRunId: first, stopReason: 'work_failed' });
   const projection = after.server.coordinator.getSnapshot(first).projection;
   expect(projection.status).toBe('interrupted');
+  expect((await after.send('GET', `/runs/${first}/recovery`)).body.recovery).toMatchObject({
+    status: 'refused',
+    reason: 'disabled',
+    sourceRunId: first,
+  });
   expect(
     (await after.events(id, h.goalId)).filter((e) => e.type === 'goal.round_finished'),
   ).toMatchObject([
@@ -689,6 +702,51 @@ it('closes interrupted work with its recorded cause when startup has no recovery
   ]);
   expect(after.runs(id)).toHaveLength(1);
   expect(after.calls).toHaveLength(0);
+});
+
+it('follows the recovered Run in the same working goal round when the workspace reopens', async () => {
+  const source = gate(),
+    successor = gate();
+  const before = await setup({
+    script: async () => {
+      await source.wait();
+      return null;
+    },
+  });
+  const id = await before.session();
+  const first = await admitted(before, id);
+  await vi.waitFor(() => expect(source.waiting).toBe(1), wait);
+  const original = await before.read(id);
+  await before.close();
+  const after = await setup({
+    root: before.root,
+    clock: before.clock,
+    namespace: 'reopen',
+    script: async () => {
+      await successor.wait();
+      return null;
+    },
+  });
+  try {
+    await vi.waitFor(() => expect(successor.waiting).toBe(1), wait);
+    const recovery = (await after.send('GET', `/runs/${first}/recovery`)).body.recovery;
+    expect(recovery).toMatchObject({ status: 'continued', sourceRunId: first });
+    expect(await after.read(id)).toMatchObject({
+      goalRevision: original.goalRevision + 1,
+      goal: { ...original.goal, currentRunId: recovery.successorRunId },
+    });
+    successor.open();
+    expect(await after.phase(id, 'stopped')).toMatchObject({
+      latestResultRunId: recovery.successorRunId,
+      stopReason: 'met',
+      roundNo: 1,
+    });
+    expect(after.calls).toHaveLength(1);
+    expect(after.runs(id)).toHaveLength(2);
+  } finally {
+    source.open();
+    successor.open();
+  }
 });
 
 it('refuses a stale or foreign control without stopping active work', async () => {

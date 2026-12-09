@@ -295,6 +295,7 @@ import {
   FALLBACK_OUTPUT_TOKENS,
   type UsageRecordView,
   usageRecordChanges,
+  usageTotals,
 } from './usage.ts';
 
 // The single place domain state is decided. A command is validated and
@@ -6688,6 +6689,8 @@ export class Coordinator {
     const prepared = this.prepare(source, [{ type: 'run.recovery_decided', payload: decision }]);
     this.write(source.runId, prepared.events, prepared.projection);
     this.continuations!.decide(decision);
+    if (decision.status === 'continued' && source.sessionId)
+      this.goals?.followRecovery(source.sessionId, source.runId, decision.successorRunId);
   }
 
   resumeInterruptedWork() {
@@ -6775,6 +6778,18 @@ export class Coordinator {
         });
       this.releaseSettledBodies(sourceRunId);
     });
+    if (reason && source.sessionId)
+      this.goals?.finish(
+        source.sessionId,
+        sourceRunId,
+        {
+          work: usageTotals(source.projection),
+          judge: { modelCallId: null, inputTokens: null, outputTokens: null },
+        },
+        null,
+        'work_failed',
+        source.projection.statusReason ?? source.projection.status,
+      );
     for (const subscriber of this.subscribers)
       if (subscriber.runId === sourceRunId) void this.pump(subscriber);
   }
