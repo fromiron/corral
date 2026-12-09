@@ -133,6 +133,7 @@ function setup(
   options: {
     parallel?: 'any' | 'all';
     redeliver?: boolean;
+    duplicateRepeat?: boolean;
     configure?: (d: CorralDefinition) => void;
     onStart?: (input: AgentStartInput) => Promise<void>;
     cancelRound?: number;
@@ -319,10 +320,24 @@ function setup(
                     return first;
                   },
                   async loopEntered(...args) {
-                    await callbacks.loopEntered(...args);
+                    if (options.duplicateRepeat && args[0] === 'review_loop' && args[1] === 2)
+                      await Promise.all([
+                        callbacks.loopEntered(...args),
+                        callbacks.loopEntered(...args),
+                      ]);
+                    else await callbacks.loopEntered(...args);
                     if (args[0] === 'review_loop' && args[1] === 2 && previousReview) {
                       expect(await callbacks.decide(...previousReview)).toBeNull();
                     }
+                  },
+                  async loopLeft(...args) {
+                    await callbacks.loopLeft(...args);
+                    if (
+                      options.duplicateRepeat &&
+                      args[0] === 'review_loop' &&
+                      args[2] === 'revise'
+                    )
+                      await callbacks.loopLeft(...args);
                   },
                   async joined(...args) {
                     if (site === 'isolated_join')
@@ -895,6 +910,19 @@ describe('crew flow defaults', () => {
         ]),
       },
     ]);
+  });
+  it('redelivering the automatic repeat at both Loop boundaries opens one second round', async () => {
+    const f = setup('review', 'problem', { redeliver: true, duplicateRepeat: true });
+    await f.ready();
+    f.trigger();
+    const final = await f.settled();
+    expect(final.status).toBe('succeeded');
+    expect(Object.values(final.iterations).map((i) => [i.no, i.outcome])).toEqual([
+      [1, 'revise'],
+      [2, 'pass'],
+    ]);
+    expect(final.nodeExecutions.review).toHaveLength(2);
+    expect(defaults(f.events(), 'review')).toHaveLength(1);
   });
   it('records no repeat at the final Loop boundary on duplicate delivery', async () => {
     const f = setup('criteria', 'problem', {

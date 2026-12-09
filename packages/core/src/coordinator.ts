@@ -6638,6 +6638,7 @@ export class Coordinator {
     };
     const decisions = new Map<string, Promise<string | null>>();
     const joins = new Map<string, Promise<void>>();
+    const roundEntries = new Map<string, Promise<void>>();
     const callbacks: RunnerCallbacks = {
       abandon,
       split: async (id, targets) => {
@@ -6997,7 +6998,19 @@ export class Coordinator {
       },
       loopLeft: async (loopId, no, outcome) => {
         const round = run.rounds.get(loopId);
-        if (round?.no !== no) throw new Error(`Loop ${loopId} round ${no} is not open`);
+        if (round?.no !== no) {
+          const parent = this.openRoundOf(run, loopId);
+          const closed = run.projection.loopIterations[loopId]?.some((id) => {
+            const iteration = run.projection.iterations[id];
+            return (
+              iteration?.no === no &&
+              iteration.parentIterationId === parent &&
+              iteration.outcome === outcome
+            );
+          });
+          if (closed) return;
+          throw new Error(`Loop ${loopId} round ${no} is not open`);
+        }
         this.commit(run, [this.roundFinished(run, loopId, round.iterationId, outcome)]);
         run.repeatChecks.delete(round.iterationId);
         run.rounds.delete(loopId);
@@ -7007,6 +7020,19 @@ export class Coordinator {
     };
     return {
       ...callbacks,
+      loopEntered: (loopId, no, arm) => {
+        const key = hashOf([
+          loopId,
+          no,
+          this.openRoundOf(run, loopId),
+          arm?.lineage ?? arm ?? null,
+        ]);
+        const existing = roundEntries.get(key);
+        if (existing) return existing;
+        const entering = callbacks.loopEntered(loopId, no, arm);
+        roundEntries.set(key, entering);
+        return entering;
+      },
       decide: (nodeId, iteration, arm) => {
         if (iteration && run.rounds.get(iteration.loopId)?.no !== iteration.no)
           return Promise.resolve(null);
