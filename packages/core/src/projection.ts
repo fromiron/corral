@@ -291,6 +291,8 @@ export function acceptsPreviewControl(
 }
 
 export interface RunProjection {
+  recoveryOf?: EventPayload<'run.started'>['recoveryOf'];
+  recovery?: EventPayload<'run.recovery_decided'>;
   /** When run.started and the terminal state change were recorded; null until then. */
   startedAt: string | null;
   endedAt: string | null;
@@ -484,9 +486,12 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         ),
       };
     }
+    case 'run.recovery_decided':
+      return { ...p, recovery: event.payload };
     case 'run.started':
       return {
         ...p,
+        ...(event.payload.recoveryOf ? { recoveryOf: event.payload.recoveryOf } : {}),
         corralId: event.payload.corralId,
         definitionHash: event.payload.definitionHash,
         mode: event.payload.mode,

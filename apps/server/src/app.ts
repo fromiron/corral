@@ -67,6 +67,7 @@ import {
   ReclaimWorktree,
   RefreshPrReviewSessionRequest,
   RestoreCheckpoint,
+  ResumeInterruptedWork,
   ResumeRuntimeRequest,
   ReviewDecisionRequest,
   ReviewGuideFileRequest,
@@ -78,6 +79,8 @@ import {
   SchemaVersion,
   SecretResponseSubmission,
   SessionSearchRequest,
+  SetPullRequestWatch,
+  SetRecoverySettings,
   StartFrom,
   SubSessionRequest,
   TaskStart,
@@ -189,6 +192,7 @@ import { ImageProfileStore } from './images-generation/profiles.ts';
 import { ImageGenerationService } from './images-generation/service.ts';
 import { ImportInput, type InputOptions, InputRegistry } from './inputs.ts';
 import { registerCanvas } from './interactive-canvas/service.ts';
+import { RunContinuations } from './interrupted-work.ts';
 import { MeetingHandoffService, registerMeetingHandoffRoutes } from './meeting-handoffs.ts';
 import { ModelCatalogService } from './models/catalog-service.ts';
 import { EndpointModelCache } from './models/endpoint-models.ts';
@@ -276,6 +280,7 @@ function defaultWorktreeRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'corral', 'worktrees');
 }
 export interface ServerOptions {
+  recoveryJobs?: { dispatch(job: { sourceRunId: string; run(): Promise<void> }): void };
   integrationIo?: IntegrationIo;
   cliSessionImport?: CliSessionImportOptions;
   providerQuotaReader?: ProviderQuotaReaders;
@@ -815,8 +820,18 @@ async function createCorralServer(
     images,
     workspace.policy.maxArtifactBytes,
   );
+  const continuations = new RunContinuations(
+    db,
+    (id) => corrals.session(id),
+    external.protectedRuns,
+    options.recoveryJobs?.dispatch ??
+      ((job) => {
+        void job.run().catch(() => {});
+      }),
+  );
   let goalRunner: GoalRunner | undefined;
   const coordinator = new Coordinator({
+    continuations,
     goalStore: new SqliteGoalStore(db, corrals, clock),
     draftConversation: drafts.context,
     queueSteering: {
@@ -1880,9 +1895,18 @@ async function createCorralServer(
       if (!file?.isFile()) throw new PrImagesError('capture_unavailable', 'TARGET_NOT_FOUND');
       return file.size;
     },
-    observe: async (sessionId, context, prs, source, open) => {
+    commentWatchStartedAt: (id, context, number) =>
+      pullRequestWatch?.commentWatchStartedAt(id, context, number) ?? null,
+    observe: async (sessionId, context, prs, source, open, comments) => {
       sessionTriage.observeHead(sessionId, context.head, context.copyGeneration);
-      const merged = await pullRequestWatch?.observe(sessionId, context, prs, source, open);
+      const merged = await pullRequestWatch?.observe(
+        sessionId,
+        context,
+        prs,
+        source,
+        open,
+        comments,
+      );
       if (merged)
         sessionTriage.observe(
           sessionId,
@@ -2791,7 +2815,8 @@ async function createCorralServer(
         })
       ).ok,
     read: async (sessionId) => {
-      await pullRequests.view(sessionId, true, 'server');
+      const view = await pullRequests.view(sessionId, true, 'server');
+      return view.kind === 'open' || view.kind === 'none';
     },
     branch: (sessionId) => pullRequests.branch(sessionId),
     queued: (sessionId) => void sessionQueue?.onEntryQueued(sessionId),
@@ -2860,6 +2885,7 @@ async function createCorralServer(
     log: (sessionId, code) => console.warn(`session queue: ${sessionId} ${code}`),
   });
   goalRunner = new GoalRunner({
+    recoveryPending: (id) => continuations.read(id)?.status === 'pending',
     coordinator,
     files,
     registry: registry ?? undefined,
@@ -4755,6 +4781,47 @@ async function createCorralServer(
         .catch(() => ({ kind: 'read_failed' as const }));
     },
   );
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/pull-request/watch',
+    async (request, reply) => {
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      return pullRequestWatch!.commentHistory(session);
+    },
+  );
+  app.put<SessionParams>(
+    '/api/v1/sessions/:sessionId/pull-request/watch',
+    async (request, reply) => {
+      const body = parse(SetPullRequestWatch, request, reply);
+      if (!body) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      if (
+        body.enabled &&
+        !session.archivedAt &&
+        !session.reviewPrOrigin &&
+        !pullRequestWatch!.watched(session.sessionId)
+      ) {
+        const view = await pullRequests
+          .view(session.sessionId, true, 'screen')
+          .catch(() => ({ kind: 'read_failed' as const }));
+        if (
+          view.kind === 'gh_missing' ||
+          view.kind === 'gh_signed_out' ||
+          view.kind === 'read_failed'
+        )
+          return workspaceFail(reply, new PrReadError(view.kind));
+      }
+      return (
+        (await pullRequestWatch!.setCommentWatch(session, body.number, body.enabled)) ??
+        fail(
+          reply,
+          'REVISION_CONFLICT',
+          'The conversation no longer watches this open pull request.',
+        )
+      );
+    },
+  );
   app.post<SessionParams>(
     '/api/v1/sessions/:sessionId/pull-request/draft',
     async (request, reply) => {
@@ -5126,6 +5193,20 @@ async function createCorralServer(
   });
 
   type RunParams = { Params: { runId: string } };
+  app.get('/api/v1/settings/recovery', () => continuations.settings());
+  app.put('/api/v1/settings/recovery', (request, reply) => {
+    const input = parse(SetRecoverySettings, request, reply);
+    if (!input) return reply;
+    return (
+      continuations.set(input.autoResumeInterruptedRuns, input.expectedRevision) ??
+      fail(reply, 'REVISION_CONFLICT', 'Recovery setting revision changed')
+    );
+  });
+  app.get<RunParams>('/api/v1/runs/:runId/recovery', (request, reply) => {
+    if (!store.getRun(request.params.runId))
+      return fail(reply, 'TARGET_NOT_FOUND', 'Run unavailable');
+    return { recovery: continuations.read(request.params.runId) };
+  });
   app.get<RunParams>('/api/v1/runs/:runId/registered-executions', (request, reply) => {
     const { runId } = request.params;
     if (!db.prepare('SELECT 1 FROM runs WHERE id=?').get(runId))
@@ -5140,7 +5221,11 @@ async function createCorralServer(
     }
   });
   app.post<RunParams>('/api/v1/runs/:runId/resume-runtime', async (request, reply) => {
-    const body = parse(ResumeRuntimeRequest.omit({ sourceRunId: true }), request, reply);
+    const body = parse(
+      z.union([ResumeRuntimeRequest.omit({ sourceRunId: true }), ResumeInterruptedWork]),
+      request,
+      reply,
+    );
     if (!body) return reply;
     const source = store.getRun(request.params.runId);
     if (body.commandId.startsWith('meeting_') || source?.snapshot.meeting)
@@ -5149,6 +5234,18 @@ async function createCorralServer(
         'CAPABILITY_DENIED',
         'Meeting answers and start commands belong to the meeting service.',
       );
+    const recovery = continuations.read(request.params.runId);
+    if (!('checkpointId' in body) || (recovery && recovery.status !== 'refused')) {
+      const replay =
+        coordinator.hasStartCommand(body.commandId) || recovery?.status === 'continued';
+      const result = coordinator.resumeInterruptedRun({
+        ...body,
+        sourceRunId: request.params.runId,
+      });
+      return reply
+        .code(result.receipt.error ? STATUS[result.receipt.error.code] : replay ? 200 : 201)
+        .send(result);
+    }
     const resend = coordinator.hasStartCommand(body.commandId);
     const tree = source?.sessionId && !resend ? await files.currentTree(source.sessionId) : null;
     const result = await coordinator.resumeRuntime({ ...body, sourceRunId: request.params.runId });
@@ -5540,6 +5637,7 @@ async function createCorralServer(
   });
 
   await schedules.service.recover();
+  coordinator.resumeInterruptedWork();
   await app.listen({ host, port });
   schedules.service.start();
   cleanup.start();

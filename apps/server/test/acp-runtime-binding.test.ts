@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { AgentAdapter, ExternalAgent } from '@corral/contracts';
+import { type AgentAdapter, type ExternalAgent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { externalTurnViews, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
@@ -115,7 +115,7 @@ async function fixture() {
   const finish = (run: ReturnType<typeof start>) => {
     if (!run.runId) throw new Error(JSON.stringify(run.receipt.error));
     return waitForProjection(new InProcessTransport(server.coordinator), run.runId, (p) =>
-      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+      TERMINAL_RUN_STATUSES.has(p.status),
     );
   };
   function team(id: string, review: boolean, writes = false) {
@@ -169,6 +169,12 @@ async function fixture() {
         if (msg.method === 'session/new') send({id:msg.id,result:{sessionId:'s'}});
         if (msg.method === 'session/prompt') {
           prompt = msg.id;
+          if (mode === 'first' && msg.params.prompt.some(part =>
+            part.type === 'text' && part.text.includes('Continue where you left off. Your last turn was cut short'))) {
+            text('s','The earlier write needs verification.');
+            send({id:prompt,result:{stopReason:'end_turn',usage:{inputTokens:3}}});
+            continue;
+          }
           write(501, mode === 'first' ? 'first.txt' : 'result.txt');
         }
         if (msg.id === 501) {
@@ -188,6 +194,8 @@ async function fixture() {
   }
   return {
     api,
+    request: (path: string, init?: RequestInit) =>
+      options.fetch(server.url + '/api/v1' + path, init),
     files,
     binder,
     startSaved,
@@ -344,49 +352,87 @@ it.each([
   },
 );
 
-it('retains a lost host write across restart until explicit reconciliation', async () => {
-  const adapter = f.binder().adapter;
-  const start = adapter.start.bind(adapter);
-  vi.spyOn(adapter, 'start').mockImplementationOnce((input, host) =>
-    start(input, {
-      ...host,
-      invokeTool: async (proposal) => {
-        const reply = await host.invokeTool(proposal);
-        if (reply.ok && proposal.name === 'write_file') {
-          expect(() => f.binder().reconcileUncertainWriter(input.runId)).toThrow();
-          throw new Error('Lost host reply');
-        }
-        return reply;
-      },
-    }),
-  );
-  const agent = await f.writer('first');
-  const second = await f.writer('ok');
-  const def = f.team(agent.agentId, false, true);
-  const first = f.start(def);
-  expect(first.runId).toBeTruthy();
-  expect(f.start(def)).toMatchObject({
-    runId: null,
-    receipt: { error: { code: 'RUN_ALREADY_ACTIVE' } },
-  });
-  const p = await f.finish(first);
-  expect(p.status).toBe('failed');
-  for (const restart of [false, true]) {
-    if (restart) await f.restart();
+it.each([false, true])(
+  'keeps the evidence for a lost host write when its worker exits (automatic continuation %s)',
+  async (enabled) => {
+    if (!enabled) {
+      const configured = await f.request('/settings/recovery', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ autoResumeInterruptedRuns: false, expectedRevision: 0 }),
+      });
+      expect(configured.status).toBe(200);
+    }
+    const adapter = f.binder().adapter;
+    const start = adapter.start.bind(adapter);
+    vi.spyOn(adapter, 'start').mockImplementationOnce((input, host) =>
+      start(input, {
+        ...host,
+        invokeTool: async (proposal) => {
+          const reply = await host.invokeTool(proposal);
+          if (reply.ok && proposal.name === 'write_file') {
+            expect(() => f.binder().reconcileUncertainWriter(input.runId)).toThrow();
+            throw new Error('Lost host reply');
+          }
+          return reply;
+        },
+      }),
+    );
+    const agent = await f.writer('first');
+    const second = await f.writer('ok');
+    const def = f.team(agent.agentId, false, true);
+    const first = f.start(def);
+    expect(first.runId).toBeTruthy();
     expect(f.start(def)).toMatchObject({
       runId: null,
-      receipt: { error: { code: 'RUN_ALREADY_ACTIVE', owner: { state: 'uncertain' } } },
+      receipt: { error: { code: 'RUN_ALREADY_ACTIVE' } },
     });
-  }
-
-  expect(f.binder().protectedRuns()).toContain(p.runId);
-  f.binder().reconcileUncertainWriter(p.runId);
-  expect(f.binder().protectedRuns()).not.toContain(p.runId);
-  expect(readFileSync(join(f.copy, 'first.txt'), 'utf8')).toBe('new text');
-  const next = await f.finish(f.start(f.team(second.agentId, false, true)));
-  expect(next.status).toBe('succeeded');
-  expect(readFileSync(join(f.copy, 'result.txt'), 'utf8')).toBe('new text');
-});
+    const p = await f.finish(first);
+    expect(p.status).toBe('interrupted');
+    const decision = await vi.waitFor(
+      async () => {
+        const { recovery } = await (await f.request(`/runs/${p.runId}/recovery`)).json();
+        expect(recovery).toMatchObject({
+          trigger: 'adapter_worker_lost',
+          ...(enabled
+            ? { status: 'continued', mode: 'fresh' }
+            : { status: 'refused', reason: 'disabled' }),
+        });
+        return recovery;
+      },
+      { timeout: 10_000 },
+    );
+    expect(f.binder().protectedRuns()).toContain(p.runId);
+    if (enabled) {
+      const continued = await f.finish({ ...first, runId: decision.successorRunId });
+      expect(continued.status).toBe('succeeded');
+      const bodies = Object.values(continued.tasks).flatMap(
+        (task) => task.submittedArtifactVersionIds,
+      );
+      expect(
+        bodies.map((id) => f.server.coordinator.getArtifactText(continued.runId, id)),
+      ).toContain('The earlier write needs verification.');
+      expect(
+        f.server.coordinator.listRuns().filter((run) => run.sessionId === f.sessionId),
+      ).toHaveLength(2);
+    } else {
+      for (const restart of [false, true]) {
+        if (restart) await f.restart();
+        expect(f.start(def)).toMatchObject({
+          runId: null,
+          receipt: { error: { code: 'RUN_ALREADY_ACTIVE', owner: { state: 'uncertain' } } },
+        });
+      }
+      expect(f.binder().protectedRuns()).toContain(p.runId);
+      f.binder().reconcileUncertainWriter(p.runId);
+      expect(f.binder().protectedRuns()).not.toContain(p.runId);
+    }
+    expect(readFileSync(join(f.copy, 'first.txt'), 'utf8')).toBe('new text');
+    const next = await f.finish(f.start(f.team(second.agentId, false, true)));
+    expect(next.status).toBe('succeeded');
+    expect(readFileSync(join(f.copy, 'result.txt'), 'utf8')).toBe('new text');
+  },
+);
 
 it('reports actual file and byte counts when a registered reviewer exceeds the whole-tree limit', async () => {
   const chunk = Buffer.alloc(8 * 1024 * 1024);

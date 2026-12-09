@@ -1,0 +1,1002 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  type AgentAdapter,
+  type AgentHost,
+  type AgentSettlement,
+  type AgentStartInput,
+  canonicalJson,
+} from '@corral/contracts';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { collaborationCorral, FakeClock, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import { afterEach, expect, it, vi } from 'vitest';
+import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
+import { startCorralServer } from '../src/index.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
+
+const closes: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closes.splice(0).reverse()) await close();
+});
+function workspace(shared = false) {
+  const root = mkdtempSync(join(tmpdir(), 'corral-interruption-'));
+  closes.push(() => rmSync(root, { recursive: true, force: true }));
+  return { root, clock: new FakeClock(), boots: 0, shared, holdRecovery: true };
+}
+type Machine = ReturnType<typeof workspace>;
+type Attempt = { input: AgentStartInput; host: AgentHost; settle(result: AgentSettlement): void };
+type RecoveryJob = { sourceRunId: string; run(): Promise<void> };
+const continuePrompt =
+  'Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.';
+const privateText = 'Private saved turn from the interrupted attempt.';
+const hash = (data: unknown) => createHash('sha256').update(canonicalJson(data)).digest('hex');
+const wait = { timeout: 10_000 };
+
+async function boot(machine: Machine) {
+  const { root, clock } = machine;
+  const generation = ++machine.boots;
+  const attempts: Attempt[] = [];
+  const jobs: RecoveryJob[] = [];
+  const agents: AgentAdapter = {
+    async start(input, host) {
+      if (input.harness)
+        await host.reportHarness!({
+          ok: true,
+          snapshotHash: input.harness.snapshotHash,
+          tools: input.harness.tools,
+          diagnostics: [],
+        });
+      let resolve!: (result: AgentSettlement) => void;
+      const promise = new Promise<AgentSettlement>((settle) => {
+        resolve = settle;
+      });
+      attempts.push({ input, host, settle: resolve });
+      return {
+        cancel: async () => resolve({ outcome: 'cancelled' }),
+        waitForSettlement: () => promise,
+      };
+    },
+  };
+  const fake = fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} });
+  const token = `recovery-fixture-0123456789abcdef-${generation}`;
+  const options = {
+    workspace: join(root, 'workspace'),
+    allowSharedDevelopment: machine.shared,
+    worktreeRoot: join(root, 'copies'),
+    port: 0,
+    bootstrapToken: token,
+    clock,
+    timers: clock,
+    ids: new SequentialIdFactory(`boot${generation}_`),
+    live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES, agents: () => agents },
+    agents,
+    ...(machine.holdRecovery
+      ? { recoveryJobs: { dispatch: (job: RecoveryJob) => jobs.push(job) } }
+      : {}),
+  };
+  const server = await startCorralServer(options);
+  const db = openDatabase(join(options.workspace, '.corral', 'corral.db'));
+  const store = new SqliteRunStore(db);
+  let open = true;
+  const close = async () => {
+    if (!open) return;
+    open = false;
+    await server.close();
+    db.close();
+  };
+  closes.push(close);
+  const login = await fetch(server.url + '/api/v1/session', {
+    method: 'POST',
+    headers: { origin: server.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  expect(login.status).toBe(204);
+  const headers = {
+    origin: server.url,
+    cookie: login.headers.get('set-cookie')!.split(';')[0]!,
+    'x-corral-csrf': login.headers.get('x-corral-csrf')!,
+    'content-type': 'application/json',
+  };
+  const send = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(server.url + '/api/v1' + path, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return {
+      status: response.status,
+      body: response.status === 204 ? null : await response.json(),
+    };
+  };
+  const session = async () => {
+    const saved = await send('POST', '/sessions', {
+      projectId: 'default',
+      title: 'Interrupted work',
+    });
+    expect(saved.status).toBe(201);
+    return saved.body.session.sessionId as string;
+  };
+  const start = async (sessionId: string, definition = linearCorral(['writer'])) => {
+    const result = server.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId: `start_${sessionId}`,
+      sessionId,
+      definition,
+      mode: 'live',
+    });
+    expect(result.receipt.status, JSON.stringify(result.receipt.error)).toBe('applied');
+    const attempt = await vi.waitFor(() => {
+      const found = attempts.find((a) => a.input.runId === result.runId);
+      expect(found, 'source worker started').toBeDefined();
+      return found!;
+    }, wait);
+    return attempt;
+  };
+  const runs = (sessionId: string) =>
+    server.coordinator.listRuns().filter((r) => r.sessionId === sessionId);
+  const records = (id: string, type: string) =>
+    store
+      .readEvents(id, 0)
+      .filter((e) => e.type === type)
+      .map((e) => e.payload);
+  const drain = async () => {
+    await clock.turn();
+    for (const job of jobs.splice(0)) await job.run();
+    await clock.turn();
+  };
+  return {
+    machine,
+    server,
+    store,
+    db,
+    attempts,
+    jobs,
+    send,
+    session,
+    start,
+    close,
+    runs,
+    records,
+    drain,
+    headers,
+  };
+}
+type Host = Awaited<ReturnType<typeof boot>>;
+async function reboot(before: Host, afterCut?: () => Promise<void>) {
+  const dbFile = join(before.machine.root, 'workspace', '.corral', 'corral.db');
+  const image = join(before.machine.root, `cut-${before.machine.boots}.sqlite`);
+  before.db.prepare('VACUUM INTO ?').run(image);
+  await afterCut?.();
+  await before.close();
+  copyFileSync(image, dbFile);
+  before.machine.clock.advance(1000);
+  return boot(before.machine);
+}
+async function checkpoint(attempt: Attempt) {
+  const { host, input } = attempt;
+  const permit = await host.prepareModelRequest();
+  await host.modelRequestDispatched!(permit.modelCallId);
+  await host.observe({
+    kind: 'model_completed',
+    modelCallId: permit.modelCallId,
+    text: 'Settled before loss',
+    usage: { inputTokens: 7, outputTokens: 4 },
+  });
+  const context = { messages: [{ role: 'user', content: privateText, timestamp: 1 }] };
+  const point = await host.checkpointContext!({
+    version: 1,
+    piVersion: '1.3.0',
+    runtime: input.harness ? 'pi-sdk' : 'pi-core',
+    context,
+    contextHash: hash(context),
+  });
+  expect(point, 'source worker wrote a usable runtime checkpoint').not.toBeNull();
+  return { point: point!, modelCallId: permit.modelCallId };
+}
+async function source(machine = workspace()) {
+  const before = await boot(machine);
+  const sessionId = await before.session();
+  const original = await before.start(sessionId);
+  const { point, modelCallId } = await checkpoint(original);
+  return { before, sessionId, original, sourceId: original.input.runId, point, modelCallId };
+}
+async function decision(after: Host, id: string, fields: Record<string, unknown>) {
+  const rows = after.records(id, 'run.recovery_decided');
+  expect(rows, 'one durable recovery decision on the interrupted Run').toMatchObject([
+    { sourceRunId: id, ...fields },
+  ]);
+  const view = await after.send('GET', `/runs/${id}/recovery`);
+  expect(view.status).toBe(200);
+  expect(view.body.recovery).toMatchObject({ sourceRunId: id, ...fields });
+  expect(JSON.stringify([rows, view.body])).not.toContain(privateText);
+  return view.body.recovery;
+}
+async function refused(after: Host, sessionId: string, id: string, reason: string) {
+  await after.drain();
+  expect(after.runs(sessionId).some((r) => r.runId === id)).toBe(true);
+  expect(after.attempts).toHaveLength(0);
+  return decision(after, id, { status: 'refused', reason });
+}
+it('continues from the held private checkpoint and keeps the source and successor linked', async () => {
+  const { before, sessionId, original, sourceId, point } = await source();
+  const storedContext = before.store.getArtifactText(sourceId, point.contextRef);
+  expect(storedContext).toBeTruthy();
+  const deps = checkpointReferences(JSON.parse(storedContext!));
+  expect(deps.length).toBeGreaterThan(0);
+  const bodies = deps.map((ref) => before.store.getArtifactText(sourceId, ref));
+  expect(bodies).not.toContain(null);
+  expect(bodies.some((body) => body?.includes(privateText))).toBe(true);
+  const frozen = before.store.getRun(sourceId)!.snapshot;
+  const changed = await before.send('POST', `/sessions/${sessionId}/permission-mode`, {
+    permissionMode: 'ask',
+    expectedRevision: 0,
+  });
+  expect(changed.status).toBe(200);
+  const after = await reboot(before);
+  expect(after.records(sourceId, 'run.interrupted')).toHaveLength(1);
+  expect(
+    after.store.getArtifactText(sourceId, point.contextRef),
+    'private hold before cleanup',
+  ).toEqual(storedContext);
+  expect(after.store.getArtifactText(sourceId, point.manifestRef)).toBeTruthy();
+  expect(deps.map((ref) => after.store.getArtifactText(sourceId, ref))).toEqual(bodies);
+  for (const path of [
+    `/runs/${sourceId}/artifact-versions/${point.contextRef}`,
+    `/runs/${sourceId}/export`,
+  ])
+    expect(JSON.stringify((await after.send('GET', path)).body)).not.toContain(privateText);
+  await after.drain();
+  expect(after.runs(sessionId)).toHaveLength(2);
+  const [next] = after.attempts;
+  expect(JSON.stringify(next?.input.resumeContext)).toContain(privateText);
+  expect(after.store.getRun(next!.input.runId)?.snapshot).toMatchObject({
+    permissionMode: frozen.permissionMode,
+    permissionModeSource: frozen.permissionModeSource,
+  });
+  expect(
+    next?.input.inputs.filter((i) => i.name !== 'continuation_note').map((i) => i.text),
+  ).toEqual(original.input.inputs.map((i) => i.text));
+  expect(next?.input.inputs.find((i) => i.name === 'continuation_note')?.text).toBe(continuePrompt);
+  await decision(after, sourceId, {
+    status: 'continued',
+    trigger: 'server_restart',
+    mode: 'checkpoint',
+    successorRunId: next!.input.runId,
+  });
+  expect(after.records(next!.input.runId, 'run.started')).toMatchObject([
+    {
+      recoveryOf: {
+        sourceRunId: sourceId,
+        mode: 'checkpoint',
+      },
+    },
+  ]);
+  const oldLogin = await fetch(after.server.url + `/api/v1/runs/${sourceId}/recovery`, {
+    headers: { cookie: before.headers.cookie },
+  });
+  expect(oldLogin.status).toBe(401);
+});
+
+it.each(['provider_stream_cut', 'adapter_worker_lost', 'host_slot_lost'] as const)(
+  'continues once after a confirmed %s and fences late observations from that attempt',
+  async (kind) => {
+    const { before, sessionId, original, sourceId, modelCallId } = await source();
+    if (kind === 'provider_stream_cut') {
+      const call = await original.host.prepareModelRequest();
+      await original.host.modelRequestDispatched!(call.modelCallId);
+      await original.host.observe({
+        kind: 'model_completed',
+        modelCallId: call.modelCallId,
+        text: 'Incomplete response',
+        failed: true,
+        usage: { inputTokens: 5, outputTokens: 2 },
+      });
+    }
+    const settlement = {
+      outcome: 'failed',
+      error: 'transport ended',
+      terminationMode: 'normal',
+      interruption: { kind },
+    } as const;
+    original.settle(settlement);
+    await vi.waitFor(
+      () => expect(before.records(sourceId, 'execution.settled')).toHaveLength(1),
+      wait,
+    );
+    await before.drain();
+    expect(before.runs(sessionId), 'a new worker owns the interrupted request').toHaveLength(2);
+    expect(before.attempts).toHaveLength(2);
+    const next = before.attempts[1]!.input;
+    const seq = before.store.getRun(next.runId)!.projection.lastSeq;
+    const sourceUsage = before.store.getRun(sourceId)!.projection.usage;
+    await original.host
+      .observe({
+        kind: 'model_completed',
+        modelCallId,
+        text: 'stale',
+        usage: { inputTokens: 98, outputTokens: 99 },
+      })
+      .catch(() => {});
+    expect(before.store.getRun(next.runId)!.projection.lastSeq).toBe(seq);
+    expect(before.store.getRun(sourceId)!.projection.usage).toEqual(sourceUsage);
+    await decision(before, sourceId, {
+      trigger: kind,
+      status: 'continued',
+      successorRunId: next.runId,
+    });
+  },
+);
+
+it('two boots before dispatch consume the same reservation just once', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const first = await reboot(before);
+  const firstView = await first.send('GET', `/runs/${sourceId}/recovery`);
+  const second = await reboot(first);
+  const secondView = await second.send('GET', `/runs/${sourceId}/recovery`);
+  const deliveries = [...second.jobs];
+  await second.drain();
+  expect(second.runs(sessionId), 'same source once across both boots').toHaveLength(2);
+  expect(firstView.body.recovery).toMatchObject({
+    status: 'pending',
+    sourceRunId: sourceId,
+  });
+  expect(secondView.body).toEqual(firstView.body);
+  expect(second.attempts).toHaveLength(1);
+  for (const job of deliveries) await job.run();
+  expect(second.runs(sessionId)).toHaveLength(2);
+  await decision(second, sourceId, {
+    status: 'continued',
+    successorRunId: second.attempts[0]?.input.runId,
+  });
+});
+
+it.each([300_000, 300_001])(
+  'counts the three linked successors within the five-minute window (oldest age %i ms)',
+  async (age) => {
+    const initial = await source();
+    let current = initial.before;
+    let sourceId = initial.sourceId;
+    for (let n = 1; n <= 3; n++) {
+      current = await reboot(current);
+      await current.drain();
+      expect(current.attempts, `recovery ${n} of three`).toHaveLength(1);
+      const attempt = current.attempts[0]!;
+      await decision(current, sourceId, {
+        status: 'continued',
+        successorRunId: attempt.input.runId,
+      });
+      sourceId = attempt.input.runId;
+      await checkpoint(attempt);
+    }
+    current.machine.clock.advance(age - 3000);
+    current = await reboot(current);
+    if (age === 300_000) {
+      await refused(current, initial.sessionId, sourceId, 'recovery_limit');
+      expect(current.runs(initial.sessionId)).toHaveLength(4);
+    } else {
+      await current.drain();
+      expect(current.runs(initial.sessionId)).toHaveLength(5);
+      await decision(current, sourceId, { status: 'continued' });
+    }
+  },
+);
+
+async function repository(s: Host) {
+  const root = join(s.machine.root, 'original');
+  mkdirSync(root);
+  const git = (...args: string[]) =>
+    execFileSync('git', [
+      '-C',
+      root,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@invalid',
+      ...args,
+    ]);
+  git('init', '-q');
+  writeFileSync(join(root, 'note.txt'), 'original\n');
+  git('add', 'note.txt');
+  git('commit', '-qm', 'initial');
+  expect((await s.send('PUT', '/projects/default/workspace', { path: root })).status).toBe(201);
+  expect((await s.send('PATCH', '/projects/default/workspace', { trusted: true })).status).toBe(
+    200,
+  );
+  return root;
+}
+
+it.each(['approval', 'answer', 'secret'] as const)(
+  'preserves the %s wait without answering it or starting a successor',
+  async (kind) => {
+    const before = await boot(workspace());
+    const id = await before.session();
+    let sourceId: string;
+    let eventType = 'approval.requested';
+    if (kind === 'secret') {
+      await repository(before);
+      expect((await before.send('POST', `/sessions/${id}/worktree`, {})).status).toBe(201);
+      const profile = await before.send('PUT', '/harness/profiles/recovery_commands', {
+        expectedRevision: 0,
+        profile: {
+          name: 'Command',
+          policy: 'trusted-native',
+          allowedTools: ['run_command', 'write_artifact', 'submit_result'],
+          resources: [],
+          startupCommands: [],
+        },
+      });
+      expect(profile.status).toBe(200);
+      const started = await before.send('POST', '/runs/auto', {
+        schemaVersion: '0.1',
+        commandId: 'start_secret',
+        sessionId: id,
+        brief: 'Check the service.',
+        mode: 'live',
+        choice: { modelProfile: 'model-a' },
+        permissionMode: 'auto',
+        harness: { profileId: 'recovery_commands', revision: 1 },
+      });
+      expect(started.body.runId).toBeTruthy();
+      sourceId = started.body.runId;
+      await vi.waitFor(() => expect(before.attempts).toHaveLength(1), wait);
+      void before.attempts[0]!.host.invokeTool({
+        name: 'run_command',
+        args: {
+          command: 'true',
+          requiredSecretEnvVars: ['SERVICE_TOKEN'],
+          reason: 'Check the service.',
+        },
+      }).catch(() => {});
+      await vi.waitFor(
+        () =>
+          expect(before.records(sourceId, eventType)).toMatchObject([
+            { secretRequest: { runId: sourceId } },
+          ]),
+        wait,
+      );
+    } else {
+      const definition = linearCorral(['writer']);
+      definition.roles[0]!.allowedCollaborationTools.push('ask_user');
+      const output = definition.nodes.find((node) => node.type === 'output')!;
+      output.requireApproval = kind === 'approval';
+      const attempt = await before.start(id, definition);
+      sourceId = attempt.input.runId;
+      if (kind === 'answer') {
+        eventType = 'user_input.requested';
+        void attempt.host
+          .invokeTool({
+            name: 'ask_user',
+            args: {
+              key: 'audience',
+              questions: [{ id: 'who', kind: 'text', prompt: 'Audience?' }],
+            },
+          })
+          .catch(() => {});
+      } else {
+        const artifact = await attempt.host.invokeTool({
+          name: 'write_artifact',
+          args: { text: 'Ready for approval' },
+        });
+        if (!artifact.ok) throw new Error(artifact.error.message);
+        const submit = await attempt.host.invokeTool({
+          name: 'submit_result',
+          args: { artifactVersionIds: [artifact.result.artifactVersionId] },
+        });
+        expect(submit.ok).toBe(true);
+        attempt.settle({ outcome: 'succeeded' });
+      }
+      await vi.waitFor(() => expect(before.records(sourceId, eventType)).toHaveLength(1), wait);
+    }
+    const after = await reboot(before);
+    await refused(after, id, sourceId, 'waiting_for_person');
+    expect(after.runs(id)).toHaveLength(1);
+    expect(after.records(sourceId, 'user_input.answered')).toEqual([]);
+    expect(after.records(sourceId, 'secret.injected')).toEqual([]);
+    expect(after.records(sourceId, 'approval.resolved')).not.toContainEqual(
+      expect.objectContaining({ decision: 'approved' }),
+    );
+  },
+);
+
+it('wakes the parent with confirmed stopped children without dispatching them again', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const parent = await before.start(id, collaborationCorral());
+  const spawned = await parent.host.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ targetNodeId: 'helper', brief: 'Gather evidence.' }] },
+  });
+  if (!spawned.ok) throw new Error(spawned.error.message);
+  void parent.host
+    .invokeTool({ name: 'await_tasks', args: { taskIds: spawned.result.taskIds } })
+    .catch(() => {});
+  await vi.waitFor(
+    () =>
+      expect(
+        before.store.getRun(parent.input.runId)?.projection.executions[parent.input.executionId]
+          ?.status,
+      ).toBe('waiting_children'),
+    wait,
+  );
+  const child = before.attempts.find((a) => a.input.assignment.kind === 'delegated')!.input;
+  const after = await reboot(before);
+  await after.drain();
+  expect(
+    after.attempts.map((a) => a.input.assignment.kind),
+    'only the parent may continue',
+  ).toEqual(['scheduled']);
+  const continued = after.attempts[0]!.input;
+  const note = continued.inputs.find((i) => i.name === 'background_stopped');
+  expect(note?.text).toContain(child.taskId);
+  expect(note?.text).toContain(child.executionId);
+  expect(JSON.parse(note!.text)).toMatchObject({
+    children: [
+      { taskId: child.taskId, executionId: child.executionId, attemptNo: child.attemptNo },
+    ],
+  });
+  expect(after.records(continued.runId, 'cancel.confirmed')).toEqual([]);
+  await decision(after, parent.input.runId, {
+    status: 'continued',
+    mode: 'fresh',
+    successorRunId: continued.runId,
+  });
+});
+
+it.each(['settled', 'archived'] as const)(
+  'does not revive a %s conversation when startup appends its interruption',
+  async (state) => {
+    const { before, sessionId, sourceId } = await source();
+    const saved = await before.send('GET', `/sessions/${sessionId}`);
+    const expectedRevision = saved.body.revision;
+    const changed =
+      state === 'settled'
+        ? await before.send('PATCH', `/sessions/${sessionId}/triage`, {
+            expectedRevision,
+            settled: true,
+          })
+        : await before.send('PATCH', `/sessions/${sessionId}`, {
+            expectedRevision,
+            archived: true,
+          });
+    expect(changed.status).toBe(200);
+    const after = await reboot(before);
+    await refused(after, sessionId, sourceId, `conversation_${state}`);
+    const current = (await after.send('GET', `/sessions/${sessionId}`)).body;
+    if (state === 'settled') expect(current.triage.settled).toBe(true);
+    else expect(current.archivedAt).toBeTruthy();
+  },
+);
+
+it('persists the workspace opt-out across a boot and does not start old work when re-enabled', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const initial = await before.send('GET', '/settings/recovery');
+  expect(initial.body).toMatchObject({
+    autoResumeInterruptedRuns: true,
+    revision: expect.any(Number),
+  });
+  const off = await before.send('PUT', '/settings/recovery', {
+    expectedRevision: initial.body.revision,
+    autoResumeInterruptedRuns: false,
+  });
+  expect(off.status).toBe(200);
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'disabled');
+  expect((await after.send('GET', '/settings/recovery')).body).toEqual(off.body);
+  const on = await after.send('PUT', '/settings/recovery', {
+    expectedRevision: off.body.revision,
+    autoResumeInterruptedRuns: true,
+  });
+  expect(on.status).toBe(200);
+  await after.drain();
+  expect(after.runs(sessionId)).toHaveLength(1);
+});
+
+it('starts fresh after a direct-folder edit, with current permissions, a new restore point and the original request', async () => {
+  const before = await boot(workspace());
+  const root = await repository(before);
+  const id = await before.session();
+  const definition = linearCorral(['writer', 'reviewer']);
+  const original = await before.start(id, definition);
+  const changed = await before.send('POST', `/sessions/${id}/permission-mode`, {
+    permissionMode: 'ask',
+    expectedRevision: 0,
+  });
+  expect(changed.status).toBe(200);
+  const after = await reboot(before);
+  writeFileSync(join(root, 'note.txt'), 'edited after restart\n');
+  await after.drain();
+  await vi.waitFor(
+    () => expect(after.attempts, 'one fresh continuation for the crew').toHaveLength(1),
+    wait,
+  );
+  const next = after.attempts[0]!.input;
+  expect(next.resumeContext).toBeUndefined();
+  expect(after.store.getRun(next.runId)?.snapshot.permissionMode).toBe('ask');
+  expect(next.inputs.map((input) => input.text)).toContain(definition.input.brief);
+  expect(next.inputs.find((input) => input.name === 'continuation_note')?.text).toBe(
+    continuePrompt,
+  );
+  const points = (await after.send('GET', `/sessions/${id}/checkpoints`)).body.checkpoints;
+  expect(points).toContainEqual(
+    expect.objectContaining({
+      kind: 'before_run',
+      target: 'original',
+      runId: next.runId,
+      state: 'ready',
+    }),
+  );
+  expect(readFileSync(join(root, 'note.txt'), 'utf8')).toBe('edited after restart\n');
+  expect(after.records(next.runId, 'tool.started')).toEqual([]);
+  await decision(after, original.input.runId, {
+    status: 'continued',
+    mode: 'fresh',
+    successorRunId: next.runId,
+  });
+});
+
+it('does not interpret a diagnostic string as a recoverable transport loss', async () => {
+  const { before, original, sourceId, sessionId } = await source();
+  original.settle({ outcome: 'failed', terminationMode: 'normal', error: 'provider_stream_cut' });
+  await vi.waitFor(
+    () => expect(before.store.getRun(sourceId)?.projection.status).toBe('failed'),
+    wait,
+  );
+  await before.drain();
+  expect(before.runs(sessionId)).toHaveLength(1);
+  expect(before.records(sourceId, 'run.recovery_decided')).toEqual([]);
+  const view = await before.send('GET', `/runs/${sourceId}/recovery`);
+  expect(view.body).toEqual({ recovery: null });
+});
+
+it.each([
+  ['direct', 'automatic'],
+  ['worktree', 'automatic'],
+  ['worktree', 'manual'],
+  ['worktree', 'unrelated terminal'],
+  ['worktree', 'unconfirmed worker'],
+] as const)('recovers the in-flight %s command with %s admission', async (mode, origin) => {
+  const before = await boot(workspace(origin === 'unrelated terminal'));
+  let root = await repository(before);
+  const id = await before.session();
+  if (mode === 'worktree') {
+    expect((await before.send('POST', `/sessions/${id}/worktree`, {})).status).toBe(201);
+    root = before.db
+      .prepare<[string], { worktree_path: string }>(
+        'SELECT worktree_path FROM session_worktrees WHERE session_id=?',
+      )
+      .get(id)!.worktree_path;
+  }
+  const harness = await before.send('PUT', '/harness/profiles/cut_commands', {
+    expectedRevision: 0,
+    profile: {
+      name: 'Cut command',
+      policy: 'trusted-native',
+      allowedTools: ['run_command', 'write_artifact', 'submit_result'],
+      resources: [],
+      startupCommands: [],
+    },
+  });
+  expect(harness.status).toBe(200);
+  const started = await before.send('POST', '/runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'command_at_cut',
+    sessionId: id,
+    brief: 'Record the result.',
+    team: 'none',
+    harness: { profileId: 'cut_commands', revision: 1 },
+    mode: 'live',
+    choice: { modelProfile: 'model-a' },
+    permissionMode: 'auto',
+  });
+  expect(started.body.runId).toBeTruthy();
+  await vi.waitFor(() => expect(before.attempts).toHaveLength(1), wait);
+  const sourceId = started.body.runId;
+  const call = before.attempts[0]!.host.invokeTool({
+    name: 'run_command',
+    args: {
+      command:
+        "node -e \"const fs=require('node:fs'); fs.appendFileSync('result.txt','1'); const timer=setInterval(()=>{if(fs.existsSync('release'))clearInterval(timer)},25);setTimeout(()=>clearInterval(timer),10000).unref()\"",
+    },
+  });
+  await Promise.race([
+    vi.waitFor(() => expect(readFileSync(join(root, 'result.txt'), 'utf8')).toBe('1'), wait),
+    call.then((result) => {
+      throw new Error(`command settled before the cut: ${JSON.stringify(result)}`);
+    }),
+  ]);
+  if (origin === 'unconfirmed worker')
+    writeFileSync(
+      join(before.machine.root, 'workspace', '.corral', 'acp', 'writers', sourceId),
+      'unconfirmed',
+    );
+  const after = await reboot(before, async () => {
+    writeFileSync(join(root, 'release'), '');
+    expect((await call).ok).toBe(true);
+  });
+  const inbox = async () =>
+    (await after.send('GET', '/projects/default/inbox')).body as {
+      kind: string;
+      sessionId: string;
+    }[];
+  expect(
+    (await inbox()).filter(
+      (item) =>
+        item.sessionId === id &&
+        (item.kind === 'uncertain_write' || item.kind === 'uncertain_terminal'),
+    ),
+  ).toEqual([]);
+  const previousCommand = () =>
+    after.db
+      .prepare<[string], { state: string }>('SELECT state FROM command_operations WHERE run_id=?')
+      .all(sourceId);
+  expect(previousCommand()).toEqual([{ state: 'uncertain' }]);
+  const reserved = () =>
+    after.db
+      .prepare<[string], { owner_id: string; state: string }>(
+        'SELECT owner_id,state FROM workspace_access WHERE session_id=? AND writer=1 ORDER BY owner_id',
+      )
+      .all(id);
+  if (mode === 'worktree')
+    expect(reserved()).toContainEqual({ owner_id: sourceId, state: 'uncertain' });
+  if (origin === 'unconfirmed worker') {
+    const owners = reserved();
+    await refused(after, id, sourceId, 'admission_refused');
+    expect(reserved()).toEqual(owners);
+    return;
+  }
+  if (origin === 'unrelated terminal') {
+    const doc = (await after.send('GET', `/sessions/${id}/worktree/document?path=note.txt`)).body;
+    const target = after.db
+      .prepare<[string], { binding_id: string; copy_generation: number }>(
+        'SELECT binding_id,copy_generation FROM session_worktrees WHERE session_id=?',
+      )
+      .get(id)!;
+    const terminalTarget = {
+      projectId: 'default',
+      hostId: doc.target?.hostId ?? 'local',
+      sessionId: id,
+      bindingId: target.binding_id,
+      copyGeneration: target.copy_generation,
+    };
+    after.db
+      .prepare(`INSERT INTO workbench_operations (operation_id,request_hash,target_json,kind,state,result_json,created_at,updated_at)
+      VALUES ('other_terminal','hash',?,'terminal','uncertain',?,'now','now')`)
+      .run(
+        JSON.stringify(terminalTarget),
+        JSON.stringify({
+          kind: 'terminal',
+          terminal: {
+            terminalId: 'other_terminal',
+            target: terminalTarget,
+            generation: 'terminal_1',
+            state: 'uncertain',
+          },
+        }),
+      );
+    after.db
+      .prepare(
+        `INSERT INTO workspace_access(owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state) VALUES('user','other_terminal',?,?,?,1,'uncertain')`,
+      )
+      .run(id, root, target.copy_generation);
+    const owners = reserved();
+    await refused(after, id, sourceId, 'admission_refused');
+    expect(reserved()).toEqual(owners);
+    expect(await inbox()).toContainEqual(
+      expect.objectContaining({ kind: 'uncertain_terminal', sessionId: id }),
+    );
+    return;
+  }
+  let manual: { commandId: string; expectedSourceSeq: number } | undefined;
+  if (origin === 'manual') {
+    manual = {
+      commandId: 'resume_here',
+      expectedSourceSeq: after.store.getRun(sourceId)!.projection.lastSeq,
+    };
+    const reply = await after.send('POST', `/runs/${sourceId}/resume-runtime`, manual);
+    expect(reply.body.runId, JSON.stringify(reply.body.receipt?.error)).toBeTruthy();
+  }
+  const deliveries = [...after.jobs];
+  await after.drain();
+  await vi.waitFor(() => expect(after.attempts).toHaveLength(1), wait);
+  expect(after.attempts[0]?.input.inputs.find((i) => i.name === 'continuation_note')?.text).toBe(
+    continuePrompt,
+  );
+  const successor = after.attempts[0]!;
+  if (mode === 'worktree') {
+    expect(reserved()).toContainEqual({ owner_id: successor.input.runId, state: 'active' });
+    expect(reserved().some((row) => row.owner_id === sourceId)).toBe(false);
+    const written = await successor.host.invokeTool({
+      name: 'run_command',
+      args: { command: `node -e "require('node:fs').writeFileSync('successor.txt','continued')"` },
+    });
+    expect(written.ok).toBe(true);
+    expect(readFileSync(join(root, 'successor.txt'), 'utf8')).toBe('continued');
+    expect(
+      (await inbox()).filter(
+        (item) =>
+          item.sessionId === id &&
+          (item.kind === 'uncertain_write' || item.kind === 'uncertain_terminal'),
+      ),
+    ).toEqual([]);
+  }
+  if (manual) {
+    const replay = await after.send('POST', `/runs/${sourceId}/resume-runtime`, manual);
+    expect(replay.body.runId).toBe(successor.input.runId);
+  }
+  for (const job of deliveries) await job.run();
+  expect(after.runs(id)).toHaveLength(2);
+  expect(previousCommand()).toEqual([{ state: 'uncertain' }]);
+  expect(readFileSync(join(root, 'result.txt'), 'utf8')).toBe('1');
+  await decision(after, sourceId, {
+    status: 'continued',
+    successorRunId: after.attempts[0]!.input.runId,
+  });
+});
+
+it('gives a newer conversation request precedence over the interrupted one', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const after = await reboot(before);
+  const newer = await after.send('POST', '/runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'new_request',
+    sessionId,
+    brief: 'A newer request',
+    team: 'none',
+    choice: { modelProfile: 'model-a' },
+    mode: 'live',
+  });
+  expect(newer.body.runId).toBeTruthy();
+  await after.drain();
+  expect(after.runs(sessionId)).toHaveLength(2);
+  await decision(after, sourceId, { status: 'refused', reason: 'superseded' });
+});
+
+it('honors an explicit stop committed before the worker stopped', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const receipt = before.server.coordinator.submit({
+    schemaVersion: '0.1',
+    commandId: 'stop',
+    runId: sourceId,
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'Stop here' },
+  });
+  expect(receipt.status).toBe('accepted');
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'stop_requested');
+});
+
+it.each(['missing directory', 'project unlinked'] as const)(
+  'reports a missing direct folder without choosing a different target (%s)',
+  async (change) => {
+    const before = await boot(workspace());
+    const root = await repository(before);
+    const id = await before.session();
+    const source = await before.start(id);
+    const after = await reboot(before);
+    if (change === 'project unlinked')
+      expect((await after.send('DELETE', '/projects/default/workspace', {})).status).toBe(204);
+    else rmSync(root, { recursive: true });
+    await refused(after, id, source.input.runId, 'target_gone');
+  },
+);
+
+it('joins a pending automatic recovery when manual resume supplies the saved checkpoint', async () => {
+  const { before, sessionId, sourceId, point, original } = await source();
+  const open = await original.host.prepareModelRequest();
+  await original.host.modelRequestDispatched!(open.modelCallId);
+  const after = await reboot(before);
+  const list = await after.send('GET', `/runs/${sourceId}/runtime-checkpoints`);
+  expect(list.body).toContainEqual(
+    expect.objectContaining({ checkpointId: point.checkpointId, ready: true, blockers: [] }),
+  );
+  const sourceSeq = after.store.getRun(sourceId)!.projection.lastSeq;
+  const body = {
+    commandId: 'checkpoint_tab',
+    expectedSourceSeq: sourceSeq,
+    checkpointId: point.checkpointId,
+    manifestHash: point.manifestHash,
+  };
+  const route = `/runs/${sourceId}/resume-runtime`;
+  const [manual] = await Promise.all([after.send('POST', route, body), after.drain()]);
+  expect(manual.body.runId).toBeTruthy();
+  const other = await after.send('POST', route, { ...body, commandId: 'second_tab' });
+  expect(other.body).toEqual(manual.body);
+  const conflict = await after.send('POST', route, { ...body, manifestHash: '0'.repeat(64) });
+  expect(conflict.body.receipt.error.code).toBe('IDEMPOTENCY_CONFLICT');
+  expect(after.runs(sessionId)).toHaveLength(2);
+  await decision(after, sourceId, {
+    status: 'continued',
+    successorRunId: manual.body.runId,
+    mode: 'checkpoint',
+  });
+});
+
+it('wakes a living parent once when its awaited worker disappears without restarting other work', async () => {
+  const s = await boot(workspace());
+  const id = await s.session();
+  const parent = await s.start(id, collaborationCorral());
+  const children = await parent.host.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ targetNodeId: 'helper', brief: 'Report findings.' }] },
+  });
+  if (!children.ok) throw new Error(children.error.message);
+  const tool = { name: 'await_tasks', args: { taskIds: children.result.taskIds } };
+  const waiting = parent.host.invokeTool(tool);
+  await vi.waitFor(
+    () =>
+      expect(
+        s.store.getRun(parent.input.runId)?.projection.executions[parent.input.executionId]?.status,
+      ).toBe('waiting_children'),
+    wait,
+  );
+  const child = s.attempts.find((a) => a.input.assignment.kind === 'delegated')!;
+  child.settle({
+    outcome: 'failed',
+    terminationMode: 'normal',
+    interruption: { kind: 'adapter_worker_lost' },
+  });
+  const result = await waiting;
+  expect(result).toMatchObject({
+    ok: true,
+    result: {
+      background_stopped: {
+        children: [
+          {
+            executionId: child.input.executionId,
+            taskId: child.input.taskId,
+            attemptNo: child.input.attemptNo,
+          },
+        ],
+      },
+    },
+  });
+  const repeated = await parent.host.invokeTool(tool);
+  expect(repeated.ok && repeated.result.background_stopped).toBeUndefined();
+  await s.drain();
+  expect(s.runs(id)).toHaveLength(1);
+});
+
+it('dispatches a default-on recovery at startup without a client request', async () => {
+  const { before, sourceId, sessionId } = await source();
+  before.machine.holdRecovery = false;
+  const next = await reboot(before);
+  await vi.waitFor(() => expect(next.attempts).toHaveLength(1), wait);
+  expect(next.runs(sessionId)).toHaveLength(2);
+  await decision(next, sourceId, {
+    status: 'continued',
+    successorRunId: next.attempts[0]!.input.runId,
+  });
+});
+
+it('keeps a newer, never-started request with the conversation queue', async () => {
+  const { before, sourceId, sessionId } = await source();
+  before.machine.clock.advance(1);
+  const session = (await before.send('GET', `/sessions/${sessionId}`)).body;
+  expect(
+    (
+      await before.send('PATCH', `/sessions/${sessionId}`, {
+        autoStart: false,
+        expectedRevision: session.revision,
+      })
+    ).status,
+  ).toBe(200);
+  const saved = await before.send('POST', `/sessions/${sessionId}/entries`, {
+    intent: 'queue',
+    state: 'queued',
+    text: 'Next request',
+  });
+  expect(saved.status).toBe(201);
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'superseded');
+  expect((await after.send('GET', `/sessions/${sessionId}`)).body.entries).toContainEqual(
+    expect.objectContaining({
+      intent: 'queue',
+      state: 'queued',
+      text: 'Next request',
+      runId: null,
+    }),
+  );
+});

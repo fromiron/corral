@@ -29,6 +29,7 @@ import { QueuedDirectiveSource } from './queue-steering.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
+import { RecoveryDecision, RecoveryOf } from './run-recovery.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
 import { ScheduledRunOrigin } from './schedules.ts';
 import { SecretRequest, SecretResponseRecord } from './secret-requests.ts';
@@ -116,6 +117,7 @@ export const RunStarted = event(
     inputHash: Sha256Hex,
     mode: z.enum(['mock', 'live']),
     modelProfiles: z.array(ModelProfileSnapshot),
+    recoveryOf: RecoveryOf.optional(),
     resumedFrom: ResumedFrom.optional(),
     branchedFrom: BranchedFrom.optional(),
     limits: RunLimits,
@@ -172,6 +174,7 @@ export const RunStateChanged = event(
     ]),
   }),
 );
+export const RunRecoveryDecided = event('run.recovery_decided', RecoveryDecision);
 export const RunInterrupted = event(
   'run.interrupted',
   z.strictObject({ previousStatus: RunStatus, backendSessionId: Identifier }),
@@ -1224,6 +1227,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   RunStarted,
   RunStateChanged,
   RunInterrupted,
+  RunRecoveryDecided,
   ExecutionCreated,
   ExecutionStateChanged,
   ExecutionSettled,
