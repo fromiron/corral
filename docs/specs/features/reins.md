@@ -90,11 +90,13 @@ patch의 `applied`(정책 commit, `patch.committed`)와 미래 실행이 실제�
 
 실행 단위 하나를 가리키는 취소 명령의 영수증은 접수·적용·거절 모두 `commandType: "cancel"`과 `target: "execution:<executionId>"`로 요청한 실행 단위를 가리킨다. 작업 범위는 `task:<taskId>`, 전체 실행 범위는 `run:<runId>`다. 거절된 명령은 실행이나 작업 상태를 바꾸지 않는다.
 
-### 취소된 작업 다시 시작
+### 필수 작업의 정지와 다시 시작
 
-부모가 아직 기다리는 필수 작업의 확정된 취소는 `restart_task`로 다시 시작할 수 있다. 요청에는 `taskId`, `previousExecutionId`, 현재 `expectedControlRevision`이 필요하다. 새 시도는 첫 시도에 맡긴 지시와 당시 확정한 각 입력을 그대로 한 번씩 받는다. 여기에는 첫 시도에 전달한 레시피 검사 결과도 포함된다. 직전 시도가 남긴 결과는 명시적인 버전 참조로 함께 전달한다. `payload.instruction`을 생략할 수 있으며, 비어 있지 않은 지시를 보내면 그 시도에만 `restart_instruction` 입력 하나를 더한다.
+사람이 실행 단위 하나나 그 작업을 취소하면 대상·시도·제어 버전을 확인한 명령 하나로 중단한다. 취소 접수만으로는 부모에게 결과를 돌려주지 않는다. 소유 실행의 종료가 확인된 뒤 위임을 기다리는 부모에게 그 작업의 `status: cancelled`와 빈 제출 목록을 돌려준다(`required_child_cancelled`). 초안과 사용량은 원래 시도의 기록에 남는다. 부모는 독립된 일을 계속할 수 있다. 필수 입력을 만들 길이 없는 단계나 취소된 필수 scheduled 단계는 `required_task_stopped`로 그 분기를 끝낸다. 취소한 일을 자동으로 다시 시키거나 사람에게 다음 행동을 묻지 않는다. 질문 응답자·advisor나 `any`가 폐기한 실행, Run 전체 취소, 작업자 종료 미확정에는 각자의 기존 종료 규칙이 먼저다. [흐름의 기본 길](../execution-and-safety.md#흐름의-기본-길)이 결정과 근거를 남긴다.
 
-새 시도는 같은 작업, 새 실행 단위와 다음 시도 번호를 갖는다. `applied` 영수증의 대상은 `task:<taskId>`다. 영수증과 그 명령의 `task.attempt_assigned` 이벤트는 사람이 지시를 덧붙였는지를 `restartInstructionAdded`로 기록하고 지시 원문을 싣지 않는다. 같은 명령의 재전송은 같은 영수증을 돌려준다. 일시정지, 부모 대기 종료, 낡은 시도·제어 버전과 실행 상한은 새 시도를 허용하지 않는다.
+사람은 취소된 작업의 줄에서 한 번 눌러 그 작업만 다시 시작할 수 있다. `restart_task`에는 `taskId`, `previousExecutionId`, 현재 `expectedControlRevision`을 보낸다. 부모가 아직 같은 작업을 기다리는 동안에는 같은 작업에 새 실행 단위와 다음 시도를 만든다. 일시정지 중에는 먼저 재개한다. 부모가 취소 결과를 소비했거나 Run이 끝나면, 같은 요청은 해당 기본 길의 확정 기록을 확인하고 그 작업만 맡는 후속 Run을 만든다. 영수증의 `recoveryRunId`가 후속 Run을 가리키고, 후속 `run.started.payload.restartedFromTask`는 `{runId, taskId, executionId, attemptNo, defaultEventId}`를 싣는다. 원래 Run·부모·다른 작업은 되살리지 않는다. 작업에 필요했던 본문·파일 기준점을 재현할 수 없거나 작업자 종료가 불확실하면 새 Run을 접수하지 않는다. 원래 시도와 현재 권한·소유권·상한을 확인한다. 같은 명령 ID와 본문은 같은 결과를 받으며, 이미 교체된 대상은 새 명령으로도 중복 시작할 수 없다.
+
+새 시도는 첫 시도의 과제와 그때 확정한 각 입력을 한 번씩 받는다. 레시피 검사 결과도 포함한다. 직전 시도 결과는 명시적인 버전 참조로 함께 전달한다. `payload.instruction`은 생략할 수 있고, 비어 있지 않은 지시를 보내면 그 시도에만 `restart_instruction` 하나를 더한다. 영수증의 대상은 `task:<taskId>`다. 영수증과 `task.attempt_assigned.payload.restartInstructionAdded`에는 지시를 더했는지만 기록한다.
 
 ## 4. 종료 규칙
 
