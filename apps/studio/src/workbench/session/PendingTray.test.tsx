@@ -1828,7 +1828,7 @@ function parkedRun(runId: string) {
     nodeId: 'Helper',
     roleId: 'Helper',
     contract: 'notes',
-    status: 'blocked',
+    status: 'cancelled',
     activeExecutionId: null,
     attemptCount: 1,
     submittedArtifactVersionIds: [],

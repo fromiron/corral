@@ -327,9 +327,6 @@ const everyCommand: RunCommand[] = [
     payload: { targetExecutionId: 'exec_1', text: 'Keep it short', delivery: 'next_request' },
   }),
   command('compact_context', 7, { payload: { executionId: 'exec_1', attemptNo: 1 } }),
-  command('restart_task', 8, {
-    payload: { taskId: 'task_1', previousExecutionId: 'exec_1', instruction: 'again' },
-  }),
   command('resolve_approval', 9),
   command('answer_user', 10),
   command('answer_extension_ui', 11),
@@ -455,7 +452,6 @@ const names: Record<string, string> = {
   cmd_4: 'Cancel',
   cmd_5: 'Cancel',
   cmd_7: 'Command · Compaction',
-  cmd_8: 'Command · Restart task',
   cmd_9: 'Command · Approval decision',
   cmd_10: 'Command · Answer',
   cmd_11: 'Command · Extension answer',

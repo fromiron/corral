@@ -312,8 +312,8 @@ describe('parallel branches', () => {
     expect(executions(final, 'm')).toHaveLength(1);
     expect(executions(final, 'b').map((e) => e.status)).toEqual(['cancelled']);
     expect(joins(events)[0]).toMatchObject({ policy: 'any', cancelledNodeIds: ['b'] });
-    // A stopped branch is not a task the person must restart.
-    expect(Object.values(final.tasks).some((t) => t.status === 'blocked')).toBe(false);
+    expect(Object.values(final.tasks).find(t=>t.nodeId==='b')?.status).toBe('cancelled');
+    expect(events.filter(e=>e.type==='workflow.default_selected')).toHaveLength(0);
   });
 
   it('#188: an any Join run succeeds only once the stopped branch has ended', async () => {
@@ -368,6 +368,10 @@ describe('parallel branches', () => {
       ),
     ).toMatchObject({ payload: { reason: 'cancelled' } });
     expect(joins(events)[0]?.cancelledNodeIds).toEqual(['gate']);
+    if(!pending?.subjectVersionIds[0])throw new Error('missing losing approval');
+    const late = await transport.sendCommand({schemaVersion:'0.1',commandId:'late_loser',runId,type:'resolve_approval',expectedControlRevision:final.controlRevision,payload:{approvalId:pending.approvalId,subjectVersionId:pending.subjectVersionIds[0],decision:'approve'}});
+    expect(late.status).toBe('rejected');
+    expect(events.filter(e=>e.type==='approval.resolved'&&e.payload.approvalId===pending.approvalId)).toHaveLength(1);
   });
 
   it('ends the run when one branch fails, and stops the other', async () => {

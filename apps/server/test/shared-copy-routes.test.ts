@@ -214,7 +214,7 @@ it('a sharing host refuses the restore while an agent run writes the copy, namin
   await workspaces.stopTask(sessionId, 'dev');
 });
 
-it('materializes a selected branch over HTTP while the Join stays open and fences a shared writer', async () => {
+it('materializes a selected branch over HTTP after a shared writer prevents Join application', async () => {
   const { call, url, sessionId, coordinator, workspaces } = await setup(true);
   const transport = new InProcessTransport(coordinator);
   const { runId, receipt } = await transport.startRun({
@@ -225,14 +225,11 @@ it('materializes a selected branch over HTTP while the Join stays open and fence
     mode: 'mock',
   });
   assert(runId, JSON.stringify(receipt));
-  const waiting = await waitForProjection(
-    transport,
-    runId,
-    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
-  );
-  const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
-  assert(approval?.joinWorktrees);
-  expect(approval.joinWorktrees).toMatchObject({ mergeStatus: 'clean', canApply: false });
+  const final=await waitForProjection(transport,runId,p=>p.status==='failed'||p.status==='succeeded');
+  expect(final.statusReason).toBe('join_apply_unconfirmed');
+  const selection=Object.values(final.workflowDefaults??{}).find(d=>d.site==='isolated_join');
+  assert(selection?.site==='isolated_join'&&selection.splitActivationId);
+  expect(selection.recoverableArms.map(a=>a.armIndex)).toEqual([0,1]);
   const base = url + '/api/v1/runs/' + runId;
   const post = (path: string, body: unknown) =>
     call(base + path, {
@@ -241,7 +238,7 @@ it('materializes a selected branch over HTTP while the Join stays open and fence
       body: JSON.stringify(body),
     });
   const endpoint =
-    '/join-worktrees/' + approval.joinWorktrees.splitActivationId + '/materialize-branches';
+    '/join-worktrees/' + selection.splitActivationId + '/materialize-branches';
   const made = async () => (await call(base + '/join-branches')).json();
   expect(await made()).toEqual({ branches: [] });
   const response = await post(endpoint, { armIndices: [1] });
@@ -252,150 +249,36 @@ it('materializes a selected branch over HTTP while the Join stays open and fence
   expect(await made()).toEqual({
     branches: [
       {
-        splitActivationId: approval.joinWorktrees.splitActivationId,
+        splitActivationId: selection.splitActivationId,
         armIndex: 1,
         branch: expect.stringContaining(runId),
       },
     ],
   });
-  expect(coordinator.getSnapshot(runId).projection.approvals[approval.approvalId]?.status).toBe(
-    'pending',
-  );
-  const choose = (routeId: string, commandId: string) =>
-    post('/commands', {
-      schemaVersion: '0.1',
-      runId,
-      commandId,
-      type: 'resolve_approval',
-      expectedControlRevision: waiting.controlRevision,
-      payload: {
-        approvalId: approval.approvalId,
-        decision: 'approve',
-        routeId,
-        subjectVersionId: approval.subjectVersionIds[0],
-      },
-    });
-  const blocked = await (await choose('apply_and_continue', 'apply_busy')).json();
-  expect(blocked).toMatchObject({ status: 'rejected', error: { code: 'REVISION_CONFLICT' } });
-  expect(coordinator.getReceipt(runId, 'apply_busy')).toEqual(blocked);
-  await workspaces.stopTask(sessionId, 'dev');
-  expect(await (await choose('continue_without_apply', 'no_apply')).json()).toMatchObject({
-    status: 'applied',
-  });
-  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-  expect((await post(endpoint, {})).status).toBe(404);
+  expect((await post(endpoint,{armIndices:[99]})).status).toBe(400);
+  await workspaces.stopTask(sessionId,'dev');
+  expect((await post(endpoint,{armIndices:[1]})).status).toBe(200);
 });
 
-it.each(['continue_without_apply', 'apply_and_continue'] as const)(
-  'lends the copy between Outrider reviews and resumes the isolated Join with %s',
-  async (routeId) => {
-    const manualMerge = routeId === 'continue_without_apply';
-    const finishReview = new Gate();
-    cleanups.push(async () => finishReview.open());
-    const agents = new ScriptedAgentAdapter({
-      turns: 1,
-      beforeReply: async (_turn, input) => {
-        if (input.assignment.kind === 'advisor') await finishReview.wait();
-      },
-      script: async (input, host) => {
-        if (input.nodeId === 'a1' || (manualMerge && input.nodeId === 'b')) {
-          await host.invokeTool({ name: 'read_file', args: { path: 'a.txt' } });
-          await host.invokeTool({
-            name: 'write_file',
-            args: { path: 'a.txt', text: `${input.nodeId}\n` },
-          });
-        }
-        return null;
-      },
-    });
-    const { call, url, sessionId, coordinator, workspaces } = await setup(false, agents);
-    await workspaces.stopTask(sessionId, 'dev');
-    const transport = new InProcessTransport(coordinator);
-    const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'split_crew_single',
-      definition: withSessionAdvisor(crew(), { modelProfile: 'model-a' }, ['start', 'after']),
-      sessionId,
-      mode: 'mock',
-    });
-    assert(runId, JSON.stringify(receipt));
-    const waiting = await waitForProjection(
-      transport,
-      runId,
-      (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
-    );
-    const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
-    assert(approval?.joinWorktrees);
-    expect(approval.joinWorktrees).toMatchObject(
-      manualMerge
-        ? { mergeStatus: 'conflict', conflictFiles: ['a.txt'] }
-        : { mergeStatus: 'clean', canApply: true },
-    );
-    const advisor = Object.values(waiting.executions).find((e) => e.nodeId === SESSION_ADVISOR_ID);
-    assert(advisor);
-    expect(advisor.status).toBe('active');
-    const { target } = await workspaces.readDocument(sessionId, 'a.txt');
-    const save = (operationId: string) =>
-      workspaces.changeDocument(sessionId, {
-        operationId,
-        kind: 'save',
-        target,
-        path: 'a.txt',
-        baseHash: hash('two\n'),
-        text: 'merged\n',
-        editVersion: 2,
-      });
-    await expect(save('during_review')).rejects.toMatchObject({
-      status: 409,
-      code: 'RUN_ALREADY_ACTIVE',
-      owner: { kind: 'run', id: runId },
-    });
-    finishReview.open();
-    await waitForProjection(
-      transport,
-      runId,
-      (p) => p.executions[advisor.executionId]?.waitingOn?.reasonCode === 'advisor_between_reviews',
-    );
-    if (manualMerge) expect(await save('merge_by_hand')).toMatchObject({ state: 'succeeded' });
-    expect((await workspaces.readDocument(sessionId, 'a.txt')).writable).toBe(true);
-    await workspaces.startTask(sessionId, {
-      operationId: 'dev_beside_join',
-      target,
-      script: 'serve',
-    });
-    expect((await workspaces.readDocument(sessionId, 'a.txt')).writable).toBe(false);
-    const http = new HttpSseTransport({ baseUrl: url, fetch: call });
-    const [subjectVersionId] = approval.subjectVersionIds;
-    assert(subjectVersionId);
-    const choose = (commandId: string) =>
-      http.sendCommand({
-        schemaVersion: '0.1',
-        runId,
-        commandId,
-        type: 'resolve_approval',
-        expectedControlRevision: waiting.controlRevision,
-        payload: {
-          approvalId: approval.approvalId,
-          decision: 'approve',
-          routeId,
-          subjectVersionId,
-        },
-      });
-    expect(await choose('while_task_runs')).toMatchObject({
-      status: 'rejected',
-      error: { code: manualMerge ? 'RUN_ALREADY_ACTIVE' : 'REVISION_CONFLICT' },
-    });
-    await workspaces.stopTask(sessionId, 'dev_beside_join');
-    expect(await choose('after_task_ends')).toMatchObject({ status: 'applied' });
-    const ended = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-    expect(ended.output?.nodeId).toBe('output');
-    expect(ended.executions[advisor.executionId]?.status).toBe('succeeded');
-    expect((await workspaces.readDocument(sessionId, 'a.txt')).content).toEqual({
-      kind: 'text',
-      text: manualMerge ? 'merged\n' : 'a1\n',
-    });
-  },
-);
+it.each(['clean','conflict'] as const)('retains the actual %s Join result with an Outrider attached',async status=>{
+  const agents=new ScriptedAgentAdapter({turns:1,script:async(input,host)=>{
+    if(input.nodeId==='a1'||(status==='conflict'&&input.nodeId==='b')){
+      await host.invokeTool({name:'read_file',args:{path:'a.txt'}});
+      const write=await host.invokeTool({name:'write_file',args:{path:'a.txt',text:input.nodeId+'\n'}});
+      if(!write.ok)throw new Error(write.error.message);
+    }
+    return null;
+  }});
+  const {sessionId,coordinator,workspaces}=await setup(false,agents);
+  await workspaces.stopTask(sessionId,'dev');
+  const transport=new InProcessTransport(coordinator);
+  const {runId,receipt}=await transport.startRun({schemaVersion:'0.1',commandId:'join_advisor',definition:withSessionAdvisor(crew(),{modelProfile:'model-a'},['start','after']),sessionId,mode:'mock'});
+  assert(runId,JSON.stringify(receipt));
+  const final=await waitForProjection(transport,runId,p=>['succeeded','failed'].includes(p.status));
+  expect(Object.values(final.workflowDefaults??{})).toMatchObject([{site:'isolated_join',mergeStatus:status}]);
+  expect(final.status).toBe(status==='clean'?'succeeded':'failed');
+  expect((await workspaces.readDocument(sessionId,'a.txt')).content).toMatchObject({text:status==='clean'?'a1\n':'two\n'});
+});
 
 function parallelWriterCrew() {
   const graph = linearCorral(['entry', 'split', 'arm_a', 'arm_b', 'reader', 'writer', 'after']);
@@ -452,14 +335,8 @@ it('lends nothing while another step of the same run is still alive on the sessi
     mode: 'mock',
   });
   assert(runId, JSON.stringify(receipt));
-  const waiting = await waitForProjection(
-    transport,
-    runId,
-    (p) =>
-      p.status === 'failed' ||
-      (p.status === 'awaiting_user' && Object.values(p.approvals).some((a) => a.joinWorktrees)),
-  );
-  expect(waiting.status).toBe('awaiting_user');
+  const waiting=await waitForProjection(transport,runId,p=>Object.values(p.executions).some(e=>e.nodeId==='reader'&&e.status==='active'));
+  expect(waiting.status).toBe('running');
   const document = await workspaces.readDocument(sessionId, 'a.txt');
   const save = (operationId: string) =>
     workspaces.changeDocument(sessionId, {
@@ -474,7 +351,7 @@ it('lends nothing while another step of the same run is still alive on the sessi
   // The reader is still running, and the writer after it would write beside the person.
   await expect(save('while_reader_runs')).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
   readerMayFinish.open();
-  // Once only the Join is left, the copy is lent.
+  await waitForProjection(transport,runId,p=>['succeeded','failed'].includes(p.status));
   await expect
     .poll(
       () =>
@@ -504,7 +381,7 @@ it('keeps the copy reserved while a sibling writer can resume at a breakpoint', 
     const pending = Object.values(p.approvals).filter((a) => a.status === 'pending');
     return (
       p.status === 'failed' ||
-      (pending.some((a) => a.joinWorktrees) && pending.some((a) => a.kind === 'breakpoint'))
+      pending.some((a) => a.kind === 'breakpoint')
     );
   });
   expect(waiting.status).toBe('awaiting_user');
@@ -536,6 +413,7 @@ it('keeps the copy reserved while a sibling writer can resume at a breakpoint', 
   await waitForProjection(transport, runId, (p) =>
     Object.values(p.executions).some((e) => e.nodeId === 'writer' && e.status === 'succeeded'),
   );
+  await waitForProjection(transport,runId,p=>['failed','succeeded'].includes(p.status));
   expect(
     await workspaces.startTask(sessionId, {
       operationId: 'after_breakpoint',
@@ -545,7 +423,7 @@ it('keeps the copy reserved while a sibling writer can resume at a breakpoint', 
   ).toMatchObject({ state: 'running' });
 });
 
-it('lends while both isolated Joins wait and fences each decision until the person releases the copy', async () => {
+it('records distinct operations for two independently arriving isolated Joins', async () => {
   const { sessionId, coordinator, workspaces } = await setup(false);
   await workspaces.stopTask(sessionId, 'dev');
   const graph = parallelWriterCrew();
@@ -577,39 +455,11 @@ it('lends while both isolated Joins wait and fences each decision until the pers
     mode: 'mock',
   });
   assert(runId, JSON.stringify(receipt));
-  const waiting = await waitForProjection(
-    transport,
-    runId,
-    (p) =>
-      p.status === 'failed' ||
-      Object.values(p.approvals).filter((a) => a.joinWorktrees && a.status === 'pending').length ===
-        2,
-  );
-  expect(waiting.status).toBe('awaiting_user');
-  const joins = Object.values(waiting.approvals).filter((a) => a.joinWorktrees);
-  const { target } = await workspaces.readDocument(sessionId, 'a.txt');
-  await workspaces.startTask(sessionId, { operationId: 'beside_both', target, script: 'serve' });
-  const choose = (join: (typeof joins)[number], commandId: string) =>
-    transport.sendCommand({
-      schemaVersion: '0.1',
-      type: 'resolve_approval',
-      commandId,
-      runId,
-      expectedControlRevision: waiting.controlRevision,
-      payload: {
-        approvalId: join.approvalId,
-        decision: 'approve',
-        routeId: 'continue_without_apply',
-        subjectVersionId: join.subjectVersionIds[0]!,
-      },
-    });
-  for (const join of joins)
-    expect(await choose(join, 'held_' + join.approvalId)).toMatchObject({
-      status: 'rejected',
-      error: { code: 'RUN_ALREADY_ACTIVE' },
-    });
-  await workspaces.stopTask(sessionId, 'beside_both');
-  for (const join of joins)
-    expect(await choose(join, 'released_' + join.approvalId)).toMatchObject({ status: 'applied' });
-  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  const final=await waitForProjection(transport,runId,p=>['succeeded','failed'].includes(p.status));
+  const operations=Object.values(final.workflowDefaults??{}).filter(d=>d.site==='isolated_join');
+  expect(operations.length).toBeGreaterThan(0);
+  expect(new Set(operations.map(d=>d.operationId)).size).toBe(operations.length);
+  if(final.status==='succeeded')expect(operations.map(d=>d.applyState)).toEqual(['applied','applied']);
+  else expect(operations.some(d=>d.action==='stop_branch')).toBe(true);
+  expect(Object.values(final.approvals)).toEqual([]);
 });

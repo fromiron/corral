@@ -283,71 +283,18 @@ describe('router', () => {
     expect(selected?.evidenceRefs.map((r) => r.kind)).toContain('artifact');
   });
 
-  it('asks the person to pick a connected route when the answer is not a route', async () => {
-    const { transport } = runtime(answering('I would rather not say.'));
-    const { runId, events } = await run(transport, routed());
-    const waiting = await waitForProjection(transport, runId, (p) => pendingApproval(p) !== null);
-    const approval = pendingApproval(waiting);
-    expect(approval).toMatchObject({
-      kind: 'route',
-      routes: [
-        { id: 'fix', label: 'Fix it' },
-        { id: 'ship', label: 'Ship it' },
-      ],
-    });
-    const resolve = (payload: Record<string, unknown>) =>
-      transport.sendCommand({
-        schemaVersion: '0.1',
-        commandId: `cmd_${++edgeNo}`,
-        runId,
-        type: 'resolve_approval',
-        expectedControlRevision: waiting.controlRevision,
-        payload: {
-          approvalId: approval?.approvalId ?? '',
-          subjectVersionId: approval?.subjectVersionIds[0] ?? '',
-          ...payload,
-        },
-      } as Parameters<InProcessTransport['sendCommand']>[0]);
-    expect((await resolve({ decision: 'approve' })).error?.code).toBe('SCHEMA_INVALID');
-    expect((await resolve({ decision: 'approve', routeId: 'elsewhere' })).error?.code).toBe(
-      'SCHEMA_INVALID',
-    );
-    expect((await resolve({ decision: 'approve', routeId: 'fix' })).status).toBe('applied');
-    const final = await waitForProjection(transport, runId, finished);
-    expect(final.status).toBe('succeeded');
-    expect(attempts(final, 'fix')).toHaveLength(1);
-    expect(branch(events)[0]).toMatchObject({ selectedPort: 'fix', reasonCode: 'human_route' });
-    expect(
-      events.find(
-        (e) => e.type === 'approval.resolved' && e.payload.approvalId === approval?.approvalId,
-      ),
-    ).toMatchObject({ payload: { routeId: 'fix' } });
-  });
-
-  it('cancels the run when the person rejects the route approval', async () => {
-    const { transport } = runtime({
-      script: async (input) =>
-        input.nodeId === 'router' ? { outcome: 'failed', error: 'chooser down' } : null,
-    });
-    const { runId } = await run(transport, routed());
-    const waiting = await waitForProjection(transport, runId, (p) => pendingApproval(p) !== null);
-    const approval = pendingApproval(waiting);
-    expect(approval?.kind).toBe('route');
-    await transport.sendCommand({
-      schemaVersion: '0.1',
-      commandId: `cmd_${++edgeNo}`,
-      runId,
-      type: 'resolve_approval',
-      expectedControlRevision: waiting.controlRevision,
-      payload: {
-        approvalId: approval?.approvalId ?? '',
-        decision: 'reject',
-        subjectVersionId: approval?.subjectVersionIds[0] ?? '',
-      },
-    });
-    const final = await waitForProjection(transport, runId, finished);
-    expect(final.status).toBe('cancelled');
-    expect(final.statusReason).toBe('rejected: router');
+  it.each([1,2])('an invalid chooser result stops without choosing from %i connected exits',async count=>{
+    const {transport}=runtime(answering('private unresolved route'));
+    const d=routed();
+    if(count===1){ d.nodes=d.nodes.filter(n=>n.id!=='fix').map(n=>n.id==='output'?output('ship'):n); d.controlEdges=d.controlEdges.filter(e=>e.target!=='fix'&&e.source!=='fix'); }
+    const {runId,events}=await run(transport,d);
+    const final=await waitForProjection(transport,runId,finished);
+    expect(final.statusReason).toBe('router_unresolved');
+    expect(pendingApproval(final)).toBeNull();
+    expect(branch(events)).toEqual([]);
+    const decision=events.find(e=>e.type==='workflow.default_selected');
+    expect(decision?.payload).toMatchObject({action:'stop_branch',connectedRouteIds:count===1?['ship']:['fix','ship']});
+    expect(events.find(e=>e.type==='run.state_changed'&&e.payload.to==='failed')?.causedByEventIds).toContain(decision?.eventId);
   });
 
   it('ends with needs_user when the chosen route is not connected', async () => {

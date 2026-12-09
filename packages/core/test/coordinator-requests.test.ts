@@ -172,37 +172,11 @@ describe('Coordinator model requests', () => {
     );
     await drain();
     const afterChildCancel = state;
-    expect(
-      s.send(
-        'restart_task',
-        {
-          taskId: child.taskId,
-          previousExecutionId: child.executionId,
-          instruction: 'Try again',
-        },
-        'restart',
-        s.projection().controlRevision,
-      ),
-    ).toMatchObject({ status: 'applied' });
-    await drain();
-    const restarted = s.host(3).prepareModelRequest();
-    await drain();
     expect(Object.keys(s.projection().modelCalls)).toHaveLength(1);
     await observe(s.host(1), first.modelCallId, 10);
-    const permit = await restarted;
-    let nextState = 'pending';
-    const next = s
-      .host(1)
-      .prepareModelRequest()
-      .then((result) => {
-        nextState = 'permitted';
-        return result;
-      });
-    await drain();
-    expect(nextState).toBe('pending');
+    const next=await s.host(1).prepareModelRequest();
     expect(Object.keys(s.projection().modelCalls)).toHaveLength(2);
-    await observe(s.host(3), permit.modelCallId, 10);
-    await next;
+    await observe(s.host(1),next.modelCallId,10);
     s.send('cancel', { scope: { kind: 'run' }, reason: 'cleanup' }, 'cancel');
     await pending;
     await waiting;
