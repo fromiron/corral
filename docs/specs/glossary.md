@@ -67,6 +67,7 @@ This is the standard that makes screen text, file names and panel names call one
 | A send that rides on the next model request of an execution in progress | Join / 합류 | instruction `delivery: next_request`, intent `steer` | 지시·Instruction in the conversation screen (the Reins area of the run record uses Instruction / 지시), Steer |
 | A send that cuts off the streaming response and rides at once | Interrupt / 끼어들기 | instruction `delivery: interrupt` | 중단 (kept apart from ending a run), 강제 전달 |
 | A send that starts after the execution in progress ends | Next request / 다음 요청 | intent `queue`, item state `queued` | 큐, 예약 |
+| A request saved to start at set times | Schedule / 예약; a run it started is marked Scheduled / 예약 | `schedule`, each firing an occurrence (`ScheduledOccurrence`), [scheduled runs](features/scheduled-runs.md) | 크론, 자동화, 트리거, 예약 실행 (in the settings list) |
 | The execution that a join or an interrupt is aimed at | Target / 대상 | `targetExecutionId` | 수신자 (kept apart from a meeting's recipients) |
 | The request carrying that message has started | Read / 읽힘 | instruction status `delivered` | 전달됨 (in the conversation screen), 반영됨, 적용됨 |
 | A message or advice that ended without being read | Not delivered / 전달되지 않음 | instruction status `expired`·`not_delivered` | 전달 안 됨 |

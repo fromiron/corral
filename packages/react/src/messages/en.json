@@ -4693,6 +4693,96 @@
     },
     "attachSelected": "Attach selected changes"
   },
+  "Schedules": {
+    "section": "Schedules",
+    "new": "New schedule",
+    "empty": "No schedules yet.",
+    "localOnly": "Schedules need the local Corral server.",
+    "follow": "Run {name} on schedule",
+    "next": "Next {time}",
+    "when": {
+      "weekdays": "Weekdays {time}",
+      "daily": "Daily {time}",
+      "weekly": "{days} {time}",
+      "hourly": "Hourly",
+      "interval": "Every {minutes} min",
+      "once": "Once, {time}"
+    },
+    "fields": {
+      "name": "Name",
+      "request": "Request",
+      "when": "When",
+      "where": "Where",
+      "model": "Model",
+      "time": "Time",
+      "days": "Days",
+      "at": "Date and time",
+      "minutes": "Minutes"
+    },
+    "presets": {
+      "weekdays": "Weekdays",
+      "daily": "Every day",
+      "hourly": "Every hour",
+      "weekly": "Choose days",
+      "once": "Once",
+      "interval": "Interval"
+    },
+    "destination": {
+      "worktree": "New conversation · Worktree",
+      "direct": "New conversation · Source folder"
+    },
+    "create": "Create",
+    "save": "Save",
+    "edit": "Edit",
+    "editTitle": "Edit schedule",
+    "runNow": "Run now",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "deleteTitle": "Delete ‘{name}’?",
+    "deleteBody": "Runs it already started and their records stay.",
+    "history": "History",
+    "noHistory": "Not run yet.",
+    "earlier": "Earlier",
+    "manual": "By hand",
+    "openRun": "Open run",
+    "scheduled": "Scheduled",
+    "window": "{from} – {through}",
+    "daySeparator": ", ",
+    "retry": "Try again",
+    "outcome": {
+      "started": "Ran",
+      "skipped": "Skipped",
+      "blocked": "Did not start",
+      "failed_to_start": "Could not start",
+      "pending": "Starting"
+    },
+    "reason": {
+      "missed_window": "Corral was not running then.",
+      "previous_running": "The previous run was still going.",
+      "conversation_busy": "The conversation was busy with another run.",
+      "schedule_paused": "The schedule was paused.",
+      "schedule_edited": "The schedule changed before it started.",
+      "schedule_deleted": "The schedule was deleted before it started.",
+      "project_missing": "The project is gone.",
+      "session_missing": "The conversation is gone. Choose another in Edit.",
+      "session_unavailable": "The conversation could not take it. Choose another in Edit.",
+      "folder_unavailable": "The folder could not be reached.",
+      "folder_untrusted": "The folder is not trusted. Trust it in Folders & tools.",
+      "content_review_required": "The run’s content needs a review first.",
+      "setup_failed": "Preparing the folder failed.",
+      "model_unavailable": "The model was not available.",
+      "admission_refused": "Corral did not accept the run.",
+      "host_interrupted": "Corral stopped while it was starting.",
+      "start_failed": "The run could not start."
+    },
+    "problem": {
+      "conflict": "Changed elsewhere. Check it again.",
+      "missing": "That conversation is gone. Choose another.",
+      "again": "That did not go through. Try again.",
+      "invalid": "Check what you entered.",
+      "readFailed": "Couldn’t read the schedules."
+    }
+  },
   "InterruptedWork": {
     "setting": "Automatically resume interrupted runs",
     "pending": "Checking whether this run can resume…",

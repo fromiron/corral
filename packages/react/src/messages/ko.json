@@ -4693,6 +4693,96 @@
     },
     "attachSelected": "선택한 변경 첨부"
   },
+  "Schedules": {
+    "section": "예약",
+    "new": "예약 만들기",
+    "empty": "예약한 요청이 없습니다.",
+    "localOnly": "예약은 로컬 Corral 서버에서 사용할 수 있습니다.",
+    "follow": "{name} 예약대로 실행",
+    "next": "다음 {time}",
+    "when": {
+      "weekdays": "평일 {time}",
+      "daily": "매일 {time}",
+      "weekly": "매주 {days} {time}",
+      "hourly": "매시간",
+      "interval": "{minutes}분마다",
+      "once": "{time}에 한 번"
+    },
+    "fields": {
+      "name": "이름",
+      "request": "요청",
+      "when": "언제",
+      "where": "어디서",
+      "model": "모델",
+      "time": "시각",
+      "days": "요일",
+      "at": "날짜와 시각",
+      "minutes": "분"
+    },
+    "presets": {
+      "weekdays": "평일",
+      "daily": "매일",
+      "hourly": "매시간",
+      "weekly": "요일 고르기",
+      "once": "한 번",
+      "interval": "간격"
+    },
+    "destination": {
+      "worktree": "새 대화 · 워크트리",
+      "direct": "새 대화 · 원본 폴더"
+    },
+    "create": "만들기",
+    "save": "저장",
+    "edit": "고치기",
+    "editTitle": "예약 고치기",
+    "runNow": "지금 실행",
+    "delete": "지우기",
+    "cancel": "취소",
+    "deleteTitle": "‘{name}’ 예약을 지우시겠습니까?",
+    "deleteBody": "이미 시작한 실행과 그 기록은 남습니다.",
+    "history": "기록",
+    "noHistory": "아직 실행하지 않았습니다.",
+    "earlier": "이전 기록",
+    "manual": "직접",
+    "openRun": "실행 열기",
+    "scheduled": "예약",
+    "window": "{from} – {through}",
+    "daySeparator": "·",
+    "retry": "다시 시도",
+    "outcome": {
+      "started": "실행함",
+      "skipped": "건너뜀",
+      "blocked": "시작하지 않음",
+      "failed_to_start": "시작하지 못함",
+      "pending": "시작하는 중"
+    },
+    "reason": {
+      "missed_window": "그때 Corral이 꺼져 있었습니다.",
+      "previous_running": "앞선 실행이 아직 돌고 있었습니다.",
+      "conversation_busy": "대화에서 다른 실행이 돌고 있었습니다.",
+      "schedule_paused": "예약이 일시정지돼 있었습니다.",
+      "schedule_edited": "시작하기 전에 예약이 바뀌었습니다.",
+      "schedule_deleted": "시작하기 전에 예약을 지웠습니다.",
+      "project_missing": "프로젝트가 없어졌습니다.",
+      "session_missing": "대화가 없어졌습니다. 고치기에서 다른 대화를 고르세요.",
+      "session_unavailable": "대화가 받을 수 없었습니다. 고치기에서 다른 대화를 고르세요.",
+      "folder_unavailable": "폴더에 닿을 수 없었습니다.",
+      "folder_untrusted": "폴더를 신뢰하지 않았습니다. 폴더 및 도구에서 신뢰하세요.",
+      "content_review_required": "실행 내용을 먼저 검토해야 합니다.",
+      "setup_failed": "폴더를 준비하지 못했습니다.",
+      "model_unavailable": "모델을 쓸 수 없었습니다.",
+      "admission_refused": "Corral이 실행을 받지 않았습니다.",
+      "host_interrupted": "시작하는 동안 Corral이 멈췄습니다.",
+      "start_failed": "실행을 시작하지 못했습니다."
+    },
+    "problem": {
+      "conflict": "다른 곳에서 바뀌었습니다. 다시 확인하세요.",
+      "missing": "그 대화가 없어졌습니다. 다른 대화를 고르세요.",
+      "again": "처리하지 못했습니다. 다시 해 보세요.",
+      "invalid": "입력한 내용을 확인하세요.",
+      "readFailed": "예약을 읽지 못했습니다."
+    }
+  },
   "InterruptedWork": {
     "setting": "중단된 실행 자동으로 이어 가기",
     "pending": "실행을 이어 갈 수 있는지 확인 중…",

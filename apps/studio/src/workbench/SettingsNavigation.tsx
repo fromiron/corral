@@ -19,6 +19,7 @@ import {
   Activity,
   BookOpen,
   Bot,
+  Clock3,
   FolderOpen,
   GitBranch,
   Inbox,
@@ -59,6 +60,7 @@ const SECTION_ICONS = {
   mcp: LayoutGrid,
   defaults: Settings,
   'project-defaults': Users,
+  schedules: Clock3,
   diagnostics: Activity,
 } satisfies Record<SettingsSection, typeof Settings>;
 
@@ -177,6 +179,8 @@ export function settingsSectionTitle(m: typeof enMessages, key: SettingsSection)
       return m.Navigation.personalDefaults;
     case 'harness':
       return m.Harness.heading;
+    case 'schedules':
+      return m.Schedules.section;
     case 'workspace':
       return m.Navigation.projectFolder;
     case 'skills':

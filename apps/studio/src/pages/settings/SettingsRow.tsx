@@ -20,12 +20,16 @@ export function SettingsRow({
   meta,
   open,
   onToggle,
+  control,
+  note,
   children,
 }: {
   name: string;
   meta: string;
   open: boolean;
   onToggle: () => void;
+  control?: ReactNode;
+  note?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
@@ -34,7 +38,7 @@ export function SettingsRow({
   const details = `${id}details`;
   return (
     <li>
-      <div className="relative grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-4 py-2 transition-colors duration-(--duration-fast) has-[>button:hover]:bg-hover motion-reduce:transition-none">
+      <div className="relative grid min-h-12 grid-flow-col grid-cols-[minmax(0,1fr)] items-center gap-2 px-4 py-2 transition-colors duration-(--duration-fast) has-[>button:hover]:bg-hover motion-reduce:transition-none">
         <button
           type="button"
           aria-expanded={open}
@@ -55,8 +59,10 @@ export function SettingsRow({
             {meta}
           </span>
         </span>
+        {control}
         <DisclosureChevron open={open} className="pointer-events-none" />
       </div>
+      {note ? <div className="px-4 pb-2">{note}</div> : null}
       <Collapse id={details} open={open} hideWhenClosed>
         <fieldset aria-labelledby={nameId} className="flex min-w-0 flex-col gap-3 px-4 pt-1 pb-4">
           {children}
