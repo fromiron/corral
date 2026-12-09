@@ -839,9 +839,12 @@ export class ModelRegistry implements ModelResolver {
         resolution.snapshot,
       ).result();
       if (answer.stopReason === 'error' || answer.stopReason === 'aborted') {
+        const failure = providerFailure(answer.errorMessage ?? '');
+        const status = failure.status;
+        const rejected =
+          status !== null && status >= 400 && status < 500 && status !== 408 && status !== 499;
         const uncertain =
-          answer.stopReason === 'aborted' ||
-          providerFailure(answer.errorMessage ?? '').code === 'UNKNOWN';
+          answer.stopReason === 'aborted' || (failure.code === 'UNKNOWN' && !rejected);
         return unavailable(
           uncertain
             ? 'The model request outcome is unconfirmed. This operation will not be sent again.'
