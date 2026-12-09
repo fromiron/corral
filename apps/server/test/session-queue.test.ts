@@ -1,9 +1,11 @@
+import {createHash} from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import {
   type AgentAdapter,
+  canonicalJson,
   type ImageAttachment,
   type RunCommand,
   type RunEvent,
@@ -17,6 +19,7 @@ import {
   type NewSessionEntry,
   queuedSessionCommandId,
   type SessionEntryStart,
+  type SessionEntry,
   waitForProjection,
 } from '@corral/core';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
@@ -42,12 +45,14 @@ const TOKEN = 'test-session-queue-0123456789abcdef0';
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==';
 
-async function boot(root: string) {
+async function boot(root: string, turns = 1) {
+  let refuseInterrupt = false;
+  let beforeDispatch: { entered:Gate; resume:Gate } | undefined;
   let hold: Gate | null = null;
   // A run named here waits on its own gate after the shared one opens.
   const runGates = new Map<string, Gate>();
   const scripted = new ScriptedAgentAdapter({
-    turns: 1,
+    turns,
     collaborate: false,
     appendNotes: false,
     beforeReply: async (_turn, input) => {
@@ -60,8 +65,16 @@ async function boot(root: string) {
   const interrupted: string[] = [];
   const agents: AgentAdapter = {
     async start(input, host) {
-      const handle = await scripted.start(input, host);
-      return { ...handle, interrupt: (d) => void interrupted.push(d.directiveId) };
+      const handle = await scripted.start(input, {...host,modelRequestDispatched:async(id)=>{
+        const pause=beforeDispatch;
+        if(pause) {beforeDispatch=undefined;pause.entered.open();await pause.resume.wait();}
+        await host.modelRequestDispatched?.(id);
+      }});
+      return { ...handle, interrupt: (d) => {
+        if(refuseInterrupt) throw new Error('private adapter detail');
+        interrupted.push(d.directiveId);
+      } };
+
     },
   };
   const server: CorralServer = await startCorralServer({
@@ -120,6 +133,8 @@ async function boot(root: string) {
   return {
     server,
     interrupted,
+    refuseInterrupt() {refuseInterrupt=true;},
+    pauseDispatch(){const pause={entered:new Gate(),resume:new Gate()};beforeDispatch=pause;return pause;},
     close,
     send,
     upload,
@@ -138,10 +153,10 @@ async function boot(root: string) {
   };
 }
 
-async function setup() {
+async function setup(turns=1) {
   const root = mkdtempSync(join(tmpdir(), 'corral-session-queue-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  const s = await boot(root);
+  const s = await boot(root,turns);
   const session = async () => {
     const created = await s.repository.createSession({ projectId: 'default', title: 'Queue' });
     if (!created.ok) throw new Error(created.message);
@@ -1018,4 +1033,147 @@ it('freezes the composer choice at start and never remembers a queued override o
     permissionMode: 'accept_edits',
     permissionModeSource: 'conversation',
   });
+});
+
+async function steerQueueFixture(turns=2,autoStart=false) {
+  const s=await setup(turns);
+  const session=await s.session();
+  if(!autoStart) await s.repository.updateSession(session.sessionId,{autoStart:false,expectedRevision:session.revision});
+  const firstReply=s.hold();
+  const first=await s.ask(session.sessionId,'active_turn');
+  const runId=first.runId!;
+  const active=await waitForProjection(s.transport,runId,p=>Object.keys(p.modelCalls).length>0);
+  const execution=active.executions[active.executionOrder[0]!]!;
+  const command=(entry:SessionEntry,id='send_now')=>({
+    schemaVersion:SCHEMA_VERSION, type:'steer_queued_entry',commandId:id,runId,
+    payload:{entryId:entry.entryId,expectedEntryRevision:createHash('sha256').update(canonicalJson(entry)).digest('hex'),targetExecutionId:execution.executionId,attemptNo:execution.attemptNo},
+  });
+  const sendNow=(body:ReturnType<typeof command>)=>s.send('POST','/runs/'+body.runId+'/commands',body);
+  return {...s,sessionId:session.sessionId,firstReply,runId,execution,command,sendNow};
+}
+
+it('claims a selected queue entry once, returns the original receipt after delivery, and never starts its queued Run',async()=>{
+  const s=await steerQueueFixture();
+  const before=await s.queue(s.sessionId,'Earlier',{start:START});
+  const attachment=createTextAttachment('notes.txt','Immutable notes');
+  const selected=await s.queue(s.sessionId,'Redirect here',{start:START,attachments:[attachment]});
+  const body=s.command(selected);
+  const [one,two]=await Promise.all([s.sendNow(body),s.sendNow(body)]);
+  expect(one.body).toMatchObject({status:'accepted',queuedSteering:{entryId:selected.entryId,attemptNo:s.execution.attemptNo,executionId:s.execution.executionId}});
+  expect(two.body).toEqual(one.body);
+  const directiveId=one.body.queuedSteering.directiveId;
+  expect(s.interrupted).toEqual([directiveId]);
+  expect(await s.entryOf(s.sessionId,selected.entryId)).toMatchObject({state:'sent',steering:{status:'accepted',directiveId}});
+  const race=await s.send('POST','/runs/auto',{schemaVersion:SCHEMA_VERSION,...START,sessionId:s.sessionId,commandId:queuedSessionCommandId(s.sessionId,selected),brief:selected.text,references:[attachment]});
+  expect(race.status).toBe(409);
+  const forged=await s.repository.updateSessionEntry(s.sessionId,selected.entryId,{state:'started',runId:s.runId});
+  expect(forged.ok).toBe(false);
+  s.firstReply.open();
+  const final=await s.ended(s.runId);
+  expect(final.directives[directiveId]).toMatchObject({text:selected.text,attachments:[attachment],status:'delivered',queueEntry:{entryId:selected.entryId,attemptNo:s.execution.attemptNo}});
+  expect(await s.entryOf(s.sessionId,selected.entryId)).toMatchObject({state:'sent',steering:{status:'delivered',modelCallId:final.directives[directiveId]!.modelCallId}});
+  expect((await s.sendNow(body)).body).toEqual(one.body);
+  expect((await s.send('GET','/runs/'+s.runId+'/commands/'+body.commandId)).body).toEqual(one.body);
+  expect((await s.sendNow({...body,payload:{...body.payload,attemptNo:2}})).body.error.code).toBe('IDEMPOTENCY_CONFLICT');
+  expect(final.directiveOrder).toEqual([directiveId]);
+  expect(await s.entryOf(s.sessionId,before.entryId)).toMatchObject({state:'queued'});
+  expect(s.runsOf(s.sessionId)).toHaveLength(1);
+  expect(Object.values(final.approvals)).toEqual([]);
+});
+
+it('refuses stale queue revisions and attempts, edits and removals during a Run, and a Run that finished before claim',async()=>{
+  const s=await steerQueueFixture();
+  const target=await s.queue(s.sessionId,'One',{start:START});
+  const command=s.command(target);
+  for(const [change,reason] of [[{attemptNo:2},'stale_attempt'],[{expectedEntryRevision:'f'.repeat(64)},'entry_changed']] as const){
+    const r=await s.sendNow({...command,commandId:reason,payload:{...command.payload,...change}});
+    expect(r.body).toMatchObject({status:'rejected',error:{code:'REVISION_CONFLICT',reason}});
+  }
+  for(const [dismissal,reason] of [['edited','entry_edited'],['removed','entry_removed']] as const){
+    const item=await s.queue(s.sessionId,dismissal,{start:START});
+    expect((await s.repository.updateSessionEntry(s.sessionId,item.entryId,{state:'dismissed',dismissal:{by:'person',reason:dismissal}})).ok).toBe(true);
+    expect((await s.sendNow(s.command(item,reason))).body.error).toMatchObject({code:'REVISION_CONFLICT',reason});
+    expect(await s.entryOf(s.sessionId,item.entryId)).toMatchObject({state:'dismissed',dismissal:{reason:dismissal}});
+  }
+  s.firstReply.open();
+  await s.ended(s.runId);
+  expect((await s.sendNow(command)).body.error).toMatchObject({code:'TARGET_TERMINAL',reason:'run_finished'});
+  expect(await s.entryOf(s.sessionId,target.entryId)).toEqual(target);
+});
+
+it('refuses an entire queue message with an image, reference or start-only scope',async()=>{
+  const s=await steerQueueFixture();
+  const image=await s.upload(s.sessionId);
+  for(const [detail,reason] of [
+    [{images:[image]},'images_not_supported'],
+    [{references:[{kind:'file',path:'notes.txt'}]},'references_not_supported'],
+    [{verificationScope:'release',start:{...START,verificationScope:'release'}},'run_only_request'],
+  ] as const){
+    const item=await s.queue(s.sessionId,'Keep everything',{...detail} as Partial<NewSessionEntry>);
+    expect((await s.sendNow(s.command(item,reason))).body.error).toMatchObject({code:'CAPABILITY_DENIED',reason});
+    expect(await s.entryOf(s.sessionId,item.entryId)).toEqual(item);
+  }
+  s.firstReply.open();
+  expect((await s.ended(s.runId)).directiveOrder).toEqual([]);
+});
+
+it.each(['adapter','finished','cancel'] as const)('returns the same claimed entry to its original queue position after %s',async(outcome)=>{
+  const s=await steerQueueFixture(1);
+  const first=await s.queue(s.sessionId,'First',{start:START});
+  const target=await s.queue(s.sessionId,'Selected',{start:START});
+  const last=await s.queue(s.sessionId,'Last',{start:START});
+  if(outcome==='adapter') s.refuseInterrupt();
+  const command=s.command(target);
+  const receipt=(await s.sendNow(command)).body;
+  expect(receipt.status).toBe('accepted');
+  if(outcome==='cancel') await s.transport.sendCommand({schemaVersion:SCHEMA_VERSION,commandId:'cancel_turn',runId:s.runId,type:'cancel',payload:{scope:{kind:'run'},reason:'stop'}});
+  s.firstReply.open();
+  const final=await s.ended(s.runId);
+  const reason=outcome==='adapter'?'adapter_refused':outcome==='cancel'?'target_cancelled':'target_finished';
+  expect(final.directives[receipt.queuedSteering.directiveId]).toMatchObject({reason});
+  const entries=(await s.repository.getSession(s.sessionId))!.entries;
+  expect(entries.map(e=>e.entryId)).toEqual([first.entryId,target.entryId,last.entryId]);
+  expect(entries[1]).toMatchObject({...target,state:'queued',steering:{status:'not_delivered',reason}});
+  expect((await s.sendNow(command)).body).toEqual(receipt);
+  expect(s.runsOf(s.sessionId)).toHaveLength(1);
+});
+
+it('restores a queue entry on cancellation during model delivery without an automatic duplicate',async()=>{
+  const s=await steerQueueFixture(2,true);
+  const target=await s.queue(s.sessionId,'Interrupt',{start:START});
+  const result=(await s.sendNow(s.command(target))).body;
+  expect(result.status).toBe('accepted');
+  const pause=s.pauseDispatch();
+  try {
+    s.firstReply.open();
+    await pause.entered.wait();
+    await s.transport.sendCommand({schemaVersion:SCHEMA_VERSION,commandId:'cancel_attached',runId:s.runId,type:'cancel',payload:{scope:{kind:'run'},reason:'stop'}});
+  } finally {pause.resume.open();}
+  const final=await s.ended(s.runId);
+  expect(final.directives[result.queuedSteering.directiveId]?.status).toBe('delivery_unknown');
+  expect(await s.entryOf(s.sessionId,target.entryId)).toMatchObject({state:'queued',steering:{status:'delivery_unknown',reason:'target_cancelled'}});
+  expect(s.runsOf(s.sessionId)).toHaveLength(1);
+});
+
+it('refuses the queued entry when automatic start has committed its Run and the queue still shows waiting',async()=>{
+  const s=await steerQueueFixture(1,true);
+  const item=await s.queue(s.sessionId,'Automatic winner',{start:START});
+  const entered=new Gate(),resume=new Gate();
+  let started='';
+  const update=SqliteCorralRepository.prototype.updateSessionEntry;
+  vi.spyOn(SqliteCorralRepository.prototype,'updateSessionEntry').mockImplementation(async function(this:SqliteCorralRepository,id,entryId,change){
+    if(entryId===item.entryId && change.state==='started'){started=change.runId!;entered.open();await resume.wait();}
+    return update.call(this,id,entryId,change);
+  });
+  const hold=s.hold();
+  try {
+    s.firstReply.open();await entered.wait();
+    const running=await waitForProjection(s.transport,started,p=>p.executionOrder.length>0);
+    const target=running.executions[running.executionOrder[0]!]!;
+    const request=s.command(item);
+    const r=await s.sendNow({...request,runId:started,payload:{...request.payload,targetExecutionId:target.executionId,attemptNo:target.attemptNo}});
+    expect(r.body.error).toMatchObject({code:'REVISION_CONFLICT',reason:'entry_started'});
+    expect((await s.transport.getSnapshot(started)).projection.directiveOrder).toHaveLength(0);
+  } finally {resume.open();hold.open();}
+  expect(await s.settledEntry(s.sessionId,item.entryId)).toMatchObject({state:'started',runId:started});
 });
