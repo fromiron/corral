@@ -185,7 +185,8 @@ export class ProjectMcpAdds {
       if (!prior) break;
       result = prior;
     }
-    return result;
+    const revision = this.tools.revisionBeforeUnselectedMcpAdds(projectId, result.revision, ids);
+    return revision === result.revision ? result : (load(revision) ?? result);
   }
   role(
     projectId: string,

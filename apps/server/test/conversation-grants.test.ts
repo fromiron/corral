@@ -1565,7 +1565,11 @@ it.each(['accept_checks', 'ask'] as const)(
     const spawn = vi.spyOn(owned, 'spawnOwnedProcess');
     const invoke = async () => {
       const call = await s.begin(run, { previewServiceId: preview.id });
-      if (call.card) await s.resolve(run, call.card, 'conversation');
+      if (mode === 'accept_checks') expect(call.card).toBeNull();
+      if (call.card)
+        expect(await s.resolve(run, call.card, 'conversation')).toMatchObject({
+          status: 'applied',
+        });
       return call.result;
     };
     const initial = await invoke();
@@ -1604,16 +1608,66 @@ it.each(['accept_checks', 'ask'] as const)(
     expect(snapshotAtSpawn).toContainEqual(after.contentEvidence);
     if (reviewed.ok)
       await s.workspaces.stopCommand(s.sessionId, String(reviewed.result.operationId));
-    await s.finish(run);
+    const receipts = (await s.json(sessionReview)).executions;
+    expect(receipts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          executionTrust: expect.objectContaining({
+            digest: after.contentEvidence!.digest,
+            launchedCommand: preview.command,
+          }),
+        }),
+        expect.objectContaining({
+          executionTrust: expect.objectContaining({
+            digest: after.contentEvidence!.digest,
+            outcome: 'blocked',
+            launchedCommand: null,
+          }),
+        }),
+      ]),
+    );
+    const end = s.events(run).length;
+    const finished = s.finish(run);
+    if (mode === 'accept_checks') {
+      const finalWrite = await vi.waitFor(
+        () => {
+          const events = s.events(run).slice(end);
+          const approval = events.find((e) => e.type === 'approval.requested');
+          if (!approval) throw new Error('Waiting for the final artifact approval');
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'tool.requested',
+              payload: expect.objectContaining({ name: 'write_artifact' }),
+            }),
+          );
+          return approval.payload;
+        },
+        { timeout: 15000 },
+      );
+      expect(await s.resolve(run, finalWrite, 'once')).toMatchObject({ status: 'applied' });
+    }
+    await finished;
   },
-  90000,
+  180000,
 );
 
 it('preserves a reusable grant across an unselected MCP registration and expires it at dispatch when a selected check changes', async () => {
   const check = { id: 'verify', name: 'Verify', argv: ['node', '--version'], timeoutMs: 3000 };
   const s = await fixture('trusted-native', 'worktree', { checkIds: [check.id] });
-  const path = '/harness/projects/default/tools';
-  await s.json(path, 'PUT', { expectedRevision: 0, config: { checks: [check], lspServers: [] } });
+  const copy = s.db
+    .prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
+    .pluck()
+    .get(s.sessionId) as string;
+  const register = async (definition: typeof check) => {
+    for (const root of [s.original, copy]) {
+      mkdirSync(join(root, '.corral'), { recursive: true });
+      writeFileSync(join(root, '.corral', 'checks.json'), JSON.stringify([definition]));
+    }
+    const path = '/projects/default/shared-config';
+    const review = await s.json(path);
+    await s.json(path + '/trust', 'POST', { expectedHash: review.diskHash });
+  };
+  await register(check);
   const first = await s.start();
   const grant = await s.allow(first);
   await s.finish(first);
@@ -1636,22 +1690,21 @@ it('preserves a reusable grant across an unselected MCP registration and expires
   expect(reuse.card).toBeNull();
   expect((await reuse.result).ok).toBe(true);
   expect(s.grants(next).at(-1)?.payload.basis.kind).toBe('conversation_grant');
-  const latest = await s.json(path);
-  await s.json(path, 'PUT', {
-    expectedRevision: latest.revision,
-    config: {
-      checks: [{ ...check, timeoutMs: 6000 }],
-      lspServers: [],
-      mcpServers: latest.mcpServers,
-    },
+  const verification = await s.begin(next, { commandId: check.id }, 'run_check');
+  if (verification.card)
+    expect(await s.resolve(next, verification.card, 'once')).toMatchObject({ status: 'applied' });
+  expect(await verification.result).toMatchObject({
+    ok: true,
+    result: { commandId: check.id, verdict: 'pass' },
   });
+  await register({ ...check, timeoutMs: 6000 });
   const changed = await s.begin(next);
   if (changed.card) await s.resolve(next, changed.card, 'once', 'reject');
   expect((await changed.result).ok).toBe(false);
   expect(s.grants(next)).toHaveLength(1);
   expect((await s.grantsIn(s.sessionId)).grants).toEqual([]);
   await s.finish(next);
-}, 90000);
+}, 180000);
 
 it.each(['check grant write', 'LSP dispatch refusal', 'duplicate check'] as const)(
   'spends the pinned launch only with its admitted grant: %s',
