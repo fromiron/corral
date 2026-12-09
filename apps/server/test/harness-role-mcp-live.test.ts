@@ -1195,3 +1195,49 @@ it('a fresh project grants no MCP calls to an unselected role that pins a genera
     s.corralId + ':researcher_role',
   ]);
 }, 120000);
+
+it('invokes the chosen installed skill on one request without changing the next request', async () => {
+  const s = await setup();
+  const entries = await s.call('/harness/entries');
+  const selected = entries.find((e: { name: string }) => e.name === 'corral-verification');
+  const invokedSkill = { resourceHash: selected.resourceHash, entry: selected.entry };
+  const messages: string[] = [];
+  s.fake.setResponses(
+    Array.from({ length: 2 }, () => async (context) => {
+      messages.push(JSON.stringify(context.messages));
+      return fauxAssistantMessage('Done.');
+    }),
+  );
+  const ask = (commandId: string, extra = {}) =>
+    s.raw('/runs/auto', {
+      schemaVersion: '0.1',
+      commandId,
+      sessionId: s.sessionId,
+      brief: 'Verify the result',
+      choice: { modelProfile: 'model-b' },
+      team: 'none',
+      mode: 'live',
+      ...extra,
+    });
+  const picked = await ask('picked_skill', { invokedSkill });
+  expect(picked.status).toBe(201);
+  await waitForProjection(
+    new InProcessTransport(s.server.coordinator),
+    picked.body.runId,
+    (p) => p.status === 'succeeded' || p.status === 'failed',
+  );
+  expect(messages.some((text) => text.includes('Corral skill (corral-verification)'))).toBe(true);
+  messages.length = 0;
+  const plain = await ask('plain_request');
+  await waitForProjection(
+    new InProcessTransport(s.server.coordinator),
+    plain.body.runId,
+    (p) => p.status === 'succeeded' || p.status === 'failed',
+  );
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).not.toContain('Corral skill (corral-verification)');
+  const missing = await ask('missing_skill', {
+    invokedSkill: { ...invokedSkill, resourceHash: '0'.repeat(64) },
+  });
+  expect(missing.body.receipt?.error?.code ?? missing.body.error?.code).toBe('CAPABILITY_DENIED');
+}, 30000);

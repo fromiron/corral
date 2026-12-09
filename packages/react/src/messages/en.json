@@ -177,6 +177,7 @@
     "connectionFailed": "Corral could not connect to this server. Check the connection, then try again.",
     "fillField": "Fill in this field.",
     "retryConnection": "Try again",
+    "reopenWorkspace": "Reopen workspace",
     "retry": "Try again"
   },
   "Shell": {
@@ -1272,6 +1273,18 @@
       "materializeFailed": "Could not create the branches: {message}",
       "doneApply": "Applied the branch changes to the worktree",
       "doneContinue": "Continued with the current worktree"
+    },
+    "doneToolConversation": "Allowed for this conversation: {call}",
+    "noRestorePoint": {
+      "git_unavailable": "Git is not available, so this call runs without a restore point.",
+      "capture_limit": "The folder is larger than a restore point can capture, so this call runs without a restore point."
+    },
+    "refusedAs": {
+      "APPROVAL_STALE": "This request had already closed. Nothing was applied.",
+      "STALE_CONTROL_REVISION": "The run changed in the meantime. Check the card and answer again.",
+      "TARGET_TERMINAL": "The run had already ended. Nothing was applied.",
+      "LIMIT_REACHED": "Too many requests just now. Answer again in a moment.",
+      "STORAGE_UNAVAILABLE": "Could not save. Answer again."
     }
   },
   "Inbox": {
@@ -1509,8 +1522,6 @@
     "rawReply": "Model call {no} · response text",
     "streaming": "Still streaming. Not final until the request finishes.",
     "gap": "Part of the stream was lost; the final reply replaces it.",
-    "allowedByMode": "Allowed by mode",
-    "allowedForRun": "Allowed for this run",
     "tool": {
       "requested": "Requested",
       "allowed": "Running",
@@ -1616,7 +1627,10 @@
     "adviceDirectiveUndelivered": "Advice was not delivered ({status})",
     "corralDirectiveAttached": "Corral's note was attached to a request",
     "corralDirectiveDispatched": "Corral's note was sent",
-    "corralDirectiveUndelivered": "Corral's note was not delivered ({status})"
+    "corralDirectiveUndelivered": "Corral's note was not delivered ({status})",
+    "toolAllowedConversation": "Tool call allowed for this conversation",
+    "toolAllowedRule": "Tool call allowed by a rule",
+    "toolAllowedTrust": "Tool call allowed as a trusted registration"
   },
   "RunReasons": {
     "run_requested": "The run was requested",
@@ -2936,6 +2950,18 @@
     "sidebarCollapseHint": "Click to collapse"
   },
   "Desktop": {
+    "cliSource": "App package: {path}",
+    "cliCommand": "corral command",
+    "addToPath": "Add to PATH",
+    "removeFromPath": "Remove from PATH",
+    "cliInstalled": "New terminals can run {command} → {target}.",
+    "cliRemoved": "Removed the connection from {command} to {target}.",
+    "cliPathChange": "Updated {path}.",
+    "cliConflict": "Another command already exists at {path}.",
+    "cliUnsupported": "Run {command} → {target} directly, or add {directory} to your shell’s PATH.",
+    "viewNotices": "View open-source notices",
+    "hideNotices": "Hide open-source notices",
+    "noticeFile": "Notice file",
     "conversation": "Conversation",
     "toLatest": "Jump to latest",
     "toLatestNew": "Jump to latest · New below",
@@ -3235,7 +3261,6 @@
       "accept_checks": "Accept edits & checks",
       "fieldLabel": "Permissions",
       "label": "Permissions for next request",
-      "defaultTip": "Permissions for next request: default policy",
       "legacy": "Default policy",
       "ask": "Ask",
       "accept_edits": "Accept edits",
@@ -3243,7 +3268,21 @@
       "legacyHint": "Use the saved approval policy. Existing runs keep their permissions.",
       "askHint": "Ask before edits and commands.",
       "accept_editsHint": "Allow permitted file edits; ask before commands.",
-      "autoHint": "Runs every action the tool policy permits, commands included, without asking."
+      "autoHint": "Runs every action the tool policy permits, commands included, without asking.",
+      "default": "Default",
+      "defaultHint": "Follows the project's default, then yours.",
+      "tip": "Permissions for next request: {value}",
+      "reload": "Read again",
+      "unread": "Could not read the permissions.",
+      "grants": "Allowed in this conversation",
+      "saveFailed": "Could not save the permissions",
+      "source": {
+        "request": "This request",
+        "conversation": "This conversation",
+        "project": "Project",
+        "personal": "My settings",
+        "builtin": "Corral"
+      }
     },
     "autoHarnessDefault": "Use defaults · project over personal",
     "requestOptions": "Request options",
@@ -4306,7 +4345,13 @@
       "count": "{count, plural, one {# checkpoint} other {# checkpoints}}",
       "current": "{label}, latest",
       "rewindHint": "{label}, press Enter to preview a restore"
-    }
+    },
+    "excluded": "{count, plural, one {# file is not restored} other {# files are not restored}}",
+    "excludedReason": {
+      "ambiguous": "Cannot be told apart from other changes",
+      "unfinished": "Written by a command that has not finished"
+    },
+    "excludedMore": "and {count} more"
   },
   "RunStatus": {
     "environment": "Environment",
@@ -6453,8 +6498,6 @@
     "requestFinished": "Response complete",
     "requestUnconfirmed": "Response completion not recorded",
     "stepDetails": "Details of {step}",
-    "allowedByMode": "Allowed by mode",
-    "allowedForRun": "Allowed for this run",
     "steps": "{count, plural, one {# step} other {# steps}}",
     "failedCount": "{count} failed",
     "logToggle": "Work log · {state}",
@@ -7997,5 +8040,90 @@
     "passed": "The value was passed",
     "declined": "The request was declined",
     "noLongerCurrent": "This request is no longer current. The value was not passed."
+  },
+  "Grants": {
+    "title": "Allowed in this conversation",
+    "unread": "Could not read what this conversation allows.",
+    "reload": "Read again",
+    "empty": "Nothing is allowed for this conversation",
+    "revoke": "Withdraw",
+    "revokeNamed": "Withdraw {what}",
+    "refused": {
+      "busy": "Too many requests just now. Withdraw it again in a moment.",
+      "storage": "Could not save. Withdraw it again.",
+      "failed": "Could not withdraw it. Withdraw it again."
+    },
+    "where": {
+      "execution": "This task",
+      "worktree": "Worktree",
+      "project_folder": "Original folder",
+      "preview": "Preview",
+      "project_tool": "Project tool",
+      "image_profile": "Image model",
+      "artifact": "Output"
+    }
+  },
+  "Permission": {
+    "label": "Permissions",
+    "source": {
+      "request": "chosen for this request",
+      "conversation": "chosen for this conversation",
+      "project": "project default",
+      "personal": "my default",
+      "builtin": "Corral default"
+    },
+    "asking": "Asking",
+    "basis": {
+      "approval": "Allowed by you",
+      "conversation_grant": "Allowed for this conversation",
+      "run_grant": "Allowed for this run",
+      "rule": "Allowed by a rule",
+      "trust": "Allowed as a trusted registration"
+    },
+    "detail": {
+      "approval": "You allowed this call once.",
+      "conversation_grant": "Reused what you allowed in Run #{number}.",
+      "conversation_grantEarlier": "Reused what you allowed in an earlier run.",
+      "run_grant": "Reused what you allowed earlier in this run.",
+      "rule": "This run's harness allowed it: {rules}.",
+      "ruleAt": "rule {rule} of policy {policy}",
+      "trust": "It is a trusted registration, so nothing was asked.",
+      "approvalConversation": "You allowed this for the conversation."
+    },
+    "reviewed": {
+      "repository": "Reviewed content · repository",
+      "personal": "Reviewed content · my registration"
+    },
+    "reason": {
+      "policy_denied": "A rule blocked it",
+      "approval_declined": "You declined it",
+      "mode_restricted": "Not available in this run's mode",
+      "trust_required": "Needs trust first",
+      "needs_working_copy": "Needs a worktree",
+      "invalid_arguments": "The arguments were not valid",
+      "tool_refused": "Not allowed",
+      "tool_target_changed": "The target changed",
+      "tool_capacity": "No capacity was free",
+      "tool_cancelled": "Cancelled",
+      "tool_timeout": "Timed out",
+      "tool_failed": "Could not finish",
+      "input_refused": "The input was refused",
+      "input_response_failed": "No usable response came back",
+      "input_cancelled": "The input was cancelled",
+      "input_timeout": "The input timed out",
+      "check_not_started": "The check could not start",
+      "check_capacity": "No capacity to run the check",
+      "termination_unconfirmed": "Could not confirm the process ended",
+      "unknown": "Could not finish"
+    }
+  },
+  "PermissionDefaults": {
+    "personalTitle": "Permissions for new conversations in trusted projects",
+    "projectTitle": "Permissions for this project's new conversations, while trusted",
+    "corral": "Corral default",
+    "followsCorral": "Follows Corral's default.",
+    "unread": "Could not read the default.",
+    "reload": "Read again",
+    "saveFailed": "Could not save the default."
   }
 }

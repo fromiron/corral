@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AutoModelChoice, ConversationGoalHead, ParsedGoalCommand } from '@corral/contracts';
-import type { CorralServer } from '@corral/server';
+import type { StudioConnection } from '@corral/server';
 import type { CliIO } from './index.ts';
 import { CliError } from './input.ts';
 
@@ -11,7 +11,8 @@ interface GoalSession {
 }
 
 export async function runGoal(
-  server: CorralServer,
+  studio: StudioConnection,
+  attached: boolean,
   command: ParsedGoalCommand,
   sessionId: string | undefined,
   choice: AutoModelChoice,
@@ -21,34 +22,11 @@ export async function runGoal(
 ): Promise<number> {
   if (!sessionId && command.kind !== 'set')
     throw new CliError('Use --session <id> to read or clear a conversation goal.');
-  const base = server.url + '/api/v1';
-  const login = await fetch(base + '/session', {
-    method: 'POST',
-    headers: { origin: server.url, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      token: new URLSearchParams(new URL(server.bootstrapUrl).hash.slice(1)).get('bootstrap'),
-    }),
-  });
-  if (!login.ok) throw new CliError('Could not open the local session.');
-  const headers = {
-    origin: server.url,
-    'content-type': 'application/json',
-    cookie: login.headers.get('set-cookie')!.split(';')[0]!,
-    'x-corral-csrf': login.headers.get('x-corral-csrf')!,
-  };
-  async function request<T>(path: string, body?: unknown): Promise<T> {
-    const r = await fetch(base + path, {
-      headers,
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
-    });
-    const value = (await r.json()) as T & {
-      receipt?: { error?: { code: string } };
-      error?: { code: string };
-    };
-    if (!r.ok || value.receipt?.error)
-      throw new CliError(value.receipt?.error?.code ?? value.error?.code ?? 'STORAGE_FAILURE');
-    return value;
-  }
+  const request = <T>(path: string, body?: unknown) =>
+    studio.http.json<T>(
+      path,
+      body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) },
+    );
   const id =
     sessionId ??
     (
@@ -85,8 +63,18 @@ export async function runGoal(
     while (session.goal?.goalId === started.runId && session.goal.phase !== 'stopped') {
       const run =
         session.goal.currentRunId &&
-        server.coordinator.getSnapshot(session.goal.currentRunId).projection;
+        (await studio.transport.getSnapshot(session.goal.currentRunId)).projection;
       if (io.signal.aborted || (run && run.status === 'awaiting_user')) {
+        if (attached && !io.signal.aborted) {
+          io.write(
+            JSON.stringify({
+              sessionId: id,
+              goal: session.goal,
+              runUrl: studio.origin + '/runs/' + session.goal.currentRunId,
+            }),
+          );
+          return 3;
+        }
         await control('stop_goal', session);
         io.write(JSON.stringify({ sessionId: id, goal: (await read()).goal }));
         return io.signal.aborted ? 130 : 3;

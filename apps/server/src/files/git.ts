@@ -34,6 +34,7 @@ export class GitError extends Error {
 }
 
 export interface GitResult {
+  truncated?: true;
   stdout: Buffer;
   stderr: string;
 }
@@ -44,6 +45,7 @@ export function git(
   options: {
     env?: Record<string, string>;
     maxBuffer?: number;
+    allowTruncatedStdout?: boolean;
     input?: Buffer;
     signal?: AbortSignal;
   } = {},
@@ -71,6 +73,15 @@ export function git(
       },
       (error, stdout, stderr) => {
         if (error) {
+          if (
+            options.allowTruncatedStdout &&
+            options.maxBuffer &&
+            stdout.length >= options.maxBuffer &&
+            (error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+          ) {
+            resolve({ stdout: stdout.subarray(0, options.maxBuffer), stderr: '', truncated: true });
+            return;
+          }
           const code = typeof error.code === 'number' ? error.code : null;
           const diagnostic = stderr.toString();
           const output = new GitReceiptOutput(cwd);

@@ -17,6 +17,7 @@ import {
   PreviewControlState,
   PreviewControlViewer,
 } from './preview-control.ts';
+import { DefineProjectTask, ProjectLifecycleCommand } from './project-lifecycle.ts';
 import { ProofBriefView, ReviewDecisionRequest, VisualScenarioConfig } from './proof-brief.ts';
 import {
   CreatePrReviewSessionRequest,
@@ -46,6 +47,16 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
+  'define-project-task.schema.json': [
+    DefineProjectTask,
+    'urn:corral:define-project-task:1',
+    'DefineProjectTask',
+  ],
+  'project-lifecycle-command.schema.json': [
+    ProjectLifecycleCommand,
+    'urn:corral:project-lifecycle-command:1',
+    'ProjectLifecycleCommand',
+  ],
   'resume-interrupted-work.schema.json': [
     ResumeInterruptedWork,
     'urn:corral:resume-interrupted-work:1',

@@ -14,6 +14,7 @@
   "dependencies": {
     "@corral/adapter-acp": "workspace:*",
     "@corral/adapter-pi": "workspace:*",
+    "@corral/client": "workspace:*",
     "@corral/contracts": "workspace:*",
     "@corral/core": "workspace:*",
     "@corral/local-intelligence": "workspace:*",
@@ -33,7 +34,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@corral/client": "workspace:*",
     "@types/node": "26.6.11",
     "@types/pngjs": "6.0.5"
   }

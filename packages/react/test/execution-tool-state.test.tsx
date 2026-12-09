@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { expect, it } from 'vitest';
 import { ExecutionToolGroup } from '../src/components/ExecutionTranscript.tsx';
+import { RunNumberContext } from '../src/components/ToolBasis.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
@@ -80,7 +81,7 @@ it.each([
               detail: null,
               resultRef: null,
               args: { command: 'npm test' },
-              allowedForRun: true,
+              basis: { kind: 'run_grant' },
             },
           ]}
         />
@@ -91,3 +92,97 @@ it.each([
     expect(first).not.toHaveTextContent(status);
   },
 );
+
+const call = (toolCallId: string, name: string) => ({
+  kind: 'tool' as const,
+  seq: 1,
+  toolCallId,
+  name,
+  status: 'finished' as const,
+  detail: null,
+  resultRef: null,
+  args: {},
+});
+
+it.each([
+  ['en', messages],
+  ['ko', ko],
+] as const)(
+  'an opened call says what it was allowed on in words, with the run it leans on (%s)',
+  (locale, words) => {
+    const { container } = render(
+      <IntlProvider locale={locale} messages={words} timeZone="UTC">
+        <RunNumberContext.Provider value={(runId) => (runId === 'run_origin' ? 2 : null)}>
+          <ExecutionToolGroup
+            tools={[
+              {
+                ...call('granted', 'run_command'),
+                basis: { kind: 'conversation_grant', originRunId: 'run_origin' },
+                reviewed: 'repository',
+              },
+              {
+                ...call('elsewhere', 'write_file'),
+                basis: { kind: 'conversation_grant', originRunId: 'run_unlisted' },
+              },
+              {
+                ...call('ruled', 'search'),
+                basis: { kind: 'rule', matches: [{ policyIndex: 0, ruleIndex: 1 }] },
+              },
+              call('by_mode', 'read_document'),
+            ]}
+          />
+        </RunNumberContext.Provider>
+      </IntlProvider>,
+    );
+    for (const row of screen.getAllByRole('button')) fireEvent.click(row);
+    const said = [...container.querySelectorAll('[data-tool-basis]')].map((node) =>
+      [...node.querySelectorAll('p')].map((line) => line.textContent),
+    );
+    expect(said).toEqual(
+      locale === 'en'
+        ? [
+            ['Reused what you allowed in Run #2.', 'Reviewed content · repository'],
+            ['Reused what you allowed in an earlier run.'],
+            ["This run's harness allowed it: rule 2 of policy 1."],
+          ]
+        : [
+            ['실행 #2에서 허용한 것을 다시 썼습니다.', '검토한 내용 · 저장소'],
+            ['앞선 실행에서 허용한 것을 다시 썼습니다.'],
+            ['이 실행의 하네스가 허용했습니다: 정책 1의 규칙 2.'],
+          ],
+    );
+    expect(screen.getByRole('button', { name: /^run_command/ })).toHaveTextContent(
+      words.Permission.basis.conversation_grant,
+    );
+    const byMode = screen.getByRole('button', { name: /^read_document/ });
+    for (const mark of Object.values(words.Permission.basis))
+      expect(byMode).not.toHaveTextContent(mark);
+    expect(container).not.toHaveTextContent('run_origin');
+  },
+);
+
+it('says why a call ended in words: a known reason, an unknown code, and an old record as written', () => {
+  const { container } = render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <ExecutionToolGroup
+        tools={[
+          { ...call('late', 'run_command'), status: 'failed', detail: 'tool_timeout' },
+          { ...call('new', 'search'), status: 'blocked', detail: 'reason_of_a_later_version' },
+          { ...call('old', 'write_file'), status: 'failed', detail: 'ENOENT: no such file' },
+          { ...call('asked', 'read_document'), status: 'requested', asking: true },
+        ]}
+      />
+    </IntlProvider>,
+  );
+  expect(screen.getByRole('button', { name: /^run_command/ })).toHaveTextContent(
+    `${messages.Transcript.tool.failed} · ${messages.Permission.reason.tool_timeout}`,
+  );
+  expect(screen.getByRole('button', { name: /^read_document/ })).toHaveTextContent(
+    messages.Permission.asking,
+  );
+  for (const row of screen.getAllByRole('button')) fireEvent.click(row);
+  expect(container).toHaveTextContent(messages.Permission.reason.unknown);
+  expect(container).toHaveTextContent('ENOENT: no such file');
+  expect(container).not.toHaveTextContent('tool_timeout');
+  expect(container).not.toHaveTextContent('reason_of_a_later_version');
+});

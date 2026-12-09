@@ -46,7 +46,8 @@ vi.mock('../pages/FilesViews.tsx', () => ({
 }));
 vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => <input aria-label="commit message" /> }));
 vi.mock('./CheckpointPanel.tsx', () => ({
-  CheckpointPanel: () => <input aria-label="checkpoint name" />,
+  CheckpointPanel: ({ copy = true }: { copy?: boolean }) =>
+    copy ? <input aria-label="checkpoint name" /> : <p>original folder checkpoints</p>,
 }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: ({
@@ -366,13 +367,14 @@ it('copies the address of the Brief reader from the more menu', async () => {
   expect(writeText).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}/review/session`);
 });
 
-it('shows only the setup on Checkpoints while there is no worktree, and keeps the sub-views and the Git view', async () => {
+it("shows the setup and only the original folder's checkpoints on Checkpoints while there is no worktree, and keeps the sub-views and the Git view", async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const checkpointForm = () => view.container.querySelector('input[aria-label="checkpoint name"]');
   await view.choose('Checkpoints.tab');
   expect(view.selected()).toBe('Checkpoints.tab');
   expect(view.container.textContent).toContain('copy preparation');
+  expect(view.container.textContent).toContain('original folder checkpoints');
   expect(checkpointForm()).toBeNull();
   expect(view.tabs()).toHaveLength(5);
   await view.choose('Git.title');

@@ -254,7 +254,7 @@ export class MeetingHandoffService {
       target.archivedAt ||
       target.meeting ||
       !this.db
-        .prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL')
+        .prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL AND deleted_at IS NULL')
         .get(target.projectId) ||
       this.deps.activeRun(target.sessionId) ||
       target.entries.some(
@@ -331,7 +331,9 @@ export class MeetingHandoffService {
           );
         if (
           !this.db
-            .prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL')
+            .prepare(
+              'SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL AND deleted_at IS NULL',
+            )
             .get(source.projectId)
         )
           throw new MeetingHandoffError('The project is archived.', 409);

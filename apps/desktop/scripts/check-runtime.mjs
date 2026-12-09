@@ -19,6 +19,11 @@ const contained = (file) => {
   return actual;
 };
 contained(process.execPath);
+const cli = contained(join(server, 'cli/src/main.js'));
+const help = spawnSync(process.execPath, [cli, '--help'], { cwd: tmpdir(), encoding: 'utf8' });
+assert.equal(help.status, 0, help.stderr);
+assert.match(help.stdout, /corral exec/);
+contained(join(runtime, 'apps/studio/dist/index.html'));
 const require = createRequire(join(server, 'package.json'));
 const resolved = (name) => contained(require.resolve(name));
 for (const name of [

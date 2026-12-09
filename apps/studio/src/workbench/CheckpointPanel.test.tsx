@@ -130,3 +130,91 @@ it('does not execute a restore whose preview has no changed files', async () => 
     await act(async () => root.unmount());
   }
 });
+
+// features/permission-surface.md "직접 모드": a direct plan says which files it leaves alone and
+// why, shows the real trees, and still sends the plan's own confirmation value back unchanged.
+it.each(['en', 'ko'] as const)(
+  'a direct restore plan lists the files it does not restore, with why (%s)',
+  async (locale) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const words = (
+      await import(`../../../../packages/react/src/messages/${locale}.json`, {
+        with: { type: 'json' },
+      })
+    ).default as typeof messages;
+    const restore = vi.fn(async () => ({}));
+    const item = {
+      checkpointId: 'before_request',
+      kind: 'before_run',
+      target: 'original',
+      state: 'ready',
+      tree: 'a'.repeat(40),
+      manifestHash: 'b'.repeat(64),
+      createdAt: '2026-10-27T00:00:00Z',
+      pinned: false,
+    };
+    const plan = {
+      target: 'original',
+      checkpointId: item.checkpointId,
+      manifestHash: item.manifestHash,
+      expectedTree: 'e'.repeat(64),
+      currentTree: 'c'.repeat(40),
+      targetTree: 'a'.repeat(40),
+      excludedPaths: [
+        { path: 'src/shared.ts', reason: 'ambiguous' },
+        { path: 'build/out.log', reason: 'unfinished' },
+      ],
+      excludedCounts: { ambiguous: 3, unfinished: 1 },
+      files: [{ path: 'src/own.ts', status: 'modified' }],
+    };
+    fixture.services = {
+      mode: 'server',
+      workspaces: {
+        checkpoints: async () => ({ checkpoints: [item], restores: [] }),
+        planCheckpointRestore: async () => plan,
+        restoreCheckpoint: restore,
+      },
+      repository: { getSession: async () => ({ entries: [] }) },
+    };
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const press = (label: string) =>
+      act(async () =>
+        [...container.querySelectorAll('button')]
+          .find((button) => button.textContent === label)
+          ?.click(),
+      );
+    try {
+      await act(async () =>
+        root.render(
+          <IntlProvider locale={locale} messages={words} timeZone="UTC">
+            <CheckpointPanel sessionId="session" copy={false} />
+          </IntlProvider>,
+        ),
+      );
+      const lanes = [...container.querySelectorAll('[data-testid="checkpoint-lane"]')];
+      expect(lanes).toHaveLength(1);
+      expect(lanes[0]?.textContent).toContain(words.Checkpoints.original);
+      expect(container.textContent).not.toContain(words.Checkpoints.capture);
+      await press(words.Checkpoints.preview);
+      const excluded = container.querySelector('[data-restore-excluded]');
+      expect(excluded?.textContent).toContain(
+        locale === 'en' ? '4 files are not restored' : '되돌리지 않는 파일 4개',
+      );
+      expect([...(excluded?.querySelectorAll('li') ?? [])].map((row) => row.textContent)).toEqual([
+        `${words.Checkpoints.excludedReason.ambiguous} · src/shared.ts`,
+        `${words.Checkpoints.excludedReason.unfinished} · build/out.log`,
+      ]);
+      expect(excluded?.textContent).toContain(locale === 'en' ? 'and 2 more' : '외 2개');
+      expect(container.textContent).toContain(`${'c'.repeat(8)} → ${'a'.repeat(8)}`);
+      expect(container.textContent).not.toContain('e'.repeat(8));
+      await press(words.Checkpoints.restoreOriginal);
+      expect(restore).toHaveBeenCalledExactlyOnceWith(
+        'session',
+        expect.objectContaining({ expectedTree: 'e'.repeat(64) }),
+      );
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);

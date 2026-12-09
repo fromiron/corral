@@ -152,6 +152,45 @@ describe('RunView execution tree', () => {
     }
   });
 
+  it('names the tool an approval is waited for, never the approval’s id', () => {
+    const base = projection();
+    const waiting = (approvalId: string) => ({
+      ...(base.executions.exec_r as RunProjection['executions'][string]),
+      status: 'waiting_approval' as const,
+      waitingOn: {
+        kind: 'approval' as const,
+        targetIds: [approvalId],
+        reasonCode: 'approval_requested',
+        since: '2026-10-18T00:00:00.000Z',
+        deadline: null,
+        required: true,
+      },
+    });
+    const { unmount } = renderView({
+      ...base,
+      executions: { ...base.executions, exec_r: waiting('appr_tool') },
+      toolCalls: {
+        call_1: { toolCallId: 'call_1', executionId: 'exec_r', name: 'run_command' },
+      } as never,
+      approvals: {
+        appr_tool: { approvalId: 'appr_tool', tool: { toolCallId: 'call_1' } },
+      } as never,
+    });
+    const reason = within(screen.getByTestId('execution-exec_r')).getByTestId('waiting-on');
+    expect(reason.textContent).toBe(
+      `${messages.Run.waiting.approval}: ${messages.Turn.tool.run_command}`,
+    );
+    unmount();
+    renderView({
+      ...base,
+      executions: { ...base.executions, exec_r: waiting('appr_output') },
+      approvals: { appr_output: { approvalId: 'appr_output' } } as never,
+    });
+    expect(
+      within(screen.getByTestId('execution-exec_r')).getByTestId('waiting-on').textContent,
+    ).toBe(messages.Run.waiting.approval);
+  });
+
   it('counts only the delegated tasks still open, and says no wait once all have ended', () => {
     const { unmount } = renderView();
     const reason = within(screen.getByTestId('execution-exec_r')).getByTestId('waiting-on');
