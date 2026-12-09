@@ -153,13 +153,14 @@ async function fixture(
   const signIn = () =>
     fetch(server.url + '/api/v1/session', {
       method: 'POST',
-      headers: { origin: server.url, 'content-type': 'application/json' },
+      headers: { origin: server.url, 'content-type': 'application/json', connection: 'close' },
       body: JSON.stringify({ token }),
     });
   let login = await signIn();
   const authenticated: typeof fetch = (url, init = {}) => {
     const headers = new Headers(init.headers);
     headers.set('origin', server.url);
+    headers.set('connection', 'close');
     headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
     headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
     return fetch(url, { ...init, headers });
