@@ -215,34 +215,26 @@ export function ComposerNotices({
       ) : null}
       {chips.length || draft.skill ? (
         <ul aria-label={tc('references')} className="flex flex-wrap gap-1">
-          {draft.skill ? (
-            <li className="flex max-w-full items-center gap-1 rounded-lg bg-subtle pl-2 text-caption">
-              <span className="truncate">{draft.skill.name}</span>
-              <Button
-                variant="ghost"
-                size="icon-compact"
-                aria-label={tc('removeSkill', { name: draft.skill.name })}
-                onClick={() => draft.setSkill(undefined)}
-              >
-                <X />
-              </Button>
-            </li>
-          ) : null}
-          {chips.map((item) => (
+          {[
+            ...(draft.skill ? [{ id: 'skill', label: draft.skill.name, reference: null }] : []),
+            ...chips.map((item) => ({ id: item.id, label: mentionLabel(item), reference: item })),
+          ].map(({ id, label, reference }) => (
             <li
-              key={item.id}
-              data-missing={missing.has(item.id) || undefined}
-              className={`flex max-w-full items-center gap-1 rounded-lg py-0.5 pr-0.5 pl-2 text-caption ${missing.has(item.id) ? 'bg-danger/10 text-danger line-through' : 'bg-subtle'}`}
+              key={id}
+              data-missing={missing.has(id) || undefined}
+              className={`flex max-w-full items-center gap-1 rounded-lg py-0.5 pr-0.5 pl-2 text-caption ${missing.has(id) ? 'bg-danger/10 text-danger line-through' : 'bg-subtle'}`}
             >
-              <span className="truncate font-mono" title={mentionLabel(item)}>
-                {mentionLabel(item)}
+              <span className="truncate font-mono" title={label}>
+                {label}
               </span>
-              {missing.has(item.id) ? <span className="sr-only">{tc('referenceGone')}</span> : null}
+              {missing.has(id) ? <span className="sr-only">{tc('referenceGone')}</span> : null}
               <Button
                 variant="ghost"
                 size="icon-compact"
-                aria-label={tc('removeReference', { label: mentionLabel(item) })}
-                onClick={() => onRemoveChip(item)}
+                aria-label={
+                  reference ? tc('removeReference', { label }) : tc('removeSkill', { name: label })
+                }
+                onClick={() => (reference ? onRemoveChip(reference) : draft.setSkill(undefined))}
               >
                 <X />
               </Button>
