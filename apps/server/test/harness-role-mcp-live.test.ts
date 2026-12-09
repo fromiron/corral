@@ -1102,11 +1102,24 @@ it('a fresh project grants no MCP calls to an unselected role that pins a genera
     sessionId: s.sessionId,
     mode: 'live',
   });
-  await waitForProjection(s.transport, run.runId, (p) =>
+  const events: RunEvent[] = [];
+  cleanup.push(s.transport.subscribe(run.runId, 0, { onEvent: (event) => events.push(event) }));
+  const settled = await waitForProjection(s.transport, run.runId, (p) =>
     ['succeeded', 'cancelled', 'failed'].includes(p.status),
   );
+  expect(settled.status).toBe('succeeded');
   const snapshot = s.server.coordinator.getRunSnapshot(run.runId)!.harnesses!.researcher_role!;
   expect(snapshot.allowedTools).not.toContain(alias);
   expect(snapshot.projectTools?.mcpServerIds ?? []).not.toContain(added.serverId);
+  expect(lifecycle(events, alias).map((event) => event.type)).toEqual([
+    'tool.requested',
+    'tool.blocked',
+  ]);
   expect(s.fixture.mcpCalls).toBe(0);
+  const usages = await s.call(
+    '/harness/projects/default/mcp-servers/' + added.serverId + '/usages',
+  );
+  expect(usages.map((usage: { id: string }) => usage.id)).toEqual([
+    s.corralId + ':researcher_role',
+  ]);
 }, 120000);

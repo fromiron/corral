@@ -1882,10 +1882,24 @@ it('keeps an inherited saved-team writer grant through a lead-only add, a fresh 
       (await s.repository.save({ definition, expectedDefinitionRevision: team.definitionRevision }))
         .ok,
     ).toBe(true);
+    const prior = await startBorrowedWriter(s, s.corralId, 'before_lead_add');
+    const previous = await s.allow(prior.runId);
+    s.cancel(prior.runId);
+    prior.child.release.open();
+    prior.lead.release.open();
+    await s.stop(prior.runId);
     const added = await addScopedMcp(s, endpoint.url, 'lead_binding', [
       { target: { kind: 'conversation_lead' }, allowTrustedNative: true },
     ]);
     expect(added.state).toBe('usable');
+    expect((await s.grantsIn(s.sessionId)).grants).toMatchObject([
+      { approvalId: previous.approvalId },
+    ]);
+    const revoked = await s.http(
+      s.path(s.sessionId) + '/' + prior.runId + '/' + previous.approvalId,
+      'DELETE',
+    );
+    expect(revoked.status).toBe(204);
     let origin: { approvalId: string; runId: string } | undefined;
     for (const commandId of ['mint_inherited', 'fresh_inherited', 'reopened_inherited']) {
       if (commandId === 'reopened_inherited') await s.reopen();

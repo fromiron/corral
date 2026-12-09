@@ -1316,8 +1316,15 @@ export class HarnessService {
       if (!saved) return null;
       const current = CorralDefinition.safeParse(JSON.parse(saved.definition_json));
       if (!current.success) return null;
+      const lead = definition.nodes.find((node) => node.id === definition.entryNodeId);
       const roles = borrowed
-        ? corralRoster(current.data, borrowed.inheritedHarness).roles
+        ? corralRoster(
+            current.data,
+            borrowed.inheritedHarness ??
+              (lead?.type === 'agent'
+                ? definition.roles.find((item) => item.id === lead.roleId)?.harness
+                : undefined),
+          ).roles
         : current.data.roles;
       const found = roles.find((item) => item.id === roleId);
       if (!found) return null;
