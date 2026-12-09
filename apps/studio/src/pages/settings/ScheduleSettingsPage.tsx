@@ -345,7 +345,7 @@ function ScheduleRow({
           }}
         />
       </SettingsRowActions>
-      <History scheduleId={schedule.id} latest={latest} revision={history} />
+      {open ? <History scheduleId={schedule.id} latest={latest} revision={history} /> : null}
       <Dialog open={confirming} onOpenChange={(next) => !next && setConfirming(false)}>
         <DialogContent className="p-6" showCloseButton={false} finalFocus={remove}>
           <DialogTitle>{t('deleteTitle', { name: schedule.title })}</DialogTitle>

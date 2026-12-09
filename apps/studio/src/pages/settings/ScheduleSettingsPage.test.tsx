@@ -306,6 +306,7 @@ it('pauses with the switch and still runs now, newest record first with its run 
   );
   await vi.waitFor(() => expect(view.toggle()?.getAttribute('aria-checked')).toBe('false'));
   expect(view.row()?.parentElement?.textContent).not.toContain('Next');
+  expect(view.server.calls.some((call) => call.path.includes('/occurrences'))).toBe(false);
   await act(async () => view.row()?.click());
   await vi.waitFor(() => expect(view.records()).toHaveLength(1));
   await view.press(words.runNow);
