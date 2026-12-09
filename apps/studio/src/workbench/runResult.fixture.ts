@@ -86,6 +86,9 @@ export function resultBundle(more: Partial<RunResultBundle> = {}): RunResultBund
     restorePoint: null,
     requestRestorePoints: [],
     integrations: [],
+    proposals: [],
+    recipeStopReason: null,
+    sessionReview: null,
     advice: [],
     ...more,
   };
