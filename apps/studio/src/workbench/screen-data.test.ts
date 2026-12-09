@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import {
+  ApiError,
   ConversationBranchesApi,
   HarnessApi,
   HttpSseTransport,
+  ProjectAutomationApi,
   ProjectClonesApi,
   WorkspacesApi,
 } from '@corral/client';
@@ -17,6 +19,11 @@ import { useCommitMessageProposal } from './commitMessageData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
 import { useProjectClones } from './projectCloneData.ts';
+import {
+  pullRequestReadFailure,
+  useProjectPullRequests,
+  useSessionPullRequest,
+} from './pullRequestData.ts';
 import { usePullRequestWatch, useSetPullRequestWatch } from './pullRequestWatchData.ts';
 import { useQueueSteering } from './queueSteeringData.ts';
 import { useRunRecovery } from './recoveryData.ts';
@@ -35,6 +42,7 @@ const services = {
   transport,
   workspaces: new WorkspacesApi(http),
   harnesses: new HarnessApi(http),
+  automation: new ProjectAutomationApi(http),
   goalHistory: transport.goalHistory.bind(transport),
   controlGoal: transport.controlGoal.bind(transport),
 };
@@ -434,4 +442,21 @@ it('exposes both a completed clone failure and the code for a refused clone star
     code: 'GIT_CLONE_DESTINATION_EXISTS',
   });
   expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toEqual(input);
+});
+
+it('retains the same GitHub sign-in state on a passive session, a filtered list and a refused remote read', async () => {
+  fetch.mockImplementation(async () => Response.json({ kind: 'gh_signed_out' }));
+  const session = await observe(() => useSessionPullRequest('s', 'passive'));
+  const project = await observe(() => useProjectPullRequests('p', 'review_requested'));
+  expect(session()).toMatchObject({ state: 'ready', value: { kind: 'gh_signed_out' } });
+  expect(project()).toMatchObject({ state: 'ready', value: { kind: 'gh_signed_out' } });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/v1/sessions/s/pull-request?passive=1',
+    '/api/v1/projects/p/pull-requests?filter=review_requested',
+  ]);
+  expect(
+    pullRequestReadFailure(
+      new ApiError(503, 'PULL_REQUEST_READ_FAILED', 'opaque', { reason: 'gh_signed_out' }),
+    ),
+  ).toBe('gh_signed_out');
 });
