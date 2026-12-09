@@ -47,6 +47,7 @@ export interface ContentScope {
   baseTree?: string;
   reviewTree?: string;
   reviewOrigin?: boolean;
+  independentReview?: boolean;
   arm?: string;
 }
 export interface ContentDecision {

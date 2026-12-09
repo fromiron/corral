@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
+  GitCommitMessageProposalRequest,
   GitDiff,
   GitDiffRequest,
   GitFileSide,
@@ -156,6 +157,15 @@ async function headOid(root: string, env: Environment) {
     if (error instanceof GitError && error.code === 1) return null;
     throw error;
   }
+}
+
+export async function assertGitRevision(
+  root: string,
+  expect: GitCommitMessageProposalRequest['expect'],
+) {
+  const env = await environment(root);
+  const [head, index] = await Promise.all([headOid(root, env), indexHash(root, env)]);
+  if (head !== expect.head || index !== expect.indexHash) throw conflict();
 }
 
 async function status(root: string, env: Environment) {
