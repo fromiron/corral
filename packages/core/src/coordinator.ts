@@ -4577,25 +4577,20 @@ export class Coordinator {
         artifactVersionId: artifact.artifactVersionId,
         text: this.store.getArtifactText(run.runId, artifact.artifactVersionId) ?? '',
       }));
+    const inputs = [...original.inputs, ...results];
+    if (instruction !== undefined)
+      inputs.push({
+        name: 'restart_instruction',
+        kind: 'run_input',
+        artifactVersionId: null,
+        text: instruction,
+      });
     const prepared = this.prepareExecution(run, {
       ...spec,
       taskId,
       previousExecutionId,
       attemptNo: previous.attemptNo + 1,
-      ...(instruction === undefined
-        ? { inputs: [...original.inputs, ...results] }
-        : {
-            given: [
-              ...spec.given,
-              ...results,
-              {
-                name: 'restart_instruction',
-                kind: 'run_input' as const,
-                artifactVersionId: null,
-                text: instruction,
-              },
-            ],
-          }),
+      inputs,
     });
     for (const draft of prepared.drafts)
       if (draft.type === 'task.attempt_assigned')
@@ -7373,7 +7368,7 @@ export class Coordinator {
     // Some pinned Outputs have been inlined. Their strict decision-to-candidate mapping is
     // already on the run snapshot, and the decision binding identifies its actual reviewer.
     const requiredSources = new Set<string>();
-    if (role.outputContract === 'review' && run.snapshot.requiredReviewSources) {
+    if (!spec.inputs && role.outputContract === 'review' && run.snapshot.requiredReviewSources) {
       for (const decision of definition.nodes) {
         if (
           decision.type !== 'decision' ||
@@ -7536,6 +7531,7 @@ export class Coordinator {
       : undefined;
     const recipe = recipeLoop ? run.recipes.get(recipeLoop) : undefined;
     if (
+      !spec.inputs &&
       recipe &&
       !item &&
       (node.id === recipe.recipe.candidateNodeId || role.id === recipe.recipe.evaluatorRoleId)

@@ -328,7 +328,10 @@ type NavigationRead = {
   response: Promise<() => Response>;
 };
 
-const navigationReads = new WeakMap<HttpOptions, Map<string, NavigationRead>>();
+const navigationReads = new WeakMap<
+  HttpOptions,
+  WeakMap<typeof fetch, Map<string, NavigationRead>>
+>();
 const navigationPath =
   /^\/(?:projects|corrals|runs|terminals\/attention|sessions(?:\/[^/?]+(?:\/(?:worktree|terminals))?)?|projects\/[^/?]+\/(?:workspace|inbox))$/;
 
@@ -350,9 +353,15 @@ export class Http {
 
   constructor(options: HttpOptions) {
     this.baseUrl = options.baseUrl.replace(/\/$/, '');
-    this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
-    this.pending = navigationReads.get(options) ?? new Map();
-    navigationReads.set(options, this.pending);
+    const transport = options.fetch ?? globalThis.fetch;
+    this.fetchImpl = transport === globalThis.fetch ? transport.bind(globalThis) : transport;
+    let pools = navigationReads.get(options);
+    if (!pools) {
+      pools = new WeakMap();
+      navigationReads.set(options, pools);
+    }
+    this.pending = pools.get(transport) ?? new Map();
+    pools.set(transport, this.pending);
   }
 
   async request(path: string, init: RequestInit = {}): Promise<Response> {
