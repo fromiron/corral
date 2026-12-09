@@ -6678,12 +6678,9 @@ export class Coordinator {
         return decision.branch;
       },
       loopCheck: (loopId, no) => {
-        const id = run.rounds.get(loopId)?.iterationId;
-        const prior = id ? run.repeatChecks.get(id) : undefined;
-        if (id && prior) {
-          run.repeatChecks.delete(id);
-          return prior;
-        }
+        const round = run.rounds.get(loopId);
+        const prior = round?.no === no ? run.repeatChecks.get(round.iterationId) : undefined;
+        if (prior) return prior;
         return this.loopCheck(run, loopId, no);
       },
       finalize: async (outputNodeId) => this.finalizeOutput(run, outputNodeId),
@@ -6938,6 +6935,7 @@ export class Coordinator {
         const round = run.rounds.get(loopId);
         if (round?.no !== no) throw new Error(`Loop ${loopId} round ${no} is not open`);
         this.commit(run, [this.roundFinished(run, loopId, round.iterationId, outcome)]);
+        run.repeatChecks.delete(round.iterationId);
         run.rounds.delete(loopId);
         // Another round of this entry follows only a revise; anything else leaves the Loop.
         if (outcome !== 'revise') run.loopEntries.delete(loopId);
@@ -6946,6 +6944,8 @@ export class Coordinator {
     return {
       ...callbacks,
       decide: (nodeId, iteration, arm) => {
+        if (iteration && run.rounds.get(iteration.loopId)?.no !== iteration.no)
+          return Promise.resolve(null);
         const key = hashOf([
           nodeId,
           iteration,

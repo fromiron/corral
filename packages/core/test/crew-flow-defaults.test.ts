@@ -298,6 +298,7 @@ function setup(
       ? {
           runner: {
             run(plan, callbacks, signal) {
+              let previousReview: Parameters<typeof callbacks.decide> | undefined;
               return walkPlan(
                 plan,
                 {
@@ -305,11 +306,18 @@ function setup(
                   async decide(...args) {
                     if (!['decision', 'review_decision'].includes(args[0]))
                       return callbacks.decide(...args);
+                    if (args[0] === 'review_decision' && args[1]?.no === 1) previousReview = args;
                     const [first] = await Promise.all([
                       callbacks.decide(...args),
                       callbacks.decide(...args),
                     ]);
                     return first;
+                  },
+                  async loopEntered(...args) {
+                    await callbacks.loopEntered(...args);
+                    if (args[0] === 'review_loop' && args[1] === 2 && previousReview) {
+                      expect(await callbacks.decide(...previousReview)).toBeNull();
+                    }
                   },
                   async joined(...args) {
                     if (site === 'isolated_join')
