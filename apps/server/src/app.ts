@@ -104,6 +104,8 @@ import {
   parseWorkspaceConfig,
   pendingInteractions,
   planRun,
+  queuedSessionCommandId,
+  queueEntryRevision,
   RetiredArchiveFormat,
   redactCredentialsAndPaths,
   routeAdvisorOf,
@@ -785,6 +787,13 @@ async function createCorralServer(
   const acpPaths = [...(options.acpReviewer?.snapshotPaths ?? [])];
   const permissionSettings = new PermissionSettings(db, files);
   const coordinator = new Coordinator({
+    queueSteering: {
+      readSession: (id) => corrals.session(id),
+      writeSession: (session) => {
+        corrals.saveSession({ ok: true, session });
+      },
+      startPending: (id) => autoRequests.has(id),
+    },
     permissionDefaults: permissionSettings.defaults,
     comparisonPermission: permissionSettings.comparisonPermission,
     onRunEnded: (runId) => {
@@ -2542,6 +2551,7 @@ async function createCorralServer(
     signal: AbortSignal,
     controller: AbortController,
     preparedModels?: Record<string, ModelProfileSnapshot>,
+    queued?: { entryId: string; entryRevision: string },
   ): Promise<
     | { ok: false; code: ErrorCode; message: string; owner?: CommandError['owner'] }
     | { ok: true; result: AutoResult; resend: boolean }
@@ -2557,8 +2567,28 @@ async function createCorralServer(
     let sessionCriteria: string[] | undefined;
     let sessionAdvisor: WorkSession['advisor'];
     if (!resend) {
-      const session = await corrals.getSession(body.sessionId);
+      const session = corrals.session(body.sessionId);
       if (!session) return { ok: false, code: 'TARGET_NOT_FOUND', message: 'no such session' };
+      const queueEntry = queued
+        ? session.entries.find((entry) => entry.entryId === queued.entryId)
+        : session.entries.find(
+            (entry) =>
+              entry.steering && queuedSessionCommandId(session.sessionId, entry) === body.commandId,
+          );
+      if (
+        queueEntry?.steering?.status === 'accepted' ||
+        queueEntry?.steering?.status === 'delivered' ||
+        (queued &&
+          (!queueEntry ||
+            queueEntry.state !== 'queued' ||
+            queueEntry.steering?.status === 'delivery_unknown' ||
+            queueEntryRevision(queueEntry) !== queued.entryRevision))
+      )
+        return {
+          ok: false,
+          code: 'REVISION_CONFLICT',
+          message: 'The queued entry changed before start.',
+        };
       if (session.meeting)
         return {
           ok: false,
@@ -2679,7 +2709,7 @@ async function createCorralServer(
             run.sessionId === sessionId &&
             coordinator.findSnapshot(run.runId)?.projection.directives[directiveId] !== undefined,
         )?.runId ?? null,
-    start: async (request) => {
+    start: async (request, queued) => {
       if (queueClosed) return { ok: false, code: 'CANCELLED' };
       const controller = new AbortController();
       queueStarts.add(controller);
@@ -2687,6 +2717,8 @@ async function createCorralServer(
         { ...request, schemaVersion: SCHEMA_VERSION },
         controller.signal,
         controller,
+        undefined,
+        queued,
       ).finally(() => queueStarts.delete(controller));
       if (!started.ok) return { ok: false, code: started.code };
       return {
@@ -4130,7 +4162,9 @@ async function createCorralServer(
     async (request, reply) => {
       await sessionTriage.refresh(request.params.sessionId);
       const session = await corrals.getSession(request.params.sessionId);
-      return session ?? fail(reply, 'TARGET_NOT_FOUND', 'no such session');
+      if (!session) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
+      const offers = coordinator.queueSteeringOffers(session);
+      return offers ? { ...session, queueSteeringOffers: offers } : session;
     },
   );
   app.patch<{ Params: { sessionId: string } }>(

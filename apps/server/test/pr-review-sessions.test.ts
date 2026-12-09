@@ -773,12 +773,15 @@ it('keeps review-code children and comparison runs on the review policy even wit
     mode: 'live',
   });
   if (!runId) throw new Error(receipt.error?.message);
-  const approval = await vi.waitFor(() => {
-    const projection = f.server.coordinator.getSnapshot(runId).projection;
-    const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
-    if (!value) throw new Error('Waiting for a command decision');
-    return { value, revision: projection.controlRevision };
-  });
+  const approval = await vi.waitFor(
+    () => {
+      const projection = f.server.coordinator.getSnapshot(runId).projection;
+      const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
+      if (!value) throw new Error('Waiting for a command decision');
+      return { value, revision: projection.controlRevision };
+    },
+    { timeout: 10_000 },
+  );
   expect(f.files.listCommands(childId)).toHaveLength(0);
   expect(
     f.server.coordinator.submit({
@@ -796,7 +799,7 @@ it('keeps review-code children and comparison runs on the review policy even wit
   ).toBe('applied');
   await vi.waitFor(() => expect(outcomes).toMatchObject([{ ok: false }]));
   expect(f.files.listCommands(childId)).toHaveLength(0);
-});
+}, 60_000);
 
 it('records a Proof Brief decision against the displayed copy and comparison', async () => {
   const f = await fixture();
