@@ -74,10 +74,11 @@ type Listed = Linked & { triage?: { settled?: unknown } | null };
 export function projectSessions<P extends { projectId: string }, T extends Listed>(
   projects: readonly P[],
   sessions: readonly T[],
+  keepSettled?: (session: T) => boolean,
 ) {
   const groups = new Map<string, T[]>();
   for (const session of sessions) {
-    if (session.triage?.settled) continue;
+    if (session.triage?.settled && !keepSettled?.(session)) continue;
     const group = groups.get(session.projectId) ?? [];
     group.push(session);
     groups.set(session.projectId, group);

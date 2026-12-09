@@ -2440,6 +2440,12 @@
     }
   },
   "Sessions": {
+    "markRead": "읽음으로 표시",
+    "markUnread": "읽지 않음으로 표시",
+    "settle": "정리",
+    "undoSettle": "되돌리기",
+    "settledStatus": "정리됨",
+    "moveToActive": "활성 목록으로 이동",
     "titleActions": {
       "regenerate": "제목 다시 만들기",
       "pending": "제목 만드는 중…",
@@ -3007,6 +3013,17 @@
     "sidebarProjects": "프로젝트",
     "sidebarResizeHint": "드래그하거나 방향키로 너비 조절",
     "sidebarCollapseHint": "클릭하여 접기"
+  },
+  "RunNotifications": {
+    "title": "실행 완료 알림",
+    "off": "끔",
+    "notifications": "알림만",
+    "sound": "소리만",
+    "both": "알림과 소리",
+    "denied": "브라우저 설정에서 알림을 허용하세요.",
+    "unsupported": "여기서는 알림을 사용할 수 없습니다. 소리만 선택할 수 있습니다.",
+    "succeeded": "실행 완료",
+    "failed": "실행 실패"
   },
   "Desktop": {
     "cliSource": "앱 패키지: {path}",

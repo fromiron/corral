@@ -83,16 +83,22 @@ import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
 import { useSettingsNavigation, workHref } from './navigation.ts';
 import {
+  completionBody,
+  completionHref,
   inboxNotificationTargets,
   type NotificationTarget,
   notificationDestination,
+  notificationSound,
+  presentRunCompletion,
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 import { navigateFromOutside } from './panel/historyActions.ts';
 import { changePreferences, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
+import { playCompletionAudio, unlockCompletionAudio } from './runCompletionAudio.ts';
 import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
+import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
 import {
   needsYouCount,
@@ -101,6 +107,11 @@ import {
   uncertainSessionTerminal,
 } from './sessionList.ts';
 import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
+import {
+  useRunNotifications,
+  useSessionSidebar,
+  useSessionUndoRevisions,
+} from './useConversationSignals.ts';
 import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
@@ -111,15 +122,57 @@ const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal'
 export function useCorralSidebar() {
   const { repository, transport, workspaces, terminals } = useServices();
   const td = useTranslations('Desktop');
+  const tn = useTranslations('RunNotifications');
+  const tp = useTranslations('Projects');
   const failureText = useFailureText();
   const navigate = useNavigate();
   const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
   const current = useCurrentProject();
+  const sidebarReading = useSessionSidebar();
+  const sidebarKey = useRef<string | null>(null);
+  if (sidebarReading.value)
+    sidebarKey.current = JSON.stringify(
+      sidebarReading.value.map(({ sessionId, revision, readState }) => [
+        sessionId,
+        revision,
+        readState.openedAt,
+        readState.seenRunId,
+        readState.latestRunId,
+      ]),
+    );
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [corrals, setCorrals] = useState<CorralSummary[]>([]);
   const [sessions, setSessions] = useState<WorkSession[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
+  const soundEnabled = useRef(false);
+  const { settings: completionSetting } = useRunNotifications(
+    typeof workspaces?.runCompletions === 'function' ? workspaces : null,
+    (fact, mode) => {
+      void presentRunCompletion(fact, mode, {
+        labels: { succeeded: tn('succeeded'), failed: tn('failed') },
+        focused: () => document.visibilityState === 'visible' && document.hasFocus(),
+        name: async () => {
+          const session =
+            sessions.find((s) => s.sessionId === fact.sessionId) ??
+            (await repository.getSession(fact.sessionId));
+          if (!session || session.archivedAt) return null;
+          const project =
+            projects.find((p) => p.projectId === session.projectId) ??
+            (await repository.listProjects()).find((p) => p.projectId === session.projectId);
+          return completionBody(session, project && projectName(project, tp('defaultName')));
+        },
+        open: (target) => {
+          window.focus();
+          void navigateFromOutside(navigate as never, completionHref(target));
+        },
+        play: (outcome) => void playCompletionAudio(outcome, () => soundEnabled.current),
+        native: desktop?.notify.bind(desktop),
+      }).catch(() => {});
+    },
+  );
+  const sound = notificationSound(completionSetting?.mode);
+  soundEnabled.current = sound;
   const [inbox, setInbox] = useState(0);
   const [waiting, setWaiting] = useState<readonly string[]>([]);
   const [terminalAttention, setTerminalAttention] = useState<InboxItemView[]>([]);
@@ -139,10 +192,9 @@ export function useCorralSidebar() {
       try {
         if ('error' in result) throw result.error;
         const latestRuns = result.runs;
-        const [items, terminalItems, triage] = await Promise.all([
+        const [items, terminalItems] = await Promise.all([
           workspaces?.inbox(current).catch(() => null) ?? Promise.resolve(null),
           terminals?.attention().catch(() => null) ?? Promise.resolve([]),
-          workspaces?.sessionSidebar?.().catch(() => null) ?? Promise.resolve(null),
         ]);
         const nextRunKey = latestRuns
           .map((run) => `${run.runId}:${run.status}`)
@@ -160,17 +212,7 @@ export function useCorralSidebar() {
               ]),
             )
           : attentionKey;
-        const nextTriageKey = triage
-          ? JSON.stringify(
-              triage.map(({ sessionId, revision, readState }) => [
-                sessionId,
-                revision,
-                readState.openedAt,
-                readState.seenRunId,
-                readState.latestRunId,
-              ]),
-            )
-          : triageKey;
+        const nextTriageKey = sidebarKey.current;
         if (
           force ||
           nextRunKey !== runKey ||
@@ -218,29 +260,36 @@ export function useCorralSidebar() {
     return watcher.dispose;
   }, [repository, transport, workspaces, terminals, current, href, version, td, failureText]);
   useEffect(() => {
-    if (!desktop?.onNotification || !workspaces) return;
+    if (sound) {
+      window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
+      window.addEventListener('keydown', unlockCompletionAudio, { once: true });
+    }
     let version = 0;
-    const off = desktop.onNotification((target) => {
-      const request = ++version;
-      void notificationDestination(target, {
-        getSession: (id) => repository.getSession(id),
-        inbox: (id) => workspaces.inbox(id),
-      })
-        .then(async (to) => {
-          if (!to || request !== version) return;
-          // An OS notification is an address from outside the app (features/session-panel.md).
-          await navigateFromOutside(navigate as never, to);
-          if (request !== version || target.kind !== 'decision' || !target.runId) return;
-          // Existing compact run views own the response form and its initial focus.
-          document.querySelector<HTMLElement>(`[data-run-response="${target.runId}"]`)?.focus();
+    const off =
+      workspaces &&
+      desktop?.onNotification?.((target) => {
+        const request = ++version;
+        void notificationDestination(target, {
+          getSession: (id) => repository.getSession(id),
+          inbox: (id) => workspaces.inbox(id),
         })
-        .catch(() => {});
-    });
+          .then(async (to) => {
+            if (!to || request !== version) return;
+            // An OS notification is an address from outside the app (features/session-panel.md).
+            await navigateFromOutside(navigate as never, to);
+            if (request !== version || target.kind !== 'decision' || !target.runId) return;
+            // Existing compact run views own the response form and its initial focus.
+            document.querySelector<HTMLElement>(`[data-run-response="${target.runId}"]`)?.focus();
+          })
+          .catch(() => {});
+      });
     return () => {
       version++;
-      off();
+      off?.();
+      window.removeEventListener('pointerdown', unlockCompletionAudio);
+      window.removeEventListener('keydown', unlockCompletionAudio);
     };
-  }, [repository, workspaces, navigate]);
+  }, [repository, workspaces, navigate, sound]);
   return {
     projects,
     corrals,
@@ -302,7 +351,8 @@ export const Sidebar = memo(function Sidebar({
   const ago = useSessionAge();
   const profiles = useModelProfiles();
   const connected = Boolean(profiles?.some((p) => p.available));
-  const { repository, mode, live, sessionDeletion, leaveDemo } = useServices();
+  const { repository, mode, live, sessionDeletion, leaveDemo, workspaces } = useServices();
+  const undoRows = useSessionUndoRevisions(workspaces);
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -344,14 +394,18 @@ export const Sidebar = memo(function Sidebar({
       | { kind: 'session'; session: WorkSession; depth: number }
       | { kind: 'empty'; id: string }
     )[] = [];
-    for (const { project, sessions } of projectSessions(model.projects, model.sessions)) {
+    for (const { project, sessions } of projectSessions(
+      model.projects,
+      model.sessions,
+      (s) => undoRows?.get(s.sessionId) === s.revision,
+    )) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
       for (const { session, depth } of sessions) result.push({ kind: 'session', session, depth });
       if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
     }
     return result;
-  }, [model.projects, model.sessions, collapsed]);
+  }, [model.projects, model.sessions, collapsed, undoRows]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -509,8 +563,28 @@ export const Sidebar = memo(function Sidebar({
       {projectActions.menu(model.projects.find((project) => project.projectId === projectId))}
     </>
   );
+  const signalActions = (session: WorkSession, working: boolean, menu = false) =>
+    workspaces && (
+      <SidebarConversationActions
+        api={workspaces}
+        session={session}
+        working={working}
+        menu={menu}
+        onError={(e) => setError(failureText(e))}
+        focusAction={() =>
+          requestAnimationFrame(() =>
+            list.current
+              ?.querySelector<HTMLElement>(
+                `[data-session-row="${session.sessionId}"] [data-settle-action]`,
+              )
+              ?.focus(),
+          )
+        }
+      />
+    );
   const sessionItems = (session: WorkSession, working: boolean) => (
     <>
+      {signalActions(session, working, true)}
       <MenuItem onClick={() => setEditing(session)}>{t('rename')}</MenuItem>
       <MenuItem disabled={busy} onClick={() => void update(session, { pinned: !session.pinned })}>
         {session.pinned ? ts('unpin') : ts('pin')}
@@ -939,6 +1013,13 @@ export const Sidebar = memo(function Sidebar({
                             !model.waiting.includes(session.sessionId) &&
                             Boolean(presence && CALM.has(presence.kind));
                           const seen = !session.readState?.unread;
+                          const unreadDot =
+                            !seen &&
+                            presence?.kind === 'succeeded' &&
+                            !working &&
+                            !terminal &&
+                            !model.waiting.includes(session.sessionId);
+                          const retained = undoRows?.get(session.sessionId) === session.revision;
                           return (
                             <SidebarMenuSubItem
                               key={item.key}
@@ -967,6 +1048,10 @@ export const Sidebar = memo(function Sidebar({
                                 className={cn(
                                   SESSION_ROW[size.variant],
                                   'items-start py-1 [&>svg]:mt-0.5',
+                                  workspaces &&
+                                    (retained
+                                      ? 'pr-24'
+                                      : 'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16'),
                                 )}
                                 icon={session.meeting ? Users : MessageCircle}
                                 render={
@@ -991,9 +1076,8 @@ export const Sidebar = memo(function Sidebar({
                                       !(calm && seen) && 'text-foreground',
                                     )}
                                     style={{
-                                      fontVariationSettings: active
-                                        ? fontWeights.semibold
-                                        : fontWeights.normal,
+                                      fontVariationSettings:
+                                        active || !seen ? fontWeights.semibold : fontWeights.normal,
                                     }}
                                   >
                                     {session.title}
@@ -1009,19 +1093,33 @@ export const Sidebar = memo(function Sidebar({
                                       body says it (docs/specs/features/presence.md). The slot
                                       stays without a mark, so the time never moves. */}
                                     <span className="mr-1.5 inline-flex align-middle">
-                                      <PresenceMark presence={presence} />
+                                      {unreadDot ? (
+                                        <span
+                                          className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
+                                          aria-hidden="true"
+                                        >
+                                          <span
+                                            data-unread-dot=""
+                                            className="size-1.5 rounded-full bg-foreground"
+                                          />
+                                        </span>
+                                      ) : (
+                                        <PresenceMark presence={presence} />
+                                      )}
                                     </span>
                                     {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
                                     {ago(session.updatedAt)}
                                   </span>
-                                  {calm && !seen ? (
-                                    <span className="sr-only">{ts('unread')}</span>
+                                  {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
+                                  {retained ? (
+                                    <span className="sr-only">{ts('settledStatus')}</span>
                                   ) : null}
                                 </span>
                                 {session.pinned ? (
                                   <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
                                 ) : null}
                               </SidebarMenuSubButton>
+                              {signalActions(session, working)}
                               <Menu
                                 open={openMenu === session.sessionId}
                                 onOpenChange={(open) =>

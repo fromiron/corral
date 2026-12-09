@@ -5,7 +5,7 @@ import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../desktop/src/browser-bridge.ts';
 import type { CliPathReceipt } from '../../desktop/src/cli-path.ts';
 import type { EditorBridge } from '../../desktop/src/editor-bridge.ts';
-import type { NotificationTarget } from './workbench/notifications.ts';
+import type { DesktopNotificationTarget } from './workbench/notifications.ts';
 import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
 
 interface DesktopInfo {
@@ -50,8 +50,8 @@ interface DesktopBridge extends PreviewBridge {
   theme(dark: boolean): Promise<void>;
   /** Native menus and dialogs follow the app's language (#84); absent in older shells. */
   locale?(value: 'en' | 'ko'): Promise<void>;
-  notify(title: string, body: string, target?: NotificationTarget): Promise<boolean>;
-  onNotification?(callback: (target: NotificationTarget) => void): () => void;
+  notify(title: string, body: string, target?: DesktopNotificationTarget): Promise<boolean>;
+  onNotification?(callback: (target: DesktopNotificationTarget) => void): () => void;
   badge(count: number): Promise<void>;
   /** Menu commands by name; returns the unsubscribe function. */
   onCommand(callback: (id: string) => void): () => void;

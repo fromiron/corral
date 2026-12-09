@@ -25,7 +25,7 @@ export function useSessionSidebar(projectId?: string, revision: number | string 
   return useWorkspaceReading(
     ['session-sidebar', projectId ?? ''],
     JSON.stringify([revision, projectVersion]),
-    () => serverResult(workspaces?.sessionSidebar(projectId)),
+    () => serverResult(workspaces?.sessionSidebar?.(projectId)),
     () => true,
   );
 }
@@ -93,16 +93,21 @@ const subscribeUndo = (listener: () => void) => {
   };
 };
 function updateUndo(api: SettleApi, id: string, rev: number | undefined) {
-  let tokens = undos.get(api);
-  if (!tokens) {
-    tokens = new Map();
-    undos.set(api, tokens);
-  }
+  const tokens = new Map(undos.get(api));
   if (rev === undefined) tokens.delete(id);
   else tokens.set(id, rev);
+  undos.set(api, tokens);
   for (const listener of listeners) listener();
   projectsChanged();
 }
+export function useSessionUndoRevisions(api: SettleApi | null) {
+  return useSyncExternalStore(
+    subscribeUndo,
+    () => (api ? undos.get(api) : undefined),
+    () => undefined,
+  );
+}
+
 export function useSessionSettle(api: SettleApi, sessionId: string, revision: number) {
   const token = useSyncExternalStore(
     subscribeUndo,
@@ -147,7 +152,7 @@ export type RunNotificationDelivery = (
   mode: Exclude<RunNotificationMode, 'off'>,
 ) => void;
 const settingsChanged = 'corral:run-notification-settings';
-function notificationStore(api: NotifyApi, deliver?: RunNotificationDelivery) {
+function notificationStore(api: NotifyApi | null, deliver?: RunNotificationDelivery) {
   let current: { settings: RunNotificationSettings | null; error: Error | null } = {
     settings: null,
     error: null,
@@ -165,7 +170,7 @@ function notificationStore(api: NotifyApi, deliver?: RunNotificationDelivery) {
     snapshot: () => current,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      if (!watch)
+      if (api && !watch)
         watch = watchRefresh(
           async (active) => {
             const issued = generation;
@@ -201,7 +206,7 @@ function notificationStore(api: NotifyApi, deliver?: RunNotificationDelivery) {
     },
     refresh: () => watch?.refresh(),
     async save(mode: RunNotificationMode) {
-      if (!current.settings)
+      if (!api || !current.settings)
         throw new ApiError(409, 'REVISION_CONFLICT', 'Read the notification setting first');
       try {
         const saved = await api.setRunNotificationMode(mode, current.settings.revision);
@@ -216,7 +221,7 @@ function notificationStore(api: NotifyApi, deliver?: RunNotificationDelivery) {
     },
   };
 }
-export function useRunNotifications(api: NotifyApi, onFact?: RunNotificationDelivery) {
+export function useRunNotifications(api: NotifyApi | null, onFact?: RunNotificationDelivery) {
   const receiver = useRef(onFact);
   receiver.current = onFact;
   const listening = !!onFact;

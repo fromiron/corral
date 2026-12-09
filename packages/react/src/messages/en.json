@@ -2440,6 +2440,12 @@
     }
   },
   "Sessions": {
+    "markRead": "Mark read",
+    "markUnread": "Mark unread",
+    "settle": "Settle",
+    "undoSettle": "Undo",
+    "settledStatus": "Settled",
+    "moveToActive": "Move to active",
     "titleActions": {
       "regenerate": "Regenerate title",
       "pending": "Regenerating…",
@@ -3007,6 +3013,17 @@
     "sidebarProjects": "Projects",
     "sidebarResizeHint": "Drag or use arrow keys to resize",
     "sidebarCollapseHint": "Click to collapse"
+  },
+  "RunNotifications": {
+    "title": "Run completion alerts",
+    "off": "Off",
+    "notifications": "Notifications only",
+    "sound": "Sound only",
+    "both": "Notifications and sound",
+    "denied": "Allow notifications in browser settings.",
+    "unsupported": "Notifications are unavailable here. Sound only is available.",
+    "succeeded": "Run finished",
+    "failed": "Run failed"
   },
   "Desktop": {
     "cliSource": "App package: {path}",

@@ -40,10 +40,7 @@ export function createDemoWorkspaces(
   const { sessionReads, ...signals } = demoConversationSignals(repository, transport, clock);
   const workspaces: WorkspacesClient = {
     ...signals,
-    undoSessionSettle: noGit,
     worktreeCandidates: async () => [],
-    settleSession: noGit,
-    sessionTriage: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
     joinBranches: async () => ({ branches: [] }),
     materializeJoinBranches: noGit,

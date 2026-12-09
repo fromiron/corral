@@ -1244,7 +1244,7 @@ else {
       if (!text || target === null || !window || window.isFocused() || !Notification.isSupported())
         return false;
       const source = { window, origin, workspace: saved.workspace, generation };
-      const note = new Notification({ ...text, silent: false });
+      const note = new Notification({ ...text, silent: target?.kind === 'completion' });
       note.on('click', () => {
         showWindow();
         // A native notification may outlive a workspace switch or sidecar restart.
