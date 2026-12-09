@@ -5406,6 +5406,7 @@
     "issueSource": "이슈"
   },
   "Git": {
+    "rebaseOnto": "{branch} 위로 리베이스",
     "history": {
       "source": "비교 대상",
       "working": "작업 변경",

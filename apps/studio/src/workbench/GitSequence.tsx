@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  type GitRefTip,
   type GitSequenceCommand,
   type GitSequenceState,
   type GitStatus,
@@ -19,6 +20,7 @@ import { useTranslations } from 'use-intl';
 import { shortHash } from './automation.ts';
 import type { DocumentStore } from './documents/store.ts';
 import { GitAuthorField, type GitAuthorModel } from './GitAuthorField.tsx';
+import { branchLabel } from './gitBrowseData.ts';
 
 type WithoutOperation<T> = T extends unknown ? Omit<T, 'operationId'> : never;
 export type GitSequenceInput = WithoutOperation<GitSequenceCommand>;
@@ -33,6 +35,8 @@ interface Props {
   onRunHooksChange(value: boolean): void;
   onCommand(command: GitSequenceInput): Promise<'author_required' | undefined>;
   preferredBranch?: string;
+  remoteTip?: GitRefTip;
+  onRemoteClose?(): void;
   openReview?: boolean;
   said?: ReactNode;
 }
@@ -44,7 +48,7 @@ type Review = {
   branch: string | null;
   active: 'merge' | 'rebase';
 } & (
-  | { kind: 'merge' | 'rebase'; pick: { name: string; oid: string } }
+  | { kind: 'merge' | 'rebase'; pick: { name: string; oid: string; trackingRef?: string } }
   | { kind: 'continue' | 'abort' }
 );
 
@@ -65,11 +69,14 @@ function SequenceControls({
   onRunHooksChange,
   onCommand,
   preferredBranch,
+  remoteTip,
+  onRemoteClose,
   openReview = false,
   said,
 }: Props) {
   const t = useTranslations('GitSequence');
   const ta = useTranslations('Git.author');
+  const tg = useTranslations('Git');
   const { documents } = useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);
   const [selected, setSelected] = useState(preferredBranch ?? '');
   const [preferredSeen, setPreferredSeen] = useState(preferredBranch);
@@ -117,7 +124,7 @@ function SequenceControls({
   const clean =
     !status.entries.length && !status.head.detached && !status.head.unborn && !status.truncated;
   const blocked = disabled || sending || !!drafts || !matches || !!unsupported || status.truncated;
-  const prepare = (kind: GitSequenceInput['kind']) => {
+  const prepare = (kind: GitSequenceInput['kind'], remote?: GitRefTip) => {
     if (blocked || !state || !snapshot || hasDrafts()) return;
     const base = {
       target: { ...state.target },
@@ -135,8 +142,11 @@ function SequenceControls({
       branch: status.head.branch ?? sequence?.headName?.replace(/^refs\/heads\//, '') ?? null,
     };
     if (kind === 'merge' || kind === 'rebase') {
-      if (sequence || !clean || !branch) return;
-      setReview({ ...shared, kind, active: kind, pick: { name: branch.name, oid: branch.oid } });
+      const pick = remote
+        ? { name: branchLabel(remote.ref), oid: remote.commit, trackingRef: remote.ref }
+        : branch;
+      if (sequence || !clean || !pick) return;
+      setReview({ ...shared, kind, active: kind, pick });
     } else {
       if (!sequence || (kind === 'continue' && state.conflicts.length)) return;
       setReview({ ...shared, kind, active: sequence.kind === 'rebase' ? 'rebase' : 'merge' });
@@ -149,7 +159,22 @@ function SequenceControls({
     setArrived(preferredBranch);
     if (branch?.name === preferredBranch) prepare('merge');
   }
-  const stale = review && review.snapshot !== snapshot;
+  const [openedRemote, setOpenedRemote] = useState<GitRefTip | undefined>(undefined);
+  if (!remoteTip && openedRemote) setOpenedRemote(undefined);
+  if (remoteTip && remoteTip !== openedRemote && matches && !blocked && clean && !sequence) {
+    setOpenedRemote(remoteTip);
+    prepare('rebase', remoteTip);
+  }
+  const closeReview = () => {
+    setReview(null);
+    if (remoteTip) onRemoteClose?.();
+  };
+  const tracking = review && 'pick' in review ? review.pick.trackingRef : undefined;
+  const currentTip = tracking && state?.upstream?.ref === tracking ? state.upstream : null;
+  const stale =
+    review &&
+    (review.snapshot !== snapshot ||
+      ('pick' in review && currentTip && review.pick.oid !== currentTip.commit));
   const held = blocked || !!stale || (review?.kind === 'abort' ? !confirmed : author.blocked);
   const execute = async () => {
     if (!review || held || hasDrafts()) return;
@@ -160,7 +185,10 @@ function SequenceControls({
             ...review.base,
             ...policy,
             kind: review.kind,
-            branch: review.pick.name,
+            branch: review.pick.trackingRef ?? review.pick.name,
+            ...(review.kind === 'rebase' && review.pick.trackingRef
+              ? { branchSource: 'remote_tracking' as const }
+              : {}),
             branchCommit: review.pick.oid,
           }
         : review.kind === 'abort'
@@ -169,7 +197,7 @@ function SequenceControls({
     setSending(true);
     setError('');
     try {
-      if ((await onCommand(command)) !== 'author_required') setReview(null);
+      if ((await onCommand(command)) !== 'author_required') closeReview();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : t('failed'));
     } finally {
@@ -296,7 +324,7 @@ function SequenceControls({
       <Dialog
         open={!!review}
         onOpenChange={(open) => {
-          if (!open && !sending) setReview(null);
+          if (!open && !sending) closeReview();
         }}
       >
         <DialogContent
@@ -358,6 +386,15 @@ function SequenceControls({
               {stale ? (
                 <p role="alert" className="text-body text-warning">
                   {t('changed')}
+                  {currentTip ? (
+                    <Button
+                      size="compact"
+                      variant="tertiary"
+                      onClick={() => prepare('rebase', currentTip)}
+                    >
+                      {tg('refresh')}
+                    </Button>
+                  ) : null}
                 </p>
               ) : null}
               {drafts ? (
@@ -371,7 +408,7 @@ function SequenceControls({
                 </p>
               ) : null}
               <div className="flex flex-wrap justify-end gap-2">
-                <Button variant="ghost" disabled={sending} onClick={() => setReview(null)}>
+                <Button variant="ghost" disabled={sending} onClick={closeReview}>
                   {t('cancel')}
                 </Button>
                 <Button

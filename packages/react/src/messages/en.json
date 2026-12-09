@@ -5406,6 +5406,7 @@
     "issueSource": "Issue"
   },
   "Git": {
+    "rebaseOnto": "Rebase onto {branch}",
     "history": {
       "source": "Comparison source",
       "working": "Working changes",

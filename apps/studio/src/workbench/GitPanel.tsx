@@ -7,6 +7,7 @@ import {
   type GitDiff,
   type GitDiffRequest,
   type GitOperation,
+  type GitRefTip,
   type GitSequenceState,
   type GitStatus,
   type GitStatusEntry,
@@ -42,6 +43,7 @@ import { GitConflicts } from './GitConflicts.tsx';
 import { GitHistoryBrowser, type HistoryMode } from './GitHistoryBrowser.tsx';
 import { GitHunks } from './GitHunks.tsx';
 import { GitSequence } from './GitSequence.tsx';
+import { branchLabel } from './gitBrowseData.ts';
 import { useProjectGitAuthor } from './useProjectGitAuthor.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
@@ -72,8 +74,9 @@ type Pending = {
     active?: 'merge' | 'rebase';
   };
 };
+type RebaseOffer = { target: WorkspaceTarget; tip: GitRefTip };
 type Said = { area: Area } & (
-  | { failed: string; detail?: string }
+  | { failed: string; detail?: string; rebase?: RebaseOffer }
   | { done: string; values?: Record<string, string>; place?: { key: string; ref: string } }
 );
 type Outcome = 'author_required' | undefined;
@@ -203,6 +206,7 @@ export function GitPanel({
   const [unlinked, setUnlinked] = useState(false);
   const [busy, setBusy] = useState<Pending | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<Pending | null>(null);
+  const [remoteReview, setRemoteReview] = useState<RebaseOffer | null>(null);
   const [told, setTold] = useState<{ sessionId: string; value: Said } | null>(null);
   const said = told?.sessionId === sessionId ? told.value : null;
   const say = useCallback(
@@ -282,7 +286,12 @@ export function GitPanel({
     };
   }, [workspaces, workspaceId, mode, sessionId, revision]);
   const settle = useCallback(
-    (receipt: GitOperation | GitAdvancedOperation, pending: Pending, sent?: GitAuthor): Outcome => {
+    (
+      receipt: GitOperation | GitAdvancedOperation,
+      pending: Pending,
+      sent?: GitAuthor,
+      submitted = false,
+    ): Outcome => {
       if (context.current.workspaces !== workspaces || context.current.sessionId !== sessionId)
         return;
       const area = areaOf(pending);
@@ -369,6 +378,14 @@ export function GitPanel({
           return 'author_required';
         }
         const reason = result.reason === 'author_missing' ? undefined : result.reason;
+        const rebase =
+          pending.kind === 'pull' &&
+          receipt.state === 'failed' &&
+          reason === 'non_fast_forward' &&
+          result.rebaseTarget
+            ? { target: receipt.target, tip: result.rebaseTarget }
+            : undefined;
+        if (submitted && rebase) setRemoteReview(rebase);
         say(
           receipt.state === 'cancelled'
             ? { area, failed: 'writeCancelled' }
@@ -378,6 +395,7 @@ export function GitPanel({
                   failed:
                     (pending.kind === 'push' && PUSH_FAILURE_KEYS[reason]) || FAILURE_KEYS[reason],
                   detail: result.message,
+                  ...(rebase ? { rebase } : {}),
                 }
               : result.code === 'REVISION_CONFLICT'
                 ? { area, failed: 'stateChanged' }
@@ -696,7 +714,7 @@ export function GitPanel({
                 command as Exclude<GitAdvancedCommand, { kind: 'stage_hunks' | 'unstage_hunks' }>,
               ))
         : await workspaces.gitChange(sessionId, command as GitWriteCommand);
-      return settle(receipt, pending, 'author' in command ? command.author : undefined);
+      return settle(receipt, pending, 'author' in command ? command.author : undefined, true);
     } catch (error) {
       if (context.current.workspaces !== workspaces || context.current.sessionId !== sessionId)
         return;
@@ -774,6 +792,18 @@ export function GitPanel({
         className={`flex min-w-0 flex-col gap-1 text-caption ${cancelled ? 'text-muted-foreground' : 'text-danger'}`}
       >
         <span>{t(said.failed)}</span>
+        {said.rebase &&
+        status?.target.kind === 'session' &&
+        status.target.copyGeneration === said.rebase.target.copyGeneration ? (
+          <Button
+            size="compact"
+            variant="tertiary"
+            className="self-start"
+            onClick={() => setRemoteReview(said.rebase ?? null)}
+          >
+            {t('rebaseOnto', { branch: branchLabel(said.rebase.tip.ref) })}
+          </Button>
+        ) : null}
         {said.detail && said.failed !== 'stateChanged' ? (
           <details className="text-muted-foreground">
             <summary className="cursor-pointer">{t('gitOutput')}</summary>
@@ -805,6 +835,10 @@ export function GitPanel({
         author={author}
         onCommand={(command) => execute(command, true)}
         said={notice('sequence')}
+        {...(remoteReview && canonicalJson(remoteReview.target) === canonicalJson(sequence.target)
+          ? { remoteTip: remoteReview.tip }
+          : {})}
+        onRemoteClose={() => setRemoteReview(null)}
         {...(mergeBranch ? { preferredBranch: mergeBranch } : {})}
         openReview={Boolean(arrival && arrival.branch === mergeBranch && arrival.under === status)}
       />

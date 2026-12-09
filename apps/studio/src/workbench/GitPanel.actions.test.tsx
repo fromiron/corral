@@ -813,3 +813,64 @@ it('offers no Merge into parent while a merge or rebase is in progress', async (
   expect(merging.buttons(ts('reviewContinue'))).toHaveLength(1);
   expect(mergeLinks(merging.container)).toHaveLength(0);
 });
+
+it('opens and reopens the fetched rebase review from the failed pull, writing only after confirmation', async () => {
+  const tip = { ref: 'refs/remotes/origin/release', commit: '9'.repeat(40) };
+  const git = sequenceFixture();
+  const sequence = async () => ({ ...(await git.gitSequence()), upstream: tip });
+  const gitChange = vi.fn(async (_id: string, cmd: Command) => ({
+    operationId: cmd.operationId,
+    target: copy,
+    state: 'failed',
+    kind: 'git.pull',
+    result: {
+      kind: 'error',
+      code: 'REVISION_CONFLICT',
+      reason: 'non_fast_forward',
+      message: '',
+      rebaseTarget: tip,
+      intent: { command: cmd },
+    },
+  }));
+  const advanced = vi.fn(async (_id: string, cmd: Command) => ({
+    operationId: cmd.operationId,
+    target: copy,
+    state: 'succeeded',
+    kind: 'git.rebase',
+    result: { kind: 'applied', head: MERGED, intent: { command: cmd }, sequence: null },
+  }));
+  const view = await mount({
+    gitStatus: async () => status({ upstream: { name: 'origin/release', ahead: 0, behind: 1 } }),
+    gitChange,
+    gitSequence: sequence,
+    changeGitSequence: advanced,
+    projectGitAuthor: async () => ({
+      source: 'git',
+      author: { name: 'Person', email: 'person@example.test' },
+    }),
+  });
+  await view.press(t('pull'));
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('origin/release'));
+  expect(dialog()?.textContent).toContain(tip.commit.slice(0, 7));
+  expect(advanced).not.toHaveBeenCalled();
+  const pressIn = async (label: string) => {
+    const button = [...dialog()!.querySelectorAll('button')].find(
+      (row) => row.textContent === label,
+    );
+    expect(button).toBeDefined();
+    await act(async () => button?.click());
+  };
+  await pressIn(ts('cancel'));
+  await view.press('Rebase onto origin/release');
+  await pressIn(ts('run.rebase'));
+  expect(advanced).toHaveBeenCalledExactlyOnceWith(
+    'session',
+    expect.objectContaining({
+      kind: 'rebase',
+      branch: tip.ref,
+      branchCommit: tip.commit,
+      branchSource: 'remote_tracking',
+    }),
+  );
+});
