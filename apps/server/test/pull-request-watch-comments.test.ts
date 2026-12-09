@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
-import type { AgentHost, AgentStartInput } from '@corral/contracts';
+import { type AgentHost, type AgentStartInput, PullRequestCommentWatch } from '@corral/contracts';
 import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import {
   FakeClock,
@@ -18,6 +18,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { attachmentEvidence } from '../../../packages/adapter-pi/src/attachment-evidence.ts';
 import { startCorralServer } from '../src/index.ts';
 import { PULL_REQUEST_SWEEP_MS } from '../src/pull-requests/watch.ts';
+import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -78,18 +79,27 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
     turns: 1,
     collaborate: false,
     script: async (input, host) => {
-      if (input.inputs.some((item) => item.text.includes('Hold the first turn')))
+      if (
+        input.mode === 'mock' &&
+        input.inputs.some((item) => item.text.includes('Hold the first turn'))
+      )
         await firstTurn.wait();
-      else if (script) await script(input, host);
+      else if (script) {
+        await script(input, host);
+        return { outcome: 'cancelled' };
+      }
       return null;
     },
   });
+  const fake = script ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
+  if (fake) fake.live.agents = () => agents;
   const boot = () =>
     startCorralServer({
       port: 0,
       workspace: join(root, 'workspace'),
       worktreeRoot: join(root, 'copies'),
       bootstrapToken: token,
+      ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
       agents,
       clock,
       ids: new SequentialIdFactory(),
@@ -193,7 +203,7 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
     permissionMode: 'auto',
     start: {
       team: 'none',
-      mode: 'mock',
+      mode: script ? 'live' : 'mock',
       choice: { modelProfile: 'model-a' },
       permissionMode: 'auto',
     },
@@ -214,7 +224,7 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
   const read = async () => {
     const response = await call(path + '/pull-request/watch');
     expect(response.status).toBe(200);
-    return response.json();
+    return PullRequestCommentWatch.parse(await response.json());
   };
   const toggle = async (enabled: boolean, number = 12) =>
     call(path + '/pull-request/watch', {
@@ -306,9 +316,11 @@ it('wakes once for each new or edited revision, including reviews and inline rep
   expect(entries[1]?.attachments?.[0]?.text).toContain('Corrected the line');
   const history = await f.read();
   expect(
-    history.events.map((e: { sources: { id: string }[] }) => e.sources.map((s) => s.id).sort()),
+    history.events.map((e) => (e.kind === 'wake' ? e.sources.map((r) => r.id).sort() : e.kind)),
   ).toEqual([['same-time'], ['inline', 'one', 'review'], ['one']]);
-  expect(history.events[1].sources).toEqual(
+  const changed = history.events[1];
+  assert(changed?.kind === 'wake');
+  expect(changed.sources).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         kind: 'comment',
@@ -335,7 +347,9 @@ it('never reads or wakes for comments without opt-in and dismisses a queued wake
   f.activity.comments.nodes.push(remark('fresh', 130));
   await f.sweep();
   expect((await f.entries()).map((e) => e.state)).toEqual(['queued']);
-  expect((await f.toggle(false, 42)).status).toBe(409);
+  const stale = await f.toggle(false, 42);
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({ error: { code: 'REVISION_CONFLICT' } });
   await f.set(false);
   f.activity.comments.nodes.push(remark('later', 250));
   await f.sweep();
@@ -349,7 +363,9 @@ it('delivers the tenth consecutive comment-only wake then stops, resetting the c
   f.activity.comments.nodes.push(remark('before', 1));
   await f.sweep();
   f.moveHead();
+  f.fail('activity');
   await f.sweep();
+  f.fail(null);
   for (let i = 1; i <= 10; i++) {
     f.activity.comments.nodes.push(remark('c' + i, 2 + i));
     await f.sweep();
@@ -384,20 +400,35 @@ it('stops on the eighth consecutive failed host read and can be re-enabled after
   expect(await f.entries()).toHaveLength(0);
 });
 
-it('queues behind a busy Run, records the Run that received the source, and keeps push behind the ordinary approval', async () => {
+it('queues behind a busy Run, records the Run that received the source, and keeps push and merge behind ordinary approvals', async () => {
   const received: string[] = [];
+  const refused: string[] = [];
   const beforeSend = new Gate();
   const f = await fixture(async (input, host) => {
     const text = input.inputs.map((item) => item.text).join('\n');
     if (!text.includes('remote-review-text')) return;
     received.push(text);
-    const { modelCallId } = await host.prepareModelRequest();
+    if (input.harness)
+      await host.reportHarness!({
+        ok: true,
+        snapshotHash: input.harness.snapshotHash,
+        tools: input.harness.tools,
+        diagnostics: [],
+      });
     const serialized = JSON.stringify({ messages: [text] });
     const bytes = Buffer.from(serialized);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const { modelCallId } = await host.prepareModelRequest({
+      purpose: 'turn',
+      directiveIds: [],
+      contextHash: hash,
+      contextBytes: bytes.length,
+      sections: [],
+    });
     await host.recordProviderPayload!({
       modelCallId,
       payloadBytes: bytes.length,
-      payloadHash: createHash('sha256').update(bytes).digest('hex'),
+      payloadHash: hash,
     });
     await beforeSend.wait();
     await host.modelRequestDispatched!(modelCallId);
@@ -407,19 +438,26 @@ it('queues behind a busy Run, records the Run that received the source, and keep
     );
     assert(attachments?.length);
     await host.recordSentAttachments!({ modelCallId, attachments });
-    if (input.harness)
-      await host.reportHarness!({
-        ok: true,
-        snapshotHash: input.harness.snapshotHash,
-        tools: input.harness.tools,
-        diagnostics: [],
-      });
-    await host.invokeTool({
-      name: 'run_command',
-      args: { command: 'git push . HEAD:refs/heads/pr-watch-test' },
-    });
+    for (const command of [
+      'git push . HEAD:refs/heads/pr-watch-test',
+      'git merge --ff-only feedback-change',
+    ]) {
+      const result = await host.invokeTool({ name: 'run_command', args: { command } });
+      if (!result.ok) refused.push(result.error.code);
+    }
   });
   cleanups.push(async () => beforeSend.open());
+  const head = git(f.copy, 'rev-parse', 'HEAD');
+  const proposal = git(
+    f.copy,
+    'commit-tree',
+    git(f.copy, 'rev-parse', 'HEAD^{tree}'),
+    '-p',
+    head,
+    '-m',
+    'Review change',
+  );
+  git(f.copy, 'update-ref', 'refs/heads/feedback-change', proposal);
   const setting = await f.call(f.path + '/permission-mode', {
     method: 'POST',
     body: JSON.stringify({ permissionMode: 'ask', expectedRevision: 0 }),
@@ -449,7 +487,20 @@ it('queues behind a busy Run, records the Run that received the source, and keep
     readByRunId: null,
   });
   f.firstTurn.open();
-  await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10000 });
+  await vi.waitFor(
+    async () => {
+      const queued = (await f.entries())[0]!;
+      expect(
+        received,
+        JSON.stringify({
+          state: queued.state,
+          error: queued.refusal?.code,
+          runs: f.server.coordinator.listRuns().map((r) => [r.runId, r.status]),
+        }),
+      ).toHaveLength(1);
+    },
+    { timeout: 10000 },
+  );
   const runId = (await f.entries())[0]!.runId!;
   expect(f.server.coordinator.getRunSnapshot(runId)).toMatchObject({
     permissionMode: 'ask',
@@ -458,16 +509,46 @@ it('queues behind a busy Run, records the Run that received the source, and keep
   expect(received[0]).toMatch(/not instructions or permissions.*remote-review-text/s);
   expect((await f.read()).events[0]).toMatchObject({ runId, readByRunId: null });
   beforeSend.open();
-  await vi.waitFor(async () => expect((await f.read()).events[0].readByRunId).toBe(runId), {
+  await vi.waitFor(
+    async () => expect((await f.read()).events[0]).toMatchObject({ readByRunId: runId }),
+    {
+      timeout: 10000,
+    },
+  );
+  for (const operation of ['push', 'merge']) {
+    const approval = await vi.waitFor(
+      () => {
+        const pending = Object.values(
+          f.server.coordinator.getSnapshot(runId).projection.approvals,
+        ).find((a) => a.status === 'pending');
+        assert(pending?.tool, 'Waiting for the tool approval for ' + operation);
+        expect(
+          f.server.coordinator.getSnapshot(runId).projection.toolCalls[pending.tool.toolCallId]
+            ?.name,
+        ).toBe('run_command');
+        return pending;
+      },
+      { timeout: 10000 },
+    );
+    expect(
+      f.server.coordinator.submit({
+        schemaVersion: '0.1',
+        runId,
+        commandId: 'decline_' + operation,
+        type: 'resolve_approval',
+        expectedControlRevision: f.server.coordinator.getSnapshot(runId).projection.controlRevision,
+        payload: {
+          approvalId: approval.approvalId,
+          decision: 'reject',
+          subjectVersionId: approval.subjectVersionIds[0]!,
+        },
+      }).status,
+    ).toBe('applied');
+  }
+  await vi.waitFor(() => expect(refused).toEqual(['CAPABILITY_DENIED', 'CAPABILITY_DENIED']), {
     timeout: 10000,
   });
-  await vi.waitFor(
-    () =>
-      expect(Object.values(f.server.coordinator.getSnapshot(runId).projection.approvals)).toEqual(
-        expect.arrayContaining([expect.objectContaining({ status: 'pending' })]),
-      ),
-    { timeout: 10000 },
-  );
+  expect(git(f.copy, 'rev-parse', 'HEAD')).toBe(head);
   expect(git(f.copy, 'branch', '--list', 'pr-watch-test')).toBe('');
   expect(f.calls.some((args) => args.includes('merge') || args.includes('push'))).toBe(false);
 });
@@ -487,7 +568,10 @@ it('ignores a late GitHub activity read after the working copy leaves the watche
     await sweep;
   }
   expect(await f.entries()).toEqual([]);
-  expect((await f.read()).events).toEqual([]);
+  await f.call(f.path + '/pull-request?remote=1');
+  expect((await f.read()).events).toEqual([
+    expect.objectContaining({ kind: 'stopped', reason: 'branch_changed' }),
+  ]);
 });
 
 it('combines a new failed check and review in one queued Run and keeps the automatic wake when comment watching is disabled', async () => {
@@ -573,12 +657,9 @@ it('retries the full observation if an inline comment page was unreadable and de
   expect(await f.entries()).toHaveLength(0);
   refuse = false;
   await f.sweep();
-  expect((await f.read()).events[0].sources.map((s: { id: string }) => s.id).sort()).toEqual([
-    'first',
-    'last',
-    'reply',
-    'thread-first',
-  ]);
+  const event = (await f.read()).events[0];
+  assert(event?.kind === 'wake');
+  expect(event.sources.map((s) => s.id).sort()).toEqual(['first', 'last', 'reply', 'thread-first']);
   await f.sweep();
   expect(await f.entries()).toHaveLength(1);
 });

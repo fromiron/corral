@@ -23,7 +23,11 @@
           "type": "string",
           "enum": [
             "comment_limit",
-            "read_failure_limit"
+            "read_failure_limit",
+            "pr_closed",
+            "pr_replaced",
+            "branch_changed",
+            "session_archived"
           ]
         },
         {
@@ -267,7 +271,11 @@
                 "type": "string",
                 "enum": [
                   "comment_limit",
-                  "read_failure_limit"
+                  "read_failure_limit",
+                  "pr_closed",
+                  "pr_replaced",
+                  "branch_changed",
+                  "session_archived"
                 ]
               }
             },

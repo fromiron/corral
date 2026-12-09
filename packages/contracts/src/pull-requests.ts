@@ -133,7 +133,14 @@ export const PullRequestRemarkSource = z.strictObject({
   included: z.boolean(),
 });
 export type PullRequestRemarkSource = z.infer<typeof PullRequestRemarkSource>;
-const commentStop = z.enum(['comment_limit', 'read_failure_limit']);
+const commentStop = z.enum([
+  'comment_limit',
+  'read_failure_limit',
+  'pr_closed',
+  'pr_replaced',
+  'branch_changed',
+  'session_archived',
+]);
 const watchObservation = { at: z.iso.datetime(), number: z.int().positive(), headSha: CommitSha };
 export const PullRequestCommentEvent = z.discriminatedUnion('kind', [
   z.strictObject({

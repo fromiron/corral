@@ -172,16 +172,26 @@ export class CommentWatches {
     );
   }
 
-  failed(row: CommentTarget | null) {
+  private stop(row: CommentTarget, state: Cursor, head: string, reason: Stop) {
+    state.enabled = false;
+    state.stopReason = reason;
+    this.record(row, head, 'stopped', reason);
+  }
+
+  end(row: CommentTarget, reason: Stop) {
+    const state = cursor(row);
+    if (!state?.enabled) return;
+    this.stop(row, state, row.head_sha, reason);
+    this.save(row, state);
+  }
+
+  failed(row: CommentTarget | null, progress = false) {
     const state = cursor(row);
     if (!row || row.ended_at || !state?.enabled) return;
     state.failures++;
+    if (progress) state.wakes = 0;
     this.deps.db.transaction(() => {
-      if (state.failures >= 8) {
-        state.enabled = false;
-        state.stopReason = 'read_failure_limit';
-        this.record(row, row.head_sha, 'stopped', state.stopReason);
-      }
+      if (state.failures >= 8) this.stop(row, state, row.head_sha, 'read_failure_limit');
       this.save(row, state);
     })();
   }
@@ -196,13 +206,14 @@ export class CommentWatches {
     if (!read || !state?.enabled || !row.repository || state.startedAt !== read.startedAt)
       return null;
     const observed = read.result;
+    const progress = row.head_sha !== pr.headRefOid || checksChanged;
     if (!observed) {
-      this.failed(row);
+      this.failed(row, progress);
       return null;
     }
     if (observed.head !== pr.headRefOid) return null;
     state.failures = 0;
-    if (row.head_sha !== pr.headRefOid || checksChanged) state.wakes = 0;
+    if (progress) state.wakes = 0;
     const through = Date.parse(state.through);
     const fresh = observed.remarks.filter((remark) => {
       const at = Date.parse(remark.revisionAt);
@@ -260,11 +271,8 @@ export class CommentWatches {
         batch,
         entryId,
       );
-      if (entryId && batch.commentsOnly && ++state.wakes >= 10) {
-        state.enabled = false;
-        state.stopReason = 'comment_limit';
-        this.record(row, head, 'stopped', state.stopReason);
-      }
+      if (entryId && batch.commentsOnly && ++state.wakes >= 10)
+        this.stop(row, state, head, 'comment_limit');
       this.save(row, state);
     })();
   }

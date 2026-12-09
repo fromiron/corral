@@ -494,9 +494,12 @@ export class PullRequestWatcher {
   private async end(row: Row, reason: EndReason) {
     await this.dismissComments(row, 'watch_ended');
     await this.dropPending(row, reason);
-    this.deps.db
-      .prepare('UPDATE pull_request_watches SET ended_at=?, needs=NULL WHERE session_id=?')
-      .run(this.deps.now(), row.session_id);
+    this.deps.db.transaction(() => {
+      this.comments.end(row, reason);
+      this.deps.db
+        .prepare('UPDATE pull_request_watches SET ended_at=?, needs=NULL WHERE session_id=?')
+        .run(this.deps.now(), row.session_id);
+    })();
   }
 
   private async dropPending(row: Row, reason: EndReason | 'base_changed') {
