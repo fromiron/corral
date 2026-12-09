@@ -6,7 +6,7 @@
 
 산출물 기록의 목적은 생성자·소비자·결정 근거·결과의 관계와 시점을 보여주는 것이다. 버전 메타데이터와 관계 이벤트는 유지하지만 과거 본문 복원·재사용을 위한 아카이브는 제공하지 않는다.
 
-실행 중에는 실행·승인·취소 정리에 필요한 본문을 유지한다. Run이 종료되고 모든 실행과 effect가 정리된 뒤 최종 결과와 단계 결과만 유지하며 나머지 중간 산출물과 내부 실행 본문을 해제한다. 단계 결과는 노드마다 마지막으로 완료 제출한 버전, 파일 체크포인트가 있는 Loop 회차에 전달한 직전 결과와 [포크](features/fork-and-breakpoints.md#포크)가 복사해 온 버전이다. 같은 세션에서 더 최근에 시작한 Run이 성공적인 최종 결과를 확정하면 앞선 Run의 최종 본문과 단계 결과도 해제한다. 예외는 [그때 파일로 포크](features/fork-and-breakpoints.md#그때-파일로-포크)의 원래 Run이다: 거기서 갈라 나온 가지 대화가 하나라도 남아 있는 동안 그 Run의 최종 본문과 단계 결과는 유지하고, 마지막 가지 대화가 지워진 뒤에는 보통 규칙으로 돌아간다(같은 세션에 더 최근의 성공 Run이 있으면 다음 정리 때 해제한다). 보관하거나 부모에 합친 가지 대화는 남아 있는 것이다. 실패한 새 Run은 앞선 최종 결과를 대체하지 않는다. 세션이 없는 Run은 자신의 최종 결과를 유지한다. 바이너리 산출물에도 같은 규칙을 적용한다. 회의는 참여자별 최신 최종 답변과 다음 발언에 필요한 최신 실행 컨텍스트 하나 및 그 의존 본문만 유지한다. 참여자의 새 답변이 확정되면 앞선 컨텍스트는 해제하며, 이 운영 컨텍스트를 산출물 조회·export로 제공하지 않는다. 회의 기록은 산출물 보관과 분리한다. 종료된 회의 Run마다 본문을 해제하기 전에 그 답변 텍스트 하나를 회의 기록으로 저장하고, 앞선 답변의 산출물 본문이 해제된 뒤에도 회의 화면은 이 저장한 답변을 보여 준다. 참여자에게 보낸 라운드 지시는 저장하지 않는다.
+실행 중에는 실행·승인·취소 정리에 필요한 본문을 유지한다. Run이 종료되고 모든 실행과 effect가 정리된 뒤 최종 결과, 단계 결과 및 기본 길이 가리키는 비공개 근거(취소된 작업의 초안 포함)를 유지하며 나머지 중간 산출물과 내부 실행 본문을 해제한다. 단계 결과는 노드마다 마지막으로 완료 제출한 버전, 파일 체크포인트가 있는 Loop 회차에 전달한 직전 결과와 [포크](features/fork-and-breakpoints.md#포크)가 복사해 온 버전이다. 같은 세션에서 더 최근에 시작한 Run이 성공적인 최종 결과를 확정하면 앞선 Run의 최종 본문과 단계 결과도 해제한다. 기본 길의 근거로 연결된 버전은 이후에도 비공개 기록에서 읽을 수 있다. 예외는 [그때 파일로 포크](features/fork-and-breakpoints.md#그때-파일로-포크)의 원래 Run이다: 거기서 갈라 나온 가지 대화가 하나라도 남아 있는 동안 그 Run의 최종 본문과 단계 결과는 유지하고, 마지막 가지 대화가 지워진 뒤에는 보통 규칙으로 돌아간다(같은 세션에 더 최근의 성공 Run이 있으면 다음 정리 때 해제한다). 보관하거나 부모에 합친 가지 대화는 남아 있는 것이다. 실패한 새 Run은 앞선 최종 결과를 대체하지 않는다. 세션이 없는 Run은 자신의 최종 결과를 유지한다. 바이너리 산출물에도 같은 규칙을 적용한다. 회의는 참여자별 최신 최종 답변과 다음 발언에 필요한 최신 실행 컨텍스트 하나 및 그 의존 본문만 유지한다. 참여자의 새 답변이 확정되면 앞선 컨텍스트는 해제하며, 이 운영 컨텍스트를 산출물 조회·export로 제공하지 않는다. 회의 기록은 산출물 보관과 분리한다. 종료된 회의 Run마다 본문을 해제하기 전에 그 답변 텍스트 하나를 회의 기록으로 저장하고, 앞선 답변의 산출물 본문이 해제된 뒤에도 회의 화면은 이 저장한 답변을 보여 준다. 참여자에게 보낸 라운드 지시는 저장하지 않는다.
 
 본문 해제는 불변 본문 수정의 예외가 아니라 명시적인 수명 종료이며, 해제된 ID는 다시 저장할 수 없다. `artifact.content_released` 이벤트는 해제된 산출물 ID와 사유를 기록하며 메타데이터·hash·생성/전달 관계를 삭제하지 않는다. 본문 조회·복사·export는 해제된 본문을 반환하지 않고, 클라이언트는 이전에 캐시한 본문도 표시하지 않는다. 본문에서 파생된 전문 검색 행도 같은 트랜잭션에서 폐기하며, 다음 검색은 현재 조회 가능한 결과와 일반 대화만 다시 색인한다. 이전 버전의 검색 복사본은 스키마 갱신 시 비우고 원본 일반 대화 항목은 유지한다. 현재 실행의 유효한 입력·승인 대상과 현재 최종 결과는 계속 조회할 수 있다.
 
@@ -272,7 +272,7 @@ Worktree Git 상태의 `commitMessageModelReady`는 보관하지 않은 대화�
 - `GET /api/v1/sessions/:sessionId/branch-points/:runId`는 `{request,answer}`를 돌려준다. 각 값은 null 또는 `{anchor,checkpoint}`다. `anchor`는 `{kind:'request',runId}` 또는 `{kind:'answer',runId,artifactVersionId}`다. 확인된 해당 지점의 `checkpoint`는 `{checkpointId,manifestHash,tree}`, 없으면 null이다. 행은 자신의 종류에 맞는 값으로 동작을 고른다.
 - `POST /api/v1/sessions/:sessionId/branch-drafts`에 `{commandId,anchor,files?,title?}`를 보낸다. `files`는 기본 `{kind:'current'}` 또는 `{kind:'checkpoint',checkpointId,manifestHash}`다. 처음은 201이고 재전송은 200이다. `GET /api/v1/sessions/:childId/branch-draft`로 같은 자료를 읽는다.
 - 결과는 `{sessionId,projectId,title,sourceSessionId,anchor,inclusive,turns,composer,files}`다. 제목과 프로젝트는 초안을 열 때의 값이다. `turns[]`는 해당 지점까지의 `runId,request,answer,status,artifactVersionId,references`를 보유한다. `composer`는 요청이면 `{text,references}`, 답변이면 null이다. `references` 안의 텍스트와 이미지는 기존 입력 형식과 해시를 유지하고 이미지 본문은 새 세션의 인증된 이미지 읽기로 연다. 초안을 열기 전에 원본이 이미 사라져 다시 붙일 수 없는 참조는 해당 턴 또는 작성창의 `unavailableReferences`에 따로 기록한다. 읽을 수 있는 다른 입력과 요청 본문은 계속 제공한다. 파일 출처는 `kind,source,head,tree`와 그때 파일이면 `checkpointId,manifestHash`를 갖는다. `source`는 `copy|direct|none`이고 파일이 없으면 커밋과 tree도 null이다. 이 읽기는 비공개이며 캐시하지 않는다.
-- 서버는 원본 세션과 실제 요청·최종 답변을 대조한다. `TARGET_NOT_FOUND`는 메시지·부모·체크포인트를 다시 읽을 때, `RUN_ALREADY_ACTIVE`는 소유 실행의 종료를 기다릴 때, `REVISION_CONFLICT`는 바뀐 파일·참조를 다시 선택할 때, `IDEMPOTENCY_CONFLICT`는 다른 의도에 새 ID가 필요할 때 쓴다. `CAPABILITY_DENIED`는 독립 사본이나 입력을 마련할 수 없는 출처, `REPOSITORY_TRUST_REQUIRED`는 저장소 신뢰 검토, `LIMIT_REACHED`는 입력·문맥 크기, `SCHEMA_INVALID`는 명령 형식 오류다. 늦은 응답이나 연결 종료 뒤 같은 ID·같은 본문을 보내면 같은 초안을 읽거나 이미 고정한 파일에서 준비를 잇는다. 응답을 기다리다 떠나도 Run을 시작하지 않는다. 가지 대화를 명시적으로 삭제하면 비공개 기록과 입력을 지운다. 삭제 뒤 뒤늦게 도착한 같은 열기 명령은 `TARGET_NOT_FOUND`이고 가지를 되살리지 않는다.
+- 서버는 원본 세션과 실제 요청·최종 답변을 대조한다. `TARGET_NOT_FOUND`는 메시지·부모·체크포인트를 다시 읽을 때, `RUN_ALREADY_ACTIVE`는 원본 실행의 종료나 현재 폴더 writer의 정리를 기다릴 때(후자는 owner를 포함), `REVISION_CONFLICT`는 바뀐 파일·참조를 다시 선택할 때, `IDEMPOTENCY_CONFLICT`는 다른 의도에 새 ID가 필요할 때 쓴다. `CAPABILITY_DENIED`는 독립 사본이나 입력을 마련할 수 없는 출처, `REPOSITORY_TRUST_REQUIRED`는 저장소 신뢰 검토, `LIMIT_REACHED`는 입력·문맥 크기, `SCHEMA_INVALID`는 명령 형식 오류다. 늦은 응답이나 연결 종료 뒤 같은 ID·같은 본문을 보내면 같은 초안을 읽거나 이미 고정한 파일에서 준비를 잇는다. 준비 중인 자식에 대한 외부 조회와 명령은 `TARGET_NOT_FOUND`이고 대화 목록에서도 제외된다. 응답을 기다리다 떠나도 Run을 시작하지 않는다. 가지 대화를 명시적으로 삭제하면 비공개 기록과 입력을 지운다. 삭제 뒤 뒤늦게 도착한 같은 열기 명령은 `TARGET_NOT_FOUND`이고 가지를 되살리지 않는다.
 
 ## 2. Receipt
 
@@ -346,7 +346,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `task.attempt_assigned` | executionId,attemptNo |
 | `task.submitted` | artifactVersionIds |
 | `task.completed` | completionEvidence |
-| `task.blocked` | cause,requiredUserAction |
+
 | `message.question_created` | questionId,taskId,sender,targetRole,body,refs,deadline. 구현: taskId는 이 질문에 답하려고 만든 응답 Task이며, 응답 실행은 질문자의 자식이다. 팀 공통 자문과 정식 리뷰 대상 버전의 선택 표시는 [공통 Outrider](features/shared-outrider.md)를 따른다 |
 | `user_input.answered` | requestId,executionId,attemptNo,answerRef,answerHash. 응답 본문이나 첨부 내용은 싣지 않는다. |
 | `message.answer_committed` | questionId,responseTaskId,body,refs |
@@ -358,11 +358,13 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `loop.iteration_started` | iterationId,no,pinnedCarryInputs,criteriaVersion |
 | `loop.iteration_finished` | outcome,submittedVersions |
 | `loop.escalated` | loopNodeId,iterationId(걸린 회차),reason(`cap_reached`·`stalled`),policy(`raise_reasoning`·`upper_model`),nodeIds(바뀐 Agent 노드). `raise_reasoning`은 노드별 수준 `levels`, `upper_model`은 `modelProfile`. 의미는 [루프 실행](features/team-graph.md#루프-실행) |
+| `workflow.default_selected` | 자리별 타입, 활성화 식별, 원인 및 근거. [기본 길](execution-and-safety.md#흐름의-기본-길) |
 | `workflow.joined` | nodeId,policy,iterationId,cancelledNodeIds. Join이 길을 이었다. `any`가 멈춘 분기의 단계를 남긴다([병렬 실행](features/team-graph.md#병렬-실행)) |
 | `approval.requested` | approvalId,kind,subjectVersions,criteriaVersion. `breakpoint`는 nodeId |
 | `approval.resolved` | decision, actor, subjectVersions. 허용 범위와 이미 기다리던 호출을 닫는 이유는 [도구 승인의 범위](#도구-승인의-범위)를 따른다. 취소·만료·시도 종료는 runtime actor와 cancelled/timeout/execution_ended를 남긴다 |
 | `directive.accepted` | directiveId,targetExecutionId,text,delivery(`next_request`·`interrupt`),origin(`user`·`advice`),attachments(선택, 텍스트 첨부 전체). 명령 ID는 envelope에 있다 |
 | `directive.attached` | contextSnapshotId,modelCallId |
+| `directive.requeued` | directiveId,modelCallId,interruptDirectiveId. 미전송이 확인된 물리 요청에서 다음 요청으로 같은 지시를 넘긴다. 원래 접수와 시도는 보존된다 |
 | `directive.dispatched` | modelCallId,executionEpoch |
 | `directive.undelivered` | reason |
 | `advice.admitted` | adviceId,observerExecutionId,targetExecutionId,severity,delivery(`next_request`·`interrupt`·`preserve`),directiveId(전달될 때),note(`preserve`일 때의 조언 글),criterion(조언이 밝힌 기준 번호와 그때 읽은 기준 버전, 밝혔을 때만) |
@@ -417,12 +419,12 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 - `answer_user`의 `UserAnswers` 각 항목은 기존 답에 선택적으로 `attachments`를 받는다. 첨부는 명령 안에서만 해당 `runId`·`executionId`·`requestId`·`questionId`·`attemptNo`·`schemaHash`·`expectedControlRevision`에 귀속된다. 외부 파일 경로와 저장된 첨부 ID는 입력으로 받지 않는다. Coordinator가 현재 소유권과 스키마를 확인한 뒤 [파일 한도](features/composer-flow.md#지금-필요한-것)를 검사한다. 답변과 첨부 참조를 비공개 본문에, 파일 내용을 별도 비공개 본문에 같은 트랜잭션으로 저장한다. 대기 중인 실행은 응답의 텍스트와 파일 내용을 이어지는 모델 요청으로 받는다. 공개 기록과 export는 첨부 이름·본문·바이트·로컬 경로를 싣지 않는다. 첨부 없는 기존 응답 파일과 명령은 그대로 읽는다.
 
-- `approval.requested.kind`는 `user_action`(approval 모드 Decision, 또는 판정할 수 없는 검토), `route`(router가 고르지 못한 route, 고를 수 있는 route는 `routes`), `check`(check Decision의 검사에 판정이 없음, 승인하면 다시 실행), `final_output`(Output의 `requireApproval`), `breakpoint`(중단점이 걸린 단계가 시작 전 멈춤, [중단점](features/fork-and-breakpoints.md#중단점)) 중 하나다. `subjectVersions`의 첫 항목이 승인 대상 버전이고, 뒤에 마지막 검토 버전이 붙는다.
-- `route` 승인을 승인할 때 `resolve_approval.routeId`는 그 승인의 `routes` 중 하나여야 하고, 다른 승인과 거절에는 `routeId`를 보내지 않는다. 어기면 `SCHEMA_INVALID`다. 고른 route는 `approval.resolved.routeId`에 남는다. 의미는 [팀 그래프 모델](features/team-graph.md#router-실행)을 따른다.
+- 승인은 사람이 넣은 Decision·최종 결과·중단점, 권한·비밀·명시적 한도에 쓰인다. 그래프 기본 길은 승인을 만들지 않는다.
+- 그래프의 경로·격리 Join은 사람의 route 승인 응답을 받지 않는다.
 - 도구 승인 범위와 근거의 전송 형식은 [도구 승인의 범위](#도구-승인의-범위)를 따른다.
 - `resolve_approval`의 `subjectVersionId`는 `subjectVersions[0]`이어야 한다. 검사 순서: 없는 승인 `TARGET_NOT_FOUND` → 이미 해결 `APPROVAL_STALE` → `expectedControlRevision` 불일치 `STALE_CONTROL_REVISION` → 다른 버전 `APPROVAL_STALE`. 같은 commandId 재전송은 처음 receipt를 돌려준다.
-- 검토 본문이 `review.schema.json`이 아니거나, 대상이 검토자가 받은 입력이 아니거나, 기준이 Run의 `criteriaVersionId`가 아니면 `review.recorded.verdict`는 `inconclusive`이고 `user_action` 승인으로 넘어간다. 통과로 처리하지 않는다.
-- 거절한 `route`·`check`·`final_output`·`breakpoint`는 Run을 취소로 끝낸다. 그때 살아 있는 다른 갈래의 실행은 사용자의 Run 취소와 같이 멈추고, Run은 그 실행들이 끝난 뒤에 종료 상태가 된다. 끝난 Run에는 진행 중인 실행이 없고, 종료 상태 뒤에 그 Run의 실행 상태 이벤트가 붙지 않는다. 갈래를 멈추는 동안과 끝난 뒤의 Run 상태 이유는 거절 사유다(사람이 취소를 요청한 것으로 적지 않는다).
+- 검토는 검토 시도에 주어진 후보·기준으로 검증한다. 원래 판정과 현재 기준에 대한 신선도를 나누고 잘못된 JSON은 재검토 대상이 아니다. 기본 길은 [검토의 기본 길](features/team-graph.md#검토의-기본-길)을 따른다.
+- 거절한 `final_output`·`breakpoint`는 Run을 취소로 끝낸다. 그때 살아 있는 다른 갈래의 실행은 사용자의 Run 취소와 같이 멈추고, Run은 그 실행들이 끝난 뒤에 종료 상태가 된다. 끝난 Run에는 진행 중인 실행이 없고, 종료 상태 뒤에 그 Run의 실행 상태 이벤트가 붙지 않는다. 갈래를 멈추는 동안과 끝난 뒤의 Run 상태 이유는 거절 사유다(사람이 취소를 요청한 것으로 적지 않는다).
 - Run이 끝나면(성공·실패·취소) 그때까지 기다리던 승인은 종류와 관계없이 런타임이 닫는다. 승인마다 `approval.resolved`(decision `reject`, runtime actor)를 한 번 남긴다. Run 취소는 요청을 받은 즉시 reason `cancelled`로 닫는다. `cancel.confirmed`보다 앞이고, 취소가 확인되지 않아 Run이 실패로 끝나도 그 기록은 그대로다. 실패와 성공은 종료 상태와 같은 커밋 안에서 그 앞에 reason `execution_ended`로 닫는다. 사람이 승인을 거절해 끝나는 Run은 `cancelled`로 닫는다. 멈출 갈래가 없으면 종료 상태와 같은 커밋 안에서 그 앞에, 있으면 그 갈래를 멈추기 시작할 때 닫는다. 도구·검사 승인은 그 실행 단위가 멈출 때 위 표의 reason으로 먼저 닫히며, 이 규칙은 그때까지 남은 승인에 적용한다. 끝난 Run의 투영에는 `pending` 승인이 없고, 닫힌 뒤의 응답은 `APPROVAL_STALE`이다. 실행 단위 하나를 취소하거나 한 시도가 실패해 다시 시도하는 것은 Run의 승인을 닫지 않는다. 화면은 런타임이 닫은 승인을 사람의 결정으로 적거나 세지 않는다.
 - 같은 Agent가 다음 Loop 라운드에 쓴 버전은 같은 artifactId의 다음 version이다. 투영의 `parentVersionId`가 이전 버전을 가리킨다.
 

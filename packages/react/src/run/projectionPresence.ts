@@ -5,7 +5,6 @@ import {
   TERMINAL_EXECUTION_STATUSES,
 } from '@corral/contracts';
 import { type ExecutionView, pendingInteractions, type RunProjection } from '@corral/core';
-import { taskRestartable } from './executionControl.ts';
 import {
   type ExecutionAwaits,
   executionPresence,
@@ -34,7 +33,6 @@ export function projectionPresence(
       status: projection.status,
       answerable:
         pending.length > 0 ||
-        Object.values(projection.tasks ?? {}).some((task) => task.status === 'blocked') ||
         !Object.values(projection.executions).some((item) => item.status === 'cancelling'),
     },
     Object.values(projection.executions),
@@ -53,9 +51,7 @@ export function executionAwaits(
   );
   if (awaited.length === 0) return undefined;
   if (awaited.some((target) => !TERMINAL_EXECUTION_STATUSES.has(target.status))) return 'agents';
-  return awaited.some((target) => taskRestartable(projection, target.executionId))
-    ? 'person'
-    : 'nothing';
+  return 'nothing';
 }
 
 /** An execution's presence from its view: an advisor waiting for a message is watching. */

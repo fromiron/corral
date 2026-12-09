@@ -1,6 +1,6 @@
 import type { TerminalView } from '@corral/contracts';
 import type { RunSummary } from '@corral/core';
-import { type Presence, projectionPresence } from '@corral/react';
+import type { Presence } from '@corral/react';
 import {
   Button,
   fontWeights,
@@ -36,9 +36,8 @@ import {
   Terminal,
   Users,
 } from '@corral/react/icons';
-import { type ReactNode, type Ref, useCallback, useSyncExternalStore } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { useServices } from '../../services.tsx';
 import { useBrowserPages } from '../browser/browserTabs.tsx';
 import { usePageHoldSwitch } from '../browser/usePageStill.ts';
 import {
@@ -50,6 +49,7 @@ import {
   useLivePreviews,
   usePreviewSource,
 } from '../livePreviews.tsx';
+import { useLiveRunPresences } from '../liveRunPresence.ts';
 import { PresenceMark } from '../PresenceMark.tsx';
 import { documentTabNames } from '../panel/documentNames.ts';
 import { maximizeAvailable, type OpenTab, type PanelState, treeColumn } from '../panel/model.ts';
@@ -235,55 +235,11 @@ function useRunHistoryRows(runs: readonly HistoryRun[], onOpenRun: (runId: strin
  * list answers.
  */
 function useRunPresences(runIds: readonly string[] | null, runs: readonly RunSummary[]) {
-  const { liveRun, watchRuns } = useServices();
-  const key = runIds?.join(',') ?? '';
-  const live = useCallback(
-    (runId: string): Presence | null => {
-      const state = liveRun?.(runId)?.getState();
-      return state?.projection?.runId === runId
-        ? projectionPresence(state.projection, state.events)
-        : null;
-    },
-    [liveRun],
-  );
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      let stops: (() => void)[] = [];
-      // The stores followed now; again whenever a run starts or stops being followed.
-      const follow = () => {
-        for (const stop of stops) stop();
-        stops = (key ? key.split(',') : []).flatMap((runId) => {
-          const store = liveRun?.(runId);
-          return store ? [store.subscribe(notify)] : [];
-        });
-      };
-      follow();
-      const unwatch = watchRuns?.(() => {
-        follow();
-        notify();
-      });
-      return () => {
-        unwatch?.();
-        for (const stop of stops) stop();
-      };
-    },
-    [key, liveRun, watchRuns],
-  );
-  const snapshot = useCallback(
-    () =>
-      (key ? key.split(',') : [])
-        .map((runId) => {
-          const presence = live(runId);
-          return presence ? [presence.kind, presence.need, presence.detail].join('/') : '';
-        })
-        .join('|'),
-    [key, live],
-  );
-  useSyncExternalStore(subscribe, snapshot, snapshot);
+  const live = useLiveRunPresences(runIds ?? []);
   return (runId: string): Presence | null => {
     if (runIds === null) return null;
     const summary = runs.find((run) => run.runId === runId);
-    return live(runId) ?? (summary ? listedRunPresence(summary) : null);
+    return live.get(runId) ?? (summary ? listedRunPresence(summary) : null);
   };
 }
 
