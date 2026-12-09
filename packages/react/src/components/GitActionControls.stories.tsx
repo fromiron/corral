@@ -1,8 +1,10 @@
+/// <reference types="vite/client" />
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 import { useTranslations } from 'use-intl';
-import { CopyTextButton, EmptyView, Select } from './index.ts';
+import GitHistoryPatch from '../../../../apps/studio/src/workbench/GitHistoryPatch.tsx';
+import { Button, CopyTextButton, EmptyView, Select } from './index.ts';
 
 const meta = { title: 'Workbench/Git action controls' } satisfies Meta;
 export default meta;
@@ -56,11 +58,7 @@ export const KoreanWorktree: Story = {
 };
 export const CopyPrLink: Story = {
   render: () => (
-    <CopyTextButton
-      compact
-      label="Copy PR link"
-      text="https://github.com/example/project/pull/17"
-    />
+    <CopyTextButton label="Copy PR link" text="https://github.com/example/project/pull/17" />
   ),
   play: async ({ canvasElement }) => {
     const link = within(canvasElement).getByRole('button', { name: 'Copy PR link' });
@@ -75,5 +73,45 @@ export const CopyPrLink: Story = {
       },
       { timeout: 10_000 },
     );
+  },
+};
+
+const examplePatch = [
+  'diff --git a/status.ts b/status.ts',
+  'index 1234567..2345678 100644',
+  '--- a/status.ts',
+  '+++ b/status.ts',
+  '@@ -1 +1 @@',
+  '-export const state = "draft_value";',
+  '+export const state = "released_value";',
+  '',
+].join('\n');
+function ComparedPatch() {
+  const t = useTranslations('Git.history');
+  const [wrap, setWrap] = useState(true);
+  return (
+    <div className="w-96 max-w-full">
+      <Button size="compact" variant="ghost" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+        {t('wrap')}
+      </Button>
+      <GitHistoryPatch patch={examplePatch} wrap={wrap} />
+    </div>
+  );
+}
+export const CommitPatch: Story = {
+  render: () => <ComparedPatch />,
+  play: async ({ canvasElement }) => {
+    const bothLines = () => {
+      const rendered = [...canvasElement.querySelectorAll('*')]
+        .map((e) => e.shadowRoot?.textContent ?? '')
+        .join('');
+      expect(rendered).toContain('draft_value');
+      expect(rendered).toContain('released_value');
+    };
+    await waitFor(bothLines, { timeout: 10_000 });
+    const wrap = within(canvasElement).getByRole('button', { name: 'Wrap lines', pressed: true });
+    await userEvent.click(wrap);
+    await expect(wrap).toHaveAttribute('aria-pressed', 'false');
+    await waitFor(bothLines, { timeout: 10_000 });
   },
 };
