@@ -83,21 +83,25 @@ it.each(cases)(
       const store = new SqliteRunStore(db);
       const launch = files.runCommand.bind(files);
       vi.spyOn(files, 'runCommand').mockImplementation((...args) => {
-        const [call] = args;
-        const events = store.readEvents(call.runId, 0);
-        const started = events.find(
-          (e) => e.type === 'tool.started' && e.payload.effectId === call.effectId,
-        );
-        if (started?.type !== 'tool.started') throw new Error('Command plan missing');
-        expect(
-          events
-            .filter(
-              (e) =>
-                e.type === 'tool.authorized' && e.payload.toolCallId === started.payload.toolCallId,
-            )
-            .map((e) => e.payload),
-        ).toMatchObject([{ attemptNo: call.attemptNo, target: { tool: 'run_command' } }]);
-        return launch(...args);
+        const [call, plan, approved, cancellation, secret, authorize] = args;
+        return launch(call, plan, approved, cancellation, secret, () => {
+          authorize!();
+
+          const events = store.readEvents(call.runId, 0);
+          const started = events.find(
+            (e) => e.type === 'tool.started' && e.payload.effectId === call.effectId,
+          );
+          if (started?.type !== 'tool.started') throw new Error('Command plan missing');
+          expect(
+            events
+              .filter(
+                (e) =>
+                  e.type === 'tool.authorized' &&
+                  e.payload.toolCallId === started.payload.toolCallId,
+              )
+              .map((e) => e.payload),
+          ).toMatchObject([{ attemptNo: call.attemptNo, target: { tool: 'run_command' } }]);
+        });
       });
       const agents = new ScriptedAgentAdapter({
         turns: 0,

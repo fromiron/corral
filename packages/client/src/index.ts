@@ -322,7 +322,7 @@ export class ApiError extends Error {
   }
 }
 
-class Http {
+export class Http {
   readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private csrfToken: string | null = null;

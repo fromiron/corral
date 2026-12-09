@@ -3,9 +3,11 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -13,6 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import type { RunEvent } from '@corral/contracts';
 import {
   InProcessTransport,
   loopRoundEvidence,
@@ -27,8 +30,14 @@ import {
 } from '@corral/storage-sqlite';
 import { collaborationCorral, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  copyHistoricalComparison,
+  prePermissionDatabase,
+  seedHistoricalConversation,
+} from '../../../packages/storage-sqlite/test/pre-permission-database.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
+import * as owned from '../src/processes/owned-process.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 // docs/specs/features/sub-sessions.md over HTTP: opening from a Paddock, the start state, the
@@ -61,28 +70,31 @@ async function setup(
   const token = 'sub-sessions-http-fixture-0123456789abcdef';
   const fake = live ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
   if (fake) fake.live.agents = () => new ScriptedAgentAdapter(agents);
-  const server = await startCorralServer({
-    workspace: join(root, 'workspace'),
-    worktreeRoot: join(root, 'copies'),
-    bootstrapToken: token,
-    agents: new ScriptedAgentAdapter(agents),
-    ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
-    port: 0,
-  });
+  const start = () =>
+    startCorralServer({
+      workspace: join(root, 'workspace'),
+      worktreeRoot: join(root, 'copies'),
+      bootstrapToken: token,
+      agents: new ScriptedAgentAdapter(agents),
+      ...(fake ? { live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
+      port: 0,
+    });
+  let server = await start();
   cleanups.push(async () => {
     await server.close();
     rmSync(root, { recursive: true, force: true });
   });
-  const login = await fetch(`${server.url}/api/v1/session`, {
-    method: 'POST',
-    headers: { origin: server.url, 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
-  });
-  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+  const signIn = () =>
+    fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+  let login = await signIn();
   const call: typeof fetch = (url, init = {}) => {
     const headers = new Headers(init.headers);
     headers.set('origin', server.url);
-    headers.set('cookie', cookie);
+    headers.set('cookie', (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '');
     headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
     return fetch(url, { ...init, headers });
   };
@@ -110,7 +122,18 @@ async function setup(
   return {
     root,
     original,
-    server,
+    get server() {
+      return server;
+    },
+    async reopenPrePermissionComparison() {
+      await server.close();
+      const path = join(root, 'workspace', '.corral', 'corral.db');
+      const source = join(root, 'current-fixture.db');
+      renameSync(path, source);
+      copyHistoricalComparison(path, source);
+      server = await start();
+      login = await signIn();
+    },
     repository,
     workspaces,
     parent,
@@ -121,6 +144,90 @@ async function setup(
     post,
   };
 }
+
+it('opens, lists and scrolls the remaining conversation after retiring an unattested Run in 0069', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-history-0069-'));
+  mkdirSync(join(root, '.corral'));
+  const seed = prePermissionDatabase(join(root, '.corral', 'corral.db'));
+  const { sessionId, omitted, attested, retired } = await seedHistoricalConversation(seed);
+  seed.close();
+  const token = 'history-layout-fixture-0123456789abcdef';
+  const server = await startCorralServer({
+    workspace: root,
+    bootstrapToken: token,
+    agents: new ScriptedAgentAdapter({ turns: 0 }),
+    port: 0,
+  });
+  cleanups.push(async () => {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const login = await fetch(`${server.url}/api/v1/session`, {
+    method: 'POST',
+    headers: { origin: server.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const headers = {
+    origin: server.url,
+    cookie: (login.headers.get('set-cookie') ?? '').split(';')[0]!,
+    'x-corral-csrf': login.headers.get('x-corral-csrf')!,
+  };
+  const options = {
+    baseUrl: server.url,
+    fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      fetch(url, {
+        ...init,
+        headers: { ...Object.fromEntries(new Headers(init?.headers)), ...headers },
+      }),
+  };
+  const repo = new RestCorralRepository(options),
+    transport = new HttpSseTransport(options);
+  expect((await repo.getSession(sessionId))?.entries.map((e) => e.text)).toEqual([
+    'omitted',
+    'attested',
+  ]);
+  expect((await transport.listRuns()).map((r) => r.runId).sort()).toEqual(
+    [omitted, attested].sort(),
+  );
+  for (const run of [omitted, attested]) {
+    const last = (await transport.getSnapshot(run)).projection.lastSeq;
+    const seen: RunEvent[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const stop = transport.subscribe(run, 0, {
+        onError: reject,
+        onEvent(event) {
+          seen.push(event);
+          if (event.runSeq === last) {
+            stop();
+            resolve();
+          }
+        },
+      });
+    });
+    expect(seen.map((e) => e.runSeq)).toEqual(Array.from({ length: last }, (_, i) => i + 1));
+  }
+  const api = async (path: string) => options.fetch(`${server.url}/api/v1${path}`);
+  const inbox = await api('/projects/default/inbox');
+  expect(inbox.status).toBe(200);
+  expect(await inbox.text()).not.toContain(retired);
+  const privateExport = await options.fetch(`${server.url}/api/v1/runs/${omitted}/export`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ privateTranscript: true }),
+  });
+  const archive = await privateExport.json();
+  delete archive.snapshot.permissionMode;
+  delete archive.snapshot.permissionModeSource;
+  delete archive.events[0].payload.permissionMode;
+  delete archive.events[0].payload.permissionModeSource;
+  const imported = await options.fetch(`${server.url}/api/v1/history/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(archive),
+  });
+  expect(imported.status).toBe(422);
+  expect(await imported.json()).toMatchObject({ error: { code: 'ARCHIVE_FORMAT_RETIRED' } });
+});
 
 it('only links a delegated attempt owned by the parent and reads its exact origin back', async () => {
   const s = await setup();
@@ -254,6 +361,67 @@ it('refuses an unavailable comparison model before either session or setup is cr
   expect(existsSync(setupMarker)).toBe(false);
   expect(s.server.coordinator.listRuns()).toEqual([]);
 });
+
+it.each([undefined, 'ask', 'accept_edits'] as const)(
+  'retries a pre-0069 comparison under its original permission (%s)',
+  async (permissionMode) => {
+    const s = await setup();
+    await s.workspaces.createWorktree(s.parent);
+    const body = {
+      commandId: 'prior_compare',
+      prompt: 'Compare both histories.',
+      modelProfiles: ['model-a', 'model-b'],
+      mode: 'mock',
+      ...(permissionMode ? { permissionMode } : {}),
+    };
+    const path = `/sessions/${s.parent}/compare-launch`;
+    await s.post(`/sessions/${s.parent}/permission-mode`, {
+      permissionMode: 'ask',
+      expectedRevision: 0,
+    });
+    const prepare = vi
+      .spyOn(WorkspaceService.prototype, 'prepareComparisonCopy')
+      .mockRejectedValueOnce(new ToolRefusal('CAPABILITY_DENIED', 'deferred'));
+    try {
+      const first = (await (await s.post(path, body)).json()).sides as {
+        runId: string | null;
+        sessionId: string;
+      }[];
+      const admitted = first.filter((side) => side.runId);
+      expect(admitted).toHaveLength(1);
+      await s.reopenPrePermissionComparison();
+      expect(
+        (
+          await s.post(`/sessions/${s.parent}/permission-mode`, {
+            permissionMode: 'auto',
+            expectedRevision: 0,
+          })
+        ).status,
+      ).toBe(200);
+      const response = await s.post(path, body);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const retry = (await response.json()).sides as {
+        runId: string | null;
+        sessionId: string;
+        error?: unknown;
+      }[];
+      expect(retry.filter((side) => side.runId)).toHaveLength(2);
+      expect(retry.find((side) => side.sessionId === admitted[0]!.sessionId)?.runId).toBe(
+        admitted[0]!.runId,
+      );
+      for (const side of retry)
+        expect(s.server.coordinator.getRunSnapshot(side.runId!)?.permissionMode).toBe(
+          permissionMode ?? 'ask',
+        );
+      const outstanding = retry.find((side) => side.runId !== admitted[0]!.runId)!;
+      expect(s.server.coordinator.getRunSnapshot(outstanding.runId!)?.permissionModeSource).toBe(
+        permissionMode ? 'request' : 'builtin',
+      );
+    } finally {
+      prepare.mockRestore();
+    }
+  },
+);
 
 it('checks an outstanding comparison model against its sibling Run after both bindings change', async () => {
   const s = await setup(undefined, true);
@@ -1128,85 +1296,160 @@ describe('fork with the files from then', () => {
   });
 });
 
-it('commits the worktree grant before a command from the HTTP composer reaches the host', async () => {
-  const s = await setup(
-    {
-      turns: 0,
-      script: async (input, host) => {
-        const harness = input.harness!;
-        await host.reportHarness!({
-          ok: true,
-          snapshotHash: harness.snapshotHash,
-          tools: harness.tools,
-          diagnostics: [],
-        });
-        const result = await host.invokeTool({
-          name: 'run_command',
-          args: { command: 'git status --short' },
-        });
-        if (!result.ok) throw new Error(result.error.message);
-        return { outcome: 'cancelled' };
-      },
-    },
-    true,
-  );
-  const current = `${s.server.url}/api/v1/sessions/${s.parent}/permission-mode`;
-  expect((await (await s.call(current)).json()).effective).toEqual({
-    mode: 'legacy',
-    source: 'builtin',
-  });
-  expect((await (await s.call(current + '?target=worktree')).json()).effective).toEqual({
-    mode: 'auto',
-    source: 'builtin',
-  });
-  await s.workspaces.createWorktree(s.parent);
-  const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
-  const store = new SqliteRunStore(db);
-  const runCommand = WorkspaceService.prototype.runCommand;
-  const observed: string[] = [];
-  const dispatch = vi.spyOn(WorkspaceService.prototype, 'runCommand').mockImplementation(function (
-    this: WorkspaceService,
-    ...args
-  ) {
-    const [call] = args;
-    const events = store.readEvents(call.runId, 0);
-    const started = events.find(
-      (e) => e.type === 'tool.started' && e.payload.effectId === call.effectId,
-    );
-    if (started?.type !== 'tool.started') throw new Error('Command did not enter broker planning');
-    const grants = events.filter(
-      (e) => e.type === 'tool.authorized' && e.payload.toolCallId === started.payload.toolCallId,
-    );
-    expect(grants.map((e) => e.payload)).toMatchObject([
+it.each(['valid', 'stale', 'capacity'] as const)(
+  'commits a grant only for a %s revalidated command from the HTTP composer before spawn',
+  async (scenario) => {
+    const s = await setup(
       {
-        attemptNo: call.attemptNo,
-        basis: { kind: 'mode', mode: 'auto', source: 'builtin' },
-        target: { kind: 'worktree', tool: 'run_command' },
+        turns: 0,
+        script: async (input, host) => {
+          const harness = input.harness!;
+          await host.reportHarness!({
+            ok: true,
+            snapshotHash: harness.snapshotHash,
+            tools: harness.tools,
+            diagnostics: [],
+          });
+          const read = await host.invokeTool({
+            name: 'read_file',
+            args: { path: 'private-payroll.md' },
+          });
+          if (!read.ok) throw new Error(read.error.message);
+          const result = await host.invokeTool({
+            name: 'run_command',
+            args: { command: 'git status --short' },
+          });
+          if (!result.ok) throw new Error(result.error.message);
+          return { outcome: 'cancelled' };
+        },
       },
-    ]);
-    expect(grants[0]!.runSeq).toBeGreaterThan(started.runSeq);
-    observed.push(call.runId);
-    return runCommand.apply(this, args);
-  });
-  try {
-    const response = await s.post('/runs/auto', {
-      schemaVersion: '0.1',
-      commandId: 'command_dispatch',
-      sessionId: s.parent,
-      brief: 'Inspect the working tree.',
-      team: 'none',
-      choice: { modelProfile: 'model-a' },
-      mode: 'live',
-    });
-    expect(response.status).toBe(201);
-    const { runId } = await response.json();
-    const transport = new HttpSseTransport({ baseUrl: s.server.url, fetch: s.call });
-    await waitForProjection(transport, runId, (p) =>
-      ['cancelled', 'failed', 'succeeded'].includes(p.status),
+      true,
     );
-    expect(observed).toEqual([runId]);
-  } finally {
-    dispatch.mockRestore();
-    db.close();
-  }
-});
+    const current = `${s.server.url}/api/v1/sessions/${s.parent}/permission-mode`;
+    expect((await (await s.call(current)).json()).effective).toEqual({
+      mode: 'legacy',
+      source: 'builtin',
+    });
+    expect((await (await s.call(current + '?target=worktree')).json()).effective).toEqual({
+      mode: 'auto',
+      source: 'builtin',
+    });
+    await s.workspaces.createWorktree(s.parent);
+    writeFileSync(join(s.copy(s.parent), 'private-payroll.md'), 'private fixture');
+    const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    const store = new SqliteRunStore(db);
+    const runCommand = WorkspaceService.prototype.runCommand;
+    const spawn = owned.spawnOwnedProcess;
+    const observed: string[] = [];
+    let expected: { runId: string; effectId: string; attemptNo: number } | undefined;
+    const dispatch = vi
+      .spyOn(WorkspaceService.prototype, 'runCommand')
+      .mockImplementation(async function (this: WorkspaceService, ...args) {
+        expected = args[0];
+        if (scenario === 'stale')
+          writeFileSync(join(s.copy(s.parent), 'changed-before-launch'), 'changed');
+        return runCommand.apply(this, args);
+      });
+    const spawning = vi.spyOn(owned, 'spawnOwnedProcess').mockImplementation((...args) => {
+      if (expected) {
+        const call = expected;
+        const events = store.readEvents(call.runId, 0);
+        const started = events.find(
+          (e) => e.type === 'tool.started' && e.payload.effectId === call.effectId,
+        );
+        if (started?.type !== 'tool.started') throw new Error('missing tool plan');
+        const grants = events.filter(
+          (e) =>
+            e.type === 'tool.authorized' && e.payload.toolCallId === started.payload.toolCallId,
+        );
+        expect(grants.map((e) => e.payload)).toMatchObject([
+          {
+            attemptNo: call.attemptNo,
+            basis: { kind: 'mode', mode: 'auto', source: 'builtin' },
+            target: { kind: 'worktree', tool: 'run_command' },
+          },
+        ]);
+        observed.push(call.runId);
+        if (scenario === 'capacity') throw new owned.HostProcessCapacityError();
+      }
+      return spawn(...args);
+    });
+    try {
+      const response = await s.post('/runs/auto', {
+        schemaVersion: '0.1',
+        commandId: 'command_dispatch',
+        sessionId: s.parent,
+        brief: 'Inspect the working tree.',
+        team: 'none',
+        choice: { modelProfile: 'model-a' },
+        mode: 'live',
+      });
+      expect(response.status).toBe(201);
+      const { runId } = await response.json();
+      const transport = new HttpSseTransport({ baseUrl: s.server.url, fetch: s.call });
+      await waitForProjection(transport, runId, (p) =>
+        ['cancelled', 'failed', 'succeeded'].includes(p.status),
+      );
+      const stream: RunEvent[] = [];
+      const end = store.getRun(runId)!.projection.lastSeq;
+      await new Promise<void>((resolve, reject) => {
+        const stop = transport.subscribe(runId, 0, {
+          onEvent: (e) => {
+            stream.push(e);
+            if (e.runSeq === end) {
+              stop();
+              resolve();
+            }
+          },
+          onError: reject,
+        });
+      });
+      const readRequest = stream.find(
+        (e) => e.type === 'tool.requested' && e.payload.name === 'read_file',
+      );
+      if (readRequest?.type !== 'tool.requested') throw new Error('missing read');
+      expect(readRequest.payload.validatedArgs).toHaveProperty('hash');
+      const grant = stream.find(
+        (e) =>
+          e.type === 'tool.authorized' && e.payload.toolCallId === readRequest.payload.toolCallId,
+      );
+      expect(grant?.payload).toMatchObject({
+        target: { kind: 'worktree', argumentsHash: expect.stringMatching(/^[0-9a-f]{64}$/) },
+        fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      });
+      expect(JSON.stringify([readRequest, grant])).not.toContain('private-payroll.md');
+      expect(expected?.runId).toBe(runId);
+      expect(observed).toEqual(scenario === 'stale' ? [] : [runId]);
+      const grants = store
+        .readEvents(runId, 0)
+        .filter((e) => e.type === 'tool.authorized' && e.payload.target.tool === 'run_command');
+      expect(grants).toHaveLength(scenario === 'stale' ? 0 : 1);
+      if (scenario === 'capacity') {
+        const call = grants[0]!;
+        if (call.type !== 'tool.authorized') throw new Error('expected command grant');
+        const finished = stream.find(
+          (e) => e.type === 'tool.finished' && e.payload.toolCallId === call.payload.toolCallId,
+        );
+        expect(finished?.payload).toMatchObject({
+          resultRef: null,
+          errorCode: 'RESOURCE_CAPACITY',
+          error: expect.stringMatching(/no process started.*capacity/i),
+        });
+        const report = db
+          .prepare('SELECT report_json FROM command_operations WHERE run_id=?')
+          .pluck()
+          .get(runId) as string;
+        expect(JSON.parse(report)).toMatchObject({
+          state: 'failed',
+          exitCode: null,
+          cleanupConfirmed: true,
+          output: { text: expect.stringMatching(/capacity/i) },
+        });
+      }
+    } finally {
+      spawning.mockRestore();
+      dispatch.mockRestore();
+      db.close();
+    }
+  },
+);

@@ -95,6 +95,52 @@ async function setup(
 }
 
 describe('file broker', () => {
+  it('checks the read ledger before granting a managed write and withholds publication if the grant fails', async () => {
+    const { service, call, db } = await setup();
+    const grant = vi.fn(() => {
+      throw new ToolRefusal('STORAGE_UNAVAILABLE', 'grant failed');
+    });
+    const write = () =>
+      service.execute(
+        {
+          name: 'write_file',
+          runId: 'run_1',
+          executionId: 'exec_1',
+          toolCallId: 'tool_write',
+          args: { path: 'a.txt', text: 'new' },
+        },
+        { aborted: false, onCancel: () => () => {} },
+        grant,
+      );
+    try {
+      await expect(write()).rejects.toThrow(/read/i);
+      expect(grant).not.toHaveBeenCalled();
+      await call('read_file', { path: 'a.txt' });
+      await expect(write()).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+      expect(grant).toHaveBeenCalledOnce();
+      const nestedRoot = service.copyOf('session_1')!.worktree;
+      await expect(
+        service.execute(
+          {
+            name: 'write_file',
+            runId: 'run_1',
+            executionId: 'exec_1',
+            toolCallId: 'nested_write',
+            args: { path: 'unpublished/note.txt', text: 'draft' },
+          },
+          { aborted: false, onCancel: () => () => {} },
+          grant,
+        ),
+      ).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+      expect(existsSync(join(nestedRoot, 'unpublished'))).toBe(false);
+      expect(readFileSync(join(service.copyOf('session_1')!.worktree, 'a.txt'), 'utf8')).toBe(
+        'one\n',
+      );
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
   it('reports a missing list folder as a safe typed refusal', async () => {
     const s = await setup();
     try {
@@ -1097,10 +1143,13 @@ describe('file broker', () => {
   it('LSP results are relative, pinned and do not create agent write evidence for returned locations', async () => {
     const s = await lspSetup('other_file');
     const plan = await s.service.planLsp(s.input, s.cancellation);
-    await expect(s.service.runLsp(s.input, plan, null, s.cancellation)).rejects.toThrow(
+    const grant = vi.fn();
+    await expect(s.service.runLsp(s.input, plan, null, s.cancellation, grant)).rejects.toThrow(
       /approval|trust/,
     );
-    const result = await s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation);
+    expect(grant).not.toHaveBeenCalled();
+    const result = await s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation, grant);
+    expect(grant).toHaveBeenCalledOnce();
     expect(result).toMatchObject({
       serverId: 'fixture',
       configRevision: 1,
@@ -1307,7 +1356,24 @@ describe('file broker', () => {
       await expect(service.runCheck(context, plan, 'f'.repeat(64), cancellation)).rejects.toThrow(
         /approval|fingerprint/,
       );
-      const report = await service.runCheck(context, plan, plan.fingerprint, cancellation);
+      const grant = vi.fn();
+      await expect(service.runCheck(context, plan, null, cancellation, grant)).rejects.toThrow(
+        /approval|trust/,
+      );
+      expect(grant).not.toHaveBeenCalled();
+      const refused = await service.runCheck(
+        { ...context, effectId: 'effect_failed_grant' },
+        plan,
+        plan.fingerprint,
+        cancellation,
+        () => {
+          throw new Error('grant failed');
+        },
+      );
+      expect(refused.exitCode).toBeNull();
+      expect(refused).toMatchObject({ state: 'error', verdict: 'inconclusive' });
+      const report = await service.runCheck(context, plan, plan.fingerprint, cancellation, grant);
+      expect(grant).toHaveBeenCalledOnce();
       expect(report).toMatchObject({
         owner: {
           kind: 'execution',

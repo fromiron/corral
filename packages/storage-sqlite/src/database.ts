@@ -4,6 +4,7 @@ import { COMMAND_MIGRATION } from './command-migration.ts';
 import { CORRAL_OPERATION_MIGRATION } from './corral-operation-migration.ts';
 import { MEDIA_ARTIFACT_MIGRATION } from './media-migration.ts';
 import { PACKAGE_MIGRATION } from './package-migration.ts';
+import { cutOverPermissions } from './permission-cutover.ts';
 import { SqliteProjectToolStore } from './project-tool-store.ts';
 import { SCHEDULE_MIGRATION } from './schedule-migration.ts';
 import { WORKBENCH_MIGRATION } from './workbench-migration.ts';
@@ -1140,6 +1141,7 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       addColumns(db, 'comparison_commands', {
         permission_json: 'TEXT CHECK(json_valid(permission_json))',
       });
+      cutOverPermissions(db);
     },
   },
   {
