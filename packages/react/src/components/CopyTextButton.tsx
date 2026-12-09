@@ -4,13 +4,21 @@ import { Check, Copy } from '../icons.ts';
 import { Button, Tooltip } from './index.ts';
 
 /** An icon button that copies the exact text; its name says what, its status says how it went. */
-export function CopyTextButton({ text, code = false }: { text: string; code?: boolean }) {
+export function CopyTextButton({
+  text,
+  code = false,
+  label: name,
+}: {
+  text: string;
+  code?: boolean;
+  label?: string;
+}) {
   const t = useTranslations('MessageBody');
   const [feedback, setFeedback] = useState<{ text: string; status: 'copied' | 'failed' } | null>(
     null,
   );
   const status = feedback?.text === text ? feedback.status : 'idle';
-  const label = t(code ? 'copyCode' : 'copyMessage');
+  const label = name ?? t(code ? 'copyCode' : 'copyMessage');
   return (
     <span className="inline-flex items-center gap-2">
       <Tooltip content={status === 'copied' ? t('copied') : label}>
