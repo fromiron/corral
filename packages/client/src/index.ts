@@ -2940,9 +2940,13 @@ export class WorktreeCleanupApi {
       { method: 'POST', body: JSON.stringify(input) },
     );
   }
-  receipts(projectId: string): Promise<import('@corral/contracts').WorktreeCleanupReceipt[]> {
+  receipts(
+    projectId: string,
+    sessionId?: string,
+  ): Promise<import('@corral/contracts').WorktreeCleanupReceipt[]> {
+    const path = '/projects/' + encodeURIComponent(projectId) + '/worktree-cleanup/receipts';
     return this.http.json(
-      '/projects/' + encodeURIComponent(projectId) + '/worktree-cleanup/receipts',
+      sessionId === undefined ? path : path + '?' + new URLSearchParams({ sessionId }),
     );
   }
 }

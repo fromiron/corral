@@ -20,6 +20,7 @@ import { SettingsScroll } from './SettingsScroll.tsx';
 import { SharedConfigReview } from './SharedConfigReview.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 import { ThemeEditor, type ThemeEditorTarget } from './ThemeEditor.tsx';
+import { WorktreeCleanupRules } from './WorktreeCleanupRules.tsx';
 import { WorktreeReclaimSettings } from './WorktreeReclaimSettings.tsx';
 
 export { SettingsFormDialog, SharedConfigReview };
@@ -196,9 +197,12 @@ export function SettingsPage({
               </section>
             ) : null}
             {mode === 'server' ? (
-              <div {...target('personal-permissions')}>
-                <PermissionDefaults />
-              </div>
+              <>
+                <div {...target('personal-permissions')}>
+                  <PermissionDefaults />
+                </div>
+                <WorktreeCleanupRules />
+              </>
             ) : null}
             <DesktopWorkspace />
           </div>
@@ -213,9 +217,7 @@ export function SettingsPage({
                   <PermissionDefaults key={`permissions:${project}`} projectId={project} />
                 </div>
               ) : null}
-              <div {...target('reclaim')}>
-                <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
-              </div>
+              <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               <div {...target('shared-config')}>
                 <SharedConfigSettings key={`shared:${project}`} projectId={project} />
               </div>
