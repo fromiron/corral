@@ -556,6 +556,40 @@ it('a message branch of a reviewed PR has its own content decision after its par
   });
 });
 
+it('refuses a message draft from a derived PR whose independent copy was removed', async () => {
+  const f = await fixture();
+  const parent = (await f.create()).body.session.sessionId;
+  const derived = (
+    await f.request('sessions/' + parent + '/sub-sessions', {
+      commandId: 'derive_before_remove',
+      title: 'Derived review',
+    })
+  ).body.sessionId;
+  const source = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'before_remove',
+    mode: 'mock',
+    sessionId: derived,
+    definition: linearCorral(['writer']),
+  });
+  assert(source.runId);
+  await vi.waitFor(
+    () =>
+      expect(f.server.coordinator.getSnapshot(source.runId!).projection.status).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  await f.api.removeWorktree(derived, 1);
+  const opened = await f.request('sessions/' + derived + '/branch-drafts', {
+    commandId: 'missing_review_copy',
+    anchor: { kind: 'request', runId: source.runId },
+  });
+  expect(opened.status).toBe(404);
+  expect(opened.body.error.code).toBe('TARGET_NOT_FOUND');
+  expect(
+    (await f.sessions.listSessions('default')).some((s) => s.parentSessionId === derived),
+  ).toBe(false);
+});
+
 it('a derived PR copy still needs its own effective target review after its parent is deleted', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);
   const parent = (await f.create()).body.session.sessionId;
