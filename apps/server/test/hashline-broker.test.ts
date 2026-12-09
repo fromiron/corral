@@ -57,6 +57,7 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
     args: Record<string, unknown>,
     executionId = 'exec_1',
     aborted = false,
+    authorizeDispatch?: () => void,
   ) =>
     service.execute(
       {
@@ -68,6 +69,7 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
         toolCallId: `hashline_${++callId}`,
       },
       { aborted, onCancel: () => () => {} },
+      authorizeDispatch,
     );
   const read = (path = 'a.txt', extra = {}) => call('read_hashline', { path, ...extra });
   const edit = (
@@ -152,6 +154,31 @@ describe('Hashline managed file broker', { timeout: 30_000 }, () => {
     ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
   });
 
+  it('requires a grant for unseen-line delivery before extending the edit ledger', async () => {
+    const s = await setup();
+    const read = await s.read('a.txt', { offset: 1, limit: 1 });
+    const ops = 'PUT 2.=2:\n+TWO',
+      args = { version: 1, path: 'a.txt', tag: read.tag, ops };
+    let grants = 0;
+    await expect(
+      s.call('edit_hashline', args, 'exec_1', false, () => {
+        throw new Error('grant refused');
+      }),
+    ).rejects.toThrow('grant refused');
+    const retried = await s.call('edit_hashline', args, 'exec_1', false, () => {
+      grants++;
+    });
+    expect(retried).toMatchObject({ applied: false, text: `[a.txt#${read.tag}]\n2:two` });
+    expect(grants).toBe(1);
+    expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toContain('two');
+    expect(
+      await s.call('edit_hashline', args, 'exec_1', false, () => {
+        grants++;
+      }),
+    ).toMatchObject({ firstChangedLine: 2, ops: ['PUT'] });
+    expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('\ufeffone\r\nTWO\r\nthree\r\n');
+    expect(grants).toBe(2);
+  });
   it('shows at most 40 unseen rows, and none for a stale file or another execution (counterexample)', async () => {
     const s = await setup();
     const lines = Array.from({ length: 60 }, (_, index) => `row ${index + 1}`).join('\n');

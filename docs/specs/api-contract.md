@@ -359,6 +359,8 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `observation.late` | originalEvent,whyIgnored |
 | `output.finalized` | artifactVersionIds,approvalId |
 
+`tool.finished.error`는 입력 브로커의 실행 전 거부, 발송 후 응답 실패, 취소, 시간 초과를 각각 `input_refused`, `input_response_failed`, `input_cancelled`, `input_timeout`으로 구분한다. 검사가 시작되지 않으면 `check_not_started`, 호스트 프로세스 용량으로 시작이 거부되면 `check_capacity`와 `errorCode: RESOURCE_CAPACITY`를 기록한다. 이 값에는 예외 메시지와 입력 내용을 싣지 않는다.
+
 구현에서 정한 검토·승인 규칙:
 
 - `answer_user`의 `UserAnswers` 각 항목은 기존 답에 선택적으로 `attachments`를 받는다. 첨부는 명령 안에서만 해당 `runId`·`executionId`·`requestId`·`questionId`·`attemptNo`·`schemaHash`·`expectedControlRevision`에 귀속된다. 외부 파일 경로와 저장된 첨부 ID는 입력으로 받지 않는다. Coordinator가 현재 소유권과 스키마를 확인한 뒤 [파일 한도](features/composer-flow.md#지금-필요한-것)를 검사한다. 답변과 첨부 참조를 비공개 본문에, 파일 내용을 별도 비공개 본문에 같은 트랜잭션으로 저장한다. 대기 중인 실행은 응답의 텍스트와 파일 내용을 이어지는 모델 요청으로 받는다. 공개 기록과 export는 첨부 이름·본문·바이트·로컬 경로를 싣지 않는다. 첨부 없는 기존 응답 파일과 명령은 그대로 읽는다.
@@ -372,7 +374,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 - Run이 끝나면(성공·실패·취소) 그때까지 기다리던 승인은 종류와 관계없이 런타임이 닫는다. 승인마다 `approval.resolved`(decision `reject`, runtime actor)를 한 번 남긴다. Run 취소는 요청을 받은 즉시 reason `cancelled`로 닫는다. `cancel.confirmed`보다 앞이고, 취소가 확인되지 않아 Run이 실패로 끝나도 그 기록은 그대로다. 실패와 성공은 종료 상태와 같은 커밋 안에서 그 앞에 reason `execution_ended`로 닫는다. 사람이 승인을 거절해 끝나는 Run은 `cancelled`로 닫는다. 멈출 갈래가 없으면 종료 상태와 같은 커밋 안에서 그 앞에, 있으면 그 갈래를 멈추기 시작할 때 닫는다. 도구·검사 승인은 그 실행 단위가 멈출 때 위 표의 reason으로 먼저 닫히며, 이 규칙은 그때까지 남은 승인에 적용한다. 끝난 Run의 투영에는 `pending` 승인이 없고, 닫힌 뒤의 응답은 `APPROVAL_STALE`이다. 실행 단위 하나를 취소하거나 한 시도가 실패해 다시 시도하는 것은 Run의 승인을 닫지 않는다. 화면은 런타임이 닫은 승인을 사람의 결정으로 적거나 세지 않는다.
 - 같은 Agent가 다음 Loop 라운드에 쓴 버전은 같은 artifactId의 다음 version이다. 투영의 `parentVersionId`가 이전 버전을 가리킨다.
 
-보관된 실행은 원래 권한의 값과 출처를 시작 이벤트 및 스냅샷에 함께 갖는다. 명시한 값은 `request`, 생략한 값은 `legacy/builtin`이다. 당시 실행 자체에 기록한 근거로 모든 허용을 복원할 수 있는 Run만 보존한다. 나머지 Run과 이에 종속된 기록은 목록과 대화 기록에서 제외되며 대화와 다른 Run은 계속 열 수 있다. 부분 비교 재시도도 처음 비교에서 쓰던 값을 따른다. 권한 근거 형식이 폐기된 개인 아카이브를 가져오면 HTTP 422 `ARCHIVE_FORMAT_RETIRED`를 반환한다.
+보관된 실행은 원래 권한의 값과 출처를 시작 이벤트 및 스냅샷에 함께 갖는다. 명시한 값은 `request`, 생략한 값은 `legacy/builtin`이다. 당시 실행 자체에 기록한 근거로 모든 허용을 복원할 수 있는 Run만 보존한다. 나머지 Run과 이에 종속된 기록은 목록과 대화 기록에서 제외되며 대화와 다른 Run은 계속 열 수 있다. 다른 Run이 같은 입력 첨부를 사용한 경우는 보존한다. 부분 비교의 두 Run은 원래 비교 요청에서 확인한 방식과 출처를 함께 사용한다. 권한 근거 형식이 폐기된 개인 아카이브를 가져오면 HTTP 422 `ARCHIVE_FORMAT_RETIRED`를 반환한다.
 
 ## 5. timeout·재연결·다중 탭
 

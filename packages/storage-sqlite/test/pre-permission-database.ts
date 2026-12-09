@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
 import {
   FakeClock,
@@ -100,11 +101,37 @@ export async function seedHistoricalConversation(db: Database.Database) {
   const session = await repository.createSession({ projectId: 'default', title: 'Mixed history' });
   if (!session.ok) throw new Error(session.message);
   const sessionId = session.session.sessionId;
+  const imageData =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9Mu1cAAAAASUVORK5CYII=';
+  const bytes = Buffer.from(imageData, 'base64'),
+    sha256 = createHash('sha256').update(bytes).digest('hex');
+  const image = {
+    kind: 'image_attachment' as const,
+    imageId: `image_${sha256}`,
+    name: 'shared.png',
+    mime: 'image/png' as const,
+    bytes: bytes.length,
+    width: 1,
+    height: 1,
+    sha256: sha256,
+  };
+  const other = await repository.createSession({
+    projectId: 'default',
+    title: 'Independent attachment',
+  });
+  if (!other.ok) throw new Error(other.message);
   let scenario = '';
   const coordinator = new Coordinator({
     clock,
     ids,
     store,
+    images: { read: () => ({ ...image, data: imageData }) },
+    models: {
+      resolve: (profile) => ({
+        ok: true,
+        snapshot: { profile, provider: null, modelId: null, auth: 'mock', imageInput: true },
+      }),
+    },
     files: {
       available: () => true,
       ownedWorktree: () => 'lease_original',
@@ -116,7 +143,7 @@ export async function seedHistoricalConversation(db: Database.Database) {
     agents: new ScriptedAgentAdapter({
       turns: 1,
       script: async (_input, host) => {
-        if (scenario !== 'omitted') {
+        if (scenario === 'attested' || scenario === 'unprovable') {
           const result = await host.invokeTool(
             scenario === 'attested'
               ? { name: 'delete_file', args: { path: 'old.txt' } }
@@ -130,17 +157,28 @@ export async function seedHistoricalConversation(db: Database.Database) {
   });
   const runtime = new InProcessTransport(coordinator);
   const admitted = [];
-  for (scenario of ['omitted', 'attested', 'unprovable']) {
+  for (scenario of ['omitted', 'attested', 'unprovable', 'independent', 'derived']) {
     const definition = linearCorral(['writer']);
-    if (scenario !== 'omitted')
+    if (scenario === 'attested' || scenario === 'unprovable')
       definition.roles[0]!.allowedWorkTools.push(
         scenario === 'attested' ? 'delete_file' : 'write_file',
       );
+    const currentSession = scenario === 'independent' ? other.session.sessionId : sessionId;
+    if (scenario === 'independent' || scenario === 'unprovable') definition.input.images = [image];
+    const origin = scenario === 'derived' ? store.getRun(admitted[2]!) : null;
     const { runId } = await runtime.startRun({
       schemaVersion: '0.1',
       commandId: scenario,
       definition,
-      sessionId,
+      sessionId: currentSession,
+      ...(origin
+        ? {
+            startFrom: {
+              runId: origin.runId,
+              artifactVersionId: origin.projection.output!.artifactVersionIds[0]!,
+            },
+          }
+        : {}),
       mode: 'mock',
       ...(scenario === 'omitted' ? {} : { permissionMode: 'accept_checks' }),
     });
@@ -150,7 +188,7 @@ export async function seedHistoricalConversation(db: Database.Database) {
     );
     expect(final.status).toBe('succeeded');
     admitted.push(runId);
-    await repository.addSessionEntry(sessionId, {
+    await repository.addSessionEntry(currentSession, {
       intent: 'next',
       text: scenario,
       state: 'started',
@@ -158,7 +196,13 @@ export async function seedHistoricalConversation(db: Database.Database) {
       commandId: scenario,
     });
   }
-  const [omitted, attested, retired] = admitted as [string, string, string];
+  const [omitted, attested, retired, independent, derived] = admitted as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
   const triggers = db
     .prepare(
       "SELECT sql FROM sqlite_master WHERE name IN ('run_events_no_update','run_events_no_delete')",
@@ -275,5 +319,13 @@ export async function seedHistoricalConversation(db: Database.Database) {
   db.prepare(
     "INSERT INTO pull_request_wake_events(session_id,number,at,outcome,reason,head_sha,changes_json,checks_json,entry_id) VALUES(?,1,'x','queued','head_changed',?,'[]','[]',?)",
   ).run(sessionId, '1'.repeat(40), entry.entryId);
-  return { repository, store, omitted, attested, retired, sessionId };
+  for (const id of [independent, retired]) {
+    if (!store.getArtifactText(id, image.imageId)) {
+      db.prepare(
+        "UPDATE artifact_body_retention SET retained_json=json_insert(retained_json,'$[#]',?) WHERE run_id=?",
+      ).run(image.imageId, id);
+      store.putArtifactText(id, image.imageId, JSON.stringify({ ...image, data: imageData }));
+    }
+  }
+  return { repository, store, omitted, attested, retired, independent, derived, image, sessionId };
 }

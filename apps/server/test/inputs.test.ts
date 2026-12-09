@@ -1,5 +1,6 @@
 import { openDatabase } from '@corral/storage-sqlite';
-import { describe, expect, it } from 'vitest';
+import { Gate } from '@corral/testkit';
+import { describe, expect, it, vi } from 'vitest';
 import { InputRegistry } from '../src/inputs.ts';
 import type { Network } from '../src/safe-http.ts';
 import { extractHtml } from '../src/web-extraction.ts';
@@ -197,6 +198,90 @@ describe('registered documents and explicit search', () => {
     await expect(inputs.search({ query: 'x', apiKey: 'secret' }, 'live')).rejects.toThrow();
     db.close();
   });
+  it('withholds document and corpus results on a failed grant and reserves each live search slot at dispatch', async () => {
+    const db = openDatabase(':memory:');
+    const load = new Gate();
+    const lookup = vi.fn(async () => {
+      await load.wait();
+      return [{ address: '8.8.8.8', family: 4 }];
+    });
+    const request = vi.fn<Network['request']>(async () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: (async function* () {
+        yield Buffer.from('{}');
+      })(),
+      close() {},
+    }));
+    const inputs = new InputRegistry(db, {
+      network: { resolve: lookup, request },
+      liveSearch: { enabled: true, apiKey: () => 'fixture', maxRequests: 1 },
+    });
+    const signal = new AbortController().signal;
+    const refused = vi.fn(() => {
+      throw new Error('grant failed');
+    });
+    const grant = vi.fn();
+    try {
+      const { documentId } = inputs.importDocument({
+        title: 'Testing',
+        text: 'local evidence',
+        mimeType: 'text/plain',
+      });
+      await expect(inputs.read({ documentId }, 'mock', signal, refused)).rejects.toThrow(
+        'grant failed',
+      );
+      await expect(inputs.search({ query: 'local' }, 'mock', signal, refused)).rejects.toThrow(
+        'grant failed',
+      );
+      const search = (authorize: () => void) =>
+        inputs.search({ query: 'search', provider: 'brave' }, 'live', signal, authorize);
+      const attempts = Promise.allSettled([search(refused), search(grant), search(grant)]);
+      load.open();
+      const results = await attempts;
+      expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled', 'rejected']);
+      expect(refused).toHaveBeenCalledTimes(3);
+      expect(grant).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledOnce();
+    } finally {
+      load.open();
+      db.close();
+    }
+  });
+
+  it('rechecks live-search authorization after address validation before spending the request', async () => {
+    const db = openDatabase(':memory:');
+    let key: string | undefined = 'valid';
+    const authorization = vi.fn();
+    const request = vi.fn<Network['request']>(async () => {
+      throw new Error('unexpected request');
+    });
+    const inputs = new InputRegistry(db, {
+      network: {
+        resolve: async () => {
+          key = undefined;
+          return [{ address: '8.8.8.8', family: 4 }];
+        },
+        request,
+      },
+      liveSearch: { enabled: true, apiKey: () => key, maxRequests: 1 },
+    });
+    try {
+      await expect(
+        inputs.search(
+          { query: 'source', provider: 'brave' },
+          'live',
+          new AbortController().signal,
+          authorization,
+        ),
+      ).rejects.toThrow(/not configured/);
+      expect(authorization).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
   it('requires live mode, explicit provider/config opt-in and a finite charged-call budget', async () => {
     const db = openDatabase(':memory:');
     let requests = 0;

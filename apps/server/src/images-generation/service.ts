@@ -82,6 +82,7 @@ export class ImageGenerationService {
     cancellation: ToolCancellation,
     expectedProfile?: ImageGenerationProfile,
     referenceImages: ImageInput[] = [],
+    authorizeDispatch?: () => void,
   ): Promise<ImageGenerationResult> {
     const args = GenerateImageArgs.parse(raw);
     const references = referenceImages.map((image) => ImageInput.parse(image));
@@ -217,7 +218,6 @@ export class ImageGenerationService {
     const timer = setTimeout(() => abort.abort(), profile.timeoutMs);
     let dispatched = false;
     try {
-      // Public Images API: explicit model, one PNG, base64 response. No redirects or URL downloads.
       const fields = {
         model: profile.modelId,
         prompt: args.prompt,
@@ -238,6 +238,11 @@ export class ImageGenerationService {
           );
         requestBody = form;
       }
+      if (abort.signal.aborted || cancellation.aborted)
+        throw new ImageGenerationUnavailable('image generation cancelled', 'not_started');
+      authorizeDispatch?.();
+      if (abort.signal.aborted || cancellation.aborted)
+        throw new ImageGenerationUnavailable('image generation cancelled', 'not_started');
       dispatched = true;
       const response = await this.fetcher(endpoint, {
         method: 'POST',
@@ -301,15 +306,14 @@ export class ImageGenerationService {
       attempt.failure = providerFailure(error);
       this.db
         .prepare(
-          "UPDATE image_generation_operations SET state='unknown' WHERE run_id=? AND effect_id=?",
+          dispatched
+            ? "UPDATE image_generation_operations SET state='unknown' WHERE run_id=? AND effect_id=?"
+            : "DELETE FROM image_generation_operations WHERE run_id=? AND effect_id=? AND state='running'",
         )
         .run(owner.runId, owner.effectId);
       try {
         this.attempts?.put(attempt);
-      } catch {
-        /* The operation remains durably unknown; never resend it. */
-      }
-      // Provider bodies/errors may contain secrets or prompts. Keep only a bounded safe diagnosis.
+      } catch {}
       throw new ImageGenerationUnavailable(
         dispatched
           ? 'image provider operation did not produce a confirmed artifact; billing may be unknown'

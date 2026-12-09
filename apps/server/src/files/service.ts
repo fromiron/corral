@@ -8563,6 +8563,9 @@ export class WorkspaceService implements FileTools {
               limit: error.unseen.end - error.unseen.start + 1,
               maxOutputBytes: MAX_TEXT + 4096,
             });
+            if (cancellation.aborted)
+              throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
+            authorizeDispatch?.();
             const known = this.hashlineReads.get(input.runId) ?? new Map();
             known.set(key, mergeHashlineEvidence(known.get(key), evidence));
             this.hashlineReads.set(input.runId, known);

@@ -223,8 +223,8 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
               : null;
           },
           resolve: () => profile,
-          generate: (owner, args, pinned, cancellation) =>
-            service.generate(owner, args, cancellation, pinned),
+          generate: (owner, args, pinned, cancellation, references, authorize) =>
+            service.generate(owner, args, cancellation, pinned, references, authorize),
         },
         agents: {
           start: async (_input, h) => {
@@ -440,8 +440,28 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
         sha256: createHash('sha256').update(bytes).digest('hex'),
         data: bytes.toString('base64'),
       };
+      const authorize = vi.fn();
+      const edit = { ...args, references: [reference.imageId] };
       await expect(
-        service.generate(owner, { ...args, references: ['outside'] }, idle, profile, [reference]),
+        service.generate(
+          owner,
+          edit,
+          idle,
+          profile,
+          [{ ...reference, sha256: '0'.repeat(64) }],
+          authorize,
+        ),
+      ).rejects.toMatchObject({ outcome: 'not_started' });
+      expect(authorize).not.toHaveBeenCalled();
+      await expect(
+        service.generate(
+          owner,
+          { ...args, references: ['outside'] },
+          idle,
+          profile,
+          [reference],
+          authorize,
+        ),
       ).rejects.toMatchObject({ outcome: 'not_started' });
       const result = await service.generate(
         owner,
@@ -449,7 +469,13 @@ describe('configured image generation and immutable bytes (ABS-10)', () => {
         idle,
         profile,
         [reference],
+        authorize,
       );
+      expect(authorize).toHaveBeenCalledOnce();
+      expect(await service.generate(owner, edit, idle, profile, [reference], authorize)).toEqual(
+        result,
+      );
+      expect(authorize).toHaveBeenCalledOnce();
       expect(result.media.bytes).toBe(bytes.length);
       expect(submitted).toContain('name="image[]"');
       expect(submitted).toContain('filename="reference.png"');
