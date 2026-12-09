@@ -435,6 +435,14 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
     });
   expect((await queue('Later A')).ok).toBe(true);
   expect((await queue('Later B')).ok).toBe(true);
+  expect(
+    (
+      await s.send('PATCH', '/sessions/' + id, {
+        expectedRevision: (await s.read(id)).revision,
+        criteria: ['Only for future ordinary work'],
+      })
+    ).ok,
+  ).toBe(true);
   const current = await s.send('GET', prefs);
   await s.send('POST', prefs, { expectedRevision: current.body.revision, permissionMode: 'ask' });
   judge.open();
@@ -445,6 +453,7 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
   expect(s.server.coordinator.getRunSnapshot(end.latestResultRunId)).toMatchObject({
     permissionMode: 'ask',
     permissionModeSource: 'conversation',
+    definition: { input: { criteria } },
   });
   await vi.waitFor(() => expect(s.runs(id)).toHaveLength(5), wait);
   const order = s.inputs.map((i) => i.runId);
@@ -688,6 +697,15 @@ it('refuses a stale or foreign control without stopping active work', async () =
   const goalId = await admitted(s, id);
   await s.phase(id, 'judging');
   const command = { type: 'clear_goal', goalId, commandId: 'stale', expectedGoalRevision: 0 };
+  expect(
+    reason(
+      await s.send('POST', '/sessions/' + id + '/goal/commands', {
+        ...command,
+        type: 'continue_goal',
+        verdict: 'met',
+      }),
+    ),
+  ).toBe('SCHEMA_INVALID');
   expect(reason(await s.send('POST', '/sessions/' + id + '/goal/commands', command))).toBe(
     'REVISION_CONFLICT',
   );
