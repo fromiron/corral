@@ -40,6 +40,7 @@ import {
   ExecutionTranscript,
   ExecutionTree,
   FailureNotice,
+  focusRing,
   fontWeights,
   formatClock,
   Menu,
@@ -1435,14 +1436,16 @@ function RunHeader({
   const paths = defaultPaths(projection);
   const record = (path: DefaultPath) =>
     onOpenRecord && path.eventId !== openRecordId ? (
-      <Button
-        variant="tertiary"
-        size="compact"
-        className="shrink-0"
+      <button
+        type="button"
+        className={cn(
+          'shrink-0 cursor-pointer whitespace-nowrap rounded-sm text-caption text-muted-foreground underline underline-offset-2 hover:text-foreground',
+          focusRing,
+        )}
         onClick={() => onOpenRecord(path.eventId)}
       >
         {td('openRecord')}
-      </Button>
+      </button>
     ) : null;
   const tookDefaults = paths.said.length ? (
     <div
