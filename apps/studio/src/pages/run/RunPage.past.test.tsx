@@ -363,3 +363,29 @@ it('says a default path once in the run head and opens its record in the events 
   expect('event' in (screen.navigations.at(-1)?.patch ?? {})).toBe(true);
   expect(detail()?.textContent).not.toContain(sentence);
 });
+
+it('shows a recovery decision only at or after its event in the historical record', async () => {
+  const { runId, records, first } = await recorded();
+  const head = records.slice(0, first.seq);
+  const last = head.at(-1)!;
+  const recovery = RunEvent.parse({
+    ...last,
+    eventId: 'evt_recovered',
+    runSeq: last.runSeq + 1,
+    type: 'run.recovery_decided',
+    executionId: undefined,
+    causedByEventIds: [],
+    payload: {
+      sourceRunId: runId,
+      trigger: 'adapter_worker_lost',
+      status: 'refused',
+      reason: 'recovery_limit',
+    },
+  });
+  const screen = await mount(runId, [...head, recovery], { atSeq: last.runSeq });
+  expect(screen.container.textContent).not.toContain('Resumed three times in five minutes');
+  await screen.press('Back to live');
+  expect(screen.container.querySelector('[data-testid="run-header"]')?.textContent).toContain(
+    'Resumed three times in five minutes',
+  );
+});

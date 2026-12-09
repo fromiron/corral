@@ -10,6 +10,7 @@ Keep the sections the request needs. Lead with what a reader must act on.
 - Journeys in scope:
 - Result: [one sentence per journey: does the design reach the goal, does the product, how much of the route did a run verify]
 - Not run or not inspected:
+- Accepted risks: [owner · scope · limit, such as until a named release; or none. An accepted risk is an owner decision, not a pass]
 
 ## Findings
 
@@ -44,18 +45,21 @@ Effort counts describe the shortest route. They are not a score.
 
 ## Runs recorded
 
-| Run | Journey, scenario | Outcome | Input, viewport | Revision |
+| Run | Journey, scenario | Outcome | Input, viewport, locale | Revision |
 |---|---|---|---|---|
 
 ## Comparison
 
 Use only in compare mode.
 
-- Compared: [earlier revision] → [later revision], under [input, viewport]
-- Regressions:
+- Compared: [earlier revision] → [later revision]
+- Runs paired under: [journey and scenario · input · viewport · locale]
+- Paired and uncomparable: [n sets of conditions paired · n uncomparable; with none paired, no recorded run was compared]
+- Regressions: [each with any uncomparable run that contradicts it; it still holds on the paired runs and the maps' evidence]
 - Improvements:
 - Changes for a person to judge:
-- Not compared, and why:
+- Uncomparable runs: [run ids · before or after · the condition that differs, or no counterpart for the journey and scenario · results withheld; results withheld without a run]
+- Layers not compared, and why:
 
 ## Map changes
 

@@ -13,6 +13,19 @@
     "allowed_placeholders",
     "questions"
   ],
+  "$defs": {
+    "factIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "publishableGroup": {
+      "$ref": "#/$defs/factIds",
+      "description": "Ids of verified or inferred facts. Placeholder and prohibited facts are rejected."
+    }
+  },
   "properties": {
     "context": {
       "type": "object",
@@ -85,24 +98,145 @@
               "low"
             ]
           },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "Who can confirm or approve the fact, when known."
+          },
+          "as_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9]{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12][0-9]|3[01]))?)?$",
+            "description": "The date the source states or was last checked: YYYY, YYYY-MM, or YYYY-MM-DD."
+          },
           "expires": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "replacement": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "For a placeholder: what must replace it before release and who supplies it."
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "verified"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "sources": {
+                  "minItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "inferred"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "rationale"
+              ],
+              "properties": {
+                "sources": {
+                  "minItems": 1
+                },
+                "rationale": {
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "content_groups": {
       "type": "object",
-      "description": "Each group lists fact ids."
+      "description": "Fact ids grouped by the six content groups. Every group is optional; other names are rejected. Only constraints may hold prohibited facts; placeholder facts belong in allowed_placeholders.",
+      "additionalProperties": false,
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/publishableGroup"
+        },
+        "offer": {
+          "$ref": "#/$defs/publishableGroup"
+        },
+        "task_support": {
+          "$ref": "#/$defs/publishableGroup"
+        },
+        "proof": {
+          "$ref": "#/$defs/publishableGroup"
+        },
+        "constraints": {
+          "$ref": "#/$defs/factIds",
+          "description": "Ids of verified or inferred limits the content must state, and of prohibited facts that must not be said. Placeholder facts are rejected."
+        },
+        "actions": {
+          "$ref": "#/$defs/publishableGroup"
+        }
+      }
     },
     "contradictions": {
       "type": "array",
       "items": {
-        "type": "string",
-        "minLength": 1
+        "oneOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "required": [
+              "summary",
+              "facts"
+            ],
+            "properties": {
+              "summary": {
+                "type": "string",
+                "minLength": 1
+              },
+              "facts": {
+                "type": "array",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": "Ids of the conflicting facts."
+              },
+              "resolution": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "description": "The authority or evidence that can resolve the conflict."
+              }
+            }
+          }
+        ]
       }
     },
     "missing": {

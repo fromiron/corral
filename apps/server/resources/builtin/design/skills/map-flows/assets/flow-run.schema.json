@@ -84,7 +84,8 @@
         },
         "locale": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "Language the product ran in, such as en or ko-KR. Comparison pairs runs only under the same locale; a run without one matches only another run without one."
         }
       }
     },

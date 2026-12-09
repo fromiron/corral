@@ -106,5 +106,41 @@
     "language": "ja",
     "query": "このカードの入れ子になった角丸が整合しているか確認してください。",
     "should_trigger": false
+  },
+  {
+    "id": "en-positive-4",
+    "language": "en",
+    "query": "When I switch tabs in our centered filter modal, the tabs jump up and down under the cursor. Work out which edge should stay fixed.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-4",
+    "language": "ko",
+    "query": "가운데 정렬된 필터 모달에서 탭을 바꿀 때마다 탭이 위아래로 움직여서 커서 밑에서 빠져나가. 어느 쪽 가장자리를 고정해야 할지 봐 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-4",
+    "language": "ja",
+    "query": "中央配置のフィルターモーダルでタブを切り替えるたびに、タブが上下に動いてカーソルの下から外れます。どの辺を固定すべきか確認してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-4",
+    "language": "en",
+    "query": "Make the modal's open and close animation respect prefers-reduced-motion.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-4",
+    "language": "ko",
+    "query": "모달이 열리고 닫히는 애니메이션이 prefers-reduced-motion 설정을 따르게 해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-4",
+    "language": "ja",
+    "query": "モーダルの開閉アニメーションが prefers-reduced-motion の設定に従うようにしてください。",
+    "should_trigger": false
   }
 ]

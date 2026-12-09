@@ -52,7 +52,7 @@ function server(bundle: () => Promise<RunResultBundle>) {
   };
 }
 
-function Ended({ onOpenBrief }: { onOpenBrief: () => void }) {
+function Ended({ onOpenBrief, held }: { onOpenBrief: () => void; held: boolean }) {
   const result = useRunResult('session', 'run_2', 'succeeded');
   return (
     <div data-counts-files={String(countsChangedFiles(result))}>
@@ -60,14 +60,19 @@ function Ended({ onOpenBrief }: { onOpenBrief: () => void }) {
         result={result}
         sessionId="session"
         runId="run_2"
-        held={false}
+        held={held}
+        runNumber={() => 2}
         onOpenBrief={onOpenBrief}
       />
     </div>
   );
 }
 
-async function mount(workspaces: ReturnType<typeof server>, onOpenBrief = vi.fn()) {
+async function mount(
+  workspaces: ReturnType<typeof server>,
+  onOpenBrief = vi.fn(),
+  { held = false } = {},
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.services = { workspaces };
   const container = document.createElement('div');
@@ -77,7 +82,7 @@ async function mount(workspaces: ReturnType<typeof server>, onOpenBrief = vi.fn(
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () => root.render(<Ended onOpenBrief={onOpenBrief} />));
+  await act(async () => root.render(<Ended onOpenBrief={onOpenBrief} held={held} />));
   await act(async () => {});
   return { container, onOpenBrief };
 }
@@ -251,7 +256,11 @@ it('reads the line again when a check ends, without the screen being opened agai
 
 it('does not call an apply that was reverted applied', async () => {
   const workspaces = server(async () =>
-    resultBundle({ integrations: [{ operationId: 'cmd_1', runId: 'run_2', state: 'applied' }] }),
+    resultBundle({
+      integrations: [
+        { operationId: 'cmd_1', runId: 'run_2', state: 'applied', revert: { state: 'reverted' } },
+      ],
+    }),
   );
   workspaces.runIntegrationRevert.mockResolvedValue(
     applyRevert('reverted', [{ path: 'src/app.ts', outcome: 'reverted', reason: null }]),
@@ -286,4 +295,63 @@ it('keeps a long list of files to the first eight until asked for the rest', asy
   );
   await act(async () => more?.click());
   expect(rows()).toBe(11);
+});
+
+const point: RunResultBundle['restorePoint'] = {
+  checkpointId: 'before',
+  manifestHash: 'b'.repeat(64),
+  target: 'working_copy',
+  latestRestore: null,
+};
+const restores = (view: HTMLElement) => view.querySelectorAll('[data-testid="run-restore"]');
+
+it('offers going back to before the run once, inside the opened result, under the run’s name', async () => {
+  const planCheckpointRestore = vi.fn(async () => ({
+    target: 'working_copy',
+    checkpointId: 'before',
+    manifestHash: 'b'.repeat(64),
+    expectedTree: 'c'.repeat(40),
+    targetTree: 'a'.repeat(40),
+    files: [{ path: 'src/app.ts', status: 'M' }],
+  }));
+  const workspaces = {
+    ...server(async () => resultBundle({ restorePoint: point })),
+    planCheckpointRestore,
+  };
+  const { container } = await mount(workspaces);
+  expect(restores(container)).toHaveLength(0);
+  await open(container);
+  expect(restores(container)).toHaveLength(1);
+  expect(workspaces.runResultBundle).toHaveBeenCalledTimes(1);
+  await act(async () => (restores(container)[0] as HTMLButtonElement).click());
+  expect(planCheckpointRestore).toHaveBeenCalledExactlyOnceWith(
+    'session',
+    'before',
+    'b'.repeat(64),
+  );
+  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
+    'Checkpoints.run.title{"run":"Sessions.runNumber{\\"number\\":2}"}',
+  );
+});
+
+it.each([
+  ['a run that changed no file', { restorePoint: point }, 'none', false],
+  ['a run whose record cannot be proven', { restorePoint: point }, 'unavailable', false],
+  ['a run without a restore point', { restorePoint: null }, 'files', false],
+  ['a run of a conversation that is still working', { restorePoint: point }, 'files', true],
+] as const)('%s offers no going back', async (_name, part, changes, held) => {
+  const whole = resultBundle(part);
+  const workspaces = server(async () => ({
+    ...whole,
+    changes:
+      changes === 'unavailable'
+        ? { kind: 'unavailable', reason: 'copy_replaced' }
+        : changes === 'none' && whole.changes.kind === 'snapshot'
+          ? { ...whole.changes, files: [] }
+          : whole.changes,
+  }));
+  const { container } = await mount(workspaces, vi.fn(), { held });
+  await open(container);
+  expect(line(container)).not.toBeNull();
+  expect(restores(container)).toHaveLength(0);
 });

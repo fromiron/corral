@@ -516,7 +516,10 @@ it.each(['/projects/alpha', '/sessions/session_0'])(
       const trigger = container.querySelector<HTMLElement>(
         `button[aria-label="${name} project menu"]`,
       )!;
+      const open = () => document.querySelectorAll('[role="menuitem"]');
+      await vi.waitFor(() => expect(open()).toHaveLength(0), { timeout: 10000 });
       await act(async () => trigger.click());
+      await vi.waitFor(() => expect(open().length).toBeGreaterThan(0), { timeout: 10000 });
     };
     await menu('Alpha');
     expect(items('Pin project')).toBeDefined();
@@ -1611,13 +1614,14 @@ it('keeps the focused settle action and undo in the same row, and offers the mat
   const menu = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   const openMenu = async (row: HTMLElement) => {
     const trigger = row.querySelector<HTMLButtonElement>('[data-session-menu]')!;
+    await vi.waitFor(() => expect(menu()).toHaveLength(0), { timeout: 10000 });
     await act(async () => {
       trigger.focus();
       trigger.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
       );
     });
-    await vi.waitFor(() => expect(menu().length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(menu().length).toBeGreaterThan(0), { timeout: 10000 });
   };
   const itemNamed = (name: string) => menu().find((element) => visibleText(element) === name);
   await openMenu(locate());

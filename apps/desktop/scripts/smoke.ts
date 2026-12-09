@@ -348,7 +348,7 @@ try {
   await restored.waitForURL(/\/sessions\/session_/, { timeout: 30000 });
   const ended = restored
     .getByTestId('chat-timeline')
-    .getByText('The local server restarted; nothing was resumed automatically', { exact: true });
+    .getByText('The local server restarted', { exact: true });
   await expect(ended).toHaveCount(1);
   await expect(ended).toBeVisible();
   console.log('Interrupted turn notice passed');

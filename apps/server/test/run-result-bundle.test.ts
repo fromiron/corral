@@ -1373,6 +1373,7 @@ it('refuses original integration for an admitted review-derived target even when
   s.db.prepare('UPDATE work_sessions SET permission_review_copy=1 WHERE id=?').run(s.sessionId);
   const id = await s.finishRun({ 'review.txt': 'review' });
   expect((await s.preview(id)).status).toBe(403);
+  expect((await s.get('/integration-plan')).status).toBe(403);
   const target = (await s.ws.readDocument(s.sessionId, 'base.txt')).target;
   const res = await s.apply({
     operationId: 'review_apply',
@@ -1383,6 +1384,18 @@ it('refuses original integration for an admitted review-derived target even when
     planDigest: '0'.repeat(64),
   });
   expect(res.status).toBe(403);
+  expect(
+    (
+      await s.apply({
+        operationId: 'review_without_run',
+        scope: { kind: 'whole_copy' },
+        target,
+        copyTree: 'a'.repeat(40),
+        originalsHash: '0'.repeat(64),
+        planDigest: '0'.repeat(64),
+      })
+    ).status,
+  ).toBe(403);
   const changes = await s.ws.changes(s.sessionId, { kind: 'run', runId: id });
   assert(changes.from && changes.to);
   const { decisionId } = await s.ws.decide(s.sessionId, {
@@ -2218,3 +2231,219 @@ it('multiple terminals keep a strict Run, a current-files draft and apply to ori
   expect(readFileSync(join(s.original, 'result.txt'), 'utf8')).toBe('held result');
   await s.finishRun();
 }, 90000);
+
+it('plans and applies the current copy with no Run, under the same consent and replay rules', async () => {
+  const s = await setup();
+  const document = await s.ws.readDocument(s.sessionId, 'base.txt');
+  assert(document.version);
+  await s.ws.changeDocument(s.sessionId, {
+    operationId: 'without_run_save',
+    kind: 'save',
+    target: document.target,
+    path: 'base.txt',
+    text: 'saved locally',
+    editVersion: 1,
+    baseHash: document.version.sha256,
+  });
+  writeFileSync(join(s.copy, 'from-terminal.txt'), 'local edit');
+  const read = await s.get('/integration-plan');
+  expect(read.status).toBe(200);
+  const plan = await read.json();
+  expect(plan.scope).toEqual({ kind: 'whole_copy' });
+  expect(plan.files).toEqual([
+    expect.objectContaining({
+      path: 'base.txt',
+      outcome: 'apply',
+      origins: expect.arrayContaining([
+        { kind: 'outside_run' },
+        { kind: 'person', operationId: 'without_run_save' },
+      ]),
+    }),
+    expect.objectContaining({
+      path: 'from-terminal.txt',
+      outcome: 'apply',
+      origins: [{ kind: 'outside_run' }],
+    }),
+  ]);
+  expect(await s.ws.wholeCopyPlan!(s.sessionId)).toEqual(plan);
+  const command = {
+    scope: plan.scope,
+    target: plan.target,
+    copyTree: plan.copyTree,
+    originalsHash: plan.originalsHash,
+    planDigest: plan.planDigest,
+    operationId: 'without_run',
+  };
+  expect((await s.apply({ ...command, planDigest: '0'.repeat(64) })).status).toBe(409);
+  expect(existsSync(join(s.original, 'from-terminal.txt'))).toBe(false);
+  const applied = await s.apply(command);
+  expect(applied.status).toBe(201);
+  const receipt = await applied.json();
+  expect(receipt).toMatchObject({ state: 'applied', approval: { scope: plan.scope } });
+  expect(readFileSync(join(s.original, 'from-terminal.txt'), 'utf8')).toBe('local edit');
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('saved locally');
+  writeFileSync(join(s.original, 'from-terminal.txt'), 'subsequent edit');
+  expect(await (await s.apply(command)).json()).toEqual(receipt);
+  expect(readFileSync(join(s.original, 'from-terminal.txt'), 'utf8')).toBe('subsequent edit');
+  expect((await s.apply({ decisionId: receipt.approval.decisionId })).status).toBe(409);
+  const run = await s.finishRun({ 'later.txt': 'from Run' });
+  const now = await (await s.get('/integration-plan')).json();
+  expect(now.files).toContainEqual(
+    expect.objectContaining({
+      path: 'later.txt',
+      origins: expect.arrayContaining([
+        expect.objectContaining({ kind: 'run', runId: run, relation: 'earlier' }),
+      ]),
+    }),
+  );
+  expect((await (await s.bundle(run)).json()).integrations).toEqual([]);
+});
+
+it('keeps the file left by a partial revert in the next plan and preserves original-only edits', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'a.txt': 'A', 'b.txt': 'B' });
+  expect((await s.apply(await s.command(run))).status).toBe(201);
+  writeFileSync(join(s.original, 'b.txt'), 'outside');
+  writeFileSync(join(s.original, 'only-original.txt'), 'personal');
+  const result = await (await s.post(s.base + '/integrations/apply_result/revert', {})).json();
+  expect(result).toMatchObject({
+    state: 'partial',
+    files: [
+      { path: 'a.txt', outcome: 'reverted' },
+      { path: 'b.txt', outcome: 'conflict' },
+    ],
+  });
+  const plan = await (await s.preview(run)).json();
+  expect(plan.files).toMatchObject([
+    { path: 'a.txt', outcome: 'apply' },
+    { path: 'b.txt', outcome: 'conflict', reason: 'original_changed' },
+  ]);
+  expect(result.approval).toMatchObject({ priorDecision: null, effectiveDecision: null });
+  expect(await s.ws.decisions(s.sessionId)).toEqual([]);
+  expect((await s.apply(await s.command(run, 'retry_partial'))).status).toBe(201);
+  expect(readFileSync(join(s.original, 'b.txt'), 'utf8')).toBe('outside');
+  expect(readFileSync(join(s.original, 'only-original.txt'), 'utf8')).toBe('personal');
+});
+
+it.each([false, true])(
+  'withdraws only the apply approval and receipts the prior decision (newer explicit decision: %s)',
+  async (newer) => {
+    const s = await setup();
+    const run = await s.finishRun({ 'base.txt': 'edited' });
+    const plan = await (await s.preview(run)).json();
+    const scope = { from: plan.baseline, to: plan.copyTree, note: '' };
+    const prior = {
+      ...(await s.ws.decide(s.sessionId, { ...scope, decision: 'changes_requested' })),
+      decision: 'changes_requested',
+    };
+    const receipt = await (await s.apply(await s.command(run))).json();
+    const effective = newer
+      ? {
+          ...(await s.ws.decide(s.sessionId, { ...scope, decision: 'approved' })),
+          decision: 'approved',
+        }
+      : prior;
+    const path = '/integrations/apply_result/revert';
+    const result = await (await s.post(s.base + path, {})).json();
+    expect(result).toMatchObject({
+      state: 'reverted',
+      approval: {
+        withdrawnDecisionId: receipt.approval.decisionId,
+        priorDecision: prior,
+        effectiveDecision: effective,
+      },
+    });
+    const decisions = await s.ws.decisions(s.sessionId);
+    expect(decisions[0]).toMatchObject(effective);
+    expect(decisions.some((d) => d.decisionId === receipt.approval.decisionId)).toBe(false);
+    const evidence = (await s.ws.sessionEvidence('default')).find(
+      (x) => x.sessionId === s.sessionId,
+    );
+    expect(evidence?.decision?.decision).toBe(effective.decision);
+    expect(await (await s.get('/integrations/apply_result')).json()).toEqual(receipt);
+    const reopened = await s.reopen();
+    expect(await (await reopened(path, {})).json()).toEqual(result);
+  },
+);
+
+it('retains the apply approval when a revert restores no file', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'base.txt': 'edited' });
+  const receipt = await (await s.apply(await s.command(run))).json();
+  writeFileSync(join(s.original, 'base.txt'), 'external');
+  const reverted = await (await s.post(s.base + '/integrations/apply_result/revert', {})).json();
+  expect(reverted.state).toBe('failed');
+  expect(reverted).not.toHaveProperty('approval');
+  expect((await s.ws.decisions(s.sessionId))[0]?.decisionId).toBe(receipt.approval.decisionId);
+});
+
+it('reads each revert state from the bundle without changing the original receipt', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'base.txt': 'changed' });
+  const read = async () => (await s.bundle(run)).json();
+  await s.apply(await s.command(run));
+  expect((await read()).integrations).toEqual([
+    { operationId: 'apply_result', runId: run, state: 'applied', revert: null },
+  ]);
+  await s.post(s.base + '/integrations/apply_result/revert', {});
+  expect((await read()).integrations[0]).toMatchObject({
+    state: 'applied',
+    revert: { state: 'reverted' },
+  });
+});
+
+it('reads the latest restore receipt for the exact Run start point after reopening', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'base.txt': 'changed' });
+  const before = (await (await s.bundle(run)).json()).restorePoint;
+  expect(before).toMatchObject({ latestRestore: null });
+  async function restore(
+    checkpoint: { checkpointId: string; manifestHash: string },
+    operationId: string,
+  ) {
+    const p = await s.ws.planCheckpointRestore(
+      s.sessionId,
+      checkpoint.checkpointId,
+      checkpoint.manifestHash,
+    );
+    return s.ws.restoreCheckpoint(s.sessionId, {
+      checkpointId: checkpoint.checkpointId,
+      manifestHash: checkpoint.manifestHash,
+      operationId,
+      expectedTree: p.expectedTree,
+    });
+  }
+  await restore(before, 'first_before_run');
+  writeFileSync(join(s.copy, 'base.txt'), 'edited again');
+  const last = await restore(before, 'second_before_run');
+  const other = await s.ws.captureCheckpoint(s.sessionId, {
+    checkpointId: 'other_point',
+    label: 'Other',
+  });
+  assert(other.manifestHash);
+  writeFileSync(join(s.copy, 'base.txt'), 'after checkpoint');
+  await restore(
+    { checkpointId: other.checkpointId, manifestHash: other.manifestHash },
+    'other_restore',
+  );
+  const reopened = await s.reopen();
+  const bundle = await (await reopened('/runs/' + run + '/result-bundle')).json();
+  expect(bundle.restorePoint.latestRestore).toEqual(last);
+});
+
+it('records the approval at consent separately from the effective review when earlier work is reverted later', async () => {
+  const s = await setup();
+  const a = await s.finishRun({ 'a.txt': 'A' });
+  const first = await (await s.apply(await s.command(a, 'apply_a'))).json();
+  const b = await s.finishRun({ 'b.txt': 'B' });
+  const second = await (await s.apply(await s.command(b, 'apply_b'))).json();
+  const revertA = await (await s.post(s.base + '/integrations/apply_a/revert', {})).json();
+  expect(revertA.approval.effectiveDecision?.decisionId).toBe(second.approval.decisionId);
+  const revertB = await (await s.post(s.base + '/integrations/apply_b/revert', {})).json();
+  expect(revertB.approval).toEqual({
+    withdrawnDecisionId: second.approval.decisionId,
+    priorDecision: { decisionId: first.approval.decisionId, decision: 'approved' },
+    effectiveDecision: null,
+  });
+  expect(await s.ws.decisions(s.sessionId)).toEqual([]);
+});

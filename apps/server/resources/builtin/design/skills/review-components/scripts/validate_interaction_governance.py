@@ -29,6 +29,7 @@ GOVERNANCE = {
     "not-applicable",
 }
 SURFACES = {"design", "documentation", "code", "live", "split"}
+OBSERVED_OR_MEASURED = {"observed", "measured"}
 TOP = {
     "artifact", "decision_context", "evidence", "affordance_mappings",
     "action_groups", "action_visibility", "grouping_decisions",
@@ -57,8 +58,14 @@ def present(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def member(value: Any, allowed: set[str]) -> bool:
+    """Membership that reports a list or object as invalid instead of raising."""
+    return isinstance(value, str) and value in allowed
+
+
 def validate(data: dict[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
+    warnings: list[str] = []
     blockers: list[str] = []
 
     def error(message: str) -> None:
@@ -85,7 +92,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 error(f"{prefix}.{name} must be {qualifier}")
 
     def choice(item: dict[str, Any], prefix: str, name: str, values: set[str]) -> None:
-        if item.get(name) not in values:
+        if not member(item.get(name), values):
             error(f"{prefix}.{name} must be one of {sorted(values)}")
 
     def strings(
@@ -107,13 +114,37 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             error(f"{prefix} contains unsupported values: {sorted(set(value) - values)}")
         return value
 
-    def gate(item: dict[str, Any], prefix: str, label: str) -> None:
+    def gate(
+        item: dict[str, Any], prefix: str, label: str, *, runtime: bool = False
+    ) -> None:
         if not isinstance(item.get("required"), bool):
             error(f"{prefix}.required must be boolean")
         choice(item, prefix, "status", STATUS)
         choice(item, prefix, "evidence_state", EVIDENCE)
         text(item, prefix, "evidence", empty=True)
-        if item.get("required") is True and item.get("status") in {"fail", "unknown"}:
+        # No pass rests on unknown evidence. Action groups record keyboard and
+        # reading order, and grouping decisions are tested with keyboard focus,
+        # so their passes are runtime-behavior checks that need observed or
+        # measured evidence. The other gates may pass on inferred evidence.
+        evidence_state = item.get("evidence_state")
+        if item.get("status") == "pass" and evidence_state == "unknown":
+            error(
+                f"{prefix}: a passing check cannot rest on unknown evidence; "
+                "record the status as unknown"
+            )
+        elif (
+            runtime
+            and item.get("status") == "pass"
+            and member(evidence_state, EVIDENCE - OBSERVED_OR_MEASURED)
+        ):
+            error(
+                f"{prefix}: a passing runtime-behavior check needs observed or measured "
+                f"evidence, not {evidence_state}; run the behavior or record the status "
+                "as unknown"
+            )
+        if item.get("status") == "not-applicable" and not present(item.get("evidence")):
+            warnings.append(f"{prefix}: explain in evidence why the check is not-applicable")
+        if item.get("required") is True and member(item.get("status"), {"fail", "unknown"}):
             blockers.append(f"{label}:{item['status']}")
 
     for name in sorted(TOP - data.keys()):
@@ -172,7 +203,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                     f"{prefix}.priority_exception_reason is required when a passing "
                     "context has zero or multiple primary actions"
                 )
-        gate(item, prefix, f"action-group:{identifier or index}")
+        gate(item, prefix, f"action-group:{identifier or index}", runtime=True)
 
     visibility = records("action_visibility")
     for index, item in enumerate(visibility):
@@ -193,10 +224,10 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
         if item.get("visibility") == "disclosed" and steps == 0:
             error(f"{prefix}.disclosure_steps must be greater than 0 for a disclosed action")
         important = (
-            item.get("importance") in {"primary", "recovery"}
+            member(item.get("importance"), {"primary", "recovery"})
             or item.get("frequency") == "frequent"
         )
-        hidden = item.get("visibility") in {"disclosed", "unavailable"}
+        hidden = member(item.get("visibility"), {"disclosed", "unavailable"})
         if item.get("status") == "pass" and important and hidden:
             if not present(item.get("disclosure_reason")):
                 error(f"{prefix} passes an important action without a disclosure_reason")
@@ -222,7 +253,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
         )
         if "container" in recommended and not present(item.get("container_justification")):
             error(f"{prefix}.container_justification is required when retaining a container")
-        gate(item, prefix, f"grouping:{item.get('location') or index}")
+        gate(item, prefix, f"grouping:{item.get('location') or index}", runtime=True)
 
     lifecycle = data.get("system_lifecycle")
     if not isinstance(lifecycle, dict):
@@ -295,18 +326,30 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
 
     for name in ("accepted_risks", "unknowns"):
         strings(data.get(name), name)
-    if not any((affordances, action_groups, visibility, grouping)) and not lifecycle.get("applicable"):
-        error(
-            "the extension must inspect at least one interaction dimension or an "
-            "applicable system lifecycle"
-        )
+    gated = any((affordances, action_groups, visibility, grouping)) or (
+        lifecycle.get("applicable") is True
+    )
+    if not gated:
+        if not findings:
+            error(
+                "the extension must inspect at least one interaction dimension or an "
+                "applicable system lifecycle, or record at least one finding"
+            )
+        else:
+            # A findings-only report, such as an anchor-only review, is valid but
+            # records no gated check, so it cannot establish release readiness.
+            blockers.append("coverage:findings-only")
+            warnings.append(
+                "the report records findings only; add an interaction dimension or "
+                "an applicable system lifecycle to assess mechanical release readiness"
+            )
 
     valid = not errors
     return {
         "valid_report": valid,
         "mechanical_release_ready": valid and not blockers,
         "errors": errors,
-        "warnings": [],
+        "warnings": warnings,
         "blockers": blockers,
         "counts": {
             "affordance_mappings": len(affordances),
@@ -327,7 +370,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Validate a leeskills affordance, action, grouping, and design-system "
-            "governance extension JSON file."
+            "governance extension JSON file. Exits 0 when the report is valid with "
+            "no blocker, 1 when a blocker remains, and 2 when the report is invalid "
+            "or unreadable."
         )
     )
     parser.add_argument("input", type=Path)

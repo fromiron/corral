@@ -1,14 +1,15 @@
 # Design review: [artifact]
 
-Use only sections relevant to the request. Omit scores and release verdicts
-for quick passes. Separate proposed work from applied changes and observed
+Use only sections relevant to the request. Include scores and a verdict only
+when scores were requested, and a release verdict only when a release decision
+was requested. Separate proposed work from applied changes and observed
 results; a review-only request does not authorize edits.
 
 ## Decision
 
-- Verdict:
-- Quality score:
-- Slop-risk score:
+- Verdict (only when scores were requested):
+- Quality score (only when scores were requested):
+- Slop-risk score (only when scores were requested):
 - Project hard failures:
 - Confidence:
 
@@ -16,7 +17,7 @@ results; a review-only request does not authorize edits.
 
 - Artifact:
 - Request: review only / edits requested
-- Verification scope: targeted (changed surfaces only) / release
+- Verification scope: targeted (changed surfaces only) / release (only when a release decision was requested)
 - Before version:
 - Inspected version:
 - User:

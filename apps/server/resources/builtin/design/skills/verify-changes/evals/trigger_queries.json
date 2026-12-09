@@ -88,5 +88,77 @@
     "language": "ja",
     "query": "このランディングページのスクリーンショットで一番大きな問題だけ手短に見てください。",
     "should_trigger": false
+  },
+  {
+    "id": "en-positive-3",
+    "language": "en",
+    "query": "I renamed the Submit button to Save changes. Check that the change didn't break anything.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-3",
+    "language": "ko",
+    "query": "제출 버튼 문구를 '변경 사항 저장'으로 바꿨어. 이것 때문에 깨진 데 없는지 확인해 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-3",
+    "language": "ja",
+    "query": "送信ボタンの文言を「変更を保存」に変えました。この変更で何か壊れていないか確認してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-4",
+    "language": "en",
+    "query": "Run a full WCAG 2.2 AA audit of our checkout, criterion by criterion.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-4",
+    "language": "ko",
+    "query": "결제 화면을 WCAG 2.2 AA 기준 항목별로 전부 점검해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-4",
+    "language": "ja",
+    "query": "チェックアウト画面をWCAG 2.2 AAの達成基準ごとに全部監査してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-5",
+    "language": "en",
+    "query": "We haven't changed anything yet. Audit our current pricing page and tell me what to fix first.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-5",
+    "language": "ko",
+    "query": "아직 아무것도 안 바꿨어. 지금 요금제 페이지에서 뭘 먼저 고쳐야 할지 진단해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-5",
+    "language": "ja",
+    "query": "まだ何も変えていません。今の料金ページで、まず何を直すべきか診断してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-6",
+    "language": "en",
+    "query": "Plan a moderated usability test with five participants to see whether people can finish checkout on the new design.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-6",
+    "language": "ko",
+    "query": "새 디자인에서 사람들이 결제를 끝까지 할 수 있는지 참가자 다섯 명으로 사용성 테스트를 계획해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-6",
+    "language": "ja",
+    "query": "新しいデザインで決済を最後まで終えられるか、参加者5人のユーザビリティテストを計画してください。",
+    "should_trigger": false
   }
 ]

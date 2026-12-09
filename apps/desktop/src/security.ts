@@ -99,6 +99,8 @@ export function desktopCommand(value: unknown): DesktopCommand | null {
  * checked and kept clear of the menu's, but never bound here.
  */
 const PAGE_ONLY_SHORTCUTS = [
+  'search.contents',
+  'search.conversation',
   'run.stop',
   'session.jump',
   'view.dock',
@@ -146,7 +148,11 @@ export function desktopAccelerators(value: unknown): Partial<Record<DesktopComma
       continue;
     }
     const key = chord.key.toLowerCase();
-    if (!/^[a-z0-9,./[\]]$/.test(key) || 'acvxzysfqwt'.includes(key))
+    const ownFind =
+      key === 'f' &&
+      !chord.alt &&
+      (chord.shift ? id === 'search.contents' : id === 'search.conversation');
+    if (!/^[a-z0-9,./[\]]$/.test(key) || (!ownFind && 'acvxzysfqwt'.includes(key)))
       throw new Error('This shortcut is reserved for editing or the operating system');
     const accelerator = [
       'CommandOrControl',

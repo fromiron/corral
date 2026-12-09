@@ -82,6 +82,7 @@ import {
   watchLivePreviews,
 } from '../../workbench/livePreviews.tsx';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
+import { ProjectContentSearchDialog } from '../../workbench/ProjectContentSearchDialog.tsx';
 import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
 import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
 import {
@@ -1051,7 +1052,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       return true;
     }
     setLimited(null);
-    if (range && !original) setReveal({ sessionId: session.sessionId, key, range });
+    if (range) setReveal({ sessionId: session.sessionId, key, range: { ...range } });
     open(
       { panel: 'document', file: path, ...(original ? { target: 'original' as const } : {}) },
       'way',
@@ -1262,6 +1263,11 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           projectId={session.projectId}
           sessionId={session.sessionId}
           path={tab.path}
+          reveal={
+            reveal?.sessionId === session.sessionId && reveal.key === tabKey(tab)
+              ? reveal.range
+              : undefined
+          }
           noCopy={copyNow.known && !copyNow.copy}
           onReference={handleReference}
         />
@@ -1460,6 +1466,16 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           />
         );
       })()}
+      <ProjectContentSearchDialog
+        key={`contents:${session.sessionId}`}
+        binding={session.reviewPrOrigin ? null : binding}
+        bindingFailed={Boolean(folderFailed)}
+        projectId={session.projectId}
+        sessionId={session.sessionId}
+        owner={documents ?? null}
+        openDocument={openDocument}
+        prepare={() => open({ panel: 'changes' })}
+      />
       <QuickOpen
         key={`${session.projectId}:${session.sessionId}`}
         projectId={session.projectId}

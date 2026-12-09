@@ -80,6 +80,7 @@ const stopCardGesture = (e: SyntheticEvent) => e.stopPropagation();
 
 interface QueuedStackProps {
   queue: QueuedMessage[];
+  showActions?: boolean;
   /** Fired with the reordered queue while dragging a card between slots. Omit
    *  when the order can't change: the cards then don't drag. */
   onQueueChange?: (queue: QueuedMessage[]) => void;
@@ -102,6 +103,7 @@ interface QueuedStackProps {
 
 export function QueuedStack({
   queue,
+  showActions = false,
   onQueueChange,
   onEdit,
   onRemove,
@@ -381,13 +383,9 @@ export function QueuedStack({
                       {item.text || labels.attachments(item.files.length)}
                     </span>
                     {renderMeta?.(item)}
-                    {/* Edit and remove: shown on hover or focus (always on
-                        touch). Otherwise they stay in the tab order but
-                        invisible over the card's end, so the text gets the
-                        full width. */}
                     <div
                       className={`flex shrink-0 items-center gap-1 ${
-                        isTouch
+                        showActions || isTouch
                           ? ''
                           : `absolute inset-y-0 ${compactStep ? 'right-1' : 'right-1.5'} opacity-0 group-hover/qm:static group-hover/qm:opacity-100 group-focus-within/qm:static group-focus-within/qm:opacity-100`
                       }`}

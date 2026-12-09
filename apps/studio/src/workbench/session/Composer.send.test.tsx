@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { RestCorralRepository } from '@corral/client';
+import { ApiError, RestCorralRepository } from '@corral/client';
 import type {
+  ConversationBranchDraft,
   ImageAttachment,
   PermissionMode,
   RunReference,
@@ -155,6 +156,7 @@ async function mount({
   sendKey,
   mode = 'server',
   runState = {},
+  branchDraft,
   folder,
   workspaces = null,
   models = null,
@@ -170,6 +172,7 @@ async function mount({
   mode?: 'server' | 'browser';
   /** The run's record as the store holds it at first. */
   runState?: Partial<RunState>;
+  branchDraft?: ConversationBranchDraft;
   folder?: FolderState;
   /** The server's files and images; none in a browser demo. */
   workspaces?: Record<string, unknown> | null;
@@ -266,11 +269,13 @@ async function mount({
     receipt: { commandId: 'x', accepted: true },
     autoRoute: null,
   }));
+  const getReceipt = vi.fn(async (_runId: string, _commandId: string) => null as unknown);
   fixture.services = {
     promptStash: memoryPromptStash().stash,
     repository,
     transport: {
       sendCommand,
+      getReceipt,
       getSnapshot: vi.fn(async () => ({ projection: store.getState().projection, seq: 1 })),
       getRunDefinition: vi.fn(async () => definition()),
     },
@@ -298,6 +303,7 @@ async function mount({
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <Composer
             session={next}
+            {...(branchDraft ? { branchDraft } : {})}
             team={null}
             corrals={[]}
             runs={run ? [run] : []}
@@ -358,6 +364,7 @@ async function mount({
   return {
     container,
     store,
+    getReceipt,
     sendCommand,
     storeSend,
     repository,
@@ -3072,5 +3079,227 @@ describe('where the run works', () => {
       expect(worktree?.textContent).toContain(said);
       if (lastMs === null) expect(worktree?.textContent).not.toContain('1:24');
     },
+  );
+});
+
+it('seeds the request branch composer once with the child inputs and preserves an intentional clear on reopening', async () => {
+  const branchDraft: ConversationBranchDraft = {
+    sessionId: 'session',
+    projectId: 'project',
+    title: 'Child',
+    sourceSessionId: 'parent',
+    anchor: { kind: 'request', runId: 'source' },
+    inclusive: false,
+    turns: [],
+    composer: {
+      text: 'Look at @src/main.ts',
+      references: [NOTE, { kind: 'file', path: 'src/main.ts' }],
+      unavailableReferences: [{ kind: 'role', roleId: 'gone' }],
+    },
+    files: { kind: 'current', source: 'none', head: null, tree: null },
+  };
+  const f = await mount({ active: null, branchDraft });
+  expect(f.box().value).toBe('Look at @src/main.ts');
+  expect(f.container.textContent).toContain(NOTE.name);
+  expect(f.container.textContent).toContain('Some inputs are unavailable.');
+  expect(readComposerDraft('session').references.map((x) => x.reference)).toContainEqual({
+    kind: 'file',
+    path: 'src/main.ts',
+  });
+  await f.type('');
+  await disposals.pop()?.();
+  const opened = await mount({ active: null, branchDraft });
+  expect(opened.box().value).toBe('');
+  expect(opened.startAuto).not.toHaveBeenCalled();
+});
+
+function currentQueueTarget() {
+  const current = projection();
+  current.tasks.task_exec_writer = {
+    taskId: 'task_exec_writer',
+    nodeId: 'writer',
+    roleId: 'writer',
+    contract: 'text',
+    status: 'in_progress',
+    activeExecutionId: 'exec_writer',
+    attemptCount: 1,
+    submittedArtifactVersionIds: [],
+  };
+  return current;
+}
+
+it('sends only an offered queued request to the displayed attempt, reads its lost receipt and starts no Run', async () => {
+  const entries = [
+    saved,
+    { ...saved, entryId: 'images', text: 'Wait for a new Run', images: [IMAGE] },
+  ];
+  const session = {
+    ...baseSession,
+    queueSteeringOffers: {
+      [saved.entryId]: { entryRevision: 'rev1', reason: null },
+      images: { entryRevision: 'rev2', reason: 'images_not_supported' as const },
+    },
+  };
+  const f = await mount({
+    session,
+    queued: entries,
+    runState: { projection: currentQueueTarget() },
+  });
+  const send = [...f.container.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (el) => el.textContent === 'Send now',
+  );
+  expect(send).toHaveLength(1);
+  f.sendCommand.mockRejectedValueOnce(new TypeError('lost response'));
+  f.getReceipt.mockImplementation(async (_run, commandId) => ({
+    commandId,
+    runId: 'run_live',
+    status: 'accepted',
+    relatedEventIds: [],
+  }));
+  await act(async () => send[0]?.click());
+  expect(f.sendCommand).toHaveBeenCalledWith(
+    expect.objectContaining({
+      runId: 'run_live',
+      type: 'steer_queued_entry',
+      payload: {
+        entryId: saved.entryId,
+        expectedEntryRevision: 'rev1',
+        targetExecutionId: 'exec_writer',
+        attemptNo: 1,
+      },
+    }),
+  );
+  const id = f.sendCommand.mock.calls[0]?.[0].commandId;
+  expect(f.getReceipt).toHaveBeenCalledWith('run_live', id);
+  expect(f.sendCommand).toHaveBeenCalledTimes(1);
+  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
+});
+
+it('refreshes a stale offer without sending to a different attempt and leaves the saved request editable', async () => {
+  const f = await mount({
+    session: {
+      ...baseSession,
+      queueSteeringOffers: { [saved.entryId]: { entryRevision: 'rev', reason: null } },
+    },
+    queued: [saved],
+    runState: { projection: currentQueueTarget() },
+  });
+  const send = () =>
+    [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Send now',
+    );
+  f.sendCommand.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'));
+  await act(async () => send()?.click());
+  expect(f.container.textContent).toContain('The queue or run changed. Try again.');
+  expect(f.container.textContent).not.toContain('private diagnostic');
+  expect(fixture.invalidate).toHaveBeenCalled();
+  const next = currentQueueTarget();
+  next.tasks.task_exec_writer!.activeExecutionId = 'other';
+  await act(async () => f.store.setState({ projection: next }));
+  expect(send()).toBeUndefined();
+  expect(f.container.querySelector('[aria-label^="Edit queued request"]')).not.toBeNull();
+  expect(f.getReceipt).not.toHaveBeenCalled();
+  expect(f.sendCommand).toHaveBeenCalledOnce();
+  expect(f.startAuto).not.toHaveBeenCalled();
+});
+
+it('a lost response with no receipt only retries the identical command when the person clicks again', async () => {
+  const f = await mount({
+    session: {
+      ...baseSession,
+      queueSteeringOffers: { [saved.entryId]: { entryRevision: 'rev', reason: null } },
+    },
+    queued: [saved],
+    runState: { projection: currentQueueTarget() },
+  });
+  f.sendCommand.mockRejectedValue(new TypeError('network detail'));
+  const send = () =>
+    [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Send now',
+    );
+  await act(async () => send()?.click());
+  expect(f.container.textContent).toContain('Couldn’t send this request now.');
+  expect(f.getReceipt).toHaveBeenCalledOnce();
+  expect(f.sendCommand).toHaveBeenCalledOnce();
+  await act(async () => send()?.click());
+  expect(f.sendCommand.mock.calls[1]).toEqual(f.sendCommand.mock.calls[0]);
+});
+
+it('leaves images, references and run-only requests in the queue without a send-now control or reason', async () => {
+  const reasons = [
+    'images_not_supported',
+    'references_not_supported',
+    'run_only_request',
+    'run_only_request',
+  ] as const;
+  const queued = ['Image', 'Reference', 'Goal', 'Skill'].map((text, i) => ({
+    ...saved,
+    entryId: `q${i}`,
+    text,
+  }));
+  const offers = Object.fromEntries(
+    queued.map((entry, i) => [
+      entry.entryId,
+      { entryRevision: entry.entryId, reason: reasons[i]! },
+    ]),
+  );
+  const f = await mount({
+    session: { ...baseSession, queueSteeringOffers: offers },
+    queued,
+    runState: { projection: currentQueueTarget() },
+  });
+  expect(
+    [...f.container.querySelectorAll('button')].some((b) => b.textContent === 'Send now'),
+  ).toBe(false);
+  for (const entry of queued) {
+    expect(
+      f.container.querySelector(`[aria-label="Edit queued request: ${entry.text}"]`),
+    ).not.toBeNull();
+    expect(
+      f.container.querySelector(`[aria-label="Remove queued request: ${entry.text}"]`),
+    ).not.toBeNull();
+  }
+  for (const reason of reasons) expect(f.container.textContent).not.toContain(reason);
+});
+
+it('keeps a cleared text-only branch empty and keeps separately attached child references with the first request', async () => {
+  const branchDraft: ConversationBranchDraft = {
+    sessionId: 'session',
+    projectId: 'project',
+    sourceSessionId: 'removed',
+    title: 'Child',
+    anchor: { kind: 'request', runId: 'source' },
+    inclusive: false,
+    turns: [],
+    files: { kind: 'current', source: 'none', head: null, tree: null },
+    composer: { text: 'Continue here', references: [] },
+  };
+  const f = await mount({ active: null, branchDraft });
+  expect(f.box().value).toBe('Continue here');
+  await f.type('');
+  await disposals.pop()?.();
+  expect((await mount({ active: null, branchDraft })).box().value).toBe('');
+  await disposals.pop()?.();
+  const child = { ...baseSession, sessionId: 'child_with_refs' };
+  const ref = {
+    kind: 'result' as const,
+    runId: 'removed_source',
+    artifactVersionId: 'kept_version',
+  };
+  const input = await mount({
+    active: null,
+    session: child,
+    branchDraft: {
+      ...branchDraft,
+      sessionId: child.sessionId,
+      composer: { text: 'Use the previous result', references: [ref] },
+    },
+  });
+  expect(input.box().value).toBe('Use the previous result');
+  await input.press();
+  expect(input.startAuto).toHaveBeenCalledWith(
+    expect.objectContaining({ brief: 'Use the previous result', references: [ref] }),
+    expect.anything(),
   );
 });

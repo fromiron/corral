@@ -4316,12 +4316,15 @@ async function createCorralServer(
     '/api/v1/sessions/:sessionId/integration-plan',
     guarded(async (request, reply) => {
       const q = z
-        .union([z.strictObject({ decisionId: Identifier }), z.strictObject({ runId: Identifier })])
+        .union([
+          z.strictObject({ decisionId: Identifier }),
+          z.strictObject({ runId: Identifier.optional() }),
+        ])
         .safeParse(request.query);
       if (!q.success) return fail(reply, 'SCHEMA_INVALID', 'SCHEMA_INVALID');
-      return 'runId' in q.data
-        ? wholeCopy.plan(request.params.sessionId, q.data.runId)
-        : review.plan(request.params.sessionId, q.data.decisionId);
+      return 'decisionId' in q.data
+        ? review.plan(request.params.sessionId, q.data.decisionId)
+        : wholeCopy.plan(request.params.sessionId, q.data.runId);
     }),
   );
   app.get<{ Params: { sessionId: string; operationId: string } }>(

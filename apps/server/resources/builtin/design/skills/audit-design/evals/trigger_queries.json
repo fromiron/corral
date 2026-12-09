@@ -124,5 +124,41 @@
     "language": "ja",
     "query": "カード画像の角丸を小さくしました。この変更で何も壊れていないか検証してください。",
     "should_trigger": false
+  },
+  {
+    "id": "en-positive-3",
+    "language": "en",
+    "query": "Give me a quick read of this pricing page screenshot. What looks generic or unnecessary?",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-3",
+    "language": "ko",
+    "query": "이 요금제 페이지 스크린샷 빠르게 훑어보고 뻔하거나 불필요해 보이는 것만 짚어 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-3",
+    "language": "ja",
+    "query": "この料金ページのスクリーンショットをざっと見て、ありきたりな所や要らない所を指摘してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-6",
+    "language": "en",
+    "query": "Redesign our landing page end to end: ground the content, restructure it, rewrite the copy, and simplify the visuals and motion.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-6",
+    "language": "ko",
+    "query": "랜딩 페이지를 처음부터 끝까지 다시 설계해 줘. 콘텐츠 근거 정리부터 구조, 카피, 비주얼, 모션까지 전부.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-6",
+    "language": "ja",
+    "query": "ランディングページを一通り作り直してください。内容の裏付けから構成、コピー、ビジュアル、モーションまで全部お願いします。",
+    "should_trigger": false
   }
 ]

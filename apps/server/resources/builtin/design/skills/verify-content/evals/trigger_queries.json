@@ -24,6 +24,18 @@
     "should_trigger": false
   },
   {
+    "id": "en-positive-3",
+    "language": "en",
+    "query": "Check whether the claims on this landing page are actually supported by the sources I attached.",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-3",
+    "language": "en",
+    "query": "This claim is already backed by our docs. Just reword it so it reads more naturally.",
+    "should_trigger": false
+  },
+  {
     "id": "ko-positive-1",
     "language": "ko",
     "query": "디자인하기 전에 이 자료들을 검증된 콘텐츠 인벤토리로 만들고 근거 없는 주장을 표시해줘.",
@@ -48,6 +60,18 @@
     "should_trigger": false
   },
   {
+    "id": "ko-positive-3",
+    "language": "ko",
+    "query": "첨부한 자료로 이 랜딩 페이지에 나온 주장들이 실제로 뒷받침되는지 확인해줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-negative-3",
+    "language": "ko",
+    "query": "이 문장은 근거 확인까지 끝났어. 더 자연스럽게 읽히도록 표현만 다듬어줘.",
+    "should_trigger": false
+  },
+  {
     "id": "ja-positive-1",
     "language": "ja",
     "query": "デザインを始める前に、これらの資料を検証済みコンテンツ一覧にまとめ、根拠のない主張を示してください。",
@@ -69,6 +93,18 @@
     "id": "ja-negative-2",
     "language": "ja",
     "query": "このデザインシステムの影と角丸トークンの数を減らしてください。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-positive-3",
+    "language": "ja",
+    "query": "添付した資料で、このランディングページの主張が本当に裏付けられているか確認してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-negative-3",
+    "language": "ja",
+    "query": "この一文は裏付けまで確認済みです。もっと自然に読めるよう、言い回しだけ整えてください。",
     "should_trigger": false
   }
 ]

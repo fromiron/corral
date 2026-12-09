@@ -89,9 +89,358 @@
         "minLength": 1
       }
     },
+    "brand_colors": {
+      "type": "array",
+      "description": "Brand colors the proposal opens with, in hex, rgb(), and oklch(). CMYK and Pantone are not derived: they depend on print profiles.",
+      "items": {
+        "type": "object",
+        "required": [
+          "token",
+          "name"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$",
+            "description": "A color primitive in this proposal with a known value."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "Display name such as Brand Blue."
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the color is for."
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
     "specimen_text": {
       "type": "string",
       "minLength": 1
+    },
+    "typeface_specimens": {
+      "type": "array",
+      "description": "Optional typeface specimen posters for the Typography section.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "family",
+          "category_label",
+          "token_ref",
+          "weights",
+          "license",
+          "headline_specimen",
+          "body_specimen"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+          },
+          "family": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9 .\\-]{0,63}$",
+            "description": "Primary family name, or a CSS keyword such as system-ui."
+          },
+          "category_label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32,
+            "description": "Role badge such as UI Sans, Display, or Monospace."
+          },
+          "token_ref": {
+            "type": "string",
+            "description": "A typography token in this proposal, or a CSS custom property such as --font-sans."
+          },
+          "delivery": {
+            "enum": [
+              "system",
+              "local",
+              "google-fonts"
+            ],
+            "default": "local",
+            "description": "google-fonts is the only delivery that lets the page load anything from the network."
+          },
+          "google_fonts_url": {
+            "type": "string",
+            "pattern": "^https://fonts\\.googleapis\\.com/css2\\?[A-Za-z0-9+:;,.@=&]+$",
+            "description": "Only with delivery google-fonts. Query parameters: family (repeatable) and display=swap; text= is refused."
+          },
+          "cjk_fallback": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9 .\\-]{0,63}$"
+            },
+            "description": "Korean or Japanese families paired with a Latin family, such as Noto Sans KR."
+          },
+          "scripts": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "latin",
+                "hangul",
+                "kana",
+                "han"
+              ]
+            },
+            "description": "Scripts the family itself covers, when it covers more than Latin."
+          },
+          "generic": {
+            "enum": [
+              "sans-serif",
+              "serif",
+              "monospace"
+            ],
+            "default": "sans-serif"
+          },
+          "weights": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              {
+                "type": "string",
+                "pattern": "^\\d{1,4}\\s*(?:\\.\\.|–|-)\\s*\\d{1,4}$"
+              }
+            ],
+            "description": "Weights the project delivers for this family: a list, or an inclusive range for a variable font. A type token whose font_family starts with this family (or is var() of this token_ref) must use one of them."
+          },
+          "designer": {
+            "type": "string",
+            "minLength": 1
+          },
+          "license": {
+            "type": "object",
+            "required": [
+              "name",
+              "evidence_state"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evidence_state": {
+                "enum": [
+                  "observed",
+                  "inferred",
+                  "unknown"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "An unknown license needs an open decision that names the family."
+          },
+          "poster_surface": {
+            "type": "object",
+            "required": [
+              "background",
+              "foreground"
+            ],
+            "properties": {
+              "background": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "foreground": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "muted": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "border": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "display": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "radius": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A radius token in this proposal."
+              },
+              "light_surface": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "light_text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "dark_surface": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              },
+              "dark_text": {
+                "type": "string",
+                "minLength": 1,
+                "description": "A color token in this proposal. Semantic tokens resolve in their light (or default) mapping; dark pills use the dark mapping."
+              }
+            },
+            "description": "Text pairs need 4.5:1 and the display glyph 3:1. Light and dark pill pairs are both-or-neither; omit the dark pair when the proposal has no dark theme."
+          },
+          "poster_surfaces": {
+            "type": "array",
+            "minItems": 1,
+            "description": "The same typeface on several surfaces, for example primary and neutral in the light and dark themes. Foreground and muted text need 4.5:1 on the background in the surface's context. Give poster_surface as well to set the card radius and theme pills.",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "label",
+                "context",
+                "background",
+                "foreground"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "context": {
+                  "enum": [
+                    "light",
+                    "dark"
+                  ]
+                },
+                "background": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A color token in this proposal, resolved in this surface's context: a semantic token uses its mapping for that theme, a primitive is used as is."
+                },
+                "foreground": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A color token in this proposal, resolved in this surface's context: a semantic token uses its mapping for that theme, a primitive is used as is."
+                },
+                "muted": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A color token in this proposal, resolved in this surface's context: a semantic token uses its mapping for that theme, a primitive is used as is."
+                },
+                "border": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "A color token in this proposal, resolved in this surface's context: a semantic token uses its mapping for that theme, a primitive is used as is."
+                }
+              }
+            }
+          },
+          "headline_specimen": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "description": "Product copy from the real interface. Generic typography slogans are rejected."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "from"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "A typography primitive whose specimen text to reuse."
+                  }
+                }
+              }
+            ]
+          },
+          "body_specimen": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "description": "Product copy from the real interface. Generic typography slogans are rejected."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "from"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "from": {
+                    "type": "string",
+                    "description": "A typography primitive whose specimen text to reuse."
+                  }
+                }
+              }
+            ]
+          },
+          "basis": {
+            "enum": [
+              "observed",
+              "hypothesis"
+            ]
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "poster_surface"
+            ]
+          },
+          {
+            "required": [
+              "poster_surfaces"
+            ]
+          }
+        ]
+      }
     },
     "naming": {
       "type": "object",
@@ -174,7 +523,19 @@
         "properties": {
           "name": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "pattern": "^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$",
+            "not": {
+              "enum": [
+                "default",
+                "light",
+                "dark",
+                "en",
+                "ko",
+                "ja"
+              ]
+            },
+            "description": "A plain name such as md; theme and language contexts are reserved."
           },
           "min_width": {
             "type": "string",
@@ -315,6 +676,15 @@
                     "additionalProperties": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$"
+                    },
+                    "not": {
+                      "required": [
+                        "default",
+                        "light"
+                      ]
                     }
                   },
                   "usage": {
@@ -329,21 +699,65 @@
                     ]
                   },
                   "contrast": {
-                    "type": "object",
-                    "required": [
-                      "against",
-                      "minimum"
-                    ],
-                    "properties": {
-                      "against": {
-                        "type": "string",
-                        "minLength": 1
+                    "description": "One pair, or a list of pairs. Each pair is checked in every context the token maps, such as light and dark.",
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "against"
+                        ],
+                        "properties": {
+                          "against": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "The color token this token is read on or against."
+                          },
+                          "minimum": {
+                            "type": "number",
+                            "exclusiveMinimum": 1,
+                            "description": "Required ratio. Defaults to 4.5 for text and 3 for non-text."
+                          },
+                          "kind": {
+                            "enum": [
+                              "text",
+                              "non-text"
+                            ],
+                            "default": "text",
+                            "description": "text: the token is read as text. non-text: a focus ring or control boundary that must be perceived."
+                          }
+                        }
                       },
-                      "minimum": {
-                        "type": "number",
-                        "exclusiveMinimum": 1
+                      {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "against"
+                          ],
+                          "properties": {
+                            "against": {
+                              "type": "string",
+                              "minLength": 1,
+                              "description": "The color token this token is read on or against."
+                            },
+                            "minimum": {
+                              "type": "number",
+                              "exclusiveMinimum": 1,
+                              "description": "Required ratio. Defaults to 4.5 for text and 3 for non-text."
+                            },
+                            "kind": {
+                              "enum": [
+                                "text",
+                                "non-text"
+                              ],
+                              "default": "text",
+                              "description": "text: the token is read as text. non-text: a focus ring or control boundary that must be perceived."
+                            }
+                          }
+                        }
                       }
-                    }
+                    ]
                   }
                 }
               }
@@ -472,6 +886,15 @@
                     "additionalProperties": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$"
+                    },
+                    "not": {
+                      "required": [
+                        "default",
+                        "light"
+                      ]
                     }
                   },
                   "usage": {
@@ -588,6 +1011,15 @@
                     "additionalProperties": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$"
+                    },
+                    "not": {
+                      "required": [
+                        "default",
+                        "light"
+                      ]
                     }
                   },
                   "usage": {
@@ -705,6 +1137,15 @@
                     "additionalProperties": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$"
+                    },
+                    "not": {
+                      "required": [
+                        "default",
+                        "light"
+                      ]
                     }
                   },
                   "usage": {
@@ -832,6 +1273,15 @@
                     "additionalProperties": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$"
+                    },
+                    "not": {
+                      "required": [
+                        "default",
+                        "light"
+                      ]
                     }
                   },
                   "usage": {

@@ -3,11 +3,12 @@
 Recurring observable patterns that make an artifact read as template-driven
 output rather than as a specific person, product, or institution.
 
-Each entry was derived by contrasting common template and generated-page output
-with recurring choices in a curated minimal corpus (Dead Simple Sites), whose
-sources the project repository records in its source notes. The corpus observations are
-inferences from a curated sample, not universal laws. The template-side
-defaults are a maintainer heuristic, not a systematically sampled corpus;
+Entries with a "Corpus contrast" note were derived by contrasting common
+template and generated-page output with recurring choices in a curated minimal
+corpus (Dead Simple Sites), whose sources the project repository records in its
+source notes. The corpus observations are inferences from a curated sample, not
+universal laws. Entries without that note, and the template-side defaults
+throughout, are a maintainer heuristic, not a systematically sampled corpus;
 treat the catalog as reviewable guidance rather than a research-backed finding.
 
 ## Rules for use
@@ -76,6 +77,26 @@ Route remediation to `review-visuals`.
   where hierarchy comes only from size jumps. Corpus contrast: the curated
   sites typically derive identity from few typefaces with strongly
   differentiated roles, not from added surfaces or effects.
+- **Library defaults presented as identity.** The theme's colors, type, radii,
+  and shadows equal a component library's or framework's shipped defaults,
+  with no project overrides, on a page that presents them as its own look.
+  Compare with the default theme file of the installed package version; a
+  match found by diffing the files is `measured`, and one judged by reading
+  them is `observed`. Whether identity work was skipped is `inferred`.
+  Without the source and the installed package, a resemblance seen only in a
+  rendering is at most `inferred`; do not name a library from appearance
+  alone. A team can adopt a library theme on purpose, such as for an internal
+  tool, by recording that decision.
+- **Texture and effect fill.** Dot or grid backdrops faded with radial masks,
+  grain or noise overlays, spotlight or cursor-following gradients, animated
+  gradient borders, and shine sweeps across buttons, with no data, state, or
+  brand role. Route animated effects to `review-motion` as well.
+- **Decorative monospace.** A monospaced face used as a technical costume:
+  eyebrows, headings, labels, or prose set in monospace when nothing in them
+  is code, data, or a value that has to line up. A counter that marks position
+  in a set, such as `01 / 02`, figures aligned in a table, and code samples
+  have a role and are not this pattern; tabular figures in the text face can
+  also serve them.
 
 ## Interaction and action governance
 
@@ -145,6 +166,20 @@ Route remediation to `review-motion`.
   dramatizes text without adding meaning.
 - **Parallax decoration.** Background drift unrelated to user action or spatial
   continuity.
+- **One timing for everything.** One `transition: all` with a single duration
+  and curve on many unrelated selectors, so a button press, a panel move, and a
+  theme change share one speed and animate properties nobody chose.
+
+## Data display
+
+Route remediation to `review-visuals`, which keeps a data-display reference.
+Whether the figures themselves are supported belongs to `verify-content`.
+
+- **Unanchored metric tiles.** Metric tiles with deltas, arrows, or sparklines
+  that state no period, baseline, or source, so a change such as "+12%" has
+  nothing to be compared with.
+- **Decorative chart form.** Donut, radial, gauge, 3D, or gradient-filled
+  charts where a sorted bar chart or a table answers the same question.
 
 ## Corpus contrast summary
 

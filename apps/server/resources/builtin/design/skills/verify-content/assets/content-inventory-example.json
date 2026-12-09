@@ -14,15 +14,21 @@
         "project-notes.md#atlas"
       ],
       "confidence": "high",
+      "owner": "Author",
+      "as_of": "2025-11",
       "expires": null
     },
     {
       "id": "F-002",
-      "claim": "The redesign improved conversion by 18%.",
+      "claim": "Contact the author at hello@example.com.",
       "status": "placeholder",
-      "sources": [],
-      "rationale": "A draft note mentions the number but no analytics source was supplied.",
+      "sources": [
+        "wireframe-notes.md#contact"
+      ],
+      "rationale": "The wireframe uses a stand-in address so the contact row can be laid out; it is not the author's address.",
       "confidence": "low",
+      "owner": "Author",
+      "replacement": "The approved contact address, supplied by the author before release.",
       "expires": null
     },
     {
@@ -34,6 +40,7 @@
       ],
       "rationale": "The client relationship is confidential.",
       "confidence": "high",
+      "owner": "Author",
       "expires": null
     }
   ],
@@ -50,11 +57,11 @@
   },
   "contradictions": [],
   "missing": [
-    "Verified project outcome",
+    "Verified project outcome: a draft note states an 18% conversion gain, but no analytics source was supplied",
     "Approved contact address"
   ],
   "prohibited_generation": [
-    "Do not publish the placeholder conversion metric.",
+    "Do not publish the 18% conversion figure from the draft note until an analytics source supports it.",
     "Do not name the confidential client."
   ],
   "safe_claims": [

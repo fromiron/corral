@@ -61,7 +61,8 @@
             "type": "string"
           },
           "criterion": {
-            "type": "string"
+            "type": "string",
+            "description": "Start with the WCAG success-criterion number, such as \"2.4.7 Focus Visible\"; the validator reads that leading number for coverage. The runtime pass rule applies when a runtime criterion number appears anywhere in the text. A project guardrail that tracks a WCAG criterion starts with that number and uses level project, such as \"2.3.3 Animation from Interactions\" for reduced motion. A guardrail with no WCAG counterpart may use plain text; a pass on inferred evidence for it draws a warning."
           },
           "level": {
             "enum": [
@@ -82,6 +83,15 @@
               "not-applicable"
             ]
           },
+          "evidence_state": {
+            "description": "Optional; absent counts as unknown, so a pass without it is a blocker. measured: a value read by running a check on the artifact or its rendering, such as a contrast ratio computed from rendered or declared colors. observed: seen directly in the artifact, its source, a rendering, a recording, or a keyboard or assistive-technology walk, without a numeric reading. inferred: reasoned from other evidence without seeing the behavior. unknown: not checked, or the evidence could not be obtained. A pass never rests on unknown evidence, and a pass on a keyboard, focus, reflow, text-resize, text-spacing, hover-or-focus content, reduced-motion, or status-message criterion needs observed or measured evidence.",
+            "enum": [
+              "observed",
+              "measured",
+              "inferred",
+              "unknown"
+            ]
+          },
           "evidence": {
             "type": "string"
           },
@@ -94,7 +104,58 @@
           "verification": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "description": "A pass never rests on unknown evidence.",
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "not": {
+                    "const": "unknown"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "description": "A pass on a criterion whose behavior has to be run (1.4.4, 1.4.10, 1.4.12, 1.4.13, 2.1.1, 2.1.2, 2.3.3, 2.4.3, 2.4.7, 2.4.11, or 4.1.3) needs observed or measured evidence. The rule applies when any of these numbers appears anywhere in the criterion text, in the schema and the validator alike. An absent evidence_state is a validator blocker, not a schema error.",
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                },
+                "criterion": {
+                  "pattern": "(^|[^0-9.])(1\\.4\\.(4|10|12|13)|2\\.1\\.[12]|2\\.3\\.3|2\\.4\\.(3|7|11)|4\\.1\\.3)([^0-9]|$)"
+                }
+              },
+              "required": [
+                "status",
+                "criterion"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "accepted_risks": {

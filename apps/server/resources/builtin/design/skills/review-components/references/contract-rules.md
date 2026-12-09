@@ -1,5 +1,10 @@
 # Component contract rules
 
+Read this file for the base contract rules before writing a component contract
+or normalizing another system's component guidance, and when controls shift
+sideways as a neighboring label changes width or a trimmed label may shrink a
+control's target.
+
 ## Project ownership first
 
 Use the project's established design library, documentation, code, tokens,
@@ -19,6 +24,12 @@ Record one source-of-truth declaration:
 
 When the project intentionally shares authority, define which surface owns each
 dimension instead of writing only `split`.
+
+In the component-contract report, record the deprecation path, review trigger,
+and per-dimension owners in `source_of_truth.deprecation_path`,
+`source_of_truth.review_trigger`, and `source_of_truth.authoritative_surfaces`.
+Leave a field out when the supplied material does not establish it, and list
+the gap in `unknowns`.
 
 ## Purpose and selection
 
@@ -66,6 +77,16 @@ shape, semantics, or status messaging when those are required. A disabled state
 needs a reason and an alternative path when the user still must complete the
 task.
 
+A focus indicator reaches at least 3:1 against each color it touches: the
+control's own fill where the ring sits on or directly against the control, and
+the surface wherever the ring borders it. A ring drawn outside with an offset
+that shows the surface in between is measured against the surface alone. The
+indicator stays visible in forced-colors mode: draw it with `outline`, which
+forced colors keeps, not `box-shadow`, which forced colors removes. Give a
+filled control a border, transparent if the design needs none, so its boundary
+also survives forced colors. These are project guardrails, not WCAG
+conformance claims; `check-accessibility` owns the WCAG verdicts.
+
 ## Content and localization
 
 Test representative content, not only ideal labels:
@@ -73,6 +94,8 @@ Test representative content, not only ideal labels:
 - shortest and longest supported labels;
 - multiple scripts and language expansion;
 - multiline wrapping;
+- line breaking in each script, including headings and buttons, checked with
+  the CJK and mixed-script text rules in `review-visuals`;
 - truncation and full-value access;
 - empty and missing values;
 - helper, error, status, and limit text;
@@ -81,6 +104,25 @@ Test representative content, not only ideal labels:
 Write content rules as constraints and examples. Do not silently solve overflow
 by reducing text below the accessibility baseline or removing necessary
 information.
+
+### Sibling control stability under changing label widths
+
+When controls sit side by side and one label changes length across states—
+`Copy` to `Copied`, a toggle's on and off text, a live count, or a longer
+translation—the controls next to it must not move sideways. Use the lightest
+fix that holds for every supported label:
+
+- an explicit `width` or `min-width` sized to the longest label in every
+  supported language, not to the English label;
+- `font-variant-numeric: tabular-nums` for counters and other changing
+  numbers;
+- aligning the row to the edge where the controls people operate repeatedly
+  sit, with the changing label at the free end, so only that end moves.
+
+Test the shortest and longest label in each state and language. A fixed width
+must not clip or truncate a longer translation; record the label it was sized
+for. Container-level size changes are covered by control anchor stability in
+`interaction-governance.md`.
 
 ## Responsive and input behavior
 
@@ -91,7 +133,7 @@ Record what changes at each project-relevant condition:
 - orientation;
 - zoom or text enlargement;
 - reduced motion;
-- contrast or theme preference;
+- contrast or theme preference, including forced colors;
 - virtual keyboard or safe area when relevant.
 
 Responsive behavior may change layout, order, density, width, or presentation.
@@ -114,6 +156,17 @@ For icons record:
 When an icon and text form one label or control, inspect their optical weight,
 baseline, spacing, and state treatment together. Do not force arithmetic equality
 when the glyph's visual mass requires optical correction.
+
+Trimming a label's line box with `text-box-trim` on a button, badge, chip, or
+segmented control reduces the control's intrinsic height. Keep the interactive
+target size with an explicit `min-height` and `min-width`, and center the label
+with flex alignment rather than relying on the line box. Trimming does not
+apply through a flex container, so set it on the label element inside the
+control, not on the control itself. Check wrapped labels
+too: trimming removes space only above the first line and below the last, so
+the label's line height must still keep wrapped lines readable. The optical
+rules themselves belong to `review-visuals`. When `review-visuals` is not
+installed, record the optical check as a follow-up.
 
 Do not copy another system's color scale, icon grid, stroke, or dimensions as a
 universal rule. Use its documentation structure only when it helps the project

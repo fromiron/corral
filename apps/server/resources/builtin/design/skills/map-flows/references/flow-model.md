@@ -120,9 +120,9 @@ transition and one result:
 | `unmapped` | An action the map does not contain was performed; give `from`, `action`, and `landed`, then add the transition to the map |
 
 Every step states in `evidence` what was seen. A run records the revision, the
-method and tool, the target, the viewport, and the input method, because a
-result holds only under those conditions. To test another branch or another
-input method, record another run.
+method and tool, the target, the viewport, the input method, and the locale,
+because a result holds only under those conditions. To test another branch,
+input method, viewport, or locale, record another run.
 
 The outcome is `success` only when the run ends on a success state, and
 `success_evidence` says how the success condition was confirmed.

@@ -158,6 +158,17 @@ export function serializeComposerDraft(draft: ComposerDraft): string | null {
   return JSON.stringify({ v: 2, ...draft });
 }
 
+export function hasComposerDraftHistory(sessionId: string) {
+  try {
+    return (
+      window.localStorage.getItem(key(sessionId)) !== null ||
+      window.localStorage.getItem(revisionKey(sessionId)) !== null
+    );
+  } catch {
+    return revisions.get(sessionId)?.value != null;
+  }
+}
+
 export function readComposerDraft(sessionId: string): ComposerDraft {
   try {
     return parseComposerDraft(window.localStorage.getItem(key(sessionId)));

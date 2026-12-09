@@ -38,6 +38,10 @@ language.
    python scripts/token_questions.py --language ko --stage follow-up --only brand-color-value
    ```
 
+   Without Python, open with `follow_up_intro` for one question,
+   `follow_up_intro_2` or `follow_up_intro_3` for two or three, or
+   `follow_up_intro_many` with the count for more, then number each prompt.
+
 4. Ask nothing else. Infer spacing density and type scale from the content and
    platform, and record them as design hypotheses.
 
@@ -68,9 +72,11 @@ shows a complete guided proposal.
 - A delegated question is your decision, not the user's. Do not cite it in
   `based_on`; give its values a rationale as in an AI proposal.
 - A question the user did not answer has no preference. Leave an unanswered
-  `theme` as an open decision and map a single context. For the other
-  questions, choose as for a delegated question and say in the decisions that
-  the question was not answered.
+  `theme` as an open decision and map a single context. Leave an unanswered
+  `brand-color-value` as an open decision too, because a brand color is a fact
+  to record, not a value to choose. For the other questions, choose as for a
+  delegated question and say in the decisions that the question was not
+  answered.
 
 ## Map answers to values
 
@@ -92,6 +98,24 @@ each in its rationale.
 - `corner-style`: sets the control radius. Shared nested contours still step
   inward, and independent components, pills, and circles keep their own
   classification.
+- `brand-color-value`, a follow-up when the `color-family` answer mentions a
+  brand color without its value: record the value as a written answer in hex,
+  `rgb()`, `rgba()`, or `oklch()`, the formats the validator reads, such as
+  `{"question": "brand-color-value", "choice": "custom", "detail": "#0f766e"}`.
+  It is an exact value, so its primitive is observed, as
+  [Record the answers](#record-the-answers) describes, and cites
+  `brand-color-value` in `based_on`. Derive the other accent steps around it as
+  for `color-family`. When the user cannot give the value, keep the brand color
+  as an open decision rather than estimating one.
+- `content-languages`, a follow-up to a named font: record the user's words as
+  a written answer, such as
+  `{"question": "content-languages", "choice": "custom", "detail": "Korean and English"}`.
+  Check that the font covers each language's script. In a typeface specimen,
+  list the scripts the font covers in `scripts` or pair it with a
+  `cjk_fallback`, and keep coverage or licensing you cannot verify as an open
+  decision. Add a language context such as `ko` or `ja` to a typography
+  semantic token only when that language needs different values, and cite
+  `content-languages` in `based_on` for the values it shaped.
 
 ## Limits that answers do not change
 

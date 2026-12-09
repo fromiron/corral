@@ -226,11 +226,31 @@ export class ResultBundles {
     const before = points.find(
       (p) => p.kind === 'before_run' && (source === 'direct' || p.tree === row?.start_tree),
     );
+    const latestRestore =
+      before &&
+      this.db
+        .prepare<[string, string, string], { result_json: string }>(`
+        SELECT result_json FROM checkpoint_restores WHERE session_id=?
+          AND json_extract(result_json,'$.checkpointId')=?
+          AND coalesce(json_extract(result_json,'$.target'),'working_copy')=?
+        ORDER BY rowid DESC LIMIT 1`)
+        .get(sessionId, before.checkpointId, before.target ?? 'working_copy');
+    type Integration = RunResultBundle['integrations'][number];
     const integrations = this.db
-      .prepare<[string, string], RunResultBundle['integrations'][number]>(
-        'SELECT id AS operationId,run_id AS runId,state FROM run_integrations WHERE session_id=? AND run_id=? ORDER BY rowid',
+      .prepare<
+        [string, string],
+        Omit<Integration, 'revert'> & {
+          revertState: NonNullable<Integration['revert']>['state'] | null;
+        }
+      >(
+        `SELECT id AS operationId,run_id AS runId,state,json_extract(revert_json,'$.state') AS revertState
+        FROM run_integrations WHERE session_id=? AND run_id=? ORDER BY rowid`,
       )
-      .all(sessionId, runId);
+      .all(sessionId, runId)
+      .map(({ revertState, ...integration }) => ({
+        ...integration,
+        revert: revertState ? { state: revertState } : null,
+      }));
     const proposals = this.db
       .prepare<[string, string], RunResultBundle['proposals'][number]>(`
       SELECT id AS proposalId, json_extract(summary_json,'$.executionId') AS executionId,
@@ -279,7 +299,12 @@ export class ResultBundles {
         latestVerdict: matrix.latestVerdict,
       },
       captures,
-      restorePoint: before ? point(before) : null,
+      restorePoint: before
+        ? {
+            ...point(before),
+            latestRestore: latestRestore ? JSON.parse(latestRestore.result_json) : null,
+          }
+        : null,
       requestRestorePoints: points.flatMap((p) =>
         p.kind === 'before_request' && p.direct?.request
           ? [{ ...point(p), request: p.direct.request }]

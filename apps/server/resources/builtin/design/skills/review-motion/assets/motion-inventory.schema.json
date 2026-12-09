@@ -60,6 +60,53 @@
           },
           "verification": {
             "type": "string"
+          },
+          "essential_reason": {
+            "type": "string",
+            "description": "Why the motion itself is the information when an essential pattern has no static equivalent."
+          },
+          "hijacks_scroll": {
+            "type": "boolean",
+            "description": "True when the pattern takes over wheel, touch, or keyboard scrolling. True with keep or reduce is a hard failure."
+          },
+          "anchored_edge": {
+            "enum": [
+              "top",
+              "bottom",
+              "left",
+              "right"
+            ],
+            "description": "For a size or layout transition, the edge the transition is anchored to."
+          },
+          "protected_control": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The control the anchored edge keeps still."
+          },
+          "evidence_state": {
+            "enum": [
+              "observed",
+              "measured",
+              "inferred",
+              "unknown"
+            ],
+            "description": "Evidence for the pattern's behavior and its reduced-motion path. Absent counts as unknown."
+          },
+          "starts_automatically": {
+            "type": "boolean",
+            "description": "WCAG 2.2.2: true when the motion starts without a user request, such as on page load."
+          },
+          "lasts_more_than_five_seconds": {
+            "type": "boolean",
+            "description": "WCAG 2.2.2: true when the movement, blinking, or scrolling continues for more than five seconds in total."
+          },
+          "parallel_with_other_content": {
+            "type": "boolean",
+            "description": "WCAG 2.2.2: true when the motion is presented alongside other content people may read or use."
+          },
+          "pause_stop_or_hide": {
+            "type": "boolean",
+            "description": "WCAG 2.2.2: true when people can pause, stop, or hide the motion. A retained pattern with the three conditions true and this false is a hard failure unless it is essential with an essential_reason."
           }
         }
       }

@@ -1241,3 +1241,84 @@ it('invokes the chosen installed skill on one request without changing the next 
   });
   expect(missing.body.receipt?.error?.code ?? missing.body.error?.code).toBe('CAPABILITY_DENIED');
 }, 30000);
+
+it('a project-only dynamic MCP add grants no first-Run tool and binds its review only when a conversation is selected', async () => {
+  const s = await setup(['researcher'], 'personal');
+  writeFileSync(join(s.source, 'inventory.cjs'), stdioSource);
+  const input = {
+    ...addInput(s, 'project_dynamic_add'),
+    roles: [{ target: { kind: 'conversation_lead' }, allowTrustedNative: true }],
+    draft: {
+      name: 'Dynamic inventory',
+      transport: 'stdio',
+      argv: [process.execPath, '-e', "require('./inventory.cjs')"],
+      enabled: true,
+      exposure: 'direct',
+      timeoutMs: 20000,
+    },
+  };
+  const saved = await s.call(addPath, await prepareAdd(s, input));
+  expect(saved).toMatchObject({
+    workspace: 'project',
+    state: 'saved',
+    reason: 'needs_content_review',
+  });
+  const {
+    session: { sessionId },
+  } = await s.call('/sessions', { projectId: 'default', title: 'Use selected server' });
+  const name = 'mcp__' + saved.serverId + '__echo';
+  s.fake.answerWith('Read the project tool.', { mcpCall: { name, args: {} } });
+  const run = await s.call('/runs/auto', {
+    schemaVersion: '0.1',
+    commandId: 'first_dynamic_use',
+    sessionId,
+    brief: 'Read the project tool.',
+    choice: { modelProfile: 'model-b' },
+    team: 'none',
+    mode: 'live',
+  });
+  const events: RunEvent[] = [];
+  cleanup.push(s.transport.subscribe(run.runId, 0, { onEvent: (e) => events.push(e) }));
+  await waitForProjection(s.transport, run.runId, (p) =>
+    ['succeeded', 'failed', 'cancelled', 'paused', 'awaiting_approval'].includes(p.status),
+  );
+  const status = await s.call('/sessions/' + sessionId + '/shared-config');
+  expect(status.entries['mcp:' + saved.serverId]).toMatchObject({ dynamic: true });
+  expect(saved.roles[0].grantedTools).toEqual([]);
+  expect(lifecycle(events, name).map((e) => e.type)).toEqual(['tool.requested', 'tool.blocked']);
+  expect(lifecycle(events, name).at(-1)).toMatchObject({ payload: { reason: 'tool_refused' } });
+  expect(status.pendingLaunches).toEqual([]);
+  const resumed = {
+    ...input,
+    commandId: 'resume_dynamic_probe',
+    resumeOperationId: saved.commandId,
+    sessionId,
+  };
+  const command = await prepareAdd(s, resumed);
+  const waiting = await s.raw(addPath, command);
+  expect(waiting).toMatchObject({
+    status: 403,
+    body: { error: { code: 'REPOSITORY_TRUST_REQUIRED', reviewRef: expect.any(String) } },
+  });
+  const { reviewRef } = waiting.body.error;
+  const scoped = await s.call('/sessions/' + sessionId + '/shared-config');
+  expect(scoped.pendingLaunches).toContainEqual(
+    expect.objectContaining({
+      entryKey: 'mcp:' + saved.serverId,
+      sessionId,
+      reviewRef,
+      tree: expect.any(String),
+    }),
+  );
+  await s.call('/sessions/' + sessionId + '/shared-config/trust', {
+    expectedHash: scoped.diskHash,
+    reviewRef,
+    decision: 'approve',
+  });
+  const result = await s.call(addPath, command);
+  expect(result).toMatchObject({
+    state: 'usable',
+    serverId: saved.serverId,
+    roles: [{ grantedTools: expect.arrayContaining([name]) }],
+  });
+}, 120000);

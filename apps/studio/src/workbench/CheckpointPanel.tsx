@@ -22,7 +22,7 @@ const kindLabels: Partial<Record<FileCheckpoint['kind'], string>> = {
   hunk_proposal: 'Selected hunk proposal',
 };
 
-function ExcludedPaths({ plan }: { plan: CheckpointRestorePlan }) {
+export function ExcludedPaths({ plan }: { plan: CheckpointRestorePlan }) {
   const t = useTranslations('Checkpoints');
   const listed = plan.excludedPaths ?? [];
   const count = plan.excludedCounts

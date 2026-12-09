@@ -1630,3 +1630,31 @@ it('a run that delegated nothing keeps its row as it was', async () => {
   expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
   expect(f.container.querySelector('[data-chat-part^="delegation"]')).toBeNull();
 });
+
+it('places only the continued run’s origin beside its run-number button from the existing projection', async () => {
+  const sourceRunId = 'private_source_ref';
+  const view = await show({ ...running(), recoveryOf: { sourceRunId, mode: 'fresh' } });
+  const head = part(view.container, 'head');
+  expect(head?.textContent?.match(/Resumed/g)).toHaveLength(1);
+  const previous = [...(head?.querySelectorAll('a') ?? [])].find(
+    (el) => el.textContent === 'Open previous run',
+  );
+  expect(previous?.getAttribute('data-search')).toContain(sourceRunId);
+  expect(previous?.closest('button')).toBeNull();
+  expect(head?.textContent).not.toContain(sourceRunId);
+  expect(head?.textContent).not.toContain('Server restarted');
+  await view.set({
+    ...running(),
+    status: 'interrupted',
+    statusReason: 'backend_restarted',
+    recovery: {
+      sourceRunId: RUN,
+      trigger: 'server_restart',
+      status: 'continued',
+      successorRunId: 'later',
+      mode: 'fresh',
+    },
+  });
+  expect(view.container.textContent).not.toContain('Resumed');
+  expect(view.container.textContent).not.toContain('nothing was resumed automatically');
+});

@@ -69,12 +69,14 @@ import { markRunReviewed } from '../pages/GettingStarted.tsx';
 import { useRemembered } from '../pages/Workbench.tsx';
 import { AdviceArrival, type AdviceArrivalValue, bringAdviceIntoView } from './adviceArrival.ts';
 import { agentSummary } from './agentSummary.ts';
+import { BranchDraftAction } from './BranchDraftAction.tsx';
 import { holdPointer } from './ChatView.tsx';
 import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
 import { type ChatDensity, preferences } from './preferences.ts';
 import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
 import { ReplyBody } from './ReplySelection.tsx';
+import { RecoveryOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { TurnProcess, useStepName } from './TurnProcess.tsx';
 import { useCorralRun } from './useCorralChat.ts';
@@ -837,7 +839,19 @@ export function RunMessage({
             label={label}
             open={processOpen}
             onOpenChange={choose}
-            trailing={runLine}
+            trailing={
+              projection.recoveryOf ? (
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                  <RecoveryOrigin
+                    sourceRunId={projection.recoveryOf.sourceRunId}
+                    sessionId={sessionId}
+                  />
+                  {runLine}
+                </span>
+              ) : (
+                runLine
+              )
+            }
             role={leadExecution ? label(leadExecution.nodeId) : null}
             status={status}
             failed={failed}
@@ -874,6 +888,18 @@ export function RunMessage({
               ) : kept !== null ? (
                 <TurnActions>
                   <CopyTextButton text={kept} />
+                  {sessionId &&
+                  preservedTurn?.artifactVersionId &&
+                  preservedTurn.answer === kept ? (
+                    <BranchDraftAction
+                      sessionId={sessionId}
+                      anchor={{
+                        kind: 'answer',
+                        runId,
+                        artifactVersionId: preservedTurn.artifactVersionId,
+                      }}
+                    />
+                  ) : null}
                 </TurnActions>
               ) : null}
               {paths.said.length ? (
@@ -1243,6 +1269,18 @@ function ResultActions({
   return (
     <TurnActions>
       {text !== undefined ? <CopyTextButton text={text} /> : null}
+      {sessionId &&
+      TERMINAL_RUN_STATUSES.has(projection.status) &&
+      projection.output?.artifactVersionIds.includes(result.artifactVersionId) ? (
+        <BranchDraftAction
+          sessionId={sessionId}
+          anchor={{
+            kind: 'answer',
+            runId: projection.runId,
+            artifactVersionId: result.artifactVersionId,
+          }}
+        />
+      ) : null}
       {readable ? (
         <Tooltip content={tr('openResults')}>
           <Button

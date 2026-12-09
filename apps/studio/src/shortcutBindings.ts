@@ -84,7 +84,12 @@ export function bindingError(
     (id === 'session.jump') !== (candidate.key === 'Digit')
   )
     return 'reserved';
-  if (browserKeeps(candidate, desktop)) return 'reserved';
+  const findKey =
+    candidate.mod &&
+    !candidate.alt &&
+    candidate.key.toLowerCase() === 'f' &&
+    (candidate.shift ? id === 'search.contents' : id === 'search.conversation');
+  if (!findKey && browserKeeps(candidate, desktop)) return 'reserved';
   return Object.entries(effective).some(
     ([other, chord]) => other !== id && chord && sameChord(candidate, chord),
   )

@@ -16,8 +16,6 @@ export type CreationBlock =
   | 'noCopy'
   /** A creation is still unconfirmed. */
   | 'createPending'
-  /** A live terminal already holds the Paddock. */
-  | 'createHeld'
   /** A run of this conversation is going on a host without sharing. */
   | 'runActive'
   /** The host offers no terminal here (no trusted Paddock, no shell, not qualified). */
@@ -31,7 +29,6 @@ export type Creation =
 export const isLive = (terminal: Pick<TerminalView, 'state'>) =>
   terminal.state !== 'exited' && terminal.state !== 'failed';
 
-/** The conversation's live terminal: one per Paddock. */
 export function liveTerminal(value: SessionTerminals | undefined): TerminalView | null {
   return value?.list?.terminals.find(isLive) ?? null;
 }
@@ -45,7 +42,6 @@ export function terminalCreation(
   if (!list) return { ok: false, reason: value?.error ? 'listFailed' : 'loading' };
   if (!list.target) return { ok: false, reason: 'noCopy' };
   if (value.pendingCreate) return { ok: false, reason: 'createPending' };
-  if (list.terminals.some(isLive)) return { ok: false, reason: 'createHeld' };
   if (runActive && !sharedDevelopment) return { ok: false, reason: 'runActive' };
   if (value.loading) return { ok: false, reason: 'loading' };
   if (!list.available || list.shells.length === 0) return { ok: false, reason: 'unavailable' };

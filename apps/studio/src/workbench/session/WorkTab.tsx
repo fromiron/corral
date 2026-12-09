@@ -1,3 +1,4 @@
+import type { ConversationBranchDraft } from '@corral/contracts';
 import {
   type CorralSummary,
   queuedEntriesInStartOrder,
@@ -13,6 +14,7 @@ import { useBinding } from '../../pages/FilesViews.tsx';
 import { sessionRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { AdviceArrival } from '../adviceArrival.ts';
+import { BranchDraftOrigin, BranchHistoryTurn } from '../BranchDraftHistory.tsx';
 import { ChatView, placeChatRow } from '../ChatView.tsx';
 import { DelegationConversation } from '../DelegationLines.tsx';
 import { forgetDelegationReturn, readDelegationReturn } from '../delegationReturn.ts';
@@ -26,6 +28,7 @@ import type { SessionSearch } from '../panels/routes.ts';
 import { ReplySelection, runRow } from '../ReplySelection.tsx';
 import { useFolderAccess } from '../WorkFolderNotice.tsx';
 import { Composer } from './Composer.tsx';
+import { ConversationFind } from './ConversationFind.tsx';
 import { unseenAnswerRun } from './entryLanding.ts';
 import { inConversation, placeEntries, type SteerRecord } from './entryMeta.ts';
 import { PendingTray } from './PendingTray.tsx';
@@ -64,6 +67,7 @@ function useArrivingRuns(
 
 /** The conversation: what was asked, the runs it started, decisions waiting, and the input box. */
 export function WorkTab({
+  branch,
   session,
   team,
   corrals,
@@ -82,6 +86,7 @@ export function WorkTab({
   onRunStarted,
   seenAtEntry,
 }: {
+  branch?: ConversationBranchDraft | null | undefined;
   session: WorkSession;
   seenAtEntry?: SeenMemory | null;
   team: CorralSummary | null;
@@ -159,7 +164,7 @@ export function WorkTab({
   const td = useTranslations('Desktop');
   const size = useSize();
   // Nothing asked and nothing run: the conversation is the kit home composition.
-  const home = !session.imported && session.entries.length === 0 && loose.length === 0;
+  const home = !branch && !session.imported && session.entries.length === 0 && loose.length === 0;
   const [sent, setSent] = useState(0);
   const [goalOpen, setGoalOpen] = useState(false);
   const folder = useFolderAccess(
@@ -242,7 +247,7 @@ export function WorkTab({
         value={{ canOpen: canOpenDelegation, focus: returning, message: currentSearch.message }}
       >
         <ChatView
-          centerEmpty
+          centerEmpty={!branch}
           head={
             session.goal ? (
               <GoalHead
@@ -281,6 +286,7 @@ export function WorkTab({
           sent={sent}
           header={
             <>
+              {branch ? <BranchDraftOrigin draft={branch} /> : null}
               {origin && parentId ? (
                 <Button
                   variant="ghost"
@@ -310,6 +316,10 @@ export function WorkTab({
             </>
           }
           items={[
+            ...(branch?.turns.map((turn) => ({
+              id: `branch:${turn.runId}`,
+              content: <BranchHistoryTurn sessionId={session.sessionId} turn={turn} />,
+            })) ?? []),
             ...(session.imported
               ? [
                   {
@@ -368,6 +378,7 @@ export function WorkTab({
           composer={
             <Composer
               key={session.sessionId}
+              {...(branch ? { branchDraft: branch } : {})}
               conversationInoperable={conversationInoperable}
               session={session}
               team={team}
@@ -424,6 +435,13 @@ export function WorkTab({
           </section>
         </ChatView>
       </DelegationConversation.Provider>
+      <ConversationFind
+        key={session.sessionId}
+        session={session}
+        loose={loose}
+        runOnly={placement.runOnly}
+        revision={artifactMetadataVersion}
+      />
     </AdviceArrival.Provider>
   );
 }
