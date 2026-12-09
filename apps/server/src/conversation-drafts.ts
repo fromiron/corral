@@ -6,6 +6,8 @@ import {
   type Clock,
   type ConversationBranchDraft,
   canonicalJson,
+  type ImageAttachment,
+  ImageInput,
   type OpenBranchDraft,
   type RunReference,
   TERMINAL_RUN_STATUSES,
@@ -25,8 +27,8 @@ import { reserveDraftSession } from './sub-sessions.ts';
 
 interface DraftRow {
   request_hash: string;
-  draft_json: string;
-  context_json: string;
+  draft_json: string | null;
+  context_json: string | null;
   binding_id: string | null;
   ready: number;
 }
@@ -66,13 +68,13 @@ export class ConversationDrafts {
   }
   context = (id: string) => {
     const row = this.row('session_id', id);
-    return row
+    return row?.context_json
       ? { ready: !!row.ready, context: JSON.parse(row.context_json) as DraftConversationContext }
       : null;
   };
   read(id: string): ConversationBranchDraft {
     const row = this.row('session_id', id);
-    if (!row) throw refused('TARGET_NOT_FOUND');
+    if (!row?.draft_json) throw refused('TARGET_NOT_FOUND');
     if (!row.ready) throw refused('RUN_ALREADY_ACTIVE');
     return JSON.parse(row.draft_json) as ConversationBranchDraft;
   }
@@ -87,7 +89,7 @@ export class ConversationDrafts {
     if (parent.meeting_json) throw refused('CAPABILITY_DENIED');
     const row = this.row('session_id', parentId);
     if (row && !row.ready) throw refused('RUN_ALREADY_ACTIVE');
-    const prior = row ? (JSON.parse(row.draft_json) as ConversationBranchDraft) : null;
+    const prior = row?.draft_json ? (JSON.parse(row.draft_json) as ConversationBranchDraft) : null;
     const fixed = prior?.turns.find((t) => t.runId === runId);
     const entries = JSON.parse(parent.entries_json) as SessionEntry[];
     if (fixed) return { prior, entries, selected: fixed, inherited: true };
@@ -151,7 +153,12 @@ export class ConversationDrafts {
     };
   }
 
-  private freeze(parentId: string, anchor: BranchMessageAnchor, coordinator: Coordinator) {
+  private freeze(
+    parentId: string,
+    childId: string,
+    anchor: BranchMessageAnchor,
+    coordinator: Coordinator,
+  ) {
     const { prior, entries, selected, inherited } = this.source(
       parentId,
       anchor.runId,
@@ -211,53 +218,105 @@ export class ConversationDrafts {
         if (id === anchor.runId) break;
       }
     }
-    const composer =
-      anchor.kind === 'request'
-        ? { text: selected.request, references: selected.references }
-        : null;
-    const references = [...turns.flatMap((t) => t.references), ...(composer?.references ?? [])];
-    const byRef = new Map(references.map((r) => [canonicalJson(r), r]));
-    for (const ref of byRef.values()) {
-      if (ref.kind === 'result') {
-        const existing = parentContext?.results.find(
-          (r) => r.runId === ref.runId && r.artifactVersionId === ref.artifactVersionId,
-        );
-        if (existing) {
-          context.results.push(existing);
-          continue;
+    const fixed = new Map<string, RunReference | null>();
+    const inputs = (turn: BranchDraftTurn) => {
+      const references: RunReference[] = [];
+      const unavailableReferences = [...(turn.unavailableReferences ?? [])];
+      for (const ref of turn.references) {
+        const key = canonicalJson(ref);
+        let copy = fixed.get(key);
+        if (copy === undefined) {
+          copy = this.pinReference(parentId, childId, turn.runId, ref, parentContext, context);
+          if (copy !== null) fixed.set(key, copy);
         }
-        const version = this.runs.getRun(ref.runId)?.projection.artifacts[ref.artifactVersionId];
-        const primary = this.runs.getConversationTurn(ref.runId);
-        const text =
-          this.runs.getArtifactText(ref.runId, ref.artifactVersionId) ??
-          (primary?.artifactVersionId === ref.artifactVersionId ? primary.answer : null);
-        if (!version || text == null) throw refused('TARGET_NOT_FOUND');
-        context.results.push({ ...ref, name: version.name, version: version.version, text });
-      } else if (ref.kind === 'run') {
-        const status =
-          this.runs.getRun(ref.runId)?.projection.status ??
-          parentContext?.runReferences.find((r) => r.runId === ref.runId)?.status;
-        if (!status) throw refused('TARGET_NOT_FOUND');
-        context.runReferences.push({ runId: ref.runId, status });
+        if (copy === null) unavailableReferences.push(ref);
+        else if (!references.some((r) => canonicalJson(r) === canonicalJson(copy)))
+          references.push(copy);
       }
-    }
-    if (Buffer.byteLength(canonicalJson({ turns, context, composer })) > this.maxBytes)
+      return { references, ...(unavailableReferences.length ? { unavailableReferences } : {}) };
+    };
+    const captured = turns.map((turn) => ({ ...turn, ...inputs(turn) }));
+    const composer =
+      anchor.kind === 'request' ? { text: selected.request, ...inputs(selected) } : null;
+    if (Buffer.byteLength(canonicalJson({ turns: captured, context, composer })) > this.maxBytes)
       throw refused('LIMIT_REACHED');
-    return { turns, context, composer, references: [...byRef.values()] };
+    return { turns: captured, context, composer };
   }
 
-  private copyImages(parentId: string, childId: string, refs: RunReference[]) {
-    for (const ref of refs)
-      if (ref.kind === 'image_attachment') {
-        const data = this.images.read(parentId, ref);
-        if (!data) throw refused('TARGET_NOT_FOUND');
-        try {
-          this.images.put(childId, ref.name, Buffer.from(data.data, 'base64'));
-        } catch (error) {
-          if (error instanceof ImageRefusal) throw refused(error.code);
-          throw error;
-        }
+  private pinReference(
+    parentId: string,
+    childId: string,
+    ownerRunId: string,
+    ref: RunReference,
+    prior: DraftConversationContext | undefined,
+    context: DraftConversationContext,
+  ): RunReference | null {
+    if (ref.kind === 'image_attachment') return this.copyImage(parentId, childId, ownerRunId, ref);
+    if (ref.kind === 'result') {
+      const existing = prior?.results.find(
+        (r) => r.runId === ref.runId && r.artifactVersionId === ref.artifactVersionId,
+      );
+      if (existing) {
+        context.results.push(existing);
+        return ref;
       }
+      const version = this.runs.getRun(ref.runId)?.projection.artifacts[ref.artifactVersionId];
+      const primary = this.runs.getConversationTurn(ref.runId);
+      const text =
+        this.runs.getArtifactText(ref.runId, ref.artifactVersionId) ??
+        (primary?.artifactVersionId === ref.artifactVersionId ? primary.answer : null);
+      if (!version || text == null) return null;
+      context.results.push({
+        runId: ref.runId,
+        artifactVersionId: ref.artifactVersionId,
+        name: version.name,
+        version: version.version,
+        text,
+      });
+    } else if (ref.kind === 'run') {
+      const status =
+        prior?.runReferences.find((r) => r.runId === ref.runId)?.status ??
+        this.runs.getRun(ref.runId)?.projection.status;
+      if (!status) return null;
+      context.runReferences.push({ runId: ref.runId, status });
+    }
+    return ref;
+  }
+
+  private copyImage(parentId: string, childId: string, ownerRunId: string, ref: ImageAttachment) {
+    let image = this.images.read(parentId, ref);
+    if (!image) {
+      const source = this.runs.getRun(ownerRunId);
+      if (
+        !source?.snapshot.definition.input.images?.some(
+          (meta) => canonicalJson(meta) === canonicalJson(ref),
+        )
+      )
+        return null;
+      if (source.sessionId) image = this.images.read(source.sessionId, ref);
+      if (!image) {
+        const body = this.runs.getArtifactText(ownerRunId, ref.imageId);
+        if (!body) return null;
+        const parsed = ImageInput.safeParse(JSON.parse(body));
+        if (!parsed.success) return null;
+        const { data, ...metadata } = parsed.data;
+        if (
+          canonicalJson(metadata) !== canonicalJson(ref) ||
+          createHash('sha256').update(Buffer.from(data, 'base64')).digest('hex') !== ref.sha256
+        )
+          return null;
+        image = parsed.data;
+      }
+    }
+    try {
+      return this.images.put(childId, ref.name, Buffer.from(image.data, 'base64'));
+    } catch (error) {
+      if (error instanceof ImageRefusal) {
+        if (error.code === 'SCHEMA_INVALID') return null;
+        throw refused(error.code);
+      }
+      throw error;
+    }
   }
 
   async open(parentId: string, request: OpenBranchDraft, coordinator: Coordinator) {
@@ -280,7 +339,6 @@ export class ConversationDrafts {
       row = this.db.transaction(() => {
         const winner = this.row('command_id', request.commandId);
         if (winner) return winner;
-        const frozen = this.freeze(parentId, request.anchor, coordinator);
         const child = reserveDraftSession(
           this.db,
           this.clock,
@@ -289,8 +347,9 @@ export class ConversationDrafts {
           request.title,
           identity,
         );
+        const frozen = this.freeze(parentId, child.sessionId, request.anchor, coordinator);
         const draft: ConversationBranchDraft = {
-          sessionId: child,
+          ...child,
           sourceSessionId: parentId,
           anchor: request.anchor,
           inclusive: request.anchor.kind === 'answer',
@@ -298,13 +357,12 @@ export class ConversationDrafts {
           composer: frozen.composer,
           files: origin.files,
         };
-        this.copyImages(parentId, child, frozen.references);
         this.db
           .prepare(
             'INSERT INTO conversation_branch_drafts (session_id,command_id,request_hash,draft_json,context_json,binding_id,ready) VALUES (?,?,?,?,?,?,?)',
           )
           .run(
-            child,
+            child.sessionId,
             request.commandId,
             identity,
             canonicalJson(draft),
@@ -317,16 +375,13 @@ export class ConversationDrafts {
       })();
     }
     if (row.request_hash !== identity) throw refused('IDEMPOTENCY_CONFLICT');
+    if (!row.draft_json) throw refused('TARGET_NOT_FOUND');
     const draft = JSON.parse(row.draft_json) as ConversationBranchDraft;
     if (!row.ready) {
-      const child = this.db
-        .prepare<[string], { title: string }>('SELECT title FROM work_sessions WHERE id=?')
-        .get(draft.sessionId);
-      if (!child) throw refused('TARGET_NOT_FOUND');
       await this.files.prepareDraftCopy(
         draft.sessionId,
         parentId,
-        child.title,
+        draft.title,
         draft.files,
         row.binding_id,
       );

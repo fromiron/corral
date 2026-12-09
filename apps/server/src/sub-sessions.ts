@@ -124,17 +124,16 @@ export function reserveDraftSession(
 ) {
   const parent = readParent(db, parentId);
   if (parent.meeting_json) throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
-  return insert(
+  const branchTitle = title ?? parent.title.slice(0, 100) + ' · branch';
+  const sessionId = insert(
     db,
     clock,
     parentId,
     parent,
-    {
-      commandId: 'draft/' + commandId,
-      title: title ?? parent.title.slice(0, 100) + ' · branch',
-    },
+    { commandId: 'draft/' + commandId, title: branchTitle },
     requestHash,
   );
+  return { sessionId, title: branchTitle, projectId: parent.project_id };
 }
 
 function linkExistingDelegation(

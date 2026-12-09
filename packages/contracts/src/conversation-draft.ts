@@ -49,18 +49,21 @@ const origin = z.union([
   checkpoint.extend({ source: z.literal('copy'), head: gitObject, tree: gitObject }),
 ]);
 export type BranchDraftFiles = z.infer<typeof origin>;
+const inputs = { references: RunReferences, unavailableReferences: RunReferences.optional() };
 export const BranchDraftTurn = ConversationTurn.extend({
   artifactVersionId: Identifier.nullable(),
-  references: RunReferences,
+  ...inputs,
 });
 export type BranchDraftTurn = z.infer<typeof BranchDraftTurn>;
 export const ConversationBranchDraft = z.strictObject({
   sessionId: Identifier,
+  projectId: Identifier,
+  title: z.string().max(SESSION_TITLE_MAX),
   sourceSessionId: Identifier,
   anchor: BranchMessageAnchor,
   inclusive: z.boolean(),
   turns: z.array(BranchDraftTurn),
-  composer: z.strictObject({ text: z.string(), references: RunReferences }).nullable(),
+  composer: z.strictObject({ text: z.string(), ...inputs }).nullable(),
   files: origin,
 });
 export type ConversationBranchDraft = z.infer<typeof ConversationBranchDraft>;

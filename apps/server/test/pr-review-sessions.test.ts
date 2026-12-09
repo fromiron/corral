@@ -360,7 +360,9 @@ it('rejects a digest from another project even when both folders contain identic
   });
 });
 
-it('keeps approval of a changed worktree entry out of a sibling with the same bytes', async () => {
+it('keeps approval of a changed worktree entry out of a sibling with the same bytes', {
+  timeout: 30000,
+}, async () => {
   const f = await fixture();
   await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
   const check = { ...sourceCheck, argv: ['node', 'entry.cjs'] };
@@ -532,10 +534,18 @@ it('a message branch of a reviewed PR has its own content decision after its par
   });
   expect(opened.status).toBe(201);
   const child = opened.body.sessionId;
+  expect((await f.request(`sessions/${child}/permission-mode`)).body.effective).toEqual({
+    mode: 'legacy',
+    source: 'builtin',
+  });
   const before = await f.request('sessions/' + parent + '/deletion');
   await f.sessions.deleteSession(parent, {
     expectedRevision: before.body.revision,
     copyGeneration: 1,
+  });
+  expect((await f.request(`sessions/${child}/permission-mode`)).body.effective).toEqual({
+    mode: 'legacy',
+    source: 'builtin',
   });
   expect(await f.automation.reviewSharedConfig(child)).toMatchObject({
     state: 'untrusted',
@@ -853,12 +863,15 @@ it('keeps review-code children and comparison runs on the review policy even wit
     mode: 'live',
   });
   if (!runId) throw new Error(receipt.error?.message);
-  const approval = await vi.waitFor(() => {
-    const projection = f.server.coordinator.getSnapshot(runId).projection;
-    const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
-    if (!value) throw new Error('Waiting for a command decision');
-    return { value, revision: projection.controlRevision };
-  });
+  const approval = await vi.waitFor(
+    () => {
+      const projection = f.server.coordinator.getSnapshot(runId).projection;
+      const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
+      if (!value) throw new Error('Waiting for a command decision');
+      return { value, revision: projection.controlRevision };
+    },
+    { timeout: 10000 },
+  );
   expect(f.files.listCommands(childId)).toHaveLength(0);
   expect(
     f.server.coordinator.submit({

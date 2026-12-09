@@ -14,7 +14,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/client';
+import {
+  ConversationBranchesApi,
+  HttpSseTransport,
+  RestCorralRepository,
+  WorkspacesApi,
+} from '@corral/client';
 import type { AgentStartInput, RunEvent, RunReference } from '@corral/contracts';
 import {
   InProcessTransport,
@@ -1634,6 +1639,8 @@ describe('conversation branch drafts', () => {
     expect(response.status).toBe(201);
     const result = await response.json();
     expect(result).toMatchObject({
+      projectId: 'default',
+      title: 'Login work · branch',
       sourceSessionId: s.parent,
       anchor,
       inclusive: false,
@@ -1659,8 +1666,8 @@ describe('conversation branch drafts', () => {
     assert(old);
     await s.repository.deleteSession(s.parent, { expectedRevision: old.revision });
     await s.reopenDraftStorage();
-    const read = await s.get('/sessions/' + child + '/branch-draft');
-    expect(read.body).toEqual(result);
+    const branches = new ConversationBranchesApi({ baseUrl: s.server.url, fetch: s.call });
+    expect(await branches.read(child)).toEqual(result);
     expect((await s.draft(s.parent, 'edit_here', anchor)).status).toBe(200);
     const imageRead = await s.call(
       s.server.url.replace(/\/$/, '') + '/api/v1/sessions/' + child + '/images/' + image.imageId,
@@ -1758,6 +1765,34 @@ describe('conversation branch drafts', () => {
     expect(
       (await s.draft(sibling.sessionId, 'foreign', { kind: 'request', runId: later })).status,
     ).toBe(404);
+  });
+
+  it('does not recreate a deliberately deleted child on a late open and purges the private draft', async () => {
+    const s = await fixture();
+    const run = s.start('request', s.parent, 'Private draft text');
+    await s.finish(run);
+    const anchor = { kind: 'request', runId: run };
+    const opened = await s.draft(s.parent, 'late_open', anchor),
+      draft = await opened.json();
+    expect(opened.status).toBe(201);
+    const state = await s.repository.deletionPreview(draft.sessionId);
+    await s.repository.deleteSession(draft.sessionId, {
+      expectedRevision: state.revision,
+      copyGeneration: state.workingCopy!.copyGeneration,
+    });
+    const replay = await s.draft(s.parent, 'late_open', anchor);
+    expect(replay.status).toBe(404);
+    expect((await replay.json()).error.code).toBe('TARGET_NOT_FOUND');
+    const db = openReadOnlyDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    try {
+      const record = db
+        .prepare('SELECT * FROM conversation_branch_drafts WHERE command_id=?')
+        .get('late_open');
+      expect(JSON.stringify(record)).not.toContain('Private draft text');
+    } finally {
+      db.close();
+    }
+    expect(await s.repository.listSessions('default')).toHaveLength(1);
   });
 
   it('resumes a disconnected open with its reserved child and file tree after the parent changes', async () => {
