@@ -81,5 +81,7 @@ export function reviewTreeBytes(root: string, tree: string, path: string): Buffe
   if (!item) return null;
   const entry = /^100(?:644|755) blob ([a-f0-9]+)\t/.exec(item);
   if (!entry?.[1]) throw new Error('Invalid repository entry');
-  return run(['cat-file', 'blob', entry[1]]);
+  const bytes = run(['cat-file', 'blob', entry[1]]);
+  if (bytes.length > fileLimit) throw new Error('Repository entry exceeds the review limit');
+  return bytes;
 }

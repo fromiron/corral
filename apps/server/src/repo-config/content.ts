@@ -17,6 +17,15 @@ export interface EntryContent {
   dynamic: boolean;
   valid: boolean;
 }
+export function changedInputs(previous: EntryContent | undefined, current: EntryContent) {
+  if (!previous) return [];
+  const paths = new Set([...Object.keys(previous.inputs), ...Object.keys(current.inputs)]);
+  return [...paths].sort().flatMap((path) => {
+    const before = previous.inputs[path]?.hash ?? null,
+      after = current.inputs[path]?.hash ?? null;
+    return before === after ? [] : [{ path, previousHash: before, currentHash: after }];
+  });
+}
 export function directoryIdentity(root: string) {
   const real = realpathSync(root);
   const stat = statSync(real);
@@ -138,9 +147,33 @@ export function executionContent(
       entry(file);
     }
     const args = argv.slice(1);
+    const registryLaunch =
+      kind === 'mcp' &&
+      (bin === 'npx' ||
+        bin === 'uvx' ||
+        (['pnpm', 'yarn'].includes(bin) && args[0] === 'dlx') ||
+        (bin === 'bun' && args[0] === 'x'));
+    if (registryLaunch) {
+      const words = bin === 'npx' || bin === 'uvx' ? args : args.slice(1);
+      const at = words.findIndex((word) => !['-y', '--yes', '--quiet', '--offline'].includes(word));
+      const name = words[at];
+      if (
+        !name ||
+        !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[a-zA-Z0-9._~^+-]+)?$/.test(name)
+      ) {
+        dynamic = true;
+        return;
+      }
+      for (const arg of words.slice(at + 1)) {
+        if (arg.startsWith('./') || arg.startsWith('../') || isAbsolute(arg)) entry(arg);
+        else if (/^[\w.-]+(?:\/[\w.-]+)*\.(?:[cm]?[jt]sx?|py|sh|rb|pl)$/i.test(arg)) entry(arg);
+      }
+      return;
+    }
     if (bin === 'env' || bin === 'exec' || bin === 'command') {
       const at = args.findIndex((a) => !a.startsWith('-') && !/^\w+=/.test(a));
-      if (at < 0) dynamic = true;
+      if (at < 0 || args.slice(0, at).some((arg) => arg.startsWith('-') && arg !== '--'))
+        dynamic = true;
       else inspectArgv(args.slice(at), depth + 1);
       return;
     }

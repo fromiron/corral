@@ -1155,6 +1155,26 @@ export class WorkspaceService implements FileTools {
       this.sharedConfig.registerLocalChecks(projectId, config.checks, before?.checks ?? [], false);
       const scope = this.sharedConfig.projectScope(projectId);
       if (scope)
+        for (const scenario of config.visualScenarios ?? []) {
+          if (this.sharedConfig.decisions.source(scope, 'scenario', scenario.scenarioId, scenario))
+            continue;
+          const previous = before?.visualScenarios?.find(
+            (s) => s.scenarioId === scenario.scenarioId,
+          );
+          if (previous && canonicalJson(previous) === canonicalJson(scenario)) continue;
+          const source = previous
+            ? this.sharedConfig.decisions.source(scope, 'scenario', scenario.scenarioId, previous)
+                ?.source
+            : undefined;
+          this.sharedConfig.decisions.source(
+            scope,
+            'scenario',
+            scenario.scenarioId,
+            scenario,
+            source === 'repository' ? 'repository' : 'local',
+          );
+        }
+      if (scope)
         for (const previous of before?.mcpServers ?? []) {
           if (
             config.mcpServers?.some(
@@ -5470,17 +5490,12 @@ export class WorkspaceService implements FileTools {
     const scope = await this.contentScope(sessionId);
     if (scope.projectId !== projectId)
       throw new ToolRefusal('CAPABILITY_DENIED', 'The project changed');
-    this.sharedConfig.requireReview(scope);
     const binding = this.binding(projectId);
     const row = this.availableWorktree(sessionId);
     if (!binding || !row || row.binding_id !== binding.id)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'no working copy to check');
     if (!binding.trusted)
       throw new WorkspaceError('CAPABILITY_DENIED', 'trust the repository before running checks');
-    const base = this.projectTools.latest(projectId);
-    const config = this.sharedConfig.effectiveConfig(scope, base);
-    const command = this.sharedConfig.resolveCheck(scope, config, commandId);
-    if (!config) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such check');
     return this.lease(row.worktree_path, async () => {
       const existing = this.db
         .prepare<[string, string], { record_id: string; command_id: string; scope_key: string }>(
@@ -5493,13 +5508,18 @@ export class WorkspaceService implements FileTools {
         return existing.record_id;
       }
 
+      this.sharedConfig.requireReview(scope);
+      const base = this.projectTools.latest(projectId);
+      const config = this.sharedConfig.effectiveConfig(scope, base);
+      const command = this.sharedConfig.resolveCheck(scope, config, commandId, true);
+      const revision = config?.revision ?? 1;
       if (this.writerBlocksCheck(sessionId))
         throw new WorkspaceError(
           'REVISION_CONFLICT',
           'finish the working copy writer before checking',
         );
       const tree = await this.snapshotTree(row.worktree_path);
-      const launch = await launchFingerprint(row.worktree_path, config.revision, command);
+      const launch = await launchFingerprint(row.worktree_path, revision, command);
       if (this.writerBlocksCheck(sessionId))
         throw new WorkspaceError(
           'REVISION_CONFLICT',
@@ -5511,7 +5531,7 @@ export class WorkspaceService implements FileTools {
         projectId,
         row.worktree_path,
         command,
-        config.revision,
+        revision,
         tree,
         launch.fingerprint,
         { kind: 'manual', sessionId },
@@ -5562,7 +5582,12 @@ export class WorkspaceService implements FileTools {
 
     if (!input.selection.checkIds.includes(input.commandId))
       throw new ToolRefusal('CAPABILITY_DENIED', 'check is not selected');
-    const command = this.sharedConfig.resolveCheck(context.scope, context.config, input.commandId);
+    const command = this.sharedConfig.resolveCheck(
+      context.scope,
+      context.config,
+      input.commandId,
+      true,
+    );
     return { ...context, command };
   }
 

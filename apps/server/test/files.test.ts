@@ -377,6 +377,13 @@ describe('repository execution trust', () => {
       const receipt = (await s.service.sessionReview('session_1')).executions![0]!.executionTrust;
       expect(receipt).toMatchObject({
         outcome: 'blocked',
+        changedInputs: [
+          {
+            path: 'greeting.cjs',
+            previousHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+            currentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+          },
+        ],
         reviewRef: null,
         launchedCommand: null,
         reviewedCommand: check.argv,
@@ -527,7 +534,8 @@ describe('repository execution trust', () => {
       );
       s.db.prepare('DELETE FROM execution_registered_sources').run();
       s.db.prepare('DELETE FROM execution_review_scopes').run();
-      for (const root of [s.copy, s.original]) writeCheck(root, []);
+      for (const root of [s.copy, s.original])
+        writeFileSync(join(root, '.corral/checks.json'), '[]');
       await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
       expect(s.service.verifications('session_1', null)).toHaveLength(0);
     } finally {
@@ -536,6 +544,38 @@ describe('repository execution trust', () => {
     }
   });
 
+  it('a personally installed registry MCP launcher needs no repository review for its package name', async () => {
+    const s = await fixture();
+    try {
+      const server = {
+        id: 'installed',
+        name: 'Installed',
+        transport: 'stdio' as const,
+        argv: ['npx', '-y', '@example/test-server@1.0.0'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      const config = s.service.configureProjectTools(
+        'default',
+        s.service.projectTools.latest('default')!.revision,
+        { checks: [], lspServers: [], mcpServers: [server] },
+      );
+      s.service.registerPersonalMcp('default', server);
+      const selected = await s.service.runtimeMcp('run_1', {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: [],
+        lspServerIds: [],
+        mcpServerIds: [server.id],
+      });
+      expect(selected.servers[0]?.content).toMatchObject({ source: 'personal' });
+      expect((await s.service.sessionReview('session_1')).pendingLaunches).toEqual([]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
   it('keeps the digest, previous command and actual launch in each local check record after revocation', async () => {
     const s = await fixture();
     try {

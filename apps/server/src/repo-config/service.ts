@@ -8,11 +8,18 @@ import {
   type SharedConfigStatus,
   type SharedRegistrationPreview,
   type TrustSharedConfig,
+  type VisualScenarioConfig,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import { type Db, hasReviewOrigin, type SqliteProjectToolStore } from '@corral/storage-sqlite';
 import type { z } from 'zod';
-import { directoryIdentity, type EntryContent, executionContent, hashValue } from './content.ts';
+import {
+  changedInputs,
+  directoryIdentity,
+  type EntryContent,
+  executionContent,
+  hashValue,
+} from './content.ts';
 import {
   type ContentDecision,
   ContentReviewRequired,
@@ -147,36 +154,47 @@ export class SharedConfig {
         view.entries[kind + ':' + id] = e;
     };
     const config = this.tools.latest(projectId);
+    const addScenario = (scenario: VisualScenarioConfig, required: boolean) => {
+      const service = config?.previewServices?.find((p) => p.id === scenario.serviceCommandId);
+      if (!service) return;
+      const key = 'scenario:' + scenario.scenarioId;
+      add(
+        'scenario',
+        scenario.scenarioId,
+        { scenario, service },
+        service.command,
+        required,
+        service.cwd,
+      );
+      const baseTree = scope.baseTree;
+      if (baseTree) {
+        const base = executionContent(
+          root,
+          'scenario',
+          scenario.scenarioId,
+          { scenario, service },
+          service.command,
+          service.cwd,
+          (p) => reviewTreeBytes(root, baseTree, p),
+        );
+        if (
+          (required || base.dynamic || !base.valid || Object.keys(base.inputs).length) &&
+          base.digest !== view.entries[key]?.digest
+        )
+          view.entries['scenario-base:' + scenario.scenarioId] = base;
+      }
+    };
     for (const item of view.items) {
       if (item.kind === 'check')
         add('check', item.definition.id, item.definition, item.definition.argv, true);
-      if (item.kind === 'scenario') {
-        const scenario = item.definition,
-          service = config?.previewServices?.find((p) => p.id === scenario.serviceCommandId);
-        if (service) {
-          add(
-            'scenario',
-            scenario.scenarioId,
-            { scenario, service },
-            service.command,
-            true,
-            service.cwd,
-          );
-          if (scope.baseTree) {
-            const base = executionContent(
-              root,
-              'scenario',
-              scenario.scenarioId,
-              { scenario, service },
-              service.command,
-              service.cwd,
-              (p) => reviewTreeBytes(root, scope.baseTree!, p),
-            );
-            if (base.digest !== view.entries['scenario:' + scenario.scenarioId]?.digest)
-              view.entries['scenario-base:' + scenario.scenarioId] = base;
-          }
-        }
-      }
+      if (item.kind === 'scenario') addScenario(item.definition, true);
+    }
+    for (const scenario of config?.visualScenarios ?? []) {
+      if (
+        !view.entries['scenario:' + scenario.scenarioId] &&
+        this.decisions.source(scope, 'scenario', scenario.scenarioId, scenario)?.source === 'local'
+      )
+        addScenario(scenario, false);
     }
     const setup =
       candidate?.kind === 'setup'
@@ -235,6 +253,8 @@ export class SharedConfig {
         : hashValue([scope.key, this.decisions.revision(scope.key), content]);
     view.versionHash = view.diskHash;
     view.state = !pin ? 'untrusted' : view.diskHash === pin.hash ? 'trusted' : 'changed';
+    if (pin && view.state === 'trusted')
+      view.previousEntries = this.decisions.version(pin.previous)?.snapshot.entries ?? {};
     view.commands = checksOf(view).map((c) => ({
       ...c,
       digest: view.entries['check:' + c.id]?.digest,
@@ -248,7 +268,15 @@ export class SharedConfig {
   }
   view(scope: ContentScope) {
     const disk = this.inspect(scope);
-    if (scope.sessionId) disk.pendingLaunches = this.decisions.pending(scope.key);
+    if (scope.sessionId) {
+      const pending = this.decisions.pending(scope.key);
+      disk.pendingLaunches = pending.filter((request) => {
+        if (this.decisions.ownerCurrent(scope, request.owner)) return true;
+        this.decisions.cancel(request.reviewRef);
+        return false;
+      });
+      if (pending.length !== disk.pendingLaunches.length) this.changed();
+    }
     return disk;
   }
   review(scope: ContentScope) {
@@ -480,19 +508,23 @@ export class SharedConfig {
     const scenarios =
       pin?.snapshot.items.flatMap((i) => (i.kind === 'scenario' ? [i.definition] : [])) ?? [];
     const visualScenarios = [
-      ...(base?.visualScenarios ?? []).filter(
-        (s) =>
+      ...(base?.visualScenarios ?? []).filter((s) => {
+        const source = this.decisions.source(scope, 'scenario', s.scenarioId, s)?.source;
+        return (
           !scenarios.some((r) => r.scenarioId === s.scenarioId) &&
-          this.decisions.source(scope, 'scenario', s.scenarioId, s)?.source !== 'repository',
-      ),
+          (scope.reviewOrigin ? source === 'local' : source !== 'repository')
+        );
+      }),
       ...scenarios,
     ];
     if (!pin && !base) return null;
-    const local = (base?.checks ?? []).filter(
-      (c) =>
+    const local = (base?.checks ?? []).filter((c) => {
+      const source = this.decisions.source(scope, 'check', c.id, c)?.source;
+      return (
         !checks.some((r) => r.id === c.id) &&
-        this.decisions.source(scope, 'check', c.id, c)?.source !== 'repository',
-    );
+        (scope.reviewOrigin ? source === 'local' : source !== 'repository')
+      );
+    });
     const selected = [...local, ...checks];
     if (
       !scope.reviewOrigin &&
@@ -513,8 +545,25 @@ export class SharedConfig {
       hash: hashValue([base?.hash ?? null, pin?.ref ?? null]),
     };
   }
-  resolveCheck(scope: ContentScope, config: ProjectToolConfigRevision | null, id: string) {
+  resolveCheck(
+    scope: ContentScope,
+    config: ProjectToolConfigRevision | null,
+    id: string,
+    allowOneShot = false,
+  ) {
     const check = config?.checks.find((c) => c.id === id);
+    if (allowOneShot && !scope.reviewOrigin) {
+      const candidate = this.view(scope);
+      const entry = candidate.entries['check:' + id];
+      if (entry?.valid && entry.dynamic) {
+        const current = checksOf(candidate).find((c) => c.id === id);
+        if (
+          current &&
+          (!check || this.decisions.source(scope, 'check', id, check)?.source === 'repository')
+        )
+          return current;
+      }
+    }
     if (!check) {
       if (
         this.view(scope).entries['check:' + id] ||
@@ -656,6 +705,7 @@ export class SharedConfig {
       source: 'repository',
       digest: entry.digest,
       reviewRef: ref,
+      changedInputs: changedInputs(previous, entry),
       previousDigest: previous?.digest ?? null,
       previousCommand: previous?.command ?? null,
       reviewedCommand: entry.command,

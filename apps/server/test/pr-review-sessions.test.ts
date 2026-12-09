@@ -422,22 +422,40 @@ it('a derived PR copy still needs its own effective target review after its pare
       title: 'Review copy',
     })
   ).body.sessionId;
+  const comparison = await f.request(`sessions/${child}/compare-launch`, {
+    commandId: 'derive_compare',
+    prompt: 'Compare outputs.',
+    modelProfiles: ['model-a', 'model-b'],
+    mode: 'mock',
+  });
+  expect(comparison.status).toBe(201);
+  const sibling = comparison.body.sides
+    .map((side: { sessionId: string }) => side.sessionId)
+    .find((id: string) => id !== child);
+  expect(sibling).toBeTruthy();
   const before = await f.request(`sessions/${parent}/deletion`);
   await f.sessions.deleteSession(parent, {
     expectedRevision: before.body.revision,
     copyGeneration: 1,
   });
+  expect(f.db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(parent)).toBeUndefined();
+  const siblingView = await f.automation.reviewSharedConfig(sibling);
+  expect(siblingView).toMatchObject({ state: 'untrusted', items: [{ definition: sourceCheck }] });
   const candidate = await f.automation.reviewSharedConfig(child);
   expect(candidate).toMatchObject({ state: 'untrusted', items: [{ definition: sourceCheck }] });
   await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
     code: 'CAPABILITY_DENIED',
   });
   await f.automation.trustReviewSharedConfig(child, candidate.diskHash!);
+  expect((await f.automation.reviewSharedConfig(sibling)).state).toBe('untrusted');
+  await expect(
+    f.automation.trustReviewSharedConfig(sibling, candidate.diskHash!),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
   const { verificationId } = await f.api.verify(child, sourceCheck.id);
   expect((await f.files.waitVerification(verificationId)).output.text.trim()).toBe('original');
 });
 
-it.each(['consume', 'cancel', 'changed tree', 'revoked'])(
+it.each(['consume', 'without a standing pin', 'cancel', 'changed tree', 'revoked'])(
   'binds a dynamic one-shot check to one invocation: %s',
   async (outcome) => {
     const f = await fixture();
@@ -448,7 +466,9 @@ it.each(['consume', 'cancel', 'changed tree', 'revoked'])(
     f.git('add', '-f', '.corral/checks.json', 'show.sh');
     f.git('commit', '-qm', 'dynamic check');
     const folder = await f.automation.sharedConfig('default');
-    await f.automation.trustSharedConfig('default', folder.diskHash!);
+    if (outcome !== 'without a standing pin')
+      await f.automation.trustSharedConfig('default', folder.diskHash!);
+    const success = outcome === 'consume' || outcome === 'without a standing pin';
     const made = await f.sessions.createSession({ projectId: 'default', title: 'Dynamic entry' });
     assert(made.ok);
     const id = made.session.sessionId;
@@ -480,11 +500,10 @@ it.each(['consume', 'cancel', 'changed tree', 'revoked'])(
       if (outcome === 'changed tree')
         writeFileSync(join(f.files.copyOf(id)!.worktree, 'show.sh'), 'echo changed\n');
       if (outcome === 'revoked') await f.automation.revokeSharedConfig('default');
-      const [attempt, duplicate] =
-        outcome === 'consume'
-          ? await Promise.all([run('first_dynamic'), run('first_dynamic')])
-          : [await run('first_dynamic'), null];
-      if (outcome === 'consume') {
+      const [attempt, duplicate] = success
+        ? await Promise.all([run('first_dynamic'), run('first_dynamic')])
+        : [await run('first_dynamic'), null];
+      if (success) {
         expect(attempt.status).toBe(202);
         expect(duplicate).toMatchObject({
           status: 202,
@@ -497,6 +516,10 @@ it.each(['consume', 'cancel', 'changed tree', 'revoked'])(
         expect((await decide('approve')).status).toBe(409);
         expect((await run('second_dynamic')).body.error.code).toBe('REPOSITORY_TRUST_REQUIRED');
         expect(await f.api.verifications(id)).toHaveLength(1);
+        await f.automation.revokeSharedConfig('default');
+        expect((await run('first_dynamic')).body.verificationId).toBe(attempt.body.verificationId);
+        if (outcome === 'without a standing pin')
+          expect((await f.automation.sharedConfig('default')).trustedHash).toBeNull();
         return;
       }
       expect([403, 409]).toContain(attempt.status);

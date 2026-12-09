@@ -1,8 +1,7 @@
 import { join } from 'node:path';
 import { canonicalJson, type McpChallenge } from '@corral/contracts';
 import { createMcpExtension } from '@earendil-works/pi-coding-agent';
-import type { McpTransport } from '@earendil-works/pi-mcp';
-import { createCorralMcpTransport } from './mcp-transport.ts';
+import { createCorralMcpTransport, observeMcpDispatch } from './mcp-transport.ts';
 import type { SdkResources } from './protocol.ts';
 
 export function mcpExtension(
@@ -38,39 +37,14 @@ export function mcpExtension(
       if (!selected || canonicalJson(selected) !== canonicalJson(entry) || cwd !== resources.cwd)
         throw new Error('MCP server is not bound to this execution');
       const bound = resources.mcp!.find((item) => item.server.id === entry.name)!;
-      const transport: McpTransport = createCorralMcpTransport(
+      const transport = createCorralMcpTransport(
         bound.server,
         cwd,
         directory,
         authorization,
         leaseDirectory,
       );
-      if (dispatched) {
-        if (bound.server.transport === 'stdio') {
-          const start = transport.start.bind(transport);
-          transport.start = async () => {
-            await start();
-            await dispatched(bound.server.id);
-          };
-        }
-        const send = transport.send.bind(transport);
-        transport.send = async (message, options) => {
-          const result = await send(message, options);
-          if ('method' in message) {
-            if (message.method === 'initialize' && bound.server.transport === 'http')
-              await dispatched(bound.server.id);
-            if (
-              message.method === 'tools/call' &&
-              message.params &&
-              typeof message.params === 'object' &&
-              'name' in message.params &&
-              typeof message.params.name === 'string'
-            )
-              await dispatched(bound.server.id, message.params.name);
-          }
-          return result;
-        };
-      }
+      if (dispatched) observeMcpDispatch(transport, bound.server, dispatched);
       return transport;
     },
   });

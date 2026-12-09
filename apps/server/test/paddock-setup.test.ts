@@ -157,6 +157,36 @@ it('reviews a changed repository setup script before running it with the persona
     s.service.startSetup('s1', { operationId: 'changed_setup', target }),
   ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
   expect(s.service.worktreeView('s1')?.setup?.operationId).not.toBe('changed_setup');
+  const approveCopy = async () => {
+    const view = await s.service.sessionReview('s1');
+    await s.service.sessionReview('s1', { expectedHash: view.diskHash! });
+  };
+  const use = async (operationId: string) => {
+    let prompts = 0;
+    try {
+      await s.service.startSetup('s1', { operationId, target });
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      prompts++;
+      await approveCopy();
+      await s.service.startSetup('s1', { operationId, target });
+    }
+    expect(await s.settled()).toMatchObject({ state: 'succeeded', operationId });
+    return prompts;
+  };
+  await approveCopy();
+  expect(await use('same_setup')).toBe(0);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: path });
+  git('switch', '-qc', 'reviewed-setup');
+  git('commit', '-qam', 'working copy setup');
+  git('switch', '-qc', 'other-setup');
+  writeFileSync(join(path, script), "console.log('other setup');\n");
+  git('commit', '-qam', 'other setup');
+  git('switch', '-q', 'reviewed-setup');
+  expect(await use('unchanged_branch')).toBe(0);
+  git('switch', '-q', 'other-setup');
+  expect([await use('changed_branch'), await use('repeated_branch')]).toEqual([1, 0]);
 });
 
 it('saves the setup command on the folder link with its own revision, apart from the tool config', async () => {

@@ -11,7 +11,7 @@ import {
 } from '@corral/contracts';
 import { type RunProjection, redactPortableText, ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
-import { type EntryContent, hashValue } from './content.ts';
+import { changedInputs, type EntryContent, hashValue } from './content.ts';
 import type { ConfigInspection } from './inspect.ts';
 
 function contentOwner(owner: ContentLaunchOwner): ContentLaunchOwner {
@@ -243,6 +243,7 @@ export class ExecutionDecisions {
       owner,
       tree,
       outcome: 'blocked',
+      changedInputs: changedInputs(previous, entry),
     };
     this.db
       .prepare('INSERT OR IGNORE INTO registered_launch_records VALUES(?,?,NULL,?,?)')
@@ -284,11 +285,11 @@ export class ExecutionDecisions {
   }
   pending(key: string): PendingContentLaunch[] {
     return this.db
-      .prepare<[string], { launch_json: string }>(
-        "SELECT launch_json FROM execution_review_launches WHERE scope_key=? AND state IN ('pending','approved') ORDER BY rowid",
+      .prepare<[string], { launch_json: string; state: 'pending' | 'approved' }>(
+        "SELECT launch_json,state FROM execution_review_launches WHERE scope_key=? AND state IN ('pending','approved') ORDER BY rowid",
       )
       .all(key)
-      .map((r) => JSON.parse(r.launch_json));
+      .map((r) => ({ ...JSON.parse(r.launch_json), state: r.state }));
   }
   ownerCurrent(scope: ContentScope, owner: ContentLaunchOwner) {
     if ('operationId' in owner) return true;
@@ -400,6 +401,7 @@ export class ExecutionDecisions {
     }
     if (useStarted) throw new ContentReviewRequired();
     const launch: PendingContentLaunch = {
+      state: 'pending',
       reviewRef: 'launch_' + this.id(),
       commandId: entry.id,
       command: entry.command,

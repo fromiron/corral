@@ -43,6 +43,7 @@ export type ContentLaunchOwner =
   | { operationId: string; side?: 'base' | 'head' }
   | { runId: string; executionId: string; attemptNo: number; effectId: string };
 export interface PendingContentLaunch {
+  state: 'pending' | 'approved';
   basisRef: string;
   entryKey: string;
   reviewRef: string;
@@ -56,6 +57,7 @@ export interface PendingContentLaunch {
   copyGeneration: number;
 }
 export interface RegisteredExecutionRecord {
+  changedInputs?: { path: string; previousHash: string | null; currentHash: string | null }[];
   owner?: ContentLaunchOwner;
   executable?: { name: string; identityHash: string };
   tree?: string;

@@ -95,6 +95,8 @@ export class McpService {
     if (this.probeJob || this.cleanupFailed || this.changingConfiguration)
       return Promise.reject(new Error('MCP probe is busy or cleanup is unconfirmed'));
     const controller = new AbortController();
+    let evidence: RegisteredExecutionRecord | null = null;
+    let launched = false;
     const promise = (async (): Promise<ProbeResult> => {
       const context = await this.files.mcpProbeContext(
         projectId,
@@ -135,12 +137,15 @@ export class McpService {
         if (stage === 'connect') connected = true;
         return content;
       };
-      const evidence = await check();
+      evidence = await check();
       const tools = await (this.probeOptions.runProbe ?? probeMcp)({
         server: context.server,
         ...(context.cwd ? { cwd: context.cwd } : {}),
         leaseDirectory: this.probeOptions.leaseDirectory,
         signal: controller.signal,
+        dispatched: () => {
+          launched = true;
+        },
         authorization: async (_id, challenge) => {
           await check('connect');
           return context.server.transport === 'http'
@@ -189,7 +194,17 @@ export class McpService {
                   /^MCP server returned HTTP [1-5]\d{2}$/.test(error.message))
               ? error.message
               : 'MCP probe failed';
-        this.probeOptions.store.receipt(input.operationId, request, () => ({ error: message }));
+        this.probeOptions.store.receipt(input.operationId, request, () => ({
+          error: message,
+          ...(evidence
+            ? {
+                executionTrust: {
+                  ...evidence,
+                  launchedCommand: launched ? evidence.reviewedCommand : null,
+                },
+              }
+            : {}),
+        }));
         throw new Error(message);
       })
       .finally(() => {
