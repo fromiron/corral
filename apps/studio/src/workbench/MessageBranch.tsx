@@ -3,7 +3,7 @@ import { type MessageBranchPreview, SESSION_TITLE_MAX } from '@corral/contracts'
 import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
 import { GitBranch, Play } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
@@ -44,7 +44,9 @@ export function MessageBranch({
   const [open, setOpen] = useState(false),
     [checked, setChecked] = useState<Checked | null>(null),
     [busy, setBusy] = useState<'starting' | 'setup' | null>(null),
-    [error, setError] = useState<string | null>(null);
+    [error, setError] = useState<string | null>(null),
+    [crewClosed, setCrewClosed] = useState(false);
+  const reasonId = useId();
   const asked = useRef(0);
   const held = useRef(new Map<string, string>());
   if (mode !== 'server' || !workspaces) return null;
@@ -114,6 +116,7 @@ export function MessageBranch({
       else if (owner) setError(text(`Refusal.${holderKind(owner)}`));
       else if (unconfirmed)
         setError(answered ? t('unavailable') : text('Compare.launchUnconfirmed'));
+      else if (failure.code === 'GRAPH_INVALID') setCrewClosed(true);
       else if (t.has(`refused.${failure.code}`)) setError(t(`refused.${failure.code}`));
       else if (text.has(`Failure.code.${failure.code}`))
         setError(text(`Failure.code.${failure.code}`));
@@ -132,10 +135,15 @@ export function MessageBranch({
         : way === 'then' && checked.then?.kind !== 'checkpoint'
           ? t('then.none')
           : null;
+  const said = crewClosed ? t('refused.GRAPH_INVALID') : error;
   const row = (way: Way, icon: typeof Play) => {
     const reason = closed(way);
     const preview = checked?.[way];
-    return (
+    return crewClosed ? (
+      <MenuItem icon={icon} disabled aria-describedby={reasonId}>
+        {t(`${way}.label`)}
+      </MenuItem>
+    ) : (
       <MenuItem
         icon={icon}
         disabled={!!reason}
@@ -174,9 +182,9 @@ export function MessageBranch({
           </MenuTrigger>
         </Tooltip>
         <MenuPopup align="end" className="w-[300px]">
-          {error ? (
-            <p role="alert" className="px-2 py-1.5 text-caption text-danger">
-              {error}
+          {said ? (
+            <p id={reasonId} role="alert" className="px-2 py-1.5 text-caption text-danger">
+              {said}
             </p>
           ) : null}
           {row('then', GitBranch)}

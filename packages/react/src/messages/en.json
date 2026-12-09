@@ -4612,7 +4612,7 @@
     "activeRun": "Running a request again needs the run to be idle and its cleanup confirmed. Wait for the run to finish, then try again.",
     "refused": {
       "REVISION_CONFLICT": "The recorded file state could not be verified, so nothing was started.",
-      "GRAPH_INVALID": "The workflow cannot restart from this step.",
+      "GRAPH_INVALID": "The Crew that ran this request can no longer start as it was, so nothing was started. Send it as a new request instead.",
       "RUN_ALREADY_ACTIVE": "Corral cannot yet confirm that this request can run again. Try again in a moment."
     }
   },
@@ -5491,8 +5491,9 @@
     "pushCount": "{count, plural, one {Push # commit} other {Push # commits}}",
     "publish": "Push to {remote}",
     "pushing": "Pushing…",
-    "pushDiverged": "{count, plural, one {The remote has # commit} other {The remote has # commits}} this worktree lacks. Integrate {count, plural, one {it} other {them}} before pushing.",
-    "pushRejected": "The remote has commits this worktree lacks, so nothing was pushed. Fetch and integrate them, then push again.",
+    "changing": "Another Git change is in progress.",
+    "pushDiverged": "{count, plural, one {The remote has # commit} other {The remote has # commits}} this worktree lacks. Ask the agent in this conversation to integrate {count, plural, one {it} other {them}}, then push.",
+    "pushRejected": "The remote has commits this worktree lacks, so nothing was pushed. Ask the agent in this conversation to integrate them, then push again.",
     "hookFailedPush": "A hook stopped the push. Fix what it reports, or turn off Run hooks and push again.",
     "gitOutput": "Git output",
     "pushDefault": {
@@ -5503,7 +5504,8 @@
     },
     "done": {
       "commit": "Committed",
-      "push": "Pushed to {to}",
+      "push": "Pushed",
+      "pushTo": "Pushed to {to}",
       "merge": "Merged {branch}",
       "mergeNoop": "{branch} is already included",
       "rebase": "Rebased onto {branch}",
@@ -5511,14 +5513,16 @@
       "continueRebase": "Rebase finished",
       "abortMerge": "Merge aborted",
       "abortRebase": "Rebase aborted",
-      "fetch": "Fetched from {remote}",
-      "pull": "Pulled from {remote}"
+      "fetch": "Fetched",
+      "fetchFrom": "Fetched from {remote}",
+      "pull": "Pulled",
+      "pullFrom": "Pulled from {remote}"
     },
     "author": {
       "label": "Author",
       "committer": "Committer",
       "change": "Change",
-      "revert": "Revert",
+      "keep": "Keep as is",
       "name": "Name",
       "email": "Email",
       "required": "Enter the Git author’s name and email.",
@@ -5906,7 +5910,7 @@
       "abortMerge": "Abort merge",
       "abortRebase": "Abort rebase"
     },
-    "rebaseHistory": "This branch’s commits are replayed on {branch}, so their history changes.",
+    "rebaseHistory": "This branch’s commits are replayed on {branch}, so their history changes, but their authors stay the same.",
     "run": {
       "merge": "Merge",
       "rebase": "Rebase",

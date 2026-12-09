@@ -15,6 +15,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'use-intl';
 import { desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
+import { shortHash } from '../workbench/automation.ts';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
@@ -456,7 +457,7 @@ export function WorkingCopyPanel({
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-caption text-muted-foreground">
-          {t('ready', { commit: worktree.baseCommit.slice(0, 8) })}
+          {t('ready', { commit: shortHash(worktree.baseCommit) })}
         </span>
         <Button
           variant={reviewVariant}

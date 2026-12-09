@@ -102,6 +102,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(
                     'group-hover/message:opacity-100 group-hover/message:pointer-events-auto',
                     'group-focus-within/message:opacity-100 group-focus-within/message:pointer-events-auto',
                     'in-focus-visible:opacity-100 in-focus-visible:pointer-events-auto',
+                    'has-[[data-popup-open]]:opacity-100 has-[[data-popup-open]]:pointer-events-auto',
                   ],
                   !isTouch &&
                     status != null && [
@@ -109,6 +110,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(
                       'group-hover/message:max-w-none group-hover/message:overflow-visible',
                       'group-focus-within/message:max-w-none group-focus-within/message:overflow-visible',
                       'in-focus-visible:max-w-none in-focus-visible:overflow-visible',
+                      'has-[[data-popup-open]]:max-w-none has-[[data-popup-open]]:overflow-visible',
                     ],
                 )}
               >

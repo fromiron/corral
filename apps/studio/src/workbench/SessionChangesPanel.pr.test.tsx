@@ -678,7 +678,7 @@ it('after an upload whose pull request is unconfirmed, reads the branch from Git
   );
   expect(ids).toHaveLength(2);
   expect(ids[1]).toBe(ids[0]);
-  expect(document.querySelector('[role="dialog"]')?.hasAttribute('data-closed')).toBe(true);
+  expect(document.querySelector('[role="dialog"]:not([data-closed])')).toBeNull();
 });
 
 it('marks the PR head observed while the copy is at it, and stale with both commits once it moves on', async () => {

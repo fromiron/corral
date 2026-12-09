@@ -59,6 +59,7 @@ const active: GitSequenceState = {
     reason: null,
   },
 };
+const openReview = () => document.querySelector('[role="dialog"]:not([data-closed])');
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -116,7 +117,7 @@ async function mount(
           author={author}
           onRunHooksChange={onRunHooksChange}
           onCommand={onCommand}
-          {...(preferred ? { preferredBranch: preferred } : {})}
+          {...(preferred ? { preferredBranch: preferred, openReview: true } : {})}
         />,
       ),
     );
@@ -183,7 +184,7 @@ it('sends an author only when the person provided one, and holds the action whil
   expect(incomplete.onCommand).not.toHaveBeenCalled();
 });
 
-it('writes what goes into what with short hashes, and calls the rebase identity the committer', async () => {
+it('writes the branch that changes first with short hashes, and calls the rebase identity the committer', async () => {
   const view = await mount();
   await view.click('reviewMerge');
   const merge = document.querySelector('[role="dialog"]');
@@ -195,7 +196,7 @@ it('writes what goes into what with short hashes, and calls the rebase identity 
   await view.click('cancel');
   await view.click('reviewRebase');
   const rebase = document.querySelector('[role="dialog"]');
-  expect(rebase?.textContent).toContain(`feature ${'d'.repeat(7)} ← main ${'a'.repeat(7)}`);
+  expect(rebase?.textContent).toContain(`main ${'a'.repeat(7)} → feature ${'d'.repeat(7)}`);
   expect(rebase?.textContent).toContain('Git.author.committer');
   expect(rebase?.textContent).toContain('GitSequence.rebaseHistory');
   await view.click('run.rebase');
@@ -320,11 +321,38 @@ it('starts on the branch the address names, even when it is not the first choice
     localBranches: [...state.localBranches, { name: 'corral/sub-abc123', oid: '9'.repeat(40) }],
   };
   const view = await mount(three, status, 'corral/sub-abc123');
-  await view.click('reviewMerge');
+  expect(openReview()?.textContent).toContain(`← corral/sub-abc123 ${'9'.repeat(7)}`);
+  expect(view.onCommand).not.toHaveBeenCalled();
   await view.click('run.merge');
   expect(view.onCommand).toHaveBeenCalledWith(
     expect.objectContaining({ branch: 'corral/sub-abc123', branchCommit: '9'.repeat(40) }),
   );
+});
+
+it('opens the review of an address once: closing it keeps it closed, and a worktree that could not start opens none later', async () => {
+  const three: GitSequenceState = {
+    ...state,
+    localBranches: [...state.localBranches, { name: 'corral/sub-abc123', oid: '9'.repeat(40) }],
+  };
+  const view = await mount(three, status, 'corral/sub-abc123');
+  await view.click('cancel');
+  await view.render(three, status, 'corral/sub-abc123');
+  expect(openReview()).toBeNull();
+  expect(view.onCommand).not.toHaveBeenCalled();
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+
+  const dirty: GitStatus = {
+    ...status,
+    entries: [
+      { kind: 'ordinary', path: 'a.ts', indexStatus: '.', worktreeStatus: 'M', submodule: false },
+    ],
+  };
+  const held = await mount(three, dirty, 'corral/sub-abc123');
+  expect(openReview()).toBeNull();
+  expect(document.body.textContent).toContain('GitSequence.cleanFirst');
+  await held.render(three, status, 'corral/sub-abc123');
+  expect(openReview()).toBeNull();
+  expect(held.button('reviewMerge')?.disabled).toBe(false);
 });
 
 it('picks the branch a later address names while the view stays open', async () => {
@@ -338,7 +366,7 @@ it('picks the branch a later address names while the view stays open', async () 
   };
   const view = await mount(arms, status, 'corral/run_1/split_1/arm-0');
   await view.render(arms, status, 'corral/run_1/split_1/arm-1');
-  await view.click('reviewMerge');
+  expect(openReview()?.textContent).toContain('← corral/run_1/split_1/arm-1');
   await view.click('run.merge');
   expect(view.onCommand).toHaveBeenCalledWith(
     expect.objectContaining({ branch: 'corral/run_1/split_1/arm-1', branchCommit: '8'.repeat(40) }),

@@ -777,7 +777,7 @@ it('opens and focuses the branch section once for each Sync in Git', async () =>
   expect(branchSection(f.container)?.open).toBe(true);
 });
 
-it('opens the branch section when a rewritten push becomes possible, taking focus only from the page', async () => {
+it('holds the rewritten push under the head line once it is possible, and opens no section and moves no focus for it', async () => {
   sessionStorage.clear();
   documents.value = {};
   let rewrittenPush = { ...lease, eligible: false, remoteCommitCount: 2 };
@@ -788,41 +788,23 @@ it('opens the branch section when a rewritten push becomes possible, taking focu
     binding: vi.fn(async () => ({ trusted: true })),
   });
   await settled();
-  expect(branchSection(f.container)?.open).toBe(false);
+  expect(control(f.container, 'Git.pushRewritten')).toHaveLength(0);
   const typing = document.createElement('textarea');
   document.body.append(typing);
   typing.focus();
   rewrittenPush = { ...lease, eligible: true, remoteCommitCount: 2 };
   await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
   await settled();
-  expect(branchSection(f.container)?.open).toBe(true);
-  expect(document.activeElement).toBe(typing);
-  typing.remove();
-
-  rewrittenPush = { ...lease, eligible: false, remoteCommitCount: 2 };
-  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
-  await settled();
-  expect(document.activeElement).toBe(document.body);
-  rewrittenPush = { ...lease, eligible: true, remoteCommitCount: 2 };
-  await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
-  await settled();
-  expect(document.activeElement).toBe(branchSection(f.container)?.querySelector('summary'));
-});
-
-it('leaves the branch section closed when the first read already allows a rewritten push', async () => {
-  sessionStorage.clear();
-  documents.value = {};
-  const f = await mount({
-    gitStatus: vi.fn(async () => ({
-      ...branchStatus(),
-      rewrittenPush: { ...lease, eligible: true, remoteCommitCount: 2 },
-    })),
-    gitChange: vi.fn(),
-    binding: vi.fn(async () => ({ trusted: true })),
-  });
-  await settled();
+  const [rewrite] = control(f.container, 'Git.pushRewritten');
   expect(control(f.container, 'Git.pushRewritten')).toHaveLength(1);
+  expect(rewrite?.closest('details')).toBeNull();
   expect(branchSection(f.container)?.open).toBe(false);
+  expect(document.activeElement).toBe(typing);
+  expect(f.container.textContent).toContain('Git.ahead');
+  expect(f.container.textContent).toContain('Git.behind');
+  expect(f.container.textContent).not.toContain('Git.pushDiverged');
+  expect(control(f.container, 'Git.pull')).toHaveLength(0);
+  typing.remove();
 });
 
 it('hides rewritten push and keeps the branch section closed when tracking a non-origin remote', async () => {
