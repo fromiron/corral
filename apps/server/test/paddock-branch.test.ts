@@ -76,7 +76,11 @@ it('keeps only ASCII letters and digits, cuts at 40 characters, and falls back t
     const s = await setup(title);
     try {
       await s.service.createWorktree('session_1', 'default');
-      expect(s.branchOf()).toBe(`corral/${slug}-${short('session_1')}`);
+      const expected = `corral/${slug}-${short('session_1')}`;
+      expect(s.branchOf()).toBe(expected);
+      expect((await s.service.gitStatus({ kind: 'session', id: 'session_1' })).head.branch).toBe(
+        expected,
+      );
     } finally {
       await s.service.dispose();
       s.db.close();
