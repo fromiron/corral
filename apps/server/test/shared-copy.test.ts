@@ -592,6 +592,56 @@ it('keeps the copy reserved after the step that launched a service has finished'
   ).toMatchObject({ state: 'running' });
 });
 
+it.each(['clean', 'conflict'] as const)(
+  'the default preserves %s isolated arms for later comparison without writing the session',
+  async (mergeStatus) => {
+    const s = await setup(true);
+    const before = await git.gitText(s.path, ['rev-parse', 'HEAD']);
+    const adapter = new ScriptedAgentAdapter({
+      turns: 1,
+      script: async (input, host) => {
+        if (input.nodeId === 'a1' || (mergeStatus === 'conflict' && input.nodeId === 'b')) {
+          const wrote = await host.invokeTool({
+            name: 'write_file',
+            args: { path: 'arm-draft', text: input.nodeId },
+          });
+          if (!wrote.ok) throw new Error(wrote.error.message);
+        }
+        return null;
+      },
+    });
+    const { runId, transport } = await crewRun(s, adapter);
+    const final = await waitForProjection(
+      transport,
+      runId,
+      (p) => p.status === 'awaiting_user' || p.status === 'succeeded' || p.status === 'failed',
+    );
+    expect(final.status).toBe('succeeded');
+    const events = new SqliteRunStore(s.db).readEvents(runId, 0);
+    const defaults = events.filter((e) => String(e.type) === 'workflow.default_selected');
+    expect(defaults).toHaveLength(1);
+    expect(defaults[0]).toMatchObject({
+      payload: { site: 'isolated_join', mergeStatus, action: 'continue_without_apply' },
+    });
+    expect(events.filter((e) => e.type === 'approval.requested')).toHaveLength(0);
+    expect(existsSync(join(s.path, 'arm-draft'))).toBe(false);
+    expect(await git.gitText(s.path, ['rev-parse', 'HEAD'])).toBe(before);
+    const joined = events.find((e) => e.type === 'workflow.joined');
+    const split = joined?.payload.splitActivationId;
+    if (!split) throw new Error('Missing sealed branches');
+    const recovered = await s.service.materializeBranches(runId, split, [0, 1]);
+    expect(recovered.branches).toHaveLength(2);
+    expect(await git.gitText(s.path, ['show', recovered.branches[0]!.branch + ':arm-draft'])).toBe(
+      'a1',
+    );
+    if (mergeStatus === 'conflict')
+      expect(
+        await git.gitText(s.path, ['show', recovered.branches[1]!.branch + ':arm-draft']),
+      ).toBe('b');
+    expect(existsSync(join(s.path, 'arm-draft'))).toBe(false);
+  },
+);
+
 it.each(['continue_without_apply', 'apply_and_continue'] as const)(
   'resumes the Join after %s on the brokered execution path',
   async (choice) => {
