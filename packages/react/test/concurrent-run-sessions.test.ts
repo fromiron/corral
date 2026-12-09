@@ -1,8 +1,12 @@
 import type { Receipt, RunCommand } from '@corral/contracts';
 import type { RuntimeTransport, TransportHandlers } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createRunSessions } from '../../../apps/studio/src/runSessions.ts';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 it('run views retain independent SSE and cancel targets across navigation', async () => {
   const subscriptions = new Map<string, TransportHandlers>();
@@ -44,10 +48,13 @@ it('run views retain independent SSE and cancel targets across navigation', asyn
   expect(sendCommand.mock.calls[0]?.[0].runId).toBe('b');
   expect(a.getState().receipts).toEqual({});
   expect(unsubscribed).toEqual([]);
+  vi.useFakeTimers();
   releaseA();
   expect(unsubscribed).toEqual([]);
   releaseASecondView();
   await Promise.resolve();
+  expect(unsubscribed).toEqual([]);
+  vi.advanceTimersByTime(60_000);
   expect(unsubscribed).toEqual(['a']);
   expect(subscriptions.has('b')).toBe(true);
   releaseB();
@@ -99,8 +106,39 @@ it('moving the last run view in one commit preserves its stream and pending rece
   expect(run.getState().artifactTexts).toEqual({ artifact: 'already loaded' });
   expect(run.getState().receipts[receipt.commandId]).toEqual(receipt);
   expect(run.getState().pendingCommandIds).toEqual([]);
+  vi.useFakeTimers();
   releaseMoved();
   await Promise.resolve();
+  expect(unsubscribe).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(60_000);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  views.dispose();
+});
+
+it('a run view that opens a moment after the last one left takes up the same stream and what was loaded; with none opening, the stream ends', async () => {
+  const unsubscribe = vi.fn();
+  const transport = {
+    getRunDefinition: vi.fn(async () => linearCorral(['writer'])),
+    subscribe: vi.fn(() => unsubscribe),
+  } as unknown as RuntimeTransport;
+  const views = createRunSessions(transport);
+  const run = views.runFor('run_moved');
+  const leave = views.retainRun('run_moved');
+  await run.getState().open('run_moved');
+  run.setState({ artifactTexts: { artifact: 'already loaded' } });
+  vi.useFakeTimers();
+  leave();
+  expect(views.liveRun('run_moved')).toBeNull();
+  await vi.advanceTimersByTimeAsync(300);
+  const leaveNext = views.retainRun('run_moved');
+  await views.runFor('run_moved').getState().open('run_moved');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(views.liveRun('run_moved')).toBe(run);
+  expect(unsubscribe).not.toHaveBeenCalled();
+  expect(transport.subscribe).toHaveBeenCalledTimes(1);
+  expect(run.getState().artifactTexts).toEqual({ artifact: 'already loaded' });
+  leaveNext();
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(unsubscribe).toHaveBeenCalledTimes(1);
   views.dispose();
 });

@@ -6,7 +6,7 @@ stateDiagram-v2
   running --> pausing: pause
   pausing --> paused: effects drained
   paused --> running: resume
-  running --> awaiting_user: gate or required task blocked
+  running --> awaiting_user: explicit approval or input
   awaiting_user --> running: resolved
   running --> cancelling: cancel
   pausing --> cancelling: cancel

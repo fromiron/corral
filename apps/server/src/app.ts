@@ -132,6 +132,7 @@ import {
 import {
   deleteSessionRecords,
   previewSessionDeletion,
+  publishedWorkSessions,
   SqliteAgentLibrary,
   SqliteCorralRepository,
   SqliteHarnessStore,
@@ -410,7 +411,6 @@ const STATUS: Record<ErrorCode, number> = {
   REVISION_CONFLICT: 409,
   RESOURCE_CAPACITY: 409,
   CRITERIA_CHANGE_REQUIRES_NEW_RUN: 409,
-  RESTART_NOT_ALLOWED: 409,
   APPROVAL_STALE: 409,
   LIMIT_REACHED: 409,
   STORAGE_UNAVAILABLE: 503,
@@ -673,7 +673,6 @@ async function createCorralServer(
     clock,
     hostId: workspace.id,
     allowSharedDevelopment: options.allowSharedDevelopment,
-    lendsSessionCopy: (runId) => coordinator.lendsSessionCopy(runId),
     worktreeRoot,
     forbidden: [join(workspace.root, '.corral'), userConfigDir()],
     setup: { ended: (sessionId) => void sessionQueue?.onSetupEnded(sessionId) },
@@ -1057,7 +1056,17 @@ async function createCorralServer(
     ).map((row) => row.id),
   );
   app.addHook('preHandler', async (request, reply) => {
-    const runId = (request.params as { runId?: unknown } | undefined)?.runId;
+    const params = request.params as
+      | { id?: unknown; sessionId?: unknown; runId?: unknown }
+      | undefined;
+    const body = request.body as
+      | { sessionId?: unknown; target?: { sessionId?: unknown } }
+      | undefined;
+    const targets = [params?.sessionId, body?.sessionId, body?.target?.sessionId];
+    if (request.routeOptions.url?.startsWith('/api/v1/sessions/:id')) targets.push(params?.id);
+    if (targets.some((id) => typeof id === 'string' && drafts.preparing(id)))
+      return fail(reply, 'TARGET_NOT_FOUND', 'TARGET_NOT_FOUND');
+    const runId = params?.runId;
     if (
       typeof runId === 'string' &&
       ultraRuns.has(runId) &&
@@ -1388,7 +1397,7 @@ async function createCorralServer(
       run: (id) => store.getRun(id),
     }),
     now,
-    (id) => !!db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(id),
+    (id) => !!db.prepare(`SELECT 1 FROM ${publishedWorkSessions} WHERE id=?`).get(id),
   );
   registerHarnessRoutes(app, harnesses, files);
   const skillQuality = new SkillQualityService({
@@ -3100,7 +3109,7 @@ async function createCorralServer(
           sessionTriage.observeHead(id, status.head.oid, status.target.copyGeneration);
           const relations = db
             .prepare(`
-            SELECT id, parent_session_id FROM work_sessions
+            SELECT id, parent_session_id FROM ${publishedWorkSessions}
             WHERE parent_session_id=? OR (id=? AND parent_session_id IS NOT NULL)
           `)
             .all(id, id) as { id: string; parent_session_id: string }[];
@@ -5123,14 +5132,12 @@ async function createCorralServer(
       const body = MaterializeJoinBranches.safeParse(request.body ?? {});
       if (!body.success) return fail(reply, 'SCHEMA_INVALID', 'invalid branch selection');
       try {
-        const approval = Object.values(
-          coordinator.findSnapshot(runId)?.projection.approvals ?? {},
-        ).find(
-          (a) => a.status === 'pending' && a.joinWorktrees?.splitActivationId === splitActivationId,
-        );
-        if (!approval?.joinWorktrees)
-          return fail(reply, 'TARGET_NOT_FOUND', 'no pending Join for this split');
-        const offered = approval.joinWorktrees.arms.map((arm) => arm.armIndex);
+        const selection = Object.values(
+          coordinator.findSnapshot(runId)?.projection.workflowDefaults ?? {},
+        ).find((d) => d.site === 'isolated_join' && d.splitActivationId === splitActivationId);
+        if (selection?.site !== 'isolated_join' || !selection.recoverableArms.length)
+          return fail(reply, 'TARGET_NOT_FOUND', 'no sealed arm for this Join');
+        const offered = selection.recoverableArms.map((arm) => arm.armIndex);
         if (body.data.armIndices?.some((index) => !offered.includes(index)))
           return fail(reply, 'SCHEMA_INVALID', 'the arm is not part of this Join');
         return await files.materializeBranches(
@@ -5161,7 +5168,7 @@ async function createCorralServer(
       // Advice comes only from an advisor's advise tool, never from a screen (features/advisor.md).
       if (body.type === 'submit_advice')
         return fail(reply, 'CAPABILITY_DENIED', 'advice is not a command a person sends');
-      const receipt = await coordinator.submitWithEffects(request.body as never);
+      const receipt = await coordinator.submit(request.body as never);
       return reply.code(receiptStatus(receipt)).send(receipt);
     },
   );

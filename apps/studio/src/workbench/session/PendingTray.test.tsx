@@ -1798,7 +1798,7 @@ describe('an extension’s notice after its answered question', () => {
   });
 });
 
-function parkedRun(runId: string) {
+function runWithCancelledTask(runId: string) {
   const projection: RunProjection = emptyProjection(runId);
   projection.status = 'awaiting_user';
   projection.controlRevision = 7;
@@ -1828,7 +1828,7 @@ function parkedRun(runId: string) {
     nodeId: 'Helper',
     roleId: 'Helper',
     contract: 'notes',
-    status: 'blocked',
+    status: 'cancelled',
     activeExecutionId: null,
     attemptCount: 1,
     submittedArtifactVersionIds: [],
@@ -1840,7 +1840,7 @@ function parkedRun(runId: string) {
 }
 
 it('a required task the person cancelled puts no card in the tray and counts as nothing waiting', async () => {
-  parkedRun('run_a');
+  runWithCancelledTask('run_a');
   const { container, tray } = await show(['run_a']);
   expect(trayOf(container)).toBeNull();
   expect(tray.getState().waiting).toBe(0);

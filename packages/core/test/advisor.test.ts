@@ -1326,7 +1326,11 @@ describe('the advisor’s own record', () => {
     hold.open();
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
-    expect(s.events().some((e) => e.type === 'task.blocked')).toBe(false);
+    expect(
+      s
+        .events()
+        .some((e) => e.type === 'workflow.default_selected' && e.payload.site === 'required_task'),
+    ).toBe(false);
   });
 
   it('an advisor that fails changes neither the run’s result nor its output, and reviews no more', async () => {

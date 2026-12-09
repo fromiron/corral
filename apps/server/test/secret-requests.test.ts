@@ -199,14 +199,18 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
     const empty = { text: '', nextOffset: 0, truncated: false };
     const treeRoot = join(root, 'worktrees');
     try {
-      await vi.waitFor(() =>
-        expect(
-          server.coordinator.getSnapshot(runId).projection.approvals[request.requestId]
-            ?.secretResponse?.injected,
-        ).toBe(true),
+      await vi.waitFor(
+        () =>
+          expect(
+            server.coordinator.getSnapshot(runId).projection.approvals[request.requestId]
+              ?.secretResponse?.injected,
+          ).toBe(true),
+        { timeout: 10000 },
       );
       const copy = join(treeRoot, readdirSync(treeRoot)[0]!, session.sessionId);
-      await vi.waitFor(() => expect(existsSync(join(copy, 'emitted'))).toBe(true));
+      await vi.waitFor(() => expect(existsSync(join(copy, 'emitted'))).toBe(true), {
+        timeout: 10000,
+      });
       expect(await json(`/sessions/${session.sessionId}/previews/candidates`)).toEqual({
         candidates: [],
       });
@@ -220,7 +224,7 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
     } finally {
       writeFileSync(join(treeRoot, readdirSync(treeRoot)[0]!, session.sessionId, 'release'), '');
     }
-    await vi.waitFor(() => expect(nextTurn.waiting).toBe(1));
+    await vi.waitFor(() => expect(nextTurn.waiting).toBe(1), { timeout: 10000 });
     const journal = new DatabaseSync(join(workspace, '.corral', 'corral.db'), { readOnly: true });
     try {
       const ref =

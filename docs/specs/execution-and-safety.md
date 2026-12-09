@@ -12,6 +12,25 @@
 
 결과 묶음의 반영은 사람의 별도 통합 동의를 기록하고 사본과 canonical 원본을 함께 예약한다. 같은 폴더에 대한 다른 대화의 직접 명령과 동시에 쓰지 않는다. 직접 명령의 관찰은 요청별 복원 지점과 연결하며, 복원 지점 없이 한 번 승인한 명령은 없는 지점을 만들지 않는다.
 
+## 흐름의 기본 길
+
+Coordinator가 그래프의 물음에 기본 길을 택하면 Run 기록에 `workflow.default_selected` 하나를 남긴다. `actor.kind`는 `runtime`이다. 사람 승인이나 답변 이벤트를 만들어 내지 않는다. 사람이 넣은 승인 Decision, 최종 출력 승인, 중단점과 일시정지는 각각의 명령을 기다린다. 도구·비밀 사용 권한, 에이전트나 확장의 질문, 모델 입장 한도는 각 계약을 따른다.
+
+| `payload.site` | `reasonCode` | `action` |
+|---|---|---|
+| `router` | `router_unresolved` | `stop_branch` |
+| `isolated_join` | `join_applied` / `join_conflict` / `join_seal_unconfirmed` / `join_apply_unconfirmed` | `apply_and_continue` / `stop_branch` |
+| `check` | `check_unverified` | `stop_branch` |
+| `review` | `review_recheck_once` / `review_unverified` | `take_revise` / `stop_branch` |
+| `criteria` | `criteria_recheck_once` / `criteria_unverified` | `take_revise` / `stop_branch` |
+| `required_task` | `required_child_cancelled` / `required_task_stopped` | `return_cancelled` / `stop_branch` |
+
+payload에는 `activationId`(노드·회차·공유 또는 격리 분기의 인스턴스·arm·시도에 묶인 식별자), `nodeId`, `iterationId`(없으면 null), `splitActivationId`와 `armIndex`(분기 밖이면 null), `attemptNo`(실행 시도가 없으면 null), `controlRevision`, `site`, `reasonCode`, `action`, `evidenceRefs`가 있다. `runId`, 해당하는 `taskId`·`executionId`, 원인 이벤트의 `causedByEventIds`는 이벤트 봉투에 둔다. `evidenceRefs[]`는 `{kind, id}`로, 종류는 `artifact`, `review`, `check`, `check_result`, `criteria_before`, `criteria_after`다. router에는 `connectedRouteIds`, 격리 Join에는 `winningArmIndex`(all이면 null)와 `mergeStatus`(`clean | conflict | indeterminate`)가 더 있다. Join의 `operationId`, `applyState`, `mergedTreeHash`, `beforeCheckpointId`, `recoverableArms`는 실제 적용 결과와 확인된 arm tree만 싣는다. `applyState` 값은 `not_attempted`, `refused`, `applied`, `partial`, `uncertain`이다. `recoverableArms[]`에는 확인한 `armIndex`와 `treeHash`가 들어간다. 작업 취소의 `confirmationEventId`는 해당 명령의 확인 이벤트를 가리킨다. 사용자 본문이나 도구 인자를 복사하지 않는다.
+
+실제 결과와 선택 기록은 같은 Coordinator 커밋에 확정한다. 재검토는 `workflow.branch_selected.selectedPort = revise`와 해당 기본 길의 `reasonCode`, 격리 합류는 `workflow.joined`, 자식 정지는 취소 확정과 부모에게 돌려줄 상태를 연결한다. 같은 활성화(Run·노드·회차·분기 인스턴스·대상 시도)의 중복 전달이나 재접속은 같은 기록과 같은 효과를 돌려준다. 기록을 확정할 수 없으면 다음 일을 시작하지 않는다. 취소 fence, 현재 시도·회차·소유권·제어 revision을 확정 직전에 확인한다. 폐기된 회차, 먼저 끝난 any의 패자, 이미 취소된 Run에서 늦게 온 근거는 새 선택을 만들지 않는다. 확정 뒤의 취소는 이미 기록한 결정을 보존하고 이후 효과를 차단한다.
+
+`stop_branch`는 그 분기에서 시도와 자료를 보존하고 더 진행하지 않는 결과다. `any`는 다른 살아 있는 분기가 도착하면 그 분기로 합류할 수 있다. `all`의 필수 분기가 사라지면 그 모임 하나가 실패해 감싼 분기로 전파된다. 가능한 분기가 소유한 공유 Loop 회차는 유지한다. 유효한 출력에 닿을 길이 없을 때만 Run은 `failed`와 해당 `reasonCode`로 한 번 끝난다. 부분 자료를 완료 출력으로 승격하지 않는다. 사람이 나중에 다른 길을 택하면 새 실행 기록이 원래 근거를 가리킨다. 이미 읽은 파일이나 이전 Run의 결정을 덮어쓰지 않는다.
+
 ## 동시성과 파일
 
 ABS-06은 [외부 검토용 고정 사본](features/acp-adapter.md)을 포함한 고정 snapshot reader 병행과 Paddock별 단일 writer를 승인한다. 모든 시작 입구의 admission, host 전체 모델·worker·process 상한, `(hostId, runId)`별 제어·SSE·사용량·자료 소유를 함께 유지한다. 공유를 허용하지 않는 서버에서는 같은 Paddock의 동시 writer를 허용하지 않는다. 로컬 host는 [공유 개발 모드](workbench.md#공유-개발-모드)로 사본을 사람의 작업과 나눠 쓰고, 파일을 쓰는 Run은 그곳에서도 한 번에 하나다.
@@ -72,8 +91,8 @@ credential·원시 사용자 본문·내부 경로를 공개 이벤트·export·
 
 격리 Join이 있는 Run은 Git Paddock에서 시작한다. 준비되지 않은 프로젝트는 접수 시 `CAPABILITY_DENIED`로 거절한다. Coordinator는 분기 인스턴스와 arm 번호에 해당하는 `WorkspaceRef`를 파일, 명령, 검사, 미리보기, 체크포인트 및 정리에 전달한다. 예산과 Reins, 취소는 기존 Run이 소유한다. 격리 분기의 일반 전경 셸 명령은 Linux bubblewrap에서 해당 arm만 쓰기 가능한 작업 트리로 마운트해 실행한다. 준비 명령이 만든 하드 링크를 포함해 외부 파일과 내용을 공유하는 파일은 명령 실행 전에 분기 전용 사본으로 분리한다. 이 경로에서 지원하지 않는 서비스 명령과 비밀 환경 변수 요청, 작업 디렉터리 밖 쓰기를 막지 못하는 명령은 `CAPABILITY_DENIED`로 거절한다.
 
-분기 시 추적 파일과 무시되지 않은 미추적 파일을 스냅샷에 담아 공통 커밋을 고정한다. 호스트는 파일시스템 생성 전에 SQLite에 각 arm을 기록하고 새 사본마다 신뢰된 준비 명령을 한 번 실행한다. `any`의 승자 번호를 기록하고 패자의 승인과 늦은 효과를 차단한다. 소유 프로세스 종료를 확인할 때까지 봉인·정리하지 않는다. Pause는 진행 중인 arm 준비가 끝나는 경계에서 멈추고 Resume 후 분기를 실행한다. Run이나 해당 분기의 취소는 준비도 중단한다. 시작 시 호스트가 작업자 종료를 확인하고 봉인된 arm에 미해결 소유자나 효과가 없으면 사본 예약을 해제하고 arm을 정리한다. Join 승인 행을 기록하기 전에 중단되어도 봉인한 arm에는 같은 정리 조건을 적용한다. 확인되지 않은 소유권과 ref는 재시작 뒤에도 유지한다.
+분기 시 추적 파일과 무시되지 않은 미추적 파일을 스냅샷에 담아 공통 커밋을 고정한다. 호스트는 파일시스템 생성 전에 SQLite에 각 arm을 기록하고 새 사본마다 신뢰된 준비 명령을 한 번 실행한다. `any`의 승자 번호를 기록하고 패자의 승인과 늦은 효과를 차단한다. 소유 프로세스 종료를 확인할 때까지 봉인·정리하지 않는다. Pause는 진행 중인 arm 준비가 끝나는 경계에서 멈추고 Resume 후 분기를 실행한다. Run이나 해당 분기의 취소는 준비도 중단한다. 시작 시 호스트가 작업자 종료를 확인하고 봉인된 arm에 미해결 소유자나 효과가 없으면 사본 예약을 해제하고 arm을 정리한다. Join 선택을 기록하기 전에 중단되어도 봉인한 arm에는 같은 정리 조건을 적용한다. 확인되지 않은 소유권과 ref는 재시작 뒤에도 유지한다.
 
 종료한 arm의 트리는 공통 커밋을 부모로 하는 커밋으로 만들어 `refs/corral/run/<runId>/arm/<splitActivationId>/<armIndex>`에 고정한다. 외부 필터·병합 드라이버를 끄고 지원되는 `git merge-tree --write-tree`로 arm 번호 순으로 접는다. 중간 병합 커밋은 양쪽 부모를 보존한다. 충돌 파일을 기록한다. 지원되지 않는 Git, 비정상 종료, 심볼릭 링크·서브모듈·경로 충돌은 수동 병합이 필요하다.
 
-합류 승인은 분기 인스턴스, arm 트리, 병합 트리와 제어 revision을 고정한다. 적용은 현재 세션과의 3-way 병합이 깨끗하고 다른 writer가 없을 때만 가능하다. 사전 체크포인트를 만들고 사본 세대·HEAD·index·작업 트리를 다시 검증한다. 공유 호스트에서 외부 편집이 개입하면 변경 전 거절하거나 적용 결과를 `partial` 또는 `uncertain`으로 기록한다. Join은 삭제·교체할 파일을 경로별로 보관한 뒤 승인한 원본 blob과 비교하고, 새 파일은 빈 경로에만 설치한다. 보관한 파일 전체를 적용 마지막에 다시 검증한다. 이미 확인한 파일의 열린 핸들로 저장한 내용도 복원하고 결과를 `partial`로 기록한다. 그 자리에 새 파일이 생겼으면 둘 다 보존하고 결과를 `partial`로 기록한다. 이후 편집 위로 자동 재시도하거나 롤백하지 않는다. 적용을 건너뛰면 세션 파일을 그대로 두고 숨김 ref를 유지한다. 공유를 허용하지 않는 서버에서 결정을 기다리는 동안의 사람 작업은 [단독 쓰기 모드](workbench.md#공유-개발-모드)를 따른다.
+격리 Join은 선택한 arm(`all`은 모두, `any`는 승자)의 봉인과 세션 사본을 포함한 병합 계획을 확인한다. 깨끗한 계획만 기존 보호된 반영 경로로 적용한다. 대상 tree, 사본 세대·HEAD·index, writer를 다시 확인하고 적용 전 체크포인트를 만든다. 살아 있는 대상에 적용됐음이 확인된 뒤에만 `join_applied`로 다음 단계에 그 사본을 넘긴다. 충돌, 봉인 미확정, 적용 거절·일부 적용·불확실한 적용은 해당 모임의 실패다. 확인된 arm ref만 복구 대상으로 보이며 소유자 미확정 예약을 유지한다. 같은 활성화의 재전달은 같은 작업 결과를 읽는다. 공유 사본에서 동시에 저장된 사람의 내용은 보존하고 자동 덮어쓰기나 롤백을 하지 않는다. 사람은 적용 전 체크포인트를 복원하거나 확인된 분기를 materialize-branches로 열 수 있다. `any`에서 승자만 반영한 뒤에도 패자가 남긴 봉인 ref는 검증된 경우 복구 목록에 남는다.

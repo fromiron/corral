@@ -36,11 +36,7 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 
 type MutationIo = ConstructorParameters<typeof WorkspaceService>[0]['io'];
 
-async function setup(
-  shares: boolean,
-  io?: MutationIo,
-  lendsSessionCopy?: (runId: string) => boolean,
-) {
+async function setup(shares: boolean, io?: MutationIo) {
   const root = mkdtempSync(join(tmpdir(), 'corral-shared-copy-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', '-b', 'main', original]);
@@ -74,7 +70,6 @@ async function setup(
       io,
       hostId: 'host',
       allowSharedDevelopment: shares,
-      lendsSessionCopy,
     });
   let service = make();
   cleanups.push(async () => {
@@ -592,12 +587,13 @@ async function crewRun(
 }
 
 it('keeps the copy reserved after the step that launched a service has finished', async () => {
-  let coordinator: Coordinator;
-  const s = await setup(false, undefined, (id) => coordinator.lendsSessionCopy(id));
+  const gate = new Gate();
+  const s = await setup(false);
   let serviceId: string | undefined;
   const agents = new ScriptedAgentAdapter({
     turns: 1,
     script: async (input) => {
+      if (input.nodeId === 'a1') await gate.wait();
       if (input.nodeId === 'start') {
         const command = {
           runId: input.runId,
@@ -615,18 +611,11 @@ it('keeps the copy reserved after the step that launched a service has finished'
     },
   });
   const run = await crewRun(s, agents);
-  coordinator = run.coordinator;
-  const waiting = await waitForProjection(
-    run.transport,
-    run.runId,
-    (p) =>
-      p.status === 'failed' ||
-      (p.status === 'awaiting_user' && Object.values(p.approvals).some((a) => a.joinWorktrees)),
+  await waitForProjection(run.transport, run.runId, (p) =>
+    Object.values(p.executions).some((e) => e.nodeId === 'a1' && e.status === 'active'),
   );
-  expect(waiting.status).toBe('awaiting_user');
   if (!serviceId) throw new Error('the step did not start its service');
   expect(s.service.commandReport('s1', serviceId).state).toBe('running');
-  expect(coordinator.lendsSessionCopy(run.runId)).toBe(false);
   await expect(
     s.service.startTask('s1', {
       operationId: 'beside_service',
@@ -634,6 +623,14 @@ it('keeps the copy reserved after the step that launched a service has finished'
       script: 'serve',
     }),
   ).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE', owner: { kind: 'run', id: run.runId } });
+  gate.open();
+  const final = await waitForProjection(
+    run.transport,
+    run.runId,
+    (p) => p.status === 'succeeded' || p.status === 'failed',
+  );
+  expect(final.statusReason).toBe('join_apply_unconfirmed');
+  expect(final.nodeExecutions.after ?? []).toEqual([]);
   await s.service.stopCommand('s1', serviceId);
   expect(
     await s.service.startTask('s1', {
@@ -644,88 +641,150 @@ it('keeps the copy reserved after the step that launched a service has finished'
   ).toMatchObject({ state: 'running' });
 });
 
-it.each(['continue_without_apply', 'apply_and_continue'] as const)(
-  'resumes the Join after %s on the brokered execution path',
-  async (choice) => {
+it.each(['clean', 'conflict'] as const)(
+  'a %s isolated Join advances only on the applied session tree and keeps the original checkpoint',
+  async (mergeStatus) => {
     const s = await setup(true);
-    const observations: ToolOutcome[] = [];
+    let downstream: ToolOutcome | undefined;
+    const before = await git.gitText(s.path, ['rev-parse', 'HEAD']);
     const adapter = new ScriptedAgentAdapter({
       turns: 1,
       script: async (input, host) => {
-        if (input.nodeId === 'a1')
-          observations.push(
-            await host.invokeTool({
-              name: 'write_file',
-              args: { path: 'draft', text: 'arm zero' },
-            }),
-          );
-        if (input.nodeId === 'a2' || input.nodeId === 'b')
-          observations.push(await host.invokeTool({ name: 'read_file', args: { path: 'draft' } }));
+        if (input.nodeId === 'a1' || (mergeStatus === 'conflict' && input.nodeId === 'b')) {
+          const wrote = await host.invokeTool({
+            name: 'write_file',
+            args: { path: 'arm-draft', text: input.nodeId },
+          });
+          if (!wrote.ok) throw new Error(wrote.error.message);
+        }
+        if (input.nodeId === 'after')
+          downstream = await host.invokeTool({ name: 'read_file', args: { path: 'arm-draft' } });
         return null;
       },
     });
-    const { runId, transport, coordinator } = await crewRun(s, adapter);
-    const waiting = await waitForProjection(
+    const { runId, transport } = await crewRun(s, adapter);
+    const final = await waitForProjection(
       transport,
       runId,
-      (p) => Object.values(p.approvals).some((a) => a.joinWorktrees) || p.status === 'failed',
+      (p) => p.status === 'awaiting_user' || p.status === 'succeeded' || p.status === 'failed',
     );
-    const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees);
-    expect(approval, JSON.stringify(observations)).toBeDefined();
-    if (!approval?.joinWorktrees) throw new Error('expected a pending Join');
-    const gate = approval.joinWorktrees;
-    expect(gate.arms.map((a) => [a.armIndex, a.firstStepLabel, a.changedFiles])).toEqual([
-      [0, 'a1', ['draft', 'notes/a1.md', 'notes/a2.md']],
-      [1, 'b', ['notes/b.md']],
-    ]);
-    expect(observations).toContainEqual(
-      expect.objectContaining({ ok: true, result: expect.objectContaining({ text: 'arm zero' }) }),
-    );
-    expect(observations).toContainEqual(expect.objectContaining({ ok: false }));
-    const ref = gate.arms[0]!.ref;
-    const local = await s.service.materializeBranches(runId, gate.splitActivationId, [0]);
-    expect(
-      execFileSync('git', ['show', local.branches[0]!.branch + ':draft'], {
-        cwd: s.path,
-        encoding: 'utf8',
-      }),
-    ).toBe('arm zero');
-    expect(
-      (await transport.getSnapshot(runId)).projection.approvals[approval.approvalId]?.status,
-    ).toBe('pending');
-    const command = {
-      schemaVersion: '0.1',
-      type: 'resolve_approval',
-      runId,
-      commandId: 'join_choice',
-      expectedControlRevision: waiting.controlRevision,
+    expect(final.status).toBe(mergeStatus === 'clean' ? 'succeeded' : 'failed');
+    const events = new SqliteRunStore(s.db).readEvents(runId, 0);
+    const defaults = events.filter((e) => String(e.type) === 'workflow.default_selected');
+    expect(defaults).toHaveLength(1);
+    expect(defaults[0]).toMatchObject({
       payload: {
-        approvalId: approval.approvalId,
-        decision: 'approve',
-        routeId: choice,
-        subjectVersionId: approval.subjectVersionIds[0]!,
+        site: 'isolated_join',
+        mergeStatus,
+        action: mergeStatus === 'clean' ? 'apply_and_continue' : 'stop_branch',
       },
-    } as const;
-    expect(coordinator.submit(command).status).toBe('accepted');
-    const receipts = await Promise.all([
-      transport.sendCommand(command),
-      transport.sendCommand(command),
-    ]);
-    expect(receipts[1]).toEqual(receipts[0]);
-    const receipt = receipts[0];
-    expect(receipt, JSON.stringify(receipt)).toMatchObject({ status: 'applied' });
-    if (choice === 'apply_and_continue')
-      expect(receipt.joinApply).toMatchObject({
-        state: 'applied',
-        beforeCheckpointId: expect.any(String),
+    });
+    expect(events.filter((e) => e.type === 'approval.requested')).toHaveLength(0);
+    expect(existsSync(join(s.path, 'arm-draft'))).toBe(mergeStatus === 'clean');
+    expect(await git.gitText(s.path, ['rev-parse', 'HEAD'])).toBe(before);
+    const joined = events.find((e) => e.type === 'workflow.joined');
+    const payload = defaults[0]?.payload;
+    const split =
+      (payload && 'splitActivationId' in payload ? payload.splitActivationId : null) ??
+      joined?.payload.splitActivationId;
+    if (mergeStatus === 'clean')
+      expect(downstream).toMatchObject({ ok: true, result: { text: 'a1' } });
+    else expect(downstream).toBeUndefined();
+    if (!split) throw new Error('Missing sealed branches');
+    const recovered = await s.service.materializeBranches(runId, split, [0, 1]);
+    expect(recovered.branches).toHaveLength(2);
+    const [left, right] = recovered.branches;
+    if (!left || !right) throw new Error('Missing comparison branch');
+    expect(await git.gitText(s.path, ['show', left.branch + ':arm-draft'])).toBe('a1');
+    if (mergeStatus === 'conflict')
+      expect(await git.gitText(s.path, ['show', right.branch + ':arm-draft'])).toBe('b');
+    if (mergeStatus === 'clean') {
+      const id = payload && 'beforeCheckpointId' in payload ? payload.beforeCheckpointId : null;
+      const cp = s.service.checkpoints('s1').find((c) => c.checkpointId === id);
+      if (!cp?.manifestHash) throw new Error('missing pre-application checkpoint');
+      const restored = await s.service.restoreCheckpoint('s1', {
+        operationId: 'restore_join_before',
+        checkpointId: cp.checkpointId,
+        manifestHash: cp.manifestHash,
+        expectedTree: await s.service.currentTree('s1'),
       });
-    await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-    expect(execFileSync('git', ['show', ref + ':draft'], { cwd: s.path, encoding: 'utf8' })).toBe(
-      'arm zero',
-    );
-    expect(existsSync(join(s.path, 'draft'))).toBe(choice === 'apply_and_continue');
+      expect(restored.state).toBe('applied');
+    }
+    expect(existsSync(join(s.path, 'arm-draft'))).toBe(false);
   },
 );
+
+it('redelivers the same sealed operation without overwriting an edit or taking a second checkpoint', async () => {
+  const { s, seal, call } = await split(2);
+  await call(0, 'left', 'write_file', 'proposal', 'arm zero');
+  await expect(call(1, 'right', 'read_file', 'proposal')).rejects.toThrow();
+  const gate = await seal();
+  const apply = () =>
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'apply_once', () => {});
+  const first = await apply();
+  expect(first).toMatchObject({ state: 'applied', beforeCheckpointId: expect.any(String) });
+  expect(readFileSync(join(s.path, 'proposal'), 'utf8')).toBe('arm zero');
+  writeFileSync(join(s.path, 'proposal'), 'person after application');
+  expect(await seal()).toEqual(gate);
+  expect(await apply()).toEqual(first);
+  expect(
+    s.service.checkpointRestores('s1').filter((r) => r.operationId === 'apply_once'),
+  ).toHaveLength(1);
+  expect(readFileSync(join(s.path, 'proposal'), 'utf8')).toBe('person after application');
+  await expect(
+    s.service.finishBranchJoin('crew', gate, 'apply_and_continue', 'different', () => {}),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+});
+
+it('stops downstream work on a partial application and retains the concurrent edit, checkpoint and sealed ref', async () => {
+  let target = '';
+  const s = await setup(true, {
+    rename: async (from, to) => {
+      if (from === target) writeFileSync(target, 'person during apply');
+      return rename(from, to);
+    },
+  });
+  target = join(s.path, 'a.txt');
+  const downstream: string[] = [];
+  const agents = new ScriptedAgentAdapter({
+    turns: 1,
+    script: async (input, host) => {
+      if (input.nodeId === 'a1') {
+        await host.invokeTool({ name: 'read_file', args: { path: 'a.txt' } });
+        await host.invokeTool({ name: 'write_file', args: { path: 'a.txt', text: 'crew edit' } });
+      }
+      if (input.nodeId === 'after') downstream.push(input.executionId);
+      return null;
+    },
+  });
+  const { runId, transport } = await crewRun(s, agents);
+  const final = await waitForProjection(
+    transport,
+    runId,
+    (p) => p.status === 'failed' || p.status === 'succeeded',
+  );
+  expect(final.statusReason).toBe('join_apply_unconfirmed');
+  expect(downstream).toEqual([]);
+  const decision = Object.values(final.workflowDefaults ?? {}).find(
+    (d) => d.site === 'isolated_join',
+  );
+  if (!decision || decision.site !== 'isolated_join' || !decision.splitActivationId)
+    throw new Error('Missing Join decision');
+  expect(decision).toMatchObject({
+    mergeStatus: 'clean',
+    applyState: 'partial',
+    beforeCheckpointId: expect.any(String),
+  });
+  expect(s.service.branchApplyReceipt(runId, decision.operationId)).toMatchObject({
+    state: 'partial',
+    beforeCheckpointId: decision.beforeCheckpointId,
+  });
+  expect(readFileSync(target, 'utf8')).toBe('person during apply');
+  const recovered = await s.service.materializeBranches(runId, decision.splitActivationId, [0]);
+  expect(await git.gitText(s.path, ['show', recovered.branches[0]!.branch + ':a.txt'])).toBe(
+    'crew edit',
+  );
+});
 
 it('retains the isolated arm when a nested any loser cannot confirm exit', async () => {
   const s = await setup(true);
@@ -853,6 +912,11 @@ it('an isolated any Join records arm one as the winner and retains both final re
   const agents: AgentAdapter = {
     start: async (input, host) => {
       if (input.nodeId !== 'a1') return scripted.start(input, host);
+      const draft = await host.invokeTool({
+        name: 'write_file',
+        args: { path: 'losing-draft', text: 'recoverable draft' },
+      });
+      if (!draft.ok) throw new Error(draft.error.message);
       started.open();
       return {
         cancel: async () => stop.open(),
@@ -867,26 +931,21 @@ it('an isolated any Join records arm one as the winner and retains both final re
   const view = await waitForProjection(
     transport,
     runId,
-    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+    (p) => p.status === 'succeeded' || p.status === 'failed',
   );
-  const approval = Object.values(view.approvals).find((a) => a.joinWorktrees);
-  if (!approval?.joinWorktrees) throw new Error('missing Join');
-  const splitId = approval.joinWorktrees.splitActivationId;
-  expect(approval.joinWorktrees.arms.map((a) => a.armIndex)).toEqual([1]);
-  await transport.sendCommand({
-    schemaVersion: '0.1',
-    type: 'resolve_approval',
-    runId,
-    commandId: 'accept_winner',
-    expectedControlRevision: view.controlRevision,
-    payload: {
-      approvalId: approval.approvalId,
-      decision: 'approve',
-      routeId: 'continue_without_apply',
-      subjectVersionId: approval.subjectVersionIds[0]!,
-    },
-  });
-  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  expect(view.status).toBe('succeeded');
+  const selection = Object.values(view.workflowDefaults ?? {}).find(
+    (d) => d.site === 'isolated_join',
+  );
+  if (selection?.site !== 'isolated_join') throw new Error('missing Join');
+  expect(selection).toMatchObject({ winningArmIndex: 1, action: 'apply_and_continue' });
+  expect(selection.recoverableArms.map((a) => a.armIndex)).toEqual([0, 1]);
+  expect(existsSync(join(s.path, 'losing-draft'))).toBe(false);
+  const recovered = await s.service.materializeBranches(runId, selection.splitActivationId, [0]);
+  expect(await git.gitText(s.path, ['show', recovered.branches[0]!.branch + ':losing-draft'])).toBe(
+    'recoverable draft',
+  );
+  const splitId = selection.splitActivationId;
   const joined = new SqliteRunStore(s.db)
     .readEvents(runId, 0)
     .find((e) => e.type === 'workflow.joined');
@@ -987,11 +1046,9 @@ it('reuses the arm across a retry, delegated executions and two Loop rounds', as
   const view = await waitForProjection(
     transport,
     runId,
-    (p) =>
-      p.status === 'failed' ||
-      (p.status === 'awaiting_user' && Object.values(p.approvals).some((a) => a.joinWorktrees)),
+    (p) => p.status === 'succeeded' || p.status === 'failed',
   );
-  expect(view.status).toBe('awaiting_user');
+  expect(view.status).toBe('succeeded');
   expect(view.loopIterations.loop).toHaveLength(2);
   expect(view.nodeExecutions.a1).toHaveLength(3);
   expect(seen.filter((x) => x.node === 'helper')).toHaveLength(2);
@@ -999,24 +1056,12 @@ it('reuses the arm across a retry, delegated executions and two Loop rounds', as
   const arm = view.executions[view.nodeExecutions.a1![0]!]!.workspaceRef;
   for (const id of [...view.nodeExecutions.a2!, ...view.nodeExecutions.helper!])
     expect(view.executions[id]?.workspaceRef).toEqual(arm);
-  const gate = Object.values(view.approvals).find((a) => a.joinWorktrees)!;
-  await transport.sendCommand({
-    schemaVersion: '0.1',
-    type: 'resolve_approval',
-    runId,
-    commandId: 'finish_rounds',
-    expectedControlRevision: view.controlRevision,
-    payload: {
-      approvalId: gate.approvalId,
-      decision: 'approve',
-      routeId: 'continue_without_apply',
-      subjectVersionId: gate.subjectVersionIds[0]!,
-    },
-  });
-  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  expect(Object.values(view.workflowDefaults ?? {})).toMatchObject([
+    { site: 'isolated_join', applyState: 'applied' },
+  ]);
 });
 
-it('continues an independent branch while the isolated Join awaits a choice', async () => {
+it('continues the independent branch while a clean isolated Join applies', async () => {
   const s = await setup(true);
   const d = crew();
   const first = d.nodes.find((n) => n.id === 'start');
@@ -1049,33 +1094,24 @@ it('continues an independent branch while the isolated Join awaits a choice', as
     },
   });
   const { runId, transport } = await crewRun(s, agents, d);
-  const open = await waitForProjection(
+  const outcome = await waitForProjection(
     transport,
     runId,
-    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+    (p) =>
+      Object.values(p.workflowDefaults ?? {}).some((d) => d.site === 'isolated_join') ||
+      p.status === 'failed',
   );
-  const gate = Object.values(open.approvals).find((a) => a.joinWorktrees);
   release.open();
-  if (!gate) throw new Error('missing Join approval');
-  const advanced = await waitForProjection(transport, runId, (p) =>
-    Object.values(p.executions).some((e) => e.nodeId === 'neighbor' && e.status === 'succeeded'),
-  );
-  expect(advanced.approvals[gate.approvalId]?.status).toBe('pending');
-  const result = await transport.sendCommand({
-    schemaVersion: '0.1',
-    type: 'resolve_approval',
+  const final = await waitForProjection(
+    transport,
     runId,
-    commandId: 'finish_neighbor',
-    expectedControlRevision: advanced.controlRevision,
-    payload: {
-      approvalId: gate.approvalId,
-      decision: 'approve',
-      routeId: 'continue_without_apply',
-      subjectVersionId: gate.subjectVersionIds[0]!,
-    },
-  });
-  expect(result.status).toBe('applied');
-  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+    (p) => p.status === 'failed' || p.status === 'succeeded',
+  );
+  expect(Object.values(outcome.workflowDefaults ?? {})).toMatchObject([
+    { site: 'isolated_join', reasonCode: 'join_apply_unconfirmed' },
+  ]);
+  expect(final.status).toBe('failed');
+  expect(final.nodeExecutions.after ?? []).toEqual([]);
 });
 
 it.each(['delete', 'replace'])(
@@ -1242,27 +1278,16 @@ it('pauses at the end of in-flight arm setup and dispatches the arms after Resum
   expect(rows.map((r) => r.state)).toEqual(['active', 'active']);
   for (const arm of rows) expect(readFileSync(join(arm.path, 'ready.txt'), 'utf8')).toBe('ok\n');
   control('resume');
-  const waiting = await waitForProjection(
+  const final = await waitForProjection(
     transport,
     runId,
-    (p) => p.status === 'failed' || Object.values(p.approvals).some((a) => a.joinWorktrees),
+    (p) => p.status === 'succeeded' || p.status === 'failed',
   );
-  const approval = Object.values(waiting.approvals).find((a) => a.joinWorktrees)!;
-  expect(approval.joinWorktrees?.arms).toHaveLength(2);
-  await transport.sendCommand({
-    schemaVersion: '0.1',
-    runId,
-    type: 'resolve_approval',
-    commandId: 'join',
-    expectedControlRevision: waiting.controlRevision,
-    payload: {
-      approvalId: approval.approvalId,
-      decision: 'approve',
-      routeId: 'continue_without_apply',
-      subjectVersionId: approval.subjectVersionIds[0]!,
-    },
-  });
-  await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+  expect(final.status).toBe('succeeded');
+  const selection = Object.values(final.workflowDefaults ?? {}).find(
+    (d) => d.site === 'isolated_join',
+  );
+  expect(selection?.recoverableArms).toHaveLength(2);
 });
 
 it.each([
@@ -1283,10 +1308,16 @@ it.each([
         writeFileSync(file, s.db.serialize());
       return prepare(sql);
     });
+    const sealed = new Gate(),
+      release = new Gate();
+    const original = s.service.finishBranchJoin.bind(s.service);
+    vi.spyOn(s.service, 'finishBranchJoin').mockImplementation(async (...args) => {
+      sealed.open();
+      await release.wait();
+      return original(...args);
+    });
     const { runId, transport } = await crewRun(s, new ScriptedAgentAdapter({ turns: 1 }));
-    await waitForProjection(transport, runId, (p) =>
-      Object.values(p.approvals).some((a) => a.joinWorktrees),
-    );
+    await sealed.wait();
     snapshot.mockRestore();
     if (joined) await s.db.backup(file);
     const interrupted = openDatabase(file);
@@ -1324,6 +1355,19 @@ it.each([
     } finally {
       db.close();
       await server.close();
+      await transport.sendCommand({
+        schemaVersion: '0.1',
+        type: 'cancel',
+        commandId: 'stop_original',
+        runId,
+        payload: { scope: { kind: 'run' }, reason: 'end fixture' },
+      });
+      release.open();
+      await waitForProjection(
+        transport,
+        runId,
+        (p) => p.status === 'cancelled' || p.status === 'failed',
+      );
     }
   },
 );

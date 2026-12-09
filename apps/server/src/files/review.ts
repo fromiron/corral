@@ -7,7 +7,7 @@ import {
   RecipeStopReason,
   type ReviewDecisionRequest,
 } from '@corral/contracts';
-import type { Db } from '@corral/storage-sqlite';
+import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
 import { observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
 import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
@@ -116,7 +116,7 @@ export interface SessionEvidence {
 // and only the latest row of each is kept. A write counts when it was recorded strictly later.
 const SESSION_EVIDENCE = `
 WITH s AS (
-  SELECT id, pinned, updated_at FROM work_sessions WHERE project_id = ? AND archived_at IS NULL
+  SELECT id, pinned, updated_at FROM ${publishedWorkSessions} WHERE project_id = ? AND archived_at IS NULL
 ),
 v AS (
   SELECT session_id, started_at AS at, json_extract(command_json, '$.name') AS name,

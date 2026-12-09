@@ -227,7 +227,7 @@ export function ComposerCard({
           {target.badge}
           {afterTarget}
           {/* The request's settings, then the keys, right before Send. */}
-          <span className="ml-auto flex min-w-0 items-center gap-1.5">
+          <span className="ml-auto flex min-w-0 items-center gap-1.5 max-sm:contents">
             {settings}
             <KeyHint
               keys={target.keys}

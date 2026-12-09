@@ -1106,6 +1106,70 @@ it('shows an unapplied dependency inherited from a parent with the parent Run in
   );
 });
 
+it('uses the parent baseline of a published message draft and includes only evidence through its selected checkpoint', async () => {
+  const s = await setup();
+  const first = await s.finishRun({ 'base.txt': 'applied early' });
+  await s.apply(await s.command(first, 'parent_early'));
+  const source = await s.finishRun({ 'base.txt': 'from the selected answer' });
+  const bundle = await (await s.bundle(source)).json();
+  const point = (await s.ws.checkpoints(s.sessionId)).checkpoints.find(
+    (p) => p.runId === source && p.kind === 'after_run',
+  );
+  assert(point?.manifestHash);
+  const later = await s.finishRun({ 'base.txt': 'later parent edit' });
+  const artifactVersionId =
+    s.server.coordinator.getSnapshot(source).projection.output?.artifactVersionIds[0];
+  assert(artifactVersionId);
+  const opened = await s.post(s.base + '/branch-drafts', {
+    commandId: 'draft_parent_history',
+    anchor: { kind: 'answer', runId: source, artifactVersionId },
+    files: {
+      kind: 'checkpoint',
+      checkpointId: point.checkpointId,
+      manifestHash: point.manifestHash,
+    },
+  });
+  expect(opened.status).toBe(201);
+  const draft = await opened.json();
+  const sid = draft.sessionId;
+  const started = await s.start(() => {}, sid);
+  expect(started.status).toBe(201);
+  const { runId } = await started.json();
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+    { timeout: 30000 },
+  );
+  const base = s.api + '/sessions/' + sid;
+  const read = await s.call(base + '/integration-plan?runId=' + runId);
+  expect(read.status).toBe(200);
+  const plan = await read.json();
+  const row = plan.files.find((f: { path: string }) => f.path === 'base.txt');
+  expect(row).toMatchObject({
+    outcome: 'apply',
+    baseline: { hash: hash('applied early') },
+    after: { hash: hash('from the selected answer') },
+    origins: expect.arrayContaining([
+      expect.objectContaining({ runId: source, relation: 'inherited' }),
+    ]),
+  });
+  expect(row.origins.map((o: { runId?: string }) => o.runId)).not.toContain(later);
+  expect(bundle.changes.to).toBe(point.tree);
+  const { scope, target, copyTree, originalsHash, planDigest } = plan;
+  expect(
+    (
+      await s.post(base + '/integrations', {
+        operationId: 'apply_anchored_draft',
+        scope,
+        target,
+        copyTree,
+        originalsHash,
+        planDigest,
+      })
+    ).status,
+  ).toBe(201);
+  expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('from the selected answer');
+});
+
 it('refuses original integration for an admitted review-derived target even when it has a conversation grant', async () => {
   const s = await setup();
   s.db.prepare('UPDATE work_sessions SET permission_review_copy=1 WHERE id=?').run(s.sessionId);

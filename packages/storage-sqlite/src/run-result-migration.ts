@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS result_check_targets (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS result_checkpoint_targets (
   checkpoint_id TEXT PRIMARY KEY REFERENCES file_checkpoints(id) ON DELETE CASCADE,
-  generation INTEGER NOT NULL,copy_identity TEXT NOT NULL
+  generation INTEGER NOT NULL,copy_identity TEXT NOT NULL,baseline_seq INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS result_restore_targets (
   operation_id TEXT PRIMARY KEY REFERENCES checkpoint_restores(id) ON DELETE CASCADE,

@@ -175,13 +175,17 @@ it.each(['active', 'uncertain'] as const)(
   },
 );
 
-it('a lending run lets one person write, and an unconfirmed person writer still holds the copy', () => {
+it('an isolated Join keeps its writer through application, then an unconfirmed person writer holds the copy', () => {
   const { db, path } = setup();
   const waiting = { kind: 'run', id: 'waiting_join' } as const;
-  const access = new WorkspaceAccessStore(db, false, (runId) => runId === waiting.id);
+  const access = new WorkspaceAccessStore(db, false);
   access.acquire(waiting, 's1', path, true, 1);
   access.pin(waiting, 'tree-at-start');
   const person = { kind: 'user', id: 'task' } as const;
+  expect(() => access.acquire(person, 's1', path, true, 1)).toThrow(
+    expect.objectContaining({ code: 'RUN_ALREADY_ACTIVE' }),
+  );
+  access.release(waiting, true);
   access.acquire(person, 's1', path, true, 1);
   const second = { kind: 'user', id: 'second_task' } as const;
   expect(() => access.acquire(second, 's1', path, true, 1)).toThrow(

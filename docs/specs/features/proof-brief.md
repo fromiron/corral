@@ -37,9 +37,9 @@ PR Brief의 판단 요청은 화면에 표시한 사본 세대와 고정 비교(
 | `captures[]` | 실제 저장된 VisualCapturePair. 같은 세션의 정확한 `baseTree=from, headTree=to`에서 해당 revision에 등록된 시나리오가 같은 viewport·theme로 양쪽 이미지를 완료한 쌍만 싣는다. 당시 revision·캡처 ID·출처를 유지한다. 같은 tree 쌍을 찍은 증거는 그 Run이 직접 캡처했다는 뜻이 아니다. 다른 쌍의 나중 캡처가 앞선 일치 기록을 가리지 않는다. 일치하는 쌍이 없거나 한쪽만 있으면 빈 배열이다. 이미지는 기존 인증된 이미지 조회로 연다. |
 | `restorePoint` | 해당 세션·Run의 준비된 `before_run` 파일 체크포인트에서 `{checkpointId,manifestHash,target:'working_copy'\|'original'}`을 읽는다. 없거나 만료됐으면 null이다. 같은 tree의 다른 Run 지점이나 나중 지시의 before_request를 대신 쓰지 않는다. |
 
-실행을 접수할 때 대상과 계보를 고정한다. 결과 묶음·메시지 분기·목표 판정은 같은 종료 관찰을 쓴다. 시작과 종료 지점은 각각 보존된 참조로 검증한다. 종료 근거가 없어도 검증한 시작 tree와 before_run은 요청 분기에 쓸 수 있다. 종료 tree는 보존됐지만 after_run이 만료되면 종료 tree를 돌려주고 after만 null이다. Coordinator는 종료를 마감하는 동안 사본을 보유하고, 확인된 종료 tree와 실행의 종료를 함께 기록한 뒤 다음 쓰기 실행을 깨운다. 이 사이에 도착한 새 제어 명령은 종료된 실행으로 처리하고 기존 명령 ID의 영수증은 다시 읽을 수 있다. 읽기 전용 실행은 자기 입력 tree만 증명한다. 확인되지 않은 종료·세대 교체·유실된 보존 tree에서는 끝을 추정하지 않는다. PR 검토에서는 당시의 PR 기준·머리 비교도 남긴다. 검사는 configRevision·fingerprint와 끝 tree 일치 여부를 함께 싣는다. 기준 판정은 최종 후보와 같은 기준 판에 연결된 것만 쓴다. `integrations[]`는 이 실행에서 시작한 반영의 operationId·runId·상태, `advice[]`는 adviceId·targetExecutionId·severity·delivery·personRead다. 조언을 열었다고 기록하지 않는다. `requestRestorePoints[]`는 실제 전달된 뒤 지시의 before_request를 원래 before_run과 구분한다.
+실행을 접수할 때 대상과 계보를 고정한다. 결과 묶음은 이 종료 관찰을 사용하며 다른 서버 기능도 같은 기록을 읽을 수 있다. 시작과 종료 지점은 각각 보존된 참조로 검증한다. 종료 근거가 없어도 검증한 시작 tree와 before_run은 요청 분기에 쓸 수 있다. 종료 tree는 보존됐지만 after_run이 만료되면 종료 tree를 돌려주고 after만 null이다. Coordinator는 종료를 마감하는 동안 사본을 보유하고, 확인된 종료 tree와 실행의 종료를 함께 기록한 뒤 다음 쓰기 실행을 깨운다. 이 사이에 도착한 새 제어 명령은 종료된 실행으로 처리하고 기존 명령 ID의 영수증은 다시 읽을 수 있다. 읽기 전용 실행은 자기 입력 tree만 증명한다. 확인되지 않은 종료·세대 교체·유실된 보존 tree에서는 끝을 추정하지 않는다. PR 검토에서는 당시의 PR 기준·머리 비교도 남긴다. 검사는 configRevision·fingerprint와 끝 tree 일치 여부를 함께 싣는다. 기준 판정은 최종 후보와 같은 기준 판에 연결된 것만 쓴다. `integrations[]`는 이 실행에서 시작한 반영의 operationId·runId·상태, `advice[]`는 adviceId·targetExecutionId·severity·delivery·personRead다. 조언을 열었다고 기록하지 않는다. `requestRestorePoints[]`는 실제 전달된 뒤 지시의 before_request를 원래 before_run과 구분한다.
 
-분기와 목표 판정이 사용하는 서버 내부 조회는 다음과 같다. 이 연산은 공개 전송 계약에 추가되지 않는다.
+보존된 종료 관찰은 다음 서버 내부 조회로 읽을 수 있다. 이 연산은 공개 전송 계약에 추가되지 않는다.
 
 | 연산 | 보존된 근거와 범위 |
 | --- | --- |

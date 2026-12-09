@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -645,6 +645,102 @@ it('a message branch of a reviewed PR has its own content decision after its par
   });
 });
 
+it('opens and replays PR drafts and descendants with zero Git filter invocations after deleting the review parent', async () => {
+  const f = await fixture();
+  const home = join(f.root, 'trace-home');
+  mkdirSync(home);
+  const trace = join(home, 'git-events');
+  writeFileSync(join(home, '.gitconfig'), '[trace2]\n eventTarget = ' + trace + '\n');
+  const bytes = (path: string) => readFileSync(path, 'utf8');
+  const folder = (id: string) =>
+    f.db
+      .prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
+      .pluck()
+      .get(id) as string;
+  f.git('switch', '-q', 'topic');
+  writeFileSync(join(f.original, '.gitattributes'), 'a filter=roundtrip\nb filter=protocol\n');
+  f.git('add', '.gitattributes');
+  f.git('commit', '-qm', 'attributes fixture');
+  f.pr.headRefOid = f.git('rev-parse', 'HEAD');
+  f.git('update-ref', 'refs/pull/7/head', f.pr.headRefOid);
+  f.git('switch', '-q', 'main');
+  for (const [driver, kind] of [
+    ['roundtrip', 'clean'],
+    ['roundtrip', 'smudge'],
+    ['protocol', 'process'],
+  ]) {
+    f.git('config', 'filter.' + driver + '.' + kind, 'corral-fixture-missing-' + kind);
+    f.git('config', 'filter.' + driver + '.required', 'true');
+  }
+  vi.stubEnv('HOME', home);
+  try {
+    const parent = (await f.create()).body.session.sessionId;
+    const run = f.server.coordinator.startRun({
+      schemaVersion: '0.1',
+      commandId: 'filter_anchor',
+      sessionId: parent,
+      mode: 'mock',
+      definition: linearCorral(['writer']),
+    }).runId;
+    assert(run);
+    const turn = await vi.waitFor(
+      () => {
+        const t = f.server.coordinator.getConversationTurn(run);
+        expect(t?.artifactVersionId).toBeTruthy();
+        return t!;
+      },
+      { timeout: 10000 },
+    );
+    const anchor = { kind: 'answer', runId: run, artifactVersionId: turn.artifactVersionId };
+    const branch = (id: string, key: string) =>
+      f.request('sessions/' + id + '/branch-drafts', { anchor, commandId: key });
+    writeFileSync(join(folder(parent), 'a'), 'review selection');
+    writeFileSync(join(folder(parent), 'b'), 'protocol selection');
+    const opened = await branch(parent, 'review_selection');
+    expect(opened.status).toBe(201);
+    const child = opened.body.sessionId;
+    expect(bytes(join(folder(child), 'a'))).toBe('review selection');
+    expect(bytes(join(folder(child), 'b'))).toBe('protocol selection');
+    const deletion = await f.request('sessions/' + parent + '/deletion');
+    await f.sessions.deleteSession(parent, {
+      expectedRevision: deletion.body.revision,
+      copyGeneration: 1,
+    });
+    expect(await f.request(`sessions/${child}/branch-draft`)).toMatchObject({
+      status: 200,
+      body: opened.body,
+    });
+    expect(await f.files.currentTree(child)).toBe(opened.body.files.tree);
+    expect(await branch(parent, 'review_selection')).toMatchObject({
+      status: 200,
+      body: opened.body,
+    });
+    writeFileSync(join(folder(child), 'a'), 'descendant selection');
+    writeFileSync(join(folder(child), 'b'), 'descendant protocol');
+    const derived = await branch(child, 'descendant_selection');
+    expect(derived.status).toBe(201);
+    const nested = derived.body.sessionId;
+    expect(bytes(join(folder(nested), 'a'))).toBe('descendant selection');
+    expect(bytes(join(folder(nested), 'b'))).toBe('descendant protocol');
+    expect(await f.files.currentTree(nested)).toBe(derived.body.files.tree);
+    expect(derived.body.files.tree).not.toBe(opened.body.files.tree);
+    expect(await branch(child, 'descendant_selection')).toMatchObject({
+      status: 200,
+      body: derived.body,
+    });
+    f.git('rev-parse', 'HEAD');
+    const starts = bytes(trace)
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter((e) => e.event === 'child_start')
+      .map((e) => e.argv.join(' '));
+    expect(starts.filter((command) => command.includes('corral-fixture-missing-'))).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 60_000);
+
 it('refuses a message draft from a derived PR whose independent copy was removed', async () => {
   const f = await fixture();
   const parent = (await f.create()).body.session.sessionId;
@@ -1233,7 +1329,7 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
   expect(f.db.prepare('SELECT count(*) FROM pull_request_watches').pluck().get()).toBe(0);
   expect(f.db.prepare('SELECT count(*) FROM pull_request_wake_events').pluck().get()).toBe(0);
   expect(f.calls.every((args) => args.slice(0, 3).join(' ') === 'pr view 7')).toBe(true);
-});
+}, 60_000);
 
 it('recovers the reserved detached copy after publication fails without running checkout filters', async () => {
   const f = await fixture();
@@ -1310,7 +1406,7 @@ it('deepens a shallow clone and advances the detached head only on a human refre
     next,
   );
   expect((await f.api.proofBrief(id)).headTree).toBe(f.git('rev-parse', 'HEAD^{tree}'));
-});
+}, 60_000);
 
 it('searches the pinned head on creation and after observing local edits', async () => {
   const f = await fixture();

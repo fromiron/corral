@@ -19,6 +19,8 @@ const exclusiveId = (id: string) => id.startsWith('@integration/') || id.startsW
 
 type Holder = NonNullable<CommandError['owner']>;
 
+const draftCaptures = new Map<string, Holder>();
+
 /**
  * Durable copy reservations for Runs and human effects. A server without sharing keeps one writer
  * per copy. A local host shares the copy between human operations and one writing Run.
@@ -27,29 +29,16 @@ type Holder = NonNullable<CommandError['owner']>;
 export class WorkspaceAccessStore {
   private readonly db: Db;
   private readonly shares: boolean;
-  private readonly lends: (runId: string) => boolean;
-  constructor(db: Db, shares = false, lends: (runId: string) => boolean = () => false) {
+  constructor(db: Db, shares = false) {
     this.db = db;
     this.shares = shares;
-    this.lends = lends;
   }
 
-  private lent(access: WorkspaceAccess, sessionId: string) {
-    return (
-      access.owner_kind === 'run' &&
-      access.state === 'active' &&
-      access.session_id === sessionId &&
-      this.lends(access.owner_id)
-    );
-  }
-
-  userWriteBlocker(key: string, sessionId: string, owners = this.ownersAt(key)) {
+  userWriteBlocker(key: string, owners = this.ownersAt(key)) {
     const exclusive = owners.find((a) => a.owner_kind === 'user' && exclusiveId(a.owner_id));
     if (exclusive) return exclusive;
     return owners.find((access) =>
-      this.shares
-        ? access.state === 'uncertain'
-        : access.writer === 1 && !this.lent(access, sessionId),
+      this.shares ? access.state === 'uncertain' : access.writer === 1,
     );
   }
 
@@ -100,6 +89,24 @@ export class WorkspaceAccessStore {
     return { kind: 'operation', ...named, operationKind: operation?.kind ?? 'unknown' };
   }
 
+  async captureDraft<T>(key: string, sessionId: string, id: string, capture: () => Promise<T>) {
+    const writer = this.writerAt(key);
+    const blocker = writer ? this.holder(writer) : draftCaptures.get(key);
+    if (blocker) throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', blocker);
+    draftCaptures.set(key, {
+      kind: 'operation',
+      operationKind: 'branch_draft',
+      id,
+      sessionId,
+      state: 'active',
+    });
+    try {
+      return await capture();
+    } finally {
+      draftCaptures.delete(key);
+    }
+  }
+
   acquire(
     owner: WorkspaceOwner,
     sessionId: string,
@@ -109,6 +116,8 @@ export class WorkspaceAccessStore {
   ) {
     const real = realpathSync.native(path);
     const key = process.platform === 'win32' ? real.toLowerCase() : real;
+    const capture = writer && draftCaptures.get(key);
+    if (capture) throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', capture);
     this.db
       .transaction(() => {
         const prior = this.get(owner);
@@ -173,7 +182,7 @@ export class WorkspaceAccessStore {
           !writer || !held
             ? undefined
             : owner.kind === 'user'
-              ? this.userWriteBlocker(key, sessionId, writers)
+              ? this.userWriteBlocker(key, writers)
               : held;
         if (blocking) {
           const holder = this.holder(blocking);
