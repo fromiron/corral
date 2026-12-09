@@ -240,5 +240,40 @@ export async function seedHistoricalConversation(db: Database.Database) {
   db.prepare(
     "INSERT INTO session_search_v1(id,session_id,run_id,entry_id,kind,normalized,source_text,source_hash) VALUES(?,?,?,?,'message','old','old','h')",
   ).run(indexId, sessionId, retired, entry.entryId);
+  const parent = await repository.createSession({ projectId: 'default', title: 'Parent' });
+  const sibling = await repository.createSession({ projectId: 'default', title: 'Sibling' });
+  if (!parent.ok || !sibling.ok) throw new Error('missing comparison fixture');
+  const parentId = parent.session.sessionId,
+    siblingId = sibling.session.sessionId;
+  db.prepare("INSERT INTO comparison_commands VALUES('retired_compare',?,'prior_hash',NULL)").run(
+    parentId,
+  );
+  for (const [side, id, command] of [
+    [0, sessionId, 'unprovable'],
+    [1, siblingId, 'outstanding_side'],
+  ] as const) {
+    db.prepare(
+      'UPDATE work_sessions SET parent_session_id=?,comparison_origin_json=? WHERE id=?',
+    ).run(
+      parentId,
+      JSON.stringify({
+        commandId: 'retired_compare',
+        side,
+        modelProfile: side ? 'model-b' : 'model-a',
+        promptHash: '1'.repeat(64),
+      }),
+      id,
+    );
+    db.prepare('INSERT INTO sub_session_commands VALUES(?,?,?,?,?)').run(
+      command,
+      'prior_hash',
+      parentId,
+      id,
+      'x',
+    );
+  }
+  db.prepare(
+    "INSERT INTO pull_request_wake_events(session_id,number,at,outcome,reason,head_sha,changes_json,checks_json,entry_id) VALUES(?,1,'x','queued','head_changed',?,'[]','[]',?)",
+  ).run(sessionId, '1'.repeat(40), entry.entryId);
   return { repository, store, omitted, attested, retired, sessionId };
 }

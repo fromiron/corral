@@ -20,6 +20,10 @@ it('upgrades runs with fully attested grants and retires unprovable grants and t
     const opened = await repository.getSession(sessionId);
     expect(opened?.entries.map((e) => e.text)).toEqual(['omitted', 'attested']);
     expect(opened?.delegationOrigin).toBeNull();
+    expect(opened?.comparisonOrigin).toBeNull();
+    expect(
+      db.prepare("SELECT 1 FROM comparison_commands WHERE command_id='retired_compare'").get(),
+    ).toBeUndefined();
     for (const runId of [omitted, attested]) {
       const all = store.readEvents(runId, 0).map((event) => RunEvent.parse(event));
       const expected =
@@ -71,6 +75,8 @@ it('upgrades runs with fully attested grants and retires unprovable grants and t
       'workbench_operations',
       'pr_review_observations',
       'fork_branches',
+      'sub_session_commands',
+      'pull_request_wake_events',
       'session_search_v1',
     ])
       expect(db.prepare(`SELECT count(*) FROM ${table}`).pluck().get()).toBe(0);

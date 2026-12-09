@@ -4,7 +4,7 @@ import {
   canonicalJson,
   type MeetingState,
   PermissionMode,
-  type ResolvedPermissionMode,
+  ResolvedPermissionMode,
   RunEvent,
   ToolAuthorized,
   type ToolGrantTarget,
@@ -76,16 +76,19 @@ function comparisonDefaults(db: Db) {
 
 function restoreGrant(
   db: Db,
+  runId: string,
   raw: StoredEvent,
   evidence: RunEvent[],
   permission: ResolvedPermissionMode,
 ) {
   const event = JSON.parse(raw.event_json);
-  const parsed = oldGrant.safeParse(event.payload);
-  if (!parsed.success) return null;
-  const grant = parsed.data;
+  if (event.runId !== runId || event.runSeq !== raw.seq) return null;
+  const current = ToolAuthorized.safeParse(event);
+  const prior = oldGrant.safeParse(event.payload);
+  const recorded = current.data?.payload ?? prior.data;
+  if (!recorded || event.executionId !== recorded.executionId) return null;
   const call = (payload: { executionId: string; toolCallId: string }) =>
-    payload.executionId === grant.executionId && payload.toolCallId === grant.toolCallId;
+    payload.executionId === recorded.executionId && payload.toolCallId === recorded.toolCallId;
   const request = evidence.find(
     (e) => e.type === 'tool.requested' && call(e.payload) && e.runSeq < raw.seq,
   );
@@ -95,7 +98,7 @@ function restoreGrant(
   const execution = evidence.find(
     (e) =>
       e.type === 'execution.created' &&
-      e.payload.executionId === grant.executionId &&
+      e.payload.executionId === recorded.executionId &&
       e.runSeq < raw.seq,
   );
   const started = evidence.find((e) => e.type === 'tool.started' && call(e.payload));
@@ -106,6 +109,15 @@ function restoreGrant(
     started?.type !== 'tool.started'
   )
     return null;
+  if (current.success) {
+    const grant = current.data.payload;
+    return grant.attemptNo === execution.payload.attemptNo &&
+      grant.target.tool === request.payload.name
+      ? raw.event_json
+      : null;
+  }
+  if (!prior.success) return null;
+  const grant = prior.data;
   const finished = evidence.find(
     (e) => e.type === 'tool.finished' && call(e.payload) && e.runSeq > started.runSeq,
   );
@@ -285,13 +297,16 @@ export function cutOverPermissions(db: Db) {
     "UPDATE run_events SET event_json=json_set(event_json,'$.payload.permissionMode',?,'$.payload.permissionModeSource',?) WHERE run_id=? AND type='run.started'",
   );
   for (const row of db
-    .prepare<[], { id: string; mode: PermissionMode | null }>(
-      "SELECT id,json_extract(snapshot_json,'$.permissionMode') mode FROM runs",
+    .prepare<[], { id: string; mode: PermissionMode | null; source: string | null }>(
+      "SELECT id,json_extract(snapshot_json,'$.permissionMode') mode,json_extract(snapshot_json,'$.permissionModeSource') source FROM runs",
     )
     .all()) {
-    const permission: ResolvedPermissionMode = row.mode
-      ? { mode: row.mode, source: 'request' }
-      : { mode: 'legacy', source: 'builtin' };
+    const recorded = ResolvedPermissionMode.safeParse({ mode: row.mode, source: row.source });
+    const permission: ResolvedPermissionMode = recorded.success
+      ? recorded.data
+      : row.mode
+        ? { mode: row.mode, source: 'request' }
+        : { mode: 'legacy', source: 'builtin' };
     if (withGrants.get(row.id)) {
       const history = events.all(row.id);
       const evidence = history
@@ -309,11 +324,16 @@ export function cutOverPermissions(db: Db) {
         )
         .flatMap((e) => {
           const parsed = RunEvent.safeParse(JSON.parse(e.event_json));
-          return parsed.success ? [parsed.data] : [];
+          return parsed.success && parsed.data.runId === row.id && parsed.data.runSeq === e.seq
+            ? [parsed.data]
+            : [];
         });
       const grants = history
         .filter((e) => e.type === 'tool.authorized')
-        .map((event) => ({ seq: event.seq, json: restoreGrant(db, event, evidence, permission) }));
+        .map((event) => ({
+          seq: event.seq,
+          json: restoreGrant(db, row.id, event, evidence, permission),
+        }));
       if (grants.some((grant) => grant.json === null)) {
         retired.push(row.id);
         continue;
