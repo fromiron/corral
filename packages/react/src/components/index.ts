@@ -185,6 +185,12 @@ export { ContinueDecisions, isContinueDecision } from './ContinueDecisions.tsx';
 export { CopyTextButton } from './CopyTextButton.tsx';
 export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
 export { chipClass } from './chip.ts';
+export {
+  DefaultPathEvidence,
+  DefaultPathLines,
+  DefaultPathSummary,
+  useDefaultPathText,
+} from './DefaultPathLine.tsx';
 export { EmptyView, type EmptyViewAction } from './EmptyView.tsx';
 export { CancelExecutionButton } from './ExecutionCancel.tsx';
 export { ExecutionSteering, type ExecutionSteeringProps } from './ExecutionSteering.tsx';

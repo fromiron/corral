@@ -61,6 +61,7 @@ import {
   MessageBranchRequest,
   type ModelProfileSnapshot,
   OpenBranchDraft,
+  OpenedSession,
   OpenPullRequest,
   PermissionMode,
   ProjectLifecycleCommand,
@@ -90,6 +91,7 @@ import {
   SessionSearchRequest,
   SetPullRequestWatch,
   SetRecoverySettings,
+  SetRunNotificationMode,
   StartFrom,
   SubSessionRequest,
   TaskStart,
@@ -109,6 +111,7 @@ import {
   canReadArtifactBody,
   compileDefinition,
   createAutoStarter,
+  decodeCompletionCursor,
   explainDefinition,
   exportRunArchive,
   externalTurnViews,
@@ -178,6 +181,7 @@ import { clientErrorHandler } from './client-errors.ts';
 import { type ContextPinDeps, listGitHubCandidates, pinContext } from './context-pins.ts';
 import { ConversationDrafts } from './conversation-drafts.ts';
 import { GoalRunner } from './conversation-goals.ts';
+import { ConversationSignals } from './conversation-signals.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
 import { gitText } from './files/git.ts';
@@ -1879,6 +1883,7 @@ async function createCorralServer(
       ...(pullRequestWatch?.inboxItems(listed) ?? []),
     ];
   };
+  const signals = new ConversationSignals(db, clock);
   const sessionTriage = new SessionTriage(
     db,
     clock,
@@ -4430,6 +4435,41 @@ async function createCorralServer(
       review.sessionEvidence(request.params.projectId) ??
       fail(reply, 'TARGET_NOT_FOUND', 'no such project'),
   );
+  app.get('/api/v1/settings/run-notifications', (_request, reply) =>
+    reply.header('Cache-Control', 'private, no-store').send(signals.settings()),
+  );
+  app.put('/api/v1/settings/run-notifications', (request, reply) => {
+    const body = parse(SetRunNotificationMode, request, reply);
+    if (!body) return reply;
+    return (
+      signals.save(body.mode, body.expectedRevision) ??
+      fail(reply, 'REVISION_CONFLICT', 'Reload the notification setting.')
+    );
+  });
+  app.get('/api/v1/notifications/run-completions', (request, reply) => {
+    const input = z.strictObject({ after: z.string().min(1).optional() }).safeParse(request.query);
+    if (!input.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid completion cursor.');
+    const after =
+      input.data.after === undefined ? undefined : decodeCompletionCursor(input.data.after);
+    if (after === null) return fail(reply, 'SCHEMA_INVALID', 'Invalid completion cursor.');
+    return reply.header('Cache-Control', 'private, no-store').send(signals.completions(after));
+  });
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/opened', (request, reply) => {
+    const body = parse(OpenedSession, request, reply);
+    if (!body) return reply;
+    return (
+      signals.open(request.params.sessionId, body.throughRunId) ??
+      fail(reply, 'TARGET_NOT_FOUND', 'Conversation or completed Run not found.')
+    );
+  });
+  app.post<SessionParams>('/api/v1/sessions/:sessionId/triage/undo', (request, reply) => {
+    const body = parse(z.strictObject({ expectedRevision: z.int().positive() }), request, reply);
+    if (!body) return reply;
+    const result = sessionTriage.undo(request.params.sessionId, body.expectedRevision);
+    return result.ok
+      ? { revision: result.revision, triage: result.triage }
+      : fail(reply, result.error, 'Settle undo is no longer available.');
+  });
   app.get<ProjectParams>('/api/v1/projects/:projectId/session-triage', async (request, reply) => {
     const { projectId } = request.params;
     if (!projectExists(projectId)) return fail(reply, 'TARGET_NOT_FOUND', 'no such project');
@@ -4511,6 +4551,14 @@ async function createCorralServer(
     '/api/v1/sessions',
     async (request, reply) => {
       const projectId = request.query.projectId;
+      if (request.query.view === 'sidebar') {
+        if (projectId && !projectExists(projectId))
+          return fail(reply, 'TARGET_NOT_FOUND', 'Project not found.');
+        await sessionTriage.refreshList(projectId);
+        return reply
+          .header('Cache-Control', 'private, no-store')
+          .send(signals.rows(projectId ?? null, null, true));
+      }
       if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
       if (request.query.view === 'titles')
         return (await corrals.listSessionTitles(projectId)).map((session) => ({
@@ -4518,7 +4566,11 @@ async function createCorralServer(
           title: redactCredentialsAndPaths(session.title, []),
         }));
       await sessionTriage.refreshList(projectId);
-      return corrals.listSessions(projectId);
+      const reads = new Map(signals.rows(projectId).map((row) => [row.sessionId, row.readState]));
+      return (await corrals.listSessions(projectId)).map((session) => ({
+        ...session,
+        readState: reads.get(session.sessionId),
+      }));
     },
   );
   app.post<ProjectParams>(
@@ -4638,6 +4690,7 @@ async function createCorralServer(
       const offers = coordinator.queueSteeringOffers(session);
       return {
         ...session,
+        readState: signals.rows(null, session.sessionId)[0]?.readState,
         ...coordinator.goals!.view(session.sessionId),
         ...(offers ? { queueSteeringOffers: offers } : {}),
       };
@@ -4749,7 +4802,10 @@ async function createCorralServer(
     if (!body) return reply;
     const result = sessionTriage.set(request.params.sessionId, body.settled, body.expectedRevision);
     return result.ok
-      ? result.triage
+      ? {
+          ...result.triage,
+          ...('undoRevision' in result ? { undoRevision: result.undoRevision } : {}),
+        }
       : fail(reply, result.error, 'Reload the conversation and retry.');
   });
   app.get<{ Params: { sessionId: string; runId: string } }>(

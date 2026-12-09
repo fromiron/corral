@@ -26,21 +26,27 @@ export function prReviewFailure(
   failure: unknown,
   number: number,
   t: ReturnType<typeof useTranslations<'CommandPalette'>>,
+  failureText: (failure: unknown, unnamed?: string) => string,
 ): string {
-  const message = failure instanceof Error ? failure.message : String(failure);
   if (failure instanceof ApiError) {
-    if (failure.code === 'CAPABILITY_DENIED' && message.includes('same repository'))
+    const { code, reason, message } = failure;
+    if (reason === 'gh_missing') return t('prReviewGhMissing', { number });
+    if (reason === 'gh_signed_out')
+      return t('prReviewGhSignedOut', { number, command: 'gh auth login' });
+    if (reason === 'read_failed' || code === 'PULL_REQUEST_READ_FAILED')
+      return t('prReviewReadFailed', { number });
+    if (code === 'CAPABILITY_DENIED' && message.includes('same repository'))
       return t('prReviewFork');
-    if (failure.code === 'CAPABILITY_DENIED' && message.includes('GitHub origin'))
+    if (code === 'CAPABILITY_DENIED' && message.includes('GitHub origin'))
       return t('prReviewNotGithub', { remote: 'origin' });
-    if (failure.code === 'CAPABILITY_DENIED' && message.includes('Trust the project'))
+    if (code === 'CAPABILITY_DENIED' && message.includes('Trust the project'))
       return t('prReviewUntrusted');
-    if (failure.code === 'TARGET_NOT_FOUND')
+    if (code === 'TARGET_NOT_FOUND')
       return message.includes('project folder')
         ? t('prReviewNoFolder')
         : t('prReviewUnread', { number });
-    if (failure.code === 'REVISION_CONFLICT' && message.startsWith('Comparison unavailable'))
+    if (code === 'REVISION_CONFLICT' && message.startsWith('Comparison unavailable'))
       return t('prReviewComparison');
   }
-  return t('prReviewFailed', { number, message });
+  return failureText(failure, t('prReviewFailed', { number }));
 }

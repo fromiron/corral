@@ -2686,7 +2686,7 @@ describe('where the run works', () => {
     );
   });
 
-  it('a folder that is not a Git repository works read only, its worktree choice off with why', async () => {
+  it('a folder that is not a Git repository works in the source folder, which says what commands can do there, its worktree choice off with why', async () => {
     const workspaces = { worktree: vi.fn(async () => null), createWorktree: vi.fn() };
     const f = await mount({
       active: null,
@@ -2701,6 +2701,10 @@ describe('where the run works', () => {
     );
     expect(worktree?.textContent).toContain(messages.Composer.workPlace.needsRepo);
     expect(worktree?.getAttribute('aria-disabled')).toBe('true');
+    const source = options.find((node) =>
+      node.textContent?.startsWith(messages.Composer.workPlace.direct),
+    );
+    expect(source?.textContent).toContain(messages.Composer.workPlace.directHint);
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     await f.type('Read the README');
     await f.press();
@@ -2708,7 +2712,7 @@ describe('where the run works', () => {
     expect(workspaces.createWorktree).not.toHaveBeenCalled();
   });
 
-  it('a worktree that cannot be made sends nothing and keeps the draft; only Send read only goes read only', async () => {
+  it('a worktree that cannot be made sends nothing and keeps the draft; only Send to the source folder goes there', async () => {
     writeComposerDraft('session', DRAFT);
     const workspaces = {
       worktree: vi.fn(async () => null),
@@ -2733,7 +2737,7 @@ describe('where the run works', () => {
     expect(action(f.container, messages.Composer.workPlace.tryAgain)).toBeDefined();
     expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
 
-    await act(async () => action(f.container, messages.Composer.workPlace.sendReadOnly)?.click());
+    await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
     await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
     expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
       brief: DRAFT.text,
@@ -2788,7 +2792,7 @@ describe('where the run works', () => {
     expect(workspaces.createWorktree).toHaveBeenCalledOnce();
   });
 
-  it('after a failed setup, Send read only takes away the worktree it made, then sends', async () => {
+  it('after a failed setup, Send to the source folder takes away the worktree it made, then sends', async () => {
     const order: string[] = [];
     let made = false;
     const workspaces = {
@@ -2811,13 +2815,13 @@ describe('where the run works', () => {
     await f.press();
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
     expect(f.startAuto).not.toHaveBeenCalled();
-    await act(async () => action(f.container, messages.Composer.workPlace.sendReadOnly)?.click());
+    await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
     await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
     expect(workspaces.removeWorktree).toHaveBeenCalledExactlyOnceWith('session', 4);
     expect(order).toEqual(['remove', 'run']);
   });
 
-  it('while a run works in the source folder the choice is off and read only; a next request makes no worktree', async () => {
+  it('while a run works in the source folder the choice is off and names the source folder; a next request makes no worktree', async () => {
     const workspaces = { worktree: vi.fn(async () => null), createWorktree: vi.fn() };
     const f = await mount({ folder: repo, workspaces });
     const chip = placeChip(f.container);

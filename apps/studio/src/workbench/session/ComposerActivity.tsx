@@ -10,6 +10,7 @@ import {
 } from '@corral/react/components';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useSessionMissing } from '../../sessionConnection.ts';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
 import type { SteerTarget } from '../composerIntent.ts';
 import {
@@ -100,6 +101,7 @@ export function ComposerActivity({
   unsent?: boolean;
 }) {
   const t = useTranslations('Activity');
+  const expired = useSessionMissing();
   const tp = useTranslations('Presence');
   const tw = useTranslations('Widgets');
   const ta = useTranslations('Approvals');
@@ -258,7 +260,9 @@ export function ComposerActivity({
           tone: 'danger',
           warning: true,
           text: t(line.reason === 'lost' ? 'connectionLost' : 'recordLost'),
-          ...(activity.retry ? { action: { label: t('retry'), onClick: activity.retry } } : {}),
+          ...(activity.retry && !expired
+            ? { action: { label: t('retry'), onClick: activity.retry } }
+            : {}),
         };
       case 'waiting': {
         const item = line.item;

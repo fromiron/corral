@@ -167,7 +167,6 @@ export function WorkPlaceChoice({
   disabled: boolean;
   onChange: (value: WorkPlace) => void;
 }) {
-  const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
   const setupNote = !setup
     ? null
@@ -195,7 +194,7 @@ export function WorkPlaceChoice({
             tc('workPlace.needsRepo')
           ),
         },
-        { value: 'direct', label: tc('workPlace.direct'), hint: t('agentDirect') },
+        { value: 'direct', label: tc('workPlace.direct'), hint: tc('workPlace.directHint') },
       ]}
     />
   );
