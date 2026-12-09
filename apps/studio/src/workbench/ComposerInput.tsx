@@ -294,8 +294,10 @@ export function ComposerInput({
     setDismissed(null);
     setRead(null);
     requestAnimationFrame(() => {
-      inputRef.current?.focus();
-      inputRef.current?.setSelectionRange(next.caret, next.caret);
+      const box = inputRef.current;
+      box?.focus();
+      if (box?.value !== next.text) return;
+      box.setSelectionRange(next.caret, next.caret);
       setCaret(next.caret);
     });
   };
