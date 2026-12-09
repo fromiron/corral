@@ -129,3 +129,72 @@ it('resolves each scope at admission, protects stored choices and serves the sam
     db.close();
   }
 });
+
+it('M2 resolves trusted direct, untrusted, review, review-copy and sessionless defaults before send', async () => {
+  const db = openDatabase(':memory:');
+  const app = Fastify();
+  try {
+    const clock = new FakeClock();
+    const ids = new SequentialIdFactory();
+    const storage = new SqliteCorralRepository(db, {
+      clock,
+      newCorralId: () => ids.next('artifact'),
+    });
+    const session = await storage.createSession({ projectId: 'default', title: 'Direct' });
+    if (!session.ok) throw new Error(session.message);
+    const id = session.session.sessionId;
+    let trusted = true;
+    const settings = new PermissionSettings(db, {
+      sessionTrusted: () => trusted,
+      sessionFiles: () => ({ mode: 'direct' }),
+    });
+    const coordinator = new Coordinator({
+      clock,
+      timers: clock,
+      ids,
+      permissionDefaults: settings.defaults,
+      agents: new ScriptedAgentAdapter({ turns: 1 }),
+    });
+    registerPermissionSettings(app, settings, coordinator);
+    const read = async () => {
+      const response = await app.inject({ url: '/api/v1/sessions/' + id + '/permission-mode' });
+      expect(response.statusCode).toBe(200);
+      return response.json().effective;
+    };
+    const direct = await read();
+    settings.save('personal', 1, { permissionMode: 'ask', expectedRevision: 0 });
+    const personal = await read();
+    settings.save('project', 'default', { permissionMode: 'accept_checks', expectedRevision: 0 });
+    const project = await read();
+    trusted = false;
+    const untrusted = await read();
+    trusted = true;
+    db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id=?").run(id);
+    const review = await read();
+    db.prepare(
+      'UPDATE work_sessions SET review_pr_origin_json=NULL, permission_review_copy=1 WHERE id=?',
+    ).run(id);
+    const reviewCopy = await read();
+    const legacy = { mode: 'legacy', source: 'builtin' };
+    expect({
+      direct,
+      personal,
+      project,
+      untrusted,
+      review,
+      reviewCopy,
+      sessionless: coordinator.resolvePermissionMode(),
+    }).toEqual({
+      direct: { mode: 'auto', source: 'builtin' },
+      personal: { mode: 'ask', source: 'personal' },
+      project: { mode: 'accept_checks', source: 'project' },
+      untrusted: legacy,
+      review: legacy,
+      reviewCopy: legacy,
+      sessionless: legacy,
+    });
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
