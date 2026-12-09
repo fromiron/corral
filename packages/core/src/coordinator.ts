@@ -103,6 +103,7 @@ import {
   RoleMcpToolProblemReason,
   type RoleSkillRef,
   RunCommand,
+  RunCommandArgs,
   RunEvent,
   type RunEventType,
   type RunLimits,
@@ -199,7 +200,7 @@ import {
   encodeContextCheckpoint,
 } from './context-checkpoint.ts';
 import { ConversationGoals, type GoalStore, type GoalWork } from './conversation-goal.ts';
-import { ConversationGrants, sameGrantKey } from './conversation-grants.ts';
+import { ConversationGrants, grantDisplaySummary, sameGrantKey } from './conversation-grants.ts';
 import { definitionHash } from './definition-hash.ts';
 import { adaptDesignReview } from './design-review.ts';
 import { withEditingMode } from './editing-mode.ts';
@@ -6469,6 +6470,7 @@ export class Coordinator {
             originEventId: event.eventId,
             approvalId: claim.approval.approvalId,
             target: event.payload.target,
+            ...(claim.approval.summary ? { summary: claim.approval.summary } : {}),
             grantedAt: event.recordedAt,
           };
           this.conversationGrants.mint(origin);
@@ -10129,13 +10131,22 @@ export class Coordinator {
           fingerprint: covering.fingerprint,
           conversation,
         };
+      const remembered =
+        run.projection.approvals[request.approvalId]?.scope === 'conversation'
+          ? conversation
+          : undefined;
+      const command =
+        remembered && plan.purpose === 'tool' && plan.descriptor.name === 'run_command'
+          ? (plan.arguments.command ??
+            RunCommandArgs.safeParse(plan.arguments.request).data?.command)
+          : undefined;
+      const summary = typeof command === 'string' ? grantDisplaySummary(command) : undefined;
       return {
         kind: 'approval',
         approvalId: request.approvalId,
         fingerprint: secret?.request.planFingerprint ?? plan.fingerprint,
-        ...(run.projection.approvals[request.approvalId]?.scope === 'conversation' && conversation
-          ? { conversation }
-          : {}),
+        ...(remembered ? { conversation: remembered } : {}),
+        ...(summary ? { summary } : {}),
       };
     } finally {
       cleanup();
@@ -15108,6 +15119,35 @@ export class Coordinator {
         (isManagedTool && error instanceof Error && 'code' in error
           ? ErrorCode.safeParse(error.code).data
           : undefined);
+      const personDeclined =
+        proposal.name === 'run_command' &&
+        !launchDispatched &&
+        !cancellation.aborted &&
+        !timedOut &&
+        brokerCode === 'CAPABILITY_DENIED' &&
+        Object.values(run.projection.approvals).some(
+          (a) =>
+            a.tool?.toolCallId === tool.toolCallId &&
+            a.tool.attemptNo === input.attemptNo &&
+            a.status === 'rejected' &&
+            a.resolvedBy === 'person',
+        );
+      if (personDeclined) {
+        if (run.projection.effects[tool.effectId]?.status === 'admitted')
+          this.commit(run, [
+            toolBlocked(executionId, tool.toolCallId, 'CAPABILITY_DENIED', 'approval_declined'),
+            {
+              type: 'effect.settled',
+              executionId,
+              payload: { effectId: tool.effectId, outcome: 'cancelled' },
+            },
+          ]);
+        return {
+          ok: false,
+          toolCallId: tool.toolCallId,
+          error: { code: 'CAPABILITY_DENIED', message },
+        };
+      }
       const cancelledCheck =
         proposal.name === 'run_check' && !launchDispatched && cancellation.aborted && !timedOut;
       const code = cancelledCheck

@@ -17,7 +17,18 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { ArrowLeft, ArrowRight, Ellipsis, RefreshCw, SquarePen, X } from '@corral/react/icons';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Camera,
+  Check,
+  Ellipsis,
+  RefreshCw,
+  SquarePen,
+  X,
+} from '@corral/react/icons';
 import {
   type FormEvent,
   type ReactNode,
@@ -31,10 +42,16 @@ import { useTranslations } from 'use-intl';
 import type { BrowserFailure, BrowserTabState } from '../../../../desktop/src/browser-bridge.ts';
 import { desktop } from '../../desktop.tsx';
 import { shortcutFor, shortcutLabel } from '../../shortcuts.ts';
-import { useAnnotating, useBrowserAnnotateContext } from './annotate.tsx';
+import { useAnnotating, useBrowserAnnotateContext, useScreenshotComposer } from './annotate.tsx';
 import { BlockedLine, DownloadLines, PermissionLines } from './BrowserLines.tsx';
 import { ClearDataDialog, SitePermissionsDialog } from './BrowserMenuDialogs.tsx';
-import { type BrowserTab as Tab, useBrowserPage, useBrowserTabsContext } from './browserTabs.tsx';
+import {
+  type BrowserTab as Tab,
+  useBrowserPage,
+  useBrowserTabsContext,
+  usePageFind,
+  useRejectedLink,
+} from './browserTabs.tsx';
 import { LoginDialog } from './LoginDialog.tsx';
 import { focusPageWhenLive, PAGE_ON_SCREEN, PAGE_STILL } from './pageFocus.ts';
 import { usePageStill } from './usePageStill.ts';
@@ -80,6 +97,10 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const annotate = useBrowserAnnotateContext();
   const annotating = useAnnotating(tab.browserId);
   const page = useBrowserPage(tab.browserId);
+  const { registry: composer, port: screenshotPort } = useScreenshotComposer();
+  const captureRequest = useRef(0);
+  const [screenshot, setScreenshot] = useState<'idle' | 'pending' | 'done' | 'failed'>('idle');
+  const takingScreenshot = useRef(false);
   const preview = Boolean(tab.lease);
   const address = useRef<HTMLInputElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -87,11 +108,14 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const root = useRef<HTMLDivElement>(null);
   // What the field shows: the page's address until the person edits it.
   const [draft, setDraft] = useState<string | null>(null);
-  const [unsupported, setUnsupported] = useState(false);
+  const [typedUnsupported, setUnsupported] = useState(false);
+  const rejectedLink = useRejectedLink(tab.browserId);
+  const unsupported = typedUnsupported || Boolean(rejectedLink);
   const shown =
     page?.page === 'none' ? '' : (page?.url ?? (tab.at ? `${tab.at.origin}${tab.at.path}` : ''));
   const hasPage = Boolean(page && page.page !== 'none');
   const live = page?.page === 'live';
+  const hasDocument = live && Boolean(page.url);
   const control = page?.control;
   const [controlPending, setControlPending] = useState<'take' | 'release' | null>(null);
   const [controlError, setControlError] = useState(false);
@@ -107,10 +131,19 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
   const [clearing, setClearing] = useState(false);
 
   // The address field takes the focus when asked (a new tab, Shift+Escape from the page).
+  const find = usePageFind(tab.browserId);
+  const findInput = useRef<HTMLInputElement>(null);
+  const focusFind = find?.focus ?? 0;
+  const lastAddressAsk = useRef(0);
   const asked = tabs?.pages.focusAsked(tab.browserId) ?? 0;
   useEffect(() => {
-    if (asked > 0) address.current?.focus();
-  }, [asked]);
+    if (asked > 0 && asked !== lastAddressAsk.current) address.current?.focus();
+    else if (focusFind) {
+      findInput.current?.focus();
+      findInput.current?.select();
+    }
+    lastAddressAsk.current = asked;
+  }, [asked, focusFind]);
   useLayoutEffect(() => {
     if (!chooseAll.current || draft === null) return;
     chooseAll.current = false;
@@ -171,12 +204,24 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         // The DOM handles Tab between the head and its action rows. Only the last button
         // before the native page needs to pass focus across the view boundary.
         const actions = element.querySelectorAll<HTMLButtonElement>(
-          '[data-browser-line="permission"] button:enabled, [data-browser-line="download"] button:enabled',
+          '[data-browser-find] button:enabled, [data-slot="preview-control"] button:enabled, [data-browser-line="permission"] button:enabled, [data-browser-line="download"] button:enabled',
         );
         if (event.target === (actions.item(actions.length - 1) ?? more.current)) {
           event.preventDefault();
           focusPageWhenLive(bridge, tabId);
         }
+        return;
+      }
+      if (
+        (isMac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        !event.isComposing &&
+        event.key.toLowerCase() === 'f'
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (hasDocument && canInteract) tabs?.pages.openFind(tabId);
         return;
       }
       if (!canInteract) return;
@@ -198,7 +243,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
     };
     element.addEventListener('keydown', onKeyDown);
     return () => element.removeEventListener('keydown', onKeyDown);
-  }, [bridge, tab.browserId, live, canInteract]);
+  }, [bridge, tab.browserId, live, hasDocument, canInteract, tabs]);
 
   if (!tabs) return null;
   const tabId = tab.browserId;
@@ -224,6 +269,48 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         if (result.ok) setDraft(null);
       },
       () => {},
+    );
+  };
+  const attachScreenshot = async () => {
+    const port = composer?.get();
+    if (takingScreenshot.current || !port?.attachScreenshot) return;
+    takingScreenshot.current = true;
+    const request = ++captureRequest.current;
+    setScreenshot('pending');
+    try {
+      const bytes = await b.screenshot(tabId);
+      if (
+        !tabs.visiting() ||
+        !root.current?.hasAttribute(PAGE_ON_SCREEN) ||
+        composer?.get() !== port
+      ) {
+        setScreenshot('idle');
+        return;
+      }
+      const file = new File([new Uint8Array(bytes)], 'screenshot.png', { type: 'image/png' });
+      if (await port.attachScreenshot(file)) {
+        setScreenshot('done');
+        window.setTimeout(() => {
+          if (captureRequest.current === request) setScreenshot('idle');
+        }, 1500);
+      } else setScreenshot('idle');
+    } catch {
+      setScreenshot('failed');
+    } finally {
+      takingScreenshot.current = false;
+    }
+  };
+  const closeFind = () => {
+    tabs.pages.closeFind(tabId);
+    void b
+      .stopFind(tabId)
+      .then(() => focusPageWhenLive(b, tabId))
+      .catch(() => {});
+  };
+  const searchPage = (query: string, step: 'new' | 'next' | 'previous') => {
+    if (step === 'new') tabs.pages.changeFind(tabId, { query, active: 0, matches: 0 });
+    void (query ? b.find(tabId, query, step) : b.stopFind(tabId)).catch(() =>
+      tabs.pages.closeFind(tabId),
     );
   };
   const openSystem = () => {
@@ -314,8 +401,9 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             aria-label={t('address')}
             aria-invalid={unsupported || undefined}
             readOnly={preview}
-            value={draft ?? shown}
+            value={draft ?? rejectedLink ?? shown}
             onChange={(event) => {
+              if (rejectedLink) tabs.pages.rejectLink(tabId, null);
               setDraft(event.currentTarget.value);
               setUnsupported(false);
             }}
@@ -326,6 +414,24 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             autoComplete="off"
           />
         </form>
+        <Tooltip content={t('attachScreenshot')}>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={t('attachScreenshot')}
+            disabled={
+              !visible ||
+              !hasDocument ||
+              page?.loading ||
+              !canInteract ||
+              !screenshotPort?.attachScreenshot ||
+              screenshot === 'pending'
+            }
+            onClick={attachScreenshot}
+          >
+            {screenshot === 'done' ? <Check /> : <Camera />}
+          </Button>
+        </Tooltip>
         {annotate ? (
           <Tooltip content={t('annotate')} shortcut={shortcutLabel('browser.annotate')}>
             <Button
@@ -360,6 +466,9 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
             <MenuItem disabled={!shown} onClick={copy}>
               {t('copyAddress')}
             </MenuItem>
+            {hasDocument && canInteract ? (
+              <MenuItem onClick={() => tabs.pages.openFind(tabId)}>{t('findInPage')}</MenuItem>
+            ) : null}
             {preview ? (
               <MenuSub>
                 <MenuSubTrigger>{t('viewWidth')}</MenuSubTrigger>
@@ -404,6 +513,70 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
           />
         ) : null}
       </div>
+      {find && live && canInteract ? (
+        <search
+          data-browser-find=""
+          className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (
+              event.key === 'Escape' ||
+              (event.key === 'Enter' && event.target === findInput.current)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.key === 'Escape') closeFind();
+              else if (find.query) searchPage(find.query, event.shiftKey ? 'previous' : 'next');
+            }
+          }}
+        >
+          <Input
+            ref={findInput}
+            className="min-w-0 flex-1"
+            aria-label={t('findInPage')}
+            placeholder={t('findInPage')}
+            value={find.query}
+            onChange={(e) => searchPage(e.currentTarget.value, 'new')}
+          />
+          {find.query ? (
+            <span role="status" className="text-caption tabular-nums">
+              {find.active}/{find.matches}
+            </span>
+          ) : null}
+          <Tooltip content={t('previousMatch')}>
+            <Button
+              size="icon-compact"
+              variant="ghost"
+              aria-label={t('previousMatch')}
+              disabled={!find.matches}
+              onClick={() => searchPage(find.query, 'previous')}
+            >
+              <ArrowUp />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('nextMatch')}>
+            <Button
+              size="icon-compact"
+              variant="ghost"
+              aria-label={t('nextMatch')}
+              disabled={!find.matches}
+              onClick={() => searchPage(find.query, 'next')}
+            >
+              <ArrowDown />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('closeFind')}>
+            <Button
+              size="icon-compact"
+              variant="ghost"
+              aria-label={t('closeFind')}
+              onClick={closeFind}
+            >
+              <X />
+            </Button>
+          </Tooltip>
+        </search>
+      ) : null}
       {control && control.phase !== 'closed' ? (
         <div
           data-slot="preview-control"
@@ -451,9 +624,9 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
           {t('controlError')}
         </p>
       ) : null}
-      {unsupported ? (
+      {unsupported || screenshot === 'failed' ? (
         <p role="alert" className="px-3 py-1 text-caption text-danger">
-          {t('onlyWeb')}
+          {t(unsupported ? 'onlyWeb' : 'screenshotFailed')}
         </p>
       ) : null}
       {/* Polite news of the page: loading, failing, closing itself, ending. */}

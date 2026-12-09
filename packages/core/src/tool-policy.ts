@@ -99,8 +99,18 @@ export function toolPermission(
     if (result === 'deny') return { action: 'deny', matches: [] };
     if (result === 'ask') action = 'ask';
     if (rule?.action === 'ask') namedAsk = true;
-    if (rule?.action === 'allow')
-      matches.push({ policyIndex, ruleIndex: policy.rules.indexOf(rule) });
+    if (rule?.action === 'allow') {
+      const conditions = Object.keys(rule.arguments ?? {})
+        .sort()
+        .map((key) => `${key}=…`);
+      if (rule.path) conditions.push(`${rule.path.argument}^=…`);
+      const displayText = conditions.length ? `${rule.tool}(${conditions.join(', ')})` : rule.tool;
+      matches.push({
+        policyIndex,
+        ruleIndex: policy.rules.indexOf(rule),
+        displayText: displayText.slice(0, 200),
+      });
+    }
   }
   return {
     action: action === 'ask' ? action : modePermission(proposal, mode, descriptor, target),
@@ -181,7 +191,7 @@ export type ToolApprovalGrant = {
   approvalId: string;
   fingerprint: string;
 } & (
-  | { kind: 'approval'; conversation?: ConversationGrantKey }
+  | { kind: 'approval'; conversation?: ConversationGrantKey; summary?: string }
   | { kind: 'conversation_grant'; originRunId: string; conversation: ConversationGrantKey }
 );
 

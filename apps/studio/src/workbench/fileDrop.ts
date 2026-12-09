@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react';
 
-export type Intake = (files: File[], pasted?: boolean) => void;
+export type Intake = (files: File[], pasted?: boolean) => void | boolean | Promise<boolean | void>;
 
 export interface FileDrop {
   dragging: boolean;

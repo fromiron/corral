@@ -582,6 +582,7 @@ function SessionComposer({
         imagesNow,
         markers,
       }),
+      attachScreenshot: async (file) => Boolean(await drop.intake.current?.([file])),
       sendNote: notes.sendNote,
       forgetNote: notes.forgetNote,
       addNote: collector.addNote,
