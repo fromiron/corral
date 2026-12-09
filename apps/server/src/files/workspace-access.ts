@@ -3,7 +3,7 @@ import type { CommandError } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 
-export type WorkspaceOwner = { kind: 'run' | 'user'; id: string };
+export type WorkspaceOwner = { kind: 'run' | 'user'; id: string; operation?: 'terminal' };
 export interface WorkspaceAccess {
   owner_kind: WorkspaceOwner['kind'];
   owner_id: string;
@@ -59,18 +59,28 @@ export class WorkspaceAccessStore {
 
   writerAt(key: string): WorkspaceAccess | undefined {
     return this.db
-      .prepare(
-        "SELECT * FROM workspace_access WHERE worktree_key=? AND writer=1 AND state IN ('active','uncertain')",
-      )
-      .get(key) as WorkspaceAccess | undefined;
+      .prepare<[string], WorkspaceAccess>(`
+      SELECT * FROM workspace_access WHERE worktree_key=? AND writer=1 AND state IN ('active','uncertain')
+      ORDER BY state='uncertain' DESC,rowid LIMIT 1
+    `)
+      .get(key);
   }
 
   ownersAt(key: string): WorkspaceAccess[] {
     return this.db
-      .prepare(
-        "SELECT * FROM workspace_access WHERE worktree_key=? AND state IN ('active','uncertain') ORDER BY owner_kind,owner_id",
-      )
-      .all(key) as WorkspaceAccess[];
+      .prepare<[string], WorkspaceAccess>(`
+      SELECT owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state,tree FROM (
+        SELECT a.*, row_number() OVER (
+          PARTITION BY a.owner_kind,a.session_id,a.copy_generation,
+            CASE WHEN terminal.operation_id IS NULL THEN a.owner_id END
+          ORDER BY a.state='uncertain' DESC,terminal.rowid,a.rowid
+        ) AS representative
+        FROM workspace_access a LEFT JOIN workbench_operations terminal
+          ON a.owner_kind='user' AND terminal.operation_id=a.owner_id AND terminal.kind='terminal'
+        WHERE a.worktree_key=? AND a.state IN ('active','uncertain')
+      ) WHERE representative=1 ORDER BY owner_kind,owner_id
+    `)
+      .all(key);
   }
 
   /** What holds the copy, as a refusal names it (api-contract.md 오류). */
@@ -178,11 +188,21 @@ export class WorkspaceAccessStore {
         }
         const writers = this.ownersAt(key).filter((access) => access.writer === 1);
         const held = writers.find((access) => access.state === 'uncertain') ?? writers[0];
+        const terminal = owner.kind === 'user' && owner.operation === 'terminal';
+        const blockers = terminal
+          ? writers.filter(
+              (access) =>
+                access.state !== 'active' ||
+                access.session_id !== sessionId ||
+                access.copy_generation !== copyGeneration ||
+                this.holder(access).kind !== 'terminal',
+            )
+          : writers;
         const blocking =
           !writer || !held
             ? undefined
             : owner.kind === 'user'
-              ? this.userWriteBlocker(key, writers)
+              ? this.userWriteBlocker(key, blockers)
               : held;
         if (blocking) {
           const holder = this.holder(blocking);
@@ -200,7 +220,9 @@ export class WorkspaceAccessStore {
             'working copy termination is unconfirmed',
             this.holder(held),
           );
-        insert(!writer && held?.copy_generation === copyGeneration ? held.tree : null);
+        insert(
+          (!writer || terminal) && held?.copy_generation === copyGeneration ? held.tree : null,
+        );
       })
       .immediate();
   }
@@ -211,6 +233,8 @@ export class WorkspaceAccessStore {
         const access = this.get(owner);
         if (access?.state !== 'active')
           throw new ToolRefusal('TARGET_TERMINAL', 'working copy access is no longer active');
+        const terminal = !this.shares && owner.kind === 'user' && owner.operation === 'terminal';
+        if (terminal && access.tree) tree = access.tree;
         if (access.tree && access.tree !== tree)
           throw new ToolRefusal('REVISION_CONFLICT', 'working copy input tree is already pinned');
         this.db
@@ -221,8 +245,11 @@ export class WorkspaceAccessStore {
         if (access.writer && !this.shares)
           this.db
             .prepare(`UPDATE workspace_access SET tree=?
-              WHERE worktree_key=? AND copy_generation=? AND writer=0 AND state='active' AND tree IS NULL`)
-            .run(tree, access.worktree_key, access.copy_generation);
+              WHERE worktree_key=? AND copy_generation=? AND state='active' AND tree IS NULL
+                AND (writer=0 OR (?=1 AND owner_kind='user' AND owner_id IN (
+                  SELECT operation_id FROM workbench_operations WHERE kind='terminal'
+                )))`)
+            .run(tree, access.worktree_key, access.copy_generation, Number(terminal));
       })
       .immediate();
   }
