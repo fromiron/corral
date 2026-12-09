@@ -196,6 +196,30 @@ function RootFrame() {
     overlay,
     section: overlay ? overlaySearch.settings : undefined,
     close: overlay ? closeSettings : undefined,
+    finishFirstModel: async () => {
+      const origin = router.state.location;
+      if (!overlay || !entryProjectId || origin.search.settings !== 'models') return;
+      const empty = await repository
+        .listProjects()
+        .then(async (projects) => {
+          const sessions = await Promise.all(
+            projects.map((p) => repository.listSessions(p.projectId)),
+          );
+          return (
+            projects.some((p) => p.projectId === entryProjectId && !p.archivedAt) &&
+            sessions.every((rows) => rows.length === 0)
+          );
+        })
+        .catch(() => false);
+      if (empty && router.state.location.href === origin.href)
+        await navigate({
+          to: '/projects/$projectId',
+          params: { projectId: entryProjectId },
+          search: { newSession: true },
+          replace: true,
+          state: settingsClosedState,
+        });
+    },
     item: overlay ? settingsItemOf(location.state) : undefined,
     link: (section: string, targetProject = entryProjectId, item?: string) => {
       // A screen that cannot hold the dialog takes the settings address,

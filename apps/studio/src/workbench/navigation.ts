@@ -62,6 +62,7 @@ export const SettingsNavigationContext = createContext<{
     ) => import('@tanstack/react-router').ParsedLocation['state'];
   };
   close?: () => void;
+  finishFirstModel?: () => Promise<void>;
   selectProject?: (projectId: string) => void;
 }>({
   projects: [],
