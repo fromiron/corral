@@ -1,4 +1,5 @@
 import { ApiError } from '@corral/client';
+import { useServices } from '../services.tsx';
 import { useReading } from './reading.ts';
 import { useWorkspaceVersion } from './workspaceEvents.ts';
 
@@ -7,9 +8,15 @@ export function serverResult<T>(result: Promise<T> | undefined): Promise<T> {
 }
 
 const LAST_READ_KEPT = 500;
-const lastRead = new Map<string, unknown>();
+const lastReadByServices = new WeakMap<object, Map<string, unknown>>();
 
-function keepLastRead(key: string, value: unknown) {
+function lastReadOf(services: object) {
+  const kept = lastReadByServices.get(services) ?? new Map<string, unknown>();
+  lastReadByServices.set(services, kept);
+  return kept;
+}
+
+function keepLastRead(lastRead: Map<string, unknown>, key: string, value: unknown) {
   lastRead.delete(key);
   lastRead.set(key, value);
   if (lastRead.size > LAST_READ_KEPT) lastRead.delete(lastRead.keys().next().value as string);
@@ -22,13 +29,14 @@ export function useWorkspaceReading<T>(
   pollWhile?: (value: T) => boolean,
 ) {
   const workspace = useWorkspaceVersion();
+  const lastRead = lastReadOf(useServices());
   const key = JSON.stringify(subject);
   return useReading(
     key,
     JSON.stringify([workspace, revision]),
     () =>
       load().then((value) => {
-        keepLastRead(key, value);
+        keepLastRead(lastRead, key, value);
         return value;
       }),
     pollWhile,

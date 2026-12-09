@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Read } from './reading.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
 
+const services = vi.hoisted(() => ({}));
+vi.mock('../services.tsx', () => ({ useServices: () => services }));
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 const roots: (() => void)[] = [];
 afterEach(() => {
