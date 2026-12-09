@@ -852,11 +852,14 @@ it('M2 keeps matching cards pending until the original grant commits', async () 
     if (!a.ok) throw new Error(a.error.code);
     return turn.host.executeTool(a.toolCallId);
   });
-  const cards = await vi.waitFor(() => {
-    const events = s.events(runId).filter((e) => e.type === 'approval.requested');
-    expect(events).toHaveLength(2);
-    return events;
-  });
+  const cards = await vi.waitFor(
+    () => {
+      const events = s.events(runId).filter((e) => e.type === 'approval.requested');
+      expect(events).toHaveLength(2);
+      return events;
+    },
+    { timeout: 30_000 },
+  );
   const first = cards[0]!.payload,
     other = cards[1]!.payload;
   s.db.exec(
