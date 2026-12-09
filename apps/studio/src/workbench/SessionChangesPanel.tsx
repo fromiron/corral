@@ -263,6 +263,15 @@ export function SessionChangesPanel({
   const tb = useTranslations('ProofBrief');
   const { workspaces } = useServices();
   const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
+  const prBranch = copy.pr?.branch ?? copy.branch;
+  const defaultBranchRead =
+    !copy.pr || !prBranch
+      ? null
+      : copy.pr.kind === 'hidden' && copy.pr.reason === 'default_branch'
+        ? { branch: prBranch, isDefault: true }
+        : copy.pr.kind === 'open' || copy.pr.kind === 'none'
+          ? { branch: prBranch, isDefault: false }
+          : null;
   const reviewing = reviewSearch !== undefined;
   const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
   if (reviewSearch && reviewSearch !== remembered) setRemembered(reviewSearch);
@@ -319,7 +328,7 @@ export function SessionChangesPanel({
           className="flex min-w-0 items-center"
         />
         <div className="ml-auto flex min-w-0 items-center gap-2">
-          {copy.branch ? (
+          {copy.branch && shown !== 'git' ? (
             <span
               className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground"
               title={tf('branch', { branch: copy.branch })}
@@ -475,7 +484,11 @@ export function SessionChangesPanel({
         {visited.has('git') ? (
           <div className="flex flex-col gap-4 p-3">
             {missing || failed ? null : (
-              <WorkingCopyPanel sessionId={session.sessionId} projectId={session.projectId} />
+              <WorkingCopyPanel
+                sessionId={session.sessionId}
+                projectId={session.projectId}
+                reviewVariant="tertiary"
+              />
             )}
             <GitPanel
               sessionId={session.sessionId}
@@ -483,6 +496,7 @@ export function SessionChangesPanel({
               onRefresh={() => copy.reread(true)}
               paddockFailureSaid={copy.gitFailure !== null}
               revealBranch={revealBranch}
+              {...(defaultBranchRead ? { defaultBranchRead } : {})}
               {...(mergeBranch ? { mergeBranch } : {})}
             />
           </div>

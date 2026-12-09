@@ -114,6 +114,7 @@ export function MessageBranch({
       else if (owner) setError(text(`Refusal.${holderKind(owner)}`));
       else if (unconfirmed)
         setError(answered ? t('unavailable') : text('Compare.launchUnconfirmed'));
+      else if (t.has(`refused.${failure.code}`)) setError(t(`refused.${failure.code}`));
       else if (text.has(`Failure.code.${failure.code}`))
         setError(text(`Failure.code.${failure.code}`));
       else setError(text('Refusal.other'));

@@ -163,7 +163,7 @@ it('sends the same command again after a lost answer, and a new one after a refu
   );
   await click();
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    messages.Failure.code.REVISION_CONFLICT,
+    messages.MessageBranch.refused.REVISION_CONFLICT,
   );
   await click();
   const [lost, retried, fresh] = sent();
@@ -269,8 +269,19 @@ it.each([
     }),
     messages.Refusal.operationUncertain,
   ],
-  [new ApiError(409, 'RUN_ALREADY_ACTIVE', 'private diagnostic'), messages.Refusal.other],
-  [new ApiError(400, 'GRAPH_INVALID', 'private diagnostic'), messages.Refusal.other],
+  [
+    new ApiError(409, 'RUN_ALREADY_ACTIVE', 'private diagnostic'),
+    messages.MessageBranch.refused.RUN_ALREADY_ACTIVE,
+  ],
+  [
+    new ApiError(400, 'GRAPH_INVALID', 'private diagnostic'),
+    messages.MessageBranch.refused.GRAPH_INVALID,
+  ],
+  [
+    new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'),
+    messages.MessageBranch.refused.REVISION_CONFLICT,
+  ],
+  [new ApiError(400, 'POLICY_ERROR', 'private diagnostic'), messages.Refusal.other],
   [
     new ApiError(404, 'TARGET_NOT_FOUND', 'private diagnostic'),
     messages.Failure.code.TARGET_NOT_FOUND,

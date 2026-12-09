@@ -444,7 +444,7 @@ function branchStatus(): GitStatus {
   };
 }
 
-it('the branch section creates a branch, fetches and pushes the current branch', async () => {
+it('the branch section creates a branch and fetches, and holds no ordinary push', async () => {
   sessionStorage.clear();
   documents.value = {};
   const gitStatus = vi.fn(async () => branchStatus());
@@ -475,11 +475,12 @@ it('the branch section creates a branch, fetches and pushes the current branch',
     'session',
     expect.objectContaining({ kind: 'fetch', remote: 'origin' }),
   );
-  await act(async () => control(f.container, 'Git.push')[0]?.click());
-  expect(gitChange).toHaveBeenLastCalledWith(
-    'session',
-    expect.objectContaining({ kind: 'push', remote: 'origin', branch: 'feature', runHooks: true }),
+  const inside = [...(f.container.querySelector('details')?.querySelectorAll('button') ?? [])].map(
+    (button) => button.textContent,
   );
+  expect(inside).toContain('Git.fetch');
+  for (const label of ['Git.push', 'Git.pushCount', 'Git.publish'])
+    expect(inside).not.toContain(label);
   // No force, reset or clean controls exist.
   expect(f.container.textContent).not.toMatch(/force|reset|clean/i);
 });
@@ -648,7 +649,7 @@ it('draws no rewritten-history push unless the server says the branch is eligibl
       binding: vi.fn(async () => ({ trusted: true })),
     });
     await settled();
-    expect(control(f.container, 'Git.push')).toHaveLength(1);
+    expect(control(f.container, 'Git.pushCount')).toHaveLength(1);
     expect(control(f.container, 'Git.pushRewritten')).toHaveLength(0);
     for (const cleanup of cleanups.splice(0)) await cleanup();
   }
@@ -670,6 +671,7 @@ it('asks before replacing the remote history, keeps it by default and pushes exa
   );
   const f = await mount({ gitStatus, gitChange, binding: vi.fn(async () => ({ trusted: true })) });
   await settled();
+  expect(control(f.container, 'Git.pushCount')).toHaveLength(0);
   await act(async () => control(f.container, 'Git.pushRewritten')[0]?.click());
   const dialog = document.querySelector('[role="dialog"]');
   expect(dialog?.textContent).toContain('Git.rewritten.title');
