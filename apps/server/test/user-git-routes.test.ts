@@ -1255,7 +1255,16 @@ it('merges only the observed checked session push and leaves branch deletion to 
             statusCheckRollup: [{ conclusion: outcome, status: 'COMPLETED' }],
             updatedAt: '2026-01-01T00:00:00Z',
           };
-          return { code: 0, stdout: JSON.stringify(args[1] === 'list' ? [pr] : pr) };
+          const other = {
+            ...pr,
+            number: number + 1,
+            url: 'https://github.com/acme/widgets/pull/15',
+            baseRefName: 'release',
+            updatedAt: '2025-12-01T00:00:00Z',
+          };
+          const response =
+            args[1] === 'list' ? [pr, other] : args[2] === String(other.number) ? other : pr;
+          return { code: 0, stdout: JSON.stringify(response) };
         }
         if (args.includes('PUT')) {
           writes.push(args);
@@ -1350,6 +1359,14 @@ it('merges only the observed checked session push and leaves branch deletion to 
       .trim(),
   ).toBe(head);
   expect.soft(await view()).toMatchObject({ mergeTarget: target });
+  expect(
+    await request('merge', 'different_pr', {
+      ...target,
+      number: number + 1,
+      base: { branch: 'release', commit: base },
+    }),
+  ).toMatchObject({ status: 409, body: { error: { reason: 'pr_changed' } } });
+  expect(writes).toEqual([]);
   outcome = 'FAILURE';
   expect
     .soft((await request('merge', 'red')).body)

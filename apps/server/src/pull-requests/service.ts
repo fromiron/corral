@@ -299,25 +299,9 @@ export class PullRequestService {
         return (await ahead()) > 0
           ? { ...listed, branch: local.branch }
           : { kind: 'hidden', reason: 'nothing_to_open', branch: local.branch };
-      let prs = listed.prs;
-      if (!listed.complete) {
-        const missing = [
-          ...new Set(
-            [this.identified.get(sessionId), this.deps.watched?.(sessionId)]
-              .filter(
-                (known): known is { branch: string; number: number } =>
-                  known?.branch === local.branch && !prs.some((pr) => pr.number === known.number),
-              )
-              .map((known) => known.number),
-          ),
-        ];
-        for (const number of missing) {
-          const direct = await this.viewNumber(local, number);
-          if (typeof direct !== 'string' && 'kind' in direct)
-            return { ...direct, branch: local.branch };
-          if (direct !== 'missing') prs = [direct, ...prs];
-        }
-      }
+      const branchPrs = await this.includeKnownBranchPrs(sessionId, local, listed);
+      if (!('prs' in branchPrs)) return { ...branchPrs, branch: local.branch };
+      const { prs } = branchPrs;
       const current = await this.local(sessionId);
       if ('kind' in current) return current;
       if (
@@ -457,10 +441,16 @@ export class PullRequestService {
       local.branch !== target.head.branch
     )
       return prFailure('REVISION_CONFLICT', 'branch_moved');
-    const pr = await this.viewNumber(local, target.number);
-    if (pr === 'missing') return prFailure('REVISION_CONFLICT', 'pr_changed');
-    if ('kind' in pr) return prFailure('PULL_REQUEST_READ_FAILED', pr.kind);
+    const listed = await this.list(local, 'all');
+    if (!('prs' in listed)) return prFailure('PULL_REQUEST_READ_FAILED', listed.kind);
+    const branchPrs = await this.includeKnownBranchPrs(sessionId, local, listed);
+    if (!('prs' in branchPrs)) return prFailure('PULL_REQUEST_READ_FAILED', branchPrs.kind);
+    const pr =
+      action === 'merge'
+        ? this.chosen(sessionId, local.branch, branchPrs.prs)
+        : branchPrs.prs.find((row) => row.number === target.number);
     if (
+      pr?.number !== target.number ||
       pr.headRefName !== target.head.branch ||
       pr.headRefOid !== target.head.commit ||
       pr.baseRefName !== target.base.branch ||
@@ -549,6 +539,26 @@ export class PullRequestService {
     if (result.code !== 0) return mutationFailure(result);
     this.remote.delete(sessionId);
     return { ok: true, value: { number: pr.number, branch: local.branch } };
+  }
+
+  private async includeKnownBranchPrs(
+    sessionId: string,
+    local: Local,
+    listed: { prs: RawPr[]; complete: boolean },
+  ): Promise<{ prs: RawPr[] } | Failure> {
+    if (listed.complete) return listed;
+    const prs = [...listed.prs];
+    const missing = new Set<number>();
+    for (const known of [this.identified.get(sessionId), this.deps.watched?.(sessionId)])
+      if (known?.branch === local.branch && !prs.some((pr) => pr.number === known.number))
+        missing.add(known.number);
+    for (const number of missing) {
+      const direct = await this.viewNumber(local, number);
+      if (direct === 'missing') continue;
+      if ('kind' in direct) return direct;
+      prs.unshift(direct);
+    }
+    return { prs };
   }
 
   private chosen(sessionId: string, branch: string, prs: readonly RawPr[]) {
