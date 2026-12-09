@@ -63,7 +63,13 @@ const sealed = (round: Round) =>
   Boolean(round.blind) && round.answers.some((answer) => UNSETTLED.has(answer.status));
 const nextFrame = (work: () => void) => requestAnimationFrame(work);
 
-export function MeetingPage({ session }: { session: WorkSession }) {
+export function MeetingPage({
+  session,
+  onDisplayedAnswers,
+}: {
+  session: WorkSession;
+  onDisplayedAnswers?: (runIds: string[]) => void;
+}) {
   const services = useServices();
   const { meetings } = services;
   const t = useTranslations('Meetings');
@@ -125,12 +131,25 @@ export function MeetingPage({ session }: { session: WorkSession }) {
       const next = await meetings.view(sessionId);
       if (requestId !== refreshId.current) return;
       setView(next);
+      if (next && onDisplayedAnswers) {
+        onDisplayedAnswers(
+          next.rounds.flatMap((round) =>
+            sealed(round)
+              ? []
+              : round.answers.flatMap((answer) =>
+                  answer.runId && (answer.status === 'answered' || answer.status === 'failed')
+                    ? [answer.runId]
+                    : [],
+                ),
+          ),
+        );
+      }
       setLoadError(next ? '' : t('loadFailed'));
     } catch (failure) {
       if (requestId !== refreshId.current) return;
       setLoadError(failure instanceof Error ? failure.message : t('loadFailed'));
     }
-  }, [meetings, sessionId, t]);
+  }, [meetings, sessionId, t, onDisplayedAnswers]);
   useEffect(() => {
     void refresh();
     return () => {

@@ -3472,14 +3472,15 @@
       "setup": "Runs the setup command first",
       "lastTime": "last time {duration}",
       "needsRepo": "Needs a trusted Git repository.",
-      "direct": "Read only",
+      "direct": "Source folder",
       "making": "Making the worktree…",
       "openOutput": "Open output",
       "tryAgain": "Try again",
-      "sendReadOnly": "Send read only",
       "createFailed": "Couldn't make the worktree: {message}",
       "setupFailed": "{reason, select, command_failed {The setup command failed (exit {code}).} command_timeout {The setup command ran past 30 minutes.} stopped {Setup was stopped.} trust_revoked {Setup stopped when trust was turned off.} launch_failed {The setup command could not start.} other {Setup did not finish.}}",
-      "removeFailed": "Couldn't take away the worktree: {message}"
+      "removeFailed": "Couldn't take away the worktree: {message}",
+      "directHint": "Works in the project source folder itself. File tools only read it; commands can change it.",
+      "sendDirect": "Send to the source folder"
     },
     "attachmentHash": "Content hash (SHA-256)",
     "sendAs": {
