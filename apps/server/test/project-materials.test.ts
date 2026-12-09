@@ -1,5 +1,5 @@
-import { ChildProcess, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -96,6 +96,22 @@ it('returns the destination refusal over HTTP before creating a clone operation'
       },
     });
     expect(accepted.statusCode).toBe(200);
+    const changed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/project-clones',
+      payload: {
+        commandId: 'not_found',
+        source: join(root, 'absent'),
+        destination: join(root, 'other'),
+      },
+    });
+    expect(changed.statusCode).toBe(409);
+    expect(changed.json().error).toEqual({
+      code: 'IDEMPOTENCY_CONFLICT',
+      message: expect.any(String),
+    });
+    expect(changed.body).not.toContain(root);
+    expect(existsSync(join(root, 'other'))).toBe(false);
     await vi.waitFor(
       async () => {
         const [operation] = (await app.inject('/api/v1/project-clones')).json().operations;
@@ -177,6 +193,31 @@ it.each([
     expect(new ProjectClones(root).get(operation.id).error).toEqual(result.error);
   },
 );
+
+it('reports a vanished clone working directory when spawning the installed Git returns ENOENT', async () => {
+  const root = temp();
+  const parent = mkdtempSync(join(root, 'destination-'));
+  const store = new ProjectClones(root, {
+    spawn(executable, args = [], options = {}) {
+      renameSync(parent, parent + '-moved');
+      return spawn(executable, args, options);
+    },
+  });
+  const op = store.start({
+    commandId: 'vanished',
+    source: join(root, 'local-source'),
+    destination: join(parent, 'copy'),
+  });
+  const failed = await store.wait(op.id);
+  expect(failed).toMatchObject({
+    state: 'failed',
+    error: {
+      code: 'GIT_CLONE_DESTINATION_UNWRITABLE',
+      detail: { phase: 'clone', exitCode: null, diagnostic: 'ENOENT' },
+    },
+  });
+  expect(JSON.stringify(failed.error)).not.toContain(parent);
+});
 
 it('distinguishes an unavailable Git executable and a timed-out process from a person cancelling', async () => {
   const root = temp();

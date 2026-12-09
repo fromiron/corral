@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
@@ -51,10 +52,17 @@ function gitFailure(
   phase: ClonePhase,
   exitCode: number | null,
   stderr: string,
+  cwd: string,
   spawnError?: string,
 ): GitCloneFailure {
-  if (spawnError === 'ENOENT')
-    return { code: 'GIT_NOT_INSTALLED', detail: { phase, exitCode, diagnostic: 'ENOENT' } };
+  if (spawnError === 'ENOENT' || spawnError === 'ENOTDIR') {
+    const missingGit =
+      spawnError === 'ENOENT' && statSync(cwd, { throwIfNoEntry: false })?.isDirectory();
+    return {
+      code: missingGit ? 'GIT_NOT_INSTALLED' : 'GIT_CLONE_DESTINATION_UNWRITABLE',
+      detail: { phase, exitCode, diagnostic: spawnError },
+    };
+  }
   for (const [code, pattern] of gitDiagnostics) {
     const diagnostic = pattern.exec(stderr)?.slice(1).find(Boolean);
     if (diagnostic) return { code, detail: { phase, exitCode, diagnostic } };
@@ -62,14 +70,16 @@ function gitFailure(
   return { code: 'GIT_CLONE_FAILED', detail: { phase, exitCode, diagnostic: '[redacted]' } };
 }
 
-export class CloneDestinationError extends Error {
-  readonly code: 'GIT_CLONE_DESTINATION_EXISTS' | 'GIT_CLONE_DESTINATION_UNWRITABLE';
-  constructor(code: CloneDestinationError['code']) {
-    super(
-      code === 'GIT_CLONE_DESTINATION_EXISTS'
-        ? 'The destination already exists. Choose a new folder.'
-        : 'The destination folder could not be created. Choose a writable parent folder.',
-    );
+const cloneRefusals = {
+  GIT_CLONE_DESTINATION_EXISTS: 'The destination already exists. Choose a new folder.',
+  GIT_CLONE_DESTINATION_UNWRITABLE:
+    'The destination folder could not be created. Choose a writable parent folder.',
+  IDEMPOTENCY_CONFLICT: 'This command was already used for another clone.',
+};
+export class CloneRequestError extends Error {
+  readonly code: keyof typeof cloneRefusals;
+  constructor(code: CloneRequestError['code']) {
+    super(cloneRefusals[code]);
     this.code = code;
   }
 }
@@ -80,7 +90,7 @@ function reserveDestination(path: string) {
     mkdirSync(destination);
     return destination;
   } catch (error) {
-    throw new CloneDestinationError(
+    throw new CloneRequestError(
       (error as NodeJS.ErrnoException).code === 'EEXIST'
         ? 'GIT_CLONE_DESTINATION_EXISTS'
         : 'GIT_CLONE_DESTINATION_UNWRITABLE',
@@ -174,8 +184,7 @@ export class ProjectClones {
     const requestHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
     const previous = this.operations.find((item) => item.commandId === input.commandId);
     if (previous) {
-      if (previous.requestHash !== requestHash)
-        throw new Error('This command was already used for another clone.');
+      if (previous.requestHash !== requestHash) throw new CloneRequestError('IDEMPOTENCY_CONFLICT');
       return cloneView(previous);
     }
     validateSource(input.source);
@@ -294,11 +303,18 @@ export class ProjectClones {
       env.GIT_CONFIG_NOSYSTEM = '1';
       env.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? 'NUL' : '/dev/null';
     }
-    const child = this.deps.spawn(
-      'git',
-      ['-c', `core.hooksPath=${this.template}`, '-c', 'core.fsmonitor=false', ...args],
-      { cwd: dirname(op.destination), env, windowsHide: true },
-    );
+    const cwd = dirname(op.destination);
+    let child: ChildProcess;
+    try {
+      child = this.deps.spawn(
+        'git',
+        ['-c', `core.hooksPath=${this.template}`, '-c', 'core.fsmonitor=false', ...args],
+        { cwd, env, windowsHide: true },
+      );
+    } catch (error) {
+      op.error = gitFailure(phase, null, '', cwd, (error as NodeJS.ErrnoException).code);
+      return false;
+    }
     owner.child = child;
     op.cleanupConfirmed = false;
     this.persist();
@@ -333,7 +349,7 @@ export class ProjectClones {
     op.error =
       owner.stop === 'timeout'
         ? { code: 'GIT_CLONE_TIMEOUT' }
-        : gitFailure(phase, code, stderr, spawnError);
+        : gitFailure(phase, code, stderr, cwd, spawnError);
     return false;
   }
   cancel(id: string) {

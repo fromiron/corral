@@ -1,4 +1,10 @@
-import type { AgentHost, AgentSettlement, CorralDefinition, RunCommand } from '@corral/contracts';
+import type {
+  AgentHost,
+  AgentSettlement,
+  AgentStartInput,
+  CorralDefinition,
+  RunCommand,
+} from '@corral/contracts';
 import {
   collaborationCorral,
   FakeClock,
@@ -39,6 +45,7 @@ function controlled(
 ) {
   const clock = new FakeClock();
   const hosts = new Map<string, AgentHost>();
+  const starts = new Map<string, AgentStartInput>();
   const coordinator = new Coordinator({
     ...extra,
     clock,
@@ -47,6 +54,7 @@ function controlled(
     agents: {
       async start(input, host) {
         hosts.set(input.executionId, host);
+        starts.set(input.executionId, input);
         let finish!: (result: AgentSettlement) => void;
         const settlement = new Promise<AgentSettlement>((resolve) => {
           finish = resolve;
@@ -81,6 +89,7 @@ function controlled(
     coordinator,
     runId,
     hosts,
+    starts,
     send,
     projection: () => coordinator.getSnapshot(runId).projection,
   };
@@ -393,6 +402,145 @@ describe('Reins integration counterexamples', () => {
     await waiting;
     await drain();
     expect(s.projection().status).toBe('cancelled');
+  });
+
+  it('restarts with the original inputs or an added instruction and replays each receipt once', async () => {
+    const store = new InMemoryRunStore();
+    const s = controlled(collaborationCorral(), { store });
+    await drain();
+    const parentId = required(s.projection().executionOrder[0]);
+    const parent = required(s.hosts.get(parentId));
+    await parent.invokeTool({
+      name: 'spawn_subagents',
+      args: { tasks: [{ targetNodeId: 'helper', brief: 'Original assignment' }] },
+    });
+    await drain();
+    const first = required(
+      [...s.starts.values()].find((input) => input.assignment.kind === 'delegated'),
+    );
+    const waiting = parent.invokeTool({ name: 'await_tasks', args: { taskIds: [first.taskId] } });
+    await drain();
+    let previous = first;
+    for (const [index, instruction] of [
+      undefined,
+      'Use the private follow-up',
+      undefined,
+    ].entries()) {
+      const text = 'Draft from attempt ' + previous.attemptNo;
+      const written = await required(s.hosts.get(previous.executionId)).invokeTool({
+        name: 'write_artifact',
+        args: { text },
+      });
+      if (!written.ok) throw new Error(written.error.message);
+      const cancelled = s.send(
+        'cancel',
+        { scope: { kind: 'execution', executionId: previous.executionId }, reason: 'Stop' },
+        'cancel_' + index,
+      );
+      expect(cancelled).toMatchObject({
+        status: 'accepted',
+        commandType: 'cancel',
+        target: 'execution:' + previous.executionId,
+      });
+      await drain();
+      expect(s.coordinator.getReceipt(s.runId, cancelled.commandId)).toMatchObject({
+        status: 'applied',
+        commandType: 'cancel',
+        target: cancelled.target,
+      });
+      const command = {
+        schemaVersion: '0.1',
+        runId: s.runId,
+        commandId: 'restart_' + index,
+        type: 'restart_task',
+        expectedControlRevision: s.projection().controlRevision,
+        payload: {
+          taskId: first.taskId,
+          previousExecutionId: previous.executionId,
+          ...(instruction ? { instruction } : {}),
+        },
+      } as const;
+      const receipt = s.coordinator.submit(command);
+      expect(receipt).toMatchObject({
+        status: 'applied',
+        target: 'task:' + first.taskId,
+        restartInstructionAdded: !!instruction,
+      });
+      expect(s.coordinator.submit(command)).toEqual(receipt);
+      await drain();
+      const active = required(
+        s.starts.get(required(s.projection().tasks[first.taskId]?.activeExecutionId)),
+      );
+      expect(active.attemptNo).toBe(index + 2);
+      expect(active.assignment).toEqual(first.assignment);
+      expect(active.inputs.filter((input) => input.name === 'previous_attempt_result')).toEqual([
+        {
+          name: 'previous_attempt_result',
+          kind: 'explicit_version',
+          artifactVersionId: written.result.artifactVersionId,
+          text,
+        },
+      ]);
+      expect(
+        active.inputs
+          .filter((input) => input.name === 'restart_instruction')
+          .map((input) => input.text),
+      ).toEqual(instruction ? [instruction] : []);
+      if (!instruction)
+        expect(active.inputs.filter((input) => input.name !== 'previous_attempt_result')).toEqual(
+          first.inputs,
+        );
+      const history = store
+        .readEvents(s.runId, 0)
+        .filter((e) => e.commandId === command.commandId && e.type === 'task.attempt_assigned');
+      expect(history).toHaveLength(1);
+      expect(history[0]).toMatchObject({
+        payload: { executionId: active.executionId, restartInstructionAdded: !!instruction },
+      });
+      if (instruction) expect(JSON.stringify([receipt, history])).not.toContain(instruction);
+      previous = active;
+    }
+    s.send('cancel', { scope: { kind: 'run' }, reason: 'Done' }, 'cleanup');
+    await waiting;
+  });
+
+  it('keeps the requested execution on refused cancellation and its durable receipt', async () => {
+    const s = controlled(collaborationCorral());
+    await drain();
+    const id = required(s.projection().executionOrder[0]);
+    const command = {
+      schemaVersion: '0.1',
+      runId: s.runId,
+      commandId: 'stale_cancel',
+      type: 'cancel',
+      payload: { scope: { kind: 'execution', executionId: id }, reason: 'Stop' },
+      expectedControlRevision: s.projection().controlRevision + 1,
+    } as const;
+    const receipt = s.coordinator.submit(command);
+    expect(receipt).toMatchObject({
+      commandType: 'cancel',
+      status: 'rejected',
+      target: 'execution:' + id,
+      error: { code: 'STALE_CONTROL_REVISION' },
+    });
+    expect(s.coordinator.getReceipt(s.runId, command.commandId)).toEqual(receipt);
+    expect(s.coordinator.submit(command)).toEqual(receipt);
+    const other = {
+      ...command,
+      payload: { ...command.payload, scope: { kind: 'execution', executionId: 'another' } },
+    } as const;
+    expect(s.coordinator.submit(other)).toMatchObject({
+      commandType: 'cancel',
+      target: 'execution:another',
+      error: { code: 'IDEMPOTENCY_CONFLICT' },
+    });
+    expect(s.coordinator.submit({ ...command, runId: 'unknown' })).toMatchObject({
+      commandType: 'cancel',
+      target: 'execution:' + id,
+      error: { code: 'TARGET_NOT_FOUND' },
+    });
+    s.send('cancel', { scope: { kind: 'run' }, reason: 'Done' }, 'cleanup');
+    await drain();
   });
 
   it('approving a paused final output keeps the run paused until explicit resume', async () => {
