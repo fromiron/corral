@@ -1,9 +1,10 @@
+import { ApiError } from '@corral/client';
 import { useState, useSyncExternalStore } from 'react';
 
 export type Read<T> =
   | { state: 'loading'; value?: T }
   | { state: 'ready'; value: T }
-  | { state: 'failed'; message: string; value?: T };
+  | { state: 'failed'; message: string; error?: ApiError; value?: T };
 
 interface Source<T> {
   key: string;
@@ -43,6 +44,7 @@ function source<T>(
               settle({
                 state: 'failed',
                 message: cause instanceof Error ? cause.message : String(cause),
+                ...(cause instanceof ApiError ? { error: cause } : {}),
                 ...kept(previous),
               }),
           );

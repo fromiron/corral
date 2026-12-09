@@ -3790,6 +3790,12 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').RunIntegrationReceipt> {
     return this.send(`${this.s(sessionId)}/integrations/${encodeURIComponent(id)}`);
   }
+  runIntegrationRevert?(
+    sessionId: string,
+    operationId: string,
+  ): Promise<import('@corral/contracts').RunIntegrationRevert> {
+    return this.send(`${this.s(sessionId)}/integrations/${encodeURIComponent(operationId)}/revert`);
+  }
   revertRunIntegration?(
     sessionId: string,
     id: string,
