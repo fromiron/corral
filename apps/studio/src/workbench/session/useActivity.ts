@@ -8,8 +8,10 @@ import {
 import {
   agentName,
   executionPresence,
+  executionViewPresence,
   executionWatching,
   type Presence,
+  projectionPresence,
   type RunSessionState,
   type RunSessionStore,
   runPresence,
@@ -23,6 +25,7 @@ import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { createStore } from 'zustand/vanilla';
 import { useServices } from '../../services.tsx';
+import { executionPlace } from '../composerIntent.ts';
 import { useWorkFlowShownBeside } from '../shownRunView.ts';
 import { currentAgentExecutions, toolRows } from '../widgets/selectors.ts';
 import { type ChatWidgetModel, useChatWidget } from '../widgets/useChatWidgets.tsx';
@@ -36,9 +39,9 @@ import { useSessionConnection } from './SessionConnection.tsx';
 /** A role of the run: one current execution still open. */
 export interface ActivityRole {
   id: string;
-  /** Its step's name; beside another open one of that name, its place too, as the send menu says. */
+  /** Its step's name; beside another open one of that name, its task too, as the send menu says. */
   name: string;
-  /** The end of `name` that is its place (" · #2"), when another open one has its name. */
+  /** The end of `name` that tells it apart (" · Sources"), when another open one has its name. */
   place?: string;
   presence: Presence;
   /** What it does now, named as the work log names it; null when no exact step is known. */
@@ -309,8 +312,7 @@ function rolesOf(
     definition?.nodes.find((item) => item.id === execution.nodeId)?.label ?? execution.nodeId;
   return open.map((execution) => {
     const name = nameOf(execution);
-    // Told apart as the send menu tells them: by their place in the run.
-    const shared = open.filter((other) => nameOf(other) === name).length > 1;
+    const peers = open.filter((other) => nameOf(other) === name).map((other) => other.executionId);
     const running = toolRows(
       calls
         .filter((call) => call.executionId === execution.executionId)
@@ -323,7 +325,7 @@ function rolesOf(
     )
       .filter((row) => row.tone === 'running')
       .at(-1);
-    const presence = executionPresence({ status: execution.status });
+    const presence = executionViewPresence(execution, projection);
     const target =
       running && !awaited.has(running.id) ? toolTarget(args.get(running.id) ?? {}) : null;
     const activity = presence.detailKey
@@ -331,9 +333,8 @@ function rolesOf(
       : running && target
         ? `${toolName(running.name)} · ${target}`
         : null;
-    const place = shared
-      ? ` · #${projection.executionOrder.indexOf(execution.executionId) + 1}`
-      : null;
+    const place =
+      peers.length > 1 ? ` · ${executionPlace(projection, execution.executionId, peers)}` : null;
     return {
       id: execution.executionId,
       name: place ? `${name}${place}` : name,
@@ -592,14 +593,7 @@ export function useActivity({
   const run: ActivityInput['run'] = projection
     ? {
         runId: projection.runId,
-        presence: runPresence(
-          projection,
-          Object.values(projection.executions),
-          interactions.map((item, order) => ({
-            kind: item.kind === 'approval' ? 'approval' : 'question',
-            order,
-          })),
-        ),
+        presence: projectionPresence(projection, state.events),
         live: true,
         lead: projection.executionOrder[0] ?? null,
         roles: roles.length,

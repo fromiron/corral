@@ -72,10 +72,10 @@ it.each(['en', 'ko'] as const)(
   },
 );
 
-// Two open executions of one role are told apart by their place at the name's end (" · #2"): the
-// name before it shortens, the place never does, and the parts joined are the whole name.
+// Two open executions of one role are told apart by what stands at the name's end (the task's
+// name, or " · #2"): both parts shorten, neither below its floor, and joined they are the whole name.
 it.each(['en', 'ko'] as const)(
-  'keeps the place that tells same-role rows apart whole (%s)',
+  'keeps what tells same-role rows apart from vanishing (%s)',
   (locale) => {
     const messages = locale === 'en' ? en : ko;
     show(
@@ -97,8 +97,7 @@ it.each(['en', 'ko'] as const)(
       expect(base?.querySelector('.truncate')).toHaveClass('min-w-0', 'truncate');
       expect(base?.querySelector('.truncate')?.textContent).toBe('Planner');
       expect(place?.textContent).toBe(` · #${index + 2}`);
-      expect(place).toHaveClass('shrink-0');
-      expect(place).not.toHaveClass('truncate');
+      expect(place?.querySelector('[data-floor]')).toHaveAttribute('data-floor', `#${index + 2}`);
       expect(
         within(row).getByRole('button', {
           name: messages.Activity.viewRole.replace('{name}', full),
@@ -198,7 +197,7 @@ it.each([
   // its place (it keeps its automatic minimum).
   const name = row.querySelector('[title="plan · #2"]') as HTMLElement;
   expect(name).not.toHaveClass('min-w-0');
-  expect(name.lastElementChild).toHaveClass('shrink-0');
+  expect(name.lastElementChild?.querySelector('[data-floor]')).toHaveAttribute('data-floor', '#2');
   // The name shortens first, down to a floor of its first letters; then the words shorten.
   expect(name.firstElementChild).toHaveAttribute('data-floor', 'plan');
   // The floor: a copy of the name from data-floor, capped at 3em, sizing the grid's minimum.

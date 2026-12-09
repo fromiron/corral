@@ -1,5 +1,5 @@
 import { executionCancellable, type RunSessionStore, taskRestartable } from '@corral/react';
-import { Button, CancelExecutionButton } from '@corral/react/components';
+import { Button, CancelExecutionButton, RestartTaskButton } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 
@@ -9,6 +9,7 @@ export function ExecutionControls({
   name,
   steer,
   cancel,
+  restart,
   onSteer,
 }: {
   session: RunSessionStore;
@@ -16,10 +17,10 @@ export function ExecutionControls({
   name: string;
   steer: boolean;
   cancel: boolean;
+  restart: boolean;
   onSteer: () => void;
 }) {
   const m = useTranslations('RunMonitor');
-  const t = useTranslations('Reins');
   const restartable = useStore(session, (state) => taskRestartable(state.projection, executionId));
   const cancellable = useStore(
     session,
@@ -28,18 +29,21 @@ export function ExecutionControls({
   if (!steer && !restartable && !cancellable) return null;
   return (
     <div data-execution-controls className="flex flex-wrap items-center gap-2">
-      {steer ? (
-        <Button variant="primary" onClick={onSteer}>
+      {steer || restartable ? (
+        <Button variant={steer ? 'primary' : 'tertiary'} onClick={onSteer}>
           {m('steer')}
         </Button>
       ) : null}
       {cancellable ? (
         <CancelExecutionButton session={session} executionId={executionId} name={name} />
       ) : null}
-      {restartable ? (
-        <Button variant="primary" onClick={onSteer}>
-          {t('restart')}
-        </Button>
+      {restart ? (
+        <RestartTaskButton
+          session={session}
+          executionId={executionId}
+          name={name}
+          saidClassName="basis-full"
+        />
       ) : null}
     </div>
   );

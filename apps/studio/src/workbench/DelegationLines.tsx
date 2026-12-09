@@ -14,6 +14,7 @@ import {
   cn,
   focusRing,
   fontWeights,
+  RestartTaskButton,
   Tooltip,
 } from '@corral/react/components';
 import { ArrowUpRight, GitBranch } from '@corral/react/icons';
@@ -25,7 +26,6 @@ import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
 import { captureDelegationReturn, rememberDelegationReturn } from './delegationReturn.ts';
 import { PresenceMark } from './PresenceMark.tsx';
-import { revealPendingTray, useTrayStore } from './session/pendingTrayState.ts';
 
 const SHOWN = 5;
 const LINE = 'flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm text-caption';
@@ -59,8 +59,6 @@ export function DelegationLines({
 }) {
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
-  const tr = useTranslations('Reins');
-  const tray = useTrayStore();
   const linked = useContext(DelegationNavigation).filter(
     (child) => child.parentSessionId === sessionId && child.delegationOrigin.sourceRunId === runId,
   );
@@ -79,7 +77,10 @@ export function DelegationLines({
     <ul className="flex min-w-0 flex-col">
       {shown.map((delegation) => {
         const execution = projection.executions[delegation.executionId];
-        const presence = execution ? executionViewPresence(execution) : null;
+        const presence = execution ? executionViewPresence(execution, projection) : null;
+        const restartable = Boolean(
+          session && execution && taskRestartable(projection, execution.executionId),
+        );
         const state = presence
           ? [tp(presence.labelKey), presence.detailKey ? tp(presence.detailKey) : null]
               .filter(Boolean)
@@ -120,7 +121,7 @@ export function DelegationLines({
             className={cn(
               'group/line flex min-w-0 items-center gap-x-2',
               (canOpen || children.length > 0) && 'min-h-(--control-height-compact)',
-              children.length > 1 && 'flex-wrap',
+              (children.length > 1 || restartable) && 'flex-wrap',
             )}
           >
             <Tooltip content={state} side="right">
@@ -204,17 +205,15 @@ export function DelegationLines({
                 className={cn('size-6 shrink-0', REVEALED)}
               />
             ) : null}
-            {execution && taskRestartable(projection, execution.executionId) ? (
-              <Button
-                type="button"
+            {session && execution && restartable ? (
+              <RestartTaskButton
+                session={session}
+                executionId={execution.executionId}
+                name={task}
                 size="compact"
-                variant="tertiary"
                 className="h-6 shrink-0"
-                aria-label={tr('restartNamed', { name: task })}
-                onClick={() => revealPendingTray(tray, sessionId, runId, execution.executionId)}
-              >
-                {tr('restart')}
-              </Button>
+                saidClassName="order-last basis-full pb-1 pl-4.5"
+              />
             ) : null}
             {canOpen &&
             execution &&

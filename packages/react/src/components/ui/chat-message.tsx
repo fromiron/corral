@@ -80,7 +80,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(
         )}
         {(showTime || actions != null || status != null) && (
           // Meta row: always rendered so its height is reserved. The time and actions are
-          // hidden until the message is hovered or an action is focused; the status after them
+          // hidden until hover, focus on an action, or focus on a container; the status after them
           // is always shown, on the same one line, at its end. With a status the hidden part
           // also gives up its width, so the status has the row's room until it is revealed; the
           // row keeps one control line's height either way.
@@ -101,12 +101,14 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(
                     'opacity-0 pointer-events-none transition-opacity duration-160',
                     'group-hover/message:opacity-100 group-hover/message:pointer-events-auto',
                     'group-focus-within/message:opacity-100 group-focus-within/message:pointer-events-auto',
+                    'in-focus-visible:opacity-100 in-focus-visible:pointer-events-auto',
                   ],
                   !isTouch &&
                     status != null && [
                       'max-w-0 overflow-hidden',
                       'group-hover/message:max-w-none group-hover/message:overflow-visible',
                       'group-focus-within/message:max-w-none group-focus-within/message:overflow-visible',
+                      'in-focus-visible:max-w-none in-focus-visible:overflow-visible',
                     ],
                 )}
               >

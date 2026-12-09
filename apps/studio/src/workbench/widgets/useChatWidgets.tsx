@@ -7,7 +7,9 @@ import {
   type SessionEntry,
 } from '@corral/core';
 import {
+  type ExecutionAwaits,
   estimateRunCost,
+  executionAwaits,
   type Presence,
   projectionPresence,
   type RunCostEstimate,
@@ -83,7 +85,7 @@ export interface ChatWidgetModel {
   changeDeletions: number | null;
   agents: { total: number; working: number; waiting: number; failed: number } | null;
   /** Current attempts only; the execution view retains retry history. */
-  agentRows: { id: string; name: string; status: ExecutionStatus }[];
+  agentRows: { id: string; name: string; status: ExecutionStatus; awaits?: ExecutionAwaits }[];
   tools: { id: string; name: string; tone: string }[];
   results: { id: string; label: string; name: string; madeBy: string | null }[];
   environment: 'simulated' | 'restricted' | null;
@@ -611,11 +613,16 @@ function useChatWidgetState(
     changeAdditions: changes?.kind === 'count' ? changes.additions : null,
     changeDeletions: changes?.kind === 'count' ? changes.deletions : null,
     agents,
-    agentRows: currentAgents.map((execution) => ({
-      id: execution.executionId,
-      name: execution.roleName,
-      status: execution.status,
-    })),
+    agentRows: currentAgents.map((execution) => {
+      const known = projection?.executions[execution.executionId];
+      const awaits = projection && known ? executionAwaits(projection, known) : undefined;
+      return {
+        id: execution.executionId,
+        name: execution.roleName,
+        status: execution.status,
+        ...(awaits ? { awaits } : {}),
+      };
+    }),
     tools,
     results: resultItems,
     environment: simulated ? 'simulated' : restricted ? 'restricted' : null,

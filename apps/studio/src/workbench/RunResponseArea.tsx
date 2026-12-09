@@ -1,5 +1,5 @@
 import { pendingInteractions } from '@corral/core';
-import { type RunSessionStore, restartableTasks } from '@corral/react';
+import type { RunSessionStore } from '@corral/react';
 import {
   ApprovalPanel,
   Button,
@@ -8,7 +8,6 @@ import {
   isContinueDecision,
   RequestAreaContext,
   RequestRunContext,
-  RestartCancelledTasks,
   SecretRequestCard,
 } from '@corral/react/components';
 import { type ReactNode, type Ref, useContext } from 'react';
@@ -37,7 +36,6 @@ export function RunResponseArea({
   onRespond,
   sessionId,
   secretsShown = true,
-  onStopRun,
 }: {
   session: RunSessionStore;
   onOpenArtifact: (artifactVersionId: string) => void;
@@ -50,18 +48,13 @@ export function RunResponseArea({
   onRespond?: () => void;
   sessionId?: string | null;
   secretsShown?: boolean;
-  onStopRun?: (() => void) | undefined;
 }) {
   const tp = useTranslations('Presence');
   const m = useTranslations('RunMonitor');
   const runId = useStore(session, (s) => s.projection?.runId);
   // Where several runs' areas stand together (the tray), each is named by its run.
   const run = useContext(RequestRunContext);
-  const waiting = useStore(
-    session,
-    (s) =>
-      pendingInteractions(s.events, s.projection).length + restartableTasks(s.projection).length,
-  );
+  const waiting = useStore(session, (s) => pendingInteractions(s.events, s.projection).length);
   const onMergeInGit = useMergeInGit(runId, sessionId);
   const joinWaiting = useStore(session, (s) =>
     Object.values(s.projection?.approvals ?? {}).some(
@@ -99,10 +92,7 @@ export function RunResponseArea({
               </div>
             ) : null
           ) : (
-            <>
-              <ContinueDecisions session={session} />
-              <RestartCancelledTasks session={session} onStopRun={onStopRun} />
-            </>
+            <ContinueDecisions session={session} />
           )}
           {receipts && runId ? (
             <CommandReceipts session={session} target={`run:${runId}`} openOnly />

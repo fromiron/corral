@@ -2,6 +2,7 @@ import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } f
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { keepInput, keptInput } from '../keptInputs.ts';
+import { taskRestartable } from '../run/executionControl.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
 import { CancelExecutionButton } from './ExecutionCancel.tsx';
@@ -185,6 +186,8 @@ export function ReinsPanel({
 
   const execution = projection?.executions?.[target.executionId];
   const taskLabel = execution ? projection?.tasks?.[execution.taskId]?.label : null;
+  const restartable = taskRestartable(projection, target.executionId);
+  const ended = target.finished && !restartable;
 
   const compose =
     !target.finished || draft ? (
@@ -263,17 +266,19 @@ export function ReinsPanel({
         // When the instruction arrives and what it reaches sit beside the heading as chips.
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           {heading}
-          {(
-            [
-              ['delivery', 'deliveryValue'],
-              ['scope', 'scopeValue'],
-            ] as const
-          ).map(([name, value]) => (
-            <Badge key={name} data-reins-chip>
-              <span className="sr-only">{t(name)}: </span>
-              {t(value)}
-            </Badge>
-          ))}
+          {restartable
+            ? null
+            : (
+                [
+                  ['delivery', 'deliveryValue'],
+                  ['scope', 'scopeValue'],
+                ] as const
+              ).map(([name, value]) => (
+                <Badge key={name} data-reins-chip>
+                  <span className="sr-only">{t(name)}: </span>
+                  {t(value)}
+                </Badge>
+              ))}
         </div>
       ) : (
         heading
@@ -288,9 +293,7 @@ export function ReinsPanel({
               : target.executionId}
           </p>
           {compose}
-          {target.finished ? (
-            <p className="text-body text-muted-foreground">{t('finished')}</p>
-          ) : null}
+          {ended ? <p className="text-body text-muted-foreground">{t('finished')}</p> : null}
           {(projection?.directiveOrder ?? []).some(
             (id) => projection?.directives[id]?.targetExecutionId === target.executionId,
           ) ? (
@@ -308,15 +311,17 @@ export function ReinsPanel({
               <dd>
                 {target.nodeLabel} · execution {target.executionId}
               </dd>
-              <dt className="text-muted-foreground">{t('delivery')}</dt>
-              <dd>{t('deliveryValue')}</dd>
-              <dt className="text-muted-foreground">{t('scope')}</dt>
-              <dd>{t('scopeValue')}</dd>
+              {restartable ? null : (
+                <>
+                  <dt className="text-muted-foreground">{t('delivery')}</dt>
+                  <dd>{t('deliveryValue')}</dd>
+                  <dt className="text-muted-foreground">{t('scope')}</dt>
+                  <dd>{t('scopeValue')}</dd>
+                </>
+              )}
             </dl>
 
-            {target.finished ? (
-              <p className="text-caption text-muted-foreground">{t('finished')}</p>
-            ) : null}
+            {ended ? <p className="text-caption text-muted-foreground">{t('finished')}</p> : null}
           </div>
         </ExecutionSteering>
       )}

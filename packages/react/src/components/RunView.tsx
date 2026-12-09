@@ -27,7 +27,7 @@ import {
 import { executionHandoffs } from '../run/handoffs.ts';
 import { executionIntervals } from '../run/history.ts';
 import { executionWatching } from '../run/presence.ts';
-import { projectionPresence } from '../run/projectionPresence.ts';
+import { executionAwaits, projectionPresence } from '../run/projectionPresence.ts';
 import type { RunSessionStore, StreamText } from '../run/session.ts';
 import { selectTeamRecord } from '../run/teamRecord.ts';
 import { requestOpen } from '../run/transcript.ts';
@@ -306,6 +306,18 @@ export function RunOutput({
 
 /** The call tree of one run, for pages that lay out the run's parts themselves (Run page). */
 /** Kit logo for a provider; unknown providers fall back to initials. */
+function openWait(
+  projection: Pick<RunProjection, 'executions'>,
+  waitingOn: RunProjection['executions'][string]['waitingOn'],
+): RunProjection['executions'][string]['waitingOn'] {
+  if (waitingOn?.kind !== 'children') return waitingOn;
+  const targetIds = waitingOn.targetIds.filter((id) => {
+    const status = projection.executions[id]?.status;
+    return !status || !TERMINAL_EXECUTION_STATUSES.has(status);
+  });
+  return targetIds.length ? { ...waitingOn, targetIds } : null;
+}
+
 function providerMark(provider: string | null | undefined): AgentMark | undefined {
   if (!provider) return undefined;
   if (provider.startsWith('anthropic')) return 'claude';
@@ -660,6 +672,7 @@ export function ExecutionTree({
     // An advisor stands outside the flow: it says so once, by its name, and rests between
     // reviews watching, not waiting for an answer (features/advisor.md).
     const watching = executionWatching(execution);
+    const wait = openWait(projection, execution.waitingOn);
     const readOnly = steers && execution.advisor;
     const taskName = execution.parentExecutionId
       ? projection.tasks[execution.taskId]?.label
@@ -680,8 +693,10 @@ export function ExecutionTree({
         : {}),
       model: model?.modelId ?? execution.modelProfile,
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
-      status: executionAgentStatus(execution.status),
-      statusLabel: watching ? presenceText('detail.watching') : statusLabel(execution.status),
+      status: executionAgentStatus(execution.status, executionAwaits(projection, execution)),
+      statusLabel: watching
+        ? presenceText('detail.watching')
+        : statusLabel(execution.status, executionAwaits(projection, execution)),
       ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),
@@ -690,13 +705,7 @@ export function ExecutionTree({
         : pastAt
           ? { endedAt: Date.parse(pastAt) }
           : {}),
-      ...(execution.waitingOn
-        ? {
-            ask: t(`waiting.${execution.waitingOn.kind}`, {
-              count: execution.waitingOn.targetIds.length,
-            }),
-          }
-        : {}),
+      ...(wait ? { ask: t(`waiting.${wait.kind}`, { count: wait.targetIds.length }) } : {}),
       ...(execution.error ? { error: execution.error } : {}),
       detail: (
         <>
@@ -735,8 +744,8 @@ export function ExecutionTree({
   const root: AgentTreeNode = {
     id: projection.runId,
     name: definition?.name ?? projection.runId,
-    status: runAgentStatus(projection.status),
-    statusLabel: statusLabel(projection.status),
+    status: projectionPresence(projection, events).glyph ?? runAgentStatus(projection.status),
+    statusLabel: presenceText(projectionPresence(projection, events).labelKey),
     // The run's state is said in words by the header badge alone (workbench.md): the root card
     // keeps only its mark.
     statusShown: 'mark',
@@ -845,7 +854,7 @@ function ExecutionDetail({
   const execution = projection.executions[id];
   if (!execution) return null;
   const done = TERMINAL_EXECUTION_STATUSES.has(execution.status);
-  const waiting = watching ? null : execution.waitingOn;
+  const waiting = watching ? null : openWait(projection, execution.waitingOn);
   const openCall = execution.modelCallIds.at(-1);
   const lastResponse = openCall ? streams[openCall] : undefined;
   const live =

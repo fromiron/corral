@@ -89,6 +89,18 @@ function projection(): RunProjection {
   };
 }
 
+function helpers(
+  status: Partial<Record<'exec_h1' | 'exec_h2', RunProjection['executions'][string]['status']>>,
+): RunProjection {
+  const base = projection();
+  const executions = { ...base.executions };
+  for (const [id, next] of Object.entries(status)) {
+    const execution = executions[id];
+    if (execution) executions[id] = { ...execution, status: next };
+  }
+  return { ...base, executions };
+}
+
 function definition() {
   const team = linearCorral(['research', 'writer']);
   team.nodes = team.nodes.map((node) =>
@@ -98,11 +110,11 @@ function definition() {
   return team;
 }
 
-function renderView() {
+function renderView(shown: RunProjection = projection()) {
   const session = sessionStore({
     runId: 'run_view',
     definition: definition(),
-    projection: projection(),
+    projection: shown,
   });
   return render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
@@ -120,7 +132,7 @@ describe('RunView execution tree', () => {
   });
 
   it('names what a waiting execution waits for, linking the real children', () => {
-    renderView();
+    renderView(helpers({ exec_h1: 'active' }));
     const parent = screen.getByTestId('execution-exec_r');
     const reason = within(parent).getByTestId('waiting-on');
     expect(reason).toHaveTextContent('Waiting for 2 delegated tasks');
@@ -138,6 +150,17 @@ describe('RunView execution tree', () => {
       expect(target).not.toBeNull();
       expect(parent.closest('li')?.contains(target)).toBe(true);
     }
+  });
+
+  it('counts only the delegated tasks still open, and says no wait once all have ended', () => {
+    const { unmount } = renderView();
+    const reason = within(screen.getByTestId('execution-exec_r')).getByTestId('waiting-on');
+    expect(reason).toHaveTextContent('Waiting for 1 delegated task: research');
+    expect(within(reason).getAllByRole('link')).toHaveLength(1);
+    unmount();
+    renderView(helpers({ exec_h1: 'cancelled', exec_h2: 'succeeded' }));
+    expect(within(screen.getByTestId('execution-exec_r')).queryByTestId('waiting-on')).toBeNull();
+    expect(screen.getByTestId('execution-exec_r')).not.toHaveTextContent('delegated task');
   });
 
   it('shows what an active execution is writing while its request streams', () => {

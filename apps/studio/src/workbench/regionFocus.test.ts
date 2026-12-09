@@ -90,6 +90,22 @@ describe('F6 moves the focus between the regions on screen', () => {
     expect(focused()).toBe('older');
   });
 
+  it('lands on a waiting request before any turn, and on the control last used inside it', () => {
+    const $ = screen(SESSION);
+    $('ol').insertAdjacentHTML(
+      'afterend',
+      '<section data-pending-tray tabindex="-1" id="tray"><button id="approve">Approve</button></section>',
+    );
+    $('#older').focus();
+    $('#input').focus();
+    cycleRegion(-1, seen);
+    expect(focused()).toBe('tray');
+    $('#approve').focus();
+    $('#input').focus();
+    cycleRegion(-1, seen);
+    expect(focused()).toBe('approve');
+  });
+
   it('skips a region that is not on screen, and reaches the dock once it is shown', () => {
     const $ = screen(SESSION);
     $('nav').hidden = true;

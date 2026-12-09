@@ -236,7 +236,7 @@ export {
   RequestRunContext,
 } from './RequestCard.tsx';
 export { ExternalTurns } from './RequestInputs.tsx';
-export { RestartCancelledTasks, RestartTaskFields } from './RestartTask.tsx';
+export { RestartTaskButton, RestartTaskFields } from './RestartTask.tsx';
 export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
 export { type ComparedRun, RunComparison, type RunEvidence } from './RunComparison.tsx';

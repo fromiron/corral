@@ -53,6 +53,18 @@ function losses(
 
 const isOpen = (receipt: Receipt) => !SETTLED.has(receipt.status) || receipt.error !== undefined;
 
+type CommandTypes = RunSessionState['commandTypes'];
+
+const cancelOfOne = (receipt: Receipt, types: CommandTypes) =>
+  (receipt.commandType === 'cancel' || types[receipt.commandId] === 'cancel') &&
+  !receipt.target.startsWith('run:');
+
+function listed(receipt: Receipt, target: string, types: CommandTypes, openOnly: boolean) {
+  if (cancelOfOne(receipt, types))
+    return receipt.error !== undefined && (receipt.target === target || target.startsWith('run:'));
+  return receipt.target === target && (!openOnly || isOpen(receipt));
+}
+
 /**
  * Whether `CommandReceipts` with `openOnly` has anything to show for `target`: a receipt still
  * waiting or gone wrong, a command whose answer was lost, or the connection's error.
@@ -63,7 +75,7 @@ export function useOpenReceipts(session: RunSessionStore, target: string): boole
     return (
       rows.length > 0 ||
       line ||
-      Object.values(s.receipts).some((receipt) => receipt.target === target && isOpen(receipt))
+      Object.values(s.receipts).some((receipt) => listed(receipt, target, s.commandTypes, true))
     );
   });
 }
@@ -118,17 +130,43 @@ export function CommandReceipts({
   const commandName = useCommandName();
   const receipts = useStore(session, (s) => s.receipts);
   const types = useStore(session, (s) => s.commandTypes);
+  const projection = useStore(session, (s) => s.projection);
+  const definition = useStore(session, (s) => s.definition);
+  const cancelName = (target: string) => {
+    const [kind, id = ''] = target.split(/:(.*)/s);
+    const execution =
+      kind === 'execution'
+        ? projection?.executions[id]
+        : Object.values(projection?.executions ?? {})
+            .filter((item) => item.taskId === id)
+            .at(-1);
+    const role = execution
+      ? (definition?.nodes.find((node) => node.id === execution.nodeId)?.label ?? execution.nodeId)
+      : null;
+    const task = projection?.tasks[kind === 'task' ? id : (execution?.taskId ?? '')]?.label;
+    const name = [role, task].filter(Boolean).join(' · ');
+    return name ? t('cancelExecutionNamed', { name }) : t('cancelExecution');
+  };
   const commandError = useStore(session, (s) => s.commandError);
   const unconfirmedCommands = useStore(session, (s) => s.unconfirmedCommands);
   const pending = useStore(session, (s) => s.pendingCommandIds);
   /** A lost command's name, from the command itself. */
-  const lostName = (command: RunCommand) =>
-    commandName(command.type, command.type !== 'cancel' || command.payload.scope.kind === 'run');
+  const lostName = (command: RunCommand) => {
+    const scope = command.type === 'cancel' ? command.payload.scope : null;
+    if (scope?.kind === 'execution') return [cancelName(`execution:${scope.executionId}`)];
+    if (scope?.kind === 'task') return [cancelName(`task:${scope.taskId}`)];
+    return commandName(command.type, true);
+  };
   /** A receipt's name, from what its command was; its target says whether a cancel was the run's. */
   const receiptName = (receipt: Receipt) =>
-    commandName(types[receipt.commandId], receipt.target.startsWith('run:'));
-  const matching = Object.values(receipts).filter(
-    (receipt) => receipt.target === target && (!openOnly || isOpen(receipt)),
+    cancelOfOne(receipt, types)
+      ? [cancelName(receipt.target)]
+      : commandName(
+          receipt.commandType ?? types[receipt.commandId],
+          receipt.target.startsWith('run:'),
+        );
+  const matching = Object.values(receipts).filter((receipt) =>
+    listed(receipt, target, types, openOnly),
   );
   // Said once, in the product's words: the browser's own words never reach the screen.
   const { rows: lost, line: errorLine } = losses({ commandError, unconfirmedCommands }, target);
