@@ -7,6 +7,7 @@ export function providerRequestFence(
   model: Pick<Model<string>, 'api' | 'baseUrl' | 'id'>,
   fetcher = globalThis.fetch,
   signal?: AbortSignal,
+  onStart?: () => void | Promise<void>,
 ) {
   if (
     ![
@@ -111,11 +112,12 @@ export function providerRequestFence(
       if (signal?.aborted) throw new Error('provider request cancelled');
       if (sent) throw new Error('provider request has no unused permit');
       sent = true;
-      const response = await fetcher(input, {
+      const pending = fetcher(input, {
         ...init,
         ...(signal ? { signal } : {}),
         redirect: 'error',
       });
+      const [response] = await Promise.all([pending, onStart?.()]);
       await afterSend?.(response.status);
       return response;
     }) satisfies typeof fetch,

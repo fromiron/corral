@@ -768,6 +768,8 @@ async function createCorralServer(
   resources.defer(() => mcp.cancelProbe());
   const harnesses = new HarnessService({
     mcp,
+    isolatedModel: (id) =>
+      !!registry?.profileConfigs().find((profile) => profile.id === id)?.workerIsolation,
     db,
     clock,
     root: join(workspace.root, '.corral', 'harness'),
@@ -2344,6 +2346,7 @@ async function createCorralServer(
       .listRuns()
       .some((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status));
   const autoStarter = createAutoStarter<AbortSignal>({
+    projectLead: (sessionId, role) => harnesses.projectMcp.leadRole(sessionId, role),
     prepareModels: (request, profiles) =>
       coordinator.prepareModels(profiles ?? [request.choice.modelProfile], request.mode),
     // file tools follow the session folder: a working copy, or a linked trusted folder.
@@ -3620,10 +3623,12 @@ async function createCorralServer(
                 )
                 .catch(() => null);
               signal.throwIfAborted();
-              if (!answer?.ok)
+              if (!answer || (!answer.ok && answer.code === 'REQUEST_OUTCOME_UNKNOWN'))
+                return refused('REQUEST_OUTCOME_UNKNOWN');
+              if (!answer.ok)
                 return refused(
                   'MODEL_UNAVAILABLE',
-                  answer?.code === 'CAPABILITY_DENIED' ? 'no_model' : 'generation_failed',
+                  answer.code === 'CAPABILITY_DENIED' ? 'no_model' : 'generation_failed',
                 );
               const message =
                 answer.stopReason === 'stop' ? proposedCommitMessage(answer.text) : null;

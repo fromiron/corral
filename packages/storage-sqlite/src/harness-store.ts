@@ -220,6 +220,35 @@ export class SqliteHarnessStore {
           });
       }
     }
+    for (const item of [...bindings]) {
+      if (item.scope !== 'project') continue;
+      const selection = this.getProfile(item.binding)?.projectMcp;
+      if (!selection) continue;
+      for (const { target, binding, sourceBinding } of selection.roles) {
+        if (target.kind === 'conversation_lead') {
+          bindings.push({
+            binding,
+            scope: 'role',
+            id: item.id + ':conversation_lead',
+            name: item.name + ' / Conversation lead',
+          });
+          continue;
+        }
+        const team = teams.find(
+          (row) => row.id === target.corralId && row.project_id === selection.projectId,
+        );
+        if (!team) continue;
+        const role = (
+          JSON.parse(team.definition_json).roles as { id: string; harness?: HarnessBindingRef }[]
+        ).find((role) => role.id === target.roleId);
+        if (!role || canonicalJson(role.harness ?? null) !== canonicalJson(sourceBinding)) continue;
+        const id = team.id + ':' + role.id;
+        const position = bindings.findIndex((row) => row.scope === 'role' && row.id === id);
+        const selected = { scope: 'role' as const, id, binding, name: team.name + ' / ' + role.id };
+        if (position < 0) bindings.push(selected);
+        else bindings[position] = selected;
+      }
+    }
     return bindings;
   }
 
@@ -273,6 +302,7 @@ export class SqliteHarnessStore {
     profileId: string,
     expectedRevision: number,
     raw: HarnessProfile,
+    projectMcp?: HarnessProfileRevision['projectMcp'],
   ): HarnessProfileRevision {
     Identifier.parse(profileId);
     const profile = HarnessProfile.parse(raw);
@@ -287,6 +317,7 @@ export class SqliteHarnessStore {
       if (current.revision !== expectedRevision) throw new Error('profile revision changed');
       const next = HarnessProfileRevision.parse({
         ...profile,
+        ...(projectMcp ? { projectMcp } : {}),
         profileId,
         revision: expectedRevision + 1,
         createdAt: this.clock.nowIso(),

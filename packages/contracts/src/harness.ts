@@ -394,7 +394,37 @@ export const HarnessProfile = z.strictObject({
   mcpServerIds: z.array(Identifier).max(16).optional(),
 });
 export type HarnessProfile = z.infer<typeof HarnessProfile>;
+export const ProjectMcpRoleTarget = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('conversation_lead') }),
+  z.strictObject({ kind: z.literal('team_role'), corralId: Identifier, roleId: Identifier }),
+]);
+export type ProjectMcpRoleTarget = z.infer<typeof ProjectMcpRoleTarget>;
+export const ProjectMcpRoleBinding = z.strictObject({
+  target: ProjectMcpRoleTarget,
+  sourceBinding: HarnessBindingRef.nullable(),
+  binding: HarnessBindingRef,
+  sourcePicks: ContentHash,
+  selectionRevision: z.int().positive(),
+  grants: z
+    .array(
+      z.strictObject({ serverId: Identifier, tools: z.array(ToolDescriptor.shape.name).max(128) }),
+    )
+    .max(16),
+});
+export type ProjectMcpRoleBinding = z.infer<typeof ProjectMcpRoleBinding>;
+export const ProjectMcpSelection = z.strictObject({
+  projectId: Identifier,
+  baseBinding: HarnessBindingRef.nullable(),
+  baseRevision: z.int().nonnegative(),
+  publishedRevision: z.int().positive(),
+  additions: z
+    .array(z.strictObject({ revision: z.int().positive(), serverId: Identifier }))
+    .max(16),
+  roles: z.array(ProjectMcpRoleBinding).max(256),
+});
+export type ProjectMcpSelection = z.infer<typeof ProjectMcpSelection>;
 export const HarnessProfileRevision = HarnessProfile.extend({
+  projectMcp: ProjectMcpSelection.optional(),
   profileId: Identifier,
   revision: z.int().min(1),
   createdAt: z.iso.datetime(),
