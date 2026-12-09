@@ -11821,7 +11821,11 @@ export class Coordinator {
                 if (permission === 'deny') throw new Error('tool permission denied');
                 if (permission === 'ask') {
                   approved = await permissionApproval(toolCallId, call.proposal);
-                  if (!approved) throw new Error('tool permission was not granted');
+                  if (!approved) {
+                    authorized.delete(toolCallId);
+                    recordApprovalRefusal(toolCallId);
+                    throw new Error('tool permission was not granted');
+                  }
                   do {
                     await this.boundary(run, executionId);
                   } while (!WORKING.has(run.projection.status));
@@ -14502,13 +14506,17 @@ export class Coordinator {
         (isManagedTool && error instanceof Error && 'code' in error
           ? ErrorCode.safeParse(error.code).data
           : undefined);
-      const code =
-        brokerCode ??
-        (isManagedTool && cancellation.aborted ? 'TARGET_TERMINAL' : 'CAPABILITY_DENIED');
+      const cancelledCheck =
+        proposal.name === 'run_check' && !launchDispatched && cancellation.aborted && !timedOut;
+      const code = cancelledCheck
+        ? 'TARGET_TERMINAL'
+        : (brokerCode ??
+          (isManagedTool && cancellation.aborted ? 'TARGET_TERMINAL' : 'CAPABILITY_DENIED'));
       let terminalReason: ToolFinishedReason;
       if (isInput) terminalReason = inputFailure(cancellation.aborted, executionError?.reason);
       else if (error instanceof ToolTerminationUnconfirmed)
         terminalReason = 'termination_unconfirmed';
+      else if (cancelledCheck) terminalReason = 'tool_cancelled';
       else if (proposal.name === 'run_check' && !launchDispatched)
         terminalReason =
           executionError?.reason === 'check_capacity' || brokerCode === 'RESOURCE_CAPACITY'
@@ -14552,7 +14560,7 @@ export class Coordinator {
       } else if (
         !launchDispatched &&
         ['run_command', 'run_check', 'lsp_query'].includes(proposal.name) &&
-        refusal?.code === 'TARGET_TERMINAL' &&
+        code === 'TARGET_TERMINAL' &&
         cancellation.aborted &&
         !timedOut
       ) {
