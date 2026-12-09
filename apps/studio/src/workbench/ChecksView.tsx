@@ -9,7 +9,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { ContentLaunchReview } from './ContentLaunchReview.tsx';
+import { ContentLaunchReview, ConversationContentReview } from './ContentLaunchReview.tsx';
 import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
 import { commandLine } from './commandLine.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
@@ -108,8 +108,7 @@ export function Checks({
   const [error, setError] = useState<string | null>(null);
   const [held, setHeld] = useState<{
     commandId: string;
-    reviewRef: string;
-    operationId: string;
+    launch: { reviewRef: string; operationId: string } | null;
     open: boolean;
   } | null>(null);
   const [attaching, setAttaching] = useState(false);
@@ -129,19 +128,15 @@ export function Checks({
       if (isCurrent()) await reload();
     } catch (error) {
       if (!isCurrent()) return;
-      if (
-        commandId &&
-        error instanceof ApiError &&
-        error.code === 'REPOSITORY_TRUST_REQUIRED' &&
-        error.reviewRef &&
-        error.operationId
-      )
+      const refused =
+        commandId && error instanceof ApiError && error.code === 'REPOSITORY_TRUST_REQUIRED';
+      if (refused && error.reviewRef && error.operationId)
         setHeld({
           commandId,
-          reviewRef: error.reviewRef,
-          operationId: error.operationId,
+          launch: { reviewRef: error.reviewRef, operationId: error.operationId },
           open: false,
         });
+      else if (refused && binding?.trusted) setHeld({ commandId, launch: null, open: false });
       else setError(failureText(error));
     }
   };
@@ -305,14 +300,20 @@ export function Checks({
           <Button variant="tertiary" onClick={() => setHeld({ ...held, open: true })}>
             {tk('review')}
           </Button>
-          {held.open ? (
+          {held.open && held.launch ? (
             <ContentLaunchReview
               kind="check"
               sessionId={sessionId}
               entryKey={`check:${held.commandId}`}
-              reviewRef={held.reviewRef}
+              reviewRef={held.launch.reviewRef}
               onClose={() => setHeld({ ...held, open: false })}
-              onApproved={() => runCheck(held.commandId, held.operationId)}
+              onApproved={() => runCheck(held.commandId, held.launch?.operationId)}
+            />
+          ) : held.open ? (
+            <ConversationContentReview
+              sessionId={sessionId}
+              onClose={() => setHeld({ ...held, open: false })}
+              onApproved={() => runCheck(held.commandId)}
             />
           ) : null}
         </div>

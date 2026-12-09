@@ -23,7 +23,11 @@ import { GitBranchPicker } from '../workbench/GitBranchPicker.tsx';
 import { createFromBranch, unavailableBase } from '../workbench/gitBrowseData.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../workbench/SettingsLifecycle.tsx';
-import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../workbench/workspaceEvents.ts';
+import {
+  readSharedConfigAgain,
+  readWorkspaceAgain,
+  WORKSPACE_CHANGED,
+} from '../workbench/workspaceEvents.ts';
 
 // Work folders and working copies in Studio, on the local server or the demo's
 // in-memory example folder.
@@ -275,6 +279,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                     await workspaces.configure(projectId, {
                       verifyCommands: parseChecks(checks ?? ''),
                     });
+                    readSharedConfigAgain();
                     setChecks((current) => (current === checks ? null : current));
                   })
                 }
