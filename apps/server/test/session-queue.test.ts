@@ -1284,11 +1284,20 @@ it('refuses an entire queue message with an image, reference or start-only scope
       { verificationScope: 'release', start: { ...START, verificationScope: 'release' } },
       'run_only_request',
     ],
+    [
+      {
+        start: {
+          ...START,
+          invokedSkill: { resourceHash: 'a'.repeat(64), entry: 'review/SKILL.md' },
+        },
+      },
+      'run_only_request',
+    ],
   ] as const) {
     const item = await s.queue(s.sessionId, 'Keep everything', {
       ...detail,
     } as Partial<NewSessionEntry>);
-    expect((await s.sendNow(s.command(item, reason))).body.error).toMatchObject({
+    expect((await s.sendNow(s.command(item, reason + item.entryId))).body.error).toMatchObject({
       code: 'CAPABILITY_DENIED',
       reason,
     });

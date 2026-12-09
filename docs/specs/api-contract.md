@@ -470,7 +470,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 ### 대기 항목을 실행 중인 시도에 보내기
 
-`POST /api/v1/runs/:runId/commands`의 `steer_queued_entry`는 `schemaVersion`, `commandId`, `runId`, `payload: {entryId, expectedEntryRevision, targetExecutionId, attemptNo}`를 받는다. `GET /api/v1/sessions/:id`는 기다리는 항목이 있는 일반 대화에서 `queueSteeringOffers[entryId]: {entryRevision, reason}`을 함께 돌려준다. `expectedEntryRevision`에는 그 항목의 불투명한 `entryRevision`을 그대로 보낸다. `reason: null`인 기다리는 항목과 같은 대화의 살아 있는 현재 시도를 함께 선택한다. 조향할 수 없는 관찰 역할, 끝난 시도와 취소 중인 대상에는 보내지 않는다. 모델·팀의 시작 선택은 보존하고, 이미지·참조·작업 또는 검증 범위·명시적인 권한이나 하니스 선택·예약된 작업은 분리해서 보내지 않는다.
+`POST /api/v1/runs/:runId/commands`의 `steer_queued_entry`는 `schemaVersion`, `commandId`, `runId`, `payload: {entryId, expectedEntryRevision, targetExecutionId, attemptNo}`를 받는다. `GET /api/v1/sessions/:id`는 기다리는 항목이 있는 일반 대화에서 `queueSteeringOffers[entryId]: {entryRevision, reason}`을 함께 돌려준다. `expectedEntryRevision`에는 그 항목의 불투명한 `entryRevision`을 그대로 보낸다. `reason: null`인 기다리는 항목과 같은 대화의 살아 있는 현재 시도를 함께 선택한다. 조향할 수 없는 관찰 역할, 끝난 시도와 취소 중인 대상에는 보내지 않는다. 모델·팀의 시작 선택은 보존하고, 이미지·참조·작업 또는 검증 범위·명시적인 권한이나 하니스 선택·이번 요청에 고른 스킬·예약된 작업은 분리해서 보내지 않는다.
 
 서버는 항목 확보·`directive.accepted`·`status: accepted` 영수증을 함께 확정한 뒤 어댑터에 알린다. 영수증의 `queuedSteering`은 `{sessionId,entryId,entryRevision,executionId,attemptNo,directiveId}`다. 같은 Run에서 같은 명령 ID·본문은 전달 뒤에도 원래 영수증을 반환하고 다른 본문은 `IDEMPOTENCY_CONFLICT`다. 접수 이벤트의 `queueEntry`가 항목과 시도를 지시 ID에 연결한다. `directive.dispatched`의 모델 호출 ID와 `executionEpoch`는 전달을 확정한다. `directive.undelivered`는 미전달 또는 전달 여부 미확인과 그 까닭을 기록한다. 대화 항목의 `steering`에도 같은 명령·지시·실행·시도와 `accepted`, `delivered`, `not_delivered`, `delivery_unknown` 가운데 현재 상태가 남는다. 되돌린 항목은 새 ID로 뒤나 앞으로 복사하지 않는다.
 

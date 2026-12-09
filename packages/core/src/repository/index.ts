@@ -898,6 +898,7 @@ function queueSteeringIneligible(entry: SessionEntry) {
     entry.pullRequest ||
     entry.harness ||
     entry.start?.harness ||
+    entry.start?.invokedSkill ||
     entry.permissionMode ||
     entry.start?.permissionMode
   )
