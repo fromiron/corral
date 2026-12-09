@@ -28,6 +28,9 @@ export interface VerificationInput {
   fingerprint: string;
   command: RegisteredCheck;
   authorizeDispatch?: () => void;
+  onSpawn?: (executable: string) => void;
+  beforeDispatch?: () => Promise<void>;
+  verifyContent?: () => void;
   beforeLaunch?: (directory: string) => Promise<string | undefined>;
 }
 
@@ -130,6 +133,9 @@ export class VerificationRunner {
         const launch = input.isolation
           ? await isolatedCheckLaunch(directory, executable, command.argv.slice(1))
           : { executable, args: command.argv.slice(1) };
+        await input.beforeDispatch?.();
+        if (cancellation.aborted)
+          throw new ToolRefusal('TARGET_TERMINAL', 'Verification was cancelled.');
         report = { ...report, state: 'running' };
         update(report);
         const outcome = await new Promise<{
@@ -178,6 +184,7 @@ export class VerificationRunner {
             cancelCleanup = this.timers.after(8000, () => finish(null, null, false));
           };
           try {
+            input.verifyContent?.();
             input.authorizeDispatch?.();
             child = this.spawn(launch.executable, launch.args, {
               cwd: directory,
@@ -199,6 +206,7 @@ export class VerificationRunner {
               },
             });
             spawned = child.pid !== undefined;
+            if (spawned) input.onSpawn?.(executable);
             if (input.isolation) {
               let info = '';
               child.stdio[3]?.on('data', (chunk: Buffer) => {

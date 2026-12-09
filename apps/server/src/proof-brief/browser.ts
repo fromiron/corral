@@ -18,6 +18,7 @@ export function browserCapture(
   timers: Scheduler,
   authorizeLaunch: () => void,
   signal?: AbortSignal,
+  started?: () => void,
 ): CaptureInput['capture'] {
   return async ({ directory, home, port, scenario }) => {
     const cwd = await realpath(resolve(directory, service.cwd ?? '.'));
@@ -32,6 +33,7 @@ export function browserCapture(
       detached: process.platform !== 'win32',
       stdio: 'ignore',
     });
+    if (child.pid) started?.();
     let failed = false;
     child.once('error', () => {
       failed = true;

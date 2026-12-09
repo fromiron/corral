@@ -22,7 +22,10 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function setup(roles: string[] = ['researcher']) {
+async function setup(
+  roles: string[] = ['researcher'],
+  registration: 'reviewed' | 'personal' = 'reviewed',
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-role-mcp-live-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, 'source');
@@ -48,7 +51,7 @@ async function setup(roles: string[] = ['researcher']) {
       modelProfiles: FAKE_PROFILES,
     }),
   );
-  const fixture = await oauthFixture();
+  const fixture = await oauthFixture({ requireBearer: registration === 'reviewed' });
   cleanup.push(fixture.close);
   const token = 'role-mcp-live-bootstrap-0123456789abcdef';
   const fake = fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} });
@@ -93,14 +96,16 @@ async function setup(roles: string[] = ['researcher']) {
       url: fixture.url,
       exposure: 'direct',
       timeoutMs: 5000,
-      auth: { kind: 'bearer' },
+      auth: { kind: registration === 'reviewed' ? 'bearer' : 'none' },
     },
   });
   const serverId: string = config.mcpServers[0].id;
   const path = `/harness/projects/default/mcp-servers/${serverId}`;
   const { fingerprint } = await call(`${path}/launch`);
-  await call(`${path}/trust`, { fingerprint, trusted: true }, 'PUT');
-  await call(`${path}/auth`, { action: 'bearer', fingerprint, token: 'fixture-access-0' });
+  if (registration === 'reviewed') {
+    await call(`${path}/trust`, { fingerprint, trusted: true }, 'PUT');
+    await call(`${path}/auth`, { action: 'bearer', fingerprint, token: 'fixture-access-0' });
+  }
   const probeTools = async (operationId: string) => {
     const result = await call(`${path}/probe`, { operationId, configRevision: 1, fingerprint });
     return result.tools.map((tool: { name: string }) => tool.name).sort();
@@ -155,7 +160,19 @@ async function setup(roles: string[] = ['researcher']) {
       );
     return { runId: runId as string, events, settled };
   };
-  return { start, fixture, transport, fake, echo, edit, archive, probeTools };
+  return {
+    start,
+    call,
+    fixture,
+    transport,
+    fake,
+    echo,
+    edit,
+    archive,
+    probeTools,
+    sessionId,
+    serverId,
+  };
 }
 
 function lifecycle(events: RunEvent[], name: string) {
@@ -170,6 +187,81 @@ function lifecycle(events: RunEvent[], name: string) {
       event.type.startsWith('tool.'),
   );
 }
+
+it('runs a personally added MCP server without a separate launch approval', async () => {
+  const s = await setup(['researcher'], 'personal');
+  s.fake.answerWith('Read docs.', { mcpCall: { name: s.echo, args: {} } });
+  const run = await s.start('personally-added');
+  const final = await run.settled();
+  expect(final.status).toBe('succeeded');
+  expect(s.fixture.mcpCalls).toBe(1);
+  expect(lifecycle(run.events, s.echo).at(-1)?.type).toBe('tool.finished');
+  expect(run.events.some((event) => event.type === 'approval.requested')).toBe(false);
+  expect(await s.probeTools('inspect-personal')).toContain(s.echo);
+  const actual = await s.call(`/runs/${run.runId}/registered-executions`);
+  expect(actual.executions.map((r: { executionTrust: unknown }) => r.executionTrust)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        source: 'personal',
+        reviewRef: expect.stringMatching(/^personal_/),
+        launchedCommand: [s.serverId, 'echo'],
+      }),
+    ]),
+  );
+  expect(
+    lifecycle(run.events, s.echo).find((e) => e.type === 'tool.authorized')?.payload,
+  ).toMatchObject({
+    contentEvidence: { source: 'personal', digest: expect.stringMatching(/^[a-f0-9]{64}$/) },
+  });
+});
+
+it('adding another MCP server preserves other roles’ effective policy and working connection', async () => {
+  const s = await setup();
+  await s.call(
+    '/harness/profiles/writer',
+    {
+      expectedRevision: 0,
+      profile: {
+        name: 'Writer',
+        policy: 'strict',
+        allowedTools: ['read'],
+        resources: [],
+        startupCommands: [],
+      },
+    },
+    'PUT',
+  );
+  const writer = () =>
+    s.call('/harness/preview', {
+      projectId: 'default',
+      roleId: 'writer',
+      binding: { profileId: 'writer', revision: 1 },
+    });
+  const before = (await writer()).snapshot;
+  expect(before).toMatchObject({ policy: 'strict', allowedTools: ['read'] });
+  const defaults = await s.call('/harness/defaults/project/default');
+  const profiles = await s.call('/harness/profiles');
+  await s.call('/harness/projects/default/mcp', {
+    expectedRevision: 1,
+    operationId: 'add-another',
+    draft: {
+      name: 'Another server',
+      enabled: true,
+      transport: 'http',
+      url: s.fixture.url,
+      auth: { kind: 'none' },
+      exposure: 'direct',
+      timeoutMs: 5000,
+    },
+  });
+  expect((await writer()).snapshot).toEqual(before);
+  expect(await s.call('/harness/defaults/project/default')).toEqual(defaults);
+  expect(await s.call('/harness/profiles')).toEqual(profiles);
+  s.fake.answerWith('Read docs.', { mcpCall: { name: s.echo, args: {} } });
+  const run = await s.start('same-researcher');
+  expect((await run.settled()).status).toBe('succeeded');
+  expect(s.fixture.mcpCalls).toBe(1);
+});
 
 it.each(['edit', 'archive'] as const)(
   'executes the selected echo but blocks %s when the same team runs again',

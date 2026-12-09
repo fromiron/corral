@@ -8,6 +8,7 @@ import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
+import { SharedConfig } from '../src/repo-config/service.ts';
 
 // Real child processes share CI workers; this is a runaway limit, not a latency assertion.
 vi.setConfig({ testTimeout: 40_000 });
@@ -135,6 +136,58 @@ async function setup(
 }
 
 const read = (path: string) => readFileSync(path, 'utf8');
+
+it('reviews a changed repository setup script before running it with the personal setup environment', async () => {
+  const s = await setup();
+  const script = 'prepare.cjs';
+  writeFileSync(join(s.original, script), "console.log('prepared');\n");
+  mkdirSync(join(s.original, '.corral'));
+  writeFileSync(join(s.original, '.corral/checks.json'), '[]');
+  execFileSync('git', ['add', '-f', script, '.corral/checks.json'], { cwd: s.original });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'setup'], {
+    cwd: s.original,
+  });
+  await s.command('node prepare.cjs');
+  const shared = new SharedConfig(s.db, s.service.projectTools);
+  shared.trust('default', s.original, shared.status('default', s.original).diskHash!);
+  const { path, target } = await s.copy();
+  expect(await s.settled()).toMatchObject({ state: 'succeeded' });
+  writeFileSync(join(path, script), "console.log('new setup');\n");
+  await expect(
+    s.service.startSetup('s1', { operationId: 'changed_setup', target }),
+  ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+  expect(s.service.worktreeView('s1')?.setup?.operationId).not.toBe('changed_setup');
+  const approveCopy = async () => {
+    const view = await s.service.sessionReview('s1');
+    await s.service.sessionReview('s1', { expectedHash: view.diskHash! });
+  };
+  const use = async (operationId: string) => {
+    let prompts = 0;
+    try {
+      await s.service.startSetup('s1', { operationId, target });
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      prompts++;
+      await approveCopy();
+      await s.service.startSetup('s1', { operationId, target });
+    }
+    expect(await s.settled()).toMatchObject({ state: 'succeeded', operationId });
+    return prompts;
+  };
+  await approveCopy();
+  expect(await use('same_setup')).toBe(0);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: path });
+  git('switch', '-qc', 'reviewed-setup');
+  git('commit', '-qam', 'working copy setup');
+  git('switch', '-qc', 'other-setup');
+  writeFileSync(join(path, script), "console.log('other setup');\n");
+  git('commit', '-qam', 'other setup');
+  git('switch', '-q', 'reviewed-setup');
+  expect(await use('unchanged_branch')).toBe(0);
+  git('switch', '-q', 'other-setup');
+  expect([await use('changed_branch'), await use('repeated_branch')]).toEqual([1, 0]);
+});
 
 it('saves the setup command on the folder link with its own revision, apart from the tool config', async () => {
   const s = await setup();
