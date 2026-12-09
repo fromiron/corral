@@ -4,6 +4,7 @@ import {
   type FileEditProposal,
   FileEditProposalContent,
   type FileEditProposalSummary,
+  FileEditSummarySource,
   ProposedTextFile,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
@@ -21,7 +22,8 @@ interface ProposalRow {
   created_at: string;
 }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const SummaryContent = FileEditProposalContent.omit({ source: true }).extend({
+const SummaryContent = FileEditProposalContent.extend({
+  source: FileEditSummarySource,
   files: ProposedTextFile.omit({ before: true, after: true }).array().min(1).max(32),
 });
 
@@ -124,6 +126,9 @@ export class FileEditProposals {
             'proposalId',json_extract(content_json,'$.proposalId'),
             'target',json_extract(content_json,'$.target'),
             'title',json_extract(content_json,'$.title'),
+            'source',json(CASE json_extract(content_json,'$.source.kind') WHEN 'replace' THEN
+              json_object('kind','replace','query',json_extract(content_json,'$.source.query'))
+              ELSE json_object('kind',json_extract(content_json,'$.source.kind')) END),
             'createdAt',json_extract(content_json,'$.createdAt'),
             'files',json((SELECT json_group_array(json_object(
               'path',json_extract(file.value,'$.path'),

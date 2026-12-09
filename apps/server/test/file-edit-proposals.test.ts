@@ -98,6 +98,11 @@ it('previews immutable bytes, applies a shared batch once and explicitly preview
   } = first;
   if (!proposal) throw new Error('proposal missing');
   expect(readFileSync(join(s.path, 'a.ts'), 'utf8')).toBe(before);
+  expect(proposal.source).toMatchObject({ kind: 'replace', query: 'Old' });
+  expect(s.service.fileEditProposals('s1').at(0)?.source).toEqual({
+    kind: 'replace',
+    query: 'Old',
+  });
   expect(proposal.files).toHaveLength(2);
   expect(proposal.files[0]?.after).toContain('$&New');
   expect((await s.service.previewFileEdits('s1', s.preview)).proposals[0]).toEqual(proposal);

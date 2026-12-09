@@ -1,10 +1,13 @@
-import { execFileSync } from 'node:child_process';
+import { ChildProcess, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { PassThrough } from 'node:stream';
+import Fastify from 'fastify';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectClones } from '../src/projects/clones.ts';
 import { ProjectMaterials } from '../src/projects/materials.ts';
+import { registerProjectRoutes } from '../src/projects/routes.ts';
 
 const roots: string[] = [];
 const temp = () => {
@@ -57,6 +60,160 @@ it('actual clone refuses overwrite and stays separate from project trust', async
   expect(existsSync(join(destination, '.git'))).toBe(true);
 }, 30000);
 
+it('returns the destination refusal over HTTP before creating a clone operation', async () => {
+  const root = temp();
+  const app = Fastify();
+  registerProjectRoutes(app, { root, repository: { listProjects: async () => [] } });
+  const file = join(root, 'occupied');
+  writeFileSync(file, 'mine');
+  try {
+    for (const [destination, status, code] of [
+      [file, 409, 'GIT_CLONE_DESTINATION_EXISTS'],
+      [join(file, 'checkout'), 422, 'GIT_CLONE_DESTINATION_UNWRITABLE'],
+    ] as const) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/v1/project-clones',
+        payload: {
+          commandId: 'private_command',
+          source: 'https://example.invalid/org/repo',
+          destination,
+        },
+      });
+      expect(response.statusCode).toBe(status);
+      expect(response.json()).toEqual({ error: { code, message: expect.any(String) } });
+      expect(response.body).not.toContain(root);
+    }
+    expect((await app.inject('/api/v1/project-clones')).json()).toEqual({ operations: [] });
+    expect(readFileSync(file, 'utf8')).toBe('mine');
+    const accepted = await app.inject({
+      method: 'POST',
+      url: '/api/v1/project-clones',
+      payload: {
+        commandId: 'not_found',
+        source: join(root, 'absent'),
+        destination: join(root, 'copy'),
+      },
+    });
+    expect(accepted.statusCode).toBe(200);
+    await vi.waitFor(
+      async () => {
+        const [operation] = (await app.inject('/api/v1/project-clones')).json().operations;
+        expect(operation).toMatchObject({
+          state: 'failed',
+          partialDirectory: true,
+          cleanupConfirmed: true,
+          error: {
+            code: 'GIT_CLONE_REPOSITORY_NOT_FOUND',
+            detail: { phase: 'clone', exitCode: 128 },
+          },
+        });
+        expect(JSON.stringify(operation.error)).not.toContain(root);
+        expect(operation).not.toHaveProperty('directoryIdentity');
+        expect(operation).not.toHaveProperty('requestHash');
+      },
+      { timeout: 10_000 },
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+it.each([
+  [
+    "fatal: could not read Username for 'https://secret.invalid': terminal prompts disabled",
+    'GIT_CLONE_AUTH_REQUIRED',
+  ],
+  ['git@secret.invalid: Permission denied (publickey).', 'GIT_CLONE_AUTH_REQUIRED'],
+  ["fatal: repository '/private/source' does not exist", 'GIT_CLONE_REPOSITORY_NOT_FOUND'],
+  ['remote: Repository not found.', 'GIT_CLONE_REPOSITORY_NOT_FOUND'],
+  [
+    'ssh: Could not resolve hostname secret.invalid: Name or service not known',
+    'GIT_CLONE_NETWORK_FAILED',
+  ],
+  [
+    "fatal: could not create work tree dir '/private/place': Permission denied",
+    'GIT_CLONE_DESTINATION_UNWRITABLE',
+  ],
+  ['remote: an unexpected private diagnostic', 'GIT_CLONE_FAILED'],
+])(
+  'classifies a Git clone failure and retains only redacted details (%s)',
+  async (diagnostic, code) => {
+    const root = temp();
+    const stderr = new PassThrough();
+    const child = new ChildProcess();
+    child.stderr = stderr;
+    const store = new ProjectClones(root, { spawn: () => child, newId: () => 'fixed' });
+    const input = {
+      commandId: 'private_command',
+      source: join(root, 'absent-private-repo'),
+      destination: join(root, 'copy'),
+    };
+    const operation = store.start(input);
+    const done = store.wait(operation.id);
+    const offset = Math.floor(diagnostic.length / 2);
+    stderr.write('remote: bearer PRIVATE_CREDENTIAL_AND_ARGUMENTS\n');
+    stderr.write(diagnostic.slice(0, offset));
+    stderr.end(diagnostic.slice(offset));
+    child.emit('close', 128);
+    const result = await done;
+    expect(result).toMatchObject({
+      id: 'clone_fixed',
+      state: 'failed',
+      partialDirectory: true,
+      cleanupConfirmed: true,
+      error: { code, detail: { phase: 'clone', exitCode: 128, diagnostic: expect.any(String) } },
+    });
+    for (const forbidden of [
+      'secret.invalid',
+      '/private/',
+      'PRIVATE_CREDENTIAL',
+      'unexpected private diagnostic',
+      input.source,
+      input.commandId,
+    ])
+      expect(JSON.stringify([result.error, result.progress])).not.toContain(forbidden);
+    expect(store.start(input)).toEqual(result);
+    expect(new ProjectClones(root).get(operation.id).error).toEqual(result.error);
+  },
+);
+
+it('distinguishes an unavailable Git executable and a timed-out process from a person cancelling', async () => {
+  const root = temp();
+  let child = new ChildProcess();
+  let expire = () => {};
+  const store = new ProjectClones(root, {
+    spawn: () => child,
+    timers: {
+      after: (_ms, callback) => {
+        expire = callback;
+        return () => {};
+      },
+    },
+  });
+  const start = (name: string) =>
+    store.start({
+      commandId: name,
+      source: join(root, 'absent-private-repo'),
+      destination: join(root, name),
+    });
+  const missing = start('missing');
+  child.emit('error', Object.assign(new Error('private spawn diagnostic'), { code: 'ENOENT' }));
+  expect(await store.wait(missing.id)).toMatchObject({
+    state: 'failed',
+    error: { code: 'GIT_NOT_INSTALLED' },
+  });
+  child = new ChildProcess();
+  const slow = start('slow');
+  expire();
+  child.emit('close', null);
+  expect(await store.wait(slow.id)).toMatchObject({
+    state: 'failed',
+    cleanupConfirmed: true,
+    error: { code: 'GIT_CLONE_TIMEOUT' },
+  });
+});
+
 it('URL credentials are refused before any destination is created', () => {
   const root = temp();
   const store = new ProjectClones(root);
@@ -93,6 +250,7 @@ it('cancellation confirms process cleanup before removing only its partial direc
   store.cancel(started.id);
   const cancelled = await store.wait(started.id);
   expect(cancelled.state).toBe('cancelled');
+  expect(cancelled.error?.code).toBe('GIT_CLONE_CANCELLED');
   expect(cancelled.cleanupConfirmed).toBe(true);
   expect(existsSync(destination)).toBe(true);
   await store.removePartial(started.id);

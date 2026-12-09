@@ -93,7 +93,7 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 
 | ID | 항목 | 주체 | 상태 |
 |---|---|---|---|
-| S0-E | B06·B07·B27·B28·B29·B30·B31의 서버 쪽: 영어 문장과 내부 ID 대신 계약 오류 코드 | 작업자 E | 진행 중 |
+| S0-E | B06·B07·B27·B28·B29·B30·B31의 서버 쪽: 영어 문장과 내부 ID 대신 계약 오류 코드 | 작업자 E | 병합됨, 리뷰 대기 |
 | S0-E 화면 | 위 코드의 문구(en·ko)와 다음 행동 | UI/UX | 대기 |
 
 ### 스키마 단계 번호
@@ -139,6 +139,16 @@ DESIGN.md와 개선 계획의 `## 고르는 기준`은 출발선이다. 구현�
 - 요청 다시 실행은 원본의 attempt가 정리됐을 것을 요구하고, 원본 범위만 잠그고, 대상의 되살리기를 확인한다. 호스트 전체 작업자 정리를 부르지 않는다. 기존 체크포인트 복구는 호스트 전체 배제를 지킨다.
 - 대화가 크루의 역할을 빌려 만든 실행은 예정된 단계가 `work` 하나뿐이다. 그 단계에는 "이 요청 다시 실행"을 낸다. 저장된 크루를 그대로 돌린 실행은 고친 역할로 단계부터 다시 실행한다.
 - 종료가 확인되지 않은 옛 실행은 `owner.state = uncertain`으로 계속 거절한다.
+
+#### 서버 오류 코드 (S0-E, 작업자 E) — 병합됨
+
+- MCP 서버 더하기: `REPOSITORY_TRUST_REQUIRED`와 `recovery.kind = review_repository_trust`, `MCP_TRUSTED_NATIVE_REQUIRED`와 `recovery = { kind: 'change_harness_policy', policy: 'trusted-native' }`.
+- 터미널이 열린 채 작업 시작: `RUN_ALREADY_ACTIVE`와 `reason = terminal_active | terminal_cleanup_unconfirmed`. 오류에 내부 ID가 없다.
+- Git 복제: 바로 실패하면 `error.code`, 진행 중 실패하면 `operation.error.code`. 인증, 저장소, 네트워크, 대상 폴더, 취소, 시간 초과, Git 없음, 그 밖으로 가른다. 진단에는 허용 목록의 조각만 싣는다.
+- PR 읽기: 모든 PR 화면, 프로젝트 필터, 계정 재확인이 `gh_missing | gh_signed_out | read_failed`를 같게 말한다.
+- 바꾸기 제안의 목록과 상세가 `source.kind`와 `query`를 싣는다. 되살리기 전 체크포인트는 `kind = before_restore`이면서 `restores[].beforeCheckpointId`와 맞는 것이다(이 종류는 통합·되돌리기에도 쓰인다).
+- 남은 일(화면 먼저): `EditProposalReview.tsx:352,464`와 `CheckpointPanel.tsx:215`가 번역 문구로 이름을 지은 뒤, 서버의 영어 제목(`files/service.ts:2143,2997`, 되돌리기 제목 `:2409`의 `proposal.title`)을 작업자 E가 지운다.
+- B28은 화면만의 일이다: `approvals[target].tool.toolCallId`를 `projection.toolCalls`에서 찾아 기록된 도구 이름을 보인다.
 
 ### 통합 순서
 

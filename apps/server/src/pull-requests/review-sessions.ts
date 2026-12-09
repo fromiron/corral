@@ -21,13 +21,25 @@ import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { checkGitEnvironment, git, gitText } from '../files/git.ts';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { inspectReviewTree } from '../repo-config/review-tree.ts';
-import { type GhRunner, parseGitHubRemote } from './gh.ts';
+import {
+  type GhRunner,
+  type ghReadFailure,
+  parseGitHubRemote,
+  repositoryReadFailure,
+} from './gh.ts';
 import { type RawPr, summarize } from './service.ts';
 import { headInRepository } from './stack.ts';
 
 const conflict = (message: string) => new WorkspaceError('REVISION_CONFLICT', message);
 const denied = (message: string) => new WorkspaceError('CAPABILITY_DENIED', message);
 const missing = (message: string) => new WorkspaceError('TARGET_NOT_FOUND', message);
+class PrReadError extends WorkspaceError {
+  readonly kind: ReturnType<typeof ghReadFailure>;
+  constructor(kind: PrReadError['kind']) {
+    super('TARGET_NOT_FOUND', 'The pull request could not be read');
+    this.kind = kind;
+  }
+}
 const fields =
   'number,url,title,state,isDraft,headRepositoryOwner,headRepository,headRefName,baseRefName,headRefOid,baseRefOid,statusCheckRollup,reviewDecision,mergeable';
 type Observation = { pr: PullRequestSummary; baseSha: string; observedAt: string };
@@ -110,7 +122,7 @@ export class PrReviewSessions {
       '--json',
       fields,
     ]);
-    if (result.code !== 0) throw missing('The pull request could not be read');
+    if (result.code !== 0) throw new PrReadError(await repositoryReadFailure(this.deps.gh, result));
     const raw: RawPr & { baseRefOid: string } = JSON.parse(result.stdout);
     if (
       raw.number !== number ||
@@ -360,7 +372,14 @@ export class PrReviewSessions {
     if (!copy) return { kind: 'hidden', reason: 'no_paddock' };
     let observed = readRemote ? null : lastPrReviewObservation(db, session.sessionId);
     if (!observed) {
-      observed = await this.observe(origin.repository, origin.number, copy.root);
+      try {
+        observed = await this.observe(origin.repository, origin.number, copy.root);
+      } catch (error) {
+        return {
+          kind: error instanceof PrReadError ? error.kind : 'read_failed',
+          branch: origin.headRefName,
+        };
+      }
       if (files.copyOf(session.sessionId)?.copyGeneration !== copy.copyGeneration)
         return { kind: 'read_failed' };
       db.prepare('INSERT OR REPLACE INTO pr_review_observations VALUES(?,?)').run(
