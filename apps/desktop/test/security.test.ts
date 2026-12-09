@@ -169,8 +169,12 @@ it('notification destinations accept identities only, without URLs or host selec
     sessionId: 'session_a',
     runId: null,
   });
-  expect(notificationTarget({ kind: 'uncertain_write', sessionId: 'session_a', runId: null })).toEqual({
-    kind: 'uncertain_write', sessionId: 'session_a', runId: null
+  expect(
+    notificationTarget({ kind: 'uncertain_write', sessionId: 'session_a', runId: null }),
+  ).toEqual({
+    kind: 'uncertain_write',
+    sessionId: 'session_a',
+    runId: null,
   });
 });
 
@@ -194,10 +198,31 @@ it('terminal notifications require an exact terminal identity and do not accept 
 });
 
 it('refuses finished-result identities as native notification targets', async () => {
-  const {notificationTarget} = await import('../src/security.ts');
-  for (const kind of ['integration','check_failed','unreviewed','recipe_stopped','lsp_proposal','advice','pull_request']) {
-    const target = {kind,sessionId:'session_a',runId: kind === 'recipe_stopped' || kind === 'advice' ? 'run_a' : null};
-    expect(notificationTarget(kind === 'advice' ? {...target, executionId:'exec_a'} : target)).toBeNull();
+  const { notificationTarget } = await import('../src/security.ts');
+  for (const kind of [
+    'integration',
+    'check_failed',
+    'unreviewed',
+    'recipe_stopped',
+    'lsp_proposal',
+    'advice',
+    'pull_request',
+  ]) {
+    const target = {
+      kind,
+      sessionId: 'session_a',
+      runId: kind === 'recipe_stopped' || kind === 'advice' ? 'run_a' : null,
+    };
+    expect(
+      notificationTarget(kind === 'advice' ? { ...target, executionId: 'exec_a' } : target),
+    ).toBeNull();
   }
-  expect(notificationTarget({kind:'decision',sessionId:'session_a',runId:'run_a',executionId:'exec_a'})).toBeNull();
+  expect(
+    notificationTarget({
+      kind: 'decision',
+      sessionId: 'session_a',
+      runId: 'run_a',
+      executionId: 'exec_a',
+    }),
+  ).toBeNull();
 });

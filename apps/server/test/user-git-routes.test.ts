@@ -664,7 +664,7 @@ it('does not record PR merge evidence for a HEAD that advances during the remote
   }
 });
 
-it('keeps a Proof Brief approved session active while a failed check is in Needs you', async () => {
+it('auto-settles an approved conversation while its failed check stays in the recorded results', async () => {
   const clock = new FakeClock();
   const s = await fixture({ clock });
   const [copy] = s.copies;
@@ -682,11 +682,7 @@ it('keeps a Proof Brief approved session active while a failed check is in Needs
     db.prepare(`INSERT INTO review_decisions
       (id,session_id,from_tree,to_tree,decision,note,created_at)
       VALUES ('approval',?,'from','to','approved','',?)`).run(copy.sessionId, clock.nowIso());
-    expect(await s.workspaces.inbox('default')).toContainEqual(
-      expect.objectContaining({ sessionId: copy.sessionId, kind: 'check_failed' }),
-    );
-    expect((await s.repository.getSession(copy.sessionId))?.triage).toBeUndefined();
-    db.prepare("UPDATE verifications SET state='passed' WHERE id='check'").run();
+    expect(await s.workspaces.inbox('default')).toEqual([]);
     expect((await s.repository.getSession(copy.sessionId))?.triage).toMatchObject({
       settled: true,
       reason: 'proof_approved',

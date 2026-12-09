@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { AgentAdapter, CorralDefinition } from '@corral/contracts';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { openDatabase } from '@corral/storage-sqlite';
+import { FakeClock, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 
@@ -64,7 +65,9 @@ it('a run names its linked folder to its reviews, and kept advice remains readab
     start: (input, host) =>
       (input.assignment.kind === 'advisor' ? advisor : writer).start(input, host),
   };
+  const clock = new FakeClock();
   const server = await startCorralServer({
+    clock,
     workspace: join(root, 'workspace'),
     worktreeRoot: join(root, 'copies'),
     bootstrapToken: token,
@@ -93,7 +96,8 @@ it('a run names its linked folder to its reviews, and kept advice remains readab
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', folder);
   await workspaces.configure('default', { trusted: true });
-  const created = await new RestCorralRepository(options).createSession({
+  const repo = new RestCorralRepository(options);
+  const created = await repo.createSession({
     projectId: 'default',
     title: 'Claims',
   });
@@ -117,15 +121,36 @@ it('a run names its linked folder to its reviews, and kept advice remains readab
   await vi.waitFor(() =>
     expect(server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
   );
-  const executionId = Object.values(server.coordinator.getSnapshot(runId).projection.executions)
-    .find((e) => e.nodeId === 'writer')!.executionId;
-  const bundle = async () => (await (await call(
-    server.url + '/api/v1/sessions/' + sessionId + '/runs/' + runId + '/result-bundle'
-  )).json()).advice;
-  const expected = { targetExecutionId: executionId, severity:'concern', note:'The figure has no source.\nCheck page 4.', delivery:'preserve' };
+  const execution = Object.values(server.coordinator.getSnapshot(runId).projection.executions).find(
+    (e) => e.nodeId === 'writer',
+  );
+  if (!execution || !workspaces.runResultBundle) throw new Error('missing result reader or writer');
+  const executionId = execution.executionId;
+  const result = workspaces.runResultBundle.bind(workspaces);
+  const bundle = async () => (await result(sessionId, runId)).advice;
+  const expected = {
+    targetExecutionId: executionId,
+    severity: 'concern',
+    note: 'The figure has no source.\nCheck page 4.',
+    delivery: 'preserve',
+  };
+  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  try {
+    db.prepare(`INSERT INTO review_decisions
+      (id,session_id,from_tree,to_tree,decision,note,created_at) VALUES ('approval',?,'base','end','approved','',?)`).run(
+      sessionId,
+      clock.nowIso(),
+    );
+    expect((await repo.getSession(sessionId))?.triage).toMatchObject({
+      settled: true,
+      reason: 'proof_approved',
+    });
+  } finally {
+    db.close();
+  }
   expect.soft(await workspaces.inbox('default')).toEqual([]);
-  expect.soft(await bundle()).toMatchObject([{ ...expected, personRead:false }]);
-  expect.soft(await bundle()).toMatchObject([{ personRead:false }]);
+  expect.soft(await bundle()).toMatchObject([{ ...expected, personRead: false }]);
+  expect.soft(await bundle()).toMatchObject([{ personRead: false }]);
   await workspaces.executionOpened(runId, executionId);
-  expect(await bundle()).toMatchObject([{ ...expected, personRead:true }]);
+  expect(await bundle()).toMatchObject([{ ...expected, personRead: true }]);
 });

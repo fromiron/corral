@@ -130,13 +130,13 @@ it('preserves existing triage and worktree search data when adding durable prove
     recordSessionTriageActivity(db, 'session', 'failure', date);
     db.close();
     db = openDatabase(path);
-    recordSessionTriageActivity(db, 'session', 'pr_attention', date);
+    recordSessionTriageActivity(db, 'session', 'failure', date);
     expect(
       db.prepare('SELECT sequence,recorded_at,reason FROM session_triage_activity').get(),
     ).toEqual({
       sequence: 2,
       recorded_at: date,
-      reason: 'pr_attention',
+      reason: 'failure',
     });
   } finally {
     if (db.open) db.close();
