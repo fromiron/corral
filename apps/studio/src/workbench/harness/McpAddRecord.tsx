@@ -1,5 +1,6 @@
 import type { ProjectMcpAddReceipt, ProjectMcpRoleChange } from '@corral/contracts';
 import { Button, CopyTextButton } from '@corral/react/components';
+import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { roleKey } from './mcpAddInput.ts';
 import { useMcpRoles } from './ProjectMcpAdd.tsx';
@@ -34,12 +35,16 @@ export function McpAddRecord({
   current,
   busy,
   onRecover,
+  next,
+  actionLabel,
 }: {
   projectId: string;
   receipts: ProjectMcpAddReceipt[];
   current: ProjectMcpAddReceipt | null;
   busy: boolean;
   onRecover(receipt: ProjectMcpAddReceipt): void;
+  next?: ReactNode;
+  actionLabel?: string;
 }) {
   const t = useTranslations('ProjectMcpAdd');
   const roles = useMcpRoles(projectId);
@@ -55,14 +60,16 @@ export function McpAddRecord({
               <span className="text-caption text-muted-foreground">
                 {t('reason.' + current.reason)}
               </span>
-              <Button
-                size="compact"
-                variant="tertiary"
-                disabled={busy}
-                onClick={() => onRecover(current)}
-              >
-                {t('action.' + current.reason)}
-              </Button>
+              {next ?? (
+                <Button
+                  size="compact"
+                  variant="tertiary"
+                  disabled={busy}
+                  onClick={() => onRecover(current)}
+                >
+                  {actionLabel ?? t('action.' + current.reason)}
+                </Button>
+              )}
             </>
           ) : null}
         </div>
@@ -80,6 +87,7 @@ export function McpAddRecord({
                 {receipt.commandId !== current?.commandId ? (
                   <span className="text-caption">
                     {t(receipt.reason ? 'pastSaved' : 'pastReady')}
+                    {receipt.reason ? ' · ' + t('reason.' + receipt.reason) : ''}
                   </span>
                 ) : null}
                 <Reference
@@ -89,6 +97,12 @@ export function McpAddRecord({
                 <Reference value={receipt.registration.digest} label={t('copyDigest')} />
                 <Reference value={receipt.registration.reviewRef} label={t('copyReview')} />
               </div>
+              <p className="text-caption">
+                {t('discovery.' + receipt.discovery.state, {
+                  count: receipt.discovery.tools.length,
+                })}{' '}
+                · {t(receipt.discovery.dispatched ? 'contacted' : 'notContacted')}
+              </p>
               {receipt.roles.map((row) => (
                 <div key={roleKey(row.target)} className="flex flex-wrap items-center gap-2">
                   <span>{roles.name(row.target)}</span>
@@ -108,8 +122,14 @@ export function McpAddRecord({
                 <span>{t('default')}</span>
                 <Reference
                   value={
+                    'r' +
+                    receipt.previousDefault.revision +
+                    ' · ' +
                     binding(receipt.previousDefault.binding) +
                     ' → ' +
+                    'r' +
+                    receipt.projectDefault.revision +
+                    ' · ' +
                     binding(receipt.projectDefault.binding)
                   }
                   label={t('copyRevision')}

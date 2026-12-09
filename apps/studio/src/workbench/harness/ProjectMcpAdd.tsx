@@ -15,6 +15,7 @@ import { useSettingsNavigation } from '../navigation.ts';
 import { useSettingsCommand, useSettingsTask } from '../SettingsLifecycle.tsx';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 import { HarnessRefusal } from './HarnessRefusal.tsx';
+import { McpContentReview } from './McpContentReview.tsx';
 import { mcpDraft } from './McpEditor.tsx';
 import { assistant, parseMcpAddInput, type RoleTarget, roleKey } from './mcpAddInput.ts';
 import { operationId } from './Target.tsx';
@@ -44,10 +45,19 @@ export function useMcpRoles(projectId: string) {
   return { choices, name, failed: read.state === 'failed' };
 }
 
-export function useMcpSessionId() {
-  const { returnTo } = useSettingsNavigation();
-  const path = /^\/sessions\/([^/?#]+)(?:[/?#]|$)/.exec(returnTo ?? '');
-  return path?.[1] ? decodeURIComponent(path[1]) : undefined;
+export function useMcpSession(projectId: string, version = 0) {
+  const { returnTo } = useSettingsNavigation(),
+    { repository } = useServices();
+  const segment = /^\/sessions\/([^/?#]+)(?:[/?#]|$)/.exec(returnTo ?? '')?.[1];
+  return useWorkspaceReading(
+    ['project-mcp-origin', projectId, segment ?? ''],
+    version,
+    async () => {
+      if (!segment) return null;
+      const session = await repository.getSession(decodeURIComponent(segment));
+      return session?.projectId === projectId ? session.sessionId : null;
+    },
+  );
 }
 export type McpResume = { server: RegisteredMcpServer; receipt: ProjectMcpAddReceipt };
 interface Pending {
@@ -69,7 +79,9 @@ export function ProjectMcpAdd({
     h = useTranslations('Harness'),
     t = useTranslations('ProjectMcpAdd'),
     c = useTranslations('Composer');
-  const sessionId = useMcpSessionId();
+  const [originVersion, readOrigin] = useState(0);
+  const origin = useMcpSession(projectId, originVersion);
+  const sessionId = origin.value ?? undefined;
   const api = useProjectMcpAdd(projectId);
   const run = useSettingsTask('mcp-add:' + projectId);
   const pending = useSettingsCommand<Pending>(
@@ -81,6 +93,7 @@ export function ProjectMcpAdd({
       pending.current?.request.roles.map((row) => row.target) ??
       resume?.receipt.roles.map((row) => row.target) ?? [assistant],
   );
+  const [reviewRef, setReviewRef] = useState<string | null>(null);
   const [id, setId] = useState(() => pending.current?.request.commandId ?? operationId());
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
@@ -89,6 +102,14 @@ export function ProjectMcpAdd({
     pending.current ? 'retry' : null,
   );
   const roles = useMcpRoles(projectId);
+  const choices = [
+    ...roles.choices,
+    ...targets
+      .filter(
+        (target) => !roles.choices.some((choice) => roleKey(choice.target) === roleKey(target)),
+      )
+      .map((target) => ({ target, label: roles.name(target) })),
+  ];
   const parsed = resume
     ? { draft: { ...mcpDraft(resume.server), enabled: true } as McpServerDraft }
     : parseMcpAddInput(text);
@@ -102,8 +123,10 @@ export function ProjectMcpAdd({
         ...(resume ? { resumeOperationId: resume.receipt.commandId } : {}),
       }
     : null;
-  const preview = useWorkspaceReading(['mcp-add-preview', projectId, id], 0, async () =>
-    request && !retry ? api.preview(request) : null,
+  const preview = useWorkspaceReading(
+    ['mcp-add-preview', projectId, id, origin.state, sessionId ?? ''],
+    0,
+    async () => (request && !retry && origin.state === 'ready' ? api.preview(request) : null),
   );
   const folder =
     (preview.state === 'failed' && preview.error?.code === 'REPOSITORY_TRUST_REQUIRED') ||
@@ -129,7 +152,16 @@ export function ProjectMcpAdd({
       pending.current = null;
       onSaved(receipt);
     } catch (error) {
-      if (error instanceof ApiError && error.status < 500) {
+      if (
+        error instanceof ApiError &&
+        error.code === 'REPOSITORY_TRUST_REQUIRED' &&
+        error.reviewRef &&
+        sessionId &&
+        resume
+      ) {
+        setReviewRef(error.reviewRef);
+        setRetry(true);
+      } else if (error instanceof ApiError && error.status < 500) {
         pending.current = null;
         setRetry(false);
         if (error.code === 'REVISION_CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT') {
@@ -145,6 +177,23 @@ export function ProjectMcpAdd({
       setBusy(false);
     }
   }
+  if (reviewRef && sessionId && resume)
+    return (
+      <McpContentReview
+        sessionId={sessionId}
+        serverId={resume.server.id}
+        reviewRef={reviewRef}
+        onClose={() => {
+          setReviewRef(null);
+          setRetry(true);
+          setLine(null);
+        }}
+        onApproved={() => {
+          setReviewRef(null);
+          void submit();
+        }}
+      />
+    );
   return (
     <Dialog
       open
@@ -186,7 +235,7 @@ export function ProjectMcpAdd({
           ) : null}
           <fieldset className="flex flex-wrap items-start gap-1" disabled={busy || retry}>
             <legend className="mb-1 text-caption text-muted-foreground">{c('teamUseRoles')}</legend>
-            {roles.choices.map((choice) => {
+            {choices.map((choice) => {
               const key = roleKey(choice.target),
                 selected = targets.some((target) => roleKey(target) === key);
               const row = preview.value?.roles.find((item) => roleKey(item.target) === key);
@@ -233,10 +282,18 @@ export function ProjectMcpAdd({
             <p role="alert" className="text-caption text-danger">
               {t(line)}
             </p>
-          ) : preview.state === 'failed' ? (
+          ) : preview.state === 'failed' || origin.state === 'failed' ? (
             <div role="alert" className="flex items-center gap-1 text-caption text-danger">
               {t('failed')}
-              <Button type="button" variant="tertiary" size="compact" onClick={changed}>
+              <Button
+                type="button"
+                variant="tertiary"
+                size="compact"
+                onClick={() => {
+                  if (origin.state === 'failed') readOrigin((v) => v + 1);
+                  changed();
+                }}
+              >
                 {t('tryAgain')}
               </Button>
             </div>

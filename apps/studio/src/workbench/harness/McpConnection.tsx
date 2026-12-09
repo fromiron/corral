@@ -35,6 +35,10 @@ export function McpConnection({
   server,
   manage = true,
   recorded = false,
+  contextSession,
+  authentication = false,
+  onAuthenticated,
+  onTrustChange,
   onProbe,
   disabled = false,
   externalCheck,
@@ -44,6 +48,10 @@ export function McpConnection({
   server: RegisteredMcpServer;
   manage?: boolean;
   recorded?: boolean;
+  contextSession?: string | undefined;
+  authentication?: boolean;
+  onAuthenticated?: () => void;
+  onTrustChange?: () => void;
   onProbe(result: McpProbeResult | null): void;
   disabled?: boolean;
   /** The tool picker already inspected each connection, including the chosen working copy. */
@@ -63,7 +71,7 @@ export function McpConnection({
   const [copies, setCopies] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
     let owned = true;
-    if (server.transport === 'stdio' && workspaces)
+    if (!recorded && server.transport === 'stdio' && workspaces)
       void repository
         .listSessions(projectId)
         .then(async (sessions) => {
@@ -82,9 +90,9 @@ export function McpConnection({
     return () => {
       owned = false;
     };
-  }, [projectId, repository, workspaces, server.transport]);
+  }, [projectId, repository, workspaces, server.transport, recorded]);
   const [ownSessionId, setSessionId] = useState('');
-  const sessionId = externalCheck?.sessionId ?? ownSessionId;
+  const sessionId = externalCheck?.sessionId ?? contextSession ?? ownSessionId;
   const [probeId, setProbeId] = useState<string | null>(null);
   const probeRef = useRef<{ id: string; discarded: boolean; cancelSent: boolean } | null>(null);
   const sessionRef = useRef(sessionId);
@@ -98,6 +106,8 @@ export function McpConnection({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const active = useRef(true);
+  const afterAuth = useRef(onAuthenticated);
+  afterAuth.current = onAuthenticated;
   const checked = externalCheck?.result;
   useEffect(() => {
     // The picker replaces this evidence when the copy, trust, auth or project configuration changes.
@@ -145,7 +155,10 @@ export function McpConnection({
         }
         if (next.state === 'ready') {
           const value = await api.mcpAuthStatus(projectId, server.id);
-          if (!ended) setStatus(value);
+          if (!ended) {
+            setStatus(value);
+            if (value.state === 'ready') afterAuth.current?.();
+          }
         } else if (next.state === 'failed') setError(t('mcpLoginFailed'));
         if (!ended) setLogin(null);
       } catch {
@@ -176,9 +189,32 @@ export function McpConnection({
     }
   }
   const failureKind = mcpFailureKind(error);
+  const trustAction = launch ? (
+    <Button
+      variant="tertiary"
+      disabled={disabled || busy || !!probeId}
+      onClick={() =>
+        void work(async () => {
+          await api.trustMcpServer(
+            projectId,
+            server.id,
+            launch.fingerprint,
+            !launch.trustedAt,
+            sessionId || undefined,
+          );
+          onTrustChange?.();
+          setLaunch(
+            await api.inspectMcpServer(projectId, server.id, sessionId ? { sessionId } : {}),
+          );
+        })
+      }
+    >
+      {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
+    </Button>
+  ) : null;
   return (
     <div className="flex flex-col gap-6">
-      {server.transport === 'stdio' ? (
+      {!recorded && server.transport === 'stdio' ? (
         <section className="settings-row">
           <div>
             <h3>{r('workingCopy')}</h3>
@@ -244,30 +280,7 @@ export function McpConnection({
                       <h3>{t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}</h3>
                       <p className="break-all font-mono">{launch.fingerprint}</p>
                     </div>
-                    <Button
-                      variant="tertiary"
-                      disabled={disabled || busy || !!probeId}
-                      onClick={() =>
-                        void work(async () => {
-                          await api.trustMcpServer(
-                            projectId,
-                            server.id,
-                            launch.fingerprint,
-                            !launch.trustedAt,
-                            sessionId || undefined,
-                          );
-                          setLaunch(
-                            await api.inspectMcpServer(
-                              projectId,
-                              server.id,
-                              sessionId ? { sessionId } : {},
-                            ),
-                          );
-                        })
-                      }
-                    >
-                      {t(launch.trustedAt ? 'revokeCheckTrust' : 'trustCheck')}
-                    </Button>
+                    {trustAction}
                   </section>
                   {/* Each state on its own line with its next step; none implies another (#82). */}
                   <section
@@ -313,8 +326,12 @@ export function McpConnection({
                     </ul>
                   </section>
                 </>
+              ) : !authentication ? (
+                trustAction
               ) : null}
-              {server.transport === 'http' && server.auth.kind !== 'none' ? (
+              {server.transport === 'http' &&
+              server.auth.kind !== 'none' &&
+              (!recorded || authentication || status?.state === 'ready') ? (
                 <>
                   {server.auth.kind === 'bearer' ? (
                     <section className="settings-row">
@@ -335,14 +352,14 @@ export function McpConnection({
                           onClick={() =>
                             void work(async () => {
                               try {
-                                setStatus(
-                                  await api.saveMcpBearer(
-                                    projectId,
-                                    server.id,
-                                    launch.fingerprint,
-                                    token,
-                                  ),
+                                const saved = await api.saveMcpBearer(
+                                  projectId,
+                                  server.id,
+                                  launch.fingerprint,
+                                  token,
                                 );
+                                setStatus(saved);
+                                if (saved.state === 'ready') afterAuth.current?.();
                               } finally {
                                 setToken('');
                               }
@@ -455,7 +472,7 @@ export function McpConnection({
               !launch?.trustedAt ||
               !status ||
               status.state === 'missing' ||
-              (server.transport === 'stdio' && !sessionId)
+              (server.transport === 'stdio' && !sessionId && !recorded)
             }
             onClick={() => {
               if (!launch?.trustedAt || !status || status.state === 'missing' || probeRef.current)

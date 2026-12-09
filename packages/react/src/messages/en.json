@@ -4082,6 +4082,13 @@
     "copyRevision": "Copy revision",
     "copyReview": "Copy review reference",
     "copyDigest": "Copy digest",
+    "contacted": "Server contacted",
+    "notContacted": "Server not contacted",
+    "discovery": {
+      "listed": "{count, plural, one {# tool discovered} other {# tools discovered}}",
+      "failed": "Tool discovery failed",
+      "not_run": "Tool discovery did not run"
+    },
     "reason": {
       "needs_sign_in": "Sign-in required",
       "needs_content_review": "Execution content needs review",
@@ -5370,7 +5377,7 @@
     },
     "exitCode": "Exit code {code}",
     "writerHint": "This terminal holds the worktree while it runs.",
-    "replayUnavailable": "Output replay is unavailable. An existing connected view may continue; a new view cannot reconstruct the screen. Stop this terminal before creating another.",
+    "replayUnavailable": "Output replay is unavailable. An existing connected view may continue; a new view cannot reconstruct the screen.",
     "replayUnavailableEnded": "Output replay is unavailable. This terminal has ended; you can create a new terminal.",
     "runningTab": "Terminal running",
     "rateLimited": "Input is arriving too quickly. It is kept in order and will resume shortly.",

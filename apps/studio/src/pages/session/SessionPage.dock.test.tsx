@@ -860,3 +860,44 @@ it('the dock plus creates a second default shell and closes only that tab', asyn
   await until(() => dockSelected() === W.terminal(1));
   expect(world.server?.stops).toEqual(['terminal_two']);
 });
+
+it('chooses a second shell from the dock and Delete checks only that terminal’s foreground', async () => {
+  const world = await serverWorld({ terminals: ['running'], shells: ['zsh', 'bash'] });
+  await open(world, `/sessions/${world.sessionId}`);
+  await dockTerminal();
+  const chooser = () =>
+    buttons(messages.Terminals.chooseShell, dock())[0] as HTMLButtonElement | undefined;
+  await until(() => Boolean(chooser() && !chooser()?.disabled), 10000);
+  await press(chooser());
+  const option = () => buttons('bash').find((el) => el.getAttribute('role') === 'menuitem');
+  await until(() => Boolean(option()), 10000);
+  await press(option());
+  await until(() => dockSelected() === W.terminal(2));
+  expect(world.server?.created).toEqual(['bash']);
+  world.server?.setForeground('terminal_two', 'busy');
+  const tab = dockTabs().find((el) => tabName(el) === W.terminal(2))!;
+  await act(async () => tab.focus());
+  await key(tab, { key: 'Delete' });
+  await until(() => Boolean(document.querySelector('[role=dialog]')));
+  expect(world.server?.stops).toEqual([]);
+  await press(buttons(messages.Terminals.keepRunning)[0]);
+  expect(dockTabs().map(tabName)).toEqual([W.terminal(1), W.terminal(2)]);
+});
+
+it('keeps the sibling tab and disables New terminal while checking a lost creation', async () => {
+  const world = await serverWorld({ terminals: ['running'], loseCreate: 'made' });
+  await open(world, `/sessions/${world.sessionId}`);
+  await dockTerminal();
+  expect(buttons(messages.Terminals.chooseShell, dock())).toHaveLength(0);
+  await press(dockPlus());
+  await until(() => Boolean(buttons(W.checkCreate, dock())[0]), 10000);
+  expect(dockPlus()?.getAttribute('aria-disabled')).toBe('true');
+  expect(dockPlus()?.getAttribute('aria-description')).toBe(W.createPending);
+  await press(dockPlus());
+  expect(world.server?.createIds).toHaveLength(1);
+  await press(buttons(W.checkCreate, dock())[0]);
+  await until(() => dockPlus()?.getAttribute('aria-disabled') === 'false', 10000);
+  expect(world.server?.createIds).toHaveLength(1);
+  expect(world.server?.stops).toHaveLength(0);
+  expect(dockTabs().some((t) => tabName(t) === W.terminal(1))).toBe(true);
+});

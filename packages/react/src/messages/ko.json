@@ -4082,6 +4082,13 @@
     "copyRevision": "판 복사",
     "copyReview": "검토 참조 복사",
     "copyDigest": "해시 복사",
+    "contacted": "서버에 연결함",
+    "notContacted": "서버에 연결하지 않음",
+    "discovery": {
+      "listed": "도구 {count, number}개 확인",
+      "failed": "도구 확인 실패",
+      "not_run": "도구 확인을 실행하지 않음"
+    },
     "reason": {
       "needs_sign_in": "로그인 필요",
       "needs_content_review": "실행 내용 검토 필요",
@@ -5370,7 +5377,7 @@
     },
     "exitCode": "종료 코드 {code}",
     "writerHint": "이 터미널이 실행되는 동안 워크트리를 점유합니다.",
-    "replayUnavailable": "출력을 복원할 수 없습니다. 이미 연결된 화면은 이어 볼 수 있지만 새 화면은 복원할 수 없습니다. 새 터미널을 만들려면 현재 터미널을 중지하세요.",
+    "replayUnavailable": "출력을 복원할 수 없습니다. 이미 연결된 화면은 이어 볼 수 있지만 새 화면은 복원할 수 없습니다.",
     "replayUnavailableEnded": "출력을 복원할 수 없습니다. 이 터미널은 이미 종료됐으므로 새 터미널을 만들 수 있습니다.",
     "runningTab": "터미널 실행 중",
     "rateLimited": "입력이 너무 빠릅니다. 순서를 유지해 보관하며 잠시 후 다시 전송합니다.",

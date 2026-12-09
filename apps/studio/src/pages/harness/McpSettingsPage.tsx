@@ -18,9 +18,9 @@ import {
   type HarnessRefusalState,
   useHarnessRefusal,
 } from '../../workbench/harness/HarnessRefusal.tsx';
-import { McpAddRecord } from '../../workbench/harness/McpAddRecord.tsx';
 import { McpConnection } from '../../workbench/harness/McpConnection.tsx';
 import { McpEditor, mcpDraft } from '../../workbench/harness/McpEditor.tsx';
+import { McpSavedAdd } from '../../workbench/harness/McpSavedAdd.tsx';
 import { type McpResume, ProjectMcpAdd } from '../../workbench/harness/ProjectMcpAdd.tsx';
 import { operationId } from '../../workbench/harness/Target.tsx';
 import { useMcpAddReceipts } from '../../workbench/mcpAddData.ts';
@@ -81,8 +81,9 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
   const currentReceipt =
     latest &&
     selected?.enabled !== false &&
-    (liveReceipt?.commandId === latest.commandId ||
-      latest.registration.configRevision === config?.revision)
+    (latest.state === 'saved' ||
+      (latest.commandId === liveReceipt?.commandId &&
+        latest.registration.configRevision === config?.revision))
       ? latest
       : null;
   const added = (receipt: ProjectMcpAddReceipt) => {
@@ -276,12 +277,18 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
               </div>
             </section>
             {latest ? (
-              <McpAddRecord
+              <McpSavedAdd
+                key={selected.id + ':' + latest.commandId}
                 projectId={projectId}
+                api={api}
+                server={selected}
                 receipts={additions}
                 current={currentReceipt}
                 busy={busy}
-                onRecover={(receipt) => setEditor({ resume: { server: selected, receipt } })}
+                onSaved={added}
+                onEdit={() => setEditor({ server: selected })}
+                onRoles={(receipt) => setEditor({ resume: { server: selected, receipt } })}
+                onProbe={setProbe}
               />
             ) : null}
             <div className="settings-row flex-col items-start gap-1">
@@ -305,15 +312,16 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
               />
               {!latest ? <p className="text-caption">{t('mcpEnableHint')}</p> : null}
             </div>
-            <McpConnection
-              key={`${config.revision}:${selected.id}`}
-              api={api}
-              projectId={projectId}
-              server={selected}
-              recorded={Boolean(latest)}
-              onProbe={setProbe}
-              disabled={busy}
-            />
+            {!latest ? (
+              <McpConnection
+                key={`${config.revision}:${selected.id}`}
+                api={api}
+                projectId={projectId}
+                server={selected}
+                onProbe={setProbe}
+                disabled={busy}
+              />
+            ) : null}
             {verified ? (
               <section className="settings-surface flex flex-col gap-3">
                 <h3 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
@@ -448,7 +456,8 @@ function McpManager({ api, projectId }: { api: HarnessApi; projectId: string }) 
           }}
           onSaved={(saved) => {
             setConfig(saved);
-            setSelection(saved.mcpServers?.at(-1)?.id ?? '');
+            setSelection(editor.server?.id ?? saved.mcpServers?.at(-1)?.id ?? '');
+            setJustAdded(null);
             setEditor(null);
             setProbe(null);
             refresh((n) => n + 1);

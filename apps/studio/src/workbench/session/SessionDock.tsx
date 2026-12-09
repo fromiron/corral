@@ -265,6 +265,7 @@ export function SessionDock({
           size="icon-compact"
           aria-label={label}
           aria-disabled={Boolean(blocked) || !shell}
+          aria-description={blocked ? blockedReason(blocked) : undefined}
           onClick={() => {
             if (!blocked && shell) onTerminal(shell.id);
           }}
