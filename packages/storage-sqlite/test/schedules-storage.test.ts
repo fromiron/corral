@@ -63,7 +63,7 @@ it('reopens a database with old schedule rows and preserves the completed run, e
         )
         .all(),
     ).toEqual([]);
-    const step = MIGRATIONS.findIndex((m) => m.name === '0077_scheduled_runs');
+    const step = MIGRATIONS.findIndex((m) => m.name === '0075_scheduled_runs');
     expect(step).toBeGreaterThan(before);
     expect(db.prepare('SELECT * FROM run_schedules').all()).toEqual([]);
     expect(db.prepare('SELECT * FROM scheduled_run_occurrences').all()).toEqual([]);

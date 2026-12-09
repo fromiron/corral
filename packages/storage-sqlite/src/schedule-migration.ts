@@ -25,7 +25,7 @@ CREATE TABLE schedule_import_operations (
 };
 
 export const RUN_SCHEDULES_MIGRATION = {
-  name: '0077_scheduled_runs',
+  name: '0075_scheduled_runs',
   sql: `CREATE TABLE IF NOT EXISTS run_schedules (
     id TEXT PRIMARY KEY, revision INTEGER NOT NULL, definition_json TEXT NOT NULL CHECK(json_valid(definition_json))
   ) STRICT;
