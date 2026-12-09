@@ -66,6 +66,14 @@ export class ConversationDrafts {
       )
       .get(id);
   }
+  preparing(id: string): boolean {
+    return Boolean(
+      this.db
+        .prepare('SELECT 1 FROM conversation_branch_drafts WHERE session_id=? AND ready=0')
+        .get(id),
+    );
+  }
+
   context = (id: string) => {
     const row = this.row('session_id', id);
     return row?.context_json
@@ -74,8 +82,7 @@ export class ConversationDrafts {
   };
   read(id: string): ConversationBranchDraft {
     const row = this.row('session_id', id);
-    if (!row?.draft_json) throw refused('TARGET_NOT_FOUND');
-    if (!row.ready) throw refused('RUN_ALREADY_ACTIVE');
+    if (!row?.draft_json || !row.ready) throw refused('TARGET_NOT_FOUND');
     return JSON.parse(row.draft_json) as ConversationBranchDraft;
   }
 
@@ -88,7 +95,7 @@ export class ConversationDrafts {
     if (!parent) throw refused('TARGET_NOT_FOUND');
     if (parent.meeting_json) throw refused('CAPABILITY_DENIED');
     const row = this.row('session_id', parentId);
-    if (row && !row.ready) throw refused('RUN_ALREADY_ACTIVE');
+    if (row && !row.ready) throw refused('TARGET_NOT_FOUND');
     const prior = row?.draft_json ? (JSON.parse(row.draft_json) as ConversationBranchDraft) : null;
     const fixed = prior?.turns.find((t) => t.runId === runId);
     const entries = JSON.parse(parent.entries_json) as SessionEntry[];
@@ -345,6 +352,7 @@ export class ConversationDrafts {
         request.anchor,
         request.files,
         inherited,
+        request.commandId,
       );
       row = this.db.transaction(() => {
         const winner = this.row('command_id', request.commandId);
@@ -388,19 +396,7 @@ export class ConversationDrafts {
     if (!row.draft_json) throw refused('TARGET_NOT_FOUND');
     const draft = JSON.parse(row.draft_json) as ConversationBranchDraft;
     if (!row.ready) {
-      await this.files.prepareDraftCopy(
-        draft.sessionId,
-        parentId,
-        draft.title,
-        draft.files,
-        row.binding_id,
-      );
-      const marked = this.db
-        .prepare(
-          'UPDATE conversation_branch_drafts SET ready=1 WHERE session_id=? AND request_hash=?',
-        )
-        .run(draft.sessionId, identity);
-      if (!marked.changes) throw refused('TARGET_NOT_FOUND');
+      await this.files.prepareDraftCopy(draft.sessionId, draft.title, draft.files, row.binding_id);
     }
     return { draft, created };
   }

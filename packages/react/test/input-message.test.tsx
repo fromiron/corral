@@ -72,7 +72,7 @@ it('does not steal focus from a portaled action menu inside a slot', () => {
   expect(item).toHaveFocus();
 });
 
-it('keeps the toolbar on one line when asked, and wraps it otherwise', () => {
+it('keeps the right actions on the toolbar’s last line when asked, and wraps the toolbar otherwise', () => {
   const row = (toolbar?: 'single' | 'wrap') => {
     const { unmount } = render(
       <InputMessage
@@ -94,10 +94,14 @@ it('keeps the toolbar on one line when asked, and wraps it otherwise', () => {
     return classes;
   };
   const single = row('single');
-  // From the sm width up the row never takes a second line: the left slot gives way and the
-  // right actions keep their size.
-  expect(single.row).toContain('sm:flex-nowrap');
-  expect(single.left).toContain('sm:flex-1');
-  expect(single.right).toContain('sm:shrink-0');
-  for (const part of Object.values(row())) expect(part).not.toContain('sm:flex-nowrap');
+  const words = (classes: string) => classes.split(/\s+/);
+  // The right actions never take a line of their own and keep their size. From the sm width up
+  // the left slot gives way on one line; narrower, its items fold beside the right actions.
+  expect(words(single.row)).toContain('flex-nowrap');
+  expect(words(single.left)).toEqual(expect.arrayContaining(['flex-1', 'sm:flex-nowrap']));
+  expect(words(single.right)).toEqual(expect.arrayContaining(['shrink-0', 'flex-nowrap']));
+  for (const part of Object.values(row())) {
+    expect(words(part)).not.toContain('flex-nowrap');
+    expect(words(part)).not.toContain('sm:flex-nowrap');
+  }
 });

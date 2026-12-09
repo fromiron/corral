@@ -19,7 +19,8 @@
 ```text
 accepted → queued → attached_to_request → delivered
    │          │              │
-   │          │              ├─ 전송 전 거절·취소가 확인됨 → not_delivered
+   │          │              ├─ 미전송이 확인되고 새 끼어들기가 같은 시도를 잇는 경우 → queued
+   │          │              ├─ 이어 갈 끼어들기 없이 전송 전 거절·취소가 확인됨 → not_delivered
    │          │              └─ 전송 시작 여부를 확인할 수 없음 → delivery_unknown
    │          ├─ 요청 전 대상 취소 → not_delivered
    │          └─ 요청 전 대상 종료 → expired
@@ -33,7 +34,8 @@ accepted → queued → attached_to_request → delivered
 | `accepted` | `queued` | 같은 트랜잭션에서 대상 실행의 대기열에 들어감 | `directive.accepted` 안에 함께 기록 |
 | `queued` | `attached_to_request` | 대상 실행의 다음 요청 snapshot 확정 | `directive.attached` |
 | `attached_to_request` | `delivered` | 해당 요청의 transport 시작 관측 | `directive.dispatched` |
-| `attached_to_request` | `not_delivered` | 해당 시도의 페이로드 검증 거절 또는 취소로 전송이 시작되지 않았음을 확인 | `directive.undelivered`(`adapter_refused` 또는 `target_cancelled`) |
+| `attached_to_request` | `queued` | 같은 실행 시도의 새 끼어들기가 이전 요청을 전송 전에 끊고 미전송이 확인됨. 원래 지시와 대기 항목의 접수를 유지해 다음 요청에 함께 싣는다 | `directive.requeued` |
+| `attached_to_request` | `not_delivered` | 해당 시도의 페이로드 검증 거절 또는 취소로 전송이 시작되지 않았고 이를 이어 갈 끼어들기가 없음 | `directive.undelivered`(`adapter_refused` 또는 `target_cancelled`) |
 | `attached_to_request` | `delivery_unknown` | 시작 여부를 확인하기 전 연결 단절 | `directive.undelivered`(reason) |
 | `queued` | `not_delivered` | 요청 전에 대상 또는 Run 취소 | `directive.undelivered`(reason) |
 | `queued` | `expired` | 요청 전에 대상이 종료 | `directive.undelivered`(reason) |
@@ -41,7 +43,7 @@ accepted → queued → attached_to_request → delivered
 규칙:
 
 - 한 요청에 지시 여러 개가 붙으면 순서와 ID를 모두 기록한다.
-- SDK의 요청 허가, 페이로드 검증과 스트림 생성 중에는 지시가 전달 대기 상태다. 실제 전송 시작이나 공급자의 응답을 관측하면 한 번만 전달을 확정한다. 전송하지 않았음이 확인되면 대기열에서 보낸 항목은 원래 자리에 돌아가며, 시작 여부가 불명확하면 자동 시작 대상에서 제외한다.
+- SDK의 요청 허가, 페이로드 검증과 스트림 생성 중에는 지시가 전달 대기 상태다. 실제 전송 시작이나 공급자의 응답을 관측하면 한 번만 전달을 확정한다. 같은 시도의 끼어들기로 이어 가는 동안에는 원래 항목을 계속 확보한다. 그 밖에 전송하지 않았음이 확인되면 대기열에서 보낸 항목은 원래 자리에 돌아가며, 시작 여부가 불명확하면 자동 시작 대상에서 제외한다.
 - 이미 snapshot이 확정된 요청에는 새 지시를 붙이지 않는다. 그 지시는 다음 요청을 기다린다.
 - 접수된 지시를 기록에서 지우지 않는다. 방향을 바꾸려면 새 지시를 보낸다.
 - 산출물의 직접 적용 연결은 그 산출물을 만든 요청의 snapshot에 지시가 포함된 경우에만 만든다.
@@ -95,11 +97,11 @@ patch의 `applied`(정책 commit, `patch.committed`)와 미래 실행이 실제�
 
 실행 단위 하나를 가리키는 취소 명령의 영수증은 접수·적용·거절 모두 `commandType: "cancel"`과 `target: "execution:<executionId>"`로 요청한 실행 단위를 가리킨다. 작업 범위는 `task:<taskId>`, 전체 실행 범위는 `run:<runId>`다. 거절된 명령은 실행이나 작업 상태를 바꾸지 않는다.
 
-### 취소된 작업 다시 시작
+### 필수 작업의 범위 취소
 
-부모가 아직 기다리는 필수 작업의 확정된 취소는 `restart_task`로 다시 시작할 수 있다. 요청에는 `taskId`, `previousExecutionId`, 현재 `expectedControlRevision`이 필요하다. 새 시도는 첫 시도에 맡긴 지시와 당시 확정한 각 입력을 그대로 한 번씩 받는다. 여기에는 첫 시도에 전달한 레시피 검사 결과도 포함된다. 직전 시도가 남긴 결과는 명시적인 버전 참조로 함께 전달한다. `payload.instruction`을 생략할 수 있으며, 비어 있지 않은 지시를 보내면 그 시도에만 `restart_instruction` 입력 하나를 더한다.
+사람이 실행 단위나 작업을 취소하면 Coordinator가 현재 scope와 시도·revision을 확인한다. 작업자와 후손 종료가 확인되면 같은 확정 경계에서 `cancel.confirmed`에 영수증을 연결한다. 영수증이 `applied`로 읽히고 같은 명령으로 재생된 뒤에야 부모에게 `cancelled`와 빈 제출 목록을 전달하거나 필수 단계가 멈춘 결과를 러너에 전달한다. 종료 미확정이면 기존 예약과 실패 기록을 유지한다. 확인된 취소 자체로 사람 대기나 확인함 항목이 생기지 않는다. 초안은 [기본 길 기록](../execution-and-safety.md#흐름의-기본-길)의 비공개 근거로 보존한다. 질문 때문에 중단됐던 대기와 순서대로 처리하는 항목도 같은 확인을 거친다. 누락된 필수 제출은 현재 활성화의 제출 조건을 채우지 못한다.
 
-새 시도는 같은 작업, 새 실행 단위와 다음 시도 번호를 갖는다. `applied` 영수증의 대상은 `task:<taskId>`다. 영수증과 그 명령의 `task.attempt_assigned` 이벤트는 사람이 지시를 덧붙였는지를 `restartInstructionAdded`로 기록하고 지시 원문을 싣지 않는다. 같은 명령의 재전송은 같은 영수증을 돌려준다. 일시정지, 부모 대기 종료, 낡은 시도·제어 버전과 실행 상한은 새 시도를 허용하지 않는다.
+다시 맡기려면 새 요청을 보내거나 가능한 예약 단계·상위 단계부터 [다시 실행](fork-and-breakpoints.md)한다. callable 작업 자체를 시작 단계로 삼을 수 없다.
 
 ## 4. 종료 규칙
 
@@ -146,3 +148,5 @@ patch의 `applied`(정책 commit, `patch.committed`)와 미래 실행이 실제�
 실행 기록 화면에서 선택한 실행의 상태·관측된 계획·지시 전달 상태는 디자인킷의 AgentSteering으로 묶는다. 도구 활동은 기존 ToolCallGroup을 조합하며, 관측된 계획이나 시간이 없으면 단계 수나 경과 시간을 만들어 표시하지 않는다. 계획·도구·지시 내역의 높이를 제한하고 해당 영역만 스크롤하며, 활동 영역은 이름을 가진 키보드 접근 가능한 스크롤 영역으로 제공한다. 입력 초안과 명령 접수·재전송은 기존 Run·실행 대상 소유권을 유지한다.
 
 이미 접수된 지시에는 삭제 버튼을 표시하지 않는다. Run 전체 제어는 그 범위를 명시한 별도 액션으로 유지한다. Run이 끝난 뒤 시작할 대기 요청은 지시 전달 대기와 구분한다.
+
+좁은 Reins 영역의 제목 아래 줄은 대상 실행 단위를 실행 번호로 말하고, 둘째 시도부터는 시도 번호를 함께 말한다.

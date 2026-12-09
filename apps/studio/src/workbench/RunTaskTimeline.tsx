@@ -16,7 +16,7 @@ function taskAgentStatus(status: TaskStatus, live: boolean): AgentStatus {
   if (status === 'completed') return 'done';
   if (status === 'failed') return 'failed';
   if (status === 'cancelled' || !live) return 'stopped';
-  return status === 'blocked' ? 'waiting' : 'running';
+  return 'running';
 }
 
 /**

@@ -1,5 +1,5 @@
 export { SqliteAgentLibrary } from './agent-library.ts';
-export { SqliteCorralRepository } from './corral-repository.ts';
+export { publishedWorkSessions, SqliteCorralRepository } from './corral-repository.ts';
 export {
   type Db,
   MIGRATIONS,

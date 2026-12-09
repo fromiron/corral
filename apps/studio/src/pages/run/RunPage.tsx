@@ -1136,7 +1136,6 @@ function RunWorkspace({
                       .join(' · ')}
                     steer={!selected.finished && takesInstruction(selectedExecution)}
                     cancel={!selectedExecution?.advisor}
-                    restart={!operable}
                     onSteer={() => openSteering(selected.executionId)}
                   />
                 ) : null}
@@ -1498,7 +1497,13 @@ function RunHeader({
           </span>
         </div>
         {failure}
-        <div className={cn('ml-auto flex shrink-0 items-center gap-1', HEAD_ACTIONS)}>
+        <div
+          className={cn(
+            'ml-auto flex shrink-0 items-center gap-1 [&>section>div:not([aria-live])]:justify-end',
+            NARROW_HEAD_RECEIPTS,
+            HEAD_ACTIONS,
+          )}
+        >
           {TERMINAL_RUN_STATUSES.has(projection.status) ? (
             <ExportReplayButton runId={projection.runId} size="compact" />
           ) : null}
@@ -1522,6 +1527,14 @@ const HEAD_ACTIONS = [
   '@max-[44rem]/run-head:[&_button_svg]:inline',
   '@max-[44rem]/run-head:[&_button:has([data-run-action-label])]:w-7',
   '@max-[44rem]/run-head:[&_button:has([data-run-action-label])]:px-0',
+].join(' ');
+
+const NARROW_HEAD_RECEIPTS = [
+  '@max-[44rem]/run-head:max-w-full @max-[44rem]/run-head:min-w-0 @max-[44rem]/run-head:shrink',
+  '@max-[44rem]/run-head:flex-wrap @max-[44rem]/run-head:justify-end',
+  '@max-[44rem]/run-head:has-[[aria-live]:not(:empty)]:basis-full',
+  '@max-[44rem]/run-head:[&>section:has(>[aria-live]:not(:empty))]:basis-full',
+  '@max-[44rem]/run-head:[&>[aria-live]:not(:empty)]:basis-full',
 ].join(' ');
 
 /** Diagnostics live in the run inspector, not in a second expanding workspace header. */

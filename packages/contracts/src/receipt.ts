@@ -17,7 +17,6 @@ export const Receipt = z.strictObject({
     })
     .optional(),
   commandType: z.literal('cancel').optional(),
-  restartInstructionAdded: z.boolean().optional(),
   commandId: Identifier,
   runId: Identifier,
   status: ReceiptStatus,

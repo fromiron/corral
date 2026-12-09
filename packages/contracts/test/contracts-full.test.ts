@@ -169,6 +169,14 @@ describe('event contract', () => {
     };
     const samples = [
       {
+        type: 'directive.requeued',
+        payload: {
+          directiveId: 'directive_1',
+          modelCallId: 'call_1',
+          interruptDirectiveId: 'directive_2',
+        },
+      },
+      {
         type: 'run.interrupted',
         payload: { previousStatus: 'running', backendSessionId: 'proc_1' },
       },

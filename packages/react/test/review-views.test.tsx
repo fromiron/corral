@@ -103,7 +103,7 @@ describe('approvals and reviews in Studio', () => {
     await until(session, (p) => Object.values(p.approvals).some((a) => a.kind === 'final_output'));
   });
 
-  it('lets the person pick a route when the router could not, and the run follows it', async () => {
+  it('shows no route approval when the chooser returns an unknown route', async () => {
     const base = CorralDefinition.parse(researchTeam);
     const agent = (id: string, source?: string) => ({
       id,
@@ -169,18 +169,12 @@ describe('approvals and reviews in Studio', () => {
       ),
     );
     await session.getState().start(definition);
-    const p = await until(session, (x) => x.status === 'awaiting_user');
-    const approval = Object.values(p.approvals).find((a) => a.status === 'pending');
-    expect(approval?.kind).toBe('route');
+    const final = await until(session, (x) => x.status === 'failed');
     wrap(<ApprovalPanel session={session} onOpenArtifact={() => {}} />);
-    const card = screen.getByTestId(`approval-${approval?.approvalId}`);
-    expect(within(card).getByText('Choose a route')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Stop here' })).toBeInTheDocument();
-    fireEvent.click(within(card).getByRole('button', { name: 'Ship it' }));
-    const done = await until(session, (x) => x.status === 'succeeded');
-    expect(done.approvals[approval?.approvalId ?? '']?.routeId).toBe('ship');
-    expect(done.nodeExecutions.ship).toHaveLength(1);
-    expect(done.nodeExecutions.fix).toBeUndefined();
+    expect(final.statusReason).toBe('router_unresolved');
+    expect(screen.queryByRole('button', { name: 'Ship it' })).toBeNull();
+    expect(final.nodeExecutions.ship).toBeUndefined();
+    expect(final.nodeExecutions.fix).toBeUndefined();
   });
 
   it('keeps recorded review evidence without opening older artifact bodies', async () => {

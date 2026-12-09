@@ -37,6 +37,8 @@ const ref = (p: HarnessProfileRevision): HarnessBindingRef => ({
   revision: p.revision,
 });
 const key = (target: ProjectMcpRoleTarget) => canonicalJson(target);
+const roleProfileId = (projectId: string, target: ProjectMcpRoleTarget) =>
+  'mcp_role_' + digest([projectId, target]).slice(0, 40);
 const profileBody = (profile: HarnessProfile) => HarnessProfile.strip().parse(profile);
 function enable(profile: HarnessProfile, serverId: string, tools: string[]): HarnessProfile {
   return {
@@ -145,6 +147,27 @@ export class ProjectMcpAdds {
     return target && binding
       ? overlay?.roles.find((row) => same(row.target, target) && same(row.binding, binding))
       : undefined;
+  }
+  assigned(
+    projectId: string,
+    target: ProjectMcpRoleTarget | undefined,
+    binding: HarnessBindingRef,
+  ) {
+    return target && binding.profileId === roleProfileId(projectId, target)
+      ? this.match(this.default(projectId).overlay, target, binding)
+      : undefined;
+  }
+  unassigned(profile: HarnessProfileRevision) {
+    if (!this.profiles.isProjectMcpRoleProfile(profile.profileId)) return profile;
+    const { profileId, revision, createdAt, name } = profile;
+    return {
+      ...empty,
+      profileId,
+      revision,
+      createdAt,
+      name,
+      allowedTools: profile.allowedTools.filter((tool) => this.minimal.allowedTools.includes(tool)),
+    };
   }
   projectLayer(
     projectId: string,
@@ -314,8 +337,12 @@ export class ProjectMcpAdds {
     const { setting, base, overlay } = this.default(projectId);
     const current = this.tools.latest(projectId);
     const personal = this.profiles.getDefault('personal', 'default');
-    const personalProfile = personal.binding ? this.profiles.getProfile(personal.binding) : null;
-    const baseProfile = base.binding ? this.profiles.getProfile(base.binding) : null;
+    const normalProfile = (binding: HarnessBindingRef | null) => {
+      const profile = binding && this.profiles.getProfile(binding);
+      return profile && this.unassigned(profile);
+    };
+    const personalProfile = normalProfile(personal.binding);
+    const baseProfile = normalProfile(base.binding);
     const heads = new Map(this.profiles.listProfiles().map((p) => [p.profileId, p]));
     const stateOf = (id: string) => [
       heads.get(id)?.revision ?? 0,
@@ -372,13 +399,13 @@ export class ProjectMcpAdds {
       );
       const binding = previous?.binding ?? sourceBinding;
       const profile = binding
-        ? (this.profiles.getProfile(binding) ??
+        ? ((previous ? this.profiles.getProfile(binding) : normalProfile(binding)) ??
           (choice.target.kind === 'conversation_lead' && binding.profileId === 'session-default'
             ? this.lead
             : null))
         : this.minimal;
       if (!profile) throw conflict('The role profile is unavailable');
-      const cloneId = 'mcp_role_' + digest([projectId, choice.target]).slice(0, 40);
+      const cloneId = roleProfileId(projectId, choice.target);
       const before = [
         personalProfile?.policy,
         previous ? 'trusted-native' : baseProfile?.policy,

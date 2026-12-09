@@ -31,8 +31,16 @@ export function listedRunPresence(run: Pick<RunSummary, 'status'>) {
   return runPresence(run, [], []);
 }
 
-function presenceOf(session: WorkSession, latest: RunSummary | undefined, terminal: boolean) {
-  return sessionPresence(latest ? listedRunPresence(latest) : null, {
+type FollowedRuns = ReadonlyMap<string, Presence>;
+
+function presenceOf(
+  session: WorkSession,
+  latest: RunSummary | undefined,
+  terminal: boolean,
+  followed?: FollowedRuns,
+) {
+  const run = latest ? (followed?.get(latest.runId) ?? listedRunPresence(latest)) : null;
+  return sessionPresence(run, {
     terminalAttention: terminal,
     hasContent: Boolean(
       session.entries.length ||
@@ -58,12 +66,17 @@ export function sessionPresences(
 export interface LivePresence {
   presence: Presence;
   runId: string | null;
+  unheld?: boolean;
 }
+
+const startsNext = (session: WorkSession) =>
+  session.autoStart && session.entries.some((entry) => entry.state === 'queued');
 
 /** `sessionPresences` with each state's run, which the exit grace keys its holds by. */
 export function sessionLiveStates(
   sessions: readonly WorkSession[],
   runs: readonly RunSummary[],
+  followed?: FollowedRuns,
 ): Map<string, LivePresence> {
   const latest = latestRunsBySession(runs);
   return new Map(
@@ -71,7 +84,11 @@ export function sessionLiveStates(
       const run = latest.get(session.sessionId);
       return [
         session.sessionId,
-        { presence: presenceOf(session, run, false), runId: run?.runId ?? null },
+        {
+          presence: presenceOf(session, run, false, followed),
+          runId: run?.runId ?? null,
+          unheld: Boolean(run && followed?.has(run.runId) && !startsNext(session)),
+        },
       ];
     }),
   );
@@ -107,11 +124,14 @@ export function needsYouCount(
   sessions: readonly WorkSession[],
   runs: RunSummary[],
   attention: readonly SessionAttention[],
+  followed?: FollowedRuns,
 ) {
   const listed = new Set(sessions.map((session) => session.sessionId));
   const waiting = runs.filter(
     (run) =>
-      run.sessionId && listed.has(run.sessionId) && listedRunPresence(run).kind === 'awaiting_user',
+      run.sessionId &&
+      listed.has(run.sessionId) &&
+      (followed?.get(run.runId) ?? listedRunPresence(run)).kind === 'awaiting_user',
   ).length;
   return waiting + attention.filter((item) => item.kind === 'uncertain_terminal').length;
 }
