@@ -2983,6 +2983,7 @@
       "criteria": "Completion criteria"
     },
     "more": "{count, number} more",
+    "unread": "Changes cannot be read",
     "direct": "This run changed the original folder directly.",
     "incomplete": "Some paths are left out because their observation was not continuous.",
     "review": "A PR review worktree is not applied to the original folder.",
@@ -3002,6 +3003,10 @@
     "advisory": "{count, number} advisory",
     "before": "{name}, before",
     "after": "{name}, after",
+    "side": {
+      "before": "Before",
+      "after": "After"
+    },
     "openBrief": "Open Brief",
     "apply": "Apply {count, plural, one {# file} other {# files}} to the original folder",
     "nothing": "Nothing to apply to the original folder.",
@@ -3020,7 +3025,7 @@
       "write": "Will write",
       "delete": "Will delete"
     },
-    "conflict": "Conflict: not written",
+    "conflict": "Not written",
     "reason": {
       "original_changed": "the original changed meanwhile",
       "unsupported": "unsupported kind of file",
@@ -3045,7 +3050,7 @@
       "applying": "Applying to the original folder",
       "applied": "Applied {count, plural, one {# file} other {# files}} to the original folder.",
       "partial": "Applied {applied, plural, one {# file} other {# files}}; {missed, plural, one {# was} other {# were}} not applied.",
-      "conflict": "The original changed meanwhile, so nothing was applied.",
+      "conflict": "There were conflicts, so nothing was applied.",
       "failed": "Could not apply to the original folder.",
       "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed. Check the original folder."
     },

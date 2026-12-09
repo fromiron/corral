@@ -94,26 +94,42 @@ export function RunResult({
   if (!hasResult(bundle)) return null;
   return (
     <div data-testid="run-result" className="flex min-w-0 flex-col text-caption">
-      <button
-        type="button"
-        data-testid="run-result-line"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => {
-          setSeen(true);
-          setOpen((value) => !value);
-        }}
-        className={cn(
-          'flex min-w-0 max-w-full cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-0.5 self-start rounded-sm text-left text-muted-foreground hover:text-foreground',
-          focusRing,
-        )}
-      >
-        <Summary bundle={bundle} />
-        <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
-      </button>
-      <Collapse id={id} open={open} hideWhenClosed>
+      <div className="flex min-w-0 items-start gap-x-3">
+        <button
+          type="button"
+          data-testid="run-result-line"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => {
+            setSeen(true);
+            setOpen((value) => !value);
+          }}
+          className={cn(
+            'flex min-w-0 cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-sm text-left text-muted-foreground hover:text-foreground',
+            focusRing,
+          )}
+        >
+          <Summary bundle={bundle} />
+          <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+        </button>
+        {open && (bundle.source === 'worktree' || bundle.source === 'pr_review') ? (
+          <button
+            type="button"
+            data-testid="run-result-brief"
+            onClick={onOpenBrief}
+            className={cn(
+              'ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-muted-foreground hover:text-foreground',
+              focusRing,
+            )}
+          >
+            <PanelRight aria-hidden size={12} />
+            {t('openBrief')}
+          </button>
+        ) : null}
+      </div>
+      <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
         {seen ? (
-          <div className="mt-2 ml-1.5 flex min-w-0 flex-col gap-3 border-l border-border pl-3">
+          <div className="ml-1.5 flex min-w-0 flex-col gap-3 border-l border-border pl-3">
             <Changes bundle={bundle} />
             <Captures bundle={bundle} />
             <Checks checks={bundle.checks} />
@@ -125,20 +141,13 @@ export function RunResult({
                 integrations={bundle.integrations}
                 held={held}
                 runNumber={runNumber}
+                unread={bundle.changes.kind === 'unavailable'}
+                className="border-border not-first:border-t not-first:pt-3"
               />
             ) : bundle.source === 'pr_review' ? (
-              <p className="m-0 text-muted-foreground">{t('review')}</p>
-            ) : null}
-            {bundle.source === 'worktree' || bundle.source === 'pr_review' ? (
-              <Button
-                variant="tertiary"
-                data-testid="run-result-brief"
-                onClick={onOpenBrief}
-                className="self-start"
-              >
-                <PanelRight aria-hidden />
-                {t('openBrief')}
-              </Button>
+              <p className="m-0 border-border not-first:border-t not-first:pt-3 text-muted-foreground">
+                {t('review')}
+              </p>
             ) : null}
           </div>
         ) : null}
@@ -168,6 +177,16 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
               +{summary.files.additions} −{summary.files.deletions}
             </span>
           ) : null}
+        </>
+      ),
+    });
+  else if (bundle.changes.kind === 'unavailable' && bundle.changes.reason !== 'no_workspace')
+    parts.push({
+      key: 'files',
+      node: (
+        <>
+          <FileDiff aria-hidden size={12} className="shrink-0" />
+          {t('unread')}
         </>
       ),
     });
@@ -278,6 +297,7 @@ function Changes({ bundle }: { bundle: RunResultBundle }) {
               : ('modified' as const),
           lines: null,
         }));
+  if (!files.length && changes.kind === 'snapshot') return null;
   const shown = all ? files : files.slice(0, FILES_SHOWN);
   const rest = files.length - shown.length;
   const row = (file: (typeof files)[number]) => (
@@ -368,15 +388,22 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
           className="grid min-w-0 grid-cols-2 gap-2"
         >
           {(['base', 'head'] as const).map((side) => (
-            <img
-              key={side}
-              src={workspaces.proofCaptureImageUrl(bundle.sessionId, pair[side].captureId)}
-              alt={t(side === 'base' ? 'before' : 'after', { name: pair.scenarioId })}
-              width={pair[side].width}
-              height={pair[side].height}
-              loading="lazy"
-              className="h-auto max-h-48 w-full rounded-md border border-border object-contain object-top"
-            />
+            <figure key={side} className="relative m-0 min-w-0">
+              <img
+                src={workspaces.proofCaptureImageUrl(bundle.sessionId, pair[side].captureId)}
+                alt={t(side === 'base' ? 'before' : 'after', { name: pair.scenarioId })}
+                width={pair[side].width}
+                height={pair[side].height}
+                loading="lazy"
+                className="h-auto max-h-48 w-full rounded-md border border-border object-contain object-top"
+              />
+              <figcaption
+                aria-hidden
+                className="absolute top-1.5 left-1.5 rounded-sm bg-background/85 px-1 text-muted-foreground"
+              >
+                {t(side === 'base' ? 'side.before' : 'side.after')}
+              </figcaption>
+            </figure>
           ))}
         </li>
       ))}

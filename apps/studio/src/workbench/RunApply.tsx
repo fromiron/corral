@@ -50,12 +50,16 @@ export function RunApply({
   integrations,
   held,
   runNumber,
+  unread = false,
+  className,
 }: {
   sessionId: string;
   runId: string;
   integrations: RunResultBundle['integrations'];
   held: boolean;
   runNumber?: RunNumber | undefined;
+  unread?: boolean;
+  className?: string;
 }) {
   const t = useTranslations('RunResult');
   const tf = useTranslations('Files');
@@ -120,14 +124,22 @@ export function RunApply({
   const settling = plan.state !== 'ready' && value?.planDigest === spent;
   const applying = integrations.some((integration) => integration.state === 'applying');
   const gone = plan.state === 'failed' && !value ? plan.error?.reason : undefined;
+  const view = value && !(unconfirmed || applying || settling) ? planView(value) : null;
+  const planned = new Set(view?.conflicts.map((file) => file.path));
   return (
     <section
       aria-label={tr('integrateHeading')}
       data-testid="run-apply"
-      className="flex min-w-0 flex-col gap-2 empty:hidden"
+      className={cn('flex min-w-0 flex-col gap-2 empty:hidden', className)}
     >
       {operations.map((operationId) => (
-        <Receipt key={operationId} sessionId={sessionId} operationId={operationId} held={held} />
+        <Receipt
+          key={operationId}
+          sessionId={sessionId}
+          operationId={operationId}
+          held={held}
+          planned={planned}
+        />
       ))}
       {unconfirmed ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -149,9 +161,9 @@ export function RunApply({
           {say(failure)}
         </p>
       ) : null}
-      {unconfirmed || applying || settling ? null : value ? (
+      {unconfirmed || applying || settling ? null : value && view ? (
         <Plan
-          view={planView(value)}
+          view={view}
           bare={operations.length === 0}
           disabled={busy || plan.state !== 'ready'}
           held={held}
@@ -159,9 +171,11 @@ export function RunApply({
           onApply={() => void send(applyCommand(value, newCommandId()))}
         />
       ) : gone && GONE.has(gone) ? (
-        <p className="m-0 text-muted-foreground">
-          {t(`planGone.${gone as 'copy_changed' | 'snapshot_unavailable'}`)}
-        </p>
+        unread ? null : (
+          <p className="m-0 text-muted-foreground">
+            {t(`planGone.${gone as 'copy_changed' | 'snapshot_unavailable'}`)}
+          </p>
+        )
       ) : plan.state === 'failed' ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <p role="alert" className="m-0 text-destructive">
@@ -252,7 +266,12 @@ function Plan({
       {exceptions.length ? (
         <ul data-testid="apply-plan" className="m-0 flex list-none flex-col gap-1 p-0">
           {exceptions.map((file) => (
-            <PlanRow key={file.path} file={file} runNumber={runNumber} />
+            <PlanRow
+              key={file.path}
+              file={file}
+              runNumber={runNumber}
+              marked={view.conflicts.length > 0}
+            />
           ))}
         </ul>
       ) : null}
@@ -278,7 +297,12 @@ function Plan({
             className="m-0 flex list-none flex-col gap-1 p-0 pt-1"
           >
             {view.own.map((file) => (
-              <PlanRow key={file.path} file={file} runNumber={runNumber} />
+              <PlanRow
+                key={file.path}
+                file={file}
+                runNumber={runNumber}
+                marked={view.conflicts.length > 0}
+              />
             ))}
           </ul>
         </div>
@@ -308,9 +332,11 @@ function Plan({
 function PlanRow({
   file,
   runNumber,
+  marked = false,
 }: {
   file: WholeCopyPlanFile;
   runNumber: RunNumber | undefined;
+  marked?: boolean;
 }) {
   const t = useTranslations('RunResult');
   const origin = useOriginText(runNumber);
@@ -326,8 +352,17 @@ function PlanRow({
       data-outcome={file.outcome}
       className={cn('flex min-w-0 flex-wrap items-baseline gap-x-2', conflict && 'text-warning')}
     >
-      {conflict ? <TriangleAlert aria-hidden size={12} className="shrink-0 self-center" /> : null}
-      <FilePath path={file.path} className="max-w-full text-foreground" />
+      <span className="flex min-w-0 max-w-full items-baseline gap-x-2">
+        {conflict ? (
+          <>
+            <TriangleAlert aria-hidden size={12} className="shrink-0 self-center" />
+            <span className="sr-only">{t('outcome.conflict')}</span>
+          </>
+        ) : marked ? (
+          <span aria-hidden className="w-3 shrink-0" />
+        ) : null}
+        <FilePath path={file.path} className="text-foreground" />
+      </span>
       <span className={cn('min-w-0', !conflict && 'text-muted-foreground')}>
         {said.join(' · ')}
       </span>
@@ -351,7 +386,7 @@ function StateLine({
           ? TriangleAlert
           : Undo2;
   return (
-    <p role="status" className="m-0 flex min-w-0 items-baseline gap-1.5">
+    <p role="status" className="m-0 flex min-w-0 items-baseline gap-2">
       <Mark
         aria-hidden
         size={12}
@@ -374,7 +409,7 @@ function OutcomeRows({ sessionId, files }: { sessionId: string; files: readonly 
   const t = useTranslations('RunResult');
   if (!files.length) return null;
   return (
-    <ul data-testid="apply-outcomes" className="m-0 flex list-none flex-col gap-1 p-0 pl-[18px]">
+    <ul data-testid="apply-outcomes" className="m-0 flex list-none flex-col gap-1 p-0 pl-5">
       {files.map((file) => (
         <li key={file.path} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
           {file.outcome === 'uncertain' ? (
@@ -425,10 +460,12 @@ function Receipt({
   sessionId,
   operationId,
   held,
+  planned,
 }: {
   sessionId: string;
   operationId: string;
   held: boolean;
+  planned: ReadonlySet<string>;
 }) {
   const t = useTranslations('RunResult');
   const tr = useTranslations('Review');
@@ -510,7 +547,9 @@ function Receipt({
             ? [...undone.uncertain, ...undone.kept]
             : receipt.state === 'applying'
               ? []
-              : [...view.uncertain, ...view.missed]
+              : [...view.uncertain, ...view.missed].filter(
+                  (file) => !(file.outcome === 'conflict' && planned.has(file.path)),
+                )
         }
       />
       {failure ? (

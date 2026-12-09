@@ -2983,6 +2983,7 @@
       "criteria": "완료 기준"
     },
     "more": "외 {count, number}개",
+    "unread": "변경을 읽을 수 없음",
     "direct": "원본 폴더에서 바로 바꾼 실행입니다.",
     "incomplete": "관찰이 이어지지 않아 빠진 경로가 있습니다.",
     "review": "PR 검토 워크트리는 원본 폴더에 반영하지 않습니다.",
@@ -3002,6 +3003,10 @@
     "advisory": "참고 지적 {count, number}개",
     "before": "{name} 전",
     "after": "{name} 후",
+    "side": {
+      "before": "전",
+      "after": "후"
+    },
     "openBrief": "브리프 열기",
     "apply": "원본 폴더에 파일 {count, number}개 반영",
     "nothing": "원본 폴더에 반영할 것이 없습니다.",
@@ -3020,7 +3025,7 @@
       "write": "씀",
       "delete": "지움"
     },
-    "conflict": "충돌: 쓰지 않음",
+    "conflict": "쓰지 않음",
     "reason": {
       "original_changed": "원본이 그사이 바뀜",
       "unsupported": "지원하지 않는 파일 종류",
@@ -3045,7 +3050,7 @@
       "applying": "원본 폴더에 반영하는 중",
       "applied": "원본 폴더에 파일 {count, number}개를 반영했습니다.",
       "partial": "파일 {applied, number}개를 반영했고 {missed, number}개는 반영하지 못했습니다.",
-      "conflict": "원본이 그사이 바뀌어 반영하지 않았습니다.",
+      "conflict": "충돌이 있어 반영하지 않았습니다.",
       "failed": "원본 폴더에 반영하지 못했습니다.",
       "uncertain": "파일 {count, number}개는 반영됐는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
     },
