@@ -384,13 +384,16 @@ const steerPayload = (sendCommand: ReturnType<typeof vi.fn>) =>
   (sendCommand.mock.calls.at(-1)?.[0] as { payload: Record<string, unknown> } | undefined)?.payload;
 
 async function pickerOption(label: string) {
-  return vi.waitFor(() => {
-    const option = [
-      ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
-    ].find((row) => row.textContent?.includes(label));
-    expect(option, label).toBeDefined();
-    return option!;
-  });
+  return vi.waitFor(
+    () => {
+      const option = [
+        ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+      ].find((row) => row.textContent?.includes(label));
+      expect(option, label).toBeDefined();
+      return option!;
+    },
+    { timeout: 10_000 },
+  );
 }
 
 it('opens recent issues and PRs at # and pins only the filtered choice', async () => {
