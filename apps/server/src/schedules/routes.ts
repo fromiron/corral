@@ -17,11 +17,9 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
         typeof error.code === 'string' &&
         error.code.startsWith('SQLITE_')
       )
-        return reply
-          .code(503)
-          .send({
-            error: { code: 'STORAGE_UNAVAILABLE', message: 'Schedule storage is unavailable.' },
-          });
+        return reply.code(503).send({
+          error: { code: 'STORAGE_UNAVAILABLE', message: 'Schedule storage is unavailable.' },
+        });
       if (!(error instanceof ScheduleError)) throw error;
       const status =
         error.code === 'TARGET_NOT_FOUND' ? 404 : error.code === 'SCHEMA_INVALID' ? 400 : 409;
