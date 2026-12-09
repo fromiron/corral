@@ -3,6 +3,7 @@ import {
   ConversationBranchesApi,
   HarnessApi,
   HttpSseTransport,
+  ProjectClonesApi,
   WorkspacesApi,
 } from '@corral/client';
 import { emptyProjection } from '@corral/core';
@@ -15,6 +16,7 @@ import { useWorktreeCleanupReceipts } from './cleanupData.ts';
 import { useCommitMessageProposal } from './commitMessageData.ts';
 import { useGoalControl, useGoalHistory } from './goalData.ts';
 import { useMcpAddReceipts, useProjectMcpAdd } from './mcpAddData.ts';
+import { useProjectClones } from './projectCloneData.ts';
 import { usePullRequestWatch, useSetPullRequestWatch } from './pullRequestWatchData.ts';
 import { useQueueSteering } from './queueSteeringData.ts';
 import { useRunRecovery } from './recoveryData.ts';
@@ -405,4 +407,31 @@ it('only searches when asked and preserves private transcript scope and the sele
     'POST',
     request,
   ]);
+});
+
+it('exposes both a completed clone failure and the code for a refused clone start', async () => {
+  vi.stubGlobal('fetch', fetch);
+  fetch.mockImplementation(async (url, init) => {
+    if (String(url) === '/api/v1/session') return Response.json({ csrfToken: 'fixture' });
+    if (init?.method === 'POST')
+      return Response.json({ error: { code: 'GIT_CLONE_DESTINATION_EXISTS' } }, { status: 409 });
+    return Response.json({
+      operations: [{ id: 'clone', state: 'failed', error: { code: 'GIT_CLONE_AUTH_REQUIRED' } }],
+    });
+  });
+  const operations = await observe(() => useProjectClones());
+  expect(operations()).toMatchObject({
+    state: 'ready',
+    value: { operations: [{ error: { code: 'GIT_CLONE_AUTH_REQUIRED' } }] },
+  });
+  const client = await observe(() => useServerApi(ProjectClonesApi));
+  const input = {
+    commandId: 'clone-1',
+    source: 'https://example.test/repo',
+    destination: '/fixture',
+  };
+  await expect(client()!.start(input)).rejects.toMatchObject({
+    code: 'GIT_CLONE_DESTINATION_EXISTS',
+  });
+  expect(JSON.parse(String(fetch.mock.calls.at(-1)?.[1]?.body))).toEqual(input);
 });

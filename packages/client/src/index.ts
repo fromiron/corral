@@ -2895,6 +2895,45 @@ export class WorktreeCleanupApi {
   }
 }
 
+export interface ProjectCloneOperation {
+  id: string;
+  commandId: string;
+  destination: string;
+  state: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+  progress: string;
+  error?: import('@corral/contracts').GitCloneFailure;
+  cleanupConfirmed: boolean;
+  partialDirectory: boolean;
+}
+export class ProjectClonesApi {
+  private readonly http: Http;
+  constructor(options: HttpOptions) {
+    this.http = new Http(options);
+  }
+  list(): Promise<{ operations: ProjectCloneOperation[] }> {
+    return this.http.json('/project-clones');
+  }
+  start(input: {
+    commandId: string;
+    source: string;
+    destination: string;
+  }): Promise<{ operation: ProjectCloneOperation }> {
+    return this.http.json('/project-clones', { method: 'POST', body: JSON.stringify(input) });
+  }
+  cancel(operationId: string): Promise<{ operation: ProjectCloneOperation }> {
+    return this.http.json(`/project-clones/${encodeURIComponent(operationId)}/cancel`, {
+      method: 'POST',
+      body: '{}',
+    });
+  }
+  removePartial(operationId: string): Promise<{ operation: ProjectCloneOperation }> {
+    return this.http.json(`/project-clones/${encodeURIComponent(operationId)}/remove-partial`, {
+      method: 'POST',
+      body: '{}',
+    });
+  }
+}
+
 export class ProjectAutomationApi {
   private readonly http: Http;
   constructor(options: HttpOptions) {
