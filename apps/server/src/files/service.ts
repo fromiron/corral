@@ -7764,6 +7764,20 @@ export class WorkspaceService implements FileTools {
     }));
   }
 
+  async verifiedBranchArms(runId:string,splitId:string,winner:number|null){
+    const {row}=this.branchSession(runId);
+    const result:{armIndex:number;treeHash:string}[]=[];
+    for(const arm of this.branchRows(runId,splitId)){
+      if(!arm.commit_hash || (winner!==null&&arm.arm_index!==winner))continue;
+      const ref=`refs/corral/run/${runId}/arm/${splitId}/${arm.arm_index}`;
+      const commit=await gitText(row.worktree_path,['rev-parse','--verify',ref]).catch(()=>null);
+      if(commit!==arm.commit_hash)continue;
+      const treeHash=await gitText(row.worktree_path,['rev-parse','--verify',commit+'^{tree}']).catch(()=>null);
+      if(treeHash)result.push({armIndex:arm.arm_index,treeHash});
+    }
+    return result;
+  }
+
   async sealBranchWorktrees(
     runId: string,
     splitId: string,
