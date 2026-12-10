@@ -14,6 +14,16 @@ export const SessionSearchRequest = z.strictObject({
 });
 export type SessionSearchRequest = z.input<typeof SessionSearchRequest>;
 
+export interface NeedsYouItem {
+  projectId: string;
+  sessionId: string;
+  sessionTitle: string;
+  kind: 'decision' | 'queued' | 'uncertain_write' | 'uncertain_terminal';
+  runId: string | null;
+  detail: string | null;
+  terminalId?: string;
+}
+
 export type SessionSettleReason = 'manual' | 'pr_merged' | 'proof_approved' | 'parent_merged';
 export type SessionResurfaceReason =
   | 'manual'

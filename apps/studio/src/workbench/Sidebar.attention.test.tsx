@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { InboxItemView } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -11,7 +11,7 @@ import { useCorralSidebar } from './Sidebar.tsx';
 import { sessionListState, uncertainSessionTerminal } from './sessionList.ts';
 
 const fixture = vi.hoisted(() => ({
-  attention: vi.fn(),
+  allInbox: vi.fn(),
   inbox: vi.fn(),
   stop: vi.fn(),
   desktop: {
@@ -37,8 +37,12 @@ const services = {
     ]),
     listSessions: vi.fn(async (projectId: string) => (projectId === 'other' ? [otherSession] : [])),
   },
-  workspaces: { inbox: fixture.inbox },
-  terminals: { attention: fixture.attention, stop: fixture.stop },
+  workspaces: { inbox: fixture.inbox, allInbox: fixture.allInbox },
+  terminals: { stop: fixture.stop },
+};
+/** A workspace client of its own, so no read is shared with the test before. */
+const freshInbox = () => {
+  services.workspaces = { inbox: fixture.inbox, allInbox: fixture.allInbox };
 };
 vi.mock('../services.tsx', () => ({ useServices: () => services }));
 vi.mock('../projects.ts', async (original) => ({
@@ -54,10 +58,12 @@ vi.mock('@tanstack/react-router', async (original) => ({
     select({ location: { href: '/projects/default' } }),
 }));
 
-it('marks another project’s terminal-only session without fetching every project inbox', async () => {
+it('marks another project’s terminal-only session from the one read across projects', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const terminal: InboxItemView = {
+  freshInbox();
+  const terminal: NeedsYouItem = {
+    projectId: 'other',
     kind: 'uncertain_terminal',
     sessionId: 'other_session',
     sessionTitle: 'Terminal only',
@@ -65,8 +71,8 @@ it('marks another project’s terminal-only session without fetching every proje
     runId: null,
     detail: null,
   };
-  fixture.attention.mockResolvedValue([terminal]);
-  fixture.inbox.mockResolvedValue([]);
+  fixture.allInbox.mockResolvedValue([terminal]);
+  fixture.inbox.mockClear();
   function View() {
     const model = useCorralSidebar();
     const other = model.sessions.find((session) => session.sessionId === 'other_session');
@@ -89,12 +95,11 @@ it('marks another project’s terminal-only session without fetching every proje
       ),
     );
     expect(container.textContent).toBe('attention:other_terminal');
-    expect(fixture.inbox).toHaveBeenCalledWith('default');
-    expect(fixture.inbox).not.toHaveBeenCalledWith('other');
-    expect(fixture.attention).toHaveBeenCalledWith();
-    fixture.attention.mockResolvedValue([]);
+    expect(fixture.allInbox).toHaveBeenCalledWith();
+    expect(fixture.inbox).not.toHaveBeenCalled();
+    fixture.allInbox.mockResolvedValue([]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1500);
+      await vi.advanceTimersByTimeAsync(5000);
     });
     expect(container.textContent).toBe('empty:');
     expect(fixture.stop).not.toHaveBeenCalled();
@@ -106,22 +111,24 @@ it('marks another project’s terminal-only session without fetching every proje
 });
 
 // desktop-contract.md 알림: the app's first inbox read notifies nothing already waiting; a target
-// seen for the first time later does, once.
+// seen for the first time later does, once. The badge counts every project's items.
 it('notifies no item that was waiting at the first read, and a new one once', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   changePreferences({ notify: true });
-  const item = (runId: string): InboxItemView => ({
+  freshInbox();
+  const item = (runId: string): NeedsYouItem => ({
+    projectId: 'other',
     kind: 'decision',
     sessionId: 'other_session',
     sessionTitle: 'Terminal only',
     runId,
     detail: null,
   });
-  fixture.attention.mockResolvedValue([]);
-  fixture.inbox.mockResolvedValue([item('run_waiting')]);
+  fixture.allInbox.mockResolvedValue([item('run_waiting')]);
   fixture.desktop.notify.mockClear();
+  fixture.desktop.badge.mockClear();
   function View() {
     useCorralSidebar();
     return null;
@@ -135,20 +142,95 @@ it('notifies no item that was waiting at the first read, and a new one once', as
         </IntlProvider>,
       ),
     );
-    expect(fixture.inbox).toHaveBeenCalled();
+    expect(fixture.allInbox).toHaveBeenCalled();
+    expect(fixture.desktop.badge).toHaveBeenLastCalledWith(1);
     expect(fixture.desktop.notify).not.toHaveBeenCalled();
-    fixture.inbox.mockResolvedValue([item('run_waiting'), item('run_new')]);
+    fixture.allInbox.mockResolvedValue([item('run_waiting'), item('run_new')]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1500);
+      await vi.advanceTimersByTimeAsync(5000);
     });
+    expect(fixture.desktop.badge).toHaveBeenLastCalledWith(2);
     expect(fixture.desktop.notify).toHaveBeenCalledTimes(1);
+    expect(fixture.desktop.notify.mock.calls[0]?.[1]).toBe('2 items need you.');
     expect(fixture.desktop.notify.mock.calls[0]?.[2]).toMatchObject({ runId: 'run_new' });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1500);
+      await vi.advanceTimersByTimeAsync(5000);
     });
     expect(fixture.desktop.notify).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+it('presents new completion facts once from the mounted sidebar and opens their conversation outside the inbox', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  const fact = {
+    sessionId: otherSession.sessionId,
+    runId: 'run_finished',
+    outcome: 'failed',
+  } as const;
+  let cursor = 'before';
+  const runCompletions = vi.fn(async (after?: string) => ({
+    mode: 'notifications',
+    cursor,
+    facts: after === 'before' && cursor === 'done' ? [fact] : [],
+  }));
+  const settings = {
+    runNotificationSettings: async () => ({ mode: 'notifications', revision: 1 }),
+    runCompletions,
+  };
+  const listener =
+    vi.fn<(target: { kind: 'completion'; sessionId: string; runId: string }) => void>();
+  const bridge = {
+    onNotification: (callback: typeof listener) => {
+      listener.mockImplementation(callback);
+      return () => listener.mockReset();
+    },
+  };
+  freshInbox();
+  Object.assign(services.workspaces, settings);
+  Object.assign(services.repository, { getSession: async () => otherSession });
+  Object.assign(fixture.desktop, bridge);
+  fixture.allInbox.mockResolvedValue([]);
+  fixture.inbox.mockResolvedValue([]);
+  fixture.desktop.notify.mockClear();
+  navigate.mockClear();
+  function View() {
+    useCorralSidebar();
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <View />
+        </IntlProvider>,
+      ),
+    );
+    expect(fixture.desktop.notify).not.toHaveBeenCalled();
+    cursor = 'done';
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    const target = { kind: 'completion' as const, sessionId: fact.sessionId, runId: fact.runId };
+    expect(fixture.desktop.notify.mock.calls).toEqual([['Run failed', otherSession.title, target]]);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(fixture.desktop.notify).toHaveBeenCalledTimes(1);
+    const inboxCount = fixture.inbox.mock.calls.length;
+    await act(async () => listener(target));
+    expect(navigate).toHaveBeenCalledWith(
+      expect.objectContaining({ to: '/sessions/other_session' }),
+    );
+    expect(fixture.inbox.mock.calls.length).toBe(inboxCount);
+  } finally {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(services.repository, 'getSession');
+    for (const key of Object.keys(settings)) Reflect.deleteProperty(services.workspaces, key);
+    Reflect.deleteProperty(fixture.desktop, 'onNotification');
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

@@ -2,19 +2,23 @@ import type {
   AutoRoute,
   BranchedFrom,
   ContinuedConversation,
+  ConversationGrant,
   ConversationTurn,
   CorralDefinition,
   EffectiveHarnessSnapshot,
+  ImageAttachment,
   ImageGenerationProfile,
   MeetingHandoffOrigin,
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  PermissionModeSource,
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   Receipt,
   ResumedFrom,
   RunEvent,
+  RunReference,
   RunStatus,
 } from '@corral/contracts';
 import type { RunProjection } from '../projection.ts';
@@ -26,6 +30,7 @@ import type { RunProjection } from '../projection.ts';
 
 /** What a run was started with, fixed for its whole life. */
 export interface RunSnapshot {
+  invokedSkill?: import('@corral/contracts').RoleSkillRef & { name: string; nodeId: string };
   /** Callable workers created from shared consultation policies in this run's expanded copy. */
   sharedOutriderNodeIds?: string[];
   /** Shared responders permitted to review an explicitly named version in this run. */
@@ -33,8 +38,10 @@ export interface RunSnapshot {
   /** Strict decision IDs and candidate sources, including those in expanded, pinned teams. */
   requiredReviewSources?: Record<string, string[]>;
   imageProfiles?: Record<string, ImageGenerationProfile>;
-  permissionMode?: PermissionMode;
+  permissionMode: PermissionMode;
+  permissionModeSource: PermissionModeSource;
   trustedCheckFingerprints?: string[];
+  recoveryOf?: import('@corral/contracts').RecoveryOf;
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
   /** The definition as run, with the run input applied. Later edits never reach it. */
@@ -60,6 +67,7 @@ export interface RunSnapshot {
   /** where this Run's copied session turns came from; the text is its own record. */
   conversation?: ContinuedConversation;
   authoredRequest?: string;
+  requestReferences?: RunReference[];
   continuationTarget?: ProviderContinuationTarget;
   providerHandoff?: ProviderHandoffMetadata;
   startedAt: string;
@@ -105,7 +113,45 @@ export interface StoredConversationTurn extends ConversationTurn {
   artifactVersionId: string | null;
 }
 
+export interface DraftConversationContext {
+  turns: StoredConversationTurn[];
+  results: {
+    runId: string;
+    artifactVersionId: string;
+    name: string;
+    version: number;
+    text: string;
+    image?: ImageAttachment;
+  }[];
+  runReferences: { runId: string; status: RunStatus }[];
+}
+
+export interface ConversationGrantKey {
+  sessionId: string;
+  fingerprint: string;
+  policyIdentity: string;
+  targetIdentity: string;
+}
+
+export interface StoredConversationGrant
+  extends Omit<ConversationGrant, 'summary'>,
+    ConversationGrantKey {
+  summary?: string;
+  originEventId: string;
+  roleId: string;
+}
+
+export type GrantRetirement = 'revoked' | 'superseded';
+
 export interface RunStore {
+  listConversationGrants(sessionId: string, fingerprint?: string): StoredConversationGrant[];
+  putConversationGrant(grant: StoredConversationGrant): void;
+  retireConversationGrant(
+    sessionId: string,
+    originRunId: string,
+    approvalId: string,
+    reason: GrantRetirement,
+  ): boolean;
   getPublicProof?(runId: string): string | null;
   /** Runs `write` atomically; if it throws, nothing it wrote is kept. */
   transaction<T>(write: () => T): T;
@@ -113,7 +159,7 @@ export interface RunStore {
   saveProjection(runId: string, projection: RunProjection): void;
   appendEvents(runId: string, events: readonly RunEvent[]): void;
   putCommand(command: StoredCommand): void;
-  settleJoinCommand(command: StoredCommand): void;
+  confirmCancelCommand(command: StoredCommand): void;
   putArtifactText(runId: string, artifactVersionId: string, text: string): void;
 
   /** End body ownership. Later writes to discarded IDs are refused. */
@@ -139,11 +185,16 @@ export class InMemoryRunStore implements RunStore {
   private retainedBodies = new Map<string, readonly string[]>();
   private conversationTurns = new Map<string, StoredConversationTurn>();
   private forkBranches = new Map<string, Set<string>>();
+  private conversationGrants = new Map<
+    string,
+    { grant: StoredConversationGrant; state: 'active' | GrantRetirement }
+  >();
   private depth = 0;
 
   transaction<T>(write: () => T): T {
     if (this.depth > 0) return write();
     const saved = {
+      conversationGrants: new Map(this.conversationGrants),
       runs: new Map(this.runs),
       events: new Map([...this.events].map(([k, v]) => [k, [...v]])),
       commands: new Map(this.commands),
@@ -160,6 +211,35 @@ export class InMemoryRunStore implements RunStore {
     } finally {
       this.depth -= 1;
     }
+  }
+
+  listConversationGrants(sessionId: string, fingerprint?: string) {
+    return [...this.conversationGrants.values()]
+      .filter(
+        (row) =>
+          row.state === 'active' &&
+          row.grant.sessionId === sessionId &&
+          (fingerprint === undefined || row.grant.fingerprint === fingerprint),
+      )
+      .map((row) => row.grant);
+  }
+
+  putConversationGrant(grant: StoredConversationGrant) {
+    const id = JSON.stringify([grant.sessionId, grant.originRunId, grant.approvalId]);
+    if (this.conversationGrants.has(id)) throw new Error('approval already recorded');
+    this.conversationGrants.set(id, { grant, state: 'active' });
+  }
+
+  retireConversationGrant(
+    sessionId: string,
+    originRunId: string,
+    approvalId: string,
+    reason: GrantRetirement,
+  ) {
+    const id = JSON.stringify([sessionId, originRunId, approvalId]);
+    const row = this.conversationGrants.get(id);
+    if (row?.state === 'active') this.conversationGrants.set(id, { ...row, state: reason });
+    return !!row;
   }
 
   insertRun(run: StoredRun) {
@@ -189,15 +269,16 @@ export class InMemoryRunStore implements RunStore {
     this.commands.set(key, command);
   }
 
-  settleJoinCommand(command: StoredCommand) {
+  confirmCancelCommand(command: StoredCommand) {
     const key = `${command.scope}\u0000${command.commandId}`;
     const previous = this.commands.get(key);
     if (
       previous?.payloadHash !== command.payloadHash ||
       previous.receipt.status !== 'accepted' ||
-      !previous.receipt.target.startsWith('join:')
+      previous.receipt.commandType !== 'cancel' ||
+      previous.receipt.target !== command.receipt.target
     )
-      throw new Error('Join receipt changed');
+      throw new Error('Cancel receipt changed');
     this.commands.set(key, command);
   }
 

@@ -37,6 +37,19 @@ function expectStill(result: ShiftResult) {
   expect(moved, `${result.name}: moved items`).toEqual([]);
 }
 
+type Reply = ReturnType<typeof fauxAssistantMessage>;
+type Context = { messages: unknown[] };
+
+function answersBesideLiveNotes(next: (context: Context) => Reply | Promise<Reply>) {
+  return Array.from(
+    { length: 240 },
+    () => (context: Context) =>
+      JSON.stringify(context.messages).includes('Newest replies:')
+        ? fauxAssistantMessage('Noted.')
+        : next(context),
+  );
+}
+
 function must<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`Missing ${what}`);
   return value;
@@ -136,7 +149,7 @@ test.describe('a meeting in the conversation frame', () => {
     test.setTimeout(180_000);
     let requests = 0;
     corral.fake?.setResponses(
-      Array.from({ length: 3 }, () => () => {
+      answersBesideLiveNotes(() => {
         requests += 1;
         return fauxAssistantMessage(requests === 2 ? ANSWER : 'Noted.');
       }),
@@ -373,7 +386,7 @@ test.describe('a meeting in the conversation frame', () => {
       reach = resolve;
     });
     corral.fake?.setResponses(
-      Array.from({ length: 120 }, () => async () => {
+      answersBesideLiveNotes(async () => {
         requests += 1;
         // The fourth answer waits until the person has scrolled up.
         if (requests === 4) {
@@ -583,10 +596,13 @@ test.describe('a meeting in the conversation frame', () => {
       corral,
     }) => {
       test.setTimeout(180_000);
-      corral.fake?.setResponses([
-        fauxAssistantMessage('Noted.'),
-        () => fauxAssistantMessage(ANSWER),
-      ]);
+      let replies = 0;
+      corral.fake?.setResponses(
+        answersBesideLiveNotes(() => {
+          replies += 1;
+          return fauxAssistantMessage(replies === 1 ? 'Noted.' : ANSWER);
+        }),
+      );
       await page.setViewportSize({ width, height: 800 });
       await corral.open('/projects/default');
       await page.getByRole('button', { name: 'New meeting', exact: true }).click();

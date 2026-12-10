@@ -18,11 +18,13 @@ import {
   MeetingRunOrigin,
   ModelProfileSnapshot,
   PermissionMode,
+  PermissionModeSource,
   ProviderContinuationTarget,
   ProviderHandoffMetadata,
   PublicProofBriefView,
   ResumedFrom,
   RunEvent,
+  RunReferences,
   RuntimeCheckpointManifest,
   RuntimeCheckpointState,
   SessionConversation,
@@ -47,7 +49,8 @@ const Snapshot = z.strictObject({
   meeting: MeetingRunOrigin.optional(),
   meetingHandoff: MeetingHandoffOrigin.optional(),
   aside: z.literal(true).optional(),
-  permissionMode: PermissionMode.optional(),
+  permissionMode: PermissionMode,
+  permissionModeSource: PermissionModeSource,
   trustedCheckFingerprints: z.array(ContentHash).optional(),
   checks: EffectiveHarnessSnapshot.shape.projectTools,
   imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
@@ -55,6 +58,7 @@ const Snapshot = z.strictObject({
   branchedFrom: BranchedFrom.optional(),
   conversation: ContinuedConversation.optional(),
   authoredRequest: z.string().optional(),
+  requestReferences: RunReferences.optional(),
   continuationTarget: ProviderContinuationTarget.optional(),
   providerHandoff: ProviderHandoffMetadata.optional(),
   definition: CorralDefinition,
@@ -212,7 +216,31 @@ export function exportRunArchive(
   });
 }
 
-/** An archive is data only. It never creates a Coordinator, replays effects, or writes a store. */
+export class RetiredArchiveFormat extends Error {
+  readonly code = 'ARCHIVE_FORMAT_RETIRED';
+  constructor() {
+    super('This private history format no longer carries readable permission evidence');
+  }
+}
+
+const retiredMode = PermissionMode.exclude(['legacy']).optional();
+const retiredHeader = z.object({
+  format: z.literal('corral-history'),
+  visibility: z.literal('private'),
+  snapshot: z.object({
+    permissionMode: retiredMode,
+    permissionModeSource: z.undefined().optional(),
+  }),
+  events: z.array(z.unknown()).min(1),
+});
+const retiredStart = z.object({
+  type: z.literal('run.started'),
+  payload: z.object({
+    permissionMode: retiredMode,
+    permissionModeSource: z.undefined().optional(),
+  }),
+});
+
 export function openRunArchive(input: unknown) {
   if (
     input &&
@@ -225,6 +253,9 @@ export function openRunArchive(input: unknown) {
       `Unsupported archive format version ${typeof input.formatVersion === 'number' ? input.formatVersion : '(invalid)'}`,
     );
   }
+  const old = retiredHeader.safeParse(input);
+  if (old.success && retiredStart.safeParse(old.data.events[0]).success)
+    throw new RetiredArchiveFormat();
   const archive = Archive.parse(input);
   for (const [index, event] of archive.events.entries()) {
     if (event.runSeq !== index + 1) throw new Error('archive event sequence is incomplete');
@@ -256,6 +287,7 @@ export function openRunArchive(input: unknown) {
     first.payload.corralId !== snapshot.definition.id ||
     first.payload.mode !== snapshot.mode ||
     first.payload.permissionMode !== snapshot.permissionMode ||
+    first.payload.permissionModeSource !== snapshot.permissionModeSource ||
     canonicalJson(first.payload.trustedCheckFingerprints ?? []) !==
       canonicalJson(snapshot.trustedCheckFingerprints ?? []) ||
     canonicalJson(first.payload.checks ?? null) !== canonicalJson(snapshot.checks ?? null) ||

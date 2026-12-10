@@ -218,12 +218,15 @@ test('described select choices stay separated and readable without losing a draf
   await page.goto('/');
   await newConversation(page);
   await requestBox(page).fill('Keep this draft');
-  const picker = page.getByRole('combobox', { name: 'Permissions for next request', exact: true });
+  const picker = page.getByRole('combobox', {
+    name: 'Permissions in this conversation',
+    exact: true,
+  });
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await picker.click();
     const options = page.getByRole('option');
-    await expect(options).toHaveCount(5);
+    await expect(options).toHaveCount(6);
     await expect(page.getByRole('option', { name: /^Accept edits & checks/ })).toBeVisible();
     await expect
       .poll(() =>
@@ -251,6 +254,7 @@ test('described select choices stay separated and readable without losing a draf
   }
   await picker.press('Enter');
   await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(picker).toHaveText('Ask');

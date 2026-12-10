@@ -2,9 +2,44 @@ import { z } from 'zod';
 import { Identifier } from './ids.ts';
 import { ReasoningWire } from './reasoning.ts';
 
-/** A Run-scoped restriction, never an expansion of capability or existing policies. */
-export const PermissionMode = z.enum(['ask', 'accept_edits', 'accept_checks', 'auto']);
+export const PermissionMode = z.enum(['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto']);
 export type PermissionMode = z.infer<typeof PermissionMode>;
+
+export const PermissionModeSource = z.enum([
+  'request',
+  'conversation',
+  'project',
+  'personal',
+  'builtin',
+]);
+export type PermissionModeSource = z.infer<typeof PermissionModeSource>;
+export const ResolvedPermissionMode = z.strictObject({
+  mode: PermissionMode,
+  source: PermissionModeSource,
+});
+export type ResolvedPermissionMode = z.infer<typeof ResolvedPermissionMode>;
+
+export const PermissionSetting = z.strictObject({
+  permissionMode: PermissionMode.nullable(),
+  revision: z.int().nonnegative(),
+});
+export type PermissionSetting = z.infer<typeof PermissionSetting>;
+export const PersonalPermissionSetting = PermissionSetting.extend({
+  inherited: ResolvedPermissionMode,
+});
+export type PersonalPermissionSetting = z.infer<typeof PersonalPermissionSetting>;
+export const ProjectPermissionSetting = PersonalPermissionSetting;
+export type ProjectPermissionSetting = z.infer<typeof ProjectPermissionSetting>;
+export const SessionPermissionSetting = PermissionSetting.extend({
+  effective: ResolvedPermissionMode,
+  default: ResolvedPermissionMode,
+});
+export type SessionPermissionSetting = z.infer<typeof SessionPermissionSetting>;
+export const SetPermissionMode = z.strictObject({
+  permissionMode: PermissionMode.nullable(),
+  expectedRevision: z.int().nonnegative(),
+});
+export type SetPermissionMode = z.infer<typeof SetPermissionMode>;
 
 /** An immutable profile revision, never a path or a mutable "latest" alias. */
 export const HarnessBindingRef = z.strictObject({
@@ -362,7 +397,37 @@ export const HarnessProfile = z.strictObject({
   mcpServerIds: z.array(Identifier).max(16).optional(),
 });
 export type HarnessProfile = z.infer<typeof HarnessProfile>;
+export const ProjectMcpRoleTarget = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('conversation_lead') }),
+  z.strictObject({ kind: z.literal('team_role'), corralId: Identifier, roleId: Identifier }),
+]);
+export type ProjectMcpRoleTarget = z.infer<typeof ProjectMcpRoleTarget>;
+export const ProjectMcpRoleBinding = z.strictObject({
+  target: ProjectMcpRoleTarget,
+  sourceBinding: HarnessBindingRef.nullable(),
+  binding: HarnessBindingRef,
+  sourcePicks: ContentHash,
+  selectionRevision: z.int().positive(),
+  grants: z
+    .array(
+      z.strictObject({ serverId: Identifier, tools: z.array(ToolDescriptor.shape.name).max(128) }),
+    )
+    .max(16),
+});
+export type ProjectMcpRoleBinding = z.infer<typeof ProjectMcpRoleBinding>;
+export const ProjectMcpSelection = z.strictObject({
+  projectId: Identifier,
+  baseBinding: HarnessBindingRef.nullable(),
+  baseRevision: z.int().nonnegative(),
+  publishedRevision: z.int().positive(),
+  additions: z
+    .array(z.strictObject({ revision: z.int().positive(), serverId: Identifier }))
+    .max(16),
+  roles: z.array(ProjectMcpRoleBinding).max(256),
+});
+export type ProjectMcpSelection = z.infer<typeof ProjectMcpSelection>;
 export const HarnessProfileRevision = HarnessProfile.extend({
+  projectMcp: ProjectMcpSelection.optional(),
   profileId: Identifier,
   revision: z.int().min(1),
   createdAt: z.iso.datetime(),

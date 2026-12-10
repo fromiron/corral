@@ -5,7 +5,9 @@ import type {
   SessionSettleReason,
   SessionTriageView,
 } from '@corral/contracts';
-import type { Db } from '@corral/storage-sqlite';
+import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { effectiveReviewDecisions } from './files/effective-review-decisions.ts';
+import { inboxQuery, readInbox } from './session-inbox.ts';
 
 type ObservationKind = Exclude<SessionSettleReason, 'manual' | 'proof_approved'>;
 type Activity = { at: string; reason: SessionResurfaceReason };
@@ -32,18 +34,12 @@ interface SessionRow {
 export class SessionTriage {
   private readonly db: Db;
   private readonly clock: Clock;
-  private readonly hasInboxItems: (id: string) => boolean;
+  private readonly undoable = new Map<string, SessionRow>();
   private readonly verifyMerge?: VerifyMerge;
 
-  constructor(
-    db: Db,
-    clock: Clock,
-    hasInboxItems: (id: string) => boolean = () => false,
-    verifyMerge?: VerifyMerge,
-  ) {
+  constructor(db: Db, clock: Clock, verifyMerge?: VerifyMerge) {
     this.db = db;
     this.clock = clock;
-    this.hasInboxItems = hasInboxItems;
     this.verifyMerge = verifyMerge;
   }
 
@@ -107,7 +103,7 @@ export class SessionTriage {
         WHERE o.session_id=@id AND o.kind IN ('pr_merged', 'parent_merged') AND w.removed_at IS NULL
         UNION ALL
         SELECT created_at, 'proof_approved', NULL, NULL FROM (
-          SELECT created_at, decision FROM review_decisions WHERE session_id=@id
+          SELECT created_at, decision FROM ${effectiveReviewDecisions} WHERE session_id=@id
           ORDER BY created_at DESC, rowid DESC LIMIT 1
         ) WHERE decision='approved'
       ) ORDER BY at DESC, reason LIMIT 1
@@ -119,69 +115,46 @@ export class SessionTriage {
     return this.db
       .prepare(`
       WITH observed(at, reason) AS (
-        SELECT json_extract(e.event_json,'$.recordedAt') AS at,
-          CASE
-            WHEN e.type IN ('user_input.requested','extension.ui_requested') THEN 'question'
+        SELECT json_extract(e.event_json,'$.recordedAt'),
+          CASE WHEN e.type IN ('user_input.requested','extension.ui_requested') THEN 'question'
             WHEN e.type IN ('approval.requested','approval.resolved') THEN 'approval'
-            WHEN e.type='run.interrupted' OR
-              (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to')='failed')
-              THEN 'failure'
-            WHEN e.type='advice.admitted' OR
-              (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to')='awaiting_user')
-              THEN 'attention'
-            ELSE 'activity'
-          END AS reason
+            WHEN e.type='run.interrupted' OR json_extract(e.event_json,'$.payload.to')='failed' THEN 'failure'
+            ELSE 'attention' END
         FROM runs r JOIN run_events e ON e.run_id=r.id
-        WHERE r.session_id=@id AND json_extract(e.event_json,'$.recordedAt')>@after
+        WHERE r.session_id=@id AND json_extract(e.event_json,'$.recordedAt')>@after AND (
+          e.type IN ('user_input.requested','extension.ui_requested','approval.requested','approval.resolved','run.interrupted')
+          OR (e.type='run.state_changed' AND json_extract(e.event_json,'$.payload.to') IN ('awaiting_user','paused','failed')
+            AND coalesce(json_extract(e.event_json,'$.payload.reasonCode'),'') NOT GLOB 'review_recipe:*'))
+          AND NOT EXISTS (SELECT 1 FROM run_interruptions i WHERE i.source_run_id=r.id
+            AND json_extract(i.details_json,'$.reason')='conversation_settled'
+            AND e.seq>json_extract(i.details_json,'$.sourceSeq'))
         UNION ALL SELECT started_at, 'activity' FROM runs WHERE session_id=@id
-        UNION ALL SELECT json_extract(entry.value,'$.createdAt'),
-          CASE WHEN json_extract(entry.value,'$.pullRequest.number') IS NULL
-            THEN 'activity' ELSE 'pr_attention' END
+        UNION ALL SELECT json_extract(entry.value,'$.createdAt'), 'activity'
           FROM work_sessions s, json_each(s.entries_json) entry WHERE s.id=@id
+          AND (json_extract(entry.value,'$.pullRequest.number') IS NULL OR json_extract(entry.value,'$.state')='queued')
         UNION ALL SELECT json_extract(round.value,'$.createdAt'), 'activity'
           FROM work_sessions s, json_each(s.meeting_json,'$.rounds') round WHERE s.id=@id
-        UNION ALL SELECT updated_at, CASE state WHEN 'uncertain' THEN 'uncertain_write' ELSE 'failure' END
-          FROM file_operations WHERE session_id=@id AND state IN ('uncertain', 'failed')
-        UNION ALL SELECT f.updated_at, 'attention' FROM file_operations f
-          JOIN session_worktrees w ON w.session_id=f.session_id AND w.removed_at IS NULL
-          WHERE f.session_id=@id AND f.state='applied' AND f.created_at>coalesce(w.reviewed_at,'')
-        UNION ALL SELECT op.updated_at, 'uncertain_terminal' FROM workbench_operations op
-          JOIN workspace_access a ON a.owner_kind='user' AND a.owner_id=op.operation_id
-          JOIN session_worktrees w ON w.session_id=a.session_id AND w.copy_generation=a.copy_generation
-          WHERE a.session_id=@id AND w.removed_at IS NULL AND a.state='uncertain'
-            AND op.kind='terminal' AND op.state='uncertain'
-        UNION ALL SELECT ended_at, 'failure' FROM verifications
-          WHERE session_id=@id AND state IN ('failed', 'error')
-        UNION ALL SELECT updated_at, 'failure' FROM integrations
-          WHERE session_id=@id AND state IN ('partial','conflict','failed')
-        UNION ALL SELECT created_at, 'attention' FROM lsp_proposals
-          WHERE session_id=@id AND state='pending'
+        UNION ALL SELECT at, kind FROM (${inboxQuery()})
+          WHERE kind IN ('uncertain_write','uncertain_terminal')
         UNION ALL SELECT created_at, CASE decision WHEN 'approved' THEN 'approval' ELSE 'attention' END
-          FROM review_decisions WHERE session_id=@id
+          FROM ${effectiveReviewDecisions} WHERE session_id=@id
       )
       SELECT at, reason FROM (
         SELECT at, reason FROM observed WHERE at>@after
         UNION ALL SELECT recorded_at, reason FROM session_triage_activity
-          WHERE session_id=@id AND (recorded_at>@after OR sequence>@sequence)
+          WHERE session_id=@id AND reason='failure' AND (recorded_at>@after OR sequence>@sequence)
       ) ORDER BY at DESC, reason='activity', reason LIMIT 1
     `)
-      .get({ id, after, sequence }) as Activity | undefined;
+      .get({ id, after, sequence, sessionId: id, projectId: null }) as Activity | undefined;
   }
 
   private outstanding(id: string): boolean {
-    return (
-      Boolean(
-        this.db
-          .prepare(`
-      SELECT 1 WHERE EXISTS (
-        SELECT 1 FROM runs WHERE session_id=@id AND status NOT IN ('succeeded','failed','cancelled','interrupted')
-      ) OR EXISTS (
-        SELECT 1 FROM workspace_access WHERE session_id=@id AND state='uncertain'
-      )
+    const active = this.db
+      .prepare(`
+      SELECT 1 FROM runs WHERE session_id=? AND status NOT IN ('succeeded','failed','cancelled','interrupted') LIMIT 1
     `)
-          .get({ id }),
-      ) || this.hasInboxItems(id)
-    );
+      .get(id);
+    return Boolean(active) || readInbox(this.db, { sessionId: id }).length > 0;
   }
 
   private save(
@@ -206,7 +179,7 @@ export class SessionTriage {
   }
 
   set(id: string, settled: boolean, expectedRevision: number) {
-    return this.db.transaction(() => {
+    const result = this.db.transaction(() => {
       const row = this.row(id);
       if (!row) return { ok: false, error: 'TARGET_NOT_FOUND' } as const;
       if (row.revision !== expectedRevision)
@@ -220,8 +193,43 @@ export class SessionTriage {
         ? { settled, reason: 'manual', settledAt: now }
         : { ...current, settled, resurfaced: { reason: 'manual', at: now } };
       this.save(id, triage, watermark, evidence?.at ?? row.triage_evidence_at);
-      return { ok: true, triage } as const;
+      return { ok: true, triage, before: row } as const;
     })();
+    if (result.ok && result.before) {
+      if (settled) {
+        this.undoable.set(id, result.before);
+        return { ok: true, triage: result.triage, undoRevision: expectedRevision + 1 } as const;
+      }
+      this.undoable.delete(id);
+    }
+    return result.ok ? ({ ok: true, triage: result.triage } as const) : result;
+  }
+
+  undo(id: string, expectedRevision: number) {
+    const result = this.db.transaction(() => {
+      const current = this.row(id);
+      if (!current) return { ok: false, error: 'TARGET_NOT_FOUND' } as const;
+      const previous = this.undoable.get(id);
+      if (
+        !previous ||
+        current.revision !== expectedRevision ||
+        previous.revision + 1 !== expectedRevision
+      )
+        return { ok: false, error: 'REVISION_CONFLICT' } as const;
+      this.db
+        .prepare(`UPDATE work_sessions SET triage_json=?,triage_watermark=?,triage_activity_watermark=?,
+        triage_evidence_at=?,revision=revision+1 WHERE id=?`)
+        .run(
+          previous.triage_json,
+          previous.triage_watermark,
+          previous.triage_activity_watermark,
+          previous.triage_evidence_at,
+          id,
+        );
+      return { ok: true, revision: expectedRevision + 1, triage: this.read(id) } as const;
+    })();
+    if (result.ok) this.undoable.delete(id);
+    return result;
   }
 
   async refresh(id: string) {
@@ -286,7 +294,7 @@ export class SessionTriage {
   async refreshList(projectId?: string) {
     const rows = this.db
       .prepare(`
-      SELECT s.id FROM work_sessions s JOIN projects p ON p.id=s.project_id
+      SELECT s.id FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
       WHERE s.archived_at IS NULL
         AND (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
         AND (
@@ -296,7 +304,7 @@ export class SessionTriage {
             WHERE o.session_id=s.id AND o.kind IN ('pr_merged','parent_merged') AND w.removed_at IS NULL
               AND o.observed_at>coalesce(s.triage_evidence_at,'')
           ) OR EXISTS (
-            SELECT 1 FROM review_decisions d WHERE d.session_id=s.id AND d.decision='approved'
+            SELECT 1 FROM ${effectiveReviewDecisions} d WHERE d.session_id=s.id AND d.decision='approved'
               AND d.created_at>coalesce(s.triage_evidence_at,'')
           )
         )
@@ -310,7 +318,7 @@ export class SessionTriage {
     const rows = this.db
       .prepare(`
       SELECT s.id AS sessionId,s.revision,s.updated_at AS updatedAt,s.triage_json
-      FROM work_sessions s JOIN projects p ON p.id=s.project_id
+      FROM ${publishedWorkSessions} s JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
       WHERE (@projectId IS NULL AND p.archived_at IS NULL OR s.project_id=@projectId)
         AND s.archived_at IS NULL AND s.triage_json IS NOT NULL
       ORDER BY s.id

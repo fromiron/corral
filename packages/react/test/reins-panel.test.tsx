@@ -227,7 +227,7 @@ describe('ReinsPanel', () => {
     },
   );
 
-  it('compact entry identifies a particular execution of the same node and its scope', () => {
+  it('compact entry identifies a particular execution of the same node, a later attempt by its number, and its scope', () => {
     const session = fakeSession();
     const projection = emptyProjection('run_0001');
     projection.executionOrder = ['exec_first', 'exec_second'];
@@ -243,6 +243,15 @@ describe('ReinsPanel', () => {
     );
     expect(screen.getByText('Agent execution 2')).toBeInTheDocument();
     expect(screen.getByText('this execution only')).toBeInTheDocument();
+    act(() =>
+      session.setState({
+        projection: {
+          ...projection,
+          executions: { exec_second: { executionId: 'exec_second', attemptNo: 2 } } as never,
+        },
+      }),
+    );
+    expect(screen.getByText('Agent execution 2 · Attempt 2')).toBeInTheDocument();
   });
   it('compact entry puts delivery and scope as chips on the heading row and states nothing twice', () => {
     render(
@@ -567,92 +576,52 @@ describe('ReinsPanel', () => {
   });
 });
 
-it.each(['awaiting_user', 'paused', 'pausing'])(
-  'shows a scoped receipt and honors %s before restarting the latest cancelled attempt',
-  async (status) => {
-    const session = fakeSession();
-    const sendCommand = vi.fn(async () => ({ status: 'applied' }) as never);
-    session.setState({
-      sendCommand,
-      receipts: {
-        cmd_cancel: {
-          commandId: 'cmd_cancel',
-          runId: 'run_0001',
-          status: 'applied',
-          acceptedSeq: 12,
-          target: 'execution:exec_0002',
-          requestedBoundary: 'safe_boundary',
-          relatedEventIds: [],
-        },
-      },
-      projection: {
-        status,
-        controlRevision: 4,
-        executionOrder: ['exec_parent', 'exec_0002'],
-        directiveOrder: [],
-        directives: {},
-        tasks: {
-          task_2: { taskId: 'task_2', status: 'blocked', activeExecutionId: null, attemptCount: 1 },
-        },
-        executions: {
-          exec_0002: {
-            executionId: 'exec_0002',
-            taskId: 'task_2',
-            nodeId: 'writer',
-            status: 'cancelled',
-            attemptNo: 1,
-            parentExecutionId: 'exec_parent',
-          },
-          exec_parent: {
-            executionId: 'exec_parent',
-            status: 'waiting_children',
-            waitingOn: { targetIds: ['exec_0002'] },
-          },
-        },
-      } as never,
-    });
-    renderPanel(session, { executionId: 'exec_0002', nodeLabel: 'Writer', finished: true });
-    expect(screen.getByTestId('receipt-cmd_cancel')).toHaveTextContent('Applied');
-    await userEvent.type(
-      screen.getByLabelText('Instruction for the new attempt'),
-      'Try again with sources',
-    );
-    if (status !== 'awaiting_user') {
-      expect(
-        screen.getByRole('button', { name: 'Restart task with a new attempt' }),
-      ).toBeDisabled();
-      expect(screen.getByText('Resume the run before restarting this task.')).toBeVisible();
-      expect(sendCommand).not.toHaveBeenCalled();
-      return;
-    }
-    await userEvent.click(screen.getByRole('button', { name: 'Restart task with a new attempt' }));
-    expect(sendCommand).toHaveBeenCalledWith({
-      type: 'restart_task',
-      expectedControlRevision: 4,
-      payload: {
-        taskId: 'task_2',
-        previousExecutionId: 'exec_0002',
-        instruction: 'Try again with sources',
-      },
-    });
-  },
-);
-
-it('an execution cancel confirmed after the view moved to another run is not sent there', () => {
+it('cancels one execution at once, with no confirmation, and sends one command while its answer is awaited', async () => {
   const session = fakeSession();
-  const running = (runId: string) => ({
-    ...emptyProjection(runId),
-    status: 'running' as const,
-    executions: {
-      exec_0002: { executionId: 'exec_0002', status: 'running', taskId: 'task_1' },
+  let answer: (receipt: never) => void = () => undefined;
+  const sendCommand = vi.fn(
+    () =>
+      new Promise<never>((resolve) => {
+        answer = resolve;
+      }),
+  );
+  session.setState({
+    sendCommand,
+    projection: {
+      ...emptyProjection('run_0001'),
+      status: 'running',
+      tasks: { task_1: { taskId: 'task_1', label: 'Sources for part 1' } },
+      executions: { exec_0002: { executionId: 'exec_0002', status: 'active', taskId: 'task_1' } },
     } as never,
   });
-  const sendCommand = vi.fn(async () => ({}) as never);
-  session.setState({ projection: running('run_0001'), sendCommand });
   renderPanel(session);
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel selected execution' }));
-  expect(screen.getByRole('button', { name: 'Confirm selected cancellation' })).toBeTruthy();
-  act(() => session.setState({ runId: 'run_0002', projection: running('run_0002') }));
-  expect(screen.queryByRole('button', { name: 'Confirm selected cancellation' })).toBeNull();
-  expect(sendCommand).not.toHaveBeenCalled();
+  const cancel = screen.getByRole('button', { name: 'Cancel: Writer · Sources for part 1' });
+  fireEvent.click(cancel);
+  fireEvent.click(cancel);
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  expect(sendCommand).toHaveBeenCalledWith({
+    type: 'cancel',
+    payload: {
+      scope: { kind: 'execution', executionId: 'exec_0002' },
+      reason: 'User cancelled the selected execution',
+    },
+  });
+  expect(screen.queryByRole('button', { name: /confirm/i })).toBeNull();
+  expect(cancel).toBeDisabled();
+  await act(async () => answer({ status: 'rejected' } as never));
+  expect(cancel).toBeEnabled();
+});
+
+it('offers no cancel for an execution that is already being cancelled or has ended', () => {
+  const session = fakeSession();
+  const withStatus = (status: string) => ({
+    ...emptyProjection('run_0001'),
+    status: 'running' as const,
+    executions: { exec_0002: { executionId: 'exec_0002', status, taskId: 'task_1' } } as never,
+  });
+  session.setState({ projection: withStatus('cancelling') });
+  renderPanel(session);
+  expect(screen.queryByRole('button', { name: /^Cancel/ })).toBeNull();
+  act(() => session.setState({ projection: withStatus('cancelled') }));
+  expect(screen.queryByRole('button', { name: /^Cancel/ })).toBeNull();
 });

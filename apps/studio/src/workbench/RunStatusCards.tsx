@@ -16,6 +16,7 @@ import { useSettingsNavigation } from './navigation.ts';
 import { ProfileContextDetails } from './ProfileContextDetails.tsx';
 import { useSkillLabel } from './RoleSkills.tsx';
 import { RunChanges } from './RunChanges.tsx';
+import { RecoveryRunLink } from './RunRecoveryRecord.tsx';
 import { RuntimeRecovery } from './RuntimeRecovery.tsx';
 
 /**
@@ -79,7 +80,17 @@ export function RunStatusCards({
   const failedLoads = events.filter((event) => event.type === 'harness.load_failed');
   return (
     <>
-      {lineage?.branchedFrom?.artifactVersionId || lineage?.resumedFrom ? (
+      {projection.recoveryOf ? (
+        projection.status === 'interrupted' ? (
+          <p className="px-3 py-1 text-caption">
+            <RecoveryRunLink
+              runId={projection.recoveryOf.sourceRunId}
+              sessionId={sessionId}
+              direction="previous"
+            />
+          </p>
+        ) : null
+      ) : lineage?.branchedFrom?.artifactVersionId || lineage?.resumedFrom ? (
         <p className="px-3 py-1 text-caption">
           <Link
             to="/runs/$runId"

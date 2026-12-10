@@ -26,6 +26,63 @@
     "motion_patterns": 2,
     "decorative_image_families": 0
   },
+  "metric_evidence": {
+    "layout_grammars": {
+      "source": "Home, pricing, and docs pages rendered at 375 and 1440 px.",
+      "evidence_state": "observed",
+      "limit_source": "review-visuals default budget"
+    },
+    "typeface_families": {
+      "source": "Computed font-family values collected by a script from the rendered pages.",
+      "evidence_state": "measured",
+      "limit_source": "review-visuals default budget"
+    },
+    "type_roles": {
+      "source": "Computed size, weight, and line-height combinations grouped by semantic role.",
+      "evidence_state": "measured",
+      "limit_source": "review-visuals default budget"
+    },
+    "accent_colors": {
+      "source": "Computed text and background colors, with status colors counted separately.",
+      "evidence_state": "measured",
+      "limit_source": "review-visuals default budget"
+    },
+    "radius_tokens": {
+      "source": "Radius custom properties declared in the theme stylesheet.",
+      "evidence_state": "observed",
+      "limit_source": "review-visuals default budget"
+    },
+    "shadow_levels": {
+      "source": "Distinct computed box-shadow values on rendered surfaces.",
+      "evidence_state": "measured",
+      "limit_source": "review-visuals default budget"
+    },
+    "surface_styles": {
+      "source": "Background, border, and elevation combinations on rendered cards and panels.",
+      "evidence_state": "observed",
+      "limit_source": "review-visuals default budget"
+    },
+    "primary_cta_styles": {
+      "source": "Filled button treatments in the hero, pricing table, and footer.",
+      "evidence_state": "observed",
+      "limit_source": "review-visuals default budget"
+    },
+    "secondary_cta_styles": {
+      "source": "Outline, text, and tinted button treatments next to the primary actions.",
+      "evidence_state": "observed",
+      "limit_source": "review-visuals default budget"
+    },
+    "motion_patterns": {
+      "source": "Keyframes and transitions declared in the stylesheet, read without playback.",
+      "evidence_state": "observed",
+      "limit_source": "review-visuals default budget"
+    },
+    "decorative_image_families": {
+      "source": "Hero and section illustrations in the rendered pages.",
+      "evidence_state": "observed",
+      "limit_source": "review-visuals default budget"
+    }
+  },
   "radius_scope": "evaluated",
   "radius_scope_evidence": "Rendered nested surfaces and computed radius tokens were inspected.",
   "radius_relationships": [

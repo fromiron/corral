@@ -1,6 +1,12 @@
-import { ExecutionStatus, type RunEvent, RunStatus } from '@corral/contracts';
+import {
+  ExecutionStatus,
+  type RunEvent,
+  RunStatus,
+  TERMINAL_EXECUTION_STATUSES,
+} from '@corral/contracts';
 import { type ExecutionView, pendingInteractions, type RunProjection } from '@corral/core';
 import {
+  type ExecutionAwaits,
   executionPresence,
   type LoopOutcome,
   type Presence,
@@ -21,17 +27,49 @@ export function projectionPresence(
   projection: RunProjection,
   events?: readonly RunEvent[],
 ): Presence {
+  const pending = events ? openRequests(projection, events) : projectionApprovals(projection);
   return runPresence(
-    projection,
+    {
+      status: projection.status,
+      answerable:
+        pending.length > 0 ||
+        !Object.values(projection.executions).some((item) => item.status === 'cancelling'),
+    },
     Object.values(projection.executions),
-    events ? openRequests(projection, events) : projectionApprovals(projection),
+    pending,
     loopEnds(projection),
   );
 }
 
+export function executionAwaits(
+  projection: Pick<RunProjection, 'status' | 'executions' | 'tasks'>,
+  execution: Pick<ExecutionView, 'status' | 'waitingOn'>,
+): ExecutionAwaits | undefined {
+  if (execution.status !== 'waiting_children') return undefined;
+  const awaited = (execution.waitingOn?.targetIds ?? []).flatMap((id) =>
+    projection.executions[id] ? [projection.executions[id]] : [],
+  );
+  if (awaited.length === 0) return undefined;
+  if (awaited.some((target) => !TERMINAL_EXECUTION_STATUSES.has(target.status))) return 'agents';
+  return 'nothing';
+}
+
 /** An execution's presence from its view: an advisor waiting for a message is watching. */
-export function executionViewPresence(execution: Pick<ExecutionView, 'status' | 'advisor'>) {
-  return executionPresence({ status: execution.status, observer: execution.advisor === true });
+export function executionViewPresence(
+  execution: Pick<ExecutionView, 'status' | 'advisor'> & Partial<Pick<ExecutionView, 'waitingOn'>>,
+  projection?: Pick<RunProjection, 'status' | 'executions' | 'tasks'> | null,
+) {
+  const awaits = projection
+    ? executionAwaits(projection, {
+        status: execution.status,
+        waitingOn: execution.waitingOn ?? null,
+      })
+    : undefined;
+  return executionPresence({
+    status: execution.status,
+    observer: execution.advisor === true,
+    ...(awaits ? { awaits } : {}),
+  });
 }
 
 /**
@@ -39,9 +77,10 @@ export function executionViewPresence(execution: Pick<ExecutionView, 'status' | 
  * either), or null for anything else. Both enums name their shared values alike, so an
  * execution's reading is taken first.
  */
-export function statusPresence(status: string): Presence | null {
+export function statusPresence(status: string, awaits?: ExecutionAwaits): Presence | null {
   const execution = ExecutionStatus.safeParse(status);
-  if (execution.success) return executionPresence({ status: execution.data });
+  if (execution.success)
+    return executionPresence({ status: execution.data, ...(awaits ? { awaits } : {}) });
   const run = RunStatus.safeParse(status);
   return run.success ? runPresence({ status: run.data }, [], []) : null;
 }

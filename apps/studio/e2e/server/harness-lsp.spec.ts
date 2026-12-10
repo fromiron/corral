@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { linearCorral } from '@corral/testkit';
-import { lastRunSucceeded, maximizePanel } from '../workbench.ts';
+import { lastRunSucceeded } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
-test('registers and selects a language server, approves an SDK query and trusts its fingerprint', async ({
+test('registers and selects a language server, runs an SDK query under the content review and can revoke its launch trust', async ({
   page,
   corral,
 }) => {
@@ -38,7 +38,9 @@ test('registers and selects a language server, approves an SDK query and trusts 
     writeFileSync(join(source, 'main.ts'), 'const n = 1;\n');
     git('add', '.');
     git('commit', '-qm', 'fixture');
-    await corral.open('/settings?section=workspace&projectId=default');
+    // Set up from a page that does not read the folder's shared config: between linking and
+    // trusting, that read is refused.
+    await corral.open('/settings/harness?projectId=default');
     await page.evaluate(async (source) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown, method: string) => {
@@ -53,7 +55,7 @@ test('registers and selects a language server, approves an SDK query and trusts 
       await call('/projects/default/workspace', { path: source }, 'PUT');
       await call('/projects/default/workspace', { trusted: true }, 'PATCH');
     }, source);
-    await page.reload();
+    await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
     await page.getByRole('button', { name: 'Add language server', exact: true }).click();
     await page.getByLabel('Language server ID', { exact: true }).fill('typescript');
     await page.getByLabel('Language server name', { exact: true }).fill('Fixture server');
@@ -64,6 +66,17 @@ test('registers and selects a language server, approves an SDK query and trusts 
     await page.getByLabel('File extensions', { exact: true }).fill('.ts');
     await page.getByRole('button', { name: 'Save language server', exact: true }).click();
     await expect(page.getByText('Saved project tools revision 1', { exact: true })).toBeVisible();
+    // The language server runs a repository file: its content is reviewed once (repo-config.md).
+    await page.evaluate(async () => {
+      const { csrfToken } = await (await fetch('/api/v1/session')).json();
+      const review = await (await fetch('/api/v1/projects/default/shared-config')).json();
+      const r = await fetch('/api/v1/projects/default/shared-config/trust', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify({ expectedHash: review.diskHash }),
+      });
+      if (!r.ok) throw new Error(`setup trust: ${r.status}`);
+    });
     await page.goto(`${corral.server.url}/settings/harness?projectId=default`);
     await page.getByRole('button', { name: 'New Harness', exact: true }).click();
     await page.getByLabel('Harness name', { exact: true }).fill('LSP writer');
@@ -118,23 +131,11 @@ test('registers and selects a language server, approves an SDK query and trusts 
       return { sessionId, runId: started.runId };
     }, definition);
     await page.goto(`${corral.server.url}/runs/${ids.runId}?view=run`);
-    // A session's run opens in its tab beside the conversation, which also shows the request.
-    // Maximized, the record has the room to read the request; its Respond restores the panel and
-    // the conversation's needed-now tray answers it.
-    await maximizePanel(page);
-    await expect(
-      page.getByTestId('run-side').getByText('node lsp.mjs', { exact: true }),
-    ).toBeVisible();
-    await page.getByTestId('run-side').getByTestId('respond-in-conversation').click();
-    const needsYou = page.locator('[data-pending-tray]');
-    await expect(needsYou).toBeFocused();
-    await expect(needsYou.getByText('node lsp.mjs', { exact: true })).toBeVisible();
-    await needsYou.getByRole('button', { name: 'Run this query once', exact: true }).click();
+    // The content review covers the language server's registered launch, so the query asks nothing.
     // Beside the conversation the record does not say the run's state; the conversation does.
     await expect(lastRunSucceeded(page)).toBeVisible();
     await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
     await page.getByRole('button', { name: 'Fixture server typescript', exact: true }).click();
-    await page.getByRole('button', { name: 'Trust this launch', exact: true }).click();
     await expect(
       page.getByRole('button', { name: 'Revoke launch trust', exact: true }),
     ).toBeVisible();

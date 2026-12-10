@@ -32,6 +32,8 @@ import {
 // execution; it never completes one.
 
 export interface PiAdapterOptions {
+  hookInvoked?(input: AgentStartInput, hash: string, entry: string, event: 'session_start'): void;
+  mcpDispatched?(input: AgentStartInput, serverId: string, tool?: string): void;
   /** A fresh worker for one execution (spawned when needed). */
   spawn(input: AgentStartInput): Channel;
   spawnSdk?(input: AgentStartInput, resources: SdkResources): Channel;
@@ -94,6 +96,9 @@ export class PiAgentAdapter implements AgentAdapter {
         throw new Error('the harness runtime is unavailable or unresolved');
       try {
         resources = SdkResources.parse(await this.options.harness(input));
+        if (this.options.hookInvoked && resources.extensions.some((r) => r.entry))
+          resources.recordHookInvocations = true;
+        if (this.options.mcpDispatched && resources.mcp?.length) resources.recordMcpDispatch = true;
       } catch {
         throw new Error('harness resources could not be prepared');
       }
@@ -145,6 +150,7 @@ class WorkerExecution {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private pendingSettlement: AgentSettlement | null = null;
   private transportExited = false;
+  private modelDispatched = false;
   private readonly uiRequests = new Map<string, AbortController>();
   private pendingCompaction: string | null = null;
   private readonly uiRequestIds = new Set<string>();
@@ -178,10 +184,20 @@ class WorkerExecution {
         { cause: error },
       );
     }
+    this.channel.onModelTransport?.((id, status) => {
+      const recorded = this.queue.then(async () => {
+        if (this.state === 'done' || this.pendingSettlement) return;
+        this.modelDispatched = status === 'started';
+        if (status === 'started') await this.host.modelRequestDispatched?.(id);
+        else await this.host.modelRequestNotDispatched?.(id, status);
+      });
+      this.queue = recorded.catch(() => this.violation());
+      return recorded;
+    });
     this.channel.onFrame((raw) => {
       this.queue = this.queue.then(() => this.receive(raw)).catch(() => this.violation());
     });
-    this.channel.onExit((code, cleanupConfirmed = true) => {
+    this.channel.onExit((code, cleanupConfirmed = true, loss) => {
       this.transportExited = true;
       // Drain already-received IPC before deciding whether the worker supplied a result.
       void this.queue.finally(() => {
@@ -194,6 +210,9 @@ class WorkerExecution {
               }
             : (this.pendingSettlement ?? {
                 outcome: 'failed',
+                ...(this.state === 'running'
+                  ? { interruption: { kind: loss ?? ('adapter_worker_lost' as const) } }
+                  : {}),
                 error: `the model worker stopped unexpectedly (${code === null ? 'killed' : `exit ${code}`})`,
               }),
         );
@@ -566,6 +585,20 @@ class WorkerExecution {
           });
         }
         return;
+      case 'hook_invoked':
+        if (
+          !this.resources?.extensions.some((r) => r.hash === frame.hash && r.entry === frame.entry)
+        )
+          return this.violation();
+        this.options.hookInvoked?.(this.input, frame.hash, frame.entry, frame.event);
+        this.send({ type: 'ack', requestId: frame.requestId });
+        return;
+      case 'mcp_dispatched':
+        if (!this.resources?.mcp?.some((m) => m.server.id === frame.serverId))
+          return this.violation();
+        this.options.mcpDispatched?.(this.input, frame.serverId, frame.tool);
+        this.send({ type: 'ack', requestId: frame.requestId });
+        return;
       case 'mcp_authorization':
         try {
           if (!this.resources || !this.host.mcpAuthorization) throw new Error('unavailable');
@@ -620,10 +653,16 @@ class WorkerExecution {
         }
         return;
       }
+      case 'request_not_dispatched':
+        if (!this.channel.onModelTransport)
+          await this.host.modelRequestNotDispatched?.(frame.modelCallId, frame.reason);
+        return;
       case 'request_dispatched':
+        if (!this.channel.onModelTransport) this.modelDispatched = true;
         if (this.resources && !('requestId' in frame)) return this.violation();
         try {
-          await this.host.modelRequestDispatched?.(frame.modelCallId);
+          if (!this.channel.onModelTransport)
+            await this.host.modelRequestDispatched?.(frame.modelCallId);
           if ('requestId' in frame) this.send({ type: 'ack', requestId: frame.requestId });
         } catch (error) {
           if ('requestId' in frame)
@@ -632,6 +671,7 @@ class WorkerExecution {
         }
         return;
       case 'prepare_request': {
+        this.modelDispatched = false;
         try {
           if (this.resources && !('purpose' in frame)) return this.violation();
           const permit = await this.host.prepareModelRequest(
@@ -764,6 +804,13 @@ class WorkerExecution {
                 : null;
         this.pendingSettlement = {
           outcome: frame.outcome,
+          ...(frame.outcome === 'failed' &&
+          this.modelDispatched &&
+          ((failure.code === 'TRANSPORT' && failure.status !== null) ||
+            (failure.code === 'UNKNOWN' &&
+              (failure.cause === 'connection_lost' || failure.cause === 'no_answer')))
+            ? { interruption: { kind: 'provider_stream_cut' as const } }
+            : {}),
           ...(frame.finalTextModelCallId
             ? { finalTextModelCallId: frame.finalTextModelCallId }
             : {}),

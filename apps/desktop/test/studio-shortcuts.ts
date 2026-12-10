@@ -19,7 +19,7 @@ export function studioDesktopBindings(): Record<string, StudioChord> {
   const body = source.slice(source.indexOf('export const SHORTCUTS'));
   const table = body.slice(0, body.indexOf('];'));
   const bindings: Record<string, StudioChord> = {};
-  for (const match of table.matchAll(/\{ id: '([^']+)', chord: \{([^}]*)\}/g)) {
+  for (const match of table.matchAll(/\{\s*id: '([^']+)',\s*chord: \{([^}]*)\}/g)) {
     const chord = match[2] ?? '';
     const flag = (name: string) => new RegExp(`${name}: true`).test(chord);
     bindings[match[1] ?? ''] = {
@@ -30,7 +30,7 @@ export function studioDesktopBindings(): Record<string, StudioChord> {
     };
   }
   // An entry this reading missed would hide exactly the drift these tests are for.
-  if (Object.keys(bindings).length !== [...table.matchAll(/\{ id: '/g)].length)
+  if (Object.keys(bindings).length !== [...table.matchAll(/\{\s*id: '/g)].length)
     throw new Error('The studio shortcut table changed shape');
   return bindings;
 }

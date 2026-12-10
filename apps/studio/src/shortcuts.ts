@@ -1,6 +1,6 @@
 // One table of keyboard shortcuts (Workbench polish P4). Tooltips, the ? help, Settings ›
 // Shortcuts and the global key handler all read it, so what is shown is what works.
-import { bindingError, readShortcutBindings, type ShortcutBindings } from './shortcutBindings.ts';
+import { bindingError, readShortcutBindings } from './shortcutBindings.ts';
 
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
 /** The desktop app owns its keys; a browser keeps Ctrl+N/W/T and digit keys for itself. */
@@ -19,8 +19,12 @@ export type ShortcutId =
   | 'help'
   | 'session.new'
   | 'session.jump'
+  | 'session.previous'
+  | 'session.next'
   | 'view.sidebar'
   | 'view.panel'
+  | 'search.contents'
+  | 'search.conversation'
   | 'view.dock'
   | 'composer.focus'
   | 'settings'
@@ -43,6 +47,18 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'help', chord: { mod: true, key: '/' } },
   { id: 'session.new', chord: { mod: true, key: 'n' }, web: { mod: true, alt: true, key: 'n' } },
   { id: 'session.jump', chord: { mod: true, key: 'Digit' }, web: null },
+  {
+    id: 'session.previous',
+    chord: { mod: true, shift: true, key: '[' },
+    web: { mod: true, alt: true, key: '[' },
+  },
+  {
+    id: 'session.next',
+    chord: { mod: true, shift: true, key: ']' },
+    web: { mod: true, alt: true, key: ']' },
+  },
+  { id: 'search.contents', chord: { mod: true, shift: true, key: 'f' } },
+  { id: 'search.conversation', chord: { mod: true, key: 'f' } },
   { id: 'view.sidebar', chord: { mod: true, key: 'b' } },
   { id: 'view.panel', chord: { mod: true, alt: true, key: 'b' } },
   // The bottom dock (features/session-panel.md 하단 도크): the same keys in a browser.
@@ -85,6 +101,8 @@ export const LOCAL_KEYS = [
   { id: 'undo', keys: () => formatChord({ mod: true, key: 'z' }) },
   { id: 'redo', keys: () => formatChord({ mod: true, shift: true, key: 'z' }) },
   { id: 'close', keys: () => 'Esc' },
+  { id: 'regionNext', keys: () => 'F6' },
+  { id: 'regionPrevious', keys: () => formatChord({ shift: true, key: 'F6' }) },
 ] as const;
 
 /** Shortcuts that work while the focus is in a text field (the composer, an input). */
@@ -93,6 +111,8 @@ const COMPOSER_ALSO_HEARS: readonly ShortcutId[] = [
   'view.sidebar',
   'session.new',
   'session.jump',
+  'session.previous',
+  'session.next',
   'settings',
   'nav.back',
   'nav.forward',
@@ -104,6 +124,9 @@ const COMPOSER_ALSO_HEARS: readonly ShortcutId[] = [
  * gets the key.
  */
 export function passesTyping(id: ShortcutId, target: Element | null): boolean {
+  if (id === 'search.conversation')
+    return Boolean(target?.closest('[data-composer-input], [data-conversation-find]'));
+  if (id === 'search.contents') return true;
   if (WHILE_TYPING.includes(id)) return true;
   if (COMPOSER_ALSO_HEARS.includes(id) && target?.closest('[data-composer-input]')) return true;
   return id === 'view.dock' && Boolean(target?.closest('[data-terminal-screen]'));
@@ -113,14 +136,16 @@ export function chordOf(id: ShortcutId): Chord | null {
   return effectiveShortcuts()[id] ?? null;
 }
 
-export function effectiveShortcuts(serialized?: string): ShortcutBindings {
-  const bindings: ShortcutBindings = {};
+export function effectiveShortcuts(serialized?: string): Partial<Record<ShortcutId, Chord>> {
+  const overrides = readShortcutBindings(serialized);
+  const bindings: Partial<Record<ShortcutId, Chord>> = {};
   for (const shortcut of SHORTCUTS) {
     const chord = isDesktop() || shortcut.web === undefined ? shortcut.chord : shortcut.web;
-    if (chord) bindings[shortcut.id] = chord;
+    if (chord && overrides[shortcut.id] !== null) bindings[shortcut.id] = chord;
   }
-  for (const [id, chord] of Object.entries(readShortcutBindings(serialized))) {
+  for (const [id, chord] of Object.entries(overrides)) {
     if (
+      chord &&
       SHORTCUTS.some((shortcut) => shortcut.id === id) &&
       !bindingError(id as ShortcutId, chord, bindings, isDesktop())
     )
@@ -178,10 +203,26 @@ export function shortcutFor(event: KeyboardEvent): { id: ShortcutId; digit?: num
       continue;
     }
     // Alt changes `key` on a Mac keyboard (⌥B is ∫); the physical key decides then.
-    const pressed = chord.alt && /^Key[A-Z]$/.test(event.code) ? event.code.slice(3) : event.key;
-    if (pressed.toLowerCase() === chord.key.toLowerCase()) return { id: shortcut.id };
+    if (pressedKey(event, chord).toLowerCase() === chord.key.toLowerCase())
+      return { id: shortcut.id };
   }
   return null;
+}
+
+const BRACKETS: Record<string, string> = { BracketLeft: '[', BracketRight: ']' };
+
+export function pressedKey(
+  event: Pick<KeyboardEvent, 'key' | 'code'>,
+  chord: Pick<Chord, 'alt' | 'shift'>,
+): string {
+  if (chord.alt && /^Key[A-Z]$/.test(event.code)) return event.code.slice(3);
+  return ((chord.alt || chord.shift) && BRACKETS[event.code]) || event.key;
+}
+
+export function isRegionKey(
+  event: Pick<KeyboardEvent, 'key' | 'altKey' | 'isComposing' | 'keyCode'>,
+): boolean {
+  return event.key === 'F6' && !event.altKey && !event.isComposing && event.keyCode !== 229;
 }
 
 export const stashKeyLabel = () => formatChord({ mod: true, key: 's' });

@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { type Clock, IMAGE_MAX_BYTES, ImageAttachment, type ImageInput } from '@corral/contracts';
+import {
+  type Clock,
+  canonicalJson,
+  IMAGE_MAX_BYTES,
+  ImageAttachment,
+  type ImageInput,
+} from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { PNG } from 'pngjs';
 
@@ -16,7 +22,7 @@ const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest(
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /** Decode only bounded non-interlaced PNGs; re-encoding drops incidental private metadata. */
-function normalize(input: Buffer): Buffer {
+function checkedPng(input: Buffer, preserveEncoding = false): Buffer {
   if (
     input.length < 45 ||
     input.length > IMAGE_MAX_BYTES ||
@@ -54,6 +60,7 @@ function normalize(input: Buffer): Buffer {
   }
   if (headers !== 1 || !end || offset !== input.length) throw new Error('invalid PNG structure');
   const decoded = PNG.sync.read(input, { checkCRC: true });
+  if (preserveEncoding) return input;
   const normalized = PNG.sync.write(decoded, { colorType: 6, bitDepth: 8 });
   if (normalized.length > IMAGE_MAX_BYTES) throw new Error('normalized PNG exceeds 1 MiB');
   return normalized;
@@ -62,7 +69,7 @@ function normalize(input: Buffer): Buffer {
 export function normalizeAnswerImage(data: string) {
   const input = Buffer.from(data, 'base64');
   if (input.toString('base64') !== data) throw new Error('invalid image encoding');
-  const body = normalize(input);
+  const body = checkedPng(input);
   return {
     data: body.toString('base64'),
     bytes: body.length,
@@ -79,15 +86,14 @@ export class ImageStore {
     this.db = db;
     this.clock = clock;
   }
-  put(sessionId: string, name: string, input: Buffer): ImageAttachment {
+  put(sessionId: string, name: string, input: Buffer, retained?: ImageAttachment): ImageAttachment {
     if (!ImageAttachment.shape.name.safeParse(name).success)
       throw new ImageRefusal('SCHEMA_INVALID', 'image name is invalid');
-    // An archived session takes images as its entries do: it can still be sent to explicitly.
     if (!this.db.prepare('SELECT 1 FROM work_sessions WHERE id=?').get(sessionId))
       throw new ImageRefusal('TARGET_NOT_FOUND', 'session not found');
     let body: Buffer;
     try {
-      body = normalize(input);
+      body = checkedPng(input, !!retained);
     } catch (error) {
       throw new ImageRefusal(
         'SCHEMA_INVALID',
@@ -97,7 +103,7 @@ export class ImageStore {
     const hash = sha256(body);
     const metadata = ImageAttachment.parse({
       kind: 'image_attachment',
-      imageId: `image_${hash}`,
+      imageId: retained?.imageId ?? `image_${hash}`,
       name,
       mime: 'image/png',
       bytes: body.length,
@@ -105,11 +111,18 @@ export class ImageStore {
       width: body.readUInt32BE(16),
       height: body.readUInt32BE(20),
     });
+    if (retained && canonicalJson(retained) !== canonicalJson(metadata))
+      throw new ImageRefusal('SCHEMA_INVALID', 'SCHEMA_INVALID');
     this.db.transaction(() => {
       const existing = this.db
-        .prepare('SELECT 1 FROM input_images WHERE session_id=? AND id=?')
+        .prepare<[string, string], { hash: string }>(
+          "SELECT json_extract(metadata_json,'$.sha256') AS hash FROM input_images WHERE session_id=? AND id=?",
+        )
         .get(sessionId, metadata.imageId);
-      if (existing) return;
+      if (existing) {
+        if (existing.hash !== hash) throw new ImageRefusal('SCHEMA_INVALID', 'SCHEMA_INVALID');
+        return;
+      }
       const total = this.db
         .prepare(
           'SELECT COALESCE(sum(length(body)),0) AS bytes FROM input_images WHERE session_id=?',

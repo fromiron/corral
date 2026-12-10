@@ -156,6 +156,55 @@ describe('a completed run’s loops', () => {
   });
 });
 
+describe('a required task the person cancelled', () => {
+  function parentWaiting(child: Partial<ExecutionView>, task: 'in_progress' | 'cancelled') {
+    const projection = emptyProjection('run');
+    projection.status = 'running';
+    projection.executions.lead = execution('lead', {
+      status: 'waiting_children',
+      waitingOn: { kind: 'children', targetIds: ['d1', 'd2'] } as ExecutionView['waitingOn'],
+    });
+    projection.executions.d1 = execution('d1', { parentExecutionId: 'lead', ...child });
+    projection.executions.d2 = execution('d2', { parentExecutionId: 'lead', status: 'succeeded' });
+    projection.executionOrder = ['lead', 'd1', 'd2'];
+    projection.tasks.task_d1 = {
+      taskId: 'task_d1',
+      status: task,
+      activeExecutionId: task === 'cancelled' ? null : 'd1',
+      attemptCount: 1,
+    } as RunProjection['tasks'][string];
+    return projection;
+  }
+  const lead = (projection: RunProjection) =>
+    executionViewPresence(projection.executions.lead as ExecutionView, projection);
+
+  it('does not wait for the person while the cancel still settles: the run works and its lead waits for the agent', () => {
+    const settling = parentWaiting({ status: 'cancelling' }, 'in_progress');
+    expect(projectionPresence(settling, [])).toMatchObject({ kind: 'working' });
+    expect(lead(settling)).toMatchObject({ kind: 'working', detail: 'waiting_agents' });
+  });
+
+  it('clears the child wait when the cancellation is confirmed', () => {
+    const done = parentWaiting({ status: 'cancelled' }, 'cancelled');
+    expect(projectionPresence(done, []).kind).toBe('working');
+    expect(lead(done)).toMatchObject({ kind: 'working' });
+    expect(lead(done).detail).toBeUndefined();
+  });
+
+  it('says only that it works when nothing it waited for is left', () => {
+    const done = parentWaiting({ status: 'succeeded' }, 'in_progress');
+    expect(lead(done)).toMatchObject({ kind: 'working' });
+    expect(lead(done).detail).toBeUndefined();
+  });
+
+  it('keeps the status’s own word where the awaited work is not known', () => {
+    expect(executionViewPresence({ status: 'waiting_children' })).toMatchObject({
+      detail: 'waiting_agents',
+    });
+    expect(statusPresence('awaiting_user')).toMatchObject({ kind: 'awaiting_user' });
+  });
+});
+
 describe('an execution’s presence from its view', () => {
   it('watches when an advisor waits for a message, and waits for a reply otherwise', () => {
     expect(

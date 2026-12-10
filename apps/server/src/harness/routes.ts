@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   AgentRole,
+  type CommandError,
   ContentHash,
   canonicalJson,
   HarnessBindingRef,
@@ -12,12 +13,17 @@ import {
   HarnessPublish,
   Identifier,
   McpServerDraft,
+  ProjectMcpAddPreviewRequest,
+  ProjectMcpAddRequest,
+  ProjectMcpRoleTarget,
   ProjectToolConfig,
   ResourcePath,
 } from '@corral/contracts';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
+import { ContentReviewRequired } from '../repo-config/decisions.ts';
+import { FeatureError } from '../repo-config/routes.ts';
 import type { HarnessService } from './service.ts';
 
 const revision = z.int().min(0);
@@ -27,14 +33,12 @@ const safeErrors = new Set([
   'resource integrity changed; review and trust the new content',
   'strict policy refuses native extensions',
   'codemode requires trusted-native policy',
-  'MCP requires trusted-native policy',
   'mandatory skill size limit exceeded',
   'resource review expired or already installed',
   'package source requires an exact version or commit',
   'unknown or duplicate skill name',
   'package contains no supported skills or extensions',
   'selected project tool is not registered',
-  'trust the repository before configuring tools',
   'trust the repository before inspecting tools',
   'no such registered tool',
   'MCP launch requires current fingerprint trust',
@@ -62,12 +66,41 @@ const safeErrors = new Set([
   'package requires trust before MCP launch',
 ]);
 
-/** Filesystem, package-manager and parser errors never reach the browser verbatim. */
+const configurationRefusals = new Map<string, Pick<CommandError, 'code' | 'recovery'>>([
+  [
+    'trust the repository before configuring tools',
+    {
+      code: 'REPOSITORY_TRUST_REQUIRED',
+      recovery: { kind: 'review_repository_trust' },
+    },
+  ],
+  [
+    'MCP requires trusted-native policy',
+    {
+      code: 'MCP_TRUSTED_NATIVE_REQUIRED',
+      recovery: { kind: 'change_harness_policy', policy: 'trusted-native' },
+    },
+  ],
+]);
+
 async function action(reply: FastifyReply, work: () => unknown) {
   try {
     return await work();
   } catch (error) {
+    if (error instanceof FeatureError)
+      return reply.code(error.status).send({ error: { code: error.code, message: error.message } });
+    if (error instanceof ContentReviewRequired)
+      return reply.code(403).send({
+        error: {
+          code: error.code,
+          message: error.message,
+          recovery: { kind: 'review_repository_trust' },
+          ...(error.launch ? { reviewRef: error.launch.reviewRef } : {}),
+        },
+      });
     const message = error instanceof Error ? error.message : '';
+    const refusal = configurationRefusals.get(message);
+    if (refusal) return reply.code(403).send({ error: { ...refusal, message } });
     const conflict =
       [
         'profile revision changed',
@@ -287,6 +320,22 @@ export function registerHarnessRoutes(
         ),
     ),
   );
+  app.post<ProjectParams>(`${prefix}/projects/:projectId/mcp-add/preview`, (req, reply) =>
+    action(reply, () =>
+      service.projectMcp.preview(
+        Identifier.parse(req.params.projectId),
+        ProjectMcpAddPreviewRequest.parse(req.body),
+      ),
+    ),
+  );
+  app.post<ProjectParams>(`${prefix}/projects/:projectId/mcp-add`, (req, reply) =>
+    action(reply, () =>
+      service.projectMcp.add(
+        Identifier.parse(req.params.projectId),
+        ProjectMcpAddRequest.parse(req.body),
+      ),
+    ),
+  );
   app.post<ProjectParams>(`${prefix}/projects/:projectId/mcp`, (request, reply) =>
     action(reply, async () => {
       const body = z
@@ -294,6 +343,7 @@ export function registerHarnessRoutes(
           expectedRevision: revision,
           operationId: Identifier,
           draft: McpServerDraft,
+          expectedHash: ContentHash.optional(),
           serverId: Identifier.optional(),
         })
         .parse(request.body);
@@ -304,6 +354,8 @@ export function registerHarnessRoutes(
         body.operationId,
         body.draft,
         body.serverId,
+        undefined,
+        body.expectedHash,
       );
     }),
   );
@@ -362,6 +414,16 @@ export function registerHarnessRoutes(
         }),
       );
     }),
+  );
+  app.get<CheckParams>(
+    `${prefix}/projects/:projectId/mcp-servers/:commandId/add-receipts`,
+    (req, reply) =>
+      action(reply, () =>
+        service.projectMcp.receipts(
+          Identifier.parse(req.params.projectId),
+          Identifier.parse(req.params.commandId),
+        ),
+      ),
   );
   app.get<CheckParams>(
     `${prefix}/projects/:projectId/mcp-servers/:commandId/usages`,
@@ -568,6 +630,7 @@ export function registerHarnessRoutes(
         .strictObject({
           binding: HarnessBindingRef.optional(),
           roleId: Identifier.optional(),
+          target: ProjectMcpRoleTarget.optional(),
           skills: AgentRole.shape.skills,
           mcpTools: AgentRole.shape.mcpTools,
           projectId: Identifier,
@@ -578,6 +641,7 @@ export function registerHarnessRoutes(
         return service.preview(
           {
             id: input.roleId,
+            target: input.target,
             harness: input.binding,
             skills: input.skills,
             mcpTools: input.mcpTools,
@@ -585,7 +649,7 @@ export function registerHarnessRoutes(
           input.projectId,
           input.runOverride,
         );
-      if (!input.binding || input.skills || input.mcpTools)
+      if (!input.binding || input.skills || input.mcpTools || input.target)
         throw new Error('role preview requires a role ID');
       return service.preview(input.binding, input.projectId, input.runOverride);
     }),

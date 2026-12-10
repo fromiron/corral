@@ -8,8 +8,9 @@ import { canonicalJson } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
+import { CommandCapacityError, CommandRuntime } from '../src/processes/runtime.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -67,6 +68,24 @@ async function setup() {
 }
 
 describe('primary working copy command broker', () => {
+  it('refuses an admitted launch at the command capacity limit without returning an exit report to the agent', async () => {
+    const s = await setup();
+    const plan = await s.service.planCommand(s.input, live());
+    const full = vi.spyOn(CommandRuntime.prototype, 'startService').mockImplementationOnce(() => {
+      throw new CommandCapacityError(1);
+    });
+    try {
+      await expect(
+        s.service.runCommand(s.input, plan, plan.fingerprint, live(), undefined, () => {}),
+      ).rejects.toMatchObject({ code: 'RESOURCE_CAPACITY' });
+      expect(s.service.commandReport('session_1', plan.operationId)).toMatchObject({
+        state: 'failed',
+        exitCode: null,
+      });
+    } finally {
+      full.mockRestore();
+    }
+  });
   it('returns an owned service lease, permits the same run to edit, and confirms cleanup on run stop', async () => {
     const s = await setup();
     const input = {
@@ -365,6 +384,30 @@ it('drops secret-only stdout before capture and requires fresh one-use values at
       .update(value + '\n')
       .digest('hex'),
   );
+});
+
+it('signals the secret command deadline to the Coordinator while keeping the stored result status-only', async () => {
+  const { service, input } = await setup();
+  const command = {
+    ...input,
+    request: {
+      command: process.platform === 'win32' ? 'Start-Sleep -Seconds 60' : 'sleep 60',
+      requiredSecretEnvVars: ['SECRET_VAR'],
+      timeoutMs: 1000,
+    },
+  };
+  const plan = await service.planCommand(command, live());
+  const onTimeout = vi.fn();
+  const secret = { take: () => ({ SECRET_VAR: 'private-value' }), injected: () => {}, onTimeout };
+  const report = await service.runCommand(command, plan, plan.fingerprint, live(), secret);
+  expect(report).toEqual({
+    operationId: plan.operationId,
+    state: 'failed',
+    exitCode: expect.toSatisfy((v) => v === null || typeof v === 'number'),
+    cleanupConfirmed: true,
+  });
+  expect(service.commandReport('session_1', plan.operationId)).toEqual(report);
+  expect(onTimeout).toHaveBeenCalledOnce();
 });
 
 it('checks the project slot allowlist when planning and again before launch', async () => {

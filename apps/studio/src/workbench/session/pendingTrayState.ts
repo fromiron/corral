@@ -28,7 +28,9 @@ export const createPendingTrayStore = (): PendingTrayStore =>
  * Another conversation's tray never takes it.
  */
 export function revealPendingTray(store: PendingTrayStore, sessionId: string, runId?: string) {
-  store.setState({ reveal: { sessionId, at: performance.now(), ...(runId ? { runId } : {}) } });
+  store.setState({
+    reveal: { sessionId, at: performance.now(), ...(runId ? { runId } : {}) },
+  });
 }
 
 interface PendingTrayContextValue {

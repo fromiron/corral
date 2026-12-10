@@ -5,9 +5,13 @@ import { join } from 'node:path';
 import { PullRequestWakeEvent } from '@corral/contracts';
 import type { NewSessionEntry, SessionResult, WorkSession } from '@corral/core';
 import { type Db, MIGRATIONS, openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { FakeClock, Gate } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
-import { PullRequestWatcher, type WatchedPr } from '../src/pull-requests/watch.ts';
+import {
+  PullRequestWatcher,
+  readWatchedPullRequest,
+  type WatchedPr,
+} from '../src/pull-requests/watch.ts';
 import { SessionSearch } from '../src/session-search.ts';
 import { SessionTriage } from '../src/session-triage.ts';
 
@@ -45,6 +49,7 @@ async function setup(
   options: {
     started?: boolean;
     failSave?: () => boolean;
+    read?: () => Promise<boolean>;
     startedFirst?: boolean;
     db?: Db;
     sessionId?: string;
@@ -109,6 +114,7 @@ async function setup(
       return dismissed.ok;
     },
     read: async (id) => {
+      if (options.read) return options.read();
       if (branch) await watcher.observe(id, contextOf(branch), listed, 'server', openOf(listed));
     },
     branch: async () => branch,
@@ -229,9 +235,10 @@ it('keeps legacy wake limits, Inbox attention and the queued wake on the first b
       const session = await resumed.repository.getSession(legacy.sessionId);
       if (!session) throw new Error('missing watched session');
       expect(session.entries).toEqual([entry]);
-      expect(resumed.watcher.inboxItems([session])).toMatchObject([
-        { sessionId: session.sessionId, kind: 'pull_request', detail: '#12 wakes_stopped' },
-      ]);
+      expect(readWatchedPullRequest(db, session.sessionId)).toMatchObject({
+        number: 12,
+        reason: 'wakes_stopped',
+      });
     } finally {
       resumed.watcher.close();
     }
@@ -323,7 +330,10 @@ it('does not carry a migrated watch across repositories when a fork reuses branc
         state: 'dismissed',
         dismissal: { by: 'corral', reason: 'watch_ended' },
       });
-      expect(resumed.watcher.inboxItems([session])).toEqual([]);
+      expect(readWatchedPullRequest(db, session.sessionId)).toMatchObject({
+        number: 12,
+        reason: null,
+      });
     } finally {
       resumed.watcher.close();
     }
@@ -333,7 +343,7 @@ it('does not carry a migrated watch across repositories when a fork reuses branc
   }
 });
 
-it('resurfaces for a locally observed PR need and ignores a replay of that need', async () => {
+it('keeps a settled conversation settled across new and replayed PR review observations', async () => {
   const f = await setup({ started: false });
   try {
     const clock = new FakeClock('2026-11-25T00:00:00.000Z');
@@ -344,12 +354,8 @@ it('resurfaces for a locally observed PR need and ignores a replay of that need'
     f.set(pr({ mergeable: 'CONFLICTING' }));
     await f.watcher.onRunEnded(f.sessionId);
     triage.refresh(f.sessionId);
-    expect(triage.read(f.sessionId)).toMatchObject({
-      settled: false,
-      resurfaced: { reason: 'pr_attention' },
-    });
-    const active = await f.repository.getSession(f.sessionId);
-    expect(triage.set(f.sessionId, true, active?.revision ?? -1)).toMatchObject({ ok: true });
+    expect(triage.read(f.sessionId)).toMatchObject({ settled: true });
+    expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({ reason: 'no_start' });
     await f.watcher.onRunEnded(f.sessionId);
     triage.refresh(f.sessionId);
     expect(triage.read(f.sessionId)).toMatchObject({ settled: true });
@@ -357,10 +363,7 @@ it('resurfaces for a locally observed PR need and ignores a replay of that need'
     f.set(pr({ mergeable: 'CONFLICTING', statusCheckRollup: failing('lint') }));
     await f.watcher.onRunEnded(f.sessionId);
     triage.refresh(f.sessionId);
-    expect(triage.read(f.sessionId)).toMatchObject({
-      settled: false,
-      resurfaced: { reason: 'pr_attention' },
-    });
+    expect(triage.read(f.sessionId)).toMatchObject({ settled: true });
   } finally {
     f.watcher.close();
     f.db.close();
@@ -542,7 +545,7 @@ it('records a closed PR dropping its waiting wake, and nothing for a baseline or
   ]);
 });
 
-it('stops after three wakes in a row and asks the person, until the person sends a request', async () => {
+it('records the three-wake limit until the person sends a request', async () => {
   const f = await setup();
   await f.watcher.onRunEnded(f.sessionId);
   const heads = ['1', '2', '3', '4'].map((digit) => digit.repeat(40));
@@ -560,12 +563,12 @@ it('stops after three wakes in a row and asks the person, until the person sends
     headSha: '4'.repeat(40),
     checks: ['test'],
   });
-  const session = (await f.repository.getSession(f.sessionId)) as WorkSession;
-  expect(f.watcher.inboxItems([session])).toEqual([
-    expect.objectContaining({ kind: 'pull_request', detail: '#12 wakes_stopped' }),
-  ]);
+  expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({
+    number: 12,
+    reason: 'wakes_stopped',
+  });
   f.watcher.onPersonRequest(f.sessionId);
-  expect(f.watcher.inboxItems([session])).toEqual([]);
+  expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({ number: 12, reason: null });
   f.set(pr({ headRefOid: '5'.repeat(40), statusCheckRollup: failing('test') }));
   await f.sweep();
   expect(await f.wakes()).toHaveLength(4);
@@ -583,33 +586,30 @@ it('moves on only once the wake is saved', async () => {
   expect(await f.wakes()).toHaveLength(1);
 });
 
-it('asks the person when no request left a start choice to wake with', async () => {
+it('records why the watch cannot wake without a prior start choice', async () => {
   const f = await setup({ started: false });
   await f.watcher.onRunEnded(f.sessionId);
   f.set(pr({ statusCheckRollup: failing('test') }));
   await f.sweep();
   expect(await f.wakes()).toEqual([]);
-  const session = (await f.repository.getSession(f.sessionId)) as WorkSession;
-  expect(f.watcher.inboxItems([session])).toEqual([
-    expect.objectContaining({ detail: '#12 no_start' }),
-  ]);
+  expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({
+    number: 12,
+    reason: 'no_start',
+  });
   expect(f.watcher.wakeLog(f.sessionId, 12)).toMatchObject([
     { outcome: 'skipped', reason: 'no_start' },
   ]);
 });
 
-it('raises reviews and comments for the person, never for the agent, and a screen read clears them', async () => {
+it('retains the observed review and comment reason until the PR screen reads it', async () => {
   const f = await setup();
   await f.watcher.onRunEnded(f.sessionId);
   f.set(pr({ reviewDecision: 'CHANGES_REQUESTED', comments: [{}] }));
   await f.sweep();
   expect(await f.wakes()).toEqual([]);
-  const session = (await f.repository.getSession(f.sessionId)) as WorkSession;
-  expect(f.watcher.inboxItems([session])).toEqual([
-    expect.objectContaining({ detail: '#12 review' }),
-  ]);
+  expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({ number: 12, reason: 'review' });
   await f.screen(pr({ reviewDecision: 'CHANGES_REQUESTED', comments: [{}] }));
-  expect(f.watcher.inboxItems([session])).toEqual([]);
+  expect(readWatchedPullRequest(f.db, f.sessionId)).toMatchObject({ number: 12, reason: null });
 });
 
 it('ends the watch when the PR closes', async () => {
@@ -834,7 +834,29 @@ it('excludes review sessions from registration, restart polling, wake enqueue an
   expect(restarted.timers).toHaveLength(0);
   expect(restarted.queued).not.toHaveBeenCalled();
   expect(await restarted.wakes()).toEqual([]);
-  expect(restarted.watcher.inboxItems(await f.repository.listSessions('default'))).toEqual([]);
+  expect(readWatchedPullRequest(f.db, f.sessionId)).toBeNull();
   restarted.watcher.close();
   f.db.close();
+});
+
+it('finishes an in-flight PR read after server shutdown without writing a watch failure', async () => {
+  const pending = new Gate();
+  const started = new Gate();
+  const f = await setup({
+    read: async () => {
+      started.open();
+      await pending.wait();
+      return false;
+    },
+  });
+  await f.screen(pr());
+  const session = await f.repository.getSession(f.sessionId);
+  if (!session) throw new Error('Missing session');
+  await f.watcher.setCommentWatch(session, 12, true);
+  const read = f.watcher.onRunEnded(f.sessionId);
+  await started.wait();
+  f.watcher.close();
+  f.db.close();
+  pending.open();
+  await expect(read).resolves.toBeUndefined();
 });

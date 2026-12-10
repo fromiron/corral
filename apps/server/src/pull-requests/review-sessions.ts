@@ -21,13 +21,25 @@ import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { checkGitEnvironment, git, gitText } from '../files/git.ts';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { inspectReviewTree } from '../repo-config/review-tree.ts';
-import { type GhRunner, parseGitHubRemote } from './gh.ts';
+import {
+  type GhRunner,
+  type ghReadFailure,
+  parseGitHubRemote,
+  repositoryReadFailure,
+} from './gh.ts';
 import { type RawPr, summarize } from './service.ts';
 import { headInRepository } from './stack.ts';
 
 const conflict = (message: string) => new WorkspaceError('REVISION_CONFLICT', message);
 const denied = (message: string) => new WorkspaceError('CAPABILITY_DENIED', message);
 const missing = (message: string) => new WorkspaceError('TARGET_NOT_FOUND', message);
+export class PrReadError extends Error {
+  readonly kind: ReturnType<typeof ghReadFailure>;
+  constructor(kind: PrReadError['kind']) {
+    super('The pull request could not be read');
+    this.kind = kind;
+  }
+}
 const fields =
   'number,url,title,state,isDraft,headRepositoryOwner,headRepository,headRefName,baseRefName,headRefOid,baseRefOid,statusCheckRollup,reviewDecision,mergeable';
 type Observation = { pr: PullRequestSummary; baseSha: string; observedAt: string };
@@ -83,7 +95,7 @@ export class PrReviewSessions {
   private binding(projectId: string) {
     const binding = this.deps.db
       .prepare<[string], Binding>(
-        'SELECT b.id,b.root_path,b.trusted FROM workspace_bindings b JOIN projects p ON b.project_id=p.id WHERE p.id=? AND p.archived_at IS NULL',
+        'SELECT b.id,b.root_path,b.trusted FROM workspace_bindings b JOIN projects p ON b.project_id=p.id WHERE p.id=? AND p.deleted_at IS NULL AND p.archived_at IS NULL',
       )
       .get(projectId);
     if (!binding) throw missing('Link a project folder first');
@@ -101,33 +113,40 @@ export class PrReviewSessions {
   }
 
   private async observe(repository: string, number: number, root: string): Promise<Observation> {
-    const result = await this.deps.gh([
-      'pr',
-      'view',
-      String(number),
-      '--repo',
-      repository,
-      '--json',
-      fields,
-    ]);
-    if (result.code !== 0) throw missing('The pull request could not be read');
-    const raw: RawPr & { baseRefOid: string } = JSON.parse(result.stdout);
-    if (
-      raw.number !== number ||
-      raw.url?.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/pull/${number}` ||
-      !headInRepository(raw, repository)
-    )
-      throw denied('Only pull requests from the same repository can be reviewed');
-    if (
-      !raw.headRefName ||
-      !isGitBranchName(raw.baseRefName) ||
-      !TreeHash.safeParse(raw.headRefOid).success ||
-      !TreeHash.safeParse(raw.baseRefOid).success
-    )
-      throw conflict('Comparison unavailable: incomplete GitHub comparison');
-    const pr = PullRequestSummary.parse(summarize(raw, raw.headRefName));
-    pr.title = redactCredentialsAndPaths(pr.title, [root]).replace(/\s+/g, ' ').trim();
-    return { pr, baseSha: raw.baseRefOid, observedAt: this.deps.now() };
+    try {
+      const result = await this.deps.gh([
+        'pr',
+        'view',
+        String(number),
+        '--repo',
+        repository,
+        '--json',
+        fields,
+      ]);
+      if (result.code !== 0)
+        throw new PrReadError(await repositoryReadFailure(this.deps.gh, result));
+      const raw: RawPr & { baseRefOid: string } = JSON.parse(result.stdout);
+      if (
+        raw.number !== number ||
+        raw.url?.toLowerCase() !==
+          `https://github.com/${repository.toLowerCase()}/pull/${number}` ||
+        !headInRepository(raw, repository)
+      )
+        throw denied('Only pull requests from the same repository can be reviewed');
+      if (
+        !raw.headRefName ||
+        !isGitBranchName(raw.baseRefName) ||
+        !TreeHash.safeParse(raw.headRefOid).success ||
+        !TreeHash.safeParse(raw.baseRefOid).success
+      )
+        throw conflict('Comparison unavailable: incomplete GitHub comparison');
+      const pr = PullRequestSummary.parse(summarize(raw, raw.headRefName));
+      pr.title = redactCredentialsAndPaths(pr.title, [root]).replace(/\s+/g, ' ').trim();
+      return { pr, baseSha: raw.baseRefOid, observedAt: this.deps.now() };
+    } catch (error) {
+      if (error instanceof WorkspaceError || error instanceof PrReadError) throw error;
+      throw new PrReadError('read_failed');
+    }
   }
 
   private async fetchOrigin(
@@ -360,7 +379,14 @@ export class PrReviewSessions {
     if (!copy) return { kind: 'hidden', reason: 'no_paddock' };
     let observed = readRemote ? null : lastPrReviewObservation(db, session.sessionId);
     if (!observed) {
-      observed = await this.observe(origin.repository, origin.number, copy.root);
+      try {
+        observed = await this.observe(origin.repository, origin.number, copy.root);
+      } catch (error) {
+        return {
+          kind: error instanceof PrReadError ? error.kind : 'read_failed',
+          branch: origin.headRefName,
+        };
+      }
       if (files.copyOf(session.sessionId)?.copyGeneration !== copy.copyGeneration)
         return { kind: 'read_failed' };
       db.prepare('INSERT OR REPLACE INTO pr_review_observations VALUES(?,?)').run(
@@ -467,6 +493,7 @@ export class PrReviewSessions {
         db.prepare(
           'INSERT INTO pr_review_refresh_receipts(operation_id,session_id,source_generation,origin_json) VALUES(?,?,?,?)',
         ).run(operationId, id, generation, JSON.stringify(origin));
+      files.cancelPendingContent({ sessionId: id, generation });
       try {
         await git(
           copy.worktree,

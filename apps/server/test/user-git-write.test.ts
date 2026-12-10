@@ -302,6 +302,65 @@ it('has no write route for the original folder and refuses a target from another
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
 });
 
+it('keeps the last complete hook output lines that fit in a failure receipt', async () => {
+  const s = await setup();
+  writeFileSync(join(s.copy, 'a.txt'), 'edited\n');
+  s.fixtureGit(s.copy, 'add', 'a.txt');
+  const complaint = '검사 실패 [path] [redacted]';
+  const context = '가'.repeat(300 - 1 - complaint.length);
+  hook(
+    s.original,
+    'pre-commit',
+    [
+      'node -e \'process.stderr.write("noise".repeat(32768) + "\\n")\'',
+      `printf '%s\\r\\n' 'earlier line' '${context}' >&2`,
+      "printf '%s\\r\\n\\n' '검사 실패 /tmp/fixture.txt sk-examplefixturetoken' >&2",
+      'exit 1',
+    ].join('\n'),
+  );
+  const command: GitWriteCommand = {
+    kind: 'commit',
+    operationId: 'hook_output',
+    target: s.target,
+    expect: await s.expectOf(),
+    message: 'staged change',
+    staged: ['a.txt'],
+    runHooks: true,
+  };
+  const receipt = await s.service.changeGit('s1', command);
+  expect(receipt).toMatchObject({
+    state: 'failed',
+    result: { reason: 'hook_failed', message: `${context}\n${complaint}` },
+  });
+  expect(s.service.gitOperation('s1', command.operationId)).toEqual(receipt);
+});
+
+it('omits an oversized last hook line without cutting it or losing the preceding complaint', async () => {
+  const s = await setup();
+  writeFileSync(join(s.copy, 'a.txt'), 'edited\n');
+  s.fixtureGit(s.copy, 'add', 'a.txt');
+  const command: GitWriteCommand = {
+    kind: 'commit',
+    operationId: 'hook_long_line',
+    target: s.target,
+    expect: await s.expectOf(),
+    message: 'staged change',
+    staged: ['a.txt'],
+    runHooks: true,
+  };
+  const oversized = 'node -e \'process.stderr.write("x".repeat(65536))\'';
+  hook(s.original, 'pre-commit', `echo 'check refused' >&2\n${oversized}\nexit 1`);
+  expect(await s.service.changeGit('s1', command)).toMatchObject({
+    result: { reason: 'hook_failed', message: 'check refused' },
+  });
+  hook(s.original, 'pre-commit', `${oversized}\nexit 1`);
+  expect(
+    await s.service.changeGit('s1', { ...command, operationId: 'hook_only_long_line' }),
+  ).toMatchObject({
+    result: { reason: 'hook_failed', message: 'Git did not complete the change.' },
+  });
+});
+
 it('a failing hook, a cancelled hook and a held index lock leave HEAD unchanged', async () => {
   const s = await setup();
   writeFileSync(join(s.copy, 'a.txt'), 'two\n');
@@ -321,6 +380,7 @@ it('a failing hook, a cancelled hook and a held index lock leave HEAD unchanged'
     message: operationId,
     staged: ['a.txt'],
     runHooks: true,
+    author: { name: 'From failed command', email: 'failed@example.test' },
   });
   hook(s.original, 'pre-commit', 'echo "lint failed" >&2; exit 1');
   expect(await s.service.changeGit('s1', await commit('hook_fails'))).toMatchObject({
@@ -341,15 +401,18 @@ it('a failing hook, a cancelled hook and a held index lock leave HEAD unchanged'
 
   rmSync(join(s.original, '.git', 'hooks', 'pre-commit'));
   writeFileSync(join(s.gitDir, 'index.lock'), '');
-  expect(await s.service.changeGit('s1', await commit('locked'))).toMatchObject({
+  const locked = await s.service.changeGit('s1', await commit('locked'));
+  expect(locked).toMatchObject({
     state: 'failed',
     result: { code: 'RESOURCE_CAPACITY', reason: 'locked' },
   });
+  expect(locked.result?.kind === 'error' && locked.result.message.includes(s.root)).toBe(false);
   expect(s.head()).toBe(head);
   rmSync(join(s.gitDir, 'index.lock'));
+  expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
 });
 
-it('a commit whose receipt was not recorded is read back after a restart, without a second commit', async () => {
+async function interruptedCommit() {
   const s = await setup();
   writeFileSync(join(s.copy, 'a.txt'), 'two\n');
   await s.service.changeGit('s1', {
@@ -365,6 +428,7 @@ it('a commit whose receipt was not recorded is read back after a restart, withou
     target: s.target,
     expect: await s.expectOf(),
     message: 'once',
+    author: { name: 'Recovered', email: 'recovered@example.test' },
     staged: ['a.txt'],
     runHooks: false,
   };
@@ -377,12 +441,50 @@ it('a commit whose receipt was not recorded is read back after a restart, withou
   });
   vi.restoreAllMocks();
   expect(s.commits()).toBe(count + 1);
+  expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
+  return { s, command, count };
+}
+
+it('a commit whose receipt was not recorded is read back after a restart, without a second commit', async () => {
+  const { s, command, count } = await interruptedCommit();
   await s.restart();
-  // The same request reads the original operation back instead of committing again.
   expect(await s.service.changeGit('s1', command)).toMatchObject({
     state: 'succeeded',
-    result: { kind: 'applied', commit: s.head() },
+    result: {
+      kind: 'applied',
+      commit: s.head(),
+      intent: { author: { ...command.author, source: 'provided' } },
+    },
+  });
+  expect(await s.service.gitAuthors.read('default')).toEqual({
+    source: 'remembered',
+    author: command.author,
   });
   expect(s.commits()).toBe(count + 1);
   expect(s.service.gitOperation('s1', 'lost_receipt').state).toBe('succeeded');
+});
+
+it('holds a pending commit when an independent commit has the same parent, tree and identity', async () => {
+  const { s, command } = await interruptedCommit();
+  const git = (...args: string[]) => s.fixtureGit(s.copy, ...args);
+  const other = git(
+    '-c',
+    'user.name=Recovered',
+    '-c',
+    'user.email=recovered@example.test',
+    'commit-tree',
+    'HEAD^{tree}',
+    '-p',
+    'HEAD^',
+    '-m',
+    'separately committed',
+  );
+  git('update-ref', '-m', 'external commit', 'HEAD', other, s.head());
+  await s.restart();
+  expect(await s.service.changeGit('s1', command)).toMatchObject({ state: 'uncertain' });
+  expect(
+    s.db.prepare('SELECT state FROM workspace_access WHERE owner_id=?').get(command.operationId),
+  ).toEqual({ state: 'uncertain' });
+  expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
+  expect(s.head()).toBe(other);
 });

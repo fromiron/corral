@@ -2,8 +2,9 @@ import { IMAGE_MAX_COUNT, type ImageAttachment } from '@corral/contracts';
 import { BROWSER_IMAGE_TYPES, normalizeBrowserImage } from '@corral/react';
 import { Button } from '@corral/react/components';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import type { RefusedFile } from './attachmentIntake.ts';
 
 export function ImageAttachmentList({
   sessionId,
@@ -36,6 +37,61 @@ export function ImageAttachmentList({
   );
 }
 
+export function useImageUploads({
+  sessionId,
+  value,
+  onChange,
+  onBusyChange,
+}: {
+  sessionId: string;
+  value: ImageAttachment[];
+  onChange(value: ImageAttachment[]): void;
+  onBusyChange(busy: boolean): void;
+}) {
+  const { mode, workspaces } = useServices();
+  const request = useRef<AbortController | null>(null);
+  const latest = useRef({ value, onChange, onBusyChange });
+  latest.current = { value, onChange, onBusyChange };
+  const [busy, setBusy] = useState(false);
+  useEffect(() => () => request.current?.abort(), []);
+  const upload = async (
+    files: File[],
+    onSettled?: (file: File) => void,
+  ): Promise<RefusedFile[]> => {
+    if (!workspaces || !files.length) return [];
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    latest.current.onBusyChange(true);
+    const images = [...latest.current.value];
+    const refused: RefusedFile[] = [];
+    try {
+      for (const file of files) {
+        try {
+          const blob = await normalizeBrowserImage(file);
+          if (controller.signal.aborted) return [];
+          const image = await workspaces.uploadImage(sessionId, file.name, blob, controller.signal);
+          if (controller.signal.aborted) return [];
+          if (!images.some((item) => item.imageId === image.imageId)) images.push(image);
+          latest.current.onChange([...images]);
+        } catch {
+          if (controller.signal.aborted) return [];
+          refused.push({ name: file.name, reason: 'imageFailed' });
+        }
+        onSettled?.(file);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setBusy(false);
+        latest.current.onBusyChange(false);
+      }
+    }
+    return refused;
+  };
+  return { available: mode !== 'browser' && Boolean(workspaces), busy, upload };
+}
+
 export function ImageAttachmentPicker({
   sessionId,
   value,
@@ -56,45 +112,35 @@ export function ImageAttachmentPicker({
   inputRef?: RefObject<HTMLInputElement | null>;
   enabled?: boolean;
 }) {
-  const { mode, workspaces } = useServices();
+  const { mode } = useServices();
   const t = useTranslations('Composer');
+  const format = useFormatter();
   const id = useId(),
     input = useRef<HTMLInputElement>(null);
-  const request = useRef<AbortController | null>(null);
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState<string | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const { busy, upload } = useImageUploads({ sessionId, value, onChange, onBusyChange });
+  const [error, setError] = useState<string | null>(null);
   if (mode === 'browser') return null;
   const pick = async (files: File[]) => {
-    if (!workspaces || !files.length || busy) return;
+    if (!files.length || busy) return;
     setError(null);
     if (files.length + value.length + held > IMAGE_MAX_COUNT) {
       setError(t('imageLimit'));
       return;
     }
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    onBusyChange(true);
-    const images = [...value];
-    try {
-      for (const file of files) {
-        const blob = await normalizeBrowserImage(file);
-        if (controller.signal.aborted) return;
-        const image = await workspaces.uploadImage(sessionId, file.name, blob, controller.signal);
-        if (controller.signal.aborted) return;
-        if (!images.some((item) => item.imageId === image.imageId)) images.push(image);
-        onChange([...images]);
-      }
-    } catch {
-      if (!controller.signal.aborted) setError(t('imageFailed'));
-    } finally {
-      if (!controller.signal.aborted) {
-        setBusy(false);
-        onBusyChange(false);
-      }
-    }
+    const failed = await upload(files);
+    if (failed.length)
+      setError(
+        t('notAttached', {
+          items: format.list(
+            failed.map((item) =>
+              t('refusedFile', {
+                name: item.name,
+                reason: t(`refused.${item.reason}`, { max: IMAGE_MAX_COUNT }),
+              }),
+            ),
+          ),
+        }),
+      );
   };
   return (
     <div className="flex flex-wrap items-center gap-2">

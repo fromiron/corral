@@ -1,5 +1,16 @@
 import { z } from 'zod';
 import { CreateRunRequest, RunCommand } from './commands.ts';
+import {
+  BranchMessagePoints,
+  ConversationBranchDraft,
+  OpenBranchDraft,
+} from './conversation-draft.ts';
+import { ConversationGoalInput, GoalControl } from './conversation-goal.ts';
+import {
+  RunCompletionPage,
+  RunNotificationSettings,
+  SessionReadState,
+} from './conversation-signals.ts';
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
@@ -11,17 +22,28 @@ import {
   PreviewControlState,
   PreviewControlViewer,
 } from './preview-control.ts';
+import { DefineProjectTask, ProjectLifecycleCommand } from './project-lifecycle.ts';
 import { ProofBriefView, ReviewDecisionRequest, VisualScenarioConfig } from './proof-brief.ts';
 import {
   CreatePrReviewSessionRequest,
   ProjectPullRequestFilter,
   ProjectPullRequestItem,
   ProjectPullRequestList,
+  PullRequestCommentWatch,
   RefreshPrReviewSessionRequest,
   ReviewPrOrigin,
+  SetPullRequestWatch,
 } from './pull-requests.ts';
 import { Receipt } from './receipt.ts';
 import { ReviewArtifact } from './review.ts';
+import {
+  RecoveryResponse,
+  RecoverySettings,
+  ResumeInterruptedWork,
+  SetRecoverySettings,
+} from './run-recovery.ts';
+import { WholeCopyApply } from './run-result.ts';
+import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 
 // JSON Schema is generated from the Zod source. The files under
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
@@ -30,6 +52,75 @@ import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 
 const SOURCES = {
+  'define-project-task.schema.json': [
+    DefineProjectTask,
+    'urn:corral:define-project-task:1',
+    'DefineProjectTask',
+  ],
+  'project-lifecycle-command.schema.json': [
+    ProjectLifecycleCommand,
+    'urn:corral:project-lifecycle-command:1',
+    'ProjectLifecycleCommand',
+  ],
+  'resume-interrupted-work.schema.json': [
+    ResumeInterruptedWork,
+    'urn:corral:resume-interrupted-work:1',
+    'ResumeInterruptedWork',
+  ],
+  'run-recovery.schema.json': [RecoveryResponse, 'urn:corral:run-recovery:1', 'RecoveryResponse'],
+  'recovery-settings.schema.json': [
+    RecoverySettings,
+    'urn:corral:recovery-settings:1',
+    'RecoverySettings',
+  ],
+  'set-recovery-settings.schema.json': [
+    SetRecoverySettings,
+    'urn:corral:set-recovery-settings:1',
+    'SetRecoverySettings',
+  ],
+  'schedule.schema.json': [Schedule, 'urn:corral:schedule:1', 'Schedule'],
+  'run-completion-page.schema.json': [
+    RunCompletionPage,
+    'urn:corral:run-completion-page:1',
+    'RunCompletionPage',
+  ],
+  'run-notification-settings.schema.json': [
+    RunNotificationSettings,
+    'urn:corral:run-notification-settings:1',
+    'RunNotificationSettings',
+  ],
+  'session-read-state.schema.json': [
+    SessionReadState,
+    'urn:corral:session-read-state:1',
+    'SessionReadState',
+  ],
+  'schedule-draft.schema.json': [ScheduleDraft, 'urn:corral:schedule-draft:1', 'ScheduleDraft'],
+  'scheduled-occurrence.schema.json': [
+    ScheduledOccurrence,
+    'urn:corral:scheduled-occurrence:1',
+    'ScheduledOccurrence',
+  ],
+  'conversation-goal-input.schema.json': [
+    ConversationGoalInput,
+    'urn:corral:conversation-goal-input:1',
+    'ConversationGoalInput',
+  ],
+  'goal-control.schema.json': [GoalControl, 'urn:corral:goal-control:1', 'GoalControl'],
+  'open-branch-draft.schema.json': [
+    OpenBranchDraft,
+    'urn:corral:open-branch-draft:1',
+    'OpenBranchDraft',
+  ],
+  'conversation-branch-draft.schema.json': [
+    ConversationBranchDraft,
+    'urn:corral:conversation-branch-draft:1',
+    'ConversationBranchDraft',
+  ],
+  'branch-message-points.schema.json': [
+    BranchMessagePoints,
+    'urn:corral:branch-message-points:1',
+    'BranchMessagePoints',
+  ],
   'project-pull-request-filter.schema.json': [
     ProjectPullRequestFilter,
     'urn:corral:project-pull-request-filter:1',
@@ -44,6 +135,16 @@ const SOURCES = {
     ProjectPullRequestList,
     'urn:corral:project-pull-request-list:1',
     'ProjectPullRequestList',
+  ],
+  'pull-request-comment-watch.schema.json': [
+    PullRequestCommentWatch,
+    'urn:corral:pull-request-comment-watch:1',
+    'PullRequestCommentWatch',
+  ],
+  'set-pull-request-watch.schema.json': [
+    SetPullRequestWatch,
+    'urn:corral:set-pull-request-watch:1',
+    'SetPullRequestWatch',
   ],
   'git-write-command.schema.json': [
     GitWriteCommand,
@@ -86,6 +187,11 @@ const SOURCES = {
     ReviewDecisionRequest,
     'urn:corral:review-decision-request:1',
     'ReviewDecisionRequest',
+  ],
+  'whole-copy-apply.schema.json': [
+    WholeCopyApply,
+    'urn:corral:whole-copy-apply:1',
+    'WholeCopyApply',
   ],
   'visual-scenario.schema.json': [
     VisualScenarioConfig,

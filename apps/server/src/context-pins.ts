@@ -14,7 +14,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { gitText } from './files/git.ts';
-import { denyGitHubPin, readGitHubPin } from './github-pin-read.ts';
+import { denyGitHubPin, readGitHubPin, recentGitHubItems } from './github-pin-read.ts';
 import { type GhRunner, parseGitHubRemote } from './pull-requests/gh.ts';
 
 export const CONTEXT_PIN_LIMITS = {
@@ -179,11 +179,7 @@ async function pinThread(
   };
 }
 
-async function pinGitHubNumber(
-  deps: ContextPinDeps,
-  requester: WorkSession,
-  request: Exclude<ContextPinRequest, { kind: 'thread' }>,
-): Promise<ContextPinResult> {
+async function gitHubPinRepository(deps: ContextPinDeps, requester: WorkSession) {
   const { repository: folder, roots } = await deps.folders(
     requester.sessionId,
     requester.projectId,
@@ -199,6 +195,31 @@ async function pinGitHubNumber(
   const repository = `${origin.owner}/${origin.name}`;
   if (clean(repository) !== repository || origin.owner.length > 100 || origin.name.length > 100)
     return denyGitHubPin('read_failed');
+  return { ok: true as const, origin, clean, repository };
+}
+export async function listGitHubCandidates(deps: ContextPinDeps, sessionId: string, query: string) {
+  const session = await deps.session(sessionId);
+  if (!session)
+    return { ok: false as const, code: 'TARGET_NOT_FOUND' as const, message: 'TARGET_NOT_FOUND' };
+  const target = await gitHubPinRepository(deps, session);
+  if (!target.ok) return target;
+  const recent = await recentGitHubItems(deps.gh, target.repository);
+  if (!recent.ok) return recent;
+  const q = query.trim().toLowerCase().replace(/^#/, '');
+  const items = recent.items
+    .map((v) => ({ ...v, title: sliceChars(target.clean(v.title), 200) }))
+    .filter((v) => String(v.number).includes(q) || v.title.toLowerCase().includes(q));
+  return { ok: true as const, items };
+}
+
+async function pinGitHubNumber(
+  deps: ContextPinDeps,
+  requester: WorkSession,
+  request: Exclude<ContextPinRequest, { kind: 'thread' }>,
+): Promise<ContextPinResult> {
+  const targetRepo = await gitHubPinRepository(deps, requester);
+  if (!targetRepo.ok) return targetRepo;
+  const { origin, clean, repository } = targetRepo;
   const { number, kind } = request;
   const read = await readGitHubPin(deps.gh, origin.owner, origin.name, number);
   if (!read.ok) return read;

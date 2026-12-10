@@ -1,4 +1,10 @@
-import type { AgentHost, AgentSettlement, CorralDefinition, RunCommand } from '@corral/contracts';
+import type {
+  AgentHost,
+  AgentSettlement,
+  AgentStartInput,
+  CorralDefinition,
+  RunCommand,
+} from '@corral/contracts';
 import {
   collaborationCorral,
   FakeClock,
@@ -39,6 +45,7 @@ function controlled(
 ) {
   const clock = new FakeClock();
   const hosts = new Map<string, AgentHost>();
+  const starts = new Map<string, AgentStartInput>();
   const coordinator = new Coordinator({
     ...extra,
     clock,
@@ -47,6 +54,7 @@ function controlled(
     agents: {
       async start(input, host) {
         hosts.set(input.executionId, host);
+        starts.set(input.executionId, input);
         let finish!: (result: AgentSettlement) => void;
         const settlement = new Promise<AgentSettlement>((resolve) => {
           finish = resolve;
@@ -81,6 +89,7 @@ function controlled(
     coordinator,
     runId,
     hosts,
+    starts,
     send,
     projection: () => coordinator.getSnapshot(runId).projection,
   };
@@ -198,7 +207,7 @@ describe('Reins integration counterexamples', () => {
       expect((await reading).ok).toBe(false);
       await drain();
       expect(s.projection().executions[child.executionId]?.status).toBe('cancelled');
-      expect(s.projection().status).toBe(kind === 'run' ? 'cancelled' : 'awaiting_user');
+      expect(s.projection().status).toBe(kind === 'run' ? 'cancelled' : 'running');
       expect(store.readEvents(s.runId, 0).some((event) => event.type === 'cancel.confirmed')).toBe(
         true,
       );
@@ -317,82 +326,43 @@ describe('Reins integration counterexamples', () => {
     expect(starts).toBe(1);
   });
 
-  it('a required task supports two explicit restarts without late old-attempt results changing its new owner', async () => {
-    const store = new InMemoryRunStore();
-    const s = controlled(collaborationCorral(), { store });
+  it('keeps the requested execution on refused cancellation and its durable receipt', async () => {
+    const s = controlled(collaborationCorral());
     await drain();
-    const parentId = required(s.projection().executionOrder[0]);
-    const parent = required(s.hosts.get(parentId));
-    const spawn = await parent.invokeTool({
-      name: 'spawn_subagents',
-      args: { tasks: [{ targetNodeId: 'helper', brief: 'Required work' }] },
+    const id = required(s.projection().executionOrder[0]);
+    const command = {
+      schemaVersion: '0.1',
+      runId: s.runId,
+      commandId: 'stale_cancel',
+      type: 'cancel',
+      payload: { scope: { kind: 'execution', executionId: id }, reason: 'Stop' },
+      expectedControlRevision: s.projection().controlRevision + 1,
+    } as const;
+    const receipt = s.coordinator.submit(command);
+    expect(receipt).toMatchObject({
+      commandType: 'cancel',
+      status: 'rejected',
+      target: 'execution:' + id,
+      error: { code: 'STALE_CONTROL_REVISION' },
     });
-    expect(spawn.ok).toBe(true);
+    expect(s.coordinator.getReceipt(s.runId, command.commandId)).toEqual(receipt);
+    expect(s.coordinator.submit(command)).toEqual(receipt);
+    const other = {
+      ...command,
+      payload: { ...command.payload, scope: { kind: 'execution', executionId: 'another' } },
+    } as const;
+    expect(s.coordinator.submit(other)).toMatchObject({
+      commandType: 'cancel',
+      target: 'execution:another',
+      error: { code: 'IDEMPOTENCY_CONFLICT' },
+    });
+    expect(s.coordinator.submit({ ...command, runId: 'unknown' })).toMatchObject({
+      commandType: 'cancel',
+      target: 'execution:' + id,
+      error: { code: 'TARGET_NOT_FOUND' },
+    });
+    s.send('cancel', { scope: { kind: 'run' }, reason: 'Done' }, 'cleanup');
     await drain();
-    const first = required(
-      Object.values(s.projection().executions).find((e) => e.parentExecutionId === parentId),
-    );
-    const waiting = parent.invokeTool({ name: 'await_tasks', args: { taskIds: [first.taskId] } });
-    await drain();
-    let previous = first.executionId;
-    for (let attempt = 2; attempt <= 3; attempt++) {
-      const oldHost = required(s.hosts.get(previous));
-      const oldRequest = await oldHost.prepareModelRequest();
-      expect(
-        s.send(
-          'cancel',
-          { scope: { kind: 'execution', executionId: previous }, reason: 'Replace this attempt' },
-          `cancel_${attempt}`,
-        ).error,
-      ).toBeUndefined();
-      await drain();
-      expect(s.projection().tasks[first.taskId]?.status).toBe('blocked');
-      expect(
-        s.send(
-          'restart_task',
-          { taskId: first.taskId, previousExecutionId: previous, instruction: 'Try again' },
-          `restart_${attempt}`,
-        ).error,
-      ).toBeUndefined();
-      await drain();
-      const next = s.projection().tasks[first.taskId]?.activeExecutionId;
-      expect(next).not.toBe(previous);
-      expect(s.projection().executions[parentId]?.waitingOn?.targetIds).toContain(next);
-      await oldHost.observe({
-        kind: 'model_completed',
-        modelCallId: oldRequest.modelCallId,
-        text: 'Late result from replaced attempt',
-        usage: { inputTokens: 1, outputTokens: 7 },
-      });
-      expect(s.projection().tasks[first.taskId]).toMatchObject({
-        activeExecutionId: next,
-        status: 'in_progress',
-        attemptCount: attempt,
-      });
-      expect(s.projection().executions[previous]?.status).toBe('cancelled');
-      expect(usageTotals(s.projection())).toMatchObject({
-        outputTokens: (attempt - 1) * 7,
-        unknown: 0,
-      });
-      expect(
-        store
-          .readEvents(s.runId, 0)
-          .some(
-            (event) =>
-              event.type === 'observation.late' &&
-              event.executionId === previous &&
-              event.payload.originalRef === oldRequest.modelCallId,
-          ),
-      ).toBe(true);
-      expect(store.getArtifactText(s.runId, `response_${oldRequest.modelCallId}`)).toBeNull();
-      await expect(oldHost.prepareModelRequest()).rejects.toThrow();
-      previous = required(next);
-    }
-    expect(s.projection().tasks[first.taskId]?.attemptCount).toBe(3);
-    s.send('cancel', { scope: { kind: 'run' }, reason: 'Test complete' }, 'cleanup');
-    await waiting;
-    await drain();
-    expect(s.projection().status).toBe('cancelled');
   });
 
   it('approving a paused final output keeps the run paused until explicit resume', async () => {

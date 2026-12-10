@@ -154,8 +154,13 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .getByTestId('chat-timeline')
       .getByRole('region', { name: 'Run #1', exact: true });
     await expect(card).toContainText(/^Assistant·Completed·/, { timeout: 20_000 });
-    await expect(card.getByTestId('run-change-summary')).toContainText(/1 changed file · \+\d+ −0/);
-    await expect(card.getByRole('link', { name: /1 changed file/ })).toHaveAttribute(
+    // The finished run says its result in one closed line; opened, it lists the file, which
+    // opens this run's review.
+    const result = card.getByTestId('run-result-line');
+    await expect(result).toContainText(/1 changed file\s*\+\d+ −0/);
+    await expect(result).toHaveAttribute('aria-expanded', 'false');
+    await result.click();
+    await expect(card.getByTestId('run-result-files').getByRole('link')).toHaveAttribute(
       'href',
       /scope=run/,
     );
@@ -188,7 +193,26 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // Checks are a Changes view of their own beside the review (workbench.md: "보조 보기로
     // Git·체크포인트·**검사**를 둔다").
     await views.getByRole('tab', { name: 'Checks', exact: true }).click();
+    const held = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname.endsWith('/verifications'),
+    );
     await page.getByRole('button', { name: 'Run Notes exist' }).click();
+    // An inline interpreter command is dynamic and is held for a one-shot content review
+    // (workbench.md, 검사 실행 내용 검토); approving it sends the same check again.
+    const refusal = await held;
+    expect([refusal.status(), (await refusal.json()).error?.code]).toEqual([
+      403,
+      'REPOSITORY_TRUST_REQUIRED',
+    ]);
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Execution content needs review' }),
+    ).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: 'Review content', exact: true }).click();
+    const review = page.getByRole('dialog', { name: 'Review the check command' });
+    await expect(review).toContainText('node -e');
+    await review.getByRole('button', { name: 'Run this once', exact: true }).click();
     // A completed run shows its verdict alone.
     await expect(
       page.getByTestId('check-result').first().getByText('Pass', { exact: true }),
@@ -253,27 +277,16 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await page.getByRole('button', { name: 'Send for changes' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Sent.' })).toBeVisible();
 
-    // Approve, see the plan, apply to the folder, then revert.
+    // One action is the approval and the apply to the folder; its receipt reverts it.
     await page.reload();
-    await page.getByRole('button', { name: 'Approve these changes' }).click();
+    const applying = page.getByTestId('run-apply');
+    await applying.getByTestId('apply-original').click();
+    const receipt = applying.getByTestId('apply-receipt').first();
+    await expect(receipt).toContainText(/Applied \d+ files? to the source folder\./);
     await expect(page.getByTestId('decision')).toContainText('Approved');
-    await page.getByRole('button', { name: 'Plan applying the approved changes' }).click();
-    await expect(page.getByTestId('integration-plan')).toContainText(
-      'notes/team_writer_role.md · Will write',
-    );
-    await page.getByRole('button', { name: /^Apply \d+ files?$/ }).click();
-    await expect(page.getByTestId('integration').first()).toContainText('Applied');
     expect(existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(true);
-    await page
-      .getByTestId('integration')
-      .first()
-      .getByRole('button', { name: 'Revert', exact: true })
-      .click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Revert applied files', exact: true })
-      .click();
-    await expect(page.getByTestId('integration').first()).toContainText('Reverted');
+    await receipt.getByRole('button', { name: 'Revert', exact: true }).click();
+    await expect(receipt).toContainText('The apply was reverted.');
     expect(existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(false);
     const parts = page.getByRole('region', { name: 'Apply or revert a part', exact: true });
     await parts.getByRole('button', { name: 'Apply or revert a part' }).click();
@@ -282,7 +295,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .first()
       .check();
     await parts.getByRole('button', { name: 'Preview applying to the folder' }).click();
-    await expect(parts).toContainText('Target: original folder');
+    await expect(parts).toContainText('Target: source folder');
     await parts.getByRole('button', { name: 'Approve and apply to the folder' }).click();
     await expect.poll(() => existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(true);
     // Checkpoints are the Changes view beside the review (workbench.md: "보조 보기로
@@ -293,13 +306,13 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await checkpoints.getByRole('button', { name: 'Refresh checkpoints', exact: true }).click();
     const originalBackup = checkpoints
       .getByTestId('checkpoint-row')
-      .filter({ hasText: 'Before restore' })
-      .filter({ hasText: 'Original folder' })
+      .filter({ hasText: 'Before checkpoint restore' })
+      .filter({ hasText: 'Source folder' })
       .first();
     await originalBackup.getByRole('button', { name: 'Preview restore' }).click();
     const originalPreview = checkpoints.getByRole('region', { name: 'Preview restore' });
-    await expect(originalPreview).toContainText('Original folder');
-    await originalPreview.getByRole('button', { name: 'Restore original folder' }).click();
+    await expect(originalPreview).toContainText('Source folder');
+    await originalPreview.getByRole('button', { name: 'Restore source folder' }).click();
     await expect.poll(() => existsSync(join(original, 'notes', 'team_writer_role.md'))).toBe(false);
 
     await checkpoints.getByLabel('Checkpoint name').fill('After review');
@@ -321,10 +334,13 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await expect(
       checkpoints
         .getByTestId('checkpoint-row')
-        .filter({ hasText: 'Before restore' })
+        .filter({ hasText: 'Before checkpoint restore' })
         .filter({ hasText: 'Worktree' }),
     ).toBeVisible();
-    expect(corral.errors).toEqual([]);
+    // The held launch's refusal is the one failed load the browser reports.
+    expect(corral.errors).toEqual([
+      'Failed to load resource: the server responded with a status of 403 (Forbidden)',
+    ]);
   } finally {
     rmSync(original, { recursive: true, force: true });
     rmSync(scratch, { recursive: true, force: true });

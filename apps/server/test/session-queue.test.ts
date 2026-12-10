@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import {
   type AgentAdapter,
+  type DeliveredDirective,
   type ImageAttachment,
   type RunCommand,
   type RunEvent,
@@ -16,10 +17,11 @@ import {
   entryStartReferences,
   type NewSessionEntry,
   queuedSessionCommandId,
+  type SessionEntry,
   type SessionEntryStart,
   waitForProjection,
 } from '@corral/core';
-import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
+import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -42,26 +44,59 @@ const TOKEN = 'test-session-queue-0123456789abcdef0';
 const PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==';
 
-async function boot(root: string) {
+async function boot(root: string, turns = 1) {
+  const read: DeliveredDirective[] = [];
+  let refuseInterrupt = false;
+  let beforeDispatch: { entered: Gate; resume: Gate; refuse: boolean } | undefined;
   let hold: Gate | null = null;
   // A run named here waits on its own gate after the shared one opens.
   const runGates = new Map<string, Gate>();
   const scripted = new ScriptedAgentAdapter({
-    turns: 1,
+    turns,
     collaborate: false,
     appendNotes: false,
     beforeReply: async (_turn, input) => {
       await hold?.wait();
       await runGates.get(input.runId)?.wait();
     },
-    reply: () => 'Done.',
+    reply: (_turn, _input, permit) => {
+      read.push(...permit.directives);
+      return 'Done.';
+    },
   });
   // Handles take an interrupt (the reply still finishes), so an interrupt is not lowered.
   const interrupted: string[] = [];
   const agents: AgentAdapter = {
     async start(input, host) {
-      const handle = await scripted.start(input, host);
-      return { ...handle, interrupt: (d) => void interrupted.push(d.directiveId) };
+      let cancelled = false;
+      const handle = await scripted.start(input, {
+        ...host,
+        modelRequestDispatched: async (id) => {
+          const pause = beforeDispatch;
+          if (pause) {
+            beforeDispatch = undefined;
+            pause.entered.open();
+            await pause.resume.wait();
+            if (cancelled) throw new Error('provider connection closed without a handoff report');
+            if (pause.refuse) {
+              await host.modelRequestNotDispatched?.(id, 'adapter_refused');
+              throw new Error('fixture refused provider payload');
+            }
+          }
+          await host.modelRequestDispatched?.(id);
+        },
+      });
+      return {
+        ...handle,
+        cancel: (reason) => {
+          cancelled = true;
+          return handle.cancel(reason);
+        },
+        interrupt: (d) => {
+          if (refuseInterrupt) throw new Error('private adapter detail');
+          interrupted.push(d.directiveId);
+        },
+      };
     },
   };
   const server: CorralServer = await startCorralServer({
@@ -120,6 +155,15 @@ async function boot(root: string) {
   return {
     server,
     interrupted,
+    read,
+    refuseInterrupt() {
+      refuseInterrupt = true;
+    },
+    pauseDispatch(refuse = false) {
+      const pause = { entered: new Gate(), resume: new Gate(), refuse };
+      beforeDispatch = pause;
+      return pause;
+    },
     close,
     send,
     upload,
@@ -138,10 +182,10 @@ async function boot(root: string) {
   };
 }
 
-async function setup() {
+async function setup(turns = 1) {
   const root = mkdtempSync(join(tmpdir(), 'corral-session-queue-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  const s = await boot(root);
+  const s = await boot(root, turns);
   const session = async () => {
     const created = await s.repository.createSession({ projectId: 'default', title: 'Queue' });
     if (!created.ok) throw new Error(created.message);
@@ -980,3 +1024,518 @@ it('with autoStart on, a request carried from a run the person cancelled starts 
   expect(started).toMatchObject({ state: 'started' });
   expect(s.runsOf(s.session.sessionId)).toHaveLength(2);
 });
+
+it('freezes the composer choice at start and never remembers a queued override or a replayed send', async () => {
+  const s = await setup();
+  const session = await s.session();
+  const id = session.sessionId;
+  const path = `/sessions/${id}/permission-mode`;
+  expect(
+    (await s.send('POST', path, { permissionMode: 'accept_edits', expectedRevision: 0 })).status,
+  ).toBe(200);
+  const gate = s.hold();
+  const first = await s.ask(id, 'permission_first');
+  expect(s.server.coordinator.getRunSnapshot(first.runId!)).toMatchObject({
+    permissionMode: 'accept_edits',
+    permissionModeSource: 'conversation',
+  });
+  const queued = await s.queue(id, 'Run the queue.', {
+    start: { ...START, permissionMode: 'ask' },
+    permissionMode: 'ask',
+  });
+  expect((await s.send('POST', path, { permissionMode: 'auto', expectedRevision: 1 })).status).toBe(
+    200,
+  );
+  expect((await s.ask(id, 'permission_first')).runId).toBe(first.runId);
+  gate.open();
+  await s.ended(first.runId);
+  await vi.waitFor(async () => {
+    const entry = await s.entryOf(id, queued.entryId);
+    expect(entry?.runId).toBeTruthy();
+    expect(s.server.coordinator.getRunSnapshot(entry!.runId!)).toMatchObject({
+      permissionMode: 'ask',
+      permissionModeSource: 'request',
+    });
+  });
+  expect((await s.send('GET', path)).body).toMatchObject({ permissionMode: 'auto', revision: 2 });
+  expect(s.server.coordinator.getRunSnapshot(first.runId!)).toMatchObject({
+    permissionMode: 'accept_edits',
+    permissionModeSource: 'conversation',
+  });
+});
+
+async function steerQueueFixture(turns = 2, autoStart = false) {
+  const s = await setup(turns);
+  const session = await s.session();
+  if (!autoStart)
+    await s.repository.updateSession(session.sessionId, {
+      autoStart: false,
+      expectedRevision: session.revision,
+    });
+  const firstReply = s.hold();
+  const first = await s.ask(session.sessionId, 'active_turn');
+  const runId = first.runId!;
+  const active = await waitForProjection(
+    s.transport,
+    runId,
+    (p) => Object.keys(p.modelCalls).length > 0,
+  );
+  const execution = active.executions[active.executionOrder[0]!]!;
+  const revisions = new Map<string, string>();
+  const queue = async (...args: Parameters<typeof s.queue>) => {
+    const entry = await s.queue(...args);
+    const current = await s.repository.getSession(args[0]);
+    const offer = current?.queueSteeringOffers?.[entry.entryId];
+    if (offer) revisions.set(entry.entryId, offer.entryRevision);
+    return entry;
+  };
+  const command = (entry: SessionEntry, id = 'send_now') => {
+    const expectedEntryRevision = revisions.get(entry.entryId);
+    if (!expectedEntryRevision) throw new Error('The server did not offer this queue entry');
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      type: 'steer_queued_entry',
+      commandId: id,
+      runId,
+      payload: {
+        entryId: entry.entryId,
+        expectedEntryRevision,
+        targetExecutionId: execution.executionId,
+        attemptNo: execution.attemptNo,
+      },
+    };
+  };
+  const sendNow = (body: ReturnType<typeof command>) =>
+    s.send('POST', `/runs/${body.runId}/commands`, body);
+  return {
+    ...s,
+    queue,
+    dispatchCount(directiveId: string) {
+      const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+      try {
+        return new SqliteRunStore(db)
+          .readEvents(runId, 0)
+          .filter((e) => e.type === 'directive.dispatched' && e.payload.directiveId === directiveId)
+          .length;
+      } finally {
+        db.close();
+      }
+    },
+    sessionId: session.sessionId,
+    firstReply,
+    runId,
+    execution,
+    command,
+    sendNow,
+  };
+}
+
+it('claims a selected queue entry once, returns the original receipt after delivery, and never starts its queued Run', async () => {
+  const s = await steerQueueFixture();
+  const before = await s.queue(s.sessionId, 'Earlier', { start: START });
+  const attachment = createTextAttachment('notes.txt', 'text/plain', 'Immutable notes');
+  const selected = await s.queue(s.sessionId, 'Redirect here', {
+    start: START,
+    attachments: [attachment],
+  });
+  const body = s.command(selected);
+  const view = (await s.send('GET', `/sessions/${s.sessionId}`)).body;
+  expect(view.queueSteeringOffers?.[selected.entryId]).toEqual({
+    entryRevision: body.payload.expectedEntryRevision,
+    reason: null,
+  });
+  const [one, two] = await Promise.all([s.sendNow(body), s.sendNow(body)]);
+  expect(one.body).toMatchObject({
+    status: 'accepted',
+    queuedSteering: {
+      entryId: selected.entryId,
+      attemptNo: s.execution.attemptNo,
+      executionId: s.execution.executionId,
+    },
+  });
+  expect(two.body).toEqual(one.body);
+  const directiveId = one.body.queuedSteering.directiveId;
+  expect(s.interrupted).toEqual([directiveId]);
+  const competing = await s.sendNow({ ...body, commandId: 'another_sender' });
+  expect(competing.body.error).toMatchObject({
+    code: 'REVISION_CONFLICT',
+    reason: 'entry_claimed',
+  });
+  expect(await s.entryOf(s.sessionId, selected.entryId)).toMatchObject({
+    state: 'sent',
+    steering: { status: 'accepted', directiveId },
+  });
+  const race = await s.send('POST', '/runs/auto', {
+    schemaVersion: SCHEMA_VERSION,
+    ...START,
+    sessionId: s.sessionId,
+    commandId: queuedSessionCommandId(s.sessionId, selected),
+    brief: selected.text,
+    references: [attachment],
+  });
+  expect(race.status).toBe(409);
+  const forged = await s.repository.updateSessionEntry(s.sessionId, selected.entryId, {
+    state: 'started',
+    runId: s.runId,
+  });
+  expect(forged.ok).toBe(false);
+  s.firstReply.open();
+  const final = await s.ended(s.runId);
+  expect(final.directives[directiveId]).toMatchObject({
+    text: selected.text,
+    attachments: [attachment],
+    status: 'delivered',
+    queueEntry: { entryId: selected.entryId, attemptNo: s.execution.attemptNo },
+  });
+  expect(await s.entryOf(s.sessionId, selected.entryId)).toMatchObject({
+    state: 'sent',
+    steering: { status: 'delivered', modelCallId: final.directives[directiveId]!.modelCallId },
+  });
+  expect((await s.sendNow(body)).body).toEqual(one.body);
+  expect((await s.send('GET', `/runs/${s.runId}/commands/${body.commandId}`)).body).toEqual(
+    one.body,
+  );
+  expect(
+    (await s.sendNow({ ...body, payload: { ...body.payload, attemptNo: 2 } })).body.error.code,
+  ).toBe('IDEMPOTENCY_CONFLICT');
+  expect(final.directiveOrder).toEqual([directiveId]);
+  expect(s.dispatchCount(directiveId)).toBe(1);
+  expect(s.read.map((d) => d.directiveId)).toEqual([directiveId]);
+  expect(s.read[0]?.text).toContain(selected.text);
+  expect(s.read[0]?.text).toContain(attachment.text);
+  expect(await s.entryOf(s.sessionId, before.entryId)).toMatchObject({ state: 'queued' });
+  expect(s.runsOf(s.sessionId)).toHaveLength(1);
+  expect(Object.values(final.approvals)).toEqual([]);
+  await s.close();
+  const reopened = await boot(s.root);
+  const response = await reopened.send('POST', `/runs/${s.runId}/commands`, body);
+  expect(response.body).toEqual(one.body);
+  expect((await reopened.transport.getSnapshot(s.runId)).projection.directiveOrder).toEqual([
+    directiveId,
+  ]);
+  expect(
+    (await reopened.repository.getSession(s.sessionId))?.entries.at(-1)?.steering?.status,
+  ).toBe('delivered');
+});
+
+it('refuses stale queue revisions and attempts, edits and removals during a Run, and a Run that finished before claim', async () => {
+  const s = await steerQueueFixture();
+  const target = await s.queue(s.sessionId, 'One', { start: START });
+  const command = s.command(target);
+  for (const [change, reason] of [
+    [{ attemptNo: 2 }, 'stale_attempt'],
+    [{ expectedEntryRevision: 'f'.repeat(64) }, 'entry_changed'],
+  ] as const) {
+    const r = await s.sendNow({
+      ...command,
+      commandId: reason,
+      payload: { ...command.payload, ...change },
+    });
+    expect(r.body).toMatchObject({
+      status: 'rejected',
+      error: { code: 'REVISION_CONFLICT', reason },
+    });
+  }
+  const other = await s.session();
+  const foreign = await s.queue(other.sessionId, 'Private entry');
+  expect((await s.sendNow(s.command(foreign, 'wrong_conversation'))).body.error).toMatchObject({
+    code: 'TARGET_NOT_FOUND',
+    reason: 'entry_missing',
+  });
+  expect(await s.entryOf(other.sessionId, foreign.entryId)).toEqual(foreign);
+  for (const [dismissal, reason] of [
+    ['edited', 'entry_edited'],
+    ['removed', 'entry_removed'],
+  ] as const) {
+    const item = await s.queue(s.sessionId, dismissal, { start: START });
+    expect(
+      (
+        await s.repository.updateSessionEntry(s.sessionId, item.entryId, {
+          state: 'dismissed',
+          dismissal: { by: 'person', reason: dismissal },
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await s.sendNow(s.command(item, reason))).body.error).toMatchObject({
+      code: 'REVISION_CONFLICT',
+      reason,
+    });
+    expect(await s.entryOf(s.sessionId, item.entryId)).toMatchObject({
+      state: 'dismissed',
+      dismissal: { reason: dismissal },
+    });
+  }
+  s.firstReply.open();
+  await s.ended(s.runId);
+  expect((await s.sendNow(command)).body.error).toMatchObject({
+    code: 'TARGET_TERMINAL',
+    reason: 'run_finished',
+  });
+  expect(await s.entryOf(s.sessionId, target.entryId)).toEqual(target);
+});
+
+it('refuses an entire queue message with an image, reference or start-only scope', async () => {
+  const s = await steerQueueFixture();
+  const image = await s.upload(s.sessionId);
+  for (const [detail, reason] of [
+    [{ images: [image] }, 'images_not_supported'],
+    [{ references: [{ kind: 'file', path: 'notes.txt' }] }, 'references_not_supported'],
+    [
+      { verificationScope: 'release', start: { ...START, verificationScope: 'release' } },
+      'run_only_request',
+    ],
+    [
+      {
+        start: {
+          ...START,
+          invokedSkill: { resourceHash: 'a'.repeat(64), entry: 'review/SKILL.md' },
+        },
+      },
+      'run_only_request',
+    ],
+  ] as const) {
+    const item = await s.queue(s.sessionId, 'Keep everything', {
+      ...detail,
+    } as Partial<NewSessionEntry>);
+    expect((await s.sendNow(s.command(item, reason + item.entryId))).body.error).toMatchObject({
+      code: 'CAPABILITY_DENIED',
+      reason,
+    });
+    expect(
+      (await s.send('GET', `/sessions/${s.sessionId}`)).body.queueSteeringOffers?.[item.entryId]
+        ?.reason,
+    ).toBe(reason);
+    expect(await s.entryOf(s.sessionId, item.entryId)).toEqual(item);
+  }
+  s.firstReply.open();
+  expect((await s.ended(s.runId)).directiveOrder).toEqual([]);
+});
+
+it.each(['adapter', 'finished', 'cancel'] as const)(
+  'returns the same claimed entry to its original queue position after %s',
+  async (outcome) => {
+    const s = await steerQueueFixture(1);
+    const source = await s.repository.addSessionEntry(s.sessionId, {
+      text: 'Active request',
+      intent: 'next',
+      state: 'started',
+      runId: s.runId,
+      start: START,
+    });
+    expect(source.ok).toBe(true);
+    const first = await s.queue(s.sessionId, 'First', { start: START });
+    const target = await s.queue(s.sessionId, 'Selected', { start: START });
+    const last = await s.queue(s.sessionId, 'Last', { start: START });
+    if (outcome === 'adapter') s.refuseInterrupt();
+    const command = s.command(target);
+    const receipt = (await s.sendNow(command)).body;
+    expect(receipt.status).toBe('accepted');
+    if (outcome === 'cancel')
+      await s.transport.sendCommand({
+        schemaVersion: SCHEMA_VERSION,
+        commandId: 'cancel_turn',
+        runId: s.runId,
+        type: 'cancel',
+        payload: { scope: { kind: 'run' }, reason: 'stop' },
+      });
+    s.firstReply.open();
+    const final = await s.ended(s.runId);
+    const reason =
+      outcome === 'adapter'
+        ? 'adapter_refused'
+        : outcome === 'cancel'
+          ? 'target_cancelled'
+          : 'target_finished';
+    expect(final.directives[receipt.queuedSteering.directiveId]).toMatchObject({ reason });
+    const entries = (await s.repository.getSession(s.sessionId))!.entries.filter(
+      (e) => e.intent === 'queue',
+    );
+    expect(entries.map((e) => e.entryId)).toEqual([first.entryId, target.entryId, last.entryId]);
+    expect(entries[1]).toMatchObject({
+      ...target,
+      state: 'queued',
+      steering: { status: 'not_delivered', reason },
+    });
+    expect((await s.sendNow(command)).body).toEqual(receipt);
+    expect(s.runsOf(s.sessionId)).toHaveLength(1);
+  },
+);
+
+it('restores the original queue position when the provider confirms a pre-transport refusal', async () => {
+  const s = await steerQueueFixture();
+  const earlier = await s.queue(s.sessionId, 'Earlier', { start: START });
+  const selected = await s.queue(s.sessionId, 'Change direction', { start: START });
+  const later = await s.queue(s.sessionId, 'Later', { start: START });
+  const command = s.command(selected);
+  const receipt = (await s.sendNow(command)).body;
+  const pause = s.pauseDispatch(true);
+  s.firstReply.open();
+  await pause.entered.wait();
+  const waiting = await s.entryOf(s.sessionId, selected.entryId);
+  pause.resume.open();
+  const final = await s.ended(s.runId);
+  expect(waiting?.steering?.status).toBe('accepted');
+  const id = receipt.queuedSteering.directiveId;
+  expect(final.directives[id]?.status).toBe('not_delivered');
+  expect(
+    (await s.repository.getSession(s.sessionId))?.entries
+      .filter((e) => e.state === 'queued')
+      .map((e) => e.entryId),
+  ).toEqual([earlier.entryId, selected.entryId, later.entryId]);
+  expect((await s.entryOf(s.sessionId, selected.entryId))?.steering).toMatchObject({
+    status: 'not_delivered',
+    reason: 'adapter_refused',
+  });
+  expect(s.dispatchCount(id)).toBe(0);
+  expect((await s.sendNow(command)).body).toEqual(receipt);
+});
+
+it('restores a queue entry on cancellation during model delivery without an automatic duplicate', async () => {
+  const s = await steerQueueFixture(2, true);
+  const target = await s.queue(s.sessionId, 'Interrupt', { start: START });
+  const result = (await s.sendNow(s.command(target))).body;
+  expect(result.status).toBe('accepted');
+  const pause = s.pauseDispatch();
+  try {
+    s.firstReply.open();
+    await pause.entered.wait();
+    await s.transport.sendCommand({
+      schemaVersion: SCHEMA_VERSION,
+      commandId: 'cancel_attached',
+      runId: s.runId,
+      type: 'cancel',
+      payload: { scope: { kind: 'run' }, reason: 'stop' },
+    });
+  } finally {
+    pause.resume.open();
+  }
+  const final = await s.ended(s.runId);
+  expect(final.directives[result.queuedSteering.directiveId]?.status).toBe('delivery_unknown');
+  expect(await s.entryOf(s.sessionId, target.entryId)).toMatchObject({
+    state: 'queued',
+    steering: { status: 'delivery_unknown', reason: 'target_cancelled' },
+  });
+  expect(s.runsOf(s.sessionId)).toHaveLength(1);
+  const following = await s.queue(s.sessionId, 'Next eligible request', { start: START });
+  const started = await s.settledEntry(s.sessionId, following.entryId);
+  expect(started?.state).toBe('started');
+  await s.ended(started?.runId ?? null);
+  expect(await s.entryOf(s.sessionId, target.entryId)).toMatchObject({
+    state: 'queued',
+    steering: { status: 'delivery_unknown' },
+  });
+  expect(s.runsOf(s.sessionId)).toHaveLength(2);
+});
+
+it('refuses the queued entry when automatic start has committed its Run and the queue still shows waiting', async () => {
+  const s = await steerQueueFixture(1, true);
+  const item = await s.queue(s.sessionId, 'Automatic winner', { start: START });
+  const entered = new Gate(),
+    resume = new Gate();
+  let started = '';
+  const update = SqliteCorralRepository.prototype.updateSessionEntry;
+  vi.spyOn(SqliteCorralRepository.prototype, 'updateSessionEntry').mockImplementation(
+    async function (this: SqliteCorralRepository, id, entryId, change) {
+      if (entryId === item.entryId && change.state === 'started') {
+        started = change.runId!;
+        entered.open();
+        await resume.wait();
+      }
+      return update.call(this, id, entryId, change);
+    },
+  );
+  const hold = s.hold();
+  try {
+    s.firstReply.open();
+    await entered.wait();
+    const running = await waitForProjection(
+      s.transport,
+      started,
+      (p) => p.executionOrder.length > 0,
+    );
+    const target = running.executions[running.executionOrder[0]!]!;
+    const request = s.command(item);
+    const r = await s.sendNow({
+      ...request,
+      runId: started,
+      payload: {
+        ...request.payload,
+        targetExecutionId: target.executionId,
+        attemptNo: target.attemptNo,
+      },
+    });
+    expect(r.body.error).toMatchObject({ code: 'REVISION_CONFLICT', reason: 'entry_started' });
+    expect((await s.transport.getSnapshot(started)).projection.directiveOrder).toHaveLength(0);
+  } finally {
+    resume.open();
+    hold.open();
+  }
+  expect(await s.settledEntry(s.sessionId, item.entryId)).toMatchObject({
+    state: 'started',
+    runId: started,
+  });
+});
+
+it('keeps the queue claim, acceptance event and receipt atomic when SQLite refuses the entry write', async () => {
+  const s = await steerQueueFixture();
+  const item = await s.queue(s.sessionId, 'Only once', { start: START });
+  const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+  try {
+    db.exec(`CREATE TRIGGER refuse_queue_claim BEFORE UPDATE OF entries_json ON work_sessions
+      WHEN NEW.entries_json LIKE '%"steering":%' BEGIN SELECT RAISE(ABORT,'queue write failed'); END`);
+    const result = await s.sendNow(s.command(item));
+    expect(result.body.error.code).toBe('STORAGE_UNAVAILABLE');
+    expect(s.interrupted).toEqual([]);
+    expect((await s.transport.getSnapshot(s.runId)).projection.directiveOrder).toEqual([]);
+    expect(await s.entryOf(s.sessionId, item.entryId)).toEqual(item);
+    expect((await s.send('GET', `/runs/${s.runId}/commands/send_now`)).status).toBe(404);
+  } finally {
+    db.close();
+    s.firstReply.open();
+  }
+});
+
+it.each(['accepted', 'attached'] as const)(
+  'recovers the original queue item and receipt after the host stops while %s',
+  async (phase) => {
+    const s = await steerQueueFixture();
+    const item = await s.queue(s.sessionId, 'Recover this message', { start: START });
+    const command = s.command(item);
+    const receipt = (await s.sendNow(command)).body;
+    expect(receipt.status).toBe('accepted');
+    const pause = phase === 'attached' ? s.pauseDispatch() : null;
+    const root = join(s.root, 'reopened');
+    const folder = join(root, 'workspace', '.corral');
+    mkdirSync(folder, { recursive: true });
+    const journal = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    try {
+      if (pause) {
+        s.firstReply.open();
+        await pause.entered.wait();
+      }
+      await journal.backup(join(folder, 'corral.db'));
+    } finally {
+      journal.close();
+      pause?.resume.open();
+      s.firstReply.open();
+    }
+    const reopened = await boot(root);
+    const session = await reopened.repository.getSession(s.sessionId);
+    expect(session?.entries).toHaveLength(1);
+    const status = phase === 'attached' ? 'delivery_unknown' : 'not_delivered';
+    expect(session?.entries[0]).toMatchObject({
+      ...item,
+      state: 'queued',
+      steering: { status, reason: 'host_restarted' },
+    });
+    const projection = (await reopened.transport.getSnapshot(s.runId)).projection;
+    expect(projection.directives[receipt.queuedSteering.directiveId]).toMatchObject({
+      status,
+      reason: 'host_restarted',
+    });
+    expect((await reopened.send('POST', `/runs/${s.runId}/commands`, command)).body).toEqual(
+      receipt,
+    );
+    expect(reopened.interrupted).toEqual([]);
+  },
+);

@@ -1,6 +1,6 @@
 import { useCallback } from 'react';
 import { useTranslations } from 'use-intl';
-import type { Presence, PresenceTone } from '../run/presence.ts';
+import type { ExecutionAwaits, Presence, PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
 import { AgentStatusIcon, Badge, cn, useSize } from './index.ts';
 
@@ -146,11 +146,11 @@ export function PresenceLabel({
  * status (a list row, a search hit, a notification), with its detail beside it. Anything else
  * is returned as it came.
  */
-export function usePresenceWord(): (status: string) => string {
+export function usePresenceWord(): (status: string, awaits?: ExecutionAwaits) => string {
   const t = useTranslations('Presence');
   return useCallback(
-    (status: string) => {
-      const presence = statusPresence(status);
+    (status: string, awaits?: ExecutionAwaits) => {
+      const presence = statusPresence(status, awaits);
       if (!presence) return status;
       // A detail is said beside the state, never instead of it.
       return presence.detailKey

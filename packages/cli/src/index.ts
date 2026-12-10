@@ -4,7 +4,12 @@ import { createReadStream, existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { CodingEvalSuite, ReasoningLevel, UserAnswerFile } from '@corral/contracts';
+import {
+  CodingEvalSuite,
+  parseGoalCommand,
+  ReasoningLevel,
+  UserAnswerFile,
+} from '@corral/contracts';
 import {
   applyEvent,
   autoDefinition,
@@ -16,6 +21,7 @@ import {
   type RuntimeTransport,
 } from '@corral/core';
 import { openReadOnlyDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { runGoal } from './conversation-goal.ts';
 import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
 import { headless } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
@@ -138,6 +144,7 @@ export async function watchRun(
 }
 
 export interface CliIO {
+  newCommandId?: () => string;
   cwd: string;
   defaultPort?: number;
   write(line: string): void;
@@ -157,7 +164,8 @@ const usage = [
   '  corral inspect <run-id> | corral inspect --archive <file>',
   '  corral export <run-id> [--redact | --private] [--out <file>]',
   '  corral local-ai install|status [--data-dir <dir>]',
-  '  corral exec <file|auto> [--input <file> | --text <brief>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--demo] [--json]',
+  '  corral exec <file|auto> [--input <file> | --text <brief>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--studio <bootstrap-link>] [--demo] [--json]',
+  '  corral exec auto --text "/goal [criteria|clear]" [--session <id>] [--workspace <dir>]',
   '  corral eval <suite.json> [--demo] [--out <file>]',
   '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
 ].join('\n');
@@ -182,6 +190,8 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         input: { type: 'string' },
         text: { type: 'string' },
         answers: { type: 'string' },
+        session: { type: 'string' },
+        studio: { type: 'string' },
         'model-profile': { type: 'string' },
         effort: { type: 'string' },
         workspace: { type: 'string' },
@@ -298,6 +308,29 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
           : undefined;
       if (autoChoice && brief === undefined)
         throw new CliError('exec auto needs --input <file> or --text <brief>.');
+      const { openExecStudio, connectExecStudio } = await import('@corral/server');
+      const studio = await openExecStudio(workspace, values.studio, autoChoice);
+      const goal =
+        autoChoice && values.text && !values.input ? parseGoalCommand(values.text) : null;
+      if (goal && autoChoice) {
+        if (!studio) server = await startHeadless(values, workspace);
+        const connection =
+          studio ??
+          (await connectExecStudio(
+            server!.url,
+            new URLSearchParams(new URL(server!.bootstrapUrl).hash.slice(1)).get('bootstrap')!,
+          ));
+        return await runGoal(
+          connection,
+          !!studio,
+          goal,
+          values.session,
+          autoChoice,
+          mode,
+          io.newCommandId ?? commandId,
+          io,
+        );
+      }
       const compiled = compileDefinition(
         autoChoice
           ? autoDefinition({
@@ -317,18 +350,24 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
       const answers = values.answers
         ? UserAnswerFile.parse(readJson(resolve(io.cwd, values.answers), 'The --answers file'))
         : [];
-      server = await startHeadless(values, workspace);
+      if (!studio) server = await startHeadless(values, workspace);
       const result = await executeOnce(
-        new InProcessTransport(server.coordinator),
+        studio?.transport ?? new InProcessTransport(server!.coordinator),
         compiled.definition,
         mode,
         {
           signal: io.signal,
           answers,
+          keepWaiting: !!studio,
+          newCommandId: io.newCommandId ?? commandId,
           ...(autoChoice ? { auto: { choice: autoChoice } } : {}),
         },
       );
-      if (values.json) io.write(JSON.stringify(result));
+      const runUrl =
+        studio && result.needsUser
+          ? studio.origin + '/runs/' + encodeURIComponent(result.runId)
+          : undefined;
+      if (values.json) io.write(JSON.stringify({ ...result, ...(runUrl ? { runUrl } : {}) }));
       else {
         if (result.output) io.write(result.output);
         io.write(
@@ -336,11 +375,12 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
         );
       }
       if (result.needsUser) {
-        io.write(
-          result.status === 'needs_input'
-            ? 'User input is required. --json includes the question and schema hash; --answers accepts explicitly supplied matching answers. The local runtime will close when exec exits.'
-            : 'This Corral needs a person to approve or decide; exec never decides for you, so the run was cancelled. Use Studio or `corral run --watch`.',
-        );
+        if (!values.json || !runUrl)
+          io.write(
+            runUrl
+              ? `This Run needs a person. Answer in Studio at ${runUrl}`
+              : 'This Run needs a person. No Studio server is running to receive the answer. Start Studio for this workspace and run the command again.',
+          );
         return 3;
       }
       return result.status === 'succeeded' ? 0 : 1;

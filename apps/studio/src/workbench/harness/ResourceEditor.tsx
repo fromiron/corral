@@ -17,6 +17,7 @@ import { type Ref, useEffect, useId, useImperativeHandle, useRef, useState } fro
 import { useTranslations } from 'use-intl';
 import { desktop } from '../../desktop.tsx';
 import { useSettingsForm, useSettingsTask } from '../SettingsLifecycle.tsx';
+import { useSkillDescription } from './skillDescription.ts';
 
 const EXTENSION_TEMPLATE = `export default function (pi) {
   pi.on('session_start', async (_event, ctx) => {
@@ -48,6 +49,7 @@ export function ResourceEditor({
   const t = useTranslations('Resources'),
     h = useTranslations('Harness'),
     library = useTranslations('Library');
+  const describe = useSkillDescription();
   const creatingSkill = kind === 'skill' && !entry && !importing;
   const inline = embedded && creatingSkill;
   const titleId = useId();
@@ -489,7 +491,7 @@ export function ResourceEditor({
                   {review.resource.skills.map((skill) => (
                     <li key={skill.entry}>
                       {skill.entry === reviewedEntry ? name.trim() : skill.name} —{' '}
-                      {skill.description}
+                      {describe(review.resource.hash, skill.entry, skill.description)}
                     </li>
                   ))}
                   {review.resource.extensions.map((path) => (

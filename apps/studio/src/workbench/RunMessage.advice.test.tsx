@@ -14,7 +14,6 @@ import {
   endedRun,
   withAdvice,
 } from '../../../../packages/react/src/stories/advisorRunFixture.ts';
-import { AdviceArrival, type AdviceArrivalValue } from './adviceArrival.ts';
 import { changePreferences, parsePreferences, preferences } from './preferences.ts';
 import { RunMessage } from './RunMessage.tsx';
 
@@ -37,7 +36,11 @@ vi.mock('../pages/Workbench.tsx', () => ({
 }));
 vi.mock('../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children }: { children?: ReactNode }) => <a href="#link">{children}</a>,
+  Link: ({ children, search }: { children?: ReactNode; search?: { event?: string } }) => (
+    <a href="#link" data-event={search?.event}>
+      {children}
+    </a>
+  ),
 }));
 
 const cleanup: (() => void)[] = [];
@@ -97,14 +100,12 @@ async function show(
   projection: RunProjection,
   {
     session = false,
-    arrival = null,
     send = vi.fn(async () => {}),
     locale = 'en',
     sessionId = 'session_advice',
   }: {
     session?: boolean;
     sessionId?: string | null;
-    arrival?: AdviceArrivalValue | null;
     send?: (runId: string, executionId: string) => Promise<void>;
     locale?: 'en' | 'ko';
   } = {},
@@ -118,34 +119,25 @@ async function show(
     root.unmount();
     container.remove();
   });
-  const paint = (value: AdviceArrivalValue | null) =>
-    act(async () =>
-      root.render(
-        <IntlProvider locale={locale} messages={locale === 'en' ? messages : ko} timeZone="UTC">
-          <AdviceSeenProvider send={send}>
-            <AdviceArrival.Provider value={value}>
-              <RunMessage
-                runId={ADVISOR_RUN}
-                sessionId={sessionId}
-                live
-                onOpenArtifact={vi.fn()}
-                runLine={<button type="button">Run #1</button>}
-              />
-            </AdviceArrival.Provider>
-          </AdviceSeenProvider>
-        </IntlProvider>,
-      ),
-    );
-  await paint(arrival);
+  await act(async () =>
+    root.render(
+      <IntlProvider locale={locale} messages={locale === 'en' ? messages : ko} timeZone="UTC">
+        <AdviceSeenProvider send={send}>
+          <RunMessage
+            runId={ADVISOR_RUN}
+            sessionId={sessionId}
+            live
+            onOpenArtifact={vi.fn()}
+            runLine={<button type="button">Run #1</button>}
+          />
+        </AdviceSeenProvider>
+      </IntlProvider>,
+    ),
+  );
   const set = (next: RunProjection) =>
     act(async () => fixture.store?.setState({ projection: next }));
-  /** A person arrives at the row again: the same conversation, a new request. */
-  const arrive = (value: AdviceArrivalValue | null) => paint(value);
-  return { container, set, send, arrive };
+  return { container, set, send };
 }
-
-/** An arrival at the fixture's run, its end heard. */
-const arrival = (key = 1) => ({ runId: ADVISOR_RUN, key, done: vi.fn() });
 
 const base = () =>
   fixture.store?.getState().projection ?? advisorRunSession().getState().projection;
@@ -287,71 +279,6 @@ it('tells the server only once the words are open and on screen, and once', asyn
   expect(f.send).toHaveBeenCalledTimes(1);
 });
 
-it('opens the row’s advice for a person who came from Needs you, and brings its words into view', async () => {
-  const ended = endedRun(
-    withAdvice(start(), [
-      { adviceId: 'a_late', severity: 'blocker', text: 'Late blocker.', status: 'expired' },
-    ]),
-  );
-  const scrolled: Element[] = [];
-  Element.prototype.scrollIntoView = function (this: Element) {
-    scrolled.push(this);
-  };
-  const came = arrival();
-  const f = await show(ended, { arrival: came });
-  const line = part(f.container, 'tail')?.querySelector('[data-advice-line]');
-  expect(line?.getAttribute('aria-expanded')).toBe('true');
-  await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-  // Outside a conversation's timeline its words are scrolled to; the arrival is taken once.
-  expect(scrolled.some((element) => element.matches('[data-advice-text]'))).toBe(true);
-  expect(came.done).toHaveBeenCalledTimes(1);
-  intersect(true);
-  expect(f.send).toHaveBeenCalledTimes(1);
-});
-
-it('opens it again for a person who arrives while the row is already drawn', async () => {
-  const ended = endedRun(
-    withAdvice(start(), [
-      { adviceId: 'a_late', severity: 'blocker', text: 'Late blocker.', status: 'expired' },
-    ]),
-  );
-  const f = await show(ended);
-  const line = () => part(f.container, 'tail')?.querySelector('[data-advice-line]');
-  expect(line()?.getAttribute('aria-expanded')).toBe('false');
-  const came = arrival();
-  await f.arrive(came);
-  expect(line()?.getAttribute('aria-expanded')).toBe('true');
-  expect(came.done).toHaveBeenCalledTimes(1);
-  // Folded by the person, then arrived at again from a notification.
-  await act(async () => (line() as HTMLButtonElement | null)?.click());
-  expect(line()?.getAttribute('aria-expanded')).toBe('false');
-  const again = arrival(2);
-  await f.arrive(again);
-  expect(line()?.getAttribute('aria-expanded')).toBe('true');
-  expect(again.done).toHaveBeenCalledTimes(1);
-});
-
-it('lets an arrival go at a row with no advice left to read, opening nothing', async () => {
-  const came = arrival();
-  const f = await show(start(), { arrival: came });
-  expect(part(f.container, 'tail')?.querySelector('[data-advice-line]')).toBeNull();
-  expect(came.done).toHaveBeenCalledTimes(1);
-});
-
-it('opens nothing for an arrival at another run', async () => {
-  const ended = endedRun(
-    withAdvice(start(), [
-      { adviceId: 'a_late', severity: 'blocker', text: 'Late blocker.', status: 'expired' },
-    ]),
-  );
-  const other = { runId: 'run_other', key: 1, done: vi.fn() };
-  const f = await show(ended, { arrival: other });
-  expect(
-    part(f.container, 'tail')?.querySelector('[data-advice-line]')?.getAttribute('aria-expanded'),
-  ).toBe('false');
-  expect(other.done).not.toHaveBeenCalled();
-});
-
 it('counts the advisor neither among the roles nor as work in the head', async () => {
   const f = await show(start());
   const head = part(f.container, 'head');
@@ -445,4 +372,65 @@ it('shows a run whose last review was stopped as done: no partial result, no ret
   expect(text).not.toMatch(/partial/i);
   expect(text).not.toContain(messages.Status.cancelled);
   expect(part(f.container, 'head')?.textContent).toContain(messages.Presence.state.succeeded);
+});
+
+type DefaultRecord = NonNullable<RunProjection['workflowDefaults']>[string];
+const defaulted = (nodeId: string, reasonCode: DefaultRecord['reasonCode']) =>
+  ({
+    activationId: `act_${nodeId}`,
+    nodeId,
+    iterationId: null,
+    splitActivationId: null,
+    armIndex: null,
+    attemptNo: 1,
+    controlRevision: 0,
+    site: 'review',
+    reasonCode,
+    action: 'take_revise',
+    evidenceRefs: [],
+  }) as unknown as DefaultRecord;
+
+it('says a path taken without asking once, in the tail line, and leads to its record', async () => {
+  const f = await show(
+    {
+      ...endedRun(start(true)),
+      workflowDefaults: { evt_default: defaulted('implementer', 'review_recheck_once') },
+    },
+    { session: true },
+  );
+  const sentence = messages.Events.defaultPath.reviewRecheck;
+  expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
+  const tail = part(f.container, 'tail');
+  const line = tail?.querySelector<HTMLButtonElement>('button[aria-controls]');
+  expect(line?.textContent).toContain(messages.DefaultPath.label);
+  expect(line?.textContent).toContain(sentence);
+  expect(line?.getAttribute('aria-expanded')).toBe('false');
+  const words = document.getElementById(line?.getAttribute('aria-controls') ?? '');
+  expect(words?.closest('[hidden]')).not.toBeNull();
+  await act(async () => line?.click());
+  expect(line?.getAttribute('aria-expanded')).toBe('true');
+  expect(words?.closest('[hidden]')).toBeNull();
+  expect(line?.textContent).not.toContain(sentence);
+  expect(words?.textContent).toContain('Implementer');
+  expect(words?.textContent).toContain(sentence);
+  expect(words?.querySelector('a')?.dataset.event).toBe('evt_default');
+  expect(f.container.textContent).not.toContain('review_recheck_once');
+});
+
+it('says a path the run ended on as its end reason, not again in the tail', async () => {
+  const ended = endedRun(start(true));
+  const f = await show(
+    {
+      ...ended,
+      status: 'failed',
+      statusReason: 'review_unverified',
+      workflowDefaults: { evt_end: defaulted('implementer', 'review_unverified') },
+    },
+    { session: true },
+  );
+  const sentence = messages.Events.defaultPath.reviewUnverified;
+  expect(f.container.textContent?.split(sentence)).toHaveLength(2);
+  expect(part(f.container, 'tail')?.textContent).not.toContain(messages.DefaultPath.label);
+  expect(f.container.querySelector<HTMLElement>('a[data-event]')?.dataset.event).toBe('evt_end');
+  expect(f.container.textContent).not.toContain('review_unverified');
 });

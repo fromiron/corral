@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { HarnessApi } from '@corral/client';
 import type { HarnessDocumentDraft, HarnessEntryView } from '@corral/contracts';
+import { BUILTIN_SKILLS } from '@corral/core';
 import { Dialog, DialogContent } from '@corral/react/components';
 import { act, createRef } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -277,6 +278,32 @@ it('imports the reviewed entries and files without a trust action', async () => 
   await act(async () => button(dialog, 'Save to library').click());
   expect(api.install).toHaveBeenCalledExactlyOnceWith('pack');
   expect(api.trust).not.toHaveBeenCalled();
+});
+
+it("reviews a built-in skill in the screen's words and a skill of its own as written", async () => {
+  const builtin = BUILTIN_SKILLS.find((skill) => skill.name === 'corral-handoff');
+  if (!builtin) throw new Error('corral-handoff is bundled');
+  const skills = [
+    { name: builtin.name, description: builtin.description, entry: builtin.entry },
+    { name: 'notes', description: 'Keeps my notes.', entry: 'skills/notes/SKILL.md' },
+  ];
+  const api = {
+    review: vi.fn(async () => ({
+      reviewId: 'pack',
+      resource: {
+        hash: builtin.resourceHash,
+        skills,
+        extensions: [],
+        files: skills.map((s) => ({ path: s.entry, bytes: 15 })),
+      },
+    })),
+    cancelReview: vi.fn(async () => ({})),
+  };
+  const dialog = await render(api as unknown as HarnessApi, { importing: true });
+  const summary = await review(dialog);
+  expect([...summary.querySelectorAll(':scope > ul > li')].map((node) => node.textContent)).toEqual(
+    [`corral-handoff — ${en.BuiltinSkills['corral-handoff']}`, 'notes — Keeps my notes.'],
+  );
 });
 
 it('renames only the edited skill in a multi-skill review and leaves its source unchanged', async () => {

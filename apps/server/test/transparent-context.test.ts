@@ -387,6 +387,36 @@ describe('pinned GitHub references (features/transparent-context.md 고정 참�
     return { s, asker: await s.session('Asker') };
   };
 
+  it('lists recent issues and PRs together and filters the bounded local list by number or title', async () => {
+    const calls: string[][] = [];
+    const { s, asker } = await linked(async (args) => {
+      calls.push([...args]);
+      return {
+        code: 0,
+        stdout: JSON.stringify([
+          { number: 34, title: 'Fix Display', pull_request: {} },
+          { number: 7, title: 'Display report' },
+          { number: 19, title: 'Other' },
+        ]),
+      };
+    }, 'https://github.com/example/project.git');
+    const path = '/sessions/' + asker + '/github-candidates';
+    const all = await s.send('GET', path);
+    expect(all.status).toBe(200);
+    expect(all.body.items).toEqual([
+      { kind: 'pull_request', number: 34, title: 'Fix Display' },
+      { kind: 'issue', number: 7, title: 'Display report' },
+      { kind: 'issue', number: 19, title: 'Other' },
+    ]);
+    expect((await s.send('GET', path + '?q=DISPLAY')).body.items).toEqual(
+      all.body.items.slice(0, 2),
+    );
+    expect((await s.send('GET', path + '?q=34')).body.items).toEqual(all.body.items.slice(0, 1));
+    expect(calls).toHaveLength(3);
+    expect(
+      calls.every((args) => args.join(' ').includes('per_page=30') && !args.includes('DISPLAY')),
+    ).toBe(true);
+  });
   it.each([
     ['github_number', issue, 'issue'],
     ['github_number', pull, 'pull_request'],

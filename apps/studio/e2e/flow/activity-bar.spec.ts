@@ -11,6 +11,7 @@ import { expect, type Harness, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
+  askBeforeTools,
   closePanel,
   closeSettings,
   earlierRequests,
@@ -615,6 +616,7 @@ async function commandSession(page: Page, corral: Harness) {
   await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
   // The conversation alone again, so the scene measures it at its own width.
   await closePanel(page);
+  await askBeforeTools(page);
   await earlierRequests(page, sessionId, 20);
   await page.reload();
   return {
@@ -712,7 +714,7 @@ test('⑥ the line decides a call only while it says it whole; the next call in 
     record('fit', widths);
     // Wide, the whole call fits beside its buttons, named in full.
     const approve = activityLine(page).getByRole('button', {
-      name: 'Allow once · Run · echo tray-ok',
+      name: 'Allow once · Run command · echo tray-ok',
       exact: true,
     });
     await expect(approve).toBeVisible();
@@ -757,7 +759,7 @@ test('⑥ the line decides a call only while it says it whole; the next call in 
           ].find(
             (button) =>
               !button.closest('[inert]') &&
-              button.getAttribute('aria-label') === 'Allow once · Run · echo second',
+              button.getAttribute('aria-label') === 'Allow once · Run command · echo second',
           );
           const box = next?.getBoundingClientRect();
           if (next && box && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
@@ -776,7 +778,7 @@ test('⑥ the line decides a call only while it says it whole; the next call in 
     // The next call comes to the same place; the same place pressed as it comes does not decide it.
     await expect(activityLine(page)).toContainText('echo second', { timeout: 30_000 });
     const next = activityLine(page).getByRole('button', {
-      name: 'Allow once · Run · echo second',
+      name: 'Allow once · Run command · echo second',
       exact: true,
     });
     const pressed = await page
@@ -815,7 +817,7 @@ test('⑥ the line decides a call only while it says it whole; the next call in 
 });
 
 /** The command of ⑦: whole beside the buttons at 1280, cut once the run's state comes in. */
-const BUILD = 'npm run build --workspace=apps/studio';
+const BUILD = 'npm run build -w apps/studio';
 
 for (const reduced of [false, true])
   test(`⑦ scrolled up a notch at a time, the buttons leave as the call is cut and come back${reduced ? ', reduced motion' : ''}`, async ({
@@ -852,7 +854,7 @@ for (const reduced of [false, true])
               .map((approval) => approval.approvalId)
           : [];
       };
-      const allow = `Allow once · Run · ${BUILD}`;
+      const allow = `Allow once · Run command · ${BUILD}`;
       // From the end, a notch at a time: the card leaves first, then the run's row, whose state
       // then comes to the line beside the words.
       const upToState = async (name: string) => {
@@ -1032,7 +1034,7 @@ test('⑧ at the edge of fitting, a twentieth of a pixel at a time, the buttons 
     // The call is decided and the run ends: nothing is left waiting on a timer past the scene.
     await pad(12);
     const allow = activityLine(page).getByRole('button', {
-      name: `Allow once · Run · ${BUILD}`,
+      name: `Allow once · Run command · ${BUILD}`,
       exact: true,
     });
     await expect(allow).toBeEnabled();
@@ -1134,7 +1136,7 @@ test('⑨ on a slow machine with reduced motion, a press where View stood alone 
     for (let step = 0; step < 8; step += 1) await page.mouse.wheel(0, -500);
     // The line comes to its buttons, and the 0.6 s after any View alone before them goes by.
     await expect(
-      activityLine(page).getByRole('button', { name: 'Allow once · Run · echo tray-ok' }),
+      activityLine(page).getByRole('button', { name: 'Allow once · Run command · echo tray-ok' }),
     ).toBeVisible({ timeout: 10_000 });
     await page.waitForTimeout(1_500);
     const seen = await page.evaluate(() => {

@@ -10,48 +10,47 @@ import ko from '../src/messages/ko.json' with { type: 'json' };
 import { createRunSession } from '../src/run/session.ts';
 import { projectionWith, sessionStore } from '../src/stories/fixtures.tsx';
 
-// A tool permission card offers one main decision, "Allow once", beside "Allow for this run";
-// the tool rules of later runs are a way out of the card, not a decision. What was decided is
-// said in words, with no internal ids.
-
 const RAW_ID = /(?:artv|crit|exec|call|appr)_[A-Za-z0-9]/;
 
-const permission = toolPermissionPlan(
-  { snapshotHash: 'c'.repeat(64), policyRevision: 2 },
-  {
-    name: 'run_command',
-    source: 'corral',
-    schemaHash: 'd'.repeat(64),
-    exposure: 'direct',
-    sideEffect: 'external',
-  },
-  {
-    operationId: 'command_1',
-    hostId: 'local',
-    sessionId: 'session_1',
-    workspaceBindingId: 'binding_1',
-    worktreeId: 'worktree_1',
-    rootIdentity: 'a'.repeat(64),
-    tree: 'b'.repeat(40),
-    shellId: 'bash',
-    command: 'npm test',
-    executable: 'bash',
-    argv: ['-lc', 'npm test'],
-    cwd: '.',
-    environmentHash: 'c'.repeat(64),
-    timeoutMs: 120000,
-    mode: 'foreground',
-    launchFingerprint: 'e'.repeat(64),
-    fingerprint: 'd'.repeat(64),
-    request: { command: 'npm test', mode: 'foreground' },
-  },
-);
+const commandIn = (place: Record<string, unknown> = {}) =>
+  toolPermissionPlan(
+    { snapshotHash: 'c'.repeat(64), policyRevision: 2 },
+    {
+      name: 'run_command',
+      source: 'corral',
+      schemaHash: 'd'.repeat(64),
+      exposure: 'direct',
+      sideEffect: 'external',
+    },
+    {
+      operationId: 'command_1',
+      hostId: 'local',
+      sessionId: 'session_1',
+      workspaceBindingId: 'binding_1',
+      worktreeId: 'worktree_1',
+      rootIdentity: 'a'.repeat(64),
+      tree: 'b'.repeat(40),
+      shellId: 'bash',
+      command: 'npm test',
+      executable: 'bash',
+      argv: ['-lc', 'npm test'],
+      cwd: '.',
+      environmentHash: 'c'.repeat(64),
+      timeoutMs: 120000,
+      mode: 'foreground',
+      launchFingerprint: 'e'.repeat(64),
+      fingerprint: 'd'.repeat(64),
+      request: { command: 'npm test', mode: 'foreground' },
+      ...place,
+    },
+  );
+const permission = commandIn();
 
 const approval = (
   approvalId: string,
   status: 'pending' | 'approved',
   bodyRef: string,
-  scope?: 'once' | 'run',
+  scope?: 'once' | 'run' | 'conversation',
 ) => ({
   approvalId,
   kind: 'user_action' as const,
@@ -61,6 +60,7 @@ const approval = (
   ...(scope ? { scope } : {}),
   tool: {
     purpose: 'tool' as const,
+    allowScopes: ['once', 'conversation'] as ['once', 'conversation'],
     executionId: 'exec_0001',
     attemptNo: 1,
     toolCallId: `call_${approvalId}`,
@@ -74,9 +74,10 @@ function show(
   approvals: Record<string, ReturnType<typeof approval>>,
   locale: 'en' | 'ko' = 'en',
   resolveApproval = vi.fn(async () => ({ status: 'applied' }) as Receipt),
+  plan = permission,
 ) {
   const texts = Object.fromEntries(
-    Object.values(approvals).map((a) => [a.tool.bodyRef, JSON.stringify(permission)]),
+    Object.values(approvals).map((a) => [a.tool.bodyRef, JSON.stringify(plan)]),
   );
   const session = sessionStore({
     projection: projectionWith({ status: 'awaiting_user', approvals: approvals as never }),
@@ -107,7 +108,7 @@ describe('a tool permission card', () => {
   it.each([
     ['Deny', ['approval_tool', 'reject']],
     ['Allow once', ['approval_tool', 'approve']],
-    ['Allow for this run', ['approval_tool', 'approve', { scope: 'run' }]],
+    ['Allow for this conversation', ['approval_tool', 'approve', { scope: 'conversation' }]],
   ] as const)('%s sends the matching decision and scope', async (name, call) => {
     const { resolveApproval } = show({
       approval_tool: approval('approval_tool', 'pending', 'tool_body'),
@@ -130,7 +131,7 @@ describe('a tool permission card', () => {
     const decisions = [...card.querySelectorAll<HTMLElement>('[data-approval-action]')];
     expect(decisions.map((button) => [button.textContent, button.dataset.approvalAction])).toEqual([
       ['Deny', 'decline'],
-      ['Allow for this run', 'run'],
+      ['Allow for this conversation', 'conversation'],
       ['Allow once', 'primary'],
     ]);
     // The rules of later runs stay reachable from the card, outside its decisions.
@@ -140,7 +141,7 @@ describe('a tool permission card', () => {
     expect(visibleText(container)).not.toMatch(RAW_ID);
   });
 
-  it('the run-wide decision waits for the verified call like the main one', async () => {
+  it('the conversation decision waits for the verified call like the main one', async () => {
     const session = sessionStore({
       projection: projectionWith({
         status: 'awaiting_user',
@@ -156,7 +157,7 @@ describe('a tool permission card', () => {
       </IntlProvider>,
     );
     await vi.waitFor(() => expect(screen.getByRole('alert')).toBeVisible());
-    expect(screen.getByRole('button', { name: 'Allow for this run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Allow for this conversation' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
   });
 
@@ -204,12 +205,12 @@ describe('a tool permission card', () => {
   });
 
   it.each([
-    ['en', 'run_command', 'toolRunCommand'],
-    ['en', 'write_file', 'toolRun'],
-    ['ko', 'run_command', 'toolRunCommand'],
-    ['ko', 'write_file', 'toolRun'],
+    ['en', 'run_command', 'toolConversationCommand'],
+    ['en', 'write_file', 'toolConversation'],
+    ['ko', 'run_command', 'toolConversationCommand'],
+    ['ko', 'write_file', 'toolConversation'],
   ] as const)(
-    'the run-wide decision says how far it reaches for this kind of call (%s, %s)',
+    'the conversation decision says how far it reaches for this kind of call (%s, %s)',
     async (locale, name, key) => {
       const messages = locale === 'ko' ? ko : en;
       // A command is matched by its launch, so it reaches past file changes; another tool's call
@@ -246,19 +247,23 @@ describe('a tool permission card', () => {
           <ApprovalPanel session={session} onOpenArtifact={() => {}} headed={false} />
         </IntlProvider>,
       );
-      const run = screen.getByRole('button', { name: messages.Approvals.approveToolRun });
+      const run = screen.getByRole('button', { name: messages.Approvals.approveToolConversation });
       await vi.waitFor(() => expect(run).toBeEnabled());
       const reach = messages.Approvals[key];
       expect(reach).toBeTruthy();
       expect(run).toHaveAttribute('title', reach);
-      expect(reach).not.toBe(messages.Approvals[key === 'toolRun' ? 'toolRunCommand' : 'toolRun']);
+      expect(reach).not.toBe(
+        messages.Approvals[
+          key === 'toolConversation' ? 'toolConversationCommand' : 'toolConversation'
+        ],
+      );
     },
   );
 
   it('names the decisions in Korean', async () => {
     show({ approval_tool: approval('approval_tool', 'pending', 'tool_body') }, 'ko');
     expect(screen.getByRole('button', { name: '이번만 허용' })).toBeVisible();
-    expect(screen.getByRole('button', { name: '이 실행 동안 허용' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '이 대화 동안 허용' })).toBeVisible();
   });
 });
 
@@ -281,7 +286,7 @@ describe('the run session', () => {
     projection.approvals = { approval_tool: approval('approval_tool', 'pending', 'tool_body') };
     projection.controlRevision = 3;
     session.setState({ runId: 'run_1', projection });
-    await session.getState().resolveApproval('approval_tool', 'approve', { scope: 'run' });
+    await session.getState().resolveApproval('approval_tool', 'approve', { scope: 'conversation' });
     await session.getState().resolveApproval('approval_tool', 'approve');
     expect(sendCommand.mock.calls.map(([command]) => command)).toEqual([
       expect.objectContaining({
@@ -291,7 +296,7 @@ describe('the run session', () => {
           approvalId: 'approval_tool',
           decision: 'approve',
           subjectVersionId: 'tool_body',
-          scope: 'run',
+          scope: 'conversation',
         },
       }),
       expect.objectContaining({
@@ -303,5 +308,141 @@ describe('the run session', () => {
       }),
     ]);
     session.getState().dispose();
+  });
+});
+
+// features/permission-surface.md "대화 동안 허용", "직접 모드".
+describe('a decision for the conversation', () => {
+  it.each(['en', 'ko'] as const)('says so in its result line (%s)', async (locale) => {
+    const messages = locale === 'ko' ? ko : en;
+    const { container } = show(
+      {
+        appr_conversation: approval('appr_conversation', 'approved', 'artv_0007', 'conversation'),
+        appr_next: approval('appr_next', 'pending', 'artv_0009'),
+      },
+      locale,
+    );
+    await vi.waitFor(() =>
+      expect(screen.getByTestId('approved-appr_conversation').textContent).toBe(
+        messages.Approvals.doneToolConversation.replace(
+          '{call}',
+          `${messages.Turn.tool.run_command} · npm test`,
+        ),
+      ),
+    );
+    expect(visibleText(container)).not.toMatch(RAW_ID);
+  });
+
+  it('a waiting card it covered leaves without a result line of its own', async () => {
+    const covered = {
+      ...approval('appr_covered', 'approved', 'artv_0010'),
+      reason: 'allowed_for_conversation' as const,
+    };
+    show({
+      appr_conversation: approval('appr_conversation', 'approved', 'artv_0007', 'conversation'),
+      appr_covered: covered as ReturnType<typeof approval>,
+      appr_next: approval('appr_next', 'pending', 'artv_0009'),
+    });
+    await vi.waitFor(() => expect(screen.getByTestId('approved-appr_conversation')).toBeVisible());
+    expect(screen.queryByTestId('approved-appr_covered')).toBeNull();
+  });
+
+  it.each([
+    ['STALE_CONTROL_REVISION', 'The run changed in the meantime'],
+    ['APPROVAL_STALE', 'already closed'],
+    ['LIMIT_REACHED', 'in a moment'],
+  ] as const)(
+    'a refused decision (%s) says what to do next, not the server’s sentence',
+    async (code, words) => {
+      show(
+        { approval_tool: approval('approval_tool', 'pending', 'tool_body') },
+        'en',
+        vi.fn(
+          async () =>
+            ({ status: 'rejected', error: { code, message: 'raw server sentence' } }) as Receipt,
+        ),
+      );
+      const button = screen.getByRole('button', { name: 'Allow for this conversation' });
+      await vi.waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      const refusal = await screen.findByRole('alert');
+      expect(refusal.textContent).toContain(words);
+      expect(refusal.textContent).not.toContain('raw server sentence');
+    },
+  );
+});
+
+// features/permission-surface.md "직접 모드": the card says where the command runs. A command in the
+// source folder is not a command in a worktree, whatever its relative path.
+describe('where a command runs', () => {
+  it.each([
+    ['en', {}, 'Worktree root'],
+    ['en', { workspaceKind: 'worktree', cwd: 'packages/app' }, 'packages/app'],
+    ['en', { workspaceKind: 'project_folder' }, 'Source folder'],
+    ['ko', { workspaceKind: 'project_folder' }, '원본 폴더'],
+    [
+      'en',
+      { workspaceKind: 'project_folder', cwd: 'packages/app' },
+      'Source folder · packages/app',
+    ],
+  ] as const)('%s %j reads "%s"', async (locale, place, said) => {
+    const plan = commandIn(place);
+    const pending = approval('approval_tool', 'pending', 'tool_body');
+    show(
+      { approval_tool: { ...pending, tool: { ...pending.tool, fingerprint: plan.fingerprint } } },
+      locale,
+      undefined,
+      plan,
+    );
+    const summary = await screen.findByTestId('command-approval-summary');
+    const words = (locale === 'ko' ? ko : en).Approvals.toolSummary;
+    const label = within(summary).getByText(words.workingDirectory);
+    expect(label.nextElementSibling?.textContent).toBe(said);
+  });
+});
+
+describe('a call that has no restore point', () => {
+  it.each([
+    ['en', 'git_unavailable'],
+    ['ko', 'git_unavailable'],
+    ['en', 'capture_limit'],
+    ['ko', 'capture_limit'],
+  ] as const)(
+    'says in one line what cannot be promised and is allowed once only (%s, %s)',
+    async (locale, why) => {
+      const messages = locale === 'ko' ? ko : en;
+      const pending = approval('approval_tool', 'pending', 'tool_body');
+      show(
+        {
+          approval_tool: {
+            ...pending,
+            tool: { ...pending.tool, allowScopes: ['once'], restorePointUnavailable: why },
+          } as never,
+        },
+        locale,
+      );
+      const card = screen.getByTestId('approval-approval_tool');
+      await vi.waitFor(() =>
+        expect(
+          within(card).getByRole('button', { name: messages.Approvals.approveTool }),
+        ).toBeEnabled(),
+      );
+      expect(card.querySelectorAll('[data-no-restore-point]')).toHaveLength(1);
+      expect(card.textContent).toContain(messages.Approvals.noRestorePoint[why]);
+      expect(
+        [...card.querySelectorAll<HTMLElement>('[data-approval-action]')].map(
+          (button) => button.dataset.approvalAction,
+        ),
+      ).toEqual(['decline', 'primary']);
+    },
+  );
+
+  it('an ordinary call says nothing about restore points', async () => {
+    show({ approval_tool: approval('approval_tool', 'pending', 'tool_body') });
+    const card = screen.getByTestId('approval-approval_tool');
+    await vi.waitFor(() =>
+      expect(within(card).getByRole('button', { name: 'Allow once' })).toBeEnabled(),
+    );
+    expect(card.querySelector('[data-no-restore-point]')).toBeNull();
   });
 });

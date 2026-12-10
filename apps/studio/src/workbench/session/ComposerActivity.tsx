@@ -5,10 +5,12 @@ import {
   type ActivityBarLine,
   type ActivityBarRole,
   type ActivityTarget,
+  CancelExecutionButton,
   MetaDot,
 } from '@corral/react/components';
 import { createContext, type RefObject, useContext, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useSessionMissing } from '../../sessionConnection.ts';
 import { CenteredEmptyContext } from '../centeredEmpty.ts';
 import type { SteerTarget } from '../composerIntent.ts';
 import {
@@ -99,6 +101,7 @@ export function ComposerActivity({
   unsent?: boolean;
 }) {
   const t = useTranslations('Activity');
+  const expired = useSessionMissing();
   const tp = useTranslations('Presence');
   const tw = useTranslations('Widgets');
   const ta = useTranslations('Approvals');
@@ -147,8 +150,7 @@ export function ComposerActivity({
       (model.changesLabel === 'error' || model.changeFiles !== 0),
   );
   const work = useWorkView(
-    sessionId,
-    !changesTabShown,
+    changesTabShown ? null : sessionId,
     `${ownActive?.runId ?? ''}\n${model?.runId ?? ''}`,
   );
   const parts =
@@ -257,7 +259,9 @@ export function ComposerActivity({
           tone: 'danger',
           warning: true,
           text: t(line.reason === 'lost' ? 'connectionLost' : 'recordLost'),
-          ...(activity.retry ? { action: { label: t('retry'), onClick: activity.retry } } : {}),
+          ...(activity.retry && !expired
+            ? { action: { label: t('retry'), onClick: activity.retry } }
+            : {}),
         };
       case 'waiting': {
         const item = line.item;
@@ -343,6 +347,7 @@ export function ComposerActivity({
     run?.live && input.roles.length
       ? input.roles.map((role) => {
           const state = stateOf(role.presence, `execution:${role.id}`);
+          const delegated = projection?.executions[role.id];
           return {
             id: role.id,
             name: role.name,
@@ -358,6 +363,23 @@ export function ComposerActivity({
             target: role.id === target,
             onShow: () => reveal(role.id),
             ...(steerable.has(role.id) ? { onJoin: () => onJoin(role.id) } : {}),
+            ...(store && delegated?.parentExecutionId
+              ? {
+                  end: (
+                    <CancelExecutionButton
+                      icon
+                      session={store}
+                      executionId={role.id}
+                      name={[
+                        role.place ? role.name.slice(0, -role.place.length) : role.name,
+                        projection?.tasks[delegated.taskId]?.label,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    />
+                  ),
+                }
+              : {}),
           };
         })
       : [];

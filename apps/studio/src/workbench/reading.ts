@@ -1,71 +1,83 @@
+import { ApiError } from '@corral/client';
 import { useState, useSyncExternalStore } from 'react';
+import { watchRefresh } from './refresh.ts';
 
 export type Read<T> =
   | { state: 'loading'; value?: T }
   | { state: 'ready'; value: T }
-  | { state: 'failed'; message: string; value?: T };
+  | { state: 'failed'; message: string; error?: ApiError; value?: T };
 
 interface Source<T> {
-  key: string;
-  subject: string;
   read: () => Read<T>;
   subscribe: (listener: () => void) => () => void;
 }
 
 const kept = <T>(value: T | undefined) => (value === undefined ? {} : { value });
 
-function source<T>(
-  key: string,
-  subject: string,
+export function observeReading<T>(
   load: () => Promise<T>,
-  previous: T | undefined,
+  previous?: T,
+  pollWhile?: (value: T) => boolean,
+  refreshEvents: string[] = [],
 ): Source<T> {
   let snapshot: Read<T> = { state: 'loading', ...kept(previous) };
   let started = false;
+  let watcher: ReturnType<typeof watchRefresh> | undefined;
   const listeners = new Set<() => void>();
   const settle = (next: Read<T>) => {
     snapshot = next;
     for (const listener of listeners) listener();
   };
+  const read = async (active: () => boolean, force: boolean) => {
+    if (!force && snapshot.state === 'ready' && pollWhile && !pollWhile(snapshot.value)) return;
+    try {
+      const value = await load();
+      if (active()) settle({ state: 'ready', value });
+    } catch (cause) {
+      if (active())
+        settle({
+          state: 'failed',
+          message: cause instanceof Error ? cause.message : String(cause),
+          ...(cause instanceof ApiError ? { error: cause } : {}),
+          ...kept(snapshot.value),
+        });
+    }
+  };
   return {
-    key,
-    subject,
     read: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
-      if (!started) {
+      if (pollWhile) {
+        watcher ??= watchRefresh(read, 5_000, refreshEvents);
+      } else if (!started) {
         started = true;
-        Promise.resolve()
-          .then(load)
-          .then(
-            (value) => settle({ state: 'ready', value }),
-            (cause: unknown) =>
-              settle({
-                state: 'failed',
-                message: cause instanceof Error ? cause.message : String(cause),
-                ...kept(previous),
-              }),
-          );
+        void read(() => true, true);
       }
       return () => {
         listeners.delete(listener);
+        if (!listeners.size) {
+          watcher?.dispose();
+          watcher = undefined;
+        }
       };
     },
   };
 }
 
-export function useReading<T>(subject: string, version: string, load: () => Promise<T>): Read<T> {
+export function useReading<T>(
+  subject: string,
+  version: string,
+  load: () => Promise<T>,
+  pollWhile?: (value: T) => boolean,
+  initial?: T,
+): Read<T> {
   const key = `${subject}\n${version}`;
-  const [held, setHeld] = useState(() => source(key, subject, load, undefined));
+  const select = (previous?: T) => ({ key, subject, ...observeReading(load, previous, pollWhile) });
+  const [held, setHeld] = useState(() => select(initial));
   let current = held;
   if (held.key !== key) {
     const before = held.read();
-    current = source(
-      key,
-      subject,
-      load,
-      held.subject === subject && 'value' in before ? before.value : undefined,
-    );
+    current = select(held.subject === subject ? before.value : undefined);
     setHeld(current);
   }
   return useSyncExternalStore(current.subscribe, current.read, current.read);

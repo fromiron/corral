@@ -137,10 +137,7 @@ describe('execution card tree', () => {
     const links = within(screen.getByTestId('execution-exec_lead'))
       .getByTestId('waiting-on')
       .querySelectorAll('a');
-    expect([...links].map((a) => a.getAttribute('href'))).toEqual([
-      '#execution-exec_retry',
-      '#execution-exec_other',
-    ]);
+    expect([...links].map((a) => a.getAttribute('href'))).toEqual(['#execution-exec_other']);
   });
 
   it('names what each execution produced and sent, only on the sender card', () => {

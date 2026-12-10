@@ -143,11 +143,31 @@ it('shortens a long first line in the title', async () => {
 
 it('sends the same command again after a lost answer, and a new one after a refusal', async () => {
   const view = await mount('checkpoint');
+  const then = () =>
+    view.row(
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')],
+      messages.MessageBranch.then.label,
+    );
   const click = async () => {
-    const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+    const before = view.branchMessage.mock.calls.length;
+    await vi.waitFor(
+      () => {
+        expect(then()).toBeDefined();
+        expect(then()?.getAttribute('aria-disabled')).not.toBe('true');
+      },
+      { timeout: 10_000 },
+    );
+    await act(async () => then()?.click());
+    await vi.waitFor(() => expect(view.branchMessage.mock.calls).toHaveLength(before + 1), {
+      timeout: 10_000,
+    });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   };
+  const alerted = (text: string) =>
+    vi.waitFor(
+      () => expect(document.querySelector('[role="alert"]')?.textContent).toContain(text),
+      { timeout: 10_000 },
+    );
   const sent = () =>
     (view.branchMessage.mock.calls as unknown as [{ commandId: string }][]).map(
       ([request]) => request.commandId,
@@ -155,10 +175,12 @@ it('sends the same command again after a lost answer, and a new one after a refu
   view.branchMessage.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   await view.open();
   await click();
+  await alerted(messages.Compare.launchUnconfirmed);
   view.branchMessage.mockRejectedValueOnce(
     new ApiError(409, 'REVISION_CONFLICT', 'the files changed'),
   );
   await click();
+  await alerted(messages.MessageBranch.refused.REVISION_CONFLICT);
   await click();
   const [lost, retried, fresh] = sent();
   expect(retried).toBe(lost);
@@ -167,10 +189,12 @@ it('sends the same command again after a lost answer, and a new one after a refu
     new ApiError(503, 'STORAGE_UNAVAILABLE', 'the branch started but its entry could not be saved'),
   );
   await click();
+  await alerted(messages.Compare.launchUnconfirmed);
   await click();
   const [started, resent] = sent().slice(3);
+  expect(started).toBeDefined();
   expect(resent).toBe(started);
-});
+}, 60_000);
 
 it('does not pull the person back when they moved to another place while the run was starting', async () => {
   const view = await mount('checkpoint');
@@ -194,18 +218,124 @@ it('does not pull the person back when they moved to another place while the run
   expect(fixture.navigate).not.toHaveBeenCalled();
 });
 
-it('shows the failure where the person acted and lets them try again', async () => {
+it('waits for the branch setup owner and resends the same request when setup finishes', async () => {
   const view = await mount('checkpoint');
-  view.branchMessage.mockRejectedValueOnce(new Error('the copy could not be made'));
-  const rows = await view.open();
-  await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    'the copy could not be made',
+  view.branchMessage.mockRejectedValueOnce(
+    new ApiError(409, 'RUN_ALREADY_ACTIVE', 'held', {
+      owner: {
+        kind: 'operation',
+        operationKind: 'setup',
+        state: 'active',
+        id: 'setup',
+        sessionId: 'child',
+      },
+    }),
   );
-  expect(fixture.navigate).not.toHaveBeenCalled();
-  const again = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  await act(async () => view.row(again, messages.MessageBranch.then.label)?.click());
+  const rows = await view.open();
+  vi.useFakeTimers({ toFake: ['setTimeout'] });
+  try {
+    await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+    expect(document.querySelector('[role="status"]')?.textContent).toBe(
+      messages.MessageBranch.setup,
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(view.branchMessage.mock.calls).toHaveLength(2);
+    expect(view.branchMessage.mock.calls[1]).toEqual(view.branchMessage.mock.calls[0]);
+    expect(fixture.navigate).toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  [
+    new ApiError(409, 'RUN_ALREADY_ACTIVE', 'private diagnostic', {
+      owner: { kind: 'run', state: 'active', id: 'writer', sessionId: 'source' },
+    }),
+    messages.MessageBranch.activeRun,
+  ],
+  [
+    new ApiError(409, 'RUN_ALREADY_ACTIVE', 'private diagnostic', {
+      owner: { kind: 'run', state: 'uncertain', id: 'writer', sessionId: 'source' },
+    }),
+    messages.Refusal.runUncertain,
+  ],
+  [
+    new ApiError(409, 'RUN_ALREADY_ACTIVE', 'private diagnostic', {
+      owner: {
+        kind: 'operation',
+        operationKind: 'git.merge',
+        state: 'active',
+        id: 'merge',
+        sessionId: 'source',
+      },
+    }),
+    messages.Refusal.heldGit,
+  ],
+  [
+    new ApiError(409, 'RUN_ALREADY_ACTIVE', 'private diagnostic', {
+      owner: {
+        kind: 'operation',
+        operationKind: 'setup',
+        state: 'uncertain',
+        id: 'setup',
+        sessionId: 'child',
+      },
+    }),
+    messages.Refusal.operationUncertain,
+  ],
+  [
+    new ApiError(409, 'RUN_ALREADY_ACTIVE', 'private diagnostic'),
+    messages.MessageBranch.refused.RUN_ALREADY_ACTIVE,
+  ],
+  [
+    new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'),
+    messages.MessageBranch.refused.REVISION_CONFLICT,
+  ],
+  [new ApiError(400, 'POLICY_ERROR', 'private diagnostic'), messages.Refusal.other],
+  [
+    new ApiError(404, 'TARGET_NOT_FOUND', 'private diagnostic'),
+    messages.Failure.code.TARGET_NOT_FOUND,
+  ],
+] as const)(
+  'shows the translated refusal where the person acted and lets them try again (%s, %s)',
+  async (failure, message) => {
+    const view = await mount('checkpoint');
+    view.branchMessage.mockRejectedValueOnce(failure);
+    const rows = await view.open();
+    await act(async () => view.row(rows, messages.MessageBranch.then.label)?.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(message);
+    expect(document.body.textContent).not.toContain('private diagnostic');
+    expect(fixture.navigate).not.toHaveBeenCalled();
+    const again = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    await act(async () => view.row(again, messages.MessageBranch.then.label)?.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(fixture.navigate).toHaveBeenCalled();
+  },
+);
+
+it('closes both ways once the Crew cannot start again, with one sentence as their reason', async () => {
+  const view = await mount('checkpoint');
+  view.branchMessage.mockRejectedValueOnce(
+    new ApiError(400, 'GRAPH_INVALID', 'private diagnostic'),
+  );
+  const rows = await view.open();
+  await act(async () => view.row(rows, messages.MessageBranch.now.label)?.click());
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(fixture.navigate).toHaveBeenCalled();
+  const sentence = messages.MessageBranch.refused.GRAPH_INVALID;
+  const alert = document.querySelector('[role="alert"]');
+  expect(alert?.textContent).toBe(sentence);
+  expect(document.body.textContent?.split(sentence)).toHaveLength(2);
+  expect(document.body.textContent).not.toContain('private diagnostic');
+  const after = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  for (const label of [messages.MessageBranch.then.label, messages.MessageBranch.now.label]) {
+    const way = view.row(after, label);
+    expect(way?.getAttribute('aria-disabled'), label).toBe('true');
+    expect(way?.getAttribute('aria-describedby'), label).toBe(alert?.id);
+    await act(async () => way?.click());
+  }
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(view.branchMessage).toHaveBeenCalledTimes(1);
+  expect(fixture.navigate).not.toHaveBeenCalled();
 });

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import type { VerificationResultView, WorkspaceBindingView } from '@corral/client';
+import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Checks } from './ChecksView.tsx';
-import { useRunChecks } from './session/SessionEntries.tsx';
+import { RunResult, useRunResult } from './RunResult.tsx';
+import { bundleCheck, resultBundle } from './runResult.fixture.ts';
 import { CHECKS_CHANGED, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
@@ -32,6 +33,8 @@ vi.mock('use-intl', () => ({
   useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     values?.name ? `${namespace}.${key}:${values.name}` : `${namespace}.${key}`,
 }));
+Element.prototype.getAnimations ??= () => [];
+
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -44,12 +47,15 @@ async function mount(
   verify = vi.fn(async () => ({})),
   folderFailed?: string,
   readFailureSaid = false,
+  services: Record<string, unknown> = {},
+  folder: Partial<WorkspaceBindingView> = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.services = {
     mode: 'server',
     workspaceId: 'host',
     workspaces: { verifications: async () => results, verify },
+    ...services,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -63,7 +69,9 @@ async function mount(
       <Checks
         sessionId="session"
         projectId="project_a"
-        binding={folderFailed ? null : ({ verifyCommands: commands } as WorkspaceBindingView)}
+        binding={
+          folderFailed ? null : ({ verifyCommands: commands, ...folder } as WorkspaceBindingView)
+        }
         {...(folderFailed ? { folderFailed, readFailureSaid } : {})}
         changed={0}
         titled={false}
@@ -244,7 +252,160 @@ it('runs a check from its own row once it has one, and from the bar above until 
   expect(named(container, 'Files.runCheck:Lint')).toHaveLength(1);
   expect(row?.contains(named(container, 'Files.runCheck:Lint')[0] ?? null)).toBe(false);
   await act(async () => rowRun[0]?.click());
-  expect(verify).toHaveBeenCalledWith('session', 'readme');
+  expect(verify).toHaveBeenCalledWith('session', 'readme', undefined);
+});
+
+// docs/specs/workbench.md: a check held for its one launch's review is reviewed and run from here.
+const heldCheck = () =>
+  new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Review the repository content.', {
+    recovery: { kind: 'review_repository_trust' },
+    reviewRef: 'review_1',
+    operationId: 'op_1',
+  });
+const readmeCheck = [{ id: 'readme', name: 'README has a title', argv: ['node'], timeoutMs: 1000 }];
+const buttonNamed = (name: string) =>
+  [...document.querySelectorAll('button')].find(
+    (button) => (button.getAttribute('aria-label') ?? button.textContent) === name,
+  );
+
+it('reviews the one launch a check is held for, then runs that check again under the same operation', async () => {
+  const verify = vi
+    .fn<(...args: unknown[]) => Promise<object>>()
+    .mockRejectedValueOnce(heldCheck())
+    .mockResolvedValue({});
+  const review = {
+    state: 'trusted',
+    diskHash: 'c'.repeat(64),
+    pendingLaunches: [
+      {
+        reviewRef: 'review_1',
+        sessionId: 'session',
+        entryKey: 'check:readme',
+        command: ['node', 'check.js'],
+        tree: 'e'.repeat(40),
+        digest: 'd'.repeat(64),
+        owner: { operationId: 'op_1' },
+        state: 'pending',
+      },
+    ],
+  };
+  const automation = {
+    reviewSharedConfig: vi.fn(async () => review),
+    trustReviewSharedConfig: vi.fn(async () => review),
+  };
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const container = await mount([], readmeCheck, verify, undefined, false, { automation });
+  await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+  expect(container.textContent).toContain('Checks.needsReview');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => buttonNamed('Checks.review')?.click());
+  await act(async () => {});
+  expect(document.body.textContent).toContain('node check.js');
+  expect(document.body.textContent).not.toContain('op_1');
+  expect(document.body.textContent).toContain('SharedConfig.launch.check.title');
+  expect(document.body.textContent).not.toContain('SharedConfig.dialog.title');
+  expect(buttonNamed('SharedConfig.dialog.trust')).toBeUndefined();
+  await act(async () => buttonNamed('SharedConfig.launch.check.submit')?.click());
+  await act(async () => {});
+  expect(automation.trustReviewSharedConfig).toHaveBeenCalledWith('session', 'c'.repeat(64), {
+    reviewRef: 'review_1',
+    decision: 'approve',
+  });
+  expect(verify).toHaveBeenLastCalledWith('session', 'readme', 'op_1');
+  expect(container.textContent).not.toContain('Checks.needsReview');
+  expect(buttonNamed('SharedConfig.launch.check.submit')).toBeUndefined();
+});
+
+// docs/specs/features/repo-config.md: a changed reviewable entry is refused with
+// review_repository_trust, and the caller opens the conversation's content review.
+const contentRefusal = () =>
+  new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Review the repository execution content.', {
+    recovery: { kind: 'review_repository_trust' },
+  });
+const checkEntry = (text: string, hash: string) => ({
+  kind: 'check',
+  id: 'readme',
+  command: ['node', 'check.js'],
+  inputs: { 'check.js': { hash: hash.repeat(64), text } },
+  dynamic: false,
+  valid: true,
+  digest: hash.repeat(64),
+});
+
+it('opens the conversation content review for a check whose file changed, then runs it again', async () => {
+  const verify = vi
+    .fn<(...args: unknown[]) => Promise<object>>()
+    .mockRejectedValueOnce(contentRefusal())
+    .mockResolvedValue({});
+  const review = {
+    state: 'untrusted',
+    diskHash: 'c'.repeat(64),
+    versionHash: 'c'.repeat(64),
+    trustedHash: null,
+    items: [],
+    trustedItems: [],
+    commands: [],
+    invalid: [],
+    notLoaded: [],
+    diffAgainstTrusted: { added: [], modified: [], removed: [] },
+    entries: { 'check:readme': checkEntry('edited\n', 'b') },
+    previousEntries: { 'check:readme': checkEntry('first\n', 'a') },
+  };
+  const automation = {
+    reviewSharedConfig: vi.fn(async () => review),
+    trustReviewSharedConfig: vi.fn(async () => ({ ...review, state: 'trusted' })),
+  };
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const container = await mount(
+    [],
+    readmeCheck,
+    verify,
+    undefined,
+    false,
+    { automation },
+    {
+      trusted: true,
+    },
+  );
+  await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+  expect(container.textContent).toContain('Checks.needsReview');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => buttonNamed('Checks.review')?.click());
+  await act(async () => {});
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('check.js');
+  await act(async () => buttonNamed('SharedConfig.dialog.trust')?.click());
+  await act(async () => {});
+  expect(automation.trustReviewSharedConfig).toHaveBeenCalledWith('session', 'c'.repeat(64));
+  expect(verify).toHaveBeenLastCalledWith('session', 'readme', undefined);
+  expect(verify).toHaveBeenCalledTimes(2);
+  expect(container.textContent).not.toContain('Checks.needsReview');
+});
+
+it('says a refusal on a folder that is not trusted in one line, offering no review', async () => {
+  const verify = vi
+    .fn<(...args: unknown[]) => Promise<object>>()
+    .mockRejectedValue(contentRefusal());
+  const container = await mount([], readmeCheck, verify, undefined, false, {}, { trusted: false });
+  await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Errors.trust');
+  expect(buttonNamed('Checks.review')).toBeUndefined();
 });
 
 it('shows a record command with the quoting a shell needs to read the same arguments', async () => {
@@ -389,14 +550,22 @@ it('a run row reads its check again when a check starts or ends, without a reloa
     workspaces: {
       verifications: async () => [...results],
       verify,
-      worktree: async () => ({}),
-      runSnapshots: async () => [{ runId: 'run_1', phase: 'end', tree: 'a'.repeat(40) }],
+      runResultBundle: async () =>
+        resultBundle({ runId: 'run_1', checks: results.map(() => bundleCheck('readme', 'pass')) }),
     },
   };
-  const Row = () => {
-    const checks = useRunChecks('session', []);
-    return <output>{checks.known ? (checks.of('run_1')?.state ?? 'none') : 'unread'}</output>;
-  };
+  const Row = () => (
+    <output>
+      <RunResult
+        result={useRunResult('session', 'run_1', 'succeeded')}
+        sessionId="session"
+        runId="run_1"
+        held={false}
+        onOpenBrief={() => {}}
+        onOpenPanel={() => {}}
+      />
+    </output>
+  );
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -425,7 +594,7 @@ it('a run row reads its check again when a check starts or ends, without a reloa
     ),
   );
   await act(async () => {});
-  expect(container.querySelector('output')?.textContent).toBe('none');
+  expect(container.querySelector('output')?.textContent).toContain('Sessions.notChecked');
   const heard = vi.fn();
   window.addEventListener(CHECKS_CHANGED, heard);
   cleanups.push(async () => window.removeEventListener(CHECKS_CHANGED, heard));
@@ -437,5 +606,6 @@ it('a run row reads its check again when a check starts or ends, without a reloa
   await act(async () => {});
   expect(verify).toHaveBeenCalled();
   expect(heard).toHaveBeenCalledTimes(1);
-  expect(container.querySelector('output')?.textContent).toBe('passed');
+  expect(container.querySelector('output')?.textContent).toContain('RunResult.checks.pass');
+  expect(container.querySelector('output')?.textContent).not.toContain('Sessions.notChecked');
 });

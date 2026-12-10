@@ -1,5 +1,19 @@
 // @vitest-environment jsdom
-import { openRunArchive, publicRunAt } from '@corral/core';
+import {
+  Coordinator,
+  exportRunArchive,
+  InMemoryRunStore,
+  InProcessTransport,
+  openRunArchive,
+  publicRunAt,
+  waitForProjection,
+} from '@corral/core';
+import {
+  FakeClock,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { act, Suspense } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -89,6 +103,10 @@ describe('the recorded sample', () => {
   it('is a public archive this build opens and steps through', async () => {
     const archive = openRunArchive(await sampleReplay());
     if (archive.visibility !== 'public') throw new Error('sample must be public');
+    expect(archive.events[0]).toMatchObject({
+      type: 'run.started',
+      payload: { permissionMode: 'legacy', permissionModeSource: 'builtin' },
+    });
     expect(archive.meetingDecision).toBeTruthy();
     expect(archive.proofBrief).toBeTruthy();
     expect(archive.artifacts?.some((artifact) => artifact.body === 'cleared')).toBe(true);
@@ -134,9 +152,34 @@ describe('the recorded sample', () => {
 
 describe('opening a file', () => {
   it('opens an exported public archive in place of the sample', async () => {
-    const archive = await sampleReplay();
+    const store = new InMemoryRunStore();
+    const clock = new FakeClock();
+    const transport = new InProcessTransport(
+      new Coordinator({
+        store,
+        clock,
+        timers: clock,
+        ids: new SequentialIdFactory(),
+        agents: new ScriptedAgentAdapter({ turns: 1 }),
+      }),
+    );
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'start_export',
+      definition: linearCorral(['writer']),
+      mode: 'mock',
+      permissionMode: 'auto',
+    });
+    if (!runId) throw new Error('export run did not start');
+    await waitForProjection(transport, runId, (run) => run.status === 'succeeded');
+    const archive = exportRunArchive(store, runId);
+    expect(archive.events[0]).toMatchObject({
+      type: 'run.started',
+      payload: { permissionMode: 'auto', permissionModeSource: 'request' },
+    });
     await show(true);
     await choose(JSON.stringify(archive), 'exported.json');
+    expect(position()).toBe(`Event ${archive.events.length} of ${archive.events.length}`);
     expect(container.textContent).toContain('exported.json');
     expect(container.textContent).not.toContain(t.sampleBadge);
     expect(container.querySelector('[role="alert"]')).toBeNull();

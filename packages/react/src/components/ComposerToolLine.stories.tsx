@@ -21,7 +21,7 @@ import { OverviewStoryRouter } from '../../../../apps/studio/src/workbench/widge
 // model's name is cut: the icon buttons keep their square, and the chip gives way before a chosen
 // permission is cut, down to a stub that clips its own marks.
 
-const LONG = 'provider-a/reasoning-model-2026-10-preview-long';
+const LONG = 'provider-a/reasoning-model-2026-10-preview-with-long-context';
 
 function profilesNamed(label: string): ProfileInfo[] {
   return [
@@ -128,8 +128,22 @@ function ToolLine({
               modelOpen={false}
               onModelOpenChange={() => {}}
               onAutoChange={setChoice}
-              permissionMode={policy}
-              onPermissionMode={() => {}}
+              permission={{
+                sessionId: 'session',
+                default: { mode: 'auto', source: 'builtin' },
+                effective: { mode: policy ?? 'auto', source: policy ? 'conversation' : 'builtin' },
+                mode: policy ?? 'auto',
+                chosen: policy !== undefined,
+                saving: false,
+                unread: false,
+                failed: false,
+                dismissFailure: () => {},
+                reload: async () => {},
+                choose: () => {},
+                remembered: async () => policy ?? null,
+              }}
+              grantCount={0}
+              onPermissionOpen={() => {}}
             />
           }
         />

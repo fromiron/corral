@@ -5,19 +5,17 @@ import { isAbsolute, join } from 'node:path';
 import {
   GIT_IDENTITY_KEYS,
   type GitAuthor,
+  type GitHead,
   type GitWriteCommand,
   type GitWriteFailure,
   type Scheduler,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
+import { parseGitHubRemote } from '../pull-requests/gh.ts';
 import { GitError, git, gitText } from './git.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
-
-// User Git writes. Separate from the snapshot helper in git.ts, which keeps
-// hooks off for every internal call: here the repository's own hooks run when the person asks,
-// identity and signing come only from the allowed config keys, and each Git process is an owned
-// process group so cancellation and timeouts confirm cleanup.
+import { GitReceiptOutput } from './user-git-output.ts';
 
 const BASE_CONFIG = [
   'core.fsmonitor=false',
@@ -51,28 +49,12 @@ export class GitWriteError extends ToolRefusal {
   }
 }
 
-/** The person's identity and signing settings, read from local and global config only. */
-export async function gitIdentity(root: string): Promise<Record<string, string>> {
-  const values: Record<string, string> = {};
-  for (const key of GIT_IDENTITY_KEYS) {
-    try {
-      const value = await gitText(root, ['config', '--get', key], { GIT_NO_LAZY_FETCH: '1' });
-      if (value) values[key] = value;
-    } catch (error) {
-      if (!(error instanceof GitError) || error.code !== 1) throw error;
-    }
-  }
-  return values;
-}
-
 export function signingRequired(identity: Record<string, string>) {
   return /^(true|yes|on|1)$/i.test(identity['commit.gpgsign'] ?? '');
 }
 
 function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
   if (remote) {
-    // Remote work in a trusted project uses the person's own Git setup: credential helpers,
-    // SSH agent and global config. Prompts stay off; nothing waits for input.
     const env: NodeJS.ProcessEnv = {
       PATH: process.env.PATH ?? '/usr/bin:/bin',
       HOME: process.env.HOME ?? '',
@@ -97,7 +79,6 @@ function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
     LANG: 'C.UTF-8',
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
-    // Allowed identity keys arrive as -c flags; nothing else from the global file applies.
     GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
     GIT_NO_LAZY_FETCH: '1',
     GIT_LITERAL_PATHSPECS: '1',
@@ -109,9 +90,14 @@ function environment(signing: boolean, remote = false): NodeJS.ProcessEnv {
 }
 
 export interface GitWriteRun {
-  /** Kills the owned Git process group, hooks included. */
   cancel(): void;
-  done: Promise<{ code: number | null; stderr: string; cancelled: boolean; cleaned: boolean }>;
+  done: Promise<{
+    code: number | null;
+    stderr: string;
+    message: string;
+    cancelled: boolean;
+    cleaned: boolean;
+  }>;
 }
 
 function run(
@@ -133,9 +119,14 @@ function run(
   );
   let cancelled = false;
   let stderr = '';
+  let truncated = false;
+  const output = new GitReceiptOutput(root);
   child.stdout?.resume();
-  child.stderr?.on('data', (chunk: Buffer) => {
-    if (stderr.length < 4000) stderr += chunk.toString();
+  child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+    const remaining = 4000 - stderr.length;
+    if (chunk.length > remaining) truncated = true;
+    stderr += chunk.slice(0, remaining);
+    output.write(chunk);
   });
   child.stdin?.on('error', () => {});
   child.stdin?.end(options.input);
@@ -149,10 +140,16 @@ function run(
     child.once('close', (code) => resolve(code));
   }).then(async (code) => {
     clearTimeout(timeout);
-    // Hooks may leave children behind; the receipt waits for the whole group.
     killProcessGroup(child);
     const cleaned = child.pid ? await processGroupGone(child.pid, timers) : true;
-    return { code, stderr: stderr.trim(), cancelled, cleaned };
+    const message = output.finish();
+    return {
+      code,
+      stderr: truncated ? `${stderr}\n${message}` : stderr.trim(),
+      message,
+      cancelled,
+      cleaned,
+    };
   });
   try {
     if (child.pid) options.onSpawn?.(child.pid);
@@ -163,8 +160,7 @@ function run(
   return { cancel, done };
 }
 
-function failure(stderr: string, signing: boolean, hooks: boolean): GitWriteError {
-  const message = stderr.slice(0, 300) || 'Git did not complete the change.';
+function failure(stderr: string, message: string, signing: boolean, hooks: boolean): GitWriteError {
   if (/index\.lock|Unable to create .*\.lock/i.test(stderr))
     return new GitWriteError('RESOURCE_CAPACITY', message, 'locked');
   if (signing && /sign|gpg|ssh-keygen/i.test(stderr))
@@ -183,10 +179,13 @@ function failure(stderr: string, signing: boolean, hooks: boolean): GitWriteErro
   return new GitWriteError('POLICY_ERROR', message);
 }
 
-/** A Git step before the effect (e.g. write-tree) can also meet another writer's lock. */
 export function lockFailure(error: unknown): GitWriteError | null {
   return error instanceof GitError && /index\.lock/i.test(error.message)
-    ? new GitWriteError('RESOURCE_CAPACITY', error.message, 'locked')
+    ? new GitWriteError(
+        'RESOURCE_CAPACITY',
+        error.receiptMessage ?? 'The Git index is locked.',
+        'locked',
+      )
     : null;
 }
 
@@ -247,11 +246,10 @@ export interface GitWritePlan {
   hooks: boolean;
 }
 
-/** Builds the Git invocation for one command; refuses before any effect when it cannot run. */
 export function planGitWrite(
   command: GitWriteCommand,
   identity: Record<string, string>,
-  head: string | null,
+  head: GitHead,
   destinationUrl?: string,
 ): GitWritePlan {
   const paths = Buffer.from(
@@ -301,7 +299,13 @@ export function planGitWrite(
   }
   if (command.kind === 'push')
     return plain(
-      ['push', command.remote, `refs/heads/${command.branch}:refs/heads/${command.branch}`],
+      [
+        'push',
+        ...(head.upstream ? [] : ['--set-upstream']),
+        '--',
+        command.remote,
+        `refs/heads/${command.branch}:refs/heads/${command.branch}`,
+      ],
       command.runHooks,
     );
   if (command.kind === 'stage')
@@ -314,8 +318,9 @@ export function planGitWrite(
     };
   if (command.kind === 'unstage')
     return {
-      // An unborn HEAD has nothing to restore from; removing the entries is the same result.
-      args: head ? ['reset', '-q', head, ...pathspec] : ['rm', '--cached', '-q', '-r', ...pathspec],
+      args: head.oid
+        ? ['reset', '-q', head.oid, ...pathspec]
+        : ['rm', '--cached', '-q', '-r', ...pathspec],
       config: [],
       input: paths,
       signing: false,
@@ -328,17 +333,18 @@ export function planGitCommit(
   command: { message: string; runHooks: boolean; author?: GitAuthor },
   identity: Record<string, string>,
 ): GitWritePlan {
-  const author: GitAuthor | undefined = command.author ?? configuredAuthor(identity);
-  if (!author)
-    throw new GitWriteError(
-      'CAPABILITY_DENIED',
-      'Git has no author name and email for this commit',
-      'author_missing',
-    );
+  const name = command.author?.name ?? identity['user.name'];
+  const email = command.author?.email ?? identity['user.email'];
+  if (!name || !email)
+    throw new GitWriteError('GIT_AUTHOR_REQUIRED', 'GIT_AUTHOR_REQUIRED', 'author_missing');
   const signing = signingRequired(identity);
   const config = [
-    `user.name=${author.name}`,
-    `user.email=${author.email}`,
+    `user.name=${name}`,
+    `user.email=${email}`,
+    `author.name=${name}`,
+    `author.email=${email}`,
+    `committer.name=${name}`,
+    `committer.email=${email}`,
     ...GIT_IDENTITY_KEYS.filter(
       (key) => key !== 'user.name' && key !== 'user.email' && identity[key] !== undefined,
     ).map((key) => `${key}=${identity[key]}`),
@@ -358,12 +364,6 @@ export function planGitCommit(
     signing,
     hooks: command.runHooks,
   };
-}
-
-function configuredAuthor(identity: Record<string, string>): GitAuthor | undefined {
-  const name = identity['user.name'];
-  const email = identity['user.email'];
-  return name && email ? { name, email } : undefined;
 }
 
 export function startGitWrite(
@@ -391,7 +391,6 @@ export function startGitWrite(
   );
 }
 
-/** Sequencer steps reuse the same owned process and signing policy; no editor may wait for input. */
 export interface GitPlanProcessOptions {
   owner: string;
   onSpawn(pid: number): void;
@@ -409,6 +408,7 @@ export function startGitPlan(
       config: plan.config,
       env: {
         ...environment(plan.signing),
+        ...plan.env,
         GIT_EDITOR: 'true',
         GIT_SEQUENCE_EDITOR: 'false',
         GIT_MERGE_AUTOEDIT: 'no',
@@ -429,10 +429,9 @@ export function gitWriteFailure(
   if (result.cancelled)
     return new GitWriteError('TARGET_TERMINAL', 'The Git change was cancelled.');
   if (result.code === 0) return null;
-  return failure(result.stderr, plan.signing, plan.hooks);
+  return failure(result.stderr, result.message, plan.signing, plan.hooks);
 }
 
-/** The Git directory of a linked worktree, where its own index and index.lock live. */
 export async function gitDir(root: string) {
   const dir = await gitText(root, ['rev-parse', '--git-dir']);
   return isAbsolute(dir) ? dir : join(root, dir);
@@ -442,8 +441,21 @@ export async function indexLocked(root: string) {
   return existsSync(join(await gitDir(root), 'index.lock'));
 }
 
-/** A commit's first parent and whether it carries a signature, read back after the effect. */
-/** The remote branch as the remote reports it now (null when it does not exist). */
+export async function githubPushRepository(root: string, remote: string) {
+  const urls = await Promise.all(
+    [[], ['--push', '--all']].map(async (flags) =>
+      (await gitRemoteRead(root, ['remote', 'get-url', ...flags, remote])).stdout
+        .toString('utf8')
+        .trim(),
+    ),
+  );
+  const repositories = urls.map((url) => {
+    const parsed = parseGitHubRemote(url);
+    return parsed ? `${parsed.owner}/${parsed.name}`.toLowerCase() : null;
+  });
+  return repositories[0] && repositories[0] === repositories[1] ? repositories[0] : null;
+}
+
 export async function remoteBranch(root: string, remote: string, branch: string, pinned = false) {
   const ref = `refs/heads/${branch}`;
   const { stdout } = pinned
@@ -456,7 +468,6 @@ export async function remoteBranch(root: string, remote: string, branch: string,
   return null;
 }
 
-/** A remote read with the same environment as fetch/pull/push. */
 export function gitRemoteRead(root: string, args: string[], env?: Record<string, string>) {
   return git(root, args, {
     env: { GIT_CONFIG_NOSYSTEM: '0', ...environment(false, true), ...env } as Record<
@@ -466,11 +477,66 @@ export function gitRemoteRead(root: string, args: string[], env?: Record<string,
   });
 }
 
-export async function commitFacts(root: string, oid: string) {
-  const { stdout } = await git(root, ['cat-file', 'commit', oid]);
-  const text = stdout.toString('utf8');
-  const header = text.slice(0, text.indexOf('\n\n'));
-  const parent = /^parent ([a-f0-9]+)$/m.exec(header)?.[1] ?? null;
-  const tree = /^tree ([a-f0-9]+)$/m.exec(header)?.[1] ?? null;
-  return { parent, tree, signed: /^gpgsig(?:-sha256)? /m.test(header) };
+const reflogAction = (requestHash: string) => `corral-${requestHash}`;
+
+export function setCommitReflogAction(plan: GitWritePlan, requestHash: string) {
+  plan.config.push('core.logAllRefUpdates=true');
+  plan.env = { ...plan.env, GIT_REFLOG_ACTION: reflogAction(requestHash) };
+}
+
+export async function readAttributedCommit(
+  root: string,
+  requestHash: string,
+  author: GitAuthor | undefined,
+  parent: string | null,
+  mergeParent?: string,
+) {
+  if (!author) return null;
+  const options = { env: { GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_LAZY_FETCH: '1' } };
+  try {
+    const head = await gitText(
+      root,
+      [
+        '--no-replace-objects',
+        '-c',
+        'log.showSignature=false',
+        'reflog',
+        'show',
+        '-1',
+        '--no-patch',
+        '--no-notes',
+        '--format=%H',
+        '--basic-regexp',
+        `--grep-reflog=^${reflogAction(requestHash)}: `,
+        'HEAD',
+      ],
+      options.env,
+    );
+    if (!head) return null;
+    const { stdout } = await git(
+      root,
+      ['--no-replace-objects', 'cat-file', 'commit', head],
+      options,
+    );
+    const header = stdout.subarray(0, stdout.indexOf('\n\n')).toString('utf8').split('\n');
+    const parents = header
+      .filter((line) => line.startsWith('parent '))
+      .map((line) => line.slice(7));
+    const ident = `${author.name} <${author.email}> `;
+    if (
+      (parents[0] ?? null) !== parent ||
+      (mergeParent !== undefined && (parents.length !== 2 || parents[1] !== mergeParent)) ||
+      !header.some((line) => line.startsWith(`author ${ident}`)) ||
+      !header.some((line) => line.startsWith(`committer ${ident}`))
+    )
+      return null;
+    return {
+      head,
+      tree: header.find((line) => line.startsWith('tree '))?.slice(5),
+      signed: header.some((line) => /^gpgsig(?:-sha256)? /.test(line)),
+    };
+  } catch (error) {
+    if (error instanceof GitError) return null;
+    throw error;
+  }
 }

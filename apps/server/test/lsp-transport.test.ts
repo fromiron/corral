@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { LspRunner } from '../src/files/lsp.ts';
-import { spawnOwnedProcess } from '../src/processes/owned-process.ts';
+import { HostProcessCapacityError, spawnOwnedProcess } from '../src/processes/owned-process.ts';
 import { systemTimers } from '../src/runtime.ts';
 
 const dirs: string[] = [];
@@ -35,6 +35,22 @@ function fixture(mode = 'normal') {
   };
 }
 const live = { aborted: false, onCancel: () => () => {} };
+it('validates the query before granting and starts no language server if the grant fails', async () => {
+  const spawn = vi.fn(spawnOwnedProcess as typeof import('node:child_process').spawn);
+  const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers, spawn });
+  const input = { ...fixture(), operation: 'definition' as const };
+  const grant = vi.fn(() => {
+    throw new Error('grant failed');
+  });
+  await expect(runner.query(input, live, grant)).rejects.toThrow(/position/);
+  expect(grant).not.toHaveBeenCalled();
+  await expect(
+    runner.query({ ...input, position: { line: 0, character: 1 } }, live, grant),
+  ).rejects.toThrow();
+  expect(grant).toHaveBeenCalledOnce();
+  expect(spawn).not.toHaveBeenCalled();
+});
+
 it('obtains rename and resolved code-action edits without applying them or running commands', async () => {
   const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers });
   const input = fixture();
@@ -82,6 +98,23 @@ it('server exception text never becomes a public tool error', async () => {
   await expect(
     runner.query({ ...fixture('initialize_error'), operation: 'diagnostics' }, live),
   ).rejects.toThrow('language server query failed');
+});
+it('identifies host capacity and the LSP deadline even when the Coordinator deadline has not fired', async () => {
+  const input = { ...fixture('no_diagnostics'), operation: 'diagnostics' as const };
+  const runner = new LspRunner({
+    clock: new FakeClock(),
+    timers: systemTimers,
+    spawn: () => {
+      throw new HostProcessCapacityError();
+    },
+  });
+  await expect(runner.query(input, live)).rejects.toMatchObject({
+    reason: 'tool_capacity',
+    code: 'RESOURCE_CAPACITY',
+  });
+  await expect(
+    new LspRunner({ clock: new FakeClock(), timers: systemTimers }).query(input, live),
+  ).rejects.toMatchObject({ reason: 'tool_timeout', code: 'TARGET_TERMINAL' });
 });
 it('uses public LSP initialization, full document sync and UTF-16 positions for definition/references', async () => {
   const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers });

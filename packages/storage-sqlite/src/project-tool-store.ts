@@ -35,6 +35,34 @@ export class SqliteProjectToolStore {
     return row ? ProjectToolConfigRevision.parse(JSON.parse(row.config_json)) : null;
   }
 
+  revisionBeforeUnselectedMcpAdds(
+    projectId: string,
+    revision: number,
+    selected: readonly string[],
+  ) {
+    let current = this.get(projectId, revision);
+    while (current && current.revision > 1) {
+      const prior = this.get(projectId, current.revision - 1);
+      if (!prior) break;
+      const {
+        projectId: _project,
+        revision: _revision,
+        hash: _hash,
+        createdAt: _created,
+        mcpServers = [],
+        ...tools
+      } = current;
+      const priorIds = new Set(prior.mcpServers?.map((server) => server.id));
+      const added = mcpServers.filter((server) => !priorIds.has(server.id));
+      if (!added.length || added.some((server) => selected.includes(server.id))) break;
+      const retained = mcpServers.filter((server) => priorIds.has(server.id));
+      const original = { ...tools, ...(prior.mcpServers ? { mcpServers: retained } : {}) };
+      if (createHash('sha256').update(canonicalJson(original)).digest('hex') !== prior.hash) break;
+      current = prior;
+    }
+    return current?.revision ?? revision;
+  }
+
   history(projectId: string): ProjectToolConfigRevision[] {
     return (
       this.db

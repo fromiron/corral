@@ -1,8 +1,10 @@
 import {
+  type AgentStartInput,
   CorralDefinition,
   canonicalJson,
   type EffectiveHarnessSnapshot,
   type ReviewRecipeRevision,
+  type ToolOutcome,
   type VerificationReport,
 } from '@corral/contracts';
 import {
@@ -139,11 +141,19 @@ const terminal = (status: string) => ['succeeded', 'failed', 'cancelled'].includ
 describe('bounded review recipes (H6)', () => {
   function checked(
     verdicts: ('pass' | 'fail' | 'error' | 'stale')[],
-    changeTree = true,
-    finalApproval = false,
+    {
+      changeTree = true,
+      finalApproval = false,
+      definition = fixture({ checkIds: ['types'] }),
+      script,
+    }: {
+      changeTree?: boolean;
+      finalApproval?: boolean;
+      definition?: CorralDefinition;
+      script?: ScriptedAgentOptions['script'];
+    } = {},
   ) {
-    const definition = fixture({ checkIds: ['types'] }),
-      writer = definition.roles.find((role) => role.id === 'writer');
+    const writer = definition.roles.find((role) => role.id === 'writer');
     if (!writer) throw new Error('missing writer');
     const output = definition.nodes.find((node) => node.type === 'output');
     if (output?.type === 'output') output.requireApproval = finalApproval;
@@ -204,7 +214,7 @@ describe('bounded review recipes (H6)', () => {
     );
     const s = runtime(
       definition,
-      { review: () => 'pass' },
+      { review: () => 'pass', script },
       {
         harnesses: { resolve: () => selected },
         files: {
@@ -243,7 +253,7 @@ describe('bounded review recipes (H6)', () => {
     };
   }
   it('cancellation during the last evidence read cannot publish a final output', async () => {
-    const s = checked(['pass'], true, true);
+    const s = checked(['pass'], { finalApproval: true });
     const waiting = await waitForProjection(
       s.transport,
       s.runId,
@@ -287,7 +297,7 @@ describe('bounded review recipes (H6)', () => {
     expect(s.events().some((event) => event.type === 'output.finalized')).toBe(false);
   });
   it('a tree changed during final approval cannot reuse an earlier passing check', async () => {
-    const s = checked(['pass'], true, true);
+    const s = checked(['pass'], { finalApproval: true });
     const waiting = await waitForProjection(
       s.transport,
       s.runId,
@@ -363,7 +373,7 @@ describe('bounded review recipes (H6)', () => {
     },
   );
   it('the same failed check against an unchanged tree stops even when the report prose changes', async () => {
-    const s = checked(['fail', 'fail'], false);
+    const s = checked(['fail', 'fail'], { changeTree: false });
     const final = await waitForProjection(s.transport, s.runId, (p) => terminal(p.status));
     expect(final.status).toBe('failed');
     expect(s.runCheck).toHaveBeenCalledTimes(2);
@@ -571,7 +581,19 @@ describe('bounded review recipes (H6)', () => {
     });
   });
   it('stops identical candidate repetition instead of trusting a changed verdict', async () => {
-    const s = runtime(fixture(), { reply: () => 'Unchanged output' });
+    const refused: ToolOutcome[] = [];
+    const s = runtime(fixture(), {
+      reply: () => 'Unchanged output',
+      script: async (_input, host) => {
+        const invoke = host.invokeTool;
+        host.invokeTool = async (proposal) => {
+          const result = await invoke(proposal);
+          if (proposal.name === 'submit_result' && !result.ok) refused.push(result);
+          return result;
+        };
+        return null;
+      },
+    });
     const final = await waitForProjection(s.transport, s.runId, (p) => terminal(p.status));
     expect(final.status).toBe('failed');
     expect(
@@ -581,6 +603,28 @@ describe('bounded review recipes (H6)', () => {
           (event) => event.type === 'recipe.stopped' && event.payload.reason === 'repeated_output',
         ),
     ).toBe(true);
+    const rejected = s
+      .events()
+      .find((e) => e.type === 'tool.finished' && e.payload.errorCode === 'LIMIT_REACHED');
+    expect(refused).toMatchObject([
+      {
+        ok: false,
+        error: { code: 'LIMIT_REACHED', message: 'review recipe stopped: repeated_output' },
+      },
+    ]);
+    expect(rejected).toMatchObject({
+      type: 'tool.finished',
+      payload: { error: 'tool_refused', errorCode: 'LIMIT_REACHED' },
+    });
+    if (rejected?.type === 'tool.finished')
+      expect(
+        s
+          .events()
+          .filter(
+            (e) =>
+              e.type === 'tool.authorized' && e.payload.toolCallId === rejected.payload.toolCallId,
+          ),
+      ).toEqual([]);
     expect(final.nodeExecutions.review).toHaveLength(1);
   });
   it('malformed review does not become pass through generic human approval', async () => {

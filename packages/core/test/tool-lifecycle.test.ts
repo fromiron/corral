@@ -1,6 +1,6 @@
 import type { AgentHost, AgentSettlement, ToolOutcome } from '@corral/contracts';
 import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   Coordinator,
   InMemoryRunStore,
@@ -97,12 +97,15 @@ it('preserves a safe refusal code in tool history but does not expose generic ba
     const result = await s.pending();
     expect(result.ok).toBe(false);
     const call = Object.values(s.coordinator.getSnapshot(s.runId).projection.toolCalls)[0];
-    if (response === 'missing')
-      expect(call).toMatchObject({
-        errorCode: 'TARGET_NOT_FOUND',
-        reason: 'the folder is unavailable',
-      });
-    else expect(call?.reason).toBe('external tool failed');
+    const missing = response === 'missing';
+    const code = missing ? 'TARGET_NOT_FOUND' : 'CAPABILITY_DENIED';
+    expect(call).toMatchObject({
+      errorCode: code,
+      reason: missing ? 'tool_target_changed' : 'tool_failed',
+    });
+    expect(result).toMatchObject({
+      error: { code, message: missing ? 'the folder is unavailable' : 'external tool failed' },
+    });
     s.finish.open();
     await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');
   }
@@ -134,6 +137,20 @@ it('large tool results keep a scoped immutable source that can be read in ranges
         })
       ).ok,
     ).toBe(false);
+    vi.spyOn(s.store, 'getArtifactText').mockReturnValueOnce(null);
+    const missing = await s.host.invokeTool({
+      name: 'read_artifact',
+      args: { toolCallId: result.toolCallId },
+    });
+    expect(missing).toMatchObject({
+      ok: false,
+      error: { code: 'TARGET_NOT_FOUND', message: 'original source unavailable' },
+    });
+    expect(
+      s.store
+        .readEvents(s.runId, 0)
+        .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === missing.toolCallId),
+    ).toMatchObject([{ payload: { error: 'tool_target_changed', errorCode: 'TARGET_NOT_FOUND' } }]);
   } finally {
     s.finish.open();
     await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');

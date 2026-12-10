@@ -42,6 +42,7 @@ function terminal(): TerminalView {
 function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
   let current = terminal();
   let handler: (message: TerminalStreamMessage) => void | Promise<void> = () => {};
+  let broken: (error: unknown) => void = () => {};
   const callbacks: (() => void)[] = [];
   const write = vi.fn((_data: string, callback: () => void) => callbacks.push(callback));
   const resize = vi.fn();
@@ -119,6 +120,7 @@ function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
     stop: vi.fn(async () => ({ ...current, state: 'exited' as const })),
     subscribe: vi.fn((_session, _id, _cursor, handlers) => {
       handler = handlers.onEvent;
+      broken = handlers.onError;
       return vi.fn();
     }),
   } satisfies TerminalClient;
@@ -128,7 +130,10 @@ function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
     newOperationId: () => 'new_terminal',
     createRuntime: async () => runtime,
   });
-  const container = { append: vi.fn(), focus: vi.fn() } as unknown as HTMLElement;
+  const container = Object.assign(new EventTarget(), {
+    append: vi.fn(),
+    focus: vi.fn(),
+  }) as unknown as HTMLElement;
   return {
     store,
     client,
@@ -141,6 +146,7 @@ function setup(options: { wait?: (ms: number) => Promise<void> } = {}) {
     resize,
     container,
     emit: (event: TerminalStreamMessage) => handler(event),
+    breakStream: (error: unknown) => broken(error),
     setCurrent: (value: TerminalView) => {
       current = value;
     },
@@ -567,4 +573,131 @@ it("reads a terminal's foreground afresh when asked, and says unknown when the r
   expect(await f.store.readForeground('other')).toBe('unknown');
   expect(f.client.read).toHaveBeenCalledTimes(2);
   f.store.dispose();
+});
+
+it('uses the most recently focused live shell in the requested session', async () => {
+  const f = setup();
+  const first = terminal(),
+    second = { ...first, terminalId: 'second' };
+  const list = await f.client.list();
+  f.client.list.mockResolvedValue({ ...list, terminals: [first, second] });
+  await f.store.refresh('session');
+  const other = Object.assign(new EventTarget(), { append: vi.fn() }) as unknown as HTMLElement;
+  const stopFirst = await f.store.mount(first.terminalId, f.container, 'First');
+  const stopSecond = await f.store.mount(second.terminalId, other, 'Second');
+  try {
+    other.dispatchEvent(new Event('focusin'));
+    expect(f.store.mostRecentLive('session')).toBe('second');
+    f.container.dispatchEvent(new Event('focusin'));
+    expect(f.store.mostRecentLive('session')).toBe('terminal');
+    expect(f.store.mostRecentLive('another')).toBeUndefined();
+    f.client.list.mockResolvedValue({
+      ...list,
+      terminals: [{ ...first, state: 'exited' }, second],
+    });
+    await f.store.refresh('session');
+    expect(f.store.mostRecentLive('session')).toBe('second');
+  } finally {
+    stopFirst();
+    stopSecond();
+    f.store.dispose();
+  }
+});
+
+it.each(['busy', 'unknown'] as const)(
+  'stages GitHub login in an addressed shell and refreshes the PR after Enter with %s foreground',
+  async (foreground) => {
+    const { openGitHubLogin } = await import('../pullRequestData.ts');
+    const f = setup();
+    const open = vi.fn();
+    const finished = vi.fn();
+    const refresh = vi.fn<() => Promise<'none' | 'read_failed'>>(async () => 'none');
+    if (foreground === 'unknown') refresh.mockResolvedValueOnce('read_failed');
+    vi.useFakeTimers();
+    try {
+      expect(await openGitHubLogin(f.store, 'session', open, refresh, finished)).toBe('terminal');
+      expect(f.client.create).toHaveBeenCalledWith(
+        'session',
+        expect.objectContaining({ shellId: 'bash', target }),
+      );
+      expect(open).toHaveBeenCalledWith('terminal');
+      expect(f.client.input).not.toHaveBeenCalled();
+      await f.store.mount('terminal', f.container, 'Terminal');
+      await f.emit({ type: 'status', terminal: terminal() });
+      expect(f.client.input.mock.calls.map((call) => call[2].data)).toEqual(['gh auth login']);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(refresh).not.toHaveBeenCalled();
+      f.setCurrent({ ...terminal(), foreground });
+      f.store.sendInput('terminal', '\r');
+      await vi.advanceTimersByTimeAsync(1500);
+      f.setCurrent(terminal());
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(refresh).toHaveBeenCalledTimes(foreground === 'unknown' ? 2 : 1);
+      expect(finished).toHaveBeenCalledTimes(1);
+      expect(f.client.input.mock.calls.map((call) => call[2].data)).toEqual([
+        'gh auth login',
+        '\r',
+      ]);
+      expect(f.client.stop).not.toHaveBeenCalled();
+    } finally {
+      f.store.dispose();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it('preserves an unconfirmed GitHub login terminal creation without resubmitting or writing to another shell', async () => {
+  const { openGitHubLogin } = await import('../pullRequestData.ts');
+  const f = setup();
+  f.client.create.mockRejectedValueOnce(new Error('response lost'));
+  const open = vi.fn();
+  try {
+    expect(await openGitHubLogin(f.store, 'session', open, vi.fn())).toBeNull();
+    expect(await openGitHubLogin(f.store, 'session', open, vi.fn())).toBeNull();
+    expect(f.client.create).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    expect(f.client.input).not.toHaveBeenCalled();
+    expect(f.store.getState().sessions.session?.pendingCreate?.operationId).toBe('new_terminal');
+  } finally {
+    f.store.dispose();
+  }
+});
+
+it('resumes a broken stream by itself after 10 s, when back online or focused, from the last applied output', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', new EventTarget());
+  try {
+    const f = setup();
+    await f.store.refresh('session');
+    await f.store.mount('terminal', f.container, 'Terminal');
+    const writing = f.emit({ type: 'output', generation: 'process', sequence: 1, data: 'ok' });
+    await Promise.resolve();
+    f.callbacks.shift()?.();
+    await writing;
+    const cursors = () => f.client.subscribe.mock.calls.map((call) => call[2]);
+    expect(cursors()).toEqual([{ generation: 'process', after: 0 }]);
+    f.breakStream(new Error('lost'));
+    expect(f.store.getState().terminals.terminal?.connection).toBe('disconnected');
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(cursors()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cursors().at(-1)).toEqual({ generation: 'process', after: 1 });
+    f.breakStream(new Error('lost again'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cursors()).toHaveLength(3);
+    f.breakStream(new Error('lost once more'));
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cursors()).toHaveLength(4);
+    // The timers of the breaks the person's return already answered start nothing more.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(cursors()).toHaveLength(4);
+    expect(f.runtime.dispose).not.toHaveBeenCalled();
+    expect(f.client.input).not.toHaveBeenCalled();
+    f.store.dispose();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });

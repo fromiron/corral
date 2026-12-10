@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
-import { externalUrl, localRoute, trustedSender } from '../src/security.ts';
+import { externalUrl, localRoute, notificationTarget, trustedSender } from '../src/security.ts';
 import { studioDesktopBindings } from './studio-shortcuts.ts';
 
 it('[DW-07] desktop capabilities accept the app main frame only', () => {
@@ -75,6 +75,8 @@ it("the studio's whole default map reaches the native menu; a chord the menu can
     palette: 'CommandOrControl+K',
     help: 'CommandOrControl+/',
     'session.new': 'CommandOrControl+N',
+    'session.previous': 'CommandOrControl+Shift+[',
+    'session.next': 'CommandOrControl+Shift+]',
     'view.sidebar': 'CommandOrControl+B',
     'view.panel': 'CommandOrControl+Alt+B',
     'composer.focus': 'CommandOrControl+L',
@@ -167,9 +169,13 @@ it('notification destinations accept identities only, without URLs or host selec
     sessionId: 'session_a',
     runId: null,
   });
-  expect(notificationTarget({ kind: 'pull_request', sessionId: 'session_a', runId: null })).toEqual(
-    { kind: 'pull_request', sessionId: 'session_a', runId: null },
-  );
+  expect(
+    notificationTarget({ kind: 'uncertain_write', sessionId: 'session_a', runId: null }),
+  ).toEqual({
+    kind: 'uncertain_write',
+    sessionId: 'session_a',
+    runId: null,
+  });
 });
 
 it('terminal notifications require an exact terminal identity and do not accept it on other kinds', async () => {
@@ -191,22 +197,45 @@ it('terminal notifications require an exact terminal identity and do not accept 
     expect(notificationTarget(value)).toBeNull();
 });
 
-it('advice notifications require the exact run and execution row and do not accept it on other kinds', async () => {
+it('refuses finished-result identities as native notification targets', async () => {
   const { notificationTarget } = await import('../src/security.ts');
-  const target = {
-    kind: 'advice',
-    sessionId: 'session_a',
-    runId: 'run_a',
-    executionId: 'exec_a',
-  };
+  for (const kind of [
+    'integration',
+    'check_failed',
+    'unreviewed',
+    'recipe_stopped',
+    'lsp_proposal',
+    'advice',
+    'pull_request',
+  ]) {
+    const target = {
+      kind,
+      sessionId: 'session_a',
+      runId: kind === 'recipe_stopped' || kind === 'advice' ? 'run_a' : null,
+    };
+    expect(
+      notificationTarget(kind === 'advice' ? { ...target, executionId: 'exec_a' } : target),
+    ).toBeNull();
+  }
+  expect(
+    notificationTarget({
+      kind: 'decision',
+      sessionId: 'session_a',
+      runId: 'run_a',
+      executionId: 'exec_a',
+    }),
+  ).toBeNull();
+});
+
+it('accepts only session and Run identities for completion notification clicks', () => {
+  const target = { kind: 'completion', sessionId: 'session_1', runId: 'run_2' };
   expect(notificationTarget(target)).toEqual(target);
   for (const value of [
-    { ...target, executionId: undefined },
-    { ...target, executionId: '../other' },
     { ...target, runId: null },
-    { ...target, terminalId: 'pty_a' },
-    { ...target, kind: 'decision' },
-    { kind: 'queued', sessionId: 'session_a', runId: null, executionId: 'exec_a' },
+    { ...target, body: 'private' },
+    { ...target, terminalId: 'terminal' },
+    { ...target, executionId: 'execution' },
+    { ...target, sessionId: '/private/folder' },
   ])
     expect(notificationTarget(value)).toBeNull();
 });

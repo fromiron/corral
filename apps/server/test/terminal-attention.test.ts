@@ -1,8 +1,6 @@
 import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
-import { ReviewService } from '../src/files/review.ts';
-import type { WorkspaceService } from '../src/files/service.ts';
+import { readInbox } from '../src/session-inbox.ts';
 
 const databases: ReturnType<typeof openDatabase>[] = [];
 afterEach(() => {
@@ -36,13 +34,12 @@ function fixture() {
   db.prepare(`INSERT INTO workspace_access
     (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state,tree)
     VALUES ('user','terminal','session','/fixture-copy',1,1,'uncertain',NULL)`).run();
-  const review = new ReviewService({
+  return {
     db,
-    clock: new FakeClock(),
-    files: { copyOf: () => null } as unknown as WorkspaceService,
-  });
-  const sessions = [{ sessionId: 'session', title: 'Terminal only', entries: [] }];
-  return { db, target, review, inbox: () => review.inbox(sessions, []) };
+    target,
+    terminals: () => readInbox(db, { terminalsOnly: true }),
+    inbox: () => readInbox(db, { projectId: 'default' }),
+  };
 }
 
 it('reports the exact unconfirmed terminal writer even when the session has no runs or messages', () => {
@@ -50,6 +47,7 @@ it('reports the exact unconfirmed terminal writer even when the session has no r
   const before = db.prepare('SELECT * FROM workspace_access').all();
   expect(inbox()).toEqual([
     {
+      projectId: 'default',
       kind: 'uncertain_terminal',
       sessionId: 'session',
       sessionTitle: 'Terminal only',
@@ -66,8 +64,9 @@ it('reports the exact unconfirmed terminal writer even when the session has no r
 });
 
 it('lists unresolved terminal attention across projects while each project inbox stays scoped', () => {
-  const { db, target, review, inbox } = fixture();
-  db.prepare(`INSERT INTO projects VALUES ('other','Other','',1,'now','now',NULL)`).run();
+  const { db, target, terminals, inbox } = fixture();
+  db.prepare(`INSERT INTO projects (id,name,description,revision,created_at,updated_at,archived_at)
+    VALUES ('other','Other','',1,'now','now',NULL)`).run();
   db.prepare(`INSERT INTO work_sessions
     (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
     VALUES ('other_session','other',NULL,'Other terminal','',0,1,'now','now',NULL,'[]')`).run();
@@ -91,16 +90,15 @@ it('lists unresolved terminal attention across projects while each project inbox
     (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state,tree)
     VALUES ('user','other_terminal','other_session','/other-copy',1,1,'uncertain',NULL)`).run();
   expect(
-    review
-      .terminalAttention()
+    terminals()
       .map((item) => item.sessionId)
       .sort(),
   ).toEqual(['other_session', 'session']);
   expect(inbox().map((item) => item.sessionId)).toEqual(['session']);
   db.prepare("UPDATE projects SET archived_at='archived' WHERE id='other'").run();
-  expect(review.terminalAttention().map((item) => item.sessionId)).toEqual(['session']);
+  expect(terminals().map((item) => item.sessionId)).toEqual(['session']);
   db.prepare("UPDATE work_sessions SET archived_at='archived' WHERE id='session'").run();
-  expect(review.terminalAttention()).toEqual([]);
+  expect(terminals()).toEqual([]);
 });
 
 it.each([

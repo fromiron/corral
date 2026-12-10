@@ -31,7 +31,7 @@ function initializeRepository(source: string) {
 }
 
 test.use({ live: true, codexLogin: true });
-test('reviews an MCP server, completes local OAuth and pins its role selection', async ({
+test('adds an MCP server from one field, completes local OAuth and pins its role selection', async ({
   page,
   corral,
 }) => {
@@ -65,22 +65,31 @@ test('reviews an MCP server, completes local OAuth and pins its role selection',
       }
     }, source);
     await page.reload();
+    // One field adds the server (plan §4, 1-7); its name and sign-in are set by editing it.
     await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const adding = page.locator('[role="dialog"]:not([data-settings-dialog])');
+    await adding.getByLabel('Server URL or command', { exact: true }).fill(fixture.url);
+    await adding.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(adding).toHaveCount(0);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
     await page.getByLabel('Server name', { exact: true }).fill('Local docs');
-    await page.getByLabel('MCP endpoint', { exact: true }).fill(fixture.url);
     await page.getByRole('combobox', { name: 'MCP authentication', exact: true }).click();
     await page.getByRole('option', { name: 'OAuth', exact: true }).click();
     await page.getByLabel('OAuth scopes', { exact: true }).fill('docs:read');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('[role="dialog"]:not([data-settings-dialog])')).toHaveCount(0);
-    await page.getByLabel('Enabled for this project', { exact: true }).check();
-    await page.getByRole('button', { name: 'Review launch for Local docs', exact: true }).click();
-    await page.getByRole('button', { name: 'Trust this launch', exact: true }).click();
+    // Adding the server is the consent (plan §4, 1-7): no launch review comes before sign-in.
+    await expect(page.getByLabel('Enabled for this project', { exact: true })).toBeChecked();
     await page.getByRole('button', { name: 'Sign in to Local docs', exact: true }).click();
     const popup = page.waitForEvent('popup');
     await page.getByRole('link', { name: 'Continue sign-in', exact: true }).click();
     const callback = await popup;
-    await expect(page.getByText(/Sign-in: Credentials saved/)).toBeVisible();
+    // The saved add's one state line says the server is ready once its credentials are saved.
+    const details = page.getByRole('region', { name: 'Item details', exact: true });
+    await expect(details.getByRole('status')).toHaveText('Ready for the next run');
+    await expect(
+      details.getByRole('button', { name: 'Sign out of Local docs', exact: true }),
+    ).toBeVisible();
     await callback.close();
     await page
       .getByRole('button', { name: 'Test connection & discover tools', exact: true })
@@ -94,9 +103,8 @@ test('reviews an MCP server, completes local OAuth and pins its role selection',
     await page.getByRole('option', { name: 'Trusted native extensions', exact: true }).click();
     await page.getByRole('button', { name: 'Save Harness', exact: true }).click();
     await expect(page.getByTestId('harness-status')).toContainText('Saved revision 1');
-    await page.goto(`${corral.server.url}/settings/mcp?projectId=default`);
-    await page.getByRole('button', { name: /^Local docs/ }).click();
-    await page.getByRole('link', { name: 'Connect a Harness', exact: true }).click();
+    // An added server carries its own receipt, so its details no longer link to the Harness
+    // list; the Harness that pins it is chosen there.
     await page.getByRole('button', { name: 'MCP writer · r1', exact: true }).click();
     await page.getByRole('tab', { name: 'MCP servers', exact: true }).click();
     await page
@@ -158,11 +166,19 @@ test('reviews an MCP server, completes local OAuth and pins its role selection',
     expect(fixture.mcpCalls).toBe(1);
     await page.goto(`${corral.server.url}/settings/mcp?projectId=default`);
     await page.getByRole('button', { name: /^Local docs/ }).click();
-    await page.getByRole('button', { name: 'Review launch for Local docs', exact: true }).click();
-
-    await page.getByRole('button', { name: 'Revoke launch trust', exact: true }).click();
-    await page.getByRole('button', { name: 'Sign out of Local docs', exact: true }).click();
-    await expect(page.getByText(/Sign-in: Sign-in required/)).toBeVisible();
+    await details.getByRole('button', { name: 'Sign out of Local docs', exact: true }).click();
+    await expect(
+      details.getByRole('button', { name: 'Sign out of Local docs', exact: true }),
+    ).toHaveCount(0);
+    // Signed out, the details say so once and offer the sign-in again.
+    await expect(details.getByRole('status')).toHaveText('Sign-in required');
+    await expect(
+      details.getByRole('button', { name: 'Sign in to Local docs', exact: true }),
+    ).toBeEnabled();
+    await details.getByRole('button', { name: 'Revoke launch trust', exact: true }).click();
+    await expect(
+      details.getByRole('button', { name: 'Revoke launch trust', exact: true }),
+    ).toHaveCount(0);
     expect(corral.errors).toEqual([]);
   } finally {
     await fixture.close();

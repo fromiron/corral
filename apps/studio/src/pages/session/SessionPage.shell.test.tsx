@@ -53,20 +53,6 @@ vi.mock('../settings/AppearanceSettings.tsx', async () => {
   };
 });
 
-// The advice arrivals the conversation's rows are given, by run and request.
-const adviceArrivals = vi.hoisted(() => ({ seen: new Set<string>() }));
-vi.mock('../../workbench/adviceArrival.ts', async (original) => {
-  const actual = await original<typeof import('../../workbench/adviceArrival.ts')>();
-  return {
-    ...actual,
-    useAdviceArrivalRequest: (...args: Parameters<typeof actual.useAdviceArrivalRequest>) => {
-      const value = actual.useAdviceArrivalRequest(...args);
-      if (value) adviceArrivals.seen.add(`${value.runId}:${value.key}`);
-      return value;
-    },
-  };
-});
-
 // The Git view with something staged: its commit message field on screen.
 const gitStaged = vi.hoisted(() => ({ on: false }));
 vi.mock('../../workbench/GitPanel.tsx', async (original) => {
@@ -182,7 +168,6 @@ beforeEach(() => {
   terminalScreen.attached = true;
   desktopShell.commands = null;
   gitStaged.on = false;
-  adviceArrivals.seen.clear();
   documentLink.current = null;
   unsavedSettings.dirty = false;
   stopDialog.openRenders = 0;
@@ -1845,12 +1830,12 @@ it('실행 #1 탭이 결과 보기에 있고 실행 #2 탭이 선택돼 있다 �
   expect(resultsShown()).toBe(true);
 });
 
-it('대화의 기억은 실행 #1 탭이 있는 열린 패널이다 → 다른 화면에서 advice 주소로 들어오고 작업 영역의 폭은 그 뒤에 잰다 → 패널은 기억대로 옆이고 기억은 남는다', async () => {
+it('대화의 기억은 실행 #1 탭이 있는 열린 패널이다 → 다른 화면에서 respond 주소로 들어오고 작업 영역의 폭은 그 뒤에 잰다 → 패널은 기억대로 옆이고 기억은 남는다', async () => {
   const { world, runId } = await quietRun();
   remember(world.sessionId, [{ kind: 'run', runId }], `run:${runId}`);
   const shell = await mountShell(
     world,
-    [`/projects/${world.projectId}`, `/sessions/${world.sessionId}?advice=${runId}`],
+    [`/projects/${world.projectId}`, `/sessions/${world.sessionId}?respond=true`],
     { width: null },
   );
   cleanups.push(() => shell.unmount());
@@ -1958,7 +1943,7 @@ it('opens the redacted diagnostic summary as an editable new conversation draft'
   await press(start());
   await until(() => Boolean(draft()?.startsWith('Corral diagnostics')));
   expect(mounted.router.state.location.pathname).not.toBe(`/sessions/${world.sessionId}`);
-  expect(draft()).toContain('Browser demo'.toLowerCase());
+  expect(draft()).toContain('Server: Browser demo');
   expect(draft()).not.toMatch(/demo:\/\/|\/home\/|token|secret/i);
   await typeDraft('Review these diagnostics before sending.');
   expect(draft()).toBe('Review these diagnostics before sending.');
@@ -2330,11 +2315,6 @@ async function firstEntry(world: ShellWorld) {
 }
 /** The conversation's row the address placed it at, marked as the current location. */
 const linkedRow = () => main()?.querySelector<HTMLElement>('[aria-current="location"]') ?? null;
-/** A conversation address the frame may leave: exactly one of `panel` and `compose`. */
-const framed = (href: string) => {
-  const params = new URL(href, 'http://x').searchParams;
-  return params.has('panel') !== params.has('compose');
-};
 
 it('다른 화면에서 대화에 속한 실행의 `/runs/:runId`로 간다 → 그 대화의 실행 #1 탭이 옆으로 열려 선택되고, 주소는 그 실행과 보기를 가지며 기록은 하나만 쌓인다', async () => {
   const { world, runId } = await quietRun();
@@ -2388,92 +2368,6 @@ it('폴더가 연결된 대화의 검토 주소(`/sessions/:id/review`)로 다�
   expect(changesView()).toBe(messages.Review.tabReview);
 });
 
-it('대화의 기억은 실행 #1 탭이 있는 열린 패널이다 → 다른 화면에서 advice 주소로 들어온다 → 패널은 기억대로이고, 주소는 그 탭의 panel만 가지며 advice는 쓰고 버려져 기록은 쌓이지 않는다', async () => {
-  const { world, runId } = await quietRun();
-  remember(world.sessionId, [{ kind: 'run', runId }], `run:${runId}`);
-  const shell = await open(world, `/projects/${world.projectId}`);
-  const before = shell.history.length;
-  // The run list has not answered: nothing after the arrival writes the address again.
-  const release = world.holdListings();
-  cleanups.push(release);
-  const reached = addressesReached(shell);
-  await act(async () => {
-    void shell.router.navigate({
-      to: '/sessions/$sessionId',
-      params: { sessionId: world.sessionId },
-      search: { advice: runId } as never,
-    });
-  });
-  await settle();
-  await until(() => selectedName() === W.runNumber(1));
-  await settle();
-  // Every address the arrival left on the way has exactly one of panel and compose.
-  expect(reached.slice(1).filter((href) => !framed(href))).toEqual([]);
-
-  expect(presentation()).toBe('beside');
-  expect(search(shell)).toEqual({ panel: 'run', run: runId });
-  expect(shell.history.length).toBe(before + 1);
-  // Back leaves the conversation; it never arrives at the advice again.
-  await back(shell);
-  expect(pathname(shell)).toBe(`/projects/${world.projectId}`);
-});
-
-it('대화 안에서 파일 탭이 선택된 패널이 넓힘이다 → 이 대화의 advice 링크를 따라간다 → 넓히기가 풀리고 탭과 선택은 그대로이며, 주소는 panel=files이고 advice는 버려진다', async () => {
-  // No run listing comes after it to write the address again.
-  const world = await createShellWorld({ folder: true });
-  const runId = 'run_elsewhere';
-  remember(world.sessionId, [{ kind: 'files' }], 'files');
-  const shell = await open(world, `/sessions/${world.sessionId}`);
-  await until(() => selectedName() === W.files);
-  await press(maximizeButton());
-  expect(presentation()).toBe('maximized');
-  const reached = addressesReached(shell);
-
-  await act(async () => {
-    void shell.router.navigate({
-      to: '/sessions/$sessionId',
-      params: { sessionId: world.sessionId },
-      search: { advice: runId } as never,
-    });
-  });
-  await settle();
-  await until(() => presentation() === 'beside');
-  await settle();
-  expect(reached.slice(1).filter((href) => !framed(href))).toEqual([]);
-
-  expect(presentation()).toBe('beside');
-  expect(tabNames()).toEqual([W.files]);
-  expect(selectedName()).toBe(W.files);
-  expect(search(shell)).toEqual({ panel: 'files' });
-});
-
-it.each([
-  ['대화 안에서', false],
-  ['다른 화면에서', true],
-] as const)(
-  '%s 이 대화의 advice 링크를 따라간다 → 그 실행의 행에 조언에 온 것이 한 번 전해지고, 주소에는 advice가 없다',
-  async (_where, fromOutside) => {
-    const world = await createShellWorld({ folder: true });
-    const runId = 'run_with_advice';
-    const shell = await open(
-      world,
-      fromOutside ? `/projects/${world.projectId}` : `/sessions/${world.sessionId}`,
-    );
-    await act(async () => {
-      void shell.router.navigate({
-        to: '/sessions/$sessionId',
-        params: { sessionId: world.sessionId },
-        search: { advice: runId } as never,
-      });
-    });
-    await settle();
-    await until(() => search(shell).advice === undefined && adviceArrivals.seen.size > 0);
-
-    expect([...adviceArrivals.seen].map((seen) => seen.split(':')[0])).toEqual([runId]);
-    expect(search(shell).advice).toBeUndefined();
-  },
-);
-
 it('대화 A 안에서 파일 탭이 선택된 패널이 넓힘이다 → 메시지 검색 결과에서 대화 A의 메시지를 고른다 → 넓히기가 풀리고 탭과 선택은 그대로이며, 대화는 그 메시지에 있고 그 메시지가 강조되며 주소는 panel=files와 그 message를 갖는다', async () => {
   const { world } = await quietRun({ folder: true });
   const entry = await firstEntry(world);
@@ -2519,39 +2413,6 @@ it('다른 화면에 있고 대화 A의 기억은 파일 탭이 있는 열린 �
   await until(() => Boolean(linkedRow()));
   expect(linkedRow()?.getAttribute('data-chat-item')).toBe(entry);
 });
-
-it.each([
-  ['다른 화면에서', true],
-  ['대화 안에서', false],
-] as const)(
-  '패널이 닫힘이고 탭이 없는 대화에 %s advice 주소로 간다 → 주소는 compose만 가지고 advice는 쓰고 버려진다',
-  async (_where, fromOutside) => {
-    // No run listing comes after it to write the address again.
-    const world = await createShellWorld();
-    const runId = 'run_elsewhere';
-    const shell = await open(
-      world,
-      fromOutside ? `/projects/${world.projectId}` : `/sessions/${world.sessionId}`,
-    );
-    const reached = addressesReached(shell);
-    await act(async () => {
-      void shell.router.navigate({
-        to: '/sessions/$sessionId',
-        params: { sessionId: world.sessionId },
-        search: { advice: runId } as never,
-      });
-    });
-    await settle();
-    await until(
-      () => search(shell).advice === undefined && pathname(shell).startsWith('/sessions'),
-    );
-    await settle();
-    expect(reached.slice(1).filter((href) => !framed(href))).toEqual([]);
-
-    expect(presentation()).toBe('closed');
-    expect(search(shell)).toEqual({ compose: true });
-  },
-);
 
 /** Whether the run tab of `runId`, selected or not, shows its results view. */
 const runTabShowsResults = (runId: string) => {
@@ -3099,6 +2960,29 @@ it('실행이 없는 대화에서 파일 탭이 선택돼 있고 포커스가 �
 
   expect(selectedName()).toBe(W.files);
   expect(document.activeElement).toBe(composerInput());
+});
+
+it('대화가 둘이고 포커스가 초안을 쓰던 입력란에 있다 → 다음 대화 단축키를 누른다 → 다른 대화가 열리고 포커스는 그 입력란에 있다 → 다시 누른다 → 처음 대화로 돌아오고 초안은 그대로다', async () => {
+  const world = await createShellWorld();
+  const other = await world.createConversation('Other');
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  await until(() => Boolean(composerInput()));
+  await typeDraft('half a thought');
+  const next = { key: ']', code: 'BracketRight', ctrlKey: true, altKey: true };
+  const arrived = (sessionId: string) =>
+    pathname(shell) === `/sessions/${sessionId}` && document.activeElement === composerInput();
+
+  await key(composerInput() as HTMLElement, next);
+  await until(() => arrived(other), 10_000);
+  expect(pathname(shell)).toBe(`/sessions/${other}`);
+  expect(document.activeElement).toBe(composerInput());
+  expect(draft()).toBe('');
+
+  await key(composerInput() as HTMLElement, next);
+  await until(() => arrived(world.sessionId), 10_000);
+  expect(pathname(shell)).toBe(`/sessions/${world.sessionId}`);
+  expect(document.activeElement).toBe(composerInput());
+  expect(draft()).toBe('half a thought');
 });
 
 it('파일 · 변경 탭이 열려 있고 변경 탭이 선택돼 있으며 포커스가 입력란에 있다 → 설정만 바뀐 주소로 간다 → 포커스는 변경 탭으로 옮겨지지 않는다', async () => {

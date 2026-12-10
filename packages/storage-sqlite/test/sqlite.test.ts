@@ -290,6 +290,66 @@ describe('SQLite database', () => {
     db.close();
   });
 
+  it('reapplies the conversation goal step with a saved goal and its round history', async () => {
+    const file = tempFile();
+    const db = openDatabase(file);
+    const created = await repository(db).createSession({ projectId: 'default', title: 'Goal' });
+    if (!created.ok) throw new Error(created.error);
+    const record = JSON.stringify({
+      head: { phase: 'stopped', roundNo: 1 },
+      events: [{ type: 'goal.round_finished', payload: { verdict: 'met' } }],
+    });
+    db.prepare('INSERT INTO conversation_goals(session_id,goal_id,record) VALUES(?,?,?)').run(
+      created.session.sessionId,
+      'goal',
+      record,
+    );
+    const step = MIGRATIONS.findIndex((m) => m.name === '0077_conversation_goals');
+    expect(step).toBeGreaterThan(0);
+    db.pragma(`user_version = ${step}`);
+    db.close();
+    const reopened = openDatabase(file);
+    expect(reopened.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    expect(
+      reopened
+        .prepare('SELECT record FROM conversation_goals WHERE session_id=?')
+        .pluck()
+        .get(created.session.sessionId),
+    ).toBe(record);
+  });
+
+  it('reapplies project lifecycle storage without changing a saved pin or a removal receipt', async () => {
+    const path = tempFile(),
+      db = openDatabase(path);
+    const project = await repository(db).createProject({ name: 'pinned project' });
+    if (!project.ok) throw new Error();
+    db.prepare('UPDATE projects SET pinned_at=?,deleted_at=? WHERE id=?').run(
+      'pin',
+      'remove',
+      project.project.projectId,
+    );
+    db.prepare('INSERT INTO project_lifecycle_events VALUES (?,?,?,?,?)').run(
+      'remove',
+      project.project.projectId,
+      '{}',
+      '{"type":"project.deleted"}',
+      'at',
+    );
+    const index = MIGRATIONS.findIndex((m) => m.name.endsWith('_project_lifecycle'));
+    expect(index).toBeGreaterThan(0);
+    db.pragma(`user_version=${index}`);
+    db.close();
+    const reopened = openDatabase(path);
+    expect(
+      reopened
+        .prepare('SELECT pinned_at,deleted_at FROM projects WHERE id=?')
+        .get(project.project.projectId),
+    ).toEqual({ pinned_at: 'pin', deleted_at: 'remove' });
+    expect(reopened.prepare('SELECT event FROM project_lifecycle_events').pluck().all()).toEqual([
+      '{"type":"project.deleted"}',
+    ]);
+  });
+
   it('reopens an existing file without migrating again', () => {
     const file = tempFile();
     openDatabase(file).close();

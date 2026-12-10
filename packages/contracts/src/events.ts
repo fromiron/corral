@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { TextAttachments } from './attachments.ts';
 import { AutoRoute } from './auto-team.ts';
+import { RestorePointUnavailable } from './checkpoints.ts';
 import { AdviceCriterionId, AdviceSeverity, CancelScope, ForkFrom, StartFrom } from './commands.ts';
 import { InputBindingKind, ItemRef, OutputContract, RunLimits } from './definition.ts';
 import { ErrorCode } from './errors.ts';
@@ -12,8 +13,11 @@ import {
   HarnessToolsUpdate,
   ModelRequestRecord,
   PermissionMode,
+  PermissionModeSource,
   ProviderPayloadRecord,
+  ResolvedPermissionMode,
   SentAttachments,
+  ToolDescriptor,
 } from './harness.ts';
 import { Identifier, SchemaVersion } from './ids.ts';
 import { BinaryArtifact, ImageGenerationProfile } from './media-artifact.ts';
@@ -21,10 +25,13 @@ import { MeetingReadPath, MeetingRunOrigin } from './meeting.ts';
 import { MeetingHandoffOrigin } from './meeting-handoff.ts';
 import { PreviewControlReleased, PreviewControlTaken } from './preview-control.ts';
 import { ProviderHandoffMetadata } from './provider-portability.ts';
+import { QueuedDirectiveSource } from './queue-steering.ts';
 import { ReasoningCapabilities, ReasoningLevel, ReasoningResolution } from './reasoning.ts';
 import { DesignReviewEvidence, ReviewIssue } from './review.ts';
 import { RecipeStopReason } from './review-recipe.ts';
+import { RecoveryDecision, RecoveryOf } from './run-recovery.ts';
 import { ResumedFrom, RuntimeCheckpointRecord, RuntimeFiles } from './runtime-checkpoints.ts';
+import { ScheduledRunOrigin } from './schedules.ts';
 import { SecretRequest, SecretResponseRecord } from './secret-requests.ts';
 import { BranchedFrom, ContinuedConversation } from './session-continuity.ts';
 import { ExecutionActivity, ExecutionStatus, ReviewVerdict, RunStatus } from './states.ts';
@@ -101,7 +108,8 @@ export const MAX_FORK_SOURCES = 200;
 export const RunStarted = event(
   'run.started',
   z.strictObject({
-    permissionMode: PermissionMode.optional(),
+    permissionMode: PermissionMode,
+    permissionModeSource: PermissionModeSource,
     trustedCheckFingerprints: z.array(ContentHash).optional(),
     imageProfiles: z.record(Identifier, ImageGenerationProfile).optional(),
     corralId: Identifier,
@@ -109,6 +117,7 @@ export const RunStarted = event(
     inputHash: Sha256Hex,
     mode: z.enum(['mock', 'live']),
     modelProfiles: z.array(ModelProfileSnapshot),
+    recoveryOf: RecoveryOf.optional(),
     resumedFrom: ResumedFrom.optional(),
     branchedFrom: BranchedFrom.optional(),
     limits: RunLimits,
@@ -140,13 +149,32 @@ export const RunStarted = event(
     /** the meeting answer this Run is; such Runs have no Corral usage limits. */
     meeting: MeetingRunOrigin.optional(),
     meetingHandoff: MeetingHandoffOrigin.optional(),
+    scheduledOccurrence: ScheduledRunOrigin.optional(),
     aside: z.literal(true).optional(),
   }),
 );
 export const RunStateChanged = event(
   'run.state_changed',
-  z.strictObject({ from: RunStatus, to: RunStatus, reasonCode: z.string().min(1) }),
+  z.strictObject({
+    from: RunStatus,
+    to: RunStatus,
+    defaultEventId: Identifier.optional(),
+    reasonCode: z.union([
+      z.enum([
+        'router_unresolved',
+        'join_conflict',
+        'join_seal_unconfirmed',
+        'join_apply_unconfirmed',
+        'check_unverified',
+        'review_unverified',
+        'criteria_unverified',
+        'required_task_stopped',
+      ]),
+      z.string().min(1),
+    ]),
+  }),
 );
+export const RunRecoveryDecided = event('run.recovery_decided', RecoveryDecision);
 export const RunInterrupted = event(
   'run.interrupted',
   z.strictObject({ previousStatus: RunStatus, backendSessionId: Identifier }),
@@ -221,7 +249,11 @@ export const TaskCreated = event(
 );
 export const TaskAttemptAssigned = event(
   'task.attempt_assigned',
-  z.strictObject({ taskId: Identifier, executionId: Identifier, attemptNo: z.int().min(1) }),
+  z.strictObject({
+    taskId: Identifier,
+    executionId: Identifier,
+    attemptNo: z.int().min(1),
+  }),
 );
 export const TaskSubmitted = event(
   'task.submitted',
@@ -231,16 +263,6 @@ export const TaskCompleted = event(
   'task.completed',
   z.strictObject({ taskId: Identifier, completionEvidence: z.string().min(1) }),
 );
-export const TaskBlocked = event(
-  'task.blocked',
-  z.strictObject({
-    taskId: Identifier,
-    cause: z.string().min(1),
-    requiredUserAction: z.enum(['restart_or_cancel', 'approve', 'none']),
-  }),
-);
-
-// ── collaboration ────────────────────────────────────────────────────────────
 export const QuestionCreated = event(
   'message.question_created',
   z.strictObject({
@@ -317,6 +339,7 @@ export const ArtifactRead = event(
 export const ReviewRecorded = event(
   'review.recorded',
   z.strictObject({
+    valid: z.boolean().optional(),
     reviewVersionId: Identifier,
     targetVersionId: Identifier,
     criteriaVersionId: Identifier,
@@ -444,6 +467,13 @@ export const ApprovalRequested = event(
     criteriaVersionId: Identifier.nullable(),
     tool: z
       .strictObject({
+        restorePointUnavailable: RestorePointUnavailable.optional(),
+        allowScopes: z
+          .union([
+            z.tuple([z.literal('once')]),
+            z.tuple([z.literal('once'), z.literal('conversation')]),
+          ])
+          .optional(),
         purpose: z.enum(['check', 'lsp', 'tool', 'secret']).optional(),
         executionId: Identifier,
         attemptNo: z.int().min(1),
@@ -451,10 +481,6 @@ export const ApprovalRequested = event(
         toolCallId: Identifier,
         bodyRef: Identifier,
         fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-        /**
-         * The key "allow for this run" matches a later call by, when it is not `fingerprint`: a
-         * command's launch under the same tool and policy, without its call and working tree.
-         */
         grantFingerprint: ContentHash.optional(),
         targetTree: z
           .string()
@@ -462,6 +488,13 @@ export const ApprovalRequested = event(
           .optional(),
         deadline: z.iso.datetime(),
       })
+      .refine(
+        (tool) =>
+          !tool.restorePointUnavailable ||
+          ((tool.purpose === 'tool' || tool.purpose === 'secret') &&
+            tool.allowScopes?.length === 1 &&
+            tool.grantFingerprint === undefined),
+      )
       .refine(
         (tool) =>
           tool.purpose === 'secret'
@@ -488,15 +521,18 @@ export const ApprovalResolved = event(
     decision: z.enum(['approve', 'reject']),
     actor: Identifier,
     subjectVersionIds: Ids,
-    /**
-     * Why the runtime closed it: stopped, timed out or its execution ended (rejected), or a waiting
-     * tool call covered by another approval of the Run for the run (approved).
-     */
-    reason: z.enum(['cancelled', 'timeout', 'execution_ended', 'allowed_for_run']).optional(),
+    reason: z
+      .enum([
+        'cancelled',
+        'timeout',
+        'execution_ended',
+        'allowed_for_run',
+        'allowed_for_conversation',
+      ])
+      .optional(),
     /** The route a person picked when approving a `route` approval. */
     routeId: Identifier.optional(),
-    /** How far an approved tool call reaches: this call, or also the Run's same-fingerprint calls. */
-    scope: z.enum(['once', 'run']).optional(),
+    scope: z.enum(['once', 'conversation', 'run']).optional(),
   }),
 );
 /** A Join let one path continue; `any` names the steps of the branches it stopped. */
@@ -510,6 +546,117 @@ export const WorkflowJoined = event(
     iterationId: Identifier.nullable(),
     cancelledNodeIds: z.array(Identifier).max(1000),
   }),
+);
+const defaultScope = {
+  activationId: Identifier,
+  nodeId: Identifier,
+  iterationId: Identifier.nullable(),
+  splitActivationId: Identifier.nullable(),
+  armIndex: z.int().nonnegative().nullable(),
+  attemptNo: z.int().positive().nullable(),
+  controlRevision: Count,
+  evidenceRefs: z
+    .array(
+      z.strictObject({
+        kind: z.enum([
+          'artifact',
+          'review',
+          'check',
+          'check_result',
+          'criteria_before',
+          'criteria_after',
+        ]),
+        id: Identifier,
+      }),
+    )
+    .max(1000),
+};
+const joinDefault = {
+  ...defaultScope,
+  site: z.literal('isolated_join'),
+  splitActivationId: Identifier,
+  operationId: Identifier,
+  mergeStatus: z.enum(['clean', 'conflict', 'indeterminate']),
+  applyState: z.enum(['applied', 'partial', 'uncertain', 'refused', 'not_attempted']),
+  beforeCheckpointId: Identifier.nullable(),
+  mergedTreeHash: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .nullable(),
+  recoverableArms: z.array(
+    z.strictObject({
+      armIndex: Count,
+      treeHash: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    }),
+  ),
+  winningArmIndex: Count.nullable(),
+};
+export const WorkflowDefaultSelected = event(
+  'workflow.default_selected',
+  z.union([
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('router'),
+      reasonCode: z.literal('router_unresolved'),
+      action: z.literal('stop_branch'),
+      connectedRouteIds: Ids,
+    }),
+    z.strictObject({
+      ...joinDefault,
+      reasonCode: z.literal('join_applied'),
+      action: z.literal('apply_and_continue'),
+      applyState: z.literal('applied'),
+    }),
+    z.strictObject({
+      ...joinDefault,
+      reasonCode: z.enum(['join_conflict', 'join_seal_unconfirmed', 'join_apply_unconfirmed']),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('check'),
+      reasonCode: z.literal('check_unverified'),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('review'),
+      reasonCode: z.literal('review_recheck_once'),
+      action: z.literal('take_revise'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('review'),
+      reasonCode: z.literal('review_unverified'),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('criteria'),
+      reasonCode: z.literal('criteria_recheck_once'),
+      action: z.literal('take_revise'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('criteria'),
+      reasonCode: z.literal('criteria_unverified'),
+      action: z.literal('stop_branch'),
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('required_task'),
+      reasonCode: z.literal('required_child_cancelled'),
+      action: z.literal('return_cancelled'),
+      confirmationEventId: Identifier,
+    }),
+    z.strictObject({
+      ...defaultScope,
+      site: z.literal('required_task'),
+      reasonCode: z.literal('required_task_stopped'),
+      action: z.literal('stop_branch'),
+      confirmationEventId: Identifier,
+    }),
+  ]),
 );
 export const WorkflowBranchSelected = event(
   'workflow.branch_selected',
@@ -530,6 +677,8 @@ export const WorkflowBranchSelected = event(
         'review_checks_failed',
         'criteria_changed',
         'inconclusive_review_approval',
+        'review_recheck_once',
+        'criteria_recheck_once',
         'external_policy',
         'model_route',
         'human_route',
@@ -575,6 +724,7 @@ export const DirectiveAccepted = event(
     delivery: z.enum(['next_request', 'interrupt']),
     /** Who made it: the person or an accepted advice (features/reins.md). */
     origin: DirectiveOrigin,
+    queueEntry: QueuedDirectiveSource.optional(),
     attachments: TextAttachments.optional(),
   }),
 );
@@ -584,6 +734,14 @@ export const DirectiveAttached = event(
     directiveId: Identifier,
     contextSnapshotId: Identifier,
     modelCallId: Identifier,
+  }),
+);
+export const DirectiveRequeued = event(
+  'directive.requeued',
+  z.strictObject({
+    directiveId: Identifier,
+    modelCallId: Identifier,
+    interruptDirectiveId: Identifier,
   }),
 );
 export const DirectiveDispatched = event(
@@ -720,25 +878,116 @@ export const ToolAllowed = event(
       .optional(),
   }),
 );
+export const ToolRuleMatch = z.strictObject({
+  policyIndex: z.int().nonnegative(),
+  ruleIndex: z.int().nonnegative(),
+  displayText: z.string().min(1).max(200).optional(),
+});
+export type ToolRuleMatch = z.infer<typeof ToolRuleMatch>;
+export const ToolGrantTarget = z.strictObject({
+  tool: ToolDescriptor.shape.name,
+  kind: z.enum([
+    'execution',
+    'worktree',
+    'project_folder',
+    'preview',
+    'project_tool',
+    'image_profile',
+    'artifact',
+  ]),
+  id: Identifier,
+  name: z.string().min(1).max(200).optional(),
+  argumentsHash: ContentHash,
+});
+export type ToolGrantTarget = z.infer<typeof ToolGrantTarget>;
+export const ConversationGrant = z.strictObject({
+  originRunId: Identifier,
+  approvalId: Identifier,
+  fingerprint: ContentHash,
+  target: ToolGrantTarget,
+  summary: z.string().min(1).max(200),
+  grantedAt: z.iso.datetime(),
+});
+export type ConversationGrant = z.infer<typeof ConversationGrant>;
+export const ExecutionContentEvidence = z.strictObject({
+  source: z.enum(['repository', 'personal']),
+  digest: ContentHash,
+  reviewRef: Identifier,
+});
+export type ExecutionContentEvidence = z.infer<typeof ExecutionContentEvidence>;
+const policyBasis = ResolvedPermissionMode.extend({
+  policyVersion: z.enum(['role-allowlist@1', 'role-allowlist@2']),
+  harness: z
+    .strictObject({ snapshotHash: ContentHash, policyRevision: z.int().positive() })
+    .optional(),
+});
+export const ToolGrantBasis = z.discriminatedUnion('kind', [
+  policyBasis.extend({ kind: z.literal('mode') }),
+  policyBasis.extend({ kind: z.literal('rule'), matches: z.array(ToolRuleMatch).min(1) }),
+  policyBasis.extend({ kind: z.literal('trust') }),
+]);
+export type ToolGrantBasis = z.infer<typeof ToolGrantBasis>;
 const authorization = z.strictObject({
   executionId: Identifier,
+  attemptNo: z.int().positive(),
   toolCallId: Identifier,
   fingerprint: ContentHash,
+  target: ToolGrantTarget,
+  contentEvidence: ExecutionContentEvidence.optional(),
 });
 export const ToolAuthorized = event(
   'tool.authorized',
   z.union([
-    authorization.extend({ approvalId: Identifier }),
     authorization.extend({
-      mode: z.literal('accept_checks'),
+      approvalId: Identifier,
+      basis: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.enum(['approval', 'run_grant']) }),
+        z.strictObject({ kind: z.literal('conversation_grant'), originRunId: Identifier }),
+      ]),
+    }),
+    authorization.extend({
+      basis: ToolGrantBasis,
       configRevision: z.int().positive().optional(),
-      targetLease: Identifier,
+      targetLease: Identifier.optional(),
     }),
   ]),
 );
+const commonToolReasons = [
+  'tool_refused',
+  'tool_target_changed',
+  'tool_capacity',
+  'tool_cancelled',
+  'tool_timeout',
+  'tool_failed',
+] as const;
+export const ToolBlockedReason = z.enum([
+  ...commonToolReasons,
+  'policy_denied',
+  'approval_declined',
+  'mode_restricted',
+  'trust_required',
+  'invalid_arguments',
+]);
+export type ToolBlockedReason = z.infer<typeof ToolBlockedReason>;
+export const ToolFinishedReason = z.enum([
+  ...commonToolReasons,
+  'input_refused',
+  'input_response_failed',
+  'input_cancelled',
+  'input_timeout',
+  'check_not_started',
+  'check_capacity',
+  'termination_unconfirmed',
+]);
+export type ToolFinishedReason = z.infer<typeof ToolFinishedReason>;
 export const ToolBlocked = event(
   'tool.blocked',
-  z.strictObject({ executionId: Identifier, toolCallId: Identifier, reason: z.string().min(1) }),
+  z.strictObject({
+    executionId: Identifier,
+    toolCallId: Identifier,
+    reason: z.string().min(1),
+    errorCode: ErrorCode.optional(),
+  }),
 );
 export const ToolStarted = event(
   'tool.started',
@@ -980,6 +1229,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   RunStarted,
   RunStateChanged,
   RunInterrupted,
+  RunRecoveryDecided,
   ExecutionCreated,
   ExecutionStateChanged,
   ExecutionSettled,
@@ -987,7 +1237,6 @@ export const RunEvent = z.discriminatedUnion('type', [
   TaskAttemptAssigned,
   TaskSubmitted,
   TaskCompleted,
-  TaskBlocked,
   QuestionCreated,
   AnswerCommitted,
   MessageClosed,
@@ -1007,6 +1256,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   BreakpointsChanged,
   DirectiveAccepted,
   DirectiveAttached,
+  DirectiveRequeued,
   DirectiveDispatched,
   DirectiveUndelivered,
   AdviceAdmitted,
@@ -1034,6 +1284,7 @@ export const RunEvent = z.discriminatedUnion('type', [
   event('preview.control_released', PreviewControlReleased),
   OutputFinalized,
   WorkflowBranchSelected,
+  WorkflowDefaultSelected,
   WorkflowJoined,
 ]);
 export type RunEvent = z.infer<typeof RunEvent>;

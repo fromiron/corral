@@ -79,6 +79,29 @@ function fixture() {
   return { root, git, topic };
 }
 
+it('a reviewed clean merge commits the pinned branch in the start command', async () => {
+  const f = fixture();
+  f.git('switch', '-qc', 'clean', 'main~1');
+  writeFileSync(join(f.root, 'clean.txt'), 'clean topic\n');
+  f.git('add', 'clean.txt');
+  f.git('commit', '-qm', 'clean topic');
+  const branchCommit = f.git('rev-parse', 'HEAD');
+  f.git('switch', '-q', 'main');
+  f.git('config', 'branch.main.mergeOptions', '--no-gpg-sign');
+  const key = join(f.root, '.git', 'merge-signer');
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key]);
+  const initial = await readGitSequence(f.root);
+  const plan = await planGitSequence(
+    f.root,
+    { ...basis(initial), kind: 'merge', branch: 'clean', branchCommit, runHooks: false },
+    { ...identity, 'commit.gpgsign': 'true', 'gpg.format': 'ssh', 'user.signingkey': key },
+  );
+  expect((await startGitSequence(f.root, plan.plan, timers).done).code).toBe(0);
+  expect((await readGitSequence(f.root)).sequence).toBeNull();
+  expect(f.git('show', '-s', '--format=%P', 'HEAD')).toBe(`${initial.head} ${branchCommit}`);
+  expect(f.git('cat-file', '-p', 'HEAD')).toMatch(/^gpgsig /m);
+});
+
 it('local merge exposes three sides and continues only after explicit resolution', async () => {
   const f = fixture();
   const initial = await readGitSequence(f.root);

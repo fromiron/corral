@@ -76,6 +76,11 @@ function runRedactStep(
 export function redactCredentialsMap(raw: string, preserveLines = false) {
   const credentialMask = '[credential redacted]';
   let segments: RedactSegment[] = raw ? [{ text: raw, rawStart: 0 }] : [];
+  segments = runRedactStep(segments, /\b(https?:(?:\\?\/){1,2})[^\s\\/?#<>"`]*@/giu, (match) => ({
+    start: match.index + match[1]!.length,
+    end: match.index + match[0].length - 1,
+    replacement: '[redacted]',
+  }));
   segments = runRedactStep(segments, /(bearer\s+)[\w.+/=-]+/gi, (match) => ({
     start: match.index + (match[1]?.length ?? 0),
     end: match.index + match[0].length,

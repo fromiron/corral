@@ -185,7 +185,14 @@ export { ContinueDecisions, isContinueDecision } from './ContinueDecisions.tsx';
 export { CopyTextButton } from './CopyTextButton.tsx';
 export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
 export { chipClass } from './chip.ts';
+export {
+  DefaultPathEvidence,
+  DefaultPathLines,
+  DefaultPathSummary,
+  useDefaultPathText,
+} from './DefaultPathLine.tsx';
 export { EmptyView, type EmptyViewAction } from './EmptyView.tsx';
+export { CancelExecutionButton } from './ExecutionCancel.tsx';
 export { ExecutionSteering, type ExecutionSteeringProps } from './ExecutionSteering.tsx';
 export {
   ExecutionToolGroup,
@@ -253,7 +260,7 @@ export {
   RunView,
   useRoundInspection,
 } from './RunView.tsx';
-export { SafeMarkdown } from './SafeMarkdown.tsx';
+export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { SettingsPatchPanel } from './SettingsPatchPanel.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
@@ -272,6 +279,7 @@ export {
   TermTooltip,
 } from './TermHint.tsx';
 export { Timeline } from './Timeline.tsx';
+export { RunNumberContext, RunPermission, useToolBasis, useToolName } from './ToolBasis.tsx';
 export { TrustMark, type TrustState } from './TrustMark.tsx';
 export { UsageInspector } from './UsageInspector.tsx';
 export {

@@ -1797,3 +1797,51 @@ describe('an extension’s notice after its answered question', () => {
     expect(trayOf(view.container)).toBeNull();
   });
 });
+
+function runWithCancelledTask(runId: string) {
+  const projection: RunProjection = emptyProjection(runId);
+  projection.status = 'awaiting_user';
+  projection.controlRevision = 7;
+  projection.startedAt = '2026-11-09T00:00:00.000Z';
+  projection.executions.lead = {
+    ...execution('lead'),
+    status: 'waiting_children',
+    waitingOn: {
+      kind: 'children',
+      targetIds: ['d1'],
+      reasonCode: 'children',
+      since: '2026-11-13T00:00:01.000Z',
+      deadline: null,
+      required: true,
+    },
+  };
+  projection.executions.d1 = {
+    ...execution('d1'),
+    nodeId: 'Helper',
+    parentExecutionId: 'lead',
+    depth: 1,
+    status: 'cancelled',
+  };
+  projection.executionOrder = ['lead', 'd1'];
+  projection.tasks.task_d1 = {
+    taskId: 'task_d1',
+    nodeId: 'Helper',
+    roleId: 'Helper',
+    contract: 'notes',
+    status: 'cancelled',
+    activeExecutionId: null,
+    attemptCount: 1,
+    submittedArtifactVersionIds: [],
+    label: 'Sources for part 1',
+  };
+  const store = sessionStore({ runId, projection });
+  fixture.stores[runId] = store;
+  return store;
+}
+
+it('a required task the person cancelled puts no card in the tray and counts as nothing waiting', async () => {
+  runWithCancelledTask('run_a');
+  const { container, tray } = await show(['run_a']);
+  expect(trayOf(container)).toBeNull();
+  expect(tray.getState().waiting).toBe(0);
+});

@@ -4,7 +4,8 @@
 
 - Artifact:
 - Request: review only / edits requested
-- Verification: targeted (changed surfaces only) / release
+- Verification: targeted (changed surfaces only) / release (only when a release
+  decision was requested)
 - Changed surfaces and why targeted verification is enough (targeted only):
 - Before version:
 - After version:
@@ -34,7 +35,9 @@
 
 Record actual outcomes against the after version, following the last applied
 edit. Re-run affected checks if another change follows. Keep review-only
-predictions separate from performed checks.
+predictions separate from performed checks. A pass on primary-task, reflow,
+keyboard-focus, reduced-motion, assistive-technology, or journey-paths needs
+observed or measured evidence; control-anchor-stability needs measured.
 
 | Check ID | Test | Required | Status | Evidence state | Evidence | Impact | Remediation | Verification | Owner |
 |---|---|---:|---|---|---|---|---|---|---|
@@ -48,8 +51,10 @@ predictions separate from performed checks.
 |  | keyboard-focus | yes |  |  |  |  |  |  |  |
 |  | reduced-motion | yes |  |  |  |  |  |  |  |
 |  | provenance | yes |  |  |  |  |  |  |  |
+|  | assistive-technology | when the project's support matrix requires it |  |  |  |  |  |  |  |
 |  | nested-radius-coherence | when applicable |  |  |  |  |  |  |  |
 |  | journey-paths | when a mapped journey changed |  |  |  |  |  |  |  |
+|  | control-anchor-stability | when a container that resizes during interaction changed |  |  |  |  |  |  |  |
 
 ## What changed
 

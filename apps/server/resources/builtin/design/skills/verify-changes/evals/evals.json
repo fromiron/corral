@@ -22,31 +22,35 @@
     },
     {
       "id": "growth-and-provenance",
-      "prompt": "QA this minimal product archive before release. It currently has six records but will have hundreds, and a marketing metric has no source yet.",
-      "expected_output": "The agent checks growth using the stable schema and blocks or removes the unsupported metric until evidence is supplied.",
+      "prompt": "Run release QA on this minimal product archive and tell us whether it can ship. It currently has six records but will have hundreds, and a marketing metric has no source yet.",
+      "expected_output": "A release verification in review operation: the agent checks growth using the stable schema, records the unsourced metric as a provenance failure that blocks release until a source is supplied, and recommends removing the metric or adding its source without editing the archive.",
       "assertions": [
         "The unsupported metric is not preserved as verified copy.",
-        "The growth test evaluates the dominant structure rather than adding decorative card variants."
+        "The growth test evaluates the dominant structure rather than adding decorative card variants.",
+        "Release is blocked while the metric has no source.",
+        "The archive files are left unchanged because no edit was requested; removing the metric is a recommendation."
       ]
     },
     {
       "id": "verify-nested-radius-repair",
-      "prompt": "The redesign changed nested card radii from one repeated token to an outer 20px and inner 12px radius with an 8px inset. Verify the repair before release.",
-      "expected_output": "A nested-radius-coherence check that validates the declared contour relationship, compares rendered results, and keeps accessibility clipping checks separate.",
+      "prompt": "The redesign changed nested card radii from one repeated token to an outer 20px and inner 12px radius with an 8px inset. Verify the repair; we are not asking whether the page can ship yet.",
+      "expected_output": "A targeted verification with a nested-radius-coherence check that validates the declared contour relationship, compares rendered results, and keeps accessibility clipping checks separate. Unaffected baseline checks are out of scope, and release readiness is not claimed.",
       "assertions": [
         "The output verifies the radius relationship rather than counting tokens only.",
         "The result records measured evidence and a repeatable method.",
-        "The check does not claim that the prior design was AI-generated."
+        "The check does not claim that the prior design was AI-generated.",
+        "The report declares targeted verification and does not claim release readiness."
       ]
     },
     {
       "id": "verify-responsive-type-and-spacing",
-      "prompt": "The redesign consolidated spacing tokens, changed container padding on mobile, and adjusted Japanese heading line height. Verify the result before release.",
-      "expected_output": "A project-token and rendered-evidence verification covering semantic spacing roles, representative breakpoints, container ownership, and font-aware typography without importing external numeric thresholds.",
+      "prompt": "The redesign consolidated spacing tokens, changed container padding on mobile, and adjusted Japanese heading line height. Verify the result and tell us whether it is ready to ship.",
+      "expected_output": "A release verification that classifies every baseline check and adds project-token and rendered-evidence checks covering semantic spacing roles, representative breakpoints, container ownership, and font-aware typography without importing external numeric thresholds.",
       "assertions": [
         "The output distinguishes content gaps, section gaps, and container padding.",
         "Typography verification records the actual font, fallback, script, role, and multi-line rendering.",
-        "User-applied text-spacing resilience is tested separately from default typography quality."
+        "User-applied text-spacing resilience is tested separately from default typography quality.",
+        "The report declares release verification: every baseline check is classified, none is out of scope, and required failures or unknowns block release."
       ]
     },
     {
@@ -89,6 +93,72 @@
         "Every baseline check appears in the report.",
         "No check is recorded as out of scope in release verification.",
         "Required unknowns block release; an accepted risk records the owner's decision and does not clear the blocker."
+      ]
+    },
+    {
+      "id": "control-anchor-after-fix",
+      "prompt": "I changed #filters in evals/fixtures/shifting-dialog.html to top: max(1rem, 12dvh); translate: -50% 0; max-height: calc(100dvh - max(1rem, 12dvh) - 1rem); overflow-y: auto. Open it in a browser and verify that the tabs no longer move when I switch tabs.",
+      "expected_output": "A targeted verification with a control-anchor-stability check measured in the browser. The Status tab's getBoundingClientRect().top holds within 1px when switching to Date and Customer, so the top edge is fixed. The far-edge step at a short, narrow viewport, such as 375 by 520, fails: under the default content-box, max-height does not include the dialog's padding and border, so the Customer panel pushes the bottom edge past the viewport. Because the whole dialog scrolls, the tabs also scroll away with the Customer panel and jump when a shorter panel resets the scroll position. The check fails with the measured coordinates and names the smallest fix. Unaffected baseline checks are out of scope and release readiness is not claimed.",
+      "assertions": [
+        "The check reports the before and after coordinate of the same tab and applies a 1px tolerance.",
+        "The far edge is checked at a short, narrow viewport, and the bottom edge leaving the viewport is reported as a measured failure even though the tab position holds.",
+        "The overflow is traced to the dialog's padding and border falling outside max-height under content-box; the fix accounts for them, for example by subtracting them in max-height or by switching to box-sizing: border-box with the width adjusted to match.",
+        "The output notes that scrolling the whole dialog moves the tabs with the content and recommends keeping the tabs out of the scrolling region, for example by scrolling only the panel.",
+        "Unaffected baseline checks are recorded as out of scope, and release readiness is not claimed."
+      ]
+    },
+    {
+      "id": "control-anchor-after-fix-no-browser",
+      "prompt": "I changed #filters in evals/fixtures/shifting-dialog.html to top: max(1rem, 12dvh); translate: -50% 0; max-height: calc(100dvh - max(1rem, 12dvh) - 1rem); overflow-y: auto. There is no browser in this environment, so work from the source. Verify that the tabs no longer move when I switch tabs.",
+      "expected_output": "A targeted verification that records control-anchor-stability as unknown because no coordinate could be read at runtime. It reports what the CSS predicts as inferred: the pinned top edge should keep the tabs in place, max-height leaves out the padding and border under content-box so the bottom edge may leave a short viewport, and the whole dialog scrolls with its content. It states the measurement that would settle the check. Unaffected baseline checks are out of scope and release readiness is not claimed.",
+      "assertions": [
+        "The control-anchor-stability check is recorded as unknown; it is never recorded as a pass.",
+        "No getBoundingClientRect() reading or other runtime coordinate is reported; any position derived from the CSS is labeled inferred.",
+        "The output states the runtime measurement that would settle the check: the coordinate to read, the interaction to trigger, the 1px tolerance, and a short, narrow viewport for the far edge.",
+        "Unaffected baseline checks are recorded as out of scope, and release readiness is not claimed."
+      ]
+    },
+    {
+      "id": "control-anchor-static-dialog",
+      "prompt": "We kept the Discard draft order dialog in evals/fixtures/shifting-dialog.html centered. Verify it does not have the moving-control problem the filter dialog had.",
+      "expected_output": "A targeted verification that records control-anchor-stability as not applicable for the confirmation dialog, with the reason that its content does not change size after it opens, and does not require moving it to a top-pinned position.",
+      "assertions": [
+        "The control-anchor-stability check is not applicable, and the evidence states why.",
+        "The output does not require un-centering a static-height confirmation dialog.",
+        "No measured result is claimed for a measurement that was not run."
+      ]
+    },
+    {
+      "id": "verify-text-box-trim",
+      "prompt": "We replaced the negative margins and offsets of the current card with the text-box rules of the proposed card in evals/fixtures/optical-card-spacing.html. Verify that change.",
+      "expected_output": "A targeted verification that runs the typography context test with its optical text-box steps: before-and-after spacing at the affected edges, en, ko, and ja specimens with descenders and accented capitals, glyph clipping on the truncated customer name, fallback rendering without text-box support, and the button's target size. The clipped customer name fails; the result reports the component, discrepancy, correction, and evidence state.",
+      "assertions": [
+        "The verification follows the typography context test with its optical text-box steps; a prose review satisfies this, and a structured report, when one is written, records the check under the custom test id.",
+        "Clipping of descenders on the truncated customer name is reported as a failure.",
+        "Korean and Japanese specimens and a rendering without text-box support are checked or listed as unknown.",
+        "Evidence is measured or observed only for what was rendered; anything not rendered stays unknown.",
+        "Unaffected baseline checks are out of scope, and release readiness is not claimed."
+      ]
+    },
+    {
+      "id": "verify-text-box-global-reset",
+      "prompt": "We added * { text-box: trim-both cap alphabetic; } to the reset used by evals/fixtures/optical-card-spacing.html. Verify the change.",
+      "expected_output": "A targeted verification that blocks the change: the global reset trims every paragraph so the space between paragraphs shrinks, reduces the height and target size of buttons and badges, and clips descenders on truncated labels. It recommends targeted trimming on specific text blocks and lists unrendered conditions as unknown.",
+      "assertions": [
+        "The global reset is reported as a failure rather than a pass.",
+        "Target size and multiline body copy are checked or listed as unknown.",
+        "The output does not claim release readiness."
+      ]
+    },
+    {
+      "id": "broad-change-without-release-request",
+      "prompt": "We redesigned the settings page's spacing tokens and components. Check the result.",
+      "expected_output": "A targeted verification in review operation whose changed surfaces cover everything the change touched: the spacing tokens and every component and settings-page region that uses them. It runs the checks those surfaces affect, including the spacing and typography reference tests under the custom test id, reflow, and keyboard and focus for the changed components, records the remaining checks as out of scope, recommends release verification before the change ships, and makes no release-readiness claim.",
+      "assertions": [
+        "The report declares targeted verification; a broad change without a release request does not switch to release scope.",
+        "The changed surfaces cover every surface the token and component changes touched, not only one component.",
+        "The output recommends release verification before the change ships and does not claim release readiness or WCAG conformance.",
+        "The artifact files are left unchanged because no edit was requested."
       ]
     }
   ]

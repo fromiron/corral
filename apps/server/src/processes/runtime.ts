@@ -45,6 +45,7 @@ export type OwnedCommandInput<Owner extends { sessionId: string } = CommandOwner
 };
 export type OwnedCommandReport = CommandReport & {
   state: Exclude<CommandReport['state'], 'running'>;
+  startFailure?: 'capacity';
 };
 type Operation<Owner extends { sessionId: string }> = {
   started: Promise<boolean>;
@@ -100,6 +101,8 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     cancellation: ToolCancellation,
     observe?: () => CandidateOutput,
     secret?: OneShotCommandEnvironment & { revalidate: () => Promise<void> },
+    authorizeDispatch?: () => void,
+    prepareDispatch?: () => Promise<() => void>,
   ) {
     const key = JSON.stringify([input, Boolean(secret)]);
     const existing = this.operations.get(input.operationId);
@@ -140,6 +143,8 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       cancellation,
       secret ? undefined : observe,
       secret,
+      authorizeDispatch,
+      prepareDispatch,
     ).then(
       (report) => {
         operation.report = report;
@@ -232,6 +237,8 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     cancellation: ToolCancellation,
     observe?: () => CandidateOutput,
     secret?: OneShotCommandEnvironment & { revalidate: () => Promise<void> },
+    authorizeDispatch?: () => void,
+    prepareDispatch?: () => Promise<() => void>,
   ): Promise<OwnedCommandReport> {
     let candidates: CandidateOutput | undefined;
     const { input, output } = operation;
@@ -242,6 +249,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     let home: string | undefined;
     let cleanupConfirmed = true;
     let failure = false;
+    let capacity = false;
     let off = () => {};
     let cancelDeadline = () => {};
     let cancelWatchdog = () => {};
@@ -265,16 +273,36 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       home = await mkdtemp(join(tmpdir(), 'corral-command-'));
       off = cancellation.onCancel(operation.stop);
       if (secret) await secret.revalidate();
+      const check =
+        prepareDispatch && !cancelled && !cancellation.aborted
+          ? await prepareDispatch()
+          : undefined;
       if (!cancelled && !cancellation.aborted) {
         outcome = await new Promise((resolve) => {
           finish = resolve;
+          const env = {
+            ...(input.ownEnvironment ? {} : commandEnvironment(home as string)),
+            ...input.environment,
+            ...secret?.take(),
+          };
+          try {
+            check?.();
+            authorizeDispatch?.();
+          } catch (error) {
+            if (error instanceof ToolRefusal) throw error;
+            throw new ToolRefusal(
+              'STORAGE_UNAVAILABLE',
+              'Tool authorization could not be recorded',
+            );
+          }
+          if (cancelled || cancellation.aborted) {
+            cancelled = true;
+            resolve({ code: null, signal: null, closed: true });
+            return;
+          }
           child = spawnOwnedProcess(input.command.executable, input.command.args, {
             cwd: directory,
-            env: {
-              ...(input.ownEnvironment ? {} : commandEnvironment(home as string)),
-              ...input.environment,
-              ...secret?.take(),
-            },
+            env,
             shell: false,
             stdio: output ? ['ignore', 'pipe', 'pipe'] : 'ignore',
           });
@@ -310,6 +338,7 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
             Math.max(100, Math.min(input.timeoutMs ?? 120000, 3600000)),
             () => {
               timedOut = true;
+              secret?.onTimeout?.();
               operation.stop();
             },
           );
@@ -322,8 +351,10 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
     } catch (error) {
       failure = true;
       if (!child && error instanceof ToolRefusal) throw error;
-      if (error instanceof HostProcessCapacityError)
+      if (error instanceof HostProcessCapacityError) {
+        capacity = true;
         output?.add('stderr', Buffer.from(error.message));
+      }
       if (child) {
         killProcessGroup(child);
         cleanupConfirmed = false;
@@ -353,7 +384,13 @@ export class CommandRuntime<Owner extends { sessionId: string } = CommandOwner> 
       cleanupConfirmed,
     };
     return output
-      ? { ...result, signal: outcome.signal, timedOut, output: output.finish() }
-      : result;
+      ? {
+          ...result,
+          ...(capacity && authorizeDispatch ? { startFailure: 'capacity' } : {}),
+          signal: outcome.signal,
+          timedOut,
+          output: output.finish(),
+        }
+      : { ...result, ...(capacity && authorizeDispatch ? { startFailure: 'capacity' } : {}) };
   }
 }

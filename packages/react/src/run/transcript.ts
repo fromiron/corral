@@ -5,6 +5,7 @@ import {
   type RunEvent,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
+  type ToolRuleMatch,
 } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection } from '@corral/core';
 import type { StreamText } from './session.ts';
@@ -67,14 +68,10 @@ export type TranscriptEntry =
       resultRef: string | null;
       /** The validated arguments as recorded; large values are already size-and-hash stubs. */
       args: Record<string, unknown>;
-      /** It passed without asking on an earlier approval of this run for the same call. */
-      allowedForRun?: true;
-      modeAuthorization?: {
-        mode: 'accept_checks';
-        fingerprint: string;
-        targetLease: string;
-        configRevision?: number | undefined;
-      };
+      /** What the call was allowed on, when that is not the run's permission mode alone. */
+      basis?: ToolBasis;
+      reviewed?: 'repository' | 'personal';
+      asking?: true;
       intent?: string;
     }
   | {
@@ -113,7 +110,8 @@ export function buildTranscript(
   streams: Record<string, StreamText>,
   executionId: string,
 ): TranscriptEntry[] {
-  if (!projection?.executions[executionId]) return [];
+  const own = projection?.executions[executionId];
+  if (!projection || !own) return [];
   const entries: TranscriptEntry[] = [];
   const tools = new Map<string, Extract<TranscriptEntry, { kind: 'tool' }>>();
   const replies = new Map<string, Extract<TranscriptEntry, { kind: 'reply' }>>();
@@ -173,19 +171,22 @@ export function buildTranscript(
         const stream = streams[call];
         const responseRef = projection.modelCalls[call]?.responseRef;
         const bodyReleased = Boolean(responseRef && !canReadArtifactBody(projection, responseRef));
+        const cut =
+          !projection.modelCalls[call]?.finished &&
+          (TERMINAL_RUN_STATUSES.has(projection.status) ||
+            TERMINAL_EXECUTION_STATUSES.has(own.status));
         const reply = {
           kind: 'reply' as const,
           seq: event.runSeq,
           modelCallId: call,
           no: requests,
           text: bodyReleased ? '' : (stream?.text ?? ''),
-          live:
-            !projection.modelCalls[call]?.finished && !TERMINAL_RUN_STATUSES.has(projection.status),
+          live: !projection.modelCalls[call]?.finished && !cut,
           broken: stream?.broken ?? false,
           bodyReleased,
         };
         replies.set(call, reply);
-        entries.push(reply);
+        if (!cut || reply.text || bodyReleased) entries.push(reply);
         break;
       }
       case 'tool.requested': {
@@ -245,13 +246,37 @@ export function buildTranscript(
   // A call stopped with its scope reads as cancelled everywhere, not as a failure or as running.
   for (const tool of tools.values()) {
     const effectId = projection.toolCalls[tool.toolCallId]?.effectId;
-    if (effectId && projection.effects[effectId]?.outcome === 'cancelled')
+    if (
+      tool.status !== 'blocked' &&
+      effectId &&
+      projection.effects[effectId]?.outcome === 'cancelled'
+    )
       tool.status = 'cancelled';
+  }
+  for (const approval of Object.values(projection.approvals)) {
+    const asked = tools.get(approval.tool?.toolCallId ?? '');
+    if (!asked) continue;
+    if (
+      approval.status === 'pending' &&
+      (asked.status === 'requested' || asked.status === 'allowed')
+    )
+      asked.asking = true;
+    if (
+      approval.status === 'approved' &&
+      approval.scope === 'conversation' &&
+      asked.basis?.kind === 'approval'
+    )
+      asked.basis = { kind: 'approval', scope: 'conversation' };
   }
   return entries;
 }
 
 type ToolEntry = Extract<TranscriptEntry, { kind: 'tool' }>;
+export type ToolBasis =
+  | { kind: 'approval'; scope?: 'conversation' }
+  | { kind: 'run_grant' | 'trust' }
+  | { kind: 'conversation_grant'; originRunId: string }
+  | { kind: 'rule'; matches: ToolRuleMatch[] };
 type ToolUpdate = Extract<
   RunEvent,
   { type: 'tool.allowed' | 'tool.authorized' | 'tool.blocked' | 'tool.started' | 'tool.finished' }
@@ -277,12 +302,15 @@ function updateTool(tool: ToolEntry, event: ToolUpdate): void {
     case 'tool.allowed':
       tool.status = 'allowed';
       return;
-    case 'tool.authorized':
-      if ('mode' in event.payload) {
-        const { mode, fingerprint, targetLease, configRevision } = event.payload;
-        tool.modeAuthorization = { mode, fingerprint, targetLease, configRevision };
-      } else tool.allowedForRun = true;
+    case 'tool.authorized': {
+      const { basis, contentEvidence } = event.payload;
+      if (contentEvidence) tool.reviewed = contentEvidence.source;
+      if (basis.kind === 'conversation_grant')
+        tool.basis = { kind: basis.kind, originRunId: basis.originRunId };
+      else if (basis.kind === 'rule') tool.basis = { kind: basis.kind, matches: basis.matches };
+      else if (basis.kind !== 'mode') tool.basis = { kind: basis.kind };
       return;
+    }
     case 'tool.blocked':
       tool.status = 'blocked';
       tool.detail = event.payload.reason;

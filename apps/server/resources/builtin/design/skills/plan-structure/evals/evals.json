@@ -38,6 +38,51 @@
         "It introduces no invented notice fields or implemented files.",
         "Recommendations include their evidence and a practical verification method."
       ]
+    },
+    {
+      "id": "small-adjustment",
+      "prompt": "Our essay archive already uses a writing index: title, date, and topic rows sorted by date, with a topic filter. Each record also stores an 'updated' date. Add that date to each row and move the topic filter above the list. Don't redo the whole structure.",
+      "expected_output": "The existing writing-index grammar is kept; the adjustment is checked against its organizing key, sequence, and reflow, without a new structure decision file.",
+      "assertions": [
+        "The writing-index grammar is kept rather than chosen again.",
+        "The added field and the moved filter are checked against the organizing key, the content sequence, and the reflow order.",
+        "The output says why the growth test and rejected alternatives were not rerun.",
+        "No full structure-decision JSON is produced, and no record fields beyond the supplied ones are added."
+      ]
+    },
+    {
+      "id": "map-flows-handoff",
+      "prompt": "Plan the structure for a return request in our shop app. Customers pick an order, choose the items and a reason, then confirm. If an item is not eligible for return, they need a way back to choose different items.",
+      "expected_output": "A task-workflow decision whose handoff to map-flows names the task the journey serves and the screens or states the structure implies, leaving transitions, failure, and recovery to map-flows.",
+      "assertions": [
+        "The dominant grammar is task-workflow.",
+        "The handoff to map-flows names the task the journey serves and the screens or states the structure implies.",
+        "The route back from an ineligible item is handed to map-flows as a failure and recovery question rather than solved as page structure.",
+        "No conversion or real-user-behavior claim is made."
+      ]
+    },
+    {
+      "id": "provisional-decision",
+      "prompt": "Pick a structure for our new studio site. We haven't decided who it's mainly for, and so far the only content is a logo and three project names.",
+      "expected_output": "A provisional decision that records the missing primary user as unknown, lists the gaps, and does not fill the structure with placeholder sections.",
+      "assertions": [
+        "The decision is labeled provisional, with status set to provisional when JSON is produced.",
+        "The missing primary user is written as unknown and listed in unknowns rather than guessed.",
+        "No testimonials, statistics, services, or other placeholder sections are added to fill the structure.",
+        "The output says which evidence would let the decision become final."
+      ]
+    },
+    {
+      "id": "data-overview-dashboard",
+      "prompt": "Plan the structure of our support team's weekly operations page. Team leads check whether ticket volume, first-response time, and open backlog changed since last week, then open the tickets behind a change. Our ticket export has created, first-response, and closed timestamps plus team and channel fields.",
+      "expected_output": "A data-overview decision that runs from the leads' question to key figures with their period and source, then a breakdown by the supplied fields, then a detail table of tickets, with alternatives rejected and chart styling left to review-visuals.",
+      "assertions": [
+        "The dominant grammar is data-overview.",
+        "Each key figure names the question it answers, compares this week with last week, and cites the ticket export as its source.",
+        "The content sequence moves from key figures to a breakdown by team or channel and then to a detail table of the tickets behind a change.",
+        "At least two alternatives, such as collection-catalog or task-workflow, are rejected with reasons.",
+        "No metric, target, or field beyond the supplied export is invented, and chart form and color are left to review-visuals."
+      ]
     }
   ]
 }

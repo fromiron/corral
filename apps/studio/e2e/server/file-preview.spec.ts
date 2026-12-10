@@ -237,7 +237,7 @@ test.describe('run-owned previews', () => {
         .click();
       await closePanel(page);
       await page
-        .getByRole('combobox', { name: 'Permissions for next request', exact: true })
+        .getByRole('combobox', { name: 'Permissions in this conversation', exact: true })
         .click();
       await page
         .getByRole('option')

@@ -1,16 +1,25 @@
 import {
+  type AgentRole,
   canonicalJson,
   type EffectiveHarnessSnapshot,
+  type EventPayload,
+  FILE_TOOLS,
   hashlineEffectPaths,
+  Identifier,
   type PermissionMode,
+  type ResolvedPermissionMode,
   ResourcePath,
   type ToolDescriptor,
+  type ToolGrantBasis,
+  type ToolGrantTarget,
   type ToolPermissionPlan,
   type ToolPermissionPolicy,
   type ToolProposal,
+  type ToolRuleMatch,
 } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import type { ConversationGrantKey } from './store/run-store.ts';
 
 const managedEdits = new Set([
   'write_file',
@@ -23,23 +32,51 @@ const managedEdits = new Set([
 export const acceptsOwnedTool = (name: string) =>
   managedEdits.has(name) || ['preview_app', 'preview_action', 'run_check'].includes(name);
 
-/** Additional restrictions only: callers must still enforce role/strict/broker capabilities. */
+const builtInPermissionModes = {
+  worktree: 'auto',
+  direct: 'auto',
+  untrusted: 'legacy',
+  unavailable: 'legacy',
+  pr_review: 'legacy',
+  review_copy: 'legacy',
+  sessionless: 'legacy',
+} as const satisfies Record<string, PermissionMode>;
+
+export interface PermissionDefaults {
+  kind: keyof typeof builtInPermissionModes;
+  conversation?: PermissionMode | null;
+  project?: PermissionMode | null;
+  personal?: PermissionMode | null;
+}
+
+export function resolvePermissionMode(
+  defaults: PermissionDefaults,
+  request?: PermissionMode,
+): ResolvedPermissionMode {
+  if (request) return { mode: request, source: 'request' };
+  if (defaults.conversation) return { mode: defaults.conversation, source: 'conversation' };
+  const builtin = builtInPermissionModes[defaults.kind];
+  if (builtin === 'auto') {
+    if (defaults.project) return { mode: defaults.project, source: 'project' };
+    if (defaults.personal) return { mode: defaults.personal, source: 'personal' };
+  }
+  return { mode: builtin, source: 'builtin' };
+}
+
+type PolicyAction = 'allow' | 'ask' | 'deny';
 export function toolPermission(
   policies: EffectiveHarnessSnapshot['permissionPolicies'],
   proposal: ToolProposal,
   descriptorHash: string | undefined,
-  mode?: PermissionMode,
+  mode: PermissionMode = 'legacy',
   descriptor?: ToolDescriptor,
   target?: 'owned_worktree' | 'registered_preview',
-): 'allow' | 'ask' | 'deny' {
-  if (
-    mode === undefined &&
-    ['generate_image', 'preview_app', 'preview_action'].includes(proposal.name)
-  )
-    mode = 'ask';
-  let result: 'allow' | 'ask' = 'allow';
-  for (const policy of policies ?? []) {
-    const matches = policy.rules.filter(
+): { action: PolicyAction; matches: ToolRuleMatch[]; namedAsk?: true } {
+  const matches: ToolRuleMatch[] = [];
+  let action: PolicyAction = 'allow';
+  let namedAsk = false;
+  for (const [policyIndex, policy] of (policies ?? []).entries()) {
+    const candidates = policy.rules.filter(
       (rule) =>
         rule.tool === proposal.name &&
         (!rule.descriptorHash || rule.descriptorHash === descriptorHash) &&
@@ -48,20 +85,51 @@ export function toolPermission(
         ) &&
         (!rule.path || matchesPathRule(proposal, rule)),
     );
-    if (matches.some((rule) => rule.action === 'deny')) return 'deny';
+    if (candidates.some((rule) => rule.action === 'deny')) return { action: 'deny', matches: [] };
     const specificity = (rule: ToolPermissionPolicy['rules'][number]) =>
       Object.keys(rule.arguments ?? {}).length +
       Number(Boolean(rule.path)) +
       Number(Boolean(rule.descriptorHash));
-    matches.sort(
+    candidates.sort(
       (a, b) =>
         specificity(b) - specificity(a) || Number(b.action === 'ask') - Number(a.action === 'ask'),
     );
-    const action = matches[0]?.action ?? policy.default;
-    if (action === 'deny') return 'deny';
-    if (action === 'ask') result = 'ask';
+    const rule = candidates[0];
+    const result = rule?.action ?? policy.default;
+    if (result === 'deny') return { action: 'deny', matches: [] };
+    if (result === 'ask') action = 'ask';
+    if (rule?.action === 'ask') namedAsk = true;
+    if (rule?.action === 'allow') {
+      const conditions = Object.keys(rule.arguments ?? {})
+        .sort()
+        .map((key) => `${key}=…`);
+      if (rule.path) conditions.push(`${rule.path.argument}^=…`);
+      const displayText = conditions.length ? `${rule.tool}(${conditions.join(', ')})` : rule.tool;
+      matches.push({
+        policyIndex,
+        ruleIndex: policy.rules.indexOf(rule),
+        displayText: displayText.slice(0, 200),
+      });
+    }
   }
-  if (result === 'ask' || mode === undefined || mode === 'auto') return result;
+  return {
+    action: action === 'ask' ? action : modePermission(proposal, mode, descriptor, target),
+    ...(namedAsk ? { namedAsk: true as const } : {}),
+    matches,
+  };
+}
+
+function modePermission(
+  proposal: ToolProposal,
+  mode: PermissionMode,
+  descriptor?: ToolDescriptor,
+  target?: 'owned_worktree' | 'registered_preview',
+): PolicyAction {
+  if (mode === 'auto') return 'allow';
+  if (mode === 'legacy')
+    return ['generate_image', 'preview_app', 'preview_action'].includes(proposal.name)
+      ? 'ask'
+      : 'allow';
   if (mode === 'accept_checks') {
     if (
       acceptsOwnedTool(proposal.name) ||
@@ -85,7 +153,7 @@ export function toolPermission(
       'advise',
     ].includes(proposal.name)
   )
-    return result;
+    return 'allow';
   const processes = [
     'run_command',
     'run_check',
@@ -97,7 +165,7 @@ export function toolPermission(
   if (managedEdits.has(proposal.name)) return mode === 'ask' ? 'ask' : 'allow';
   if (processes.includes(proposal.name) || (descriptor && descriptor.sideEffect !== 'none'))
     return 'ask';
-  return result;
+  return 'allow';
 }
 
 function matchesPathRule(
@@ -108,7 +176,6 @@ function matchesPathRule(
   if (proposal.name !== 'edit_hashline' || rule.path.argument !== 'path')
     return withinPath(proposal.args[rule.path.argument], rule.path.prefix);
   const paths = hashlineEffectPaths(proposal.args);
-  // Ambiguous moves cannot obtain a scoped allow. Denials cannot be escaped by malformed ops.
   if (!paths) return rule.action !== 'allow';
   return rule.action === 'allow'
     ? paths.every((path) => withinPath(path, rule.path!.prefix))
@@ -118,6 +185,132 @@ function matchesPathRule(
 function withinPath(value: unknown, prefix: string): boolean {
   const path = ResourcePath.safeParse(value);
   return path.success && (path.data === prefix || path.data.startsWith(`${prefix}/`));
+}
+
+export type ToolApprovalGrant = {
+  approvalId: string;
+  fingerprint: string;
+} & (
+  | { kind: 'approval'; conversation?: ConversationGrantKey; summary?: string }
+  | { kind: 'conversation_grant'; originRunId: string; conversation: ConversationGrantKey }
+);
+
+export function grantPolicyIdentity(
+  harness: EffectiveHarnessSnapshot | null | undefined,
+  role: AgentRole,
+) {
+  return hash({
+    work: role.allowedWorkTools,
+    collaboration: role.allowedCollaborationTools,
+    external: role.externalAgentId ?? null,
+    mcp: role.mcpTools ?? [],
+    policy: harness?.policy ?? null,
+    rules: harness?.permissionPolicies ?? [],
+    layers: harness?.layers ?? harness?.binding ?? null,
+    allowedTools: harness?.allowedTools ?? [],
+    descriptors: harness?.tools ?? [],
+    resources: harness?.resources.filter((resource) => resource.kind === 'extension') ?? [],
+    projectTools: harness?.projectTools ?? null,
+  });
+}
+export interface DispatchTarget {
+  kind: ToolGrantTarget['kind'];
+  id: string;
+  name?: string;
+  targetLease?: string;
+  configRevision?: number;
+  fingerprint?: string;
+  trusted?: boolean;
+  matches?: ToolRuleMatch[];
+  approval?: ToolApprovalGrant;
+}
+export const brokerFileTool = (name: string) =>
+  (FILE_TOOLS as readonly string[]).includes(name) ||
+  ['edit', 'write', 'read_hashline', 'edit_hashline'].includes(name);
+
+export function toolGrantPayload(
+  input: ResolvedPermissionMode & {
+    runId: string;
+    executionId: string;
+    attemptNo: number;
+    toolCallId: string;
+    proposal: ToolProposal;
+    recordedArgs: Record<string, unknown>;
+    descriptor: ToolDescriptor | undefined;
+    harness: EffectiveHarnessSnapshot | null | undefined;
+    matches: ToolRuleMatch[];
+    approved: ToolApprovalGrant | null;
+    subject: DispatchTarget | undefined;
+  },
+): EventPayload<'tool.authorized'> {
+  const { runId, executionId, attemptNo, toolCallId, proposal, descriptor, harness } = input;
+  const artifact =
+    proposal.name === 'read_artifact' && Identifier.safeParse(proposal.args.artifactVersionId);
+  const subject: DispatchTarget =
+    input.subject ??
+    (artifact && artifact.success
+      ? { kind: 'artifact', id: artifact.data }
+      : { kind: 'execution', id: executionId });
+  const file = brokerFileTool(proposal.name) || proposal.name === 'read';
+  const path = file && ResourcePath.safeParse(input.recordedArgs.path);
+  const basename = path && path.success ? path.data.split('/').at(-1) : undefined;
+  const named = subject.name && Object.values(input.recordedArgs).includes(subject.name);
+  const name = named ? subject.name : basename && basename.length <= 200 ? basename : undefined;
+  const id =
+    ['project_tool', 'image_profile'].includes(subject.kind) &&
+    !Object.values(input.recordedArgs).includes(subject.id)
+      ? `target_${hash([subject.kind, subject.id])}`
+      : subject.id;
+  const target = {
+    tool: proposal.name,
+    kind: subject.kind,
+    id,
+    ...(name ? { name } : {}),
+    argumentsHash: hash(proposal.args),
+  };
+  const approval = input.approved;
+  const common = {
+    executionId,
+    attemptNo,
+    toolCallId,
+    target,
+    fingerprint:
+      approval?.fingerprint ??
+      subject.fingerprint ??
+      hash({
+        runId,
+        target,
+        descriptor: descriptor ?? null,
+        snapshot: harness?.snapshotHash ?? null,
+      }),
+  };
+  if (approval)
+    return {
+      ...common,
+      approvalId: approval.approvalId,
+      basis:
+        approval.kind === 'conversation_grant'
+          ? { kind: approval.kind, originRunId: approval.originRunId }
+          : { kind: 'approval' },
+    };
+  const policy: Omit<ToolGrantBasis, 'kind'> = {
+    mode: input.mode,
+    source: input.source,
+    policyVersion: harness ? 'role-allowlist@2' : 'role-allowlist@1',
+    ...(harness
+      ? { harness: { snapshotHash: harness.snapshotHash, policyRevision: harness.policyRevision } }
+      : {}),
+  };
+  const matches = subject.matches ?? input.matches;
+  const basis: ToolGrantBasis = matches.length
+    ? { ...policy, kind: 'rule', matches }
+    : { ...policy, kind: subject.trusted ? 'trust' : 'mode' };
+  return {
+    ...common,
+    basis,
+    ...(subject.targetLease ? { targetLease: subject.targetLease } : {}),
+    ...(subject.configRevision !== undefined ? { configRevision: subject.configRevision } : {}),
+  };
 }
 
 export const toolDescriptorHash = (descriptor: ToolDescriptor) => hash(descriptor);
@@ -138,11 +331,6 @@ export function toolPermissionPlan(
   };
   return { ...details, fingerprint: hash(details) };
 }
-/**
- * The key "allow for this run" matches a command by: its launch fingerprint (the server's
- * `CommandPlan.launchFingerprint`, without the call's own operation or the working tree) under the
- * same tool registration and policy as the approved call.
- */
 export function commandGrantFingerprint(plan: ToolPermissionPlan, launchFingerprint: string) {
   return hash({
     purpose: plan.purpose,

@@ -7,7 +7,7 @@ import type {
   RunProjection,
   RuntimeTransport,
 } from '@corral/core';
-import { applyEvent, emptyProjection } from '@corral/core';
+import { applyEvent, conversationDefinition, corralRoster, emptyProjection } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode, useLayoutEffect, useState } from 'react';
@@ -82,6 +82,7 @@ vi.mock('@tanstack/react-router', () => ({
     </span>
   ),
   useNavigate: () => routed,
+  useRouter: () => ({ invalidate: async () => {} }),
 }));
 vi.mock('@corral/react/components', async (original) => {
   const module = await original<typeof import('@corral/react/components')>();
@@ -250,7 +251,7 @@ async function mount(
    */
   host?: { sessionId: string; respond: () => void; operable?: boolean },
   /** A run that already recorded executions, read in a screen language. */
-  recorded?: { projection: RunProjection; locale: 'en' | 'ko' },
+  recorded?: { projection: RunProjection; locale: 'en' | 'ko'; server?: boolean },
   /** The line a session puts above the header's own. */
   lead?: ReactNode,
 ) {
@@ -288,7 +289,13 @@ async function mount(
     list: vi.fn(async () => (record ? [{ corralId }] : [])),
     get: vi.fn(async () => record),
   };
-  fixture.services = { runFor: () => run, retainRun: () => () => {}, transport, repository };
+  fixture.services = {
+    runFor: () => run,
+    retainRun: () => () => {},
+    transport,
+    repository,
+    ...(recorded?.server ? { mode: 'server' } : {}),
+  };
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -2187,7 +2194,118 @@ async function forkRows(trigger: HTMLElement | null | undefined) {
 const rowNamed = (rows: HTMLElement[], name: string) =>
   rows.find((row) => row.textContent?.startsWith(name));
 
-// docs/specs/features/fork-and-breakpoints.md: a step's run options in its quick view.
+it.each([1, 2])(
+  'offers request rerun on the borrowed crew lead at saved revision %i',
+  async (revision) => {
+    const crew = linearCorral(['draft'], 'saved_team');
+    const graph = conversationDefinition({
+      id: 'conversation_fork',
+      brief: 'Compare the drafts.',
+      fileTools: false,
+      choice: { modelProfile: 'model-a' },
+      roster: corralRoster(crew),
+    });
+    graph.sourceTeam = { corralId: crew.id, name: crew.name, revision: 1 };
+    const latest = {
+      corralId: crew.id,
+      definition: revision === 1 ? crew : linearCorral(['work'], crew.id),
+      definitionRevision: revision,
+    } as CorralRecord;
+    const projection = {
+      ...emptyProjection('run_layout'),
+      corralId: graph.id,
+      status: 'succeeded' as const,
+    };
+    const { container } = await mount(crew.id, latest, {}, undefined, false, [], graph, undefined, {
+      projection,
+      locale: 'en',
+    });
+    const branchMessage = vi.fn(async () => ({ runId: 'run_again', sessionId: 'session_branch' }));
+    const services = fixture.services as {
+      mode: string;
+      workspaces: object;
+      transport: Record<string, unknown>;
+    };
+    services.mode = 'server';
+    services.workspaces = {
+      branchPreview: async () => ({ kind: 'context_only', hash: 'preview' }),
+      branchMessage,
+    };
+    services.transport.startRun = vi.fn();
+    const steps = await openSteps(container);
+    const button = steps?.querySelector<HTMLButtonElement>('li button');
+    expect(button?.getAttribute('aria-label')).toBe(messages.MessageBranch.requestOpen);
+    const rows = await forkRows(button);
+    expect(rowNamed(rows, messages.MessageBranch.then.label)?.getAttribute('aria-disabled')).toBe(
+      'true',
+    );
+    await act(async () => rowNamed(rows, messages.MessageBranch.now.label)?.click());
+    expect(branchMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceRunId: 'run_layout',
+        requestStart: true,
+        contextOnly: true,
+        expectedHash: 'preview',
+      }),
+    );
+    expect(services.transport.startRun).not.toHaveBeenCalled();
+    expect(routed).toHaveBeenLastCalledWith({
+      to: '/sessions/$sessionId',
+      params: { sessionId: 'session_branch' },
+      search: { panel: 'run', run: 'run_again', view: 'run' },
+    });
+  },
+);
+
+it('resends the same saved step fork after a lost response and shows the contract refusal', async () => {
+  const definition = linearCorral(['worker'], 'saved_team');
+  const record = { corralId: definition.id, definition, definitionRevision: 2 } as CorralRecord;
+  const { container } = await mount(definition.id, record);
+  const start = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError('connection lost'))
+    .mockResolvedValueOnce({
+      runId: null,
+      receipt: { error: { code: 'TARGET_NOT_FOUND', message: 'this team has no step worker' } },
+    })
+    .mockResolvedValueOnce({
+      runId: null,
+      sessionId: 'session_branch',
+      receipt: {
+        error: {
+          code: 'RUN_ALREADY_ACTIVE',
+          message: 'private diagnostic',
+          owner: {
+            kind: 'operation',
+            operationKind: 'git.merge',
+            id: 'merge',
+            state: 'active',
+            sessionId: 'session_branch',
+          },
+        },
+      },
+    })
+    .mockResolvedValueOnce({ runId: 'run_fork', receipt: {} });
+  (fixture.services as { transport: Record<string, unknown> }).transport.startRun = start;
+  const steps = await openSteps(container);
+  const button = steps?.querySelector<HTMLButtonElement>('li button');
+  const again = async () => {
+    const rows = await forkRows(button);
+    await act(async () => rowNamed(rows, messages.RunPage.forkNow)?.click());
+  };
+  await again();
+  expect(container.textContent).toContain(messages.Compare.launchUnconfirmed);
+  record.definitionRevision++;
+  await again();
+  expect(start.mock.calls[1]).toEqual(start.mock.calls[0]);
+  expect(container.textContent).toContain(messages.Failure.code.TARGET_NOT_FOUND);
+  expect(container.textContent).not.toContain('this team has no step worker');
+  await again();
+  expect(container.textContent).toContain(messages.Refusal.heldGit);
+  expect(start.mock.calls[2]?.[0].commandId).not.toBe(start.mock.calls[0]?.[0].commandId);
+  expect(start.mock.calls[2]?.[0].definitionRevision).toBe(3);
+});
+
 it('starts a new run from a step of a finished run of a saved team', async () => {
   const record = {
     corralId: 'saved_team',
@@ -2373,7 +2491,19 @@ it('forks with the files a step began with into a branch conversation, and goes 
   const settingUp = {
     runId: null,
     sessionId: 'session_branch',
-    receipt: { error: { code: 'RUN_ALREADY_ACTIVE', message: 'being set up' } },
+    receipt: {
+      error: {
+        code: 'RUN_ALREADY_ACTIVE',
+        message: 'being set up',
+        owner: {
+          kind: 'operation',
+          operationKind: 'setup',
+          state: 'active',
+          id: 'setup',
+          sessionId: 'session_branch',
+        },
+      },
+    },
   };
   const again = vi
     .fn()
@@ -3582,10 +3712,23 @@ describe('a run tab beside the conversation and over it', () => {
     expect(
       (views?.compareDocumentPosition(info as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+    await act(async () =>
+      run.setState({
+        events: [
+          {
+            type: 'run.started',
+            payload: { permissionMode: 'ask', permissionModeSource: 'conversation' },
+          },
+        ] as never,
+      }),
+    );
     await act(async () => info?.click());
     expect(side(container)?.querySelector('[data-testid="run-facts"]')).not.toBeNull();
+    // The conversation's turn says the run's permissions; Run info beside it does not say them again.
+    expect(container.querySelector('[data-run-permission]')).toBeNull();
     // Maximized, the head brings back the request, the state and the clock.
     await setOperable(false);
+    expect(container.querySelectorAll('[data-run-permission]')).toHaveLength(1);
     expect(header(container)?.querySelector('[data-run-title]')?.textContent).toBe(
       'Summarise the release',
     );
@@ -4002,4 +4145,165 @@ describe('an extension’s notice in a run tab', () => {
     await act(async () => run.setState({ events: [asked, answered, said] }));
     expect(side(container)?.hidden).toBe(true);
   });
+});
+
+it.each([true, false])(
+  'keeps one recovery decision in the record header and follows no link automatically (beside conversation: %s)',
+  async (beside) => {
+    const projection = emptyProjection('run_source');
+    projection.status = 'interrupted';
+    projection.recovery = {
+      sourceRunId: projection.runId,
+      trigger: 'provider_stream_cut',
+      status: 'continued',
+      successorRunId: 'run_following',
+      mode: 'fresh',
+    };
+    const { container, run, navigations } = await mount(
+      'team',
+      null,
+      {},
+      undefined,
+      false,
+      ['agent'],
+      undefined,
+      beside ? { sessionId: 'session', respond: () => {}, operable: true } : undefined,
+      { projection, locale: 'en' },
+    );
+    const header = () => container.querySelector('[data-testid="run-header"]');
+    expect(header()?.textContent?.match(/Resumed/g)).toHaveLength(1);
+    expect(header()?.textContent).toContain('Model response was interrupted');
+    expect(header()?.textContent).toContain('Open continued run');
+    expect(header()?.textContent).not.toMatch(/run_source|run_following|provider_stream_cut/);
+    await act(async () =>
+      run.setState({
+        projection: {
+          ...projection,
+          recovery: {
+            sourceRunId: projection.runId,
+            trigger: 'server_restart',
+            status: 'refused',
+            reason: 'waiting_for_person',
+          },
+        },
+      }),
+    );
+    expect(header()?.textContent).toContain('Not resumed');
+    expect(header()?.textContent).toContain('Was waiting for you');
+    expect(header()?.textContent).not.toContain('Open continued run');
+    expect(navigations).toEqual([]);
+  },
+);
+
+it('reads a pending interruption, follows its decision and shows its cause from the source on the successor', async () => {
+  const sourceRunId = 'run_lost';
+  const successorRunId = 'run_next';
+  let outcome: 'pending' | 'continued' = 'pending';
+  const calls: string[] = [];
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push(url);
+    expect(init?.method ?? 'GET').toBe('GET');
+    return Response.json({
+      recovery: {
+        sourceRunId,
+        trigger: 'server_restart',
+        status: outcome,
+        ...(outcome === 'continued' ? { successorRunId, mode: 'checkpoint' } : {}),
+      },
+    });
+  });
+  vi.stubGlobal('fetch', fetch);
+  const projection = emptyProjection(sourceRunId);
+  projection.status = 'interrupted';
+  const first = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+    projection,
+    locale: 'en',
+    server: true,
+  });
+  const head = (root: HTMLElement) => root.querySelector('[data-testid="run-header"]')?.textContent;
+  await vi.waitFor(() =>
+    expect(head(first.container)).toContain('Checking whether this run can resume…'),
+  );
+  outcome = 'continued';
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await vi.waitFor(() => expect(head(first.container)).toContain('Open continued run'));
+  expect(first.navigations).toEqual([]);
+  const successor = emptyProjection(successorRunId);
+  successor.status = 'running';
+  successor.recoveryOf = { sourceRunId, mode: 'checkpoint' };
+  const next = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+    projection: successor,
+    locale: 'ko',
+    server: true,
+  });
+  await vi.waitFor(() => expect(head(next.container)).toContain('서버 재시작'));
+  expect(head(next.container)).toContain('이전 실행 열기');
+  expect(head(next.container)).not.toContain('자동');
+  expect(next.navigations).toEqual([]);
+  expect(new Set(calls)).toEqual(new Set(['/api/v1/runs/run_lost/recovery']));
+});
+
+it('retries an unreadable pending recovery and keeps the committed decision when an older read arrives', async () => {
+  const runId = 'recovery_late';
+  const last = Promise.withResolvers<Response>();
+  const response = (value: object) =>
+    Response.json({ recovery: { sourceRunId: runId, trigger: 'server_restart', ...value } });
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response({ status: 'pending' }))
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: { code: 'STORAGE_UNAVAILABLE', message: 'private diagnostic' } },
+        { status: 503 },
+      ),
+    )
+    .mockReturnValueOnce(last.promise);
+  vi.stubGlobal('fetch', fetch);
+  const projection = emptyProjection(runId);
+  projection.status = 'interrupted';
+  projection.recoveryOf = { sourceRunId: 'earlier', mode: 'fresh' };
+  const scene = await mount('team', null, {}, undefined, false, ['agent'], undefined, undefined, {
+    projection,
+    locale: 'en',
+    server: true,
+  });
+  const header = () => scene.container.querySelector<HTMLElement>('[data-testid="run-header"]');
+  await vi.waitFor(() =>
+    expect(header()?.textContent).toContain('Checking whether this run can resume…'),
+  );
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await vi.waitFor(() =>
+    expect(header()?.textContent).toContain('Couldn’t read the recovery record'),
+  );
+  expect(header()?.textContent).not.toContain('Open previous run');
+  expect(header()?.textContent).not.toContain('private diagnostic');
+  const retry = [...(header()?.querySelectorAll('button') ?? [])].find(
+    (b) => b.textContent === 'Try again',
+  );
+  expect(retry).toBeDefined();
+  await act(async () => retry?.click());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  const checkpoints = vi.fn(async () => []);
+  Object.assign(fixture.services, { workspaces: { runtimeCheckpoints: checkpoints } });
+  await act(async () =>
+    scene.run.setState({
+      projection: {
+        ...projection,
+        mode: 'live',
+        recovery: {
+          sourceRunId: runId,
+          status: 'continued',
+          trigger: 'server_restart',
+          successorRunId: 'winner',
+          mode: 'checkpoint',
+        },
+      },
+    }),
+  );
+  await act(async () => last.resolve(response({ status: 'refused', reason: 'disabled' })));
+  expect(header()?.textContent).toContain('Open continued run');
+  expect(header()?.textContent).not.toContain('Not resumed');
+  expect(scene.container.querySelector('[data-testid="runtime-recovery"]')).toBeNull();
+  expect(checkpoints).not.toHaveBeenCalled();
+  expect(scene.navigations).toEqual([]);
 });

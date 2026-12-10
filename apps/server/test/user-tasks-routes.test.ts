@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { PreviewCandidateList } from '@corral/contracts';
-import { ScriptedAgentAdapter } from '@corral/testkit';
+import { openDatabase } from '@corral/storage-sqlite';
+import { FakeClock, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
 import { startCorralServer } from '../src/index.ts';
 
 vi.setConfig({ testTimeout: 40_000 });
@@ -86,6 +88,87 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
   const listed = await workspaces.tasks(sessionId);
   expect(listed.candidates.scripts).toEqual([{ name: 'dev', command: 'node server.js' }]);
   expect(listed.tasks).toEqual([]);
+  const path = server.url + '/api/v1/projects/default/tasks';
+  const before = await call(path);
+  expect(before.status).toBe(200);
+  const initial = (await before.json()) as { revision: number; tasks: unknown[] };
+  expect(initial.tasks).toEqual([]);
+  const definition = {
+    commandId: 'define_person_task',
+    expectedRevision: initial.revision,
+    name: 'dev',
+    command: 'echo person-defined-task',
+  };
+  const define = async () => {
+    const r = await call(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(definition),
+    });
+    expect(r.ok).toBe(true);
+    return (await r.json()) as {
+      task: { taskId: string; name: string; command: string };
+      revision: number;
+    };
+  };
+  const added = await define();
+  expect(await define()).toEqual(added);
+  expect(await (await call(path)).json()).toEqual({
+    revision: added.revision,
+    tasks: [added.task],
+  });
+  expect((await workspaces.tasks(sessionId)).tasks).toHaveLength(0);
+  expect(JSON.parse(readFileSync(join(original, 'package.json'), 'utf8')).scripts).toEqual({
+    dev: 'node server.js',
+  });
+  const other = await repository.createProject({ name: 'Other' });
+  assert(other.ok);
+  expect(
+    await (
+      await call(server.url + '/api/v1/projects/' + other.project.projectId + '/tasks')
+    ).json(),
+  ).toMatchObject({ tasks: [] });
+  const foreignTask = await call(
+    server.url + '/api/v1/projects/' + other.project.projectId + '/tasks',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...definition,
+        commandId: 'foreign_task',
+        expectedRevision: other.project.revision,
+      }),
+    },
+  );
+  expect(foreignTask.ok).toBe(true);
+  await expect(
+    workspaces.startTask(sessionId, {
+      operationId: 'foreign_start',
+      target: document.target,
+      script: 'dev',
+      projectTaskId: 'foreign_task',
+    }),
+  ).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+  expect((await workspaces.tasks(sessionId)).candidates.projectTasks).toEqual([added.task]);
+  const launch = {
+    operationId: 'manual_project_task',
+    target: document.target,
+    script: 'dev',
+    projectTaskId: added.task.taskId,
+  };
+  await workspaces.startTask(sessionId, launch);
+  await vi.waitFor(
+    async () =>
+      expect(
+        (await workspaces.tasks(sessionId)).tasks.find((t) => t.operationId === launch.operationId)
+          ?.state,
+      ).toBe('succeeded'),
+    { timeout: 10000 },
+  );
+  expect((await workspaces.taskOutput(sessionId, launch.operationId)).text).toContain(
+    'person-defined-task',
+  );
+  expect((await workspaces.startTask(sessionId, launch)).state).toBe('succeeded');
   const previews = `${server.url}/api/v1/sessions/${sessionId}/previews`;
   const events = await call(`${previews}/events`, { signal: AbortSignal.timeout(30000) });
   if (!events.body) throw new Error('Missing preview events');
@@ -105,6 +188,38 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
     return PreviewCandidateList.parse(JSON.parse(frame.slice(frame.indexOf('data: ') + 6)));
   };
   expect(await snapshot()).toEqual({ candidates: [] });
+  const db = openDatabase(join(root, 'workspace', '.corral', 'corral.db'));
+  try {
+    const receipts = new WorkbenchOperations(db, new FakeClock());
+    const terminalId = 'terminal_private_id';
+    receipts.admit(
+      {
+        operationId: terminalId,
+        target: document.target,
+        kind: 'terminal',
+        requestHash: 'terminal',
+      },
+      join(root, 'copies', document.target.bindingId, sessionId),
+    );
+    for (const reason of ['terminal_active', 'terminal_cleanup_unconfirmed']) {
+      const blocked = await call(`${server.url}/api/v1/sessions/${sessionId}/worktree/tasks`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operationId: 'task_http', target: document.target, script: 'dev' }),
+      });
+      expect(blocked.status).toBe(409);
+      const payload = await blocked.json();
+      expect(payload).toEqual({
+        error: { code: 'RUN_ALREADY_ACTIVE', reason, message: expect.any(String) },
+      });
+      expect(JSON.stringify(payload)).not.toContain(terminalId);
+      expect(receipts.get('task_http')).toBeUndefined();
+      if (reason === 'terminal_active') receipts.finish(terminalId, 'uncertain', {});
+    }
+    receipts.reconcileTerminal(terminalId, {});
+  } finally {
+    db.close();
+  }
   const task = await workspaces.startTask(sessionId, {
     operationId: 'task_http',
     target: document.target,

@@ -1,16 +1,12 @@
-import type { InboxItemView } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 
 // Needs you groups the server's inbox items (docs/specs/features/inbox.md).
 
-type Kind = InboxItemView['kind'];
+type Kind = NeedsYouItem['kind'];
 
 export const INBOX_GROUPS = [
   { id: 'response', kinds: ['decision', 'uncertain_write', 'uncertain_terminal'] },
-  {
-    id: 'review',
-    kinds: ['unreviewed', 'check_failed', 'lsp_proposal', 'integration', 'advice', 'pull_request'],
-  },
-  { id: 'waiting', kinds: ['queued', 'recipe_stopped'] },
+  { id: 'waiting', kinds: ['queued'] },
 ] as const satisfies readonly { id: string; kinds: readonly Kind[] }[];
 
 export type InboxGroupId = (typeof INBOX_GROUPS)[number]['id'];
@@ -19,15 +15,14 @@ export type InboxGroupId = (typeof INBOX_GROUPS)[number]['id'];
 export interface InboxEntry {
   key: string;
   projectId: string;
-  item: InboxItemView;
+  item: NeedsYouItem;
 }
 
 /**
- * Keys carry project, kind, session, run, terminal and an advice's execution row, so a refresh
- * can never point a selection at another run or row. Repeats (one per queued request, or more
- * than one advice for the same row) are told apart by their order.
+ * Keys carry project, kind, session, run and terminal, so a refresh can never point a selection
+ * at another run or row. Repeats (one per queued request) are told apart by their order.
  */
-export function inboxEntries(projectId: string, items: readonly InboxItemView[]): InboxEntry[] {
+export function inboxEntries(projectId: string, items: readonly NeedsYouItem[]): InboxEntry[] {
   const seen = new Map<string, number>();
   return items.map((item) => {
     const identity = JSON.stringify([
@@ -36,7 +31,6 @@ export function inboxEntries(projectId: string, items: readonly InboxItemView[])
       item.sessionId,
       item.runId,
       item.terminalId ?? null,
-      item.executionId ?? null,
     ]);
     const repeat = seen.get(identity) ?? 0;
     seen.set(identity, repeat + 1);

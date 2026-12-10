@@ -260,8 +260,8 @@ describe('session', () => {
   it('maps every state to its group', () => {
     const groups: Record<PresenceKind, string> = {
       awaiting_user: 'attention',
-      failed: 'attention',
-      interrupted: 'attention',
+      failed: 'completed',
+      interrupted: 'completed',
       paused: 'attention',
       starting: 'running',
       working: 'running',

@@ -81,6 +81,7 @@ vi.mock('../../workbench/widgets/ComposerStats.tsx', () => ({ ComposerStats: () 
 vi.mock('../../workbench/ImageAttachments.tsx', () => ({
   ImageAttachmentPicker: () => null,
   ImageAttachmentList: () => null,
+  useImageUploads: () => ({ available: false, busy: false, upload: async () => [] }),
 }));
 
 const disposals: (() => Promise<void>)[] = [];

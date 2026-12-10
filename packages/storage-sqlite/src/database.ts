@@ -2,10 +2,13 @@ import Database from 'better-sqlite3';
 import { CANDIDATE_MIGRATION } from './candidate-migration.ts';
 import { COMMAND_MIGRATION } from './command-migration.ts';
 import { CORRAL_OPERATION_MIGRATION } from './corral-operation-migration.ts';
+import { EXECUTION_REVIEW_MIGRATION } from './execution-review-migration.ts';
 import { MEDIA_ARTIFACT_MIGRATION } from './media-migration.ts';
 import { PACKAGE_MIGRATION } from './package-migration.ts';
+import { cutOverPermissions } from './permission-cutover.ts';
 import { SqliteProjectToolStore } from './project-tool-store.ts';
-import { SCHEDULE_MIGRATION } from './schedule-migration.ts';
+import { RUN_RESULT_MIGRATION } from './run-result-migration.ts';
+import { RUN_SCHEDULES_MIGRATION, SCHEDULE_MIGRATION } from './schedule-migration.ts';
 import { WORKBENCH_MIGRATION } from './workbench-migration.ts';
 
 // One SQLite file per workspace. Durable settings follow the spike:
@@ -876,7 +879,7 @@ DELETE FROM workbench_operations WHERE kind='debug';`,
 CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id);`,
   },
   {
-    name: '0055_schedules_removed',
+    name: '0055_retire_original_schedule_tables',
     sql: 'DROP TABLE IF EXISTS scheduled_occurrences; DROP TABLE IF EXISTS schedules;',
   },
   {
@@ -1119,6 +1122,177 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       PRIMARY KEY(run_id,split_id)
     ) STRICT;`,
     data: (db) => addColumns(db, 'file_operations', { workspace_ref_json: 'TEXT' }),
+  },
+  {
+    name: '0069_permission_settings',
+    sql: `CREATE TABLE IF NOT EXISTS personal_permission_setting (
+      id INTEGER PRIMARY KEY CHECK(id=1), permission_mode TEXT,
+      permission_revision INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    INSERT OR IGNORE INTO personal_permission_setting(id) VALUES(1);`,
+    data: (db) => {
+      const permission = {
+        permission_mode: 'TEXT',
+        permission_revision: 'INTEGER NOT NULL DEFAULT 0',
+      };
+      addColumns(db, 'projects', permission);
+      addColumns(db, 'work_sessions', {
+        ...permission,
+        permission_review_copy: 'INTEGER NOT NULL DEFAULT 0 CHECK(permission_review_copy IN (0,1))',
+      });
+      addColumns(db, 'comparison_commands', {
+        permission_json: 'TEXT CHECK(json_valid(permission_json))',
+      });
+      cutOverPermissions(db);
+    },
+  },
+  {
+    name: '0070_project_git_authors',
+    sql: `CREATE TABLE IF NOT EXISTS project_git_authors (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      latest_order INTEGER NOT NULL,
+      saved_order INTEGER NOT NULL DEFAULT 0,
+      name TEXT, email TEXT,
+      CHECK ((saved_order=0 AND name IS NULL AND email IS NULL) OR
+        (saved_order BETWEEN 1 AND latest_order AND name IS NOT NULL AND email IS NOT NULL))
+    ) STRICT;`,
+    data: (db) => {
+      addColumns(db, 'workbench_operations', { git_author_order: 'INTEGER' });
+      db.exec(`CREATE TRIGGER IF NOT EXISTS order_project_git_author AFTER INSERT ON workbench_operations
+    WHEN NEW.kind IN ('git.commit', 'git.merge', 'git.rebase', 'git.continue')
+    BEGIN
+      INSERT INTO project_git_authors(project_id, latest_order)
+      VALUES (json_extract(NEW.target_json, '$.projectId'), 1)
+      ON CONFLICT(project_id) DO UPDATE SET latest_order=latest_order+1;
+      UPDATE workbench_operations SET git_author_order=(
+        SELECT latest_order FROM project_git_authors WHERE project_id=json_extract(NEW.target_json, '$.projectId')
+      ) WHERE operation_id=NEW.operation_id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS remember_project_git_author AFTER UPDATE OF state ON workbench_operations
+    WHEN OLD.state IN ('running', 'uncertain') AND NEW.state='succeeded'
+      AND NEW.kind IN ('git.commit', 'git.merge', 'git.rebase', 'git.continue')
+      AND json_extract(NEW.result_json, '$.intent.author.source')='provided'
+    BEGIN
+      UPDATE project_git_authors SET saved_order=NEW.git_author_order,
+        name=json_extract(NEW.result_json, '$.intent.author.name'),
+        email=json_extract(NEW.result_json, '$.intent.author.email')
+      WHERE project_id=json_extract(NEW.target_json, '$.projectId') AND saved_order<NEW.git_author_order;
+    END;`);
+    },
+  },
+  {
+    name: '0071_conversation_grants',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_grants (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      origin_run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      approval_id TEXT NOT NULL, origin_event_id TEXT NOT NULL REFERENCES run_events(event_id) ON DELETE CASCADE,
+      role_id TEXT NOT NULL, policy_identity TEXT NOT NULL, target_identity TEXT NOT NULL,
+      fingerprint TEXT NOT NULL, target_json TEXT NOT NULL CHECK(json_valid(target_json)),
+      granted_at TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','superseded','revoked')),
+      PRIMARY KEY(session_id, origin_run_id, approval_id)
+    ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS active_conversation_grant ON conversation_grants
+      (session_id, fingerprint, policy_identity, target_identity) WHERE state='active';`,
+  },
+  EXECUTION_REVIEW_MIGRATION,
+  {
+    name: '0073_conversation_branch_drafts',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_branch_drafts (
+      command_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
+      session_id TEXT UNIQUE REFERENCES work_sessions(id) ON DELETE SET NULL,
+      draft_json TEXT CHECK(draft_json IS NULL OR json_valid(draft_json)),
+      context_json TEXT CHECK(context_json IS NULL OR json_valid(context_json)),
+      binding_id TEXT, ready INTEGER NOT NULL CHECK(ready IN (0,1)),
+      CHECK((session_id IS NOT NULL AND draft_json IS NOT NULL AND context_json IS NOT NULL) OR
+        (session_id IS NULL AND draft_json IS NULL AND context_json IS NULL AND binding_id IS NULL AND ready=0))
+    ) STRICT;
+    CREATE TRIGGER IF NOT EXISTS erase_conversation_branch_draft BEFORE DELETE ON work_sessions
+    BEGIN
+      UPDATE conversation_branch_drafts SET session_id=NULL,draft_json=NULL,context_json=NULL,binding_id=NULL,ready=0
+        WHERE session_id=OLD.id;
+    END;`,
+  },
+  RUN_RESULT_MIGRATION,
+  RUN_SCHEDULES_MIGRATION,
+  {
+    name: '0076_worktree_cleanup',
+    sql: `CREATE TABLE IF NOT EXISTS worktree_cleanup_receipts (
+      command_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+      session_id TEXT NOT NULL, copy_generation INTEGER NOT NULL CHECK(copy_generation > 0),
+      receipt_json TEXT NOT NULL CHECK(json_valid(receipt_json))
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS cleanup_receipts_project ON worktree_cleanup_receipts(project_id);`,
+  },
+  {
+    name: '0077_conversation_goals',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_goals(
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      goal_id TEXT NOT NULL, record TEXT NOT NULL CHECK(json_valid(record)),
+      PRIMARY KEY(session_id,goal_id)
+    ) STRICT;`,
+  },
+  {
+    name: '0078_interrupted_work',
+    sql: `CREATE TABLE IF NOT EXISTS run_interruptions (
+      source_run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+      details_json TEXT NOT NULL CHECK(json_valid(details_json)),
+      status TEXT NOT NULL CHECK(status IN ('pending','continued','refused')),
+      successor_run_id TEXT UNIQUE,
+      decision_json TEXT CHECK(decision_json IS NULL OR json_valid(decision_json))
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS run_recovery_settings (
+      id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+      revision INTEGER NOT NULL
+    ) STRICT;
+    INSERT OR IGNORE INTO run_recovery_settings VALUES(1,1,0);`,
+  },
+  {
+    name: '0079_pull_request_comment_watches',
+    sql: `CREATE TABLE IF NOT EXISTS pull_request_comment_events (
+      id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL, head_sha TEXT NOT NULL, at TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN ('wake','stopped','skipped')), reason TEXT,
+      sources_json TEXT CHECK(json_valid(sources_json)), entry_id TEXT, attachment_sha TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS pull_request_comment_events_by_session ON pull_request_comment_events(session_id, id);`,
+    data: (db) =>
+      addColumns(db, 'pull_request_watches', {
+        comment_watch_json:
+          'TEXT CHECK(comment_watch_json IS NULL OR json_valid(comment_watch_json))',
+      }),
+  },
+  {
+    name: '0080_project_lifecycle',
+    sql: `CREATE TABLE IF NOT EXISTS project_lifecycle_events(
+      command_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),
+      request TEXT NOT NULL CHECK(json_valid(request)),event TEXT NOT NULL CHECK(json_valid(event)),recorded_at TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS project_lifecycle_by_project ON project_lifecycle_events(project_id,recorded_at);`,
+    data: (db) => addColumns(db, 'projects', { pinned_at: 'TEXT', deleted_at: 'TEXT' }),
+  },
+  {
+    name: '0081_conversation_read_signals',
+    sql: `CREATE TABLE IF NOT EXISTS session_visits (
+      session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+      opened_at TEXT NOT NULL, through_event INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS conversation_terminals_by_time ON run_events (
+      strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(event_json,'$.recordedAt')), run_id
+    ) WHERE type='run.state_changed' AND json_extract(event_json,'$.payload.to') IN ('succeeded','failed');
+    CREATE INDEX IF NOT EXISTS conversation_terminals_by_run ON run_events(run_id)
+      WHERE type='run.state_changed' AND json_extract(event_json,'$.payload.to') IN ('succeeded','failed');`,
+    data: (db) =>
+      addColumns(db, 'personal_permission_setting', {
+        notification_mode:
+          "TEXT NOT NULL DEFAULT 'off' CHECK(notification_mode IN ('off','notifications','sound','notifications-and-sound'))",
+        notification_revision: 'INTEGER NOT NULL DEFAULT 0',
+        notification_after: 'TEXT',
+      }),
+  },
+  {
+    name: '0082_run_less_integrations',
+    sql: `ALTER TABLE run_integrations ALTER COLUMN run_id DROP NOT NULL;
+          ALTER TABLE run_integration_decisions ALTER COLUMN run_id DROP NOT NULL;`,
   },
 ];
 

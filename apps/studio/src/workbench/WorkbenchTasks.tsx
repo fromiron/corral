@@ -1,18 +1,23 @@
 import type { TaskCandidates, UserTaskView } from '@corral/client';
+import { failureSentence, useFailureText } from '@corral/react';
 import { Button, fontWeights } from '@corral/react/components';
 import { Play, Square } from '@corral/react/icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { AddProjectTask } from './AddProjectTask.tsx';
 import { DeploymentTasks } from './DeploymentTasks.tsx';
 
 const OUTPUT_LIMIT = 64 * 1024;
 const open = (task: UserTaskView) => task.state === 'running' || task.state === 'uncertain';
+const HELD_BY_TERMINAL = new Set(['terminalActive', 'terminalUnconfirmed']);
 
-/**
- * Package scripts of the session copy. Listing reads package.json only; a script runs
- * when a person starts it, and holds the copy's writer until its process group is gone.
- */
+interface TaskRefusal {
+  text: string;
+  terminal: boolean;
+}
+
 export function WorkbenchTasks({ sessionId, projectId }: { sessionId: string; projectId: string }) {
   return (
     <>
@@ -24,13 +29,23 @@ export function WorkbenchTasks({ sessionId, projectId }: { sessionId: string; pr
 
 function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string }) {
   const t = useTranslations('DevTasks');
+  const groupsLabel = useTranslations('Tasks');
+  const refusal = useTranslations('Refusal');
+  const failureText = useFailureText();
+  const refused = useCallback(
+    (failure: unknown): TaskRefusal => ({
+      text: failureText(failure),
+      terminal: HELD_BY_TERMINAL.has(failureSentence(failure)),
+    }),
+    [failureText],
+  );
   const { workspaces, workspaceId, mode } = useServices();
   const [candidates, setCandidates] = useState<TaskCandidates | null>(null);
   const [tasks, setTasks] = useState<UserTaskView[]>([]);
   const [selected, select] = useState('');
   const [output, setOutput] = useState<{ id: string; text: string; offset: number } | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TaskRefusal | null>(null);
   const [revision, setRevision] = useState(0);
   const alive = useRef(true);
   useEffect(() => {
@@ -59,7 +74,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
             : (value.tasks.find(open)?.operationId ?? value.tasks[0]?.operationId ?? ''),
         );
       } catch (reason) {
-        if (live) setError(reason instanceof Error ? reason.message : String(reason));
+        if (live) setError(refused(reason));
       } finally {
         reading = false;
       }
@@ -70,7 +85,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
       live = false;
       clearInterval(interval);
     };
-  }, [workspaces, sessionId, mode, revision]);
+  }, [workspaces, sessionId, mode, revision, refused]);
   const current = tasks.find((task) => task.operationId === selected);
   const running = current ? open(current) : false;
   useEffect(() => {
@@ -82,17 +97,12 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
     const read = async () => {
       if (reading) return;
       reading = true;
-      try {
-        const chunk = await workspaces.taskOutput(sessionId, selected, offset);
-        if (!live) return;
-        offset = chunk.nextOffset;
-        text = (text + chunk.text).slice(-OUTPUT_LIMIT);
-        setOutput({ id: selected, text, offset });
-      } catch {
-        /* The task list shows the receipt; output may be gone after a restart. */
-      } finally {
-        reading = false;
-      }
+      const chunk = await workspaces.taskOutput(sessionId, selected, offset).catch(() => null);
+      reading = false;
+      if (!live || !chunk) return;
+      offset = chunk.nextOffset;
+      text = (text + chunk.text).slice(-OUTPUT_LIMIT);
+      setOutput({ id: selected, text, offset });
     };
     void read();
     const interval = running ? setInterval(() => void read(), 1500) : undefined;
@@ -102,13 +112,16 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
     };
   }, [workspaces, sessionId, selected, running, mode]);
   const start = useCallback(
-    async (script: string) => {
+    async (script: string, projectTaskId?: string) => {
       if (!workspaces || !workspaceId) return;
       setPending(script);
       setError(null);
       try {
         const copy = await workspaces.worktree(sessionId);
-        if (!copy || copy.missing) throw new Error(t('noCopy'));
+        if (!copy || copy.missing) {
+          if (alive.current) setError({ text: t('noCopy'), terminal: false });
+          return;
+        }
         const task = await workspaces.startTask(sessionId, {
           operationId: `task_${crypto.randomUUID().replaceAll('-', '')}`,
           target: {
@@ -119,6 +132,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
             copyGeneration: copy.copyGeneration,
           },
           script,
+          ...(projectTaskId ? { projectTaskId } : {}),
         });
         if (!alive.current) return;
         setTasks((items) => [
@@ -127,7 +141,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         ]);
         select(task.operationId);
       } catch (reason) {
-        if (alive.current) setError(reason instanceof Error ? reason.message : String(reason));
+        if (alive.current) setError(refused(reason));
       } finally {
         if (alive.current) {
           setPending(null);
@@ -135,7 +149,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         }
       }
     },
-    [workspaces, workspaceId, projectId, sessionId, t],
+    [workspaces, workspaceId, projectId, sessionId, t, refused],
   );
   const stop = useCallback(
     async (task: UserTaskView) => {
@@ -149,7 +163,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
             items.map((item) => (item.operationId === next.operationId ? next : item)),
           );
       } catch (reason) {
-        if (alive.current) setError(reason instanceof Error ? reason.message : String(reason));
+        if (alive.current) setError(refused(reason));
       } finally {
         if (alive.current) {
           setPending(null);
@@ -157,74 +171,98 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         }
       }
     },
-    [workspaces, sessionId],
+    [workspaces, sessionId, refused],
   );
   if (!enabled || !candidates) return null;
   const shown = output?.id === selected ? output.text : '';
+  const groups: { label: string; rows: { name: string; command: string; taskId?: string }[] }[] = [
+    { label: t('project'), rows: candidates.projectTasks ?? [] },
+    { label: t('scripts'), rows: candidates.scripts },
+  ].filter((group) => group.rows.length);
   return (
     <section
       aria-label={t('title')}
       data-testid="workbench-tasks"
       className="flex min-w-0 flex-col gap-2 border-b border-border pb-3"
     >
-      <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
-        {t('title')}
-      </h3>
-      {candidates.scripts.length ? (
-        <ul aria-label={t('scripts')} className="max-h-48 space-y-0.5 overflow-y-auto">
-          {candidates.scripts.map((script) => {
-            const live = tasks.find((task) => task.script === script.name && open(task));
-            const last = live ?? tasks.find((task) => task.script === script.name);
-            return (
-              <li
-                key={script.name}
-                className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-0.5"
-              >
-                <Button
-                  variant={last && last.operationId === selected ? 'secondary' : 'ghost'}
-                  disabled={!last}
-                  aria-pressed={Boolean(last) && last?.operationId === selected}
-                  onClick={() => last && select(last.operationId)}
-                  title={script.command}
-                  className="min-w-0 flex-1 justify-start gap-2 text-left"
-                >
-                  <span className="shrink-0 font-mono">{script.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                    {script.command}
-                  </span>
-                  {last ? (
-                    <span className="shrink-0 text-muted-foreground">
-                      {t(`state.${last.state}`)}
-                    </span>
-                  ) : null}
-                </Button>
-                {live ? (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t('stop', { script: script.name })}
-                    disabled={pending !== null || live.state !== 'running'}
-                    onClick={() => void stop(live)}
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
+          {t('title')}
+        </h3>
+        <AddProjectTask projectId={projectId} onSaved={() => setRevision((n) => n + 1)} />
+      </div>
+      {groups.length ? (
+        groups.map((group) => (
+          <Fragment key={group.label}>
+            {groups.length > 1 ? (
+              <h4 className="text-caption text-muted-foreground">{group.label}</h4>
+            ) : null}
+            <ul aria-label={group.label} className="max-h-48 space-y-0.5 overflow-y-auto">
+              {group.rows.map((script) => {
+                const matches = (task: UserTaskView) =>
+                  task.script === script.name && task.projectTaskId === script.taskId;
+                const live = tasks.find((task) => matches(task) && open(task));
+                const last = live ?? tasks.find(matches);
+                return (
+                  <li
+                    key={script.taskId ?? script.name}
+                    className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-0.5"
                   >
-                    <Square />
-                  </Button>
-                ) : (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label={t('run', { script: script.name })}
-                    disabled={pending !== null}
-                    onClick={() => void start(script.name)}
-                  >
-                    <Play />
-                  </Button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                    <Button
+                      variant={last && last.operationId === selected ? 'secondary' : 'ghost'}
+                      disabled={!last}
+                      aria-pressed={Boolean(last) && last?.operationId === selected}
+                      onClick={() => last && select(last.operationId)}
+                      title={script.command}
+                      className="min-w-0 flex-1 justify-start gap-2 text-left"
+                    >
+                      <span className="shrink-0 font-mono">{script.name}</span>
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        {script.command}
+                      </span>
+                      {last ? (
+                        <span
+                          className={
+                            last.state === 'failed'
+                              ? 'shrink-0 text-danger'
+                              : 'shrink-0 text-muted-foreground'
+                          }
+                        >
+                          {last.state === 'failed' && typeof last.exitCode === 'number'
+                            ? t('failedWithCode', { code: last.exitCode })
+                            : t(`state.${last.state}`)}
+                        </span>
+                      ) : null}
+                    </Button>
+                    {live ? (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t('stop', { script: script.name })}
+                        disabled={pending !== null || live.state !== 'running'}
+                        onClick={() => void stop(live)}
+                      >
+                        <Square />
+                      </Button>
+                    ) : (
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={t('run', { script: script.name })}
+                        disabled={pending !== null}
+                        onClick={() => void start(script.name, script.taskId)}
+                      >
+                        <Play />
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </Fragment>
+        ))
       ) : (
-        <p className="text-caption text-muted-foreground">{t('empty')}</p>
+        <p className="text-caption text-muted-foreground">{groupsLabel('empty')}</p>
       )}
       {current ? (
         <pre
@@ -236,9 +274,24 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         </pre>
       ) : null}
       {error ? (
-        <p role="alert" className="break-words text-caption text-danger">
-          {error}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+          <p className="m-0 min-w-0 flex-1 basis-48 text-danger wrap-anywhere">{error.text}</p>
+          {error.terminal ? (
+            <Button
+              variant="tertiary"
+              className="shrink-0"
+              render={
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'terminal' }}
+                />
+              }
+            >
+              {refusal('openTerminal')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </section>
   );

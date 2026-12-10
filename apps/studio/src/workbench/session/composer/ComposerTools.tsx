@@ -1,4 +1,4 @@
-import type { AutoModelChoice, PermissionMode } from '@corral/contracts';
+import type { AutoModelChoice } from '@corral/contracts';
 import type { CorralSummary, SessionIntent } from '@corral/core';
 
 import {
@@ -21,7 +21,9 @@ import { useTranslations } from 'use-intl';
 import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
-import { PermissionModePicker } from '../../PermissionModePicker.tsx';
+import type { ConversationPermission } from '../../conversationPermission.ts';
+import { GitBranchPicker } from '../../GitBranchPicker.tsx';
+import { PermissionChip } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 import { FolderAccessNotice, type FolderState } from '../../WorkFolderNotice.tsx';
 
@@ -165,7 +167,6 @@ export function WorkPlaceChoice({
   disabled: boolean;
   onChange: (value: WorkPlace) => void;
 }) {
-  const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
   const setupNote = !setup
     ? null
@@ -193,7 +194,7 @@ export function WorkPlaceChoice({
             tc('workPlace.needsRepo')
           ),
         },
-        { value: 'direct', label: tc('workPlace.direct'), hint: t('agentDirect') },
+        { value: 'direct', label: tc('workPlace.direct'), hint: tc('workPlace.directHint') },
       ]}
     />
   );
@@ -204,6 +205,7 @@ export function WorkFolderEntry({
   folder,
   place,
   placeDisabled,
+  baseChoice,
   onPlace,
   onAction,
   onWorkFolder,
@@ -211,6 +213,7 @@ export function WorkFolderEntry({
   folder: FolderState;
   place: WorkPlace;
   placeDisabled: boolean;
+  baseChoice?: { projectId: string; ref: string; onChange(ref: string): void } | undefined;
   onPlace: (value: WorkPlace) => void;
   onAction: (() => void) | undefined;
   onWorkFolder: (() => void) | undefined;
@@ -218,13 +221,25 @@ export function WorkFolderEntry({
   const td = useTranslations('Desktop');
   if (folder.access === 'direct')
     return (
-      <WorkPlaceChoice
-        value={place}
-        git={folder.git}
-        setup={folder.setup}
-        disabled={placeDisabled}
-        onChange={onPlace}
-      />
+      <>
+        <WorkPlaceChoice
+          value={place}
+          git={folder.git}
+          setup={folder.setup}
+          disabled={placeDisabled}
+          onChange={onPlace}
+        />
+        {folder.git && place === 'worktree' && baseChoice ? (
+          <GitBranchPicker
+            key={baseChoice.projectId}
+            scope={{ kind: 'project', id: baseChoice.projectId }}
+            value={baseChoice.ref}
+            onChange={baseChoice.onChange}
+            original
+            disabled={placeDisabled}
+          />
+        ) : null}
+      </>
     );
   if (folder.access !== 'unknown')
     return <FolderAccessNotice access={folder.access} onAction={onAction} />;
@@ -384,8 +399,10 @@ export function RequestTools({
   modelOpen,
   onModelOpenChange,
   onAutoChange,
-  permissionMode,
-  onPermissionMode,
+  permission,
+  grantCount,
+  onPermissionOpen,
+  onOpenGrants,
   projectId,
   harnesses,
 }: {
@@ -401,8 +418,10 @@ export function RequestTools({
   onAutoChange: (value: AutoModelChoice) => void;
   projectId: string;
   harnesses: import('@corral/client').HarnessApi | null;
-  permissionMode: PermissionMode | undefined;
-  onPermissionMode: (value: PermissionMode | undefined) => void;
+  permission: ConversationPermission;
+  grantCount: number;
+  onPermissionOpen: () => void;
+  onOpenGrants?: (from: HTMLElement | null) => void;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -440,12 +459,13 @@ export function RequestTools({
         )
       ) : null}
       {intent === 'next' || intent === 'queue' ? (
-        <PermissionModePicker
-          variant="chip"
+        <PermissionChip
+          permission={permission}
+          grantCount={grantCount}
+          onOpen={onPermissionOpen}
+          {...(onOpenGrants ? { onOpenGrants } : {})}
           projectId={projectId}
           harnesses={harnesses}
-          value={permissionMode}
-          onChange={onPermissionMode}
           disabled={busy}
         />
       ) : null}

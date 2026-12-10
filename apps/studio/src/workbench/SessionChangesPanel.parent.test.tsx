@@ -45,8 +45,16 @@ vi.mock('../pages/FilesViews.tsx', () => ({
 }));
 vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
 vi.mock('./GitPanel.tsx', () => ({
-  GitPanel: ({ paddockFailureSaid }: { paddockFailureSaid?: boolean }) => (
-    <i data-git-view data-said={paddockFailureSaid ? 'yes' : 'no'} />
+  GitPanel: ({
+    paddockFailureSaid,
+    parentLink,
+  }: {
+    paddockFailureSaid?: boolean;
+    parentLink?: React.ReactElement;
+  }) => (
+    <i data-git-view data-said={paddockFailureSaid ? 'yes' : 'no'}>
+      {parentLink ? <span data-parent-link>{parentLink}</span> : null}
+    </i>
   ),
 }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
@@ -61,7 +69,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(session: Partial<WorkSession>, merge: ParentMerge | null, visible = true) {
+async function render(
+  session: Partial<WorkSession>,
+  merge: ParentMerge | null,
+  visible = true,
+  requestedView?: 'git',
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -101,6 +114,7 @@ async function render(session: Partial<WorkSession>, merge: ParentMerge | null, 
         session={{ projectId: 'project', ...session } as WorkSession}
         visible={visible}
         onReviewChange={() => {}}
+        {...(requestedView ? { requestedView } : {})}
       />,
     ),
   );
@@ -134,6 +148,24 @@ it('opens the parent’s Git view with the sub-session branch picked', async () 
     panel: 'git',
     merge: 'corral/x-abc123',
   });
+});
+
+it('stands once: in the Git view it is the Git view’s action, not the header’s', async () => {
+  const { container } = await render(sub, { ...ready, commits: 2 }, true, 'git');
+  const links = [...container.querySelectorAll<HTMLElement>('a')].filter(
+    (item) => JSON.parse(item.dataset.search ?? '{}').merge === 'corral/x-abc123',
+  );
+  expect(links).toHaveLength(1);
+  expect(links[0]?.closest('[data-parent-link]')).not.toBeNull();
+  expect(JSON.parse(links[0]?.dataset.params ?? '{}')).toEqual({ sessionId: 'parent' });
+  expect(
+    [...container.querySelectorAll('a, button')].filter(
+      (item) => item.textContent === 'Git.mergeIntoParent',
+    ),
+  ).toHaveLength(0);
+
+  const none = await render(sub, { ...ready, commits: 0 }, true, 'git');
+  expect(none.container.querySelector('[data-parent-link]')).toBeNull();
 });
 
 it('is absent while there is nothing to merge or the parent has no worktree', async () => {

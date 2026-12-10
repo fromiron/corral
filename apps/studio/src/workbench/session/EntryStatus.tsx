@@ -56,6 +56,7 @@ export function EntryStatus({
   onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
 }) {
   const t = useTranslations('Sessions');
+  const status = useTranslations('Status');
   const kind = entryKind(entry);
   const label = kind
     ? kind === 'scheduled'
@@ -71,7 +72,12 @@ export function EntryStatus({
     );
   const refused = entry.state === 'refused' && entry.detail && !entry.meetingHandoff;
   // A request's own pencil, on this line, edits it; an instruction has none.
-  if (refused)
+  if (
+    entry.state === 'sent' &&
+    (entry.steering?.status === 'accepted' || entry.steering?.status === 'delivered')
+  )
+    parts.push(<Text key="queue-delivery">{status(entry.steering.status)}</Text>);
+  else if (refused)
     parts.push(
       <RefusalLine
         key="refusal"

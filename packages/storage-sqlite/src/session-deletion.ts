@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { type RunStatus, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { Db } from './database.ts';
+import { hasReviewOrigin } from './permission-lineage.ts';
 
 export interface SessionDeletionHandoff {
   commandId: string;
@@ -206,6 +208,9 @@ export function previewSessionDeletion(db: Db, sessionId: string): SessionDeleti
       db,
       `SELECT COUNT(DISTINCT integration_id) AS n FROM integration_files
        WHERE outcome IN ('applied', 'uncertain', 'revert_conflict')
+         AND NOT EXISTS(SELECT 1 FROM run_integrations r,json_each(r.revert_json,'$.files') f
+           WHERE r.id=integration_id AND json_extract(f.value,'$.path')=integration_files.path
+             AND json_extract(f.value,'$.outcome')='reverted')
          AND integration_id IN (SELECT id FROM integrations WHERE session_id=?)`,
       sessionId,
     ),
@@ -226,6 +231,14 @@ export function previewSessionDeletion(db: Db, sessionId: string): SessionDeleti
     ),
     copyGeneration: copyGeneration(db, sessionId),
   };
+}
+
+export function directCheckpointDirectory(copiesRoot: string, sessionId: string) {
+  return resolve(
+    copiesRoot,
+    'direct-checkpoints',
+    createHash('sha256').update(sessionId).digest('hex'),
+  );
 }
 
 function ownedPaths(db: Db, sessionId: string) {
@@ -325,6 +338,14 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
   );
   deleteMatching(db, byRun('candidate_promotions'), runIds);
   db.prepare('DELETE FROM candidate_worktrees WHERE session_id=?').run(sessionId);
+  db.prepare(
+    'DELETE FROM execution_review_versions WHERE scope_key IN (SELECT scope_key FROM execution_review_scopes WHERE session_id=?)',
+  ).run(sessionId);
+  db.prepare(
+    "DELETE FROM execution_review_launches WHERE json_extract(launch_json,'$.sessionId')=?",
+  ).run(sessionId);
+  db.prepare('DELETE FROM execution_review_scopes WHERE session_id=?').run(sessionId);
+  db.prepare('DELETE FROM registered_launch_records WHERE session_id=?').run(sessionId);
   db.prepare('DELETE FROM command_operations WHERE session_id=?').run(sessionId);
   db.prepare('DELETE FROM message_branches WHERE session_id=?').run(sessionId);
   db.prepare('DELETE FROM sub_session_commands WHERE session_id=?').run(sessionId);
@@ -335,9 +356,9 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
     runIds,
   );
   db.prepare('DELETE FROM pull_request_watches WHERE session_id=?').run(sessionId);
-  db.prepare('UPDATE work_sessions SET parent_session_id=NULL WHERE parent_session_id=?').run(
-    sessionId,
-  );
+  db.prepare(
+    'UPDATE work_sessions SET parent_session_id=NULL, permission_review_copy=MAX(permission_review_copy,?) WHERE parent_session_id=?',
+  ).run(Number(hasReviewOrigin(db, sessionId)), sessionId);
   deleteMatching(
     db,
     'DELETE FROM message_branches WHERE source_run_id IN (SELECT value FROM json_each(?))',
@@ -370,6 +391,7 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
   db.prepare(
     `DELETE FROM workbench_operations WHERE json_extract(target_json, '$.sessionId')=?`,
   ).run(sessionId);
+  db.prepare("DELETE FROM model_operations WHERE instr(fingerprint, ? || '/')=1").run(sessionId);
   const attempts = (
     db
       .prepare(
@@ -433,7 +455,12 @@ export function deleteSessionRecords(
     const runs = runsOf(db, sessionId);
     const unfinished = runs.filter((run) => !terminal(run.status)).map((run) => run.id);
     if (unfinished.length) return { ok: false, error: 'unfinished', runIds: unfinished };
-    paths.splice(0, paths.length, ...ownedPaths(db, sessionId));
+    paths.splice(
+      0,
+      paths.length,
+      ...ownedPaths(db, sessionId),
+      directCheckpointDirectory(copiesRoot, sessionId),
+    );
     removeRows(
       db,
       sessionId,

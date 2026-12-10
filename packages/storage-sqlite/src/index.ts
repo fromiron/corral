@@ -1,5 +1,6 @@
 export { SqliteAgentLibrary } from './agent-library.ts';
-export { SqliteCorralRepository } from './corral-repository.ts';
+export { SqliteGoalStore } from './conversation-goals.ts';
+export { publishedWorkSessions, SqliteCorralRepository } from './corral-repository.ts';
 export {
   type Db,
   MIGRATIONS,
@@ -11,10 +12,12 @@ export {
 export { SqliteHarnessStore } from './harness-store.ts';
 export { SqliteModelAttemptStore } from './model-attempt-store.ts';
 export { acquireDatabaseLock } from './ownership.ts';
+export { hasReviewOrigin } from './permission-lineage.ts';
 export { SqliteProjectToolStore } from './project-tool-store.ts';
 export { SqliteRunStore } from './run-store.ts';
 export {
   deleteSessionRecords,
+  directCheckpointDirectory,
   previewSessionDeletion,
   type SessionDeletionHandoff,
   type SessionDeletionPreview,

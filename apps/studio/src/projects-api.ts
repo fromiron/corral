@@ -1,11 +1,14 @@
-/** Same-origin authenticated settings API, using the existing session CSRF contract. */
+import { ApiError } from '@corral/client';
+
 export async function projectRequest<T>(path: string, body?: unknown): Promise<T> {
   const headers = new Headers({ accept: 'application/json' });
   if (body !== undefined) {
     const session = await fetch('/api/v1/session', { credentials: 'same-origin' });
-    if (!session.ok) throw new Error('Open the server sign-in link again.');
-    const { csrfToken } = await session.json();
-    if (typeof csrfToken !== 'string') throw new Error('The session is unavailable.');
+    if (!session.ok && session.status !== 401)
+      throw new ApiError(session.status, 'UNKNOWN', session.statusText);
+    const csrfToken = session.ok ? (await session.json()).csrfToken : undefined;
+    if (typeof csrfToken !== 'string')
+      throw new ApiError(401, 'SESSION_INVALID', 'SESSION_INVALID');
     headers.set('x-corral-csrf', csrfToken);
     headers.set('content-type', 'application/json');
   }
@@ -15,8 +18,14 @@ export async function projectRequest<T>(path: string, body?: unknown): Promise<T
     credentials: 'same-origin',
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error?.message ?? 'The operation failed.');
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok)
+    throw new ApiError(
+      response.status,
+      data.error?.code ?? 'UNKNOWN',
+      data.error?.message ?? response.statusText,
+      typeof data.error?.reason === 'string' ? { reason: data.error.reason } : {},
+    );
   return data as T;
 }
 export interface ProjectMaterial {
@@ -26,13 +35,4 @@ export interface ProjectMaterial {
   name: string;
   revision: number;
   text: string;
-}
-export interface CloneOperation {
-  id: string;
-  commandId: string;
-  destination: string;
-  state: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
-  progress: string;
-  cleanupConfirmed: boolean;
-  partialDirectory: boolean;
 }

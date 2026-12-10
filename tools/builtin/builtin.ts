@@ -26,7 +26,7 @@ export const BUILTIN_MODULE = join(
 const PACKS: Record<string, (version: string) => string> = {
   core: (version) => `Corral ${version}`,
   coding: (version) => `Corral ${version}`,
-  design: () => 'leeskills@4af91ab0be506de2323d5a6548c284a745bf1af3',
+  design: () => 'leeskills@a40159dfa59c96f75847865506f2c75a37f1e098',
   browser: (version) => `Corral browser verification ${version}`,
 };
 export const PACK_IDS = Object.keys(PACKS);

@@ -10,12 +10,17 @@
     /*
       Page chrome for a rendered flow map. Layout: navigation on the canvas,
       one reading column on a panel, the map drawn as state cards wired
-      together: forward moves on the right, returns on the left.
+      together: the default route first, wires down the page on the right,
+      wires back up on the left. The drawing is always at full size and
+      scrolls sideways when its column is narrower. A list of the same cards
+      is the accessible map, and the visible one on phones; print repeats the
+      drawing in bands.
       Chrome budget: one sans stack per script plus mono, 5 type roles,
       1 accent, 2 status colors (attention, problem), 2 radius tokens,
       0 shadows, 3 surfaces (canvas, panel, well).
-      Status is never carried by color alone: every status has a word, and
-      every wire has a line style.
+      Status is never carried by color alone: every status has a word, every
+      evidence level has one ink and one line style, and the route is a band
+      under its wires as well as numbered rows.
     */
     :root {
       --c-canvas: #eff0f4;
@@ -97,10 +102,19 @@
       --c-problem-soft: #3d1b18;
     }
 
+    :lang(ko) {
+      --font-sans: "Pretendard", system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo",
+        "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif;
+    }
+
     :lang(ja) {
       --font-sans: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI",
         "Meiryo", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
     }
+
+    /* A part tagged with another language re-resolves the stack for its own
+       script, so Japanese on a Korean page draws Japanese glyph forms. */
+    :is([lang|="ko"], [lang|="ja"]) { font-family: var(--font-sans); }
 
     :lang(ko), :lang(ja) { --lead-body: 1.75; --lead-dense: 1.55; }
 
@@ -124,14 +138,37 @@
 
     html:lang(ko) body { word-break: keep-all; }
 
+    /* Korean and Japanese breaking follows each part's own lang, so map text in
+       another script than the page breaks by its own rules. Japanese never
+       starts a line with small kana or a closing mark, keeps words whole in
+       headings and short labels, and spaces Latin from kana without typed
+       spaces. Last lines avoid a lone word or character where supported. */
+    [lang|="ko"] { word-break: keep-all; }
+    [lang|="ja"] { word-break: normal; word-break: auto-phrase; line-break: strict; text-autospace: normal; }
+    p, li, dd { text-wrap: pretty; }
+
     a { color: var(--c-accent); text-underline-offset: 0.2em; }
 
     :focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 
-    h1, h2, h3, p, figure, dl, dd, ol, ul { margin: 0; }
+    h1, h2, h3, h4, p, figure, dl, dd, ol, ul { margin: 0; }
     ol, ul { padding: 0; list-style: none; }
 
-    h1, h2, h3 { line-height: 1.25; text-wrap: balance; }
+    h1, h2, h3, h4 { line-height: 1.25; text-wrap: balance; }
+    :is(h1, h2, h3, h4, .meta dd, .nav a, thead th, .legend li, .map-card-kind):lang(ja) { word-break: auto-phrase; }
+    :is(p, li, dd):lang(ja) { word-break: auto-phrase; }
+
+    .visually-hidden,
+    .map-list {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
     h1 { font-size: var(--text-display); font-weight: 700; letter-spacing: -0.015em; }
     h2 { font-size: var(--text-title); font-weight: 700; letter-spacing: -0.01em; }
     h3 { font-size: var(--text-heading); font-weight: 600; }
@@ -294,7 +331,7 @@
 
     .evidence-bar span { min-width: 4px; }
     .seg-measured { background: var(--c-text); }
-    .seg-observed { background: var(--c-border-strong); }
+    .seg-observed { background: var(--c-muted); }
     .seg-inferred {
       background: repeating-linear-gradient(135deg, var(--c-border-strong) 0 3px, var(--c-panel) 3px 6px);
     }
@@ -307,7 +344,7 @@
       line-height: var(--lead-dense);
     }
 
-    .evidence-key li { display: grid; grid-template-columns: auto 1fr; gap: 0 var(--space-2); align-items: baseline; }
+    .evidence-key li { display: grid; grid-template-columns: auto 1fr; gap: 0 var(--space-2); align-items: baseline; align-content: start; }
     .evidence-key .swatch { width: 12px; height: 12px; border-radius: 3px; transform: translateY(1px); }
     .evidence-key strong { font-variant-numeric: tabular-nums; }
     .evidence-key .small { grid-column: 2; }
@@ -377,8 +414,11 @@
     .scenario-table table { min-width: 620px; }
     .scenario-table tbody th { min-width: 11rem; }
 
-    /* Map */
+    /* Map: a key above the drawing, the drawing, its print bands, and the
+       list version. The drawing keeps its full size, so its text never
+       shrinks; when its column is narrower, the drawing scrolls sideways. */
     .map {
+      position: relative;
       display: grid;
       gap: var(--space-4);
       padding: var(--space-5);
@@ -386,34 +426,137 @@
       border-radius: var(--radius-surface);
     }
 
-    .map-scroll { overflow-x: auto; }
-    .map-scroll svg { display: block; margin: 0 auto; font-family: var(--font-sans); }
+    .map-visual { display: grid; gap: var(--space-5); }
+    .map-drawing { min-width: 0; }
+    .map-svg { display: block; max-width: none; margin: 0 auto; font-family: var(--font-sans); }
+    .map-bands { display: none; }
+    .map-band { display: block; max-width: 100%; height: auto; margin: 0 auto; font-family: var(--font-sans); }
 
     .legend {
-      display: flex;
-      flex-wrap: wrap;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
       gap: var(--space-2) var(--space-5);
-      padding-top: var(--space-4);
-      border-top: 1px solid var(--c-border);
+      padding-bottom: var(--space-4);
+      border-bottom: 1px solid var(--c-border);
       color: var(--c-muted);
       font-size: var(--text-small);
       line-height: var(--lead-dense);
     }
 
-    .legend li { display: flex; gap: var(--space-2); align-items: center; }
-    .legend svg { flex: none; }
+    .legend li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--space-2); align-items: start; }
+    .legend-sample { display: block; margin-top: 1px; }
+    .legend-word { margin-right: 0.5em; color: var(--c-text); font-weight: 600; letter-spacing: 0.04em; }
+    .legend-word span { white-space: nowrap; }
 
-    /* Map drawing. Fills and strokes come from the same tokens as the page. */
-    .card-box { fill: var(--c-panel); stroke: var(--c-border-strong); stroke-width: 1; }
+    /* The key moves into a column beside the drawing, where it stays in view
+       while the drawing scrolls past, only where that leaves the drawing at
+       least 568px: the widest drawing the renderer lets sit beside its key
+       (KEY_BESIDE_MAX). A page with a wider drawing is marked map-wide and
+       keeps every key above. */
+    .map { container-type: inline-size; }
+
+    @media screen {
+      @container (min-width: calc(14rem + 16px + 568px)) {
+        .map:not(.map-wide) .map-visual {
+          grid-template-columns: 14rem minmax(0, 1fr);
+          gap: var(--space-4);
+          align-items: start;
+        }
+
+        .map:not(.map-wide) .legend {
+          grid-template-columns: minmax(0, 1fr);
+          gap: var(--space-3);
+          padding: 0 var(--space-4) 0 0;
+          border-bottom: 0;
+          border-right: 1px solid var(--c-border);
+        }
+
+        .map:not(.map-wide) .legend-word { display: block; margin-right: 0; }
+
+        /* Pinned only where the window shows the whole key; otherwise its last
+           entries would stay below the fold for most of the map. */
+        @media (min-height: 48rem) {
+          .map:not(.map-wide) .legend { position: sticky; top: var(--space-4); }
+        }
+      }
+    }
+
+    /* The map as a list: what assistive technology reads at every width, and
+       the visible map on phones. Hidden visually above the phone breakpoint. */
+    .map-list-group { display: grid; gap: var(--space-3); }
+
+    .map-list-divider {
+      padding-top: var(--space-3);
+      border-top: 1px solid var(--c-border);
+      color: var(--c-muted);
+      font-size: var(--text-small);
+      font-weight: 600;
+    }
+
+    .map-card {
+      overflow: hidden;
+      border: 1px solid var(--c-border-strong);
+      border-radius: var(--radius-control);
+      line-height: var(--lead-dense);
+    }
+
+    .map-card.is-goal { border: 2px solid var(--c-text); }
+    .map-card.is-failure { border: 2px solid var(--c-problem); }
+    .map-card.is-stuck { border: 2px dashed var(--c-problem); }
+    .map-card-head { display: grid; gap: 2px; padding: var(--space-3) var(--space-4); background: var(--c-well); }
+    .map-card h4 { font-size: var(--text-body); font-weight: 600; }
+    .map-card-kind { color: var(--c-muted); font-size: var(--text-small); font-weight: 600; }
+    .map-card-role { color: var(--c-text); }
+    .map-card-role.is-problem { color: var(--c-problem); }
+
+    .map-rows { display: grid; }
+
+    .map-row {
+      display: grid;
+      grid-template-columns: 1.5rem minmax(0, 1fr);
+      gap: var(--space-1) var(--space-2);
+      padding: var(--space-3) var(--space-4);
+      border-top: 1px solid var(--c-border);
+    }
+
+    .map-row > * { grid-column: 2; }
+
+    .map-row > .map-step {
+      grid-column: 1;
+      grid-row: 1;
+      display: grid;
+      place-items: center;
+      justify-self: start;
+      min-width: 1.25rem;
+      height: 1.25rem;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--c-accent);
+      color: var(--c-panel);
+      font-size: var(--text-small);
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .map-row-action { font-weight: 500; }
+    .map-row-meta { color: var(--c-muted); font-size: var(--text-small); }
+    .map-row-status { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: center; }
+
+    /* Map drawing. Fills and strokes come from the same tokens as the page.
+       Ink follows evidence: dark for a recorded run, muted for everything
+       else, told apart by solid, dashed, and dotted lines. The route is a
+       tinted band under its wires, so a route step keeps its evidence ink. */
+    .card-box { fill: none; stroke: var(--c-border-strong); stroke-width: 1; }
     .card-goal .card-box { stroke: var(--c-text); stroke-width: 2; }
     .card-failure .card-box { stroke: var(--c-problem); stroke-width: 1.5; }
     .card-stuck .card-box { stroke: var(--c-problem); stroke-width: 1.5; stroke-dasharray: 5 3; }
     .card-head { fill: var(--c-well); }
     .card-rule { stroke: var(--c-border); stroke-width: 1; }
-    .card-kind { fill: var(--c-muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; }
+    .card-kind, .divider-label { fill: var(--c-muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; }
     .card-role { fill: var(--c-text); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; }
-    .card-failure .card-role, .card-stuck .card-role { fill: var(--c-problem); }
+    .card-role .is-problem { fill: var(--c-problem); }
     .card-label { fill: var(--c-text); font-size: 15px; font-weight: 600; }
+    .divider-rule { stroke: var(--c-border); stroke-width: 1; }
     .row-action { fill: var(--c-text); font-size: 13px; font-weight: 500; }
     .row-meta { fill: var(--c-muted); font-size: 11.5px; }
     .row-status { fill: var(--c-muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-anchor: end; }
@@ -424,19 +567,24 @@
     .row-step { fill: var(--c-accent); }
     .row-step-num { fill: var(--c-panel); font-size: 10.5px; font-weight: 700; text-anchor: middle; }
 
+    /* Halos and route bands have butt caps: a halo never notches its own
+       wire's corner, and a band never pokes past the card edge. */
     .wire { fill: none; stroke: var(--c-text); stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
-    .wire-halo { fill: none; stroke: var(--c-panel); stroke-width: 5; stroke-linecap: round; }
+    .wire-halo { fill: none; stroke: var(--c-panel); stroke-width: 5; stroke-linecap: butt; }
     .wire.is-measured { stroke-width: 2; }
-    .wire.is-observed { stroke-width: 1.25; }
+    .wire.is-observed { stroke: var(--c-muted); stroke-width: 1.5; }
     .wire.is-inferred { stroke: var(--c-muted); stroke-dasharray: 6 4; }
     .wire.is-unknown { stroke: var(--c-muted); stroke-dasharray: 1 5; stroke-width: 1.75; }
-    .wire.is-route { stroke: var(--c-accent); }
     .wire.is-drift { stroke: var(--c-problem); stroke-dasharray: 6 4; }
+    .route-band { fill: none; stroke: var(--c-accent); stroke-opacity: 0.35; stroke-width: 7; stroke-linecap: butt; }
     .head { fill: var(--c-text); }
-    .head.is-inferred, .head.is-unknown { fill: var(--c-muted); }
-    .head.is-route { fill: var(--c-accent); }
-    .head.is-drift { fill: var(--c-problem); }
+    .head:is(.is-observed, .is-inferred, .is-unknown) { fill: var(--c-muted); }
     .stop { fill: none; stroke: var(--c-problem); stroke-width: 2; stroke-linecap: round; }
+    .stop-halo { fill: none; stroke: var(--c-panel); stroke-width: 5.5; stroke-linecap: round; }
+
+    @supports (color: color-mix(in srgb, red, blue)) {
+      .route-band { stroke: color-mix(in srgb, var(--c-accent) 35%, var(--c-panel)); stroke-opacity: 1; }
+    }
 
     /* Route as text: the reading equivalent of the map. */
     .route { display: grid; counter-reset: step; }
@@ -501,12 +649,102 @@
       .route .tag { grid-column: 2; grid-row: auto; justify-self: start; }
     }
 
+    /* Phones: the list replaces the drawing and its key, and each scenario
+       stacks into a block whose cells name their column. */
+    @media screen and (max-width: 600px) {
+      .map { padding: 0; border: 0; border-radius: 0; }
+      .map-visual, .map-caption-wires { display: none; }
+
+      .map-list {
+        position: static;
+        display: grid;
+        gap: var(--space-3);
+        width: auto;
+        height: auto;
+        margin: 0;
+        overflow: visible;
+        clip-path: none;
+        white-space: normal;
+      }
+
+      .scenario-table table { min-width: 0; }
+      .scenario-table :is(table, tbody, tr, th, td) { display: block; }
+
+      .scenario-table thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+
+      .scenario-table tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-3) var(--space-4);
+        padding: var(--space-4) 0;
+        border-bottom: 1px solid var(--c-border);
+      }
+
+      .scenario-table :is(th, td) { min-width: 0; padding: 0; border: 0; }
+      .scenario-table tbody th { min-width: 0; grid-column: 1 / -1; }
+      .scenario-table td:nth-child(n + 4) { grid-column: 1 / -1; }
+      .scenario-table td.num, .scenario-table .tag { white-space: normal; }
+      /* A status naming several inputs wraps instead of running past the card. */
+      .map-row-status .tag, .route .tag { white-space: normal; }
+
+      .scenario-table td::before {
+        content: attr(data-label);
+        content: attr(data-label) / "";
+        display: block;
+        color: var(--c-muted);
+        font-size: var(--text-small);
+      }
+    }
+
+    /* Print: grid containers unwind to blocks so a tall child can break across
+       pages, tables print every column, and the map prints as bands cut
+       between cards. Paper is light whatever the screen scheme. */
     @media print {
+      :root:not([data-theme="light"]) {
+        color-scheme: light;
+        --c-canvas: #eff0f4;
+        --c-panel: #ffffff;
+        --c-well: #f5f5f8;
+        --c-border: #e3e4ea;
+        --c-border-strong: #8a8e99;
+        --c-text: #2e2d32;
+        --c-muted: #62636c;
+        --c-accent: #2f4fd0;
+        --c-accent-soft: #e9edfb;
+        --c-attention: #774800;
+        --c-attention-soft: #fff4d4;
+        --c-problem: #a3261d;
+        --c-problem-soft: #fdecea;
+      }
+
       body { background: var(--c-panel); }
       .app { display: block; }
       .sidebar, .skip-link { display: none; }
-      .panel { margin: 0; padding: 0; }
-      .section, .signal, .map { break-inside: avoid; }
+      .panel { margin: 0; padding: 0; border-radius: 0; }
+      .doc, .intro, .section, .sub, .map, .map-visual { display: block; }
+      .doc > * + * { margin-top: var(--space-6); }
+      .section + .section, .intro + .section { padding-top: var(--space-6); }
+      :is(.intro, .section) > * + * { margin-top: var(--space-4); }
+      :is(.sub, .map-visual) > * + * { margin-top: var(--space-3); }
+      .map { margin-top: var(--space-3); padding: 0; border: 0; border-radius: 0; }
+      .map-drawing { display: none; }
+      .map-bands { display: block; }
+      .legend { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0 0 var(--space-3); }
+      .scroll { overflow: visible; }
+      .wide-table table, .scenario-table table { min-width: 0; }
+      thead { display: table-header-group; }
+      tr, .signal, .route li, .sub > p, .legend, .map-band { break-inside: avoid; }
+      /* A heading stays with its first line, and the key with the first band
+         of the map. A caption may end a page, so the chain never pushes a
+         whole map to the next page. */
+      h2, h3, .section-head, .legend { break-after: avoid; }
     }
   </style>
 </head>
@@ -550,6 +788,37 @@
       for (const id of byId.keys()) {
         const target = document.getElementById(id);
         if (target) observer.observe(target);
+      }
+    })();
+
+    // Keeps a scroll area in the tab order only while it scrolls, so a table
+    // or drawing that fits, or a table stacked on a phone, adds no empty tab
+    // stop. Without the script every scroll area stays focusable.
+    (() => {
+      const areas = [...document.querySelectorAll(".scroll[tabindex]")];
+      if (!("ResizeObserver" in window) || !areas.length) return;
+      // An area that fits is not a region: no empty tab stop and no landmark
+      // whose content is hidden or already named by its section.
+      const naming = ["role", "aria-label", "aria-labelledby"];
+      for (const area of areas) {
+        for (const name of naming) area.dataset["was" + name.replace("aria-", "Aria")] = area.getAttribute(name) || "";
+      }
+      const update = (area) => {
+        const scrolls = area.scrollWidth > area.clientWidth + 1;
+        if (scrolls) area.setAttribute("tabindex", "0");
+        else area.removeAttribute("tabindex");
+        for (const name of naming) {
+          const value = area.dataset["was" + name.replace("aria-", "Aria")];
+          if (scrolls && value) area.setAttribute(name, value);
+          else area.removeAttribute(name);
+        }
+      };
+      const observer = new ResizeObserver((entries) => {
+        for (const entry of entries) update(entry.target.closest(".scroll"));
+      });
+      for (const area of areas) {
+        observer.observe(area);
+        if (area.firstElementChild) observer.observe(area.firstElementChild);
       }
     })();
   </script>

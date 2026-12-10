@@ -65,6 +65,52 @@
         "change_process": {
           "type": "string",
           "minLength": 1
+        },
+        "deprecation_path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How the component or a variant is deprecated and removed."
+        },
+        "review_trigger": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The event that reopens this contract, such as a new platform or component version."
+        },
+        "authoritative_surfaces": {
+          "type": "array",
+          "description": "When authority is shared, the surface that owns each dimension.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "dimension",
+              "surface",
+              "location",
+              "owner"
+            ],
+            "properties": {
+              "dimension": {
+                "type": "string",
+                "minLength": 1
+              },
+              "surface": {
+                "enum": [
+                  "design",
+                  "documentation",
+                  "code",
+                  "live"
+                ]
+              },
+              "location": {
+                "type": "string",
+                "minLength": 1
+              },
+              "owner": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
         }
       }
     },
@@ -187,7 +233,32 @@
               "unknown"
             ]
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured",
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "states": {
@@ -238,7 +309,32 @@
               "unknown"
             ]
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured",
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "responsive_behavior": {
@@ -286,7 +382,31 @@
               "unknown"
             ]
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "content_rules": {
@@ -329,7 +449,32 @@
               "unknown"
             ]
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured",
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "accessibility": {
@@ -372,7 +517,32 @@
           "evidence": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured",
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "token_mappings": {
@@ -449,8 +619,42 @@
           },
           "evidence": {
             "type": "string"
+          },
+          "evidence_state": {
+            "enum": [
+              "observed",
+              "measured",
+              "inferred",
+              "unknown"
+            ],
+            "description": "How the surface's alignment was checked. Optional; absent counts as unknown, so a required aligned surface without it blocks release readiness."
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "aligned"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured",
+                    "inferred"
+                  ]
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "exceptions": {

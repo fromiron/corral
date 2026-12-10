@@ -4,8 +4,20 @@ import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { WorkspaceTarget } from './workbench.ts';
 
+export const FileBrowseScope = z.strictObject({
+  kind: z.enum(['project', 'session']),
+  id: Identifier,
+});
+export type FileBrowseScope = z.infer<typeof FileBrowseScope>;
+
+export const ContentSearchTarget = z.union([
+  WorkspaceTarget,
+  FileBrowseScope.extend({ kind: z.literal('project'), bindingId: Identifier }),
+]);
+export type ContentSearchTarget = z.infer<typeof ContentSearchTarget>;
+
 export const ContentSearch = z.strictObject({
-  target: WorkspaceTarget,
+  target: ContentSearchTarget,
   queryId: Identifier,
   query: z
     .string()
@@ -23,7 +35,7 @@ export const ContentSearchMatch = z.strictObject({
 });
 export type ContentSearchMatch = z.infer<typeof ContentSearchMatch>;
 export interface ContentSearchResult {
-  target: WorkspaceTarget;
+  target: ContentSearchTarget;
   queryId: string;
   query: string;
   caseSensitive: boolean;

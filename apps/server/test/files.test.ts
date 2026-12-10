@@ -13,13 +13,38 @@ import {
 import { rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { ToolRefusal } from '@corral/core';
-import { openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
-import { FakeClock, Gate } from '@corral/testkit';
+import { editText, memoryChannelPair, probeMcp } from '@corral/adapter-pi';
+import {
+  type AgentHost,
+  type EffectiveHarnessSnapshot,
+  type RegisteredCheck,
+  TERMINAL_RUN_STATUSES,
+  type ToolDescriptor,
+  type ToolOutcome,
+} from '@corral/contracts';
+import { Coordinator, InProcessTransport, ToolRefusal, waitForProjection } from '@corral/core';
+import {
+  openDatabase,
+  SqliteHarnessStore,
+  SqliteProjectToolStore,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
+import {
+  FakeClock,
+  Gate,
+  linearCorral,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReviewService } from '../src/files/review.ts';
 import { safeRelative, WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
+import { HarnessService } from '../src/harness/service.ts';
+import * as ownedProcesses from '../src/processes/owned-process.ts';
+import { SharedConfig } from '../src/repo-config/service.ts';
+import { readInbox } from '../src/session-inbox.ts';
+import { stdioProgram } from './fixtures/stdio-mcp.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
 // These integration cases create real Git worktrees and capture multiple trees
@@ -41,6 +66,7 @@ async function setup(
   edit?: ConstructorParameters<typeof WorkspaceService>[0]['edit'],
   io?: ConstructorParameters<typeof WorkspaceService>[0]['io'],
   lsp?: ConstructorParameters<typeof WorkspaceService>[0]['lsp'],
+  seed?: (original: string) => void,
 ) {
   const original = temp();
   const git = (...args: string[]) =>
@@ -50,6 +76,7 @@ async function setup(
   // rewrite their LF baseline when the broker creates the managed worktree.
   git('config', 'core.autocrlf', 'false');
   writeFileSync(join(original, 'a.txt'), 'one\n');
+  seed?.(original);
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   const db = openDatabase(':memory:');
@@ -94,7 +121,955 @@ async function setup(
   return { db, service, call, original, clock };
 }
 
+function withCheck(source: string) {
+  return setup(undefined, undefined, undefined, (original) =>
+    writeFileSync(join(original, 'check.cjs'), source),
+  );
+}
+
+function reviewLocalCheck(service: WorkspaceService) {
+  const scope = service.sharedConfig.projectScope('default')!;
+  service.sharedConfig.trustScope(scope, service.sharedConfig.view(scope).diskHash!);
+}
+
+describe('repository execution trust', () => {
+  const check: RegisteredCheck = {
+    id: 'greeting',
+    name: 'Greeting',
+    argv: ['node', 'greeting.cjs', 'first'],
+    timeoutMs: 10000,
+  };
+  const cancel = { aborted: false, onCancel: () => () => {} };
+  const writeCheck = (root: string, definition: RegisteredCheck) =>
+    writeFileSync(join(root, '.corral/checks.json'), JSON.stringify([definition]));
+
+  async function fixture() {
+    const s = await setup(undefined, undefined, undefined, (root) => {
+      mkdirSync(join(root, '.corral'));
+      writeCheck(root, check);
+      writeFileSync(join(root, 'greeting.cjs'), 'console.log(process.argv[2]);\n');
+    });
+    const shared = new SharedConfig(s.db, s.service.projectTools);
+    const review = () => shared.status('default', s.original);
+    const accept = () => shared.trust('default', s.original, review().diskHash!);
+    accept();
+    const config = s.service.projectTools.latest('default')!;
+    const input = {
+      runId: 'run_1',
+      executionId: 'exec_1',
+      attemptNo: 1,
+      effectId: 'greeting_1',
+      selection: {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: [check.id],
+        lspServerIds: [],
+      },
+      commandId: check.id,
+    };
+    const manual = async () => {
+      const id = await s.service.verify('session_1', 'default', check.id);
+      return s.service.waitVerification(id);
+    };
+    const copy = s.service.copyOf('session_1')!.worktree;
+    return { ...s, shared, review, accept, input, manual, copy };
+  }
+
+  it.each([
+    {
+      title: 'runs the same reviewed check twice without a launch approval after an unrelated edit',
+      ask: false,
+      grant: false,
+    },
+    {
+      title: 'a named role ask still waits when the repository content is trusted',
+      ask: true,
+      grant: false,
+    },
+    {
+      title: 'an active conversation grant cannot satisfy a changed content review',
+      ask: false,
+      grant: true,
+    },
+  ])('$title', async ({ ask, grant }) => {
+    const s = await fixture();
+    let detach = () => {};
+    try {
+      if (ask) expect((await s.service.planCheck(s.input, cancel)).trusted).toBe(true);
+      s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
+      const profile = harnesses.saveProfile('reviewer', 0, {
+        name: 'Reviewer',
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['run_check'],
+        checkIds: [check.id],
+        ...(ask
+          ? {
+              permissionPolicy: {
+                default: 'deny' as const,
+                rules: [{ tool: 'run_check', action: 'ask' as const }],
+              },
+            }
+          : {}),
+        startupCommands: [],
+      });
+      const definition = linearCorral(['reviewer']);
+      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
+      const outcomes: ToolOutcome[] = [];
+      const agents = new ScriptedAgentAdapter({
+        turns: 0,
+        script: async (input, host) => {
+          const harness = input.harness!;
+          await host.reportHarness!({
+            ok: true,
+            snapshotHash: harness.snapshotHash,
+            tools: harness.tools,
+            diagnostics: [],
+          });
+          const runCheck = () =>
+            host.invokeTool({ name: 'run_check', args: { commandId: check.id } });
+          const first = await runCheck();
+          outcomes.push(first);
+          if (first.ok) {
+            writeFileSync(join(s.copy, 'a.txt'), 'ordinary edit\n');
+            outcomes.push(await runCheck());
+            if (grant) {
+              writeFileSync(join(s.copy, 'greeting.cjs'), 'console.log(42);\n');
+              outcomes.push(await runCheck());
+            }
+          }
+          return { outcome: 'cancelled' };
+        },
+      });
+      const coordinator = new Coordinator({
+        clock: s.clock,
+        timers: s.clock,
+        ids: new SequentialIdFactory(),
+        store: new SqliteRunStore(s.db),
+        files: s.service,
+        harnesses,
+        agents,
+      });
+      const transport = new InProcessTransport(coordinator);
+      const { runId, receipt } = await transport.startRun({
+        schemaVersion: '0.1',
+        commandId: 'reviewed_checks',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: grant ? 'ask' : 'accept_checks',
+        definition,
+      });
+      if (!runId) throw new Error(receipt.error?.message);
+      const prompts: string[] = [];
+      detach = transport.subscribe(runId, 0, {
+        onEvent(event) {
+          if (event.type !== 'approval.requested') return;
+          prompts.push(event.payload.tool?.purpose ?? 'other');
+          coordinator.submit({
+            schemaVersion: '0.1',
+            commandId: `reject_${event.runSeq}`,
+            runId,
+            type: 'resolve_approval',
+            expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+            payload: {
+              approvalId: event.payload.approvalId,
+              subjectVersionId: event.payload.subjectVersionIds[0]!,
+              decision: grant ? 'approve' : 'reject',
+              ...(grant ? { scope: 'conversation' as const } : {}),
+            },
+          });
+        },
+      });
+      await waitForProjection(transport, runId, (run) => TERMINAL_RUN_STATUSES.has(run.status));
+      if (ask) {
+        expect(prompts).toEqual(['check']);
+        expect(outcomes).toMatchObject([{ ok: false }]);
+        expect(s.service.verifications('session_1', null)).toEqual([]);
+        return;
+      }
+      if (grant) {
+        expect(prompts).toEqual(['tool']);
+        expect(outcomes).toMatchObject([
+          { ok: true },
+          { ok: true },
+          { ok: false, error: { code: 'REPOSITORY_TRUST_REQUIRED' } },
+        ]);
+        expect(
+          s.db
+            .prepare("SELECT count(*) FROM conversation_grants WHERE state='active'")
+            .pluck()
+            .get(),
+        ).toBe(1);
+        const events = new SqliteRunStore(s.db)
+          .readEvents(runId, 0)
+          .flatMap((e) =>
+            e.type === 'tool.authorized' && e.payload.target.tool === 'run_check'
+              ? [e.payload]
+              : [],
+          );
+        expect(events).toMatchObject([
+          {
+            basis: { kind: 'approval' },
+            contentEvidence: {
+              source: 'repository',
+              digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+              reviewRef: expect.stringMatching(/^review_/),
+            },
+          },
+          { basis: { kind: 'conversation_grant' }, contentEvidence: events[0]?.contentEvidence },
+        ]);
+        expect(s.service.verifications('session_1', null)).toHaveLength(2);
+        return;
+      }
+      expect(prompts).toEqual([]);
+      expect(outcomes).toMatchObject([
+        { ok: true, result: { verdict: 'pass' } },
+        { ok: true, result: { verdict: 'pass' } },
+      ]);
+    } finally {
+      detach();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('revoking content between planning and dispatch also invalidates an exact tool approval', async () => {
+    const s = await fixture();
+    try {
+      const plan = await s.service.planCheck(s.input, cancel);
+      s.shared.revoke('default');
+      await expect(
+        s.service.runCheck(s.input, plan, plan.fingerprint, cancel),
+      ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(s.service.verifications('session_1', null)).toEqual([]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('requires a new content review before a manual check can run a changed declaration', async () => {
+    const spawned = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const s = await fixture();
+    spawned.mockClear();
+    try {
+      const oldHash = s.review().diskHash!;
+      const next = { ...check, argv: ['node', 'greeting.cjs', 'second'] };
+      writeCheck(s.original, next);
+      writeCheck(s.copy, next);
+      expect(s.review()).toMatchObject({
+        state: 'changed',
+        items: [{ definition: next }],
+        trustedItems: [{ definition: check }],
+      });
+      expect(() => s.shared.trust('default', s.original, oldHash)).toThrow(/changed/i);
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(spawned).not.toHaveBeenCalled();
+      s.accept();
+      expect(await s.manual()).toMatchObject({
+        verdict: 'pass',
+        output: { text: expect.stringContaining('second') },
+      });
+    } finally {
+      spawned.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a one-call approval cannot run a repository entry the agent edited after review', async () => {
+    const spawned = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const s = await fixture();
+    spawned.mockClear();
+    try {
+      await s.call('read_file', { path: 'greeting.cjs' });
+      await s.call('write_file', { path: 'greeting.cjs', text: "console.log('edited');\n" });
+      const run = async () => {
+        const plan = await s.service.planCheck(s.input, cancel);
+        return s.service.runCheck(s.input, plan, plan.fingerprint, cancel);
+      };
+      await expect(run()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(spawned).not.toHaveBeenCalled();
+      const receipt = (await s.service.sessionReview('session_1')).executions![0]!.executionTrust;
+      expect(receipt).toMatchObject({
+        outcome: 'blocked',
+        changedInputs: [
+          {
+            path: 'greeting.cjs',
+            previousHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+            currentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+          },
+        ],
+        reviewRef: null,
+        launchedCommand: null,
+        reviewedCommand: check.argv,
+        previousDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
+      expect((await s.call('read_file', { path: 'greeting.cjs' })).text).toContain('edited');
+    } finally {
+      spawned.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('counts content reviews for agent edits and branch changes at registered use', async () => {
+    const s = await fixture();
+    try {
+      const run = async () => {
+        let prompts = 0;
+        try {
+          await s.manual();
+        } catch (error) {
+          expect(error).toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+          prompts++;
+          const view = await s.service.sessionReview('session_1');
+          await s.service.sessionReview('session_1', { expectedHash: view.diskHash! });
+          expect((await s.manual()).verdict).toBe('pass');
+        }
+        return prompts;
+      };
+      expect(await run()).toBe(0);
+      await s.call('read_file', { path: 'a.txt' });
+      await s.call('write_file', { path: 'a.txt', text: 'ordinary edit' });
+      expect(await run()).toBe(0);
+      await s.call('read_file', { path: 'greeting.cjs' });
+      await s.call('write_file', { path: 'greeting.cjs', text: "console.log('agent entry');\n" });
+      expect([await run(), await run()]).toEqual([1, 0]);
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], {
+          cwd: s.copy,
+        });
+      git('switch', '-qc', 'agent-change');
+      git('commit', '-qam', 'agent edit');
+      git('switch', '-qc', 'topic');
+      writeFileSync(join(s.copy, 'greeting.cjs'), "console.log('topic');\n");
+      git('commit', '-qam', 'topic');
+      git('switch', '-q', 'agent-change');
+      expect(await run()).toBe(0);
+      git('switch', '-q', 'topic');
+      expect([await run(), await run()]).toEqual([1, 0]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('records cancellation while a registered check waits for content review before spawn', async () => {
+    const s = await fixture();
+    const spawn = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const store = new SqliteRunStore(s.db);
+    let result: ToolOutcome | undefined;
+    try {
+      const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
+      writeCheck(s.original, command);
+      writeCheck(s.copy, command);
+      s.accept();
+      s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
+      const profile = harnesses.saveProfile('checks', 0, {
+        name: 'Checks',
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['run_check'],
+        checkIds: [check.id],
+        startupCommands: [],
+      });
+      const definition = linearCorral(['writer']);
+      definition.roles[0]!.harness = { profileId: profile.profileId, revision: profile.revision };
+      const coordinator = new Coordinator({
+        clock: s.clock,
+        timers: s.clock,
+        ids: new SequentialIdFactory(),
+        store,
+        files: s.service,
+        harnesses,
+        agents: new ScriptedAgentAdapter({
+          turns: 0,
+          script: async (input, host) => {
+            await host.reportHarness!({
+              ok: true,
+              snapshotHash: input.harness!.snapshotHash,
+              tools: input.harness!.tools,
+              diagnostics: [],
+            });
+            result = await host.invokeTool({ name: 'run_check', args: { commandId: check.id } });
+            return { outcome: 'cancelled' };
+          },
+        }),
+      });
+      const transport = new InProcessTransport(coordinator);
+      const started = await transport.startRun({
+        schemaVersion: '0.1',
+        commandId: 'cancel_waiting_check',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: 'auto',
+        definition,
+      });
+      if (!started.runId) throw new Error(started.receipt.error?.message);
+      const runId = started.runId;
+      await vi.waitFor(
+        async () =>
+          expect((await s.service.sessionReview('session_1')).pendingLaunches).toHaveLength(1),
+        { timeout: 10_000 },
+      );
+      expect(
+        coordinator.submit({
+          schemaVersion: '0.1',
+          commandId: 'cancel_review',
+          runId,
+          type: 'cancel',
+          payload: { scope: { kind: 'run' }, reason: 'stop' },
+        }).status,
+      ).toBe('accepted');
+      await waitForProjection(transport, runId, (p) => TERMINAL_RUN_STATUSES.has(p.status));
+      const facts = store
+        .readEvents(runId, 0)
+        .filter((e) => 'toolCallId' in e.payload && e.payload.toolCallId === result?.toolCallId);
+      expect(facts.filter((e) => e.type === 'tool.started')).toHaveLength(1);
+      expect(facts.filter((e) => e.type === 'tool.authorized')).toHaveLength(0);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(facts.filter((e) => e.type === 'tool.finished').map((e) => e.payload)).toMatchObject([
+        { error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL', resultRef: null },
+      ]);
+    } finally {
+      spawn.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('an ended agent attempt cannot accept or dispatch a late pending content review', async () => {
+    const s = await fixture();
+    try {
+      const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
+      writeCheck(s.original, command);
+      writeCheck(s.copy, command);
+      s.accept();
+      const config = s.service.projectTools.latest('default')!;
+      const input = {
+        ...s.input,
+        selection: { ...s.input.selection, hash: config.hash, revision: config.revision },
+      };
+      const owner = (n: number) =>
+        s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
+          JSON.stringify({
+            executions: { exec_1: { status: 'active', attemptNo: n, taskId: 'task' } },
+            tasks: { task: { activeExecutionId: 'exec_1' } },
+          }),
+        );
+      owner(1);
+      const controller = new AbortController();
+      const planning = s.service.planCheck(input, {
+        get aborted() {
+          return controller.signal.aborted;
+        },
+        onCancel(f) {
+          controller.signal.addEventListener('abort', f);
+          return () => controller.signal.removeEventListener('abort', f);
+        },
+      });
+      const outcome = planning.then(
+        () => null,
+        (e) => e,
+      );
+      try {
+        const request = await vi.waitFor(async () => {
+          const view = await s.service.sessionReview('session_1');
+          expect(view.pendingLaunches?.length).toBe(1);
+          return view;
+        });
+        owner(2);
+        await expect(
+          s.service.sessionReview('session_1', {
+            expectedHash: request.diskHash!,
+            reviewRef: request.pendingLaunches![0]!.reviewRef,
+          }),
+        ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+        expect(await outcome).toMatchObject({ code: 'REVISION_CONFLICT' });
+        expect(s.service.verifications('session_1', null)).toHaveLength(0);
+      } finally {
+        controller.abort();
+        await outcome;
+      }
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a reviewed working copy declaration runs its edited argv without changing the original registration', async () => {
+    const s = await fixture();
+    try {
+      const changed = { ...check, argv: ['node', 'greeting.cjs', 'copy-only'] };
+      writeCheck(s.copy, changed);
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      const reviewed = await s.service.sessionReview('session_1');
+      await s.service.sessionReview('session_1', { expectedHash: reviewed.diskHash! });
+      expect((await s.manual()).output.text.trim()).toBe('copy-only');
+      expect(s.service.projectTools.latest('default')!.checks).toEqual([check]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('an unqualified persisted check cannot borrow a historic launch fingerprint after its declaration disappears', async () => {
+    const s = await fixture();
+    try {
+      const old = { ...check, argv: ['node', '--version'] };
+      for (const root of [s.original, s.copy]) writeCheck(root, old);
+      s.accept();
+      const config = s.service.projectTools.latest('default')!;
+      const plan = await s.service.planCheck(
+        {
+          ...s.input,
+          selection: { ...s.input.selection, revision: config.revision, hash: config.hash },
+        },
+        cancel,
+      );
+      s.service.projectTools.setTrust(
+        { projectId: 'default', kind: 'check', id: check.id, fingerprint: plan.fingerprint },
+        true,
+      );
+      s.db.prepare('DELETE FROM execution_registered_sources').run();
+      s.db.prepare('DELETE FROM execution_review_scopes').run();
+      for (const root of [s.copy, s.original])
+        writeFileSync(join(root, '.corral/checks.json'), '[]');
+      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+      expect(s.service.verifications('session_1', null)).toHaveLength(0);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a personally installed registry MCP launcher needs no repository review for its package name', async () => {
+    const s = await fixture();
+    try {
+      const server = {
+        id: 'installed',
+        name: 'Installed',
+        transport: 'stdio' as const,
+        argv: ['npx', '-y', '@example/test-server@1.0.0'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      const config = s.service.configureProjectTools(
+        'default',
+        s.service.projectTools.latest('default')!.revision,
+        { checks: [], lspServers: [], mcpServers: [server] },
+      );
+      s.service.registerPersonalMcp('default', server);
+      const selected = await s.service.runtimeMcp('run_1', {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: [],
+        lspServerIds: [],
+        mcpServerIds: [server.id],
+      });
+      expect(selected.servers[0]?.content).toMatchObject({ source: 'personal' });
+      expect((await s.service.sessionReview('session_1')).pendingLaunches).toEqual([]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+  it('a second native MCP connection in the same attempt needs a fresh one-shot review', async () => {
+    const s = await fixture();
+    try {
+      const { McpService } = await import('../src/harness/mcp-service.ts');
+      const { McpCredentials } = await import('../src/harness/mcp-credentials.ts');
+      const marker = join(temp(), 'processes');
+      writeFileSync(marker, '');
+      const pids = () => readFileSync(marker, 'utf8').split('\n').filter(Boolean);
+      writeFileSync(
+        join(s.copy, 'echo.cjs'),
+        stdioProgram +
+          "\nrequire('node:fs').appendFileSync(" +
+          JSON.stringify(marker) +
+          ", process.pid + '\\n');",
+      );
+      const server = {
+        id: 'dynamic',
+        name: 'Dynamic',
+        transport: 'stdio' as const,
+        argv: ['sh', '-c', 'node "$1"', 'entry', 'echo.cjs'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      const config = s.service.configureProjectTools(
+        'default',
+        s.service.projectTools.latest('default')!.revision,
+        { checks: [], lspServers: [], mcpServers: [server] },
+      );
+      s.service.registerPersonalMcp('default', server);
+      const tool = 'mcp__dynamic__echo';
+      const input = {
+        runId: 'run_1',
+        sessionId: 'session_1',
+        executionId: 'exec_1',
+        attemptNo: 1,
+        harness: {
+          policy: 'trusted-native',
+          allowedTools: [tool],
+          projectTools: {
+            projectId: 'default',
+            revision: config.revision,
+            hash: config.hash,
+            checkIds: [],
+            lspServerIds: [],
+            mcpServerIds: [server.id],
+          },
+        },
+      } satisfies Parameters<InstanceType<typeof McpService>['authorization']>[0];
+      s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
+        JSON.stringify({
+          executions: { exec_1: { status: 'active', attemptNo: 1, taskId: 'task' } },
+          tasks: { task: { activeExecutionId: 'exec_1' } },
+        }),
+      );
+      const mcp = new McpService(s.service, new McpCredentials({ directory: temp() }), {
+        store: new SqliteHarnessStore(s.db, s.clock),
+        clock: s.clock,
+        leaseDirectory: temp(),
+      });
+      const open = async () => {
+        const prior = pids();
+        const cancel = new AbortController();
+        const ready = probeMcp({
+          server,
+          cwd: s.copy,
+          leaseDirectory: temp(),
+          signal: cancel.signal,
+          authorization: (id) => mcp.authorization(input, id),
+          dispatched: () => mcp.dispatched(input, server.id),
+        });
+        void ready.catch(() => {});
+        try {
+          const view = await vi.waitFor(
+            async () => {
+              const v = await s.service.sessionReview('session_1');
+              expect(v.pendingLaunches).toHaveLength(1);
+              return v;
+            },
+            { timeout: 30000 },
+          );
+          expect(pids()).toEqual(prior);
+          const ref = view.pendingLaunches![0]!.reviewRef;
+          await s.service.sessionReview('session_1', {
+            expectedHash: view.diskHash!,
+            reviewRef: ref,
+          });
+          expect(await ready).toMatchObject([{ name: tool }]);
+          const after = pids();
+          expect(after).toHaveLength(prior.length + 1);
+          expect(prior).not.toContain(after.at(-1));
+          expect((await mcp.checkTool(input, tool, {}))?.reviewRef).toBe(ref);
+          return ref;
+        } finally {
+          s.service.cancelPendingContent({ runId: input.runId });
+          cancel.abort();
+          await ready.catch(() => {});
+        }
+      };
+      const first = await open();
+      expect(await open()).not.toBe(first);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  }, 90000);
+  it('keeps the digest, previous command and actual launch in each local check record after revocation', async () => {
+    const s = await fixture();
+    try {
+      const first = await s.manual();
+      const next = { ...check, argv: ['node', 'greeting.cjs', 'second'] };
+      writeCheck(s.original, next);
+      writeCheck(s.copy, next);
+      s.accept();
+      const second = await s.manual();
+      expect([first.output.text.trim(), second.output.text.trim()]).toEqual(['first', 'second']);
+      s.shared.revoke('default');
+      const records = s.service.verifications('session_1', null);
+      const firstRecord = records.find((r) => r.verificationId === first.verificationId);
+      expect(firstRecord).toMatchObject({
+        executionTrust: {
+          source: 'repository',
+          digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          previousDigest: null,
+          previousCommand: null,
+          reviewedCommand: check.argv,
+          launchedCommand: check.argv,
+        },
+      });
+      const firstDigest =
+        firstRecord &&
+        'executionTrust' in firstRecord &&
+        (firstRecord.executionTrust as { digest: string }).digest;
+      const secondRecord = records.find((r) => r.verificationId === second.verificationId);
+      expect(secondRecord).toMatchObject({
+        executionTrust: {
+          source: 'repository',
+          digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          previousDigest: firstDigest,
+          previousCommand: check.argv,
+          reviewedCommand: next.argv,
+          launchedCommand: next.argv,
+        },
+      });
+      expect(secondRecord).not.toMatchObject({ executionTrust: { digest: firstDigest } });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('keeps a failed process start distinct from the command the person reviewed', async () => {
+    const spawn = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+    const s = await fixture();
+    try {
+      spawn.mockImplementationOnce(() => {
+        throw new Error('fixture process unavailable');
+      });
+      const result = await s.manual();
+      expect(result).toMatchObject({ state: 'error', exitCode: null });
+      const record = s.service
+        .verifications('session_1', result.tree)
+        .find((row) => row.verificationId === result.verificationId);
+      expect(record).toMatchObject({
+        executionTrust: {
+          digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+          reviewedCommand: check.argv,
+          launchedCommand: null,
+        },
+      });
+    } finally {
+      spawn.mockRestore();
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+});
+
 describe('file broker', () => {
+  it('records the managed edit worker deadline before the Coordinator deadline without changing the file', async () => {
+    const clock = new FakeClock();
+    const { host: channel, worker } = memoryChannelPair();
+    const { db, service } = await setup((request, cancellation) => {
+      const result = editText(request, { spawn: () => channel, timers: clock, cancellation });
+      worker.send({ type: 'ready' });
+      return result;
+    });
+    worker.onFrame(() => clock.advance(10_000));
+    try {
+      db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const store = new SqliteRunStore(db);
+      const tools: ToolDescriptor[] = ['read_file', 'edit'].map((name) => ({
+        name,
+        source: 'corral',
+        exposure: 'direct',
+        schemaHash: 'a'.repeat(64),
+        sideEffect: name === 'edit' ? 'workspace' : 'none',
+      }));
+      const harness: EffectiveHarnessSnapshot = {
+        binding: { profileId: 'editor', revision: 1 },
+        snapshotHash: 'b'.repeat(64),
+        piVersion: '1.3.0',
+        policyRevision: 1,
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: tools.map((t) => t.name),
+        tools,
+        diagnostics: [],
+      };
+      const coordinator = new Coordinator({
+        clock,
+        timers: clock,
+        ids: new SequentialIdFactory(),
+        store,
+        files: service,
+        harnesses: { resolve: () => harness },
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async (_input, host) => {
+            await host.reportHarness!({
+              ok: true,
+              snapshotHash: harness.snapshotHash,
+              tools,
+              diagnostics: [],
+            });
+            await host.invokeTool({ name: 'read_file', args: { path: 'a.txt' } });
+            await host.invokeTool({
+              name: 'edit',
+              args: { path: 'a.txt', edits: [{ oldText: 'one', newText: 'private edit' }] },
+            });
+            return { outcome: 'failed' };
+          },
+        }),
+      });
+      const definition = linearCorral(['editor']);
+      Object.assign(definition.roles[0]!, {
+        harness: harness.binding,
+        allowedWorkTools: ['read_file', 'write_file'],
+      });
+      const start = coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'edit_deadline',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: 'auto',
+        definition,
+      });
+      if (!start.runId) throw new Error(start.receipt.error?.message);
+      const projection = await waitForProjection(
+        new InProcessTransport(coordinator),
+        start.runId,
+        (p) => TERMINAL_RUN_STATUSES.has(p.status),
+      );
+      const edit = Object.values(projection.toolCalls).find((call) => call.name === 'edit');
+      expect(clock.monotonicMs()).toBe(10_000);
+      const finished = store
+        .readEvents(start.runId, 0)
+        .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === edit?.toolCallId);
+      expect(finished?.payload).toMatchObject({
+        error: 'tool_timeout',
+        errorCode: 'TARGET_TERMINAL',
+        resultRef: null,
+      });
+      expect(readFileSync(join(service.copyOf('session_1')!.worktree, 'a.txt'), 'utf8')).toBe(
+        'one\n',
+      );
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
+  it('returns managed-file diagnostics to the agent and stores only the reason for missing and failed deletions', async () => {
+    const { db, service, clock } = await setup(undefined, {
+      unlink: async () => {
+        throw new Error('private host failure');
+      },
+    });
+    try {
+      db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+      const store = new SqliteRunStore(db);
+      const results: ToolOutcome[] = [];
+      const coordinator = new Coordinator({
+        clock,
+        timers: clock,
+        ids: new SequentialIdFactory(),
+        store,
+        files: service,
+        agents: new ScriptedAgentAdapter({
+          turns: 1,
+          script: async (_input, host) => {
+            results.push(
+              await host.invokeTool({
+                name: 'delete_file',
+                args: { path: 'requested-private.txt' },
+              }),
+            );
+            await host.invokeTool({ name: 'read_file', args: { path: 'a.txt' } });
+            results.push(await host.invokeTool({ name: 'delete_file', args: { path: 'a.txt' } }));
+            return { outcome: 'failed' };
+          },
+        }),
+      });
+      const definition = linearCorral(['editor']);
+      definition.roles[0]!.allowedWorkTools = ['read_file', 'delete_file'];
+      const start = coordinator.startRun({
+        schemaVersion: '0.1',
+        commandId: 'delete',
+        sessionId: 'session_1',
+        mode: 'mock',
+        permissionMode: 'auto',
+        definition,
+      });
+      if (!start.runId) throw new Error(start.receipt.error?.message);
+      await waitForProjection(new InProcessTransport(coordinator), start.runId, (p) =>
+        TERMINAL_RUN_STATUSES.has(p.status),
+      );
+      expect(results).toMatchObject([
+        {
+          ok: false,
+          error: {
+            code: 'TARGET_NOT_FOUND',
+            message: expect.stringContaining('requested-private.txt'),
+          },
+        },
+        {
+          ok: false,
+          error: { code: 'CAPABILITY_DENIED', message: expect.stringContaining('a.txt') },
+        },
+      ]);
+      const outcomes = store
+        .readEvents(start.runId, 0)
+        .flatMap((e) =>
+          e.type === 'tool.finished' && results.some((r) => r.toolCallId === e.payload.toolCallId)
+            ? [e.payload]
+            : [],
+        );
+      expect(outcomes).toMatchObject([
+        { error: 'tool_target_changed', errorCode: 'TARGET_NOT_FOUND', resultRef: null },
+        { error: 'tool_failed', errorCode: 'CAPABILITY_DENIED', resultRef: null },
+      ]);
+      expect(outcomes.map((o) => o.error).join(' ')).not.toMatch(/private|a\.txt|could not/);
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
+  it('checks the read ledger before granting a managed write and withholds publication if the grant fails', async () => {
+    const { service, call, db } = await setup();
+    const grant = vi.fn(() => {
+      throw new ToolRefusal('STORAGE_UNAVAILABLE', 'grant failed');
+    });
+    const write = () =>
+      service.execute(
+        {
+          name: 'write_file',
+          runId: 'run_1',
+          executionId: 'exec_1',
+          toolCallId: 'tool_write',
+          args: { path: 'a.txt', text: 'new' },
+        },
+        { aborted: false, onCancel: () => () => {} },
+        grant,
+      );
+    try {
+      await expect(write()).rejects.toThrow(/read/i);
+      expect(grant).not.toHaveBeenCalled();
+      await call('read_file', { path: 'a.txt' });
+      await expect(write()).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+      expect(grant).toHaveBeenCalledOnce();
+      const nestedRoot = service.copyOf('session_1')!.worktree;
+      await expect(
+        service.execute(
+          {
+            name: 'write_file',
+            runId: 'run_1',
+            executionId: 'exec_1',
+            toolCallId: 'nested_write',
+            args: { path: 'unpublished/note.txt', text: 'draft' },
+          },
+          { aborted: false, onCancel: () => () => {} },
+          grant,
+        ),
+      ).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+      expect(existsSync(join(nestedRoot, 'unpublished'))).toBe(false);
+      expect(readFileSync(join(service.copyOf('session_1')!.worktree, 'a.txt'), 'utf8')).toBe(
+        'one\n',
+      );
+    } finally {
+      await service.dispose();
+      db.close();
+    }
+  });
   it('reports a missing list folder as a safe typed refusal', async () => {
     const s = await setup();
     try {
@@ -613,11 +1588,13 @@ describe('file broker', () => {
         lspServerIds: [],
         mcpServerIds: ['local', 'docs'],
       };
-      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toThrow(/trust/);
-      for (const id of ['local', 'docs']) {
-        const inspected = await s.service.inspectMcpServer('default', id);
-        await s.service.trustMcpServer('default', id, inspected.fingerprint, true);
-      }
+      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
+      const review = s.service.sharedConfig.status('default', s.original);
+      s.service.sharedConfig.trust('default', s.original, review.diskHash!);
+      const inspected = await s.service.inspectMcpServer('default', 'docs');
+      await s.service.trustMcpServer('default', 'docs', inspected.fingerprint, true);
       const runtime = await s.service.runtimeMcp('run_1', selection);
       expect(runtime.servers.map((row) => row.server.id)).toEqual(['local', 'docs']);
       expect(runtime.cwd).toBe(s.service.copyOf('session_1')!.worktree);
@@ -635,7 +1612,9 @@ describe('file broker', () => {
       );
       expect((await s.service.runtimeMcp('run_1', selection)).servers[1]!.server).toEqual(remote);
       writeFileSync(join(runtime.cwd, 'a.txt'), 'changed server code');
-      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toThrow(/trust/);
+      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
     } finally {
       s.db.close();
     }
@@ -748,6 +1727,8 @@ describe('file broker', () => {
         },
       ],
     });
+    const scope = s.service.sharedConfig.sessionScope('session_1');
+    s.service.sharedConfig.trustScope(scope, s.service.sharedConfig.view(scope).diskHash!);
     const input = {
       runId: 'run_1',
       executionId: 'exec_1',
@@ -881,20 +1862,19 @@ describe('file broker', () => {
       }
     },
   );
-  it('surfaces pending language-server proposals in the session inbox until reviewed', async () => {
+  it('keeps a pending language-server proposal on its originating Run without a person-call', async () => {
     const s = await proposalSetup();
-    const review = new ReviewService({ db: s.db, clock: new FakeClock(), files: s.service });
-    const sessions = [{ sessionId: 'session_1', title: 'Proposal session', entries: [] }];
-    expect(review.inbox(sessions, [])).toContainEqual({
-      kind: 'lsp_proposal',
-      sessionId: 'session_1',
-      sessionTitle: 'Proposal session',
-      runId: null,
-      detail: '1',
-    });
-    s.service.dismissLspProposal('session_1', s.proposal.proposalId, s.proposal.hash);
-    expect(review.inbox(sessions, []).some((item) => item.kind === 'lsp_proposal')).toBe(false);
-    s.db.close();
+    try {
+      expect(s.service.lspProposals('session_1')).toMatchObject([
+        { proposalId: s.proposal.proposalId, runId: 'run_1', state: 'pending' },
+      ]);
+      expect(readInbox(s.db, { sessionId: 'session_1' })).toEqual([]);
+      s.service.dismissLspProposal('session_1', s.proposal.proposalId, s.proposal.hash);
+      expect(s.service.lspProposals('session_1')).toMatchObject([{ state: 'dismissed' }]);
+      expect(readInbox(s.db, { sessionId: 'session_1' })).toEqual([]);
+    } finally {
+      s.db.close();
+    }
   });
   it('persists a pinned proposal, waits for explicit idle-session apply and never writes twice', async () => {
     const s = await proposalSetup();
@@ -1096,11 +2076,18 @@ describe('file broker', () => {
   });
   it('LSP results are relative, pinned and do not create agent write evidence for returned locations', async () => {
     const s = await lspSetup('other_file');
+    const scope = s.service.sharedConfig.sessionScope('session_1');
     const plan = await s.service.planLsp(s.input, s.cancellation);
-    await expect(s.service.runLsp(s.input, plan, null, s.cancellation)).rejects.toThrow(
-      /approval|trust/,
-    );
-    const result = await s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation);
+    const grant = vi.fn();
+    s.service.sharedConfig.revokeScope(scope);
+    await expect(
+      s.service.runLsp(s.input, plan, plan.fingerprint, s.cancellation, grant),
+    ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+    expect(grant).not.toHaveBeenCalled();
+    s.service.sharedConfig.trustScope(scope, s.service.sharedConfig.view(scope).diskHash!);
+    const current = await s.service.planLsp(s.input, s.cancellation);
+    const result = await s.service.runLsp(s.input, current, null, s.cancellation, grant);
+    expect(grant).toHaveBeenCalledOnce();
     expect(result).toMatchObject({
       serverId: 'fixture',
       configRevision: 1,
@@ -1259,16 +2246,207 @@ describe('file broker', () => {
       'physically changed',
     );
   });
+  it.each(['capacity', 'callback', 'declined', 'stale', 'verdict'] as const)(
+    'settles a registered check in Run events when its outcome is %s',
+    async (scenario) => {
+      const spawn = ownedProcesses.spawnOwnedProcess;
+      let launches = 0;
+      const realSpawn = vi
+        .spyOn(ownedProcesses, 'spawnOwnedProcess')
+        .mockImplementation((...args) => {
+          if (scenario === 'capacity') throw new ownedProcesses.HostProcessCapacityError();
+          launches++;
+          return spawn(...args);
+        });
+      const { service, db, clock } = await withCheck('process.exit(7)');
+      const done = new Gate(),
+        ready = new Gate();
+      try {
+        await service.configure('default', {
+          verifyCommands: [
+            {
+              id: 'checked',
+              name: 'Check',
+              argv: [process.execPath, 'check.cjs'],
+              timeoutMs: 10000,
+            },
+          ],
+        });
+        const config = service.projectTools.latest('default')!;
+        const selection = {
+          projectId: 'default',
+          revision: config.revision,
+          hash: config.hash,
+          checkIds: ['checked'],
+          lspServerIds: [],
+        };
+        reviewLocalCheck(service);
+        const waitsForApproval = scenario === 'declined' || scenario === 'stale';
+        db.prepare("DELETE FROM runs WHERE id='run_1'").run();
+        if (scenario === 'callback') {
+          const broker = service.runCheck.bind(service);
+          vi.spyOn(service, 'runCheck').mockImplementation((input, plan, approval, cancel) =>
+            broker(input, plan, approval, cancel, () => {
+              throw new ToolRefusal('CAPABILITY_DENIED', 'private callback detail');
+            }),
+          );
+        }
+        const descriptor: ToolDescriptor = {
+          name: 'run_check',
+          source: 'corral',
+          schemaHash: 'a'.repeat(64),
+          exposure: 'direct',
+          sideEffect: 'external',
+        };
+        const harness: EffectiveHarnessSnapshot = {
+          binding: { profileId: 'checks', revision: 1 },
+          snapshotHash: 'a'.repeat(64),
+          piVersion: '1.3.0',
+          policyRevision: 1,
+          policy: 'trusted-native',
+          resources: [],
+          allowedTools: ['run_check'],
+          tools: [],
+          diagnostics: [],
+          projectTools: selection,
+          ...(waitsForApproval
+            ? {
+                permissionPolicies: [
+                  { default: 'deny', rules: [{ tool: 'run_check', action: 'ask' }] },
+                ],
+              }
+            : {}),
+        };
+        let host!: AgentHost;
+        const store = new SqliteRunStore(db);
+        const coordinator = new Coordinator({
+          clock,
+          timers: clock,
+          ids: new SequentialIdFactory(),
+          store,
+          files: service,
+          harnesses: { resolve: () => harness },
+          agents: {
+            start: async (_input, h) => {
+              host = h;
+              ready.open();
+              return {
+                cancel: async () => done.open(),
+                waitForSettlement: async () => {
+                  await done.wait();
+                  return { outcome: 'cancelled' };
+                },
+              };
+            },
+          },
+        });
+        const definition = linearCorral(['writer']);
+        definition.roles[0]!.harness = harness.binding;
+        const start = coordinator.startRun({
+          schemaVersion: '0.1',
+          commandId: 'run_registered_check',
+          sessionId: 'session_1',
+          mode: 'mock',
+          permissionMode: waitsForApproval ? 'accept_checks' : 'auto',
+          definition,
+        });
+        if (!start.runId) throw new Error(start.receipt.error?.message);
+        await ready.wait();
+        await host.reportHarness!({
+          ok: true,
+          snapshotHash: harness.snapshotHash,
+          tools: [descriptor],
+          diagnostics: [],
+        });
+        const pending = host.invokeTool({ name: 'run_check', args: { commandId: 'checked' } });
+        if (waitsForApproval) {
+          const runId = start.runId;
+          const approval = await vi.waitFor(
+            () => {
+              const event = store.readEvents(runId, 0).find((e) => e.type === 'approval.requested');
+              if (!event) throw new Error('awaiting check approval');
+              return event.payload;
+            },
+            { timeout: 10000 },
+          );
+          expect(approval.tool?.purpose).toBe('check');
+          if (scenario === 'stale')
+            writeFileSync(
+              join(service.copyOf('session_1')!.worktree, 'a.txt'),
+              'updated while awaiting approval',
+            );
+          expect(
+            coordinator.submit({
+              schemaVersion: '0.1',
+              commandId: 'resolve_check',
+              runId,
+              type: 'resolve_approval',
+              expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+              payload: {
+                approvalId: approval.approvalId,
+                subjectVersionId: approval.subjectVersionIds[0]!,
+                decision: scenario === 'declined' ? 'reject' : 'approve',
+              },
+            }).status,
+          ).toBe('applied');
+        }
+        const result = await pending;
+        const ev = store.readEvents(start.runId, 0);
+        const call = ev.find(
+          (e) => e.type === 'tool.started' && e.payload.toolCallId === result.toolCallId,
+        );
+        if (call?.type !== 'tool.started')
+          throw new Error('missing check planning ' + JSON.stringify(result));
+        const finished = ev.find(
+          (e) => e.type === 'tool.finished' && e.payload.toolCallId === result.toolCallId,
+        );
+        const settled = ev.find(
+          (e) => e.type === 'effect.settled' && e.payload.effectId === call.payload.effectId,
+        );
+        expect(
+          ev.filter(
+            (e) => e.type === 'tool.authorized' && e.payload.toolCallId === result.toolCallId,
+          ),
+        ).toHaveLength(scenario === 'capacity' || scenario === 'verdict' ? 1 : 0);
+        expect(launches).toBe(scenario === 'verdict' ? 1 : 0);
+        expect(finished?.payload).toMatchObject({
+          error:
+            scenario === 'verdict'
+              ? null
+              : scenario === 'capacity'
+                ? 'check_capacity'
+                : 'check_not_started',
+        });
+        if (waitsForApproval) {
+          expect(finished?.payload).toMatchObject({
+            errorCode: scenario === 'stale' ? 'REVISION_CONFLICT' : 'CAPABILITY_DENIED',
+            resultRef: null,
+          });
+        }
+        expect(settled?.payload).toMatchObject({
+          outcome: scenario === 'verdict' ? 'succeeded' : 'failed',
+        });
+        if (scenario === 'verdict')
+          expect(result).toMatchObject({ ok: true, result: { verdict: 'fail', exitCode: 7 } });
+        else expect(result.ok).toBe(false);
+      } finally {
+        done.open();
+        realSpawn.mockRestore();
+        await service.dispose();
+        db.close();
+      }
+    },
+  );
   it.each(process.platform === 'linux' ? [undefined, 'linux-bwrap' as const] : [undefined])(
     'automatic checks enforce pinned selection, exact fingerprint approval, owner and stale-tree rejection (%s)',
     async (isolation) => {
-      const { service, call } = await setup();
+      const { service, call, db } = await setup();
       await service.configure('default', {
         verifyCommands: [
           {
             id: 'ok',
             name: 'OK',
-            argv: [process.execPath, '-e', 'process.exit(0)'],
+            argv: [process.execPath, '--version'],
             timeoutMs: 10000,
           },
         ],
@@ -1307,7 +2485,33 @@ describe('file broker', () => {
       await expect(service.runCheck(context, plan, 'f'.repeat(64), cancellation)).rejects.toThrow(
         /approval|fingerprint/,
       );
-      const report = await service.runCheck(context, plan, plan.fingerprint, cancellation);
+      const grant = vi.fn();
+      await expect(service.runCheck(context, plan, null, cancellation, grant)).rejects.toThrow(
+        /approval|trust/,
+      );
+      expect(grant).not.toHaveBeenCalled();
+      await expect(
+        service.runCheck(
+          { ...context, effectId: 'effect_failed_grant' },
+          plan,
+          plan.fingerprint,
+          cancellation,
+          () => {
+            throw new Error('grant failed');
+          },
+        ),
+      ).rejects.toMatchObject({ reason: 'check_not_started' });
+      const saved = db
+        .prepare(
+          "SELECT report_json FROM verifications WHERE json_extract(report_json,'$.owner.effectId')='effect_failed_grant'",
+        )
+        .pluck()
+        .get() as string;
+      const refused = JSON.parse(saved);
+      expect(refused.exitCode).toBeNull();
+      expect(refused).toMatchObject({ state: 'error', verdict: 'inconclusive' });
+      const report = await service.runCheck(context, plan, plan.fingerprint, cancellation, grant);
+      expect(grant).toHaveBeenCalledOnce();
       expect(report).toMatchObject({
         owner: {
           kind: 'execution',
@@ -1362,23 +2566,23 @@ describe('file broker', () => {
         /tree|changed/,
       );
     },
+    120_000,
   );
   it('manual checks use owned frozen copies and retain separate state and verdict', async () => {
-    const { service, call, db } = await setup();
+    const { service, call, db } = await withCheck(
+      "require('fs').writeFileSync('a.txt','changed only by check'); console.log('checked');",
+    );
     await service.configure('default', {
       verifyCommands: [
         {
           id: 'copy',
           name: 'Copy check',
-          argv: [
-            process.execPath,
-            '-e',
-            "require('fs').writeFileSync('a.txt','changed only by check'); console.log('checked');",
-          ],
+          argv: [process.execPath, 'check.cjs'],
           timeoutMs: 10000,
         },
       ],
     });
+    reviewLocalCheck(service);
     const access = new WorkspaceAccessStore(db);
     const owner = { kind: 'user', id: 'human_save' } as const;
     const copy = service.copyOf('session_1');
@@ -1408,17 +2612,18 @@ describe('file broker', () => {
     expect(db.prepare('SELECT report_json FROM verifications WHERE id = ?').get(id)).toBeTruthy();
   });
   it('manual cancellation is session scoped and shutdown drains owned checks', async () => {
-    const { service } = await setup();
+    const { service } = await withCheck('setInterval(()=>{},1000)');
     await service.configure('default', {
       verifyCommands: [
         {
           id: 'wait',
           name: 'Wait',
-          argv: [process.execPath, '-e', 'setInterval(()=>{},1000)'],
+          argv: [process.execPath, 'check.cjs'],
           timeoutMs: 10000,
         },
       ],
     });
+    reviewLocalCheck(service);
     const id = await service.verify('session_1', 'default', 'wait');
     expect(() => service.cancelVerification('other_session', id)).toThrow();
     service.cancelVerification('session_1', id);
@@ -1747,7 +2952,6 @@ describe('review, applying and reverting', () => {
     expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('one\n');
     expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('edited\n');
 
-    // Decisions go stale when the copy changes; unreviewed writes show in the inbox.
     await call('write_file', { path: 'd.txt', text: 'dee\n' });
     expect(await review.latestDecision('session_1')).toEqual({
       decision: 'approved',
@@ -1758,42 +2962,17 @@ describe('review, applying and reverting', () => {
       decision: 'approved',
       stale: true,
     });
-    const inbox = review.inbox(
-      [{ sessionId: 'session_1', title: 't', entries: [{ state: 'queued', text: 'next' }] }],
-      [{ runId: 'run_1', status: 'awaiting_user', sessionId: 'session_1' }],
+    db.prepare("UPDATE runs SET status='awaiting_user' WHERE id='run_1'").run();
+    db.prepare("UPDATE work_sessions SET entries_json=? WHERE id='session_1'").run(
+      JSON.stringify([{ state: 'queued', text: 'next' }]),
     );
-    expect(inbox.map((i) => i.kind).sort()).toEqual([
-      'decision',
-      'integration',
-      'queued',
-      'unreviewed',
-    ]);
-    db.prepare(
-      "UPDATE runs SET projection_json = json_object('statusReason','review_recipe:attempt_limit') WHERE id = 'run_1'",
-    ).run();
-    expect(
-      review.inbox(
-        [{ sessionId: 'session_1', title: 't', entries: [] }],
-        [{ runId: 'run_1', status: 'failed', sessionId: 'session_1' }],
-      ),
-    ).toContainEqual({
-      kind: 'recipe_stopped',
-      sessionId: 'session_1',
-      sessionTitle: 't',
-      runId: 'run_1',
-      detail: 'attempt_limit',
-    });
-    expect(
-      review
-        .inbox(
-          [{ sessionId: 'session_1', title: 't', entries: [] }],
-          [
-            { runId: 'newer', status: 'succeeded', sessionId: 'session_1' },
-            { runId: 'run_1', status: 'failed', sessionId: 'session_1' },
-          ],
-        )
-        .some((item) => item.kind === 'recipe_stopped'),
-    ).toBe(false);
+    const kinds = () => readInbox(db, { sessionId: 'session_1' }).map((i) => i.kind);
+    expect(kinds()).toEqual(['decision']);
+    db.prepare("UPDATE work_sessions SET auto_start=0 WHERE id='session_1'").run();
+    expect(kinds()).toEqual(['decision', 'queued']);
+    db.prepare("UPDATE work_sessions SET auto_start=1 WHERE id='session_1'").run();
+    db.prepare("UPDATE runs SET status='succeeded' WHERE id='run_1'").run();
+    expect(kinds()).toEqual(['queued']);
   });
 });
 
@@ -1829,7 +3008,7 @@ describe('change review evidence', () => {
       const check = {
         id: 'quick',
         name: 'Quick',
-        argv: [process.execPath, '-e', 'console.log(1)'],
+        argv: [process.execPath, '--version'],
         timeoutMs: 10000,
       };
       const other = { ...check, id: 'other', name: 'Other' };
@@ -1841,7 +3020,7 @@ describe('change review evidence', () => {
       await service.configure('default', { verifyCommands: [check, other] });
       expect(await read()).toMatchObject({ stale: false, configChanged: false });
       await service.configure('default', {
-        verifyCommands: [{ ...check, argv: [process.execPath, '-e', 'console.log(2)'] }, other],
+        verifyCommands: [{ ...check, argv: [process.execPath, '-v'] }, other],
       });
       expect(await read()).toMatchObject({ stale: false, configChanged: true });
       await service.configure('default', { verifyCommands: [other] });

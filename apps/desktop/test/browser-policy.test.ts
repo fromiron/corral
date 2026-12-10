@@ -131,6 +131,17 @@ it('Shift+Escape, Mod+R, the zoom keys and app shortcuts are taken from the page
     action: 'shortcut',
     id: 'browser.annotate',
   });
+  // Shift turns a bracket into a brace; the key's place decides, and without Shift it is Back.
+  expect(
+    pageKey(key({ key: '{', code: 'BracketLeft', control: true, shift: true }), chords, false),
+  ).toEqual({ action: 'shortcut', id: 'session.previous' });
+  expect(
+    pageKey(key({ key: '}', code: 'BracketRight', meta: true, shift: true }), chords, true),
+  ).toEqual({ action: 'shortcut', id: 'session.next' });
+  expect(pageKey(key({ key: '[', code: 'BracketLeft', control: true }), chords, false)).toEqual({
+    action: 'shortcut',
+    id: 'nav.back',
+  });
   // Counterexample: without Shift, Mod+D stays the page's.
   expect(pageKey(key({ key: 'd', code: 'KeyD', control: true }), chords, false)).toBeNull();
   // Alt changes the key on a Mac keyboard; the physical key decides then.
@@ -161,6 +172,19 @@ it('keys the page owns are left alone, and IME composition always is', () => {
   ])
     expect(pageKey(input, chords, false)).toBeNull();
   expect(pageKey(key({ key: 'k', code: 'KeyK', control: true }), chords, true)).toBeNull();
+});
+
+it('keeps Mod+F in the embedded page and never forwards its rebound conversation find shortcut', () => {
+  const chords = pageShortcuts({
+    'search.conversation': { mod: true, key: 'g' },
+    'search.contents': { mod: true, shift: true, key: 'f' },
+  });
+  expect(pageKey(key({ key: 'f', control: true }), chords, false)).toEqual({ action: 'find' });
+  expect(pageKey(key({ key: 'g', control: true }), chords, false)).toBeNull();
+  expect(pageKey(key({ key: 'F', control: true, shift: true }), chords, false)).toEqual({
+    action: 'shortcut',
+    id: 'search.contents',
+  });
 });
 
 it('a rebinding from the host replaces the app chords; Mod+R and zoom stay fixed', () => {

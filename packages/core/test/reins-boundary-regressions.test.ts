@@ -84,7 +84,7 @@ async function completeRequest(host: AgentHost) {
   });
 }
 
-it('a paused required task cannot restart until explicit resume', async () => {
+it('a confirmed cancelled child stays terminal across pause and resume', async () => {
   const s = controlled(collaborationCorral());
   await drain();
   const parentId = required(s.projection().executionOrder[0]);
@@ -103,24 +103,17 @@ it('a paused required task cannot restart until explicit resume', async () => {
   });
   await drain();
   s.send('pause', { scope: 'run' });
-  expect(s.projection().status).toBe('paused');
-  const beforeEffects = Object.keys(s.projection().effects);
-  const payload = {
-    taskId: child.taskId,
-    previousExecutionId: child.executionId,
-    instruction: 'Try again',
-  };
-  expect(s.send('restart_task', payload).error?.code).toBe('RESTART_NOT_ALLOWED');
-  await drain();
-  expect(s.projection().status).toBe('paused');
-  expect(s.hosts.size).toBe(2);
-  expect(Object.keys(s.projection().effects)).toEqual(beforeEffects);
+  const parentBoundary = parent.prepareModelRequest().catch(() => null);
+  await waitForProjection(
+    new InProcessTransport(s.coordinator),
+    s.runId,
+    (p) => p.status === 'paused',
+  );
   s.send('resume', { scope: 'run' });
-  expect(s.projection().status).toBe('awaiting_user');
-  expect(s.send('restart_task', payload, 'restart_after_resume').status).toBe('applied');
-  await drain();
-  expect(s.hosts.size).toBe(3);
-  expect(s.projection().tasks[child.taskId]?.attemptCount).toBe(2);
+  await parentBoundary;
+  expect(s.projection().status).toBe('running');
+  expect(s.hosts.size).toBe(2);
+  expect(s.projection().tasks[child.taskId]?.status).toBe('cancelled');
   s.send('cancel', { scope: { kind: 'run' }, reason: 'Cleanup' }, 'cleanup');
   await waiting;
 });
@@ -150,7 +143,7 @@ it('cancelling a child while paused preserves the user pause', async () => {
   await blocked;
   await drain();
   expect(s.projection().status).toBe('paused');
-  expect(s.projection().tasks[child.taskId]?.status).toBe('blocked');
+  expect(s.projection().tasks[child.taskId]?.status).toBe('cancelled');
   s.send('cancel', { scope: { kind: 'run' }, reason: 'Cleanup' }, 'cleanup');
   await waiting;
 });

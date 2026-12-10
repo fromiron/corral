@@ -19,7 +19,15 @@ export { canonicalJson } from './canonical-json.ts';
 export * from './command-recovery.ts';
 export * from './compiler/index.ts';
 export { reviewedOutputBinding } from './compiler/required-output-review.ts';
+export {
+  type CompletionBoundary,
+  decodeCompletionCursor,
+  emptyCompletionBoundary,
+  encodeCompletionCursor,
+  laterCompletionBoundary,
+} from './completion-cursor.ts';
 export * from './config.ts';
+export * from './conversation-goal.ts';
 export {
   Coordinator,
   type CoordinatorDeps,
@@ -32,9 +40,12 @@ export {
   type ModelResolution,
   type ModelResolver,
   type OneShotCommandEnvironment,
+  type RegisteredDispatch,
+  RegisteredLaunchExpired,
   SIMULATED_MODELS,
   type StartRunResult,
   type ToolCancellation,
+  ToolExecutionError,
   ToolRefusal,
   ToolTerminationUnconfirmed,
 } from './coordinator.ts';
@@ -101,6 +112,7 @@ export * from './pull-request-watch.ts';
 export { fixedReasoning } from './reasoning.ts';
 export * from './redact.ts';
 export * from './repository/index.ts';
+export type { InterruptedWork, RestartContinuations } from './restart-continuation.ts';
 export { reviewCriteriaHash } from './review-recipe.ts';
 export * from './role-prompt.ts';
 export * from './run-plan.ts';
@@ -115,6 +127,8 @@ export * from './team-draft.ts';
 export * from './team-templates.ts';
 export {
   commandGrantFingerprint,
+  grantPolicyIdentity,
+  resolvePermissionMode,
   toolDescriptorHash,
   toolPermissionPlan,
   validToolPermissionPlan,

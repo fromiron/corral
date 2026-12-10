@@ -2,6 +2,7 @@ import { type CorralDefinition, TERMINAL_EXECUTION_STATUSES } from '@corral/cont
 import { isSessionAdvisor, type RunProjection } from '@corral/core';
 import {
   type ComponentProps,
+  type ReactNode,
   type Ref,
   useCallback,
   useEffect,
@@ -27,7 +28,7 @@ import {
 import { executionHandoffs } from '../run/handoffs.ts';
 import { executionIntervals } from '../run/history.ts';
 import { executionWatching } from '../run/presence.ts';
-import { projectionPresence } from '../run/projectionPresence.ts';
+import { executionAwaits, projectionPresence } from '../run/projectionPresence.ts';
 import type { RunSessionStore, StreamText } from '../run/session.ts';
 import { selectTeamRecord } from '../run/teamRecord.ts';
 import { requestOpen } from '../run/transcript.ts';
@@ -54,6 +55,7 @@ import { RunActions } from './RunActions.tsx';
 import { EventText, LoopEscalationText, RunReason } from './RunText.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { TermHint } from './TermHint.tsx';
+import { RunPermission, useToolName } from './ToolBasis.tsx';
 import { UsageInspector } from './UsageInspector.tsx';
 
 /** Run status, executions and output, from committed events only. Needs no editor. */
@@ -167,6 +169,7 @@ export function RunView({
               {t('reasonPrefix')} <RunReason code={projection.statusReason} nodeLabel={nameOf} />
             </p>
           ) : null}
+          <RunPermission events={events} className="text-caption" />
           {record ? (
             <AdviceReviewRecord
               record={record}
@@ -306,6 +309,18 @@ export function RunOutput({
 
 /** The call tree of one run, for pages that lay out the run's parts themselves (Run page). */
 /** Kit logo for a provider; unknown providers fall back to initials. */
+function openWait(
+  projection: Pick<RunProjection, 'executions'>,
+  waitingOn: RunProjection['executions'][string]['waitingOn'],
+): RunProjection['executions'][string]['waitingOn'] {
+  if (waitingOn?.kind !== 'children') return waitingOn;
+  const targetIds = waitingOn.targetIds.filter((id) => {
+    const status = projection.executions[id]?.status;
+    return !status || !TERMINAL_EXECUTION_STATUSES.has(status);
+  });
+  return targetIds.length ? { ...waitingOn, targetIds } : null;
+}
+
 function providerMark(provider: string | null | undefined): AgentMark | undefined {
   if (!provider) return undefined;
   if (provider.startsWith('anthropic')) return 'claude';
@@ -660,6 +675,7 @@ export function ExecutionTree({
     // An advisor stands outside the flow: it says so once, by its name, and rests between
     // reviews watching, not waiting for an answer (features/advisor.md).
     const watching = executionWatching(execution);
+    const wait = openWait(projection, execution.waitingOn);
     const readOnly = steers && execution.advisor;
     const taskName = execution.parentExecutionId
       ? projection.tasks[execution.taskId]?.label
@@ -680,8 +696,10 @@ export function ExecutionTree({
         : {}),
       model: model?.modelId ?? execution.modelProfile,
       ...(providerMark(model?.provider) ? { logo: providerMark(model?.provider) } : {}),
-      status: executionAgentStatus(execution.status),
-      statusLabel: watching ? presenceText('detail.watching') : statusLabel(execution.status),
+      status: executionAgentStatus(execution.status, executionAwaits(projection, execution)),
+      statusLabel: watching
+        ? presenceText('detail.watching')
+        : statusLabel(execution.status, executionAwaits(projection, execution)),
       ...(past ? {} : { statusLabelProps: { 'data-presence-label': `execution:${id}` } }),
       ...(task ? { task } : {}),
       ...(interval ? { startedAt: Date.parse(interval.startedAt) } : {}),
@@ -690,13 +708,7 @@ export function ExecutionTree({
         : pastAt
           ? { endedAt: Date.parse(pastAt) }
           : {}),
-      ...(execution.waitingOn
-        ? {
-            ask: t(`waiting.${execution.waitingOn.kind}`, {
-              count: execution.waitingOn.targetIds.length,
-            }),
-          }
-        : {}),
+      ...(wait ? { ask: t(`waiting.${wait.kind}`, { count: wait.targetIds.length }) } : {}),
       ...(execution.error ? { error: execution.error } : {}),
       detail: (
         <>
@@ -735,8 +747,8 @@ export function ExecutionTree({
   const root: AgentTreeNode = {
     id: projection.runId,
     name: definition?.name ?? projection.runId,
-    status: runAgentStatus(projection.status),
-    statusLabel: statusLabel(projection.status),
+    status: projectionPresence(projection, events).glyph ?? runAgentStatus(projection.status),
+    statusLabel: presenceText(projectionPresence(projection, events).labelKey),
     // The run's state is said in words by the header badge alone (workbench.md): the root card
     // keeps only its mark.
     statusShown: 'mark',
@@ -842,10 +854,11 @@ function ExecutionDetail({
   watching?: boolean;
 }) {
   const t = useTranslations('Run');
+  const toolName = useToolName();
   const execution = projection.executions[id];
   if (!execution) return null;
   const done = TERMINAL_EXECUTION_STATUSES.has(execution.status);
-  const waiting = watching ? null : execution.waitingOn;
+  const waiting = watching ? null : openWait(projection, execution.waitingOn);
   const openCall = execution.modelCallIds.at(-1);
   const lastResponse = openCall ? streams[openCall] : undefined;
   const live =
@@ -861,20 +874,33 @@ function ExecutionDetail({
       ) : null}
       {waiting ? (
         <p className="text-muted-foreground" data-testid="waiting-on">
-          {t(`waiting.${waiting.kind}`, { count: waiting.targetIds.length })}:{' '}
-          {waiting.targetIds.map((target, i) => (
-            <span key={target}>
-              {i > 0 ? ', ' : ''}
-              {projection.executions[target] ? (
-                <a href={`#execution-${target}`} title={target} className="underline">
-                  {projection.tasks[projection.executions[target].taskId]?.label ??
-                    nameOf(projection.executions[target].nodeId)}
-                </a>
-              ) : (
-                <span className="font-mono">{target}</span>
-              )}
-            </span>
-          ))}
+          {t(`waiting.${waiting.kind}`, { count: waiting.targetIds.length })}
+          {waiting.targetIds
+            .flatMap((target): { target: string; name: ReactNode }[] => {
+              const awaited = projection.executions[target];
+              if (awaited)
+                return [
+                  {
+                    target,
+                    name: (
+                      <a href={`#execution-${target}`} title={target} className="underline">
+                        {projection.tasks[awaited.taskId]?.label ?? nameOf(awaited.nodeId)}
+                      </a>
+                    ),
+                  },
+                ];
+              if (waiting.kind !== 'approval')
+                return [{ target, name: <span className="font-mono">{target}</span> }];
+              const tool =
+                projection.toolCalls[projection.approvals[target]?.tool?.toolCallId ?? '']?.name;
+              return tool ? [{ target, name: toolName(tool) }] : [];
+            })
+            .map(({ target, name }, i) => (
+              <span key={target}>
+                {i > 0 ? ', ' : ': '}
+                {name}
+              </span>
+            ))}
         </p>
       ) : null}
       {execution.error ? (

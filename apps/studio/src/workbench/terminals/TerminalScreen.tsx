@@ -174,7 +174,20 @@ export function TerminalScreen({
       data-terminal-tab-screen=""
       className="relative flex h-full min-h-0 min-w-0 flex-col"
     >
-      <div className="absolute top-1 right-1 z-10">
+      <div className="absolute top-1 right-1 z-10 flex items-center gap-1">
+        {entry && current && mayControl && !entry.inputUnknown && !entry.controlling ? (
+          <Tooltip content={t(current.controller ? 'takeover' : 'claim')}>
+            <Button
+              variant="ghost"
+              data-terminal-read-only=""
+              disabled={entry.busy}
+              className="text-muted-foreground"
+              onClick={() => run(() => store.claim(terminalId, Boolean(current.controller)))}
+            >
+              {t('readOnlyMark')}
+            </Button>
+          </Tooltip>
+        ) : null}
         <Menu>
           <Tooltip content={t('actions')}>
             <MenuTrigger render={<Button variant="ghost" size="icon" aria-label={t('actions')} />}>

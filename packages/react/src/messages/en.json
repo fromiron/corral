@@ -92,6 +92,8 @@
     "close": "Close"
   },
   "SettingsDialog": {
+    "findSetting": "Find in settings",
+    "noSettings": "No matching settings",
     "unsaved": "Unsaved settings",
     "unsavedHint": "Save these changes before leaving, discard them, or keep editing.",
     "explicitHint": "Finish the explicit review or confirmation in this form before saving. You can discard the draft or keep editing.",
@@ -165,7 +167,7 @@
     "notFound": "This page does not exist.",
     "notFoundCorral": "This Crew does not exist here.",
     "backToCorrals": "Back to project",
-    "error": "Something went wrong: {message}",
+    "pageFailed": "This screen could not be opened.",
     "tooManyRequests": "Too many requests at once. Try again in a moment.",
     "sessionMissing": "Connect to the local server. If it restarted, the previous connection has expired. Open its current start link from the terminal, or reopen the workspace in the desktop app. Unsent requests are not sent automatically.",
     "navModels": "Models",
@@ -175,6 +177,7 @@
     "connectionFailed": "Corral could not connect to this server. Check the connection, then try again.",
     "fillField": "Fill in this field.",
     "retryConnection": "Try again",
+    "reopenWorkspace": "Reopen workspace",
     "retry": "Try again"
   },
   "Shell": {
@@ -246,7 +249,7 @@
       "waiting_approval": "Waiting for approval",
       "pausing": "Pausing",
       "paused": "Paused",
-      "cancelling": "Stopping",
+      "cancelling": "Cancelling",
       "stateCount": "{status}: {count}",
       "previousFailures": "{count, plural, one {# earlier failed attempt} other {# earlier failed attempts}}",
       "iterations": "{count, plural, one {# observed round} other {# observed rounds}}",
@@ -653,7 +656,6 @@
       "cancel": "Cancel",
       "steer": "Instruction",
       "compact_context": "Compaction",
-      "restart_task": "Restart task",
       "resolve_approval": "Approval decision",
       "answer_user": "Answer",
       "answer_extension_ui": "Extension answer",
@@ -665,19 +667,14 @@
     "retrySameCommand": "Check receipt and retry safely",
     "draftTargetChanged": "This draft belongs to {target}. Choose that execution or explicitly move the draft before sending.",
     "useDraftHere": "Use draft for this execution",
-    "resumeBeforeRestart": "Resume the run before restarting this task.",
     "boundary": {
       "immediate": "Boundary: future admissions immediately",
       "next_request": "Boundary: next model request",
       "next_activation": "Boundary: future activation",
       "safe_boundary": "Boundary: after active work is settled"
     },
-    "cancelExecution": "Cancel selected execution",
-    "cancelExecutionExplain": "Target: {executionId} and its owned descendants. New work is blocked, then active work is cleaned up. Required work waits for a restart or for the run to be stopped.",
-    "confirmCancelExecution": "Confirm selected cancellation",
-    "restart": "Restart task with a new attempt",
-    "restartInstruction": "Instruction for the new attempt",
-    "restartExplain": "Creates a new execution for the same unfinished task after this attempt has terminated. The coordinator checks that its parent still waits for it.",
+    "cancelExecution": "Cancel",
+    "cancelExecutionNamed": "Cancel: {name}",
     "requestLink": "Request {request} · Snapshot {snapshot}",
     "produced": "Produced: {versions}",
     "cancelNotSent": "The stop has not been sent. Confirm below to stop this run.",
@@ -1232,10 +1229,10 @@
     "rejectLsp": "Decline this query",
     "toolHeading": "Tool permission",
     "toolOnce": "Allows this call only.",
-    "toolRun": "Allows this exact call again until this run ends; any change asks again.",
-    "toolRunCommand": "Allows this same command until this run ends, also after files change.",
+    "toolConversation": "Allows this exact call again in this conversation. A change asks again.",
+    "toolConversationCommand": "Allows this same command again in this conversation, including after files change.",
     "approveTool": "Allow once",
-    "approveToolRun": "Allow for this run",
+    "approveToolConversation": "Allow for this conversation",
     "rejectTool": "Deny",
     "toolIdentity": "Tool identity and call fingerprint",
     "toolPolicyRevision": "Policy revision {revision}",
@@ -1252,7 +1249,8 @@
       "service": "Service",
       "foreground": "Foreground",
       "timeout": "Timeout",
-      "editFile": "Edit file"
+      "editFile": "Edit file",
+      "sourceFolder": "Source folder"
     },
     "continueHeading": "{count, plural, one {# decision} other {# decisions}}",
     "continueAnswered": "Answered",
@@ -1276,6 +1274,18 @@
       "materializeFailed": "Could not create the branches: {message}",
       "doneApply": "Applied the branch changes to the worktree",
       "doneContinue": "Continued with the current worktree"
+    },
+    "doneToolConversation": "Allowed for this conversation: {call}",
+    "noRestorePoint": {
+      "git_unavailable": "Git is not available, so this call runs without a restore point.",
+      "capture_limit": "The folder is larger than a restore point can capture, so this call runs without a restore point."
+    },
+    "refusedAs": {
+      "APPROVAL_STALE": "This request had already closed. Nothing was applied.",
+      "STALE_CONTROL_REVISION": "The run changed in the meantime. Check the card and answer again.",
+      "TARGET_TERMINAL": "The run had already ended. Nothing was applied.",
+      "LIMIT_REACHED": "Too many requests just now. Answer again in a moment.",
+      "STORAGE_UNAVAILABLE": "Could not save. Answer again."
     }
   },
   "Inbox": {
@@ -1283,42 +1293,20 @@
     "back": "Back",
     "groups": {
       "response": "Waiting for you",
-      "review": "Review",
-      "waiting": "Waiting & stopped"
+      "waiting": "Queued requests"
     },
     "kind": {
       "uncertain_write": "File writes with unknown outcome",
-      "uncertain_terminal": "Terminal exit needs checking",
-      "unreviewed": "Unread file writes",
-      "check_failed": "Check failed",
-      "lsp_proposal": "Language server proposals",
-      "integration": "Applying did not finish cleanly",
-      "queued": "Queued request",
-      "recipe_stopped": "Review stopped: {reason}",
-      "advice": "Advice",
-      "pull_request": "Pull request"
+      "uncertain_terminal": "Terminal exit needs checking"
     },
     "open": {
       "run": "Open run",
       "review": "Open changes",
-      "checks": "Open checks",
       "session": "Open conversation",
-      "terminal": "Open terminal",
-      "advice": "Open advice",
-      "changes": "Open pull request"
+      "terminal": "Open terminal"
     },
     "summary": {
-      "check_failed": "Check failed: {name}",
-      "uncertain_write": "{count, plural, one {# file write with an unknown outcome} other {# file writes with unknown outcomes}}",
-      "unreviewed": "{count, plural, one {# unreviewed file write} other {# unreviewed file writes}}",
-      "lsp_proposal": "{count, plural, one {# language server proposal} other {# language server proposals}}",
-      "advice": "{severity} · <line>{detail}</line>",
-      "pull_request": {
-        "review": "PR #{number}: review changed",
-        "remarks": "PR #{number}: new comments",
-        "wakes_stopped": "PR #{number}: automatic wakes stopped",
-        "no_start": "PR #{number}: no request to wake the agent with"
-      }
+      "uncertain_write": "{count, plural, one {# file write with an unknown outcome} other {# file writes with unknown outcomes}}"
     },
     "close": "Close",
     "backToList": "Back to list",
@@ -1513,8 +1501,6 @@
     "rawReply": "Model call {no} · response text",
     "streaming": "Still streaming. Not final until the request finishes.",
     "gap": "Part of the stream was lost; the final reply replaces it.",
-    "allowedByMode": "Allowed by mode",
-    "allowedForRun": "Allowed for this run",
     "tool": {
       "requested": "Requested",
       "allowed": "Running",
@@ -1555,21 +1541,23 @@
       "usedTools": "{count, plural, one {Used # tool} other {Used # tools}}",
       "failedCount": "{count} failed"
     },
+    "toolReason": {
+      "other": "This call did not run to the end."
+    },
     "retiredBody": "Response body is no longer retained."
   },
   "Events": {
     "runStartedMock": "Run started (simulated agents)",
     "runStartedLive": "Run started (live models)",
     "runState": "Run is now {to, select, running {working} pausing {pausing} paused {paused} awaiting_user {waiting for you} cancelling {stopping} succeeded {completed} failed {failed} cancelled {cancelled} interrupted {interrupted} validating {starting} other {{to}}}",
-    "runInterrupted": "Run interrupted by a backend restart",
+    "runInterrupted": "Run interrupted",
     "executionCreated": "{node} started",
-    "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {stopping} ready {starting} queued {starting} watching {watching} other {{to}}}",
+    "executionState": "{node}: {to, select, active {working} waiting_children {waiting for agents} waiting_message {waiting for a reply} waiting_approval {waiting for approval} paused {paused} cancelling {cancelling} ready {starting} queued {starting} watching {watching} other {{to}}}",
     "executionSettled": "{node} {outcome, select, succeeded {finished} failed {failed} cancelled {was cancelled} other {ended ({outcome})}}",
     "taskCreated": "Task for {node} created",
     "taskAssigned": "{node} took its task",
     "taskSubmitted": "{node} submitted its result",
     "taskCompleted": "A task was completed",
-    "taskBlocked": "A task is blocked: {cause}",
     "questionCreated": "{node} asked {target}",
     "answerCommitted": "{node} answered",
     "questionClosed": "Question {outcome, select, answered {answered} cancelled {cancelled} timed_out {timed out} other {closed}}",
@@ -1621,7 +1609,31 @@
     "adviceDirectiveUndelivered": "Advice was not delivered ({status})",
     "corralDirectiveAttached": "Corral's note was attached to a request",
     "corralDirectiveDispatched": "Corral's note was sent",
-    "corralDirectiveUndelivered": "Corral's note was not delivered ({status})"
+    "corralDirectiveUndelivered": "Corral's note was not delivered ({status})",
+    "toolAllowedConversation": "Tool call allowed for this conversation",
+    "toolAllowedRule": "Tool call allowed by a rule",
+    "toolAllowedTrust": "Tool call allowed as a trusted registration",
+    "defaultPath": {
+      "router": "The router could not pick the next route, so that branch ended.",
+      "joinApplied": "The parallel branches' changes were merged into the worktree, and the run went on.",
+      "joinConflict": "The parallel branches' changes conflicted, so they were not applied and that join ended.",
+      "joinSeal": "The parallel branches' work could not be confirmed, so it was not applied and that join ended.",
+      "joinApply": "Corral could not confirm that the parallel branches' changes were all applied to the worktree, so that join ended.",
+      "check": "The check gave no verdict, so that branch ended.",
+      "reviewRecheck": "The review was inconclusive, so one more round ran.",
+      "reviewUnverified": "The review was inconclusive, so that branch ended.",
+      "criteriaRecheck": "The completion criteria changed during the review, so one more round ran against the new criteria.",
+      "criteriaUnverified": "The completion criteria changed during the review, so that branch ended.",
+      "childCancelled": "The run went on without the cancelled task's result.",
+      "taskStopped": "A required task was cancelled, so that branch ended.",
+      "other": "The flow took a default path without asking."
+    }
+  },
+  "DefaultPath": {
+    "label": "Decided without asking",
+    "count": "{count, plural, one {# decision} other {# decisions}}",
+    "times": "{count, plural, one {# time} other {# times}}",
+    "openRecord": "View record"
   },
   "RunReasons": {
     "run_requested": "The run was requested",
@@ -1633,10 +1645,8 @@
     "resumed": "You resumed the run",
     "cancel_requested": "You asked to cancel",
     "cancel_confirmed": "Cancellation confirmed",
-    "backend_restarted": "The local server restarted; nothing was resumed automatically",
-    "required_task_cancelled": "A required task was cancelled; restart it or stop the run",
+    "backend_restarted": "The local server restarted",
     "required_task_cancelling": "A required task is being cancelled",
-    "task_restarted": "A task was restarted",
     "cancellation_cleanup_failed": "Cancellation could not clean up",
     "termination_unconfirmed": "Stopping could not be confirmed",
     "execution_failed": "{node} failed",
@@ -1705,7 +1715,10 @@
     "prReviewNotGithub": "This project's {remote} remote is not a GitHub repository, so its PRs cannot be opened here. Set {remote} to the GitHub repository, then try again.",
     "prReviewUntrusted": "This project is not trusted yet. Trust it in the project settings, then open the PR again.",
     "prReviewNoFolder": "No folder is linked to this project. Link one, then open the PR again.",
-    "prReviewFailed": "Could not open PR #{number} for review: {message}"
+    "prReviewFailed": "Could not open PR #{number} for review.",
+    "prReviewGhMissing": "GitHub CLI (gh) is not installed, so PR #{number} could not be read. Install gh, then open it again.",
+    "prReviewGhSignedOut": "You are signed out of GitHub, so PR #{number} could not be read. Run {command} in a terminal, then open it again.",
+    "prReviewReadFailed": "Could not read PR #{number} from GitHub. Open it again in a moment."
   },
   "QuickOpen": {
     "title": "Quick open",
@@ -1718,10 +1731,20 @@
     "openFailed": "Could not open {path}."
   },
   "Shortcuts": {
+    "findProject": "Search project contents",
+    "findConversation": "Find in conversation",
+    "unbind": "Unbind",
+    "unbindNamed": "Unbind {command}",
+    "unbound": "Unbound",
     "edit": "{keys}, change shortcut for {command}",
     "editHint": "Select a shortcut and press a new key combination. Esc cancels.",
     "capture": "Press shortcut…",
     "reset": "Reset shortcuts",
+    "resetConfirm": {
+      "title": "{count, plural, one {Reset # changed shortcut} other {Reset # changed shortcuts}} to the default?",
+      "keep": "Keep them",
+      "reset": "Reset"
+    },
     "reserved": "Use Ctrl (Command on Mac) with a letter or punctuation. Editing, browser and system shortcuts are reserved.",
     "conflict": "Another command uses this shortcut. Choose a different combination.",
     "saveFailed": "The shortcut could not be saved on this device.",
@@ -1740,6 +1763,10 @@
     "helpKey": "Keyboard shortcuts (outside a text box)",
     "sessionNew": "New conversation",
     "sessionJump": "Go to a conversation in this project",
+    "sessionPrevious": "Previous conversation",
+    "sessionNext": "Next conversation",
+    "regionNext": "Go to the next region",
+    "regionPrevious": "Go to the previous region",
     "viewSidebar": "Show or hide the sidebar",
     "viewPanel": "Show or hide the panel",
     "viewDock": "Toggle bottom dock",
@@ -2304,6 +2331,12 @@
     "authorExecution": "execution {number}"
   },
   "Projects": {
+    "pinProject": "Pin project",
+    "unpinProject": "Unpin project",
+    "removeProject": "Remove project",
+    "removeNamed": "Remove {name}?",
+    "removeKeeps": "Files and conversations are kept.",
+    "remove": "Remove",
     "defaultName": "My project",
     "label": "Project",
     "switcher": "Current project",
@@ -2377,6 +2410,26 @@
     }
   },
   "Sessions": {
+    "queueSendNow": "Send now",
+    "queueDeliveryUnknown": "Delivery unknown",
+    "queueSendStale": "The queue or run changed. Try again.",
+    "queueSendFailed": "Couldn’t send this request now.",
+    "markRead": "Mark read",
+    "markUnread": "Mark unread",
+    "settle": "Settle",
+    "undoSettle": "Undo",
+    "settledStatus": "Settled",
+    "moveToActive": "Move to active",
+    "titleActions": {
+      "regenerate": "Regenerate title",
+      "pending": "Regenerating…",
+      "copyLink": "Copy link",
+      "copyId": "Copy ID",
+      "noMessages": "Send a message first.",
+      "changed": "The title changed. Try again.",
+      "failed": "Could not generate a title.",
+      "copyFailed": "Could not copy."
+    },
     "scheduledRequest": "Scheduled request",
     "notFound": "This conversation is no longer available.",
     "heading": "Conversations",
@@ -2484,8 +2537,7 @@
     "reviewChanges": "Review changes",
     "connectionLost": "The server cannot be reached, so run states are unknown. They are not assumed finished or cancelled.",
     "retry": "Try again",
-    "reviewLoadFailed": "Couldn't load items to review.",
-    "checked": "Checked: {name} {state}",
+    "reviewLoadFailed": "Couldn't load what needs you.",
     "notChecked": "Not checked",
     "intentShort": {
       "explain": "Question"
@@ -2539,7 +2591,6 @@
     "keyboardHint": "Use ↑ and ↓ to move between conversations.",
     "listState": {
       "attention": "Needs attention",
-      "review": "Review",
       "running": "In progress",
       "ready": "No run yet",
       "completed": "Completed",
@@ -2571,7 +2622,7 @@
       "applied": "Applied"
     },
     "evidenceLoadFailed": "Couldn't load checks, decisions and applying.",
-    "reviewAndEvidenceLoadFailed": "Couldn't load items to review, checks, decisions or applying.",
+    "reviewAndEvidenceLoadFailed": "Couldn't load what needs you, checks, decisions or applying.",
     "criteria": {
       "label": "Completion criteria",
       "placeholder": "Example: all tests pass",
@@ -2640,7 +2691,7 @@
     "setupOutputUnread": "Could not read the setup output: {message}",
     "review": "Review changes",
     "remove": "Remove worktree",
-    "removeConfirm": "Its files are deleted. Your original folder and the recorded changes stay. Archiving a conversation never does this.",
+    "removeConfirm": "Its files are deleted. Your source folder and the recorded changes stay. Archiving a conversation never does this.",
     "reviewHeading": "Review changes",
     "scope": "Compare",
     "scopes": {
@@ -2823,13 +2874,6 @@
     "staleDecision": "for an earlier version",
     "decisionScope": "Decisions and applying use the whole conversation's changes.",
     "integrateHeading": "Apply to the folder",
-    "integrateNote": "Writes the approved contents into the project source folder, file by file. No commit or push. A file changed in the folder is not overwritten.",
-    "plan": "Plan applying the approved changes",
-    "planOutcome": {
-      "apply": "Will write",
-      "skip": "Already so",
-      "conflict": "Conflict: not written"
-    },
     "apply": "Apply {count, plural, one {# file} other {# files}}",
     "integrationState": {
       "applying": "Applying",
@@ -2841,24 +2885,10 @@
       "partlyReverted": "Partly reverted",
       "notReverted": "Not reverted: files changed since applying"
     },
-    "fileOutcome": {
-      "planned": "Planned",
-      "applied": "Written",
-      "skipped": "Already so",
-      "conflict": "Conflict",
-      "failed": "Failed",
-      "reverted": "Reverted",
-      "revert_conflict": "Not reverted: changed after applying",
-      "uncertain": "Unknown"
-    },
     "revert": "Revert",
-    "revertNote": "Only files still as applied are reverted.",
     "retrySend": "Check the same request",
     "sendUnconfirmed": "The request or its record could not be confirmed. Check the same request before sending another.",
     "modelsUnavailable": "Model connection information is not available yet. Check model settings before sending.",
-    "confirmRevert": "Revert applied files",
-    "confirmRevertNote": "Revert these files in the original folder. Files changed outside Corral since applying are kept. A checkpoint is saved before reverting.",
-    "cancelRevert": "Cancel",
     "tabReview": "Review",
     "changesViews": "Changes views",
     "selectedRun": "Selected run",
@@ -2902,6 +2932,176 @@
     },
     "decisionCorralOnly": "This decision is recorded in Corral only. No review is left on GitHub."
   },
+  "RunResult": {
+    "readFailed": "The result could not be read.",
+    "checks": {
+      "fail": "{count, plural, one {# check failed} other {# checks failed}}",
+      "open": "{count, plural, one {# check without a verdict} other {# checks without a verdict}}",
+      "running": "Checking",
+      "pass": "{count, plural, one {# check passed} other {# checks passed}}"
+    },
+    "criteria": "{count, plural, one {# criterion} other {# criteria}}",
+    "captures": "{count, plural, one {# capture pair} other {# capture pairs}}",
+    "proposals": "{count, plural, one {# proposal to review} other {# proposals to review}}",
+    "manualFailed": "Manual check failed: {name}",
+    "state": {
+      "applying": "Applying to the source folder",
+      "applied": "Applied to the source folder",
+      "partial": "Partly applied to the source folder",
+      "conflict": "Not applied: conflicts",
+      "failed": "Applying failed",
+      "uncertain": "Apply not confirmed",
+      "revert_reverting": "Reverting the apply",
+      "revert_reverted": "Apply reverted",
+      "revert_partial": "Apply partly reverted",
+      "revert_failed": "Revert failed",
+      "revert_uncertain": "Revert not confirmed"
+    },
+    "reviewApply": {
+      "applying": "Applying the review",
+      "applied": "Review applied",
+      "partial": "Review partly applied",
+      "conflict": "Review not applied: conflicts",
+      "reverted": "Review apply reverted",
+      "failed": "Applying the review failed"
+    },
+    "pullRequest": {
+      "open": "PR #{number}",
+      "review": "PR #{number}: review changed",
+      "remarks": "PR #{number}: new comments",
+      "wakes_stopped": "PR #{number}: automatic wakes stopped",
+      "no_start": "PR #{number}: no request to wake the agent with"
+    },
+    "conversation": {
+      "check": "Manual check: {name}"
+    },
+    "group": {
+      "files": "Changed files",
+      "captures": "Before and after captures",
+      "criteria": "Completion criteria",
+      "proposals": "Language server proposals",
+      "conversation": "This conversation's review"
+    },
+    "more": "{count, number} more",
+    "unread": "Changes cannot be read",
+    "direct": "This run changed the source folder directly.",
+    "incomplete": "Some paths are left out because their observation was not continuous.",
+    "review": "A PR review worktree is not applied to the source folder.",
+    "unavailable": {
+      "snapshot_missing": "This run has no start and end record, so its changes cannot be compared.",
+      "copy_replaced": "The worktree was made again since this run, so its changes cannot be read.",
+      "direct_evidence_missing": "There is no record of the files this run's commands changed."
+    },
+    "tone": {
+      "pass": "Passed",
+      "fail": "Failed",
+      "open": "No verdict",
+      "running": "Checking"
+    },
+    "earlier": "Earlier content",
+    "required": "{count, number} required",
+    "advisory": "{count, number} advisory",
+    "before": "{name}, before",
+    "after": "{name}, after",
+    "side": {
+      "before": "Before",
+      "after": "After"
+    },
+    "openBrief": "Open Brief",
+    "apply": "Apply {count, plural, one {# file} other {# files}} to the source folder",
+    "nothing": "Nothing to apply to the source folder.",
+    "held": "Apply after the run ends.",
+    "planChanged": "Things changed meanwhile, so the plan was read again. Check it, then apply again.",
+    "planFailed": "The apply plan could not be read.",
+    "planGone": {
+      "copy_changed": "The worktree was made again since this run, so nothing can be applied from here.",
+      "snapshot_unavailable": "This run has no start and end record, so no apply plan can be made."
+    },
+    "unconfirmed": "The apply could not be confirmed.",
+    "checkAgain": "Check again",
+    "own": "{count, plural, one {# file} other {# files}} changed by this run",
+    "same": "{count, plural, one {# file is} other {# files are}} already the same in the source folder",
+    "action": {
+      "write": "Will write",
+      "delete": "Will delete"
+    },
+    "conflict": "Not written",
+    "reason": {
+      "original_changed": "the source folder changed meanwhile",
+      "unsupported": "unsupported kind of file",
+      "baseline_unknown": "no known common base",
+      "write_failed": "could not be written",
+      "checkpoint_failed": "the checkpoint could not be saved",
+      "interrupted": "interrupted"
+    },
+    "origin": {
+      "selected": "this run",
+      "run": "Run #{number, number}",
+      "earlier": "an earlier run",
+      "later": "a later run",
+      "inherited": "inherited from the parent conversation",
+      "outside_run": "outside a run",
+      "unknown": "origin unknown",
+      "person": "changed by a person",
+      "restore": "changed by a restore"
+    },
+    "receiptFailed": "The apply record could not be read.",
+    "receipt": {
+      "applying": "Applying to the source folder",
+      "applied": "Applied {count, plural, one {# file} other {# files}} to the source folder.",
+      "partial": "Applied {applied, plural, one {# file} other {# files}}; {missed, plural, one {# was} other {# were}} not applied.",
+      "conflict": "There were conflicts, so nothing was applied.",
+      "failed": "Could not apply to the source folder.",
+      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed. Check the source folder."
+    },
+    "outcome": {
+      "conflict": "Conflict",
+      "failed": "Failed",
+      "unattempted": "Not attempted",
+      "uncertain": "Not confirmed",
+      "pending": "Pending"
+    },
+    "reverted": {
+      "reverting": "Reverting the apply",
+      "reverted": "The apply was reverted.",
+      "partial": "Reverted {reverted, plural, one {# file} other {# files}}; {kept, plural, one {# was} other {# were}} left as is.",
+      "failed": "The apply could not be reverted.",
+      "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the source folder."
+    }
+  },
+  "Goal": {
+    "name": "Goal",
+    "more": "+{count, number}",
+    "record": "Goal record",
+    "criteria": "Criteria",
+    "rounds": "Rounds",
+    "round": "Round {round, number}",
+    "roundOf": "{round, number}/{total, number}",
+    "roundsLabel": "Round {round, number} of {total, number}",
+    "state": {
+      "working": "Working",
+      "judging": "Judging",
+      "queued": "Next round queued",
+      "met": "Met",
+      "continuation_limit": "Out of rounds",
+      "judgement_unavailable": "Not judged",
+      "work_failed": "Work failed",
+      "stopped": "Stopped",
+      "cleared": "Cleared"
+    },
+    "verdict": {
+      "met": "Met",
+      "unmet": "Not met",
+      "undetermined": "Inconclusive"
+    },
+    "stop": "Stop",
+    "stopLabel": "Stop goal",
+    "clearLabel": "Clear goal",
+    "refused": "Couldn't change the goal. Try again.",
+    "none": "No goal is set",
+    "command": "Set a goal",
+    "newRequestOnly": "A goal starts as a new request. Send it when the run ends."
+  },
   "Workbench": {
     "sidebar": "Projects and conversations",
     "collapseSidebar": "Hide the sidebar",
@@ -2935,7 +3135,30 @@
     "sidebarResizeHint": "Drag or use arrow keys to resize",
     "sidebarCollapseHint": "Click to collapse"
   },
+  "RunNotifications": {
+    "title": "Run completion alerts",
+    "off": "Off",
+    "notifications": "Notifications only",
+    "sound": "Sound only",
+    "both": "Notifications and sound",
+    "denied": "Allow notifications in browser settings.",
+    "unsupported": "Notifications are unavailable here. Sound only is available.",
+    "succeeded": "Run finished",
+    "failed": "Run failed"
+  },
   "Desktop": {
+    "cliSource": "App package: {path}",
+    "cliCommand": "corral command",
+    "addToPath": "Add to PATH",
+    "removeFromPath": "Remove from PATH",
+    "cliInstalled": "New terminals can run {command} → {target}.",
+    "cliRemoved": "Removed the connection from {command} to {target}.",
+    "cliPathChange": "Updated {path}.",
+    "cliConflict": "Another command already exists at {path}.",
+    "cliUnsupported": "Run {command} → {target} directly, or add {directory} to your shell’s PATH.",
+    "viewNotices": "View open-source notices",
+    "hideNotices": "Hide open-source notices",
+    "noticeFile": "Notice file",
     "conversation": "Conversation",
     "toLatest": "Jump to latest",
     "toLatestNew": "Jump to latest · New below",
@@ -3026,7 +3249,7 @@
     "agentsWorking": "{count, plural, one {# agent working} other {# agents working}}",
     "writing": "{name} is writing…",
     "notifyTitle": "Corral needs you",
-    "notifyBody": "{count, plural, one {# item needs} other {# items need}} you in this project.",
+    "notifyBody": "{count, plural, one {# item needs} other {# items need}} you.",
     "notifyOn": "Notify me when a decision or review is waiting",
     "agents": {
       "working": "{count} working",
@@ -3063,6 +3286,7 @@
     "homeTitle": "What should we work on?"
   },
   "Composer": {
+    "branchInputsUnavailable": "Some inputs are unavailable.",
     "advisor": {
       "name": "Outrider",
       "on": "On · {model}",
@@ -3102,6 +3326,13 @@
     "commands": "Commands",
     "references": "References",
     "noCommand": "No matching command.",
+    "noSkill": "No matching skills",
+    "noGitHub": "No matching issues or PRs",
+    "removeSkill": "Remove {name}",
+    "gitHubKind": {
+      "issue": "Issue",
+      "pull_request": "PR"
+    },
     "noReference": "No matching files, folders, results, runs or roles.",
     "unreadLine": "Could not read {what}.",
     "unread": {
@@ -3117,6 +3348,7 @@
       "run": "Runs",
       "role": "Roles",
       "thread": "Conversations",
+      "skill": "Skills",
       "github_number": "Issues and pull requests"
     },
     "fromRun": "from run-{number}",
@@ -3198,6 +3430,28 @@
       }
     },
     "imageAttachments": "Attached images",
+    "attachmentStrip": "Attachments",
+    "dropToAttach": "Drop to attach",
+    "attaching": "Attaching",
+    "notAttached": "Not attached: {items}",
+    "refusedFile": "{name} ({reason})",
+    "refused": {
+      "unsupported": "unsupported type",
+      "imagesUnavailable": "images are not taken here",
+      "imageLimit": "up to {max} images",
+      "imageTooLarge": "over 10 MiB",
+      "imageFailed": "upload failed",
+      "textLimit": "up to 5 files",
+      "textTooLarge": "over 64 KiB",
+      "notText": "not UTF-8 text",
+      "pdfEncrypted": "password-protected PDF",
+      "pdfNoText": "PDF with no readable text",
+      "pdfTooLarge": "over 10 MiB",
+      "pdfTextTooLong": "PDF text over 64 KiB",
+      "pdfUnreadable": "unreadable PDF",
+      "attachBusy": "another attachment in progress",
+      "sendBusy": "a send in progress"
+    },
     "attachImages": "Attach images",
     "removeImage": "Remove image {name}",
     "imageUploading": "Uploading image…",
@@ -3213,7 +3467,6 @@
       "accept_checks": "Accept edits & checks",
       "fieldLabel": "Permissions",
       "label": "Permissions for next request",
-      "defaultTip": "Permissions for next request: default policy",
       "legacy": "Default policy",
       "ask": "Ask",
       "accept_edits": "Accept edits",
@@ -3221,7 +3474,24 @@
       "legacyHint": "Use the saved approval policy. Existing runs keep their permissions.",
       "askHint": "Ask before edits and commands.",
       "accept_editsHint": "Allow permitted file edits; ask before commands.",
-      "autoHint": "Runs every action the tool policy permits, commands included, without asking."
+      "autoHint": "Runs every action the tool policy permits, commands included, without asking.",
+      "default": "Default",
+      "defaultHint": "Follows the project's default, then yours.",
+      "tip": "Permissions for next request: {value}",
+      "reload": "Read again",
+      "unread": "Could not read the permissions.",
+      "grants": "Allowed in this conversation",
+      "saveFailed": "Could not save the permissions",
+      "source": {
+        "request": "This request",
+        "conversation": "This conversation",
+        "project": "Project",
+        "personal": "My settings",
+        "builtin": "Corral"
+      },
+      "chipLabel": "Permissions in this conversation",
+      "chipTip": "Permissions in this conversation: {value}",
+      "follow": "Follow defaults"
     },
     "autoHarnessDefault": "Use defaults · project over personal",
     "requestOptions": "Request options",
@@ -3231,7 +3501,6 @@
     "closeOptions": "Close request options",
     "activeOptions": "Selected request options",
     "executionOptions": "How to work",
-    "appliesSession": "Saved for this conversation; later requests use it too",
     "appliesNext": "Next request only",
     "scopeOptions": "Scope",
     "addToRequest": "Add to the request",
@@ -3264,14 +3533,15 @@
       "setup": "Runs the setup command first",
       "lastTime": "last time {duration}",
       "needsRepo": "Needs a trusted Git repository.",
-      "direct": "Read only",
+      "direct": "Source folder",
       "making": "Making the worktree…",
       "openOutput": "Open output",
       "tryAgain": "Try again",
-      "sendReadOnly": "Send read only",
       "createFailed": "Couldn't make the worktree: {message}",
       "setupFailed": "{reason, select, command_failed {The setup command failed (exit {code}).} command_timeout {The setup command ran past 30 minutes.} stopped {Setup was stopped.} trust_revoked {Setup stopped when trust was turned off.} launch_failed {The setup command could not start.} other {Setup did not finish.}}",
-      "removeFailed": "Couldn't take away the worktree: {message}"
+      "removeFailed": "Couldn't take away the worktree: {message}",
+      "directHint": "Works in the project source folder itself. File tools only read it; commands can change it.",
+      "sendDirect": "Send to the source folder"
     },
     "attachmentHash": "Content hash (SHA-256)",
     "sendAs": {
@@ -3362,6 +3632,7 @@
     }
   },
   "Commands": {
+    "changeTheme": "Change theme",
     "newSession": "New conversation",
     "jump": "Go to conversation 1–9",
     "hideSidebar": "Hide the sidebar",
@@ -3532,7 +3803,6 @@
     "unregisteredCheck": "Unregistered check: {id}",
     "noProjectChecks": "No checks are registered for this project.",
     "projectChecks": "Registered checks",
-    "manageChecks": "Register commands in Folders & tools",
     "checkTrustHint": "Review the exact command before trusting its launch. It runs native code on this computer. A changed executable, script or lockfile requires another approval.",
     "reviewCheck": "Review launch for {name}",
     "trustCheck": "Trust this launch",
@@ -3720,7 +3990,7 @@
     "review": "Review {title}",
     "files": "{count, plural, one {# file} other {# files}}",
     "loadFailed": "The proposal could not be loaded. Refresh and try again.",
-    "applyHint": "Review the proposed bytes for every file. Apply these changes to this conversation's worktree after its runs finish. Original files are unchanged. If an external change or write fails midway, the completed files remain and the rest stop.",
+    "applyHint": "Review the proposed bytes for every file. Apply these changes to this conversation's worktree after its runs finish. The source folder's files are unchanged. If an external change or write fails midway, the completed files remain and the rest stop.",
     "loading": "Loading proposal…",
     "source": "{server} · config r{revision}",
     "file": "Proposed file",
@@ -3815,6 +4085,66 @@
     "running": "Running on {device}",
     "notRunning": "Not running",
     "notVerified": "Not verified on this computer"
+  },
+  "ProjectMcpAdd": {
+    "readFailed": "Could not read the add receipt.",
+    "input": "Server URL or command",
+    "invalid": "Enter a server URL, command, or one MCP configuration.",
+    "credentials": "Paste one server without credentials",
+    "saveOnly": "Save only",
+    "tryAgain": "Retry",
+    "conflict": "Project settings changed. Review and add again.",
+    "failed": "Could not add the server.",
+    "retry": "The result is unknown. Retry the same addition.",
+    "folder": "Trust the project folder first.",
+    "rolesFailed": "Could not read the project’s team roles.",
+    "ready": "Ready for the next run",
+    "saved": "Saved",
+    "record": "Add receipt",
+    "enabled": "Added by you and enabled for this project",
+    "applied": "Updated the roles using this server",
+    "default": "Project default",
+    "noDefault": "No project default",
+    "noGrants": "No tools granted",
+    "reviewed": "Reviewed launch",
+    "working_copy": "Worktree",
+    "direct_folder": "Source folder",
+    "pastSaved": "Saved at the time",
+    "pastReady": "Usable at the time",
+    "copyRevision": "Copy revision",
+    "copyReview": "Copy review reference",
+    "copyDigest": "Copy digest",
+    "contacted": "Server contacted",
+    "notContacted": "Server not contacted",
+    "discovery": {
+      "listed": "{count, plural, one {# tool discovered} other {# tools discovered}}",
+      "failed": "Tool discovery failed",
+      "not_run": "Tool discovery did not run"
+    },
+    "reason": {
+      "needs_sign_in": "Sign-in required",
+      "needs_content_review": "Execution content needs review",
+      "workspace_unavailable": "Workspace unavailable",
+      "discovery_failed": "Could not list tools",
+      "no_tools": "The server listed no tools",
+      "no_eligible_role": "No role received tools"
+    },
+    "action": {
+      "needs_sign_in": "Sign in",
+      "needs_content_review": "Review content",
+      "workspace_unavailable": "Open folder settings",
+      "discovery_failed": "Test again",
+      "no_tools": "Test again",
+      "no_eligible_role": "Choose roles"
+    },
+    "block": {
+      "native_policy_required": "Native tools required",
+      "personal_policy_limit": "Limited by personal policy",
+      "tool_policy_limit": "Limited by tool policy",
+      "role_unavailable": "Role unavailable",
+      "codemode_required": "Code Mode required",
+      "tool_limit": "Tool limit reached"
+    }
   },
   "Resources": {
     "skills": "Skills",
@@ -3962,7 +4292,7 @@
     "builtinPacks": {
       "core": "Corral Core · 6 skills",
       "coding": "Corral Coding · 16 skills",
-      "design": "leeskills · 11 design skills (pinned 0.8.0)",
+      "design": "leeskills · 11 design skills (pinned 0.10.0)",
       "browser": "Local browser verification"
     },
     "browserFixture": "Owned local browser fixture",
@@ -3988,6 +4318,45 @@
     "emptyMcp": "No MCP servers yet",
     "noArchived": "No archived items.",
     "onlyArchived": "Every item is archived. Show archived items to see them."
+  },
+  "BuiltinSkills": {
+    "corral-change-report": "Reports changed files with how they were checked and whether they were applied.",
+    "corral-delegation": "Hands a bounded task to another Corral agent with its goal, scope, done criteria and reply format.",
+    "corral-evidence": "Grounds research, analysis and review claims in evidence that is actually available.",
+    "corral-handoff": "Keeps decisions, evidence and open work when a task changes hands.",
+    "corral-interactive-plan": "Offers a few execution plans for a person to pick from, and skips the plan when the task is small.",
+    "corral-review": "Reviews an output against the current criteria and returns pass, revise or inconclusive.",
+    "corral-review-brief": "Assembles a brief that lets a reviewer decide in about a minute.",
+    "corral-verification": "Says which check results count for the current target and which went stale after files changed.",
+    "corral-visual-blocks": "Chooses and fills Corral's charts, measurement comparisons and structure diffs, with honest sources.",
+    "ask-the-record": "Explains why code or a decision is the way it is from what was written down at the time.",
+    "behavior-pin": "Pins today's behavior in a test or baseline before a restructure, then shows it did not change.",
+    "break-it": "Attacks a piece of work and reports only the failures a run or trace actually shows.",
+    "change-impact": "Finds what a change can break beyond its own diff and tests the assumption its safety rests on.",
+    "comment-hygiene": "Removes comments that restate the code and keeps only true ones that say what the code cannot.",
+    "doc-writing": "Writes a technical document that does one job for one reader.",
+    "engineering-principles": "An index of eighteen engineering principles for judgment calls while building or reviewing code.",
+    "failing-test-first": "Writes a test that fails for the right reason before the code that makes it pass.",
+    "measure-first": "Ties every performance claim to a measurement against a baseline.",
+    "pick-and-graft": "Compares independent answers against fixed criteria, builds on one and grafts in the better parts of the others.",
+    "plain-prose": "Writes text so a busy reader gets the point from the first lines.",
+    "prove-it": "Verifies finished work against the real artifact and says how each claim was established.",
+    "root-cause": "Finds why something fails before fixing it, from evidence in the running system.",
+    "shape-first": "Settles the data, types and module ownership of a change before code is written.",
+    "smallest-change": "Makes the smallest change that fully solves the request.",
+    "trace-the-code": "Explains how code works by following the real path, with a file reference for each claim.",
+    "audit-design": "Diagnoses a design for generic, unsupported, redundant or inaccessible signals and ranks what to fix.",
+    "check-accessibility": "Reviews an interface for accessibility, requirement by requirement.",
+    "design-workflow": "Plans and runs a review or build that spans several design areas.",
+    "edit-copy": "Audits and edits product copy for specificity, support and a consistent voice.",
+    "map-flows": "Maps how people move through a product toward a goal and finds dead ends and regressions.",
+    "plan-structure": "Chooses the main information structure for a page or flow.",
+    "review-components": "Audits or defines the contracts of reusable interface components.",
+    "review-motion": "Decides for each animation whether to keep, reduce, replace or remove it, and how it behaves with reduced motion.",
+    "review-visuals": "Audits or defines the visual values: layout, spacing, type, color, radii and surfaces.",
+    "verify-changes": "Checks that a change kept user tasks, evidence, accessibility and responsive behavior.",
+    "verify-content": "Builds an evidence-backed content inventory so claims stay grounded in sources.",
+    "corral-browser-verification": "Shows a change working in a trusted local browser fixture, with Playwright observations."
   },
   "Library": {
     "title": "Library",
@@ -4253,6 +4622,8 @@
       "before_run": "Before Run",
       "after_run": "After Run",
       "before_restore": "Before restore",
+      "before_checkpoint_restore": "Before checkpoint restore",
+      "before_request": "Before request",
       "hunk_proposal": "Selected change proposal",
       "runtime": "Runtime boundary"
     },
@@ -4269,9 +4640,9 @@
       "refused": "Refused · no restore applied"
     },
     "localOnly": "File checkpoints are available in the local app.",
-    "original": "Original folder",
+    "original": "Source folder",
     "workingCopy": "Worktree",
-    "restoreOriginal": "Restore original folder",
+    "restoreOriginal": "Restore source folder",
     "requestUnavailable": "Original request unavailable",
     "unchanged": "No changes since the previous checkpoint",
     "alreadyMatches": "Already matches this checkpoint. There is nothing to restore.",
@@ -4283,6 +4654,37 @@
       "count": "{count, plural, one {# checkpoint} other {# checkpoints}}",
       "current": "{label}, latest",
       "rewindHint": "{label}, press Enter to preview a restore"
+    },
+    "excluded": "{count, plural, one {# file is not restored} other {# files are not restored}}",
+    "excludedReason": {
+      "ambiguous": "Cannot be told apart from other changes",
+      "unfinished": "Written by a command that has not finished"
+    },
+    "excludedMore": "and {count} more",
+    "run": {
+      "action": "Restore to before this run",
+      "title": "Restore to before {run}",
+      "files": "{count, plural, one {# file} other {# files}}",
+      "change": {
+        "reverted": "Goes back",
+        "restored": "Comes back",
+        "removed": "Is removed"
+      },
+      "kept": "The current state is saved as a checkpoint first.",
+      "matches": "Already as it was before this run.",
+      "confirm": {
+        "workingCopy": "Restore worktree",
+        "original": "Restore source folder"
+      },
+      "done": {
+        "workingCopy": "The worktree is back to before {run}.",
+        "original": "The source folder is back to before {run}."
+      },
+      "unread": "Could not read what a restore would change.",
+      "reread": "Read again",
+      "changed": "Files changed after this list was read, so nothing was restored.",
+      "failed": "Could not restore.",
+      "excluded": "{count, plural, one {# file is not restored} other {# files are not restored}}"
     }
   },
   "RunStatus": {
@@ -4323,7 +4725,10 @@
     "compactRequest": "Compact at next safe boundary",
     "compactHint": "Queues history compaction after current tools and questions settle. Current work and permissions stay in place.",
     "compactUnavailable": "Compaction could not be sent.",
-    "compactNoExecution": "No execution is still running, so compaction was not sent.",
+    "compactNoExecution": "Send a request, then compact while it’s running.",
+    "compactChanged": "The run changed. Try again.",
+    "compactUnsupported": "This run does not support compaction.",
+    "compactPending": "Compaction is already pending.",
     "compactNotLive": "Manual compaction is only available during a live run.",
     "compactCancelling": "This run is stopping, so compaction was not sent.",
     "compactAmbiguous": "More than one execution is still running, so compaction was not sent.",
@@ -4344,7 +4749,7 @@
     "showPatch": "Show the change",
     "planOriginal": "Preview applying to the folder",
     "planRevert": "Preview revert in the worktree",
-    "original": "Target: original folder",
+    "original": "Target: source folder",
     "workingCopy": "Target: worktree",
     "approval": "Apply {count} selected parts of {path}. User edits after this preview cause a conflict.",
     "applyOriginal": "Approve and apply to the folder",
@@ -4358,6 +4763,126 @@
       "refused": "No change was applied. Prepare a fresh preview."
     },
     "attachSelected": "Attach selected changes"
+  },
+  "Schedules": {
+    "section": "Schedules",
+    "new": "New schedule",
+    "empty": "No schedules yet.",
+    "localOnly": "Schedules need the local Corral server.",
+    "follow": "Run {name} on schedule",
+    "next": "Next {time}",
+    "when": {
+      "weekdays": "Weekdays {time}",
+      "daily": "Daily {time}",
+      "weekly": "{days} {time}",
+      "hourly": "Hourly",
+      "interval": "Every {minutes} min",
+      "once": "Once, {time}"
+    },
+    "fields": {
+      "name": "Name",
+      "request": "Request",
+      "when": "When",
+      "where": "Where",
+      "model": "Model",
+      "time": "Time",
+      "days": "Days",
+      "at": "Date and time",
+      "minutes": "Minutes"
+    },
+    "presets": {
+      "weekdays": "Weekdays",
+      "daily": "Every day",
+      "hourly": "Every hour",
+      "weekly": "Choose days",
+      "once": "Once",
+      "interval": "Interval"
+    },
+    "destination": {
+      "worktree": "New conversation · Worktree",
+      "direct": "New conversation · Source folder"
+    },
+    "create": "Create",
+    "save": "Save",
+    "edit": "Edit",
+    "editTitle": "Edit schedule",
+    "runNow": "Run now",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "deleteTitle": "Delete ‘{name}’?",
+    "deleteBody": "Runs it already started and their records stay.",
+    "history": "History",
+    "noHistory": "Not run yet.",
+    "earlier": "Earlier",
+    "manual": "By hand",
+    "openRun": "Open run",
+    "scheduled": "Scheduled",
+    "window": "{from} – {through}",
+    "daySeparator": ", ",
+    "retry": "Try again",
+    "outcome": {
+      "started": "Ran",
+      "skipped": "Skipped",
+      "blocked": "Did not start",
+      "failed_to_start": "Could not start",
+      "pending": "Starting"
+    },
+    "reason": {
+      "missed_window": "Corral was not running then.",
+      "previous_running": "The previous run was still going.",
+      "conversation_busy": "The conversation was busy with another run.",
+      "schedule_paused": "The schedule was paused.",
+      "schedule_edited": "The schedule changed before it started.",
+      "schedule_deleted": "The schedule was deleted before it started.",
+      "project_missing": "The project is gone.",
+      "session_missing": "The conversation is gone. Choose another in Edit.",
+      "session_unavailable": "The conversation could not take it. Choose another in Edit.",
+      "folder_unavailable": "The folder could not be reached.",
+      "folder_untrusted": "The folder is not trusted. Trust it in Folders & tools.",
+      "content_review_required": "The run’s content needs a review first.",
+      "setup_failed": "Preparing the folder failed.",
+      "model_unavailable": "The model was not available.",
+      "admission_refused": "Corral did not accept the run.",
+      "host_interrupted": "Corral stopped while it was starting.",
+      "start_failed": "The run could not start."
+    },
+    "problem": {
+      "conflict": "Changed elsewhere. Check it again.",
+      "missing": "That conversation is gone. Choose another.",
+      "again": "That did not go through. Try again.",
+      "invalid": "Check what you entered.",
+      "readFailed": "Couldn’t read the schedules."
+    }
+  },
+  "InterruptedWork": {
+    "setting": "Automatically resume interrupted runs",
+    "pending": "Checking whether this run can resume…",
+    "resumed": "Resumed",
+    "notResumed": "Not resumed",
+    "decision": "{status} · {reason}",
+    "openPrevious": "Open previous run",
+    "openContinued": "Open continued run",
+    "readFailed": "Couldn’t read the recovery record",
+    "conflict": "The setting changed elsewhere",
+    "triggers": {
+      "server_restart": "Server restarted",
+      "provider_stream_cut": "Model response was interrupted",
+      "adapter_worker_lost": "Agent worker stopped",
+      "host_slot_lost": "Execution host became unavailable"
+    },
+    "reasons": {
+      "disabled": "Auto-resume is off",
+      "waiting_for_person": "Was waiting for you",
+      "stop_requested": "A stop was requested",
+      "conversation_settled": "Conversation settled",
+      "conversation_archived": "Conversation archived",
+      "superseded": "A newer request is in this conversation",
+      "retry_owned": "A separate retry handles this run",
+      "recovery_limit": "Resumed three times in five minutes",
+      "unsupported_interruption": "This interruption needs a new request",
+      "target_gone": "Conversation or working folder unavailable",
+      "admission_refused": "A new run couldn’t start"
+    }
   },
   "RuntimeRecovery": {
     "title": "Runtime recovery",
@@ -4436,6 +4961,8 @@
     "copy": "Copy diagnostics",
     "copied": "Diagnostics copied",
     "copyFailed": "Diagnostics could not be copied.",
+    "summaryTitle": "Corral diagnostics",
+    "summaryProviders": "{signedIn} of {providers} providers signed in",
     "startDraft": "Start investigation draft",
     "investigationTitle": "Investigate diagnostics",
     "draftFailed": "Could not open an investigation draft. Try again."
@@ -4449,6 +4976,7 @@
     "newTheme": "New theme",
     "editTheme": "Edit theme",
     "import": "Import",
+    "imported": "Imported the ‘{name}’ theme.",
     "edit": "Edit",
     "export": "Export",
     "delete": "Delete",
@@ -4564,6 +5092,20 @@
     "sourceCount": "{count, plural, one {# source} other {# sources}}",
     "sourceNumber": "Source {number}"
   },
+  "ConversationBranch": {
+    "title": "{title} · branch",
+    "edit": "Edit in a branch",
+    "here": "Branch here",
+    "beforeNumber": "Before request #{number}",
+    "throughNumber": "Through answer #{number}",
+    "before": "Before this request",
+    "through": "Through this answer",
+    "noFiles": "No files",
+    "opening": "Opening branch…",
+    "checkpointChanged": "The checkpoint changed. Choose the files again.",
+    "pointGone": "This point is no longer available.",
+    "failed": "Couldn’t open the branch."
+  },
   "MessageBranch": {
     "requestOpen": "Run this request again",
     "then": {
@@ -4581,7 +5123,12 @@
     "unavailable": "This request can no longer be run again as it was",
     "setup": "Setting up the branch conversation's copy…",
     "failed": "Could not run the request again: {message}",
-    "activeRun": "Running a request again needs the run to be idle and its cleanup confirmed. Wait for the run to finish, then try again."
+    "activeRun": "Running a request again needs the run to be idle and its cleanup confirmed. Wait for the run to finish, then try again.",
+    "refused": {
+      "REVISION_CONFLICT": "The recorded file state could not be verified, so nothing was started.",
+      "GRAPH_INVALID": "The Crew that ran this request can no longer start as it was, so nothing was started. Send it as a new request instead.",
+      "RUN_ALREADY_ACTIVE": "Corral cannot yet confirm that this request can run again. Try again in a moment."
+    }
   },
   "ProfileContext": {
     "contextWindow": "Effective context",
@@ -5063,7 +5610,7 @@
     },
     "exitCode": "Exit code {code}",
     "writerHint": "This terminal holds the worktree while it runs.",
-    "replayUnavailable": "Output replay is unavailable. An existing connected view may continue; a new view cannot reconstruct the screen. Stop this terminal before creating another.",
+    "replayUnavailable": "Output replay is unavailable. An existing connected view may continue; a new view cannot reconstruct the screen.",
     "replayUnavailableEnded": "Output replay is unavailable. This terminal has ended; you can create a new terminal.",
     "runningTab": "Terminal running",
     "rateLimited": "Input is arriving too quickly. It is kept in order and will resume shortly.",
@@ -5076,6 +5623,7 @@
     "controlling": "This view controls input.",
     "otherController": "Another view controls input. This view is read-only.",
     "readOnly": "This view is read-only until you claim input.",
+    "readOnlyMark": "Read only",
     "release": "Release input",
     "takeover": "Take over input",
     "claim": "Take control",
@@ -5120,7 +5668,6 @@
     "details": "About this terminal",
     "chooseShell": "New terminal with another shell",
     "blockingSave": "A file save is waiting for this terminal. Stop it to save.",
-    "createHeld": "A terminal already holds this worktree. Stop it first.",
     "actions": "Terminal actions",
     "moveToPanel": "Move to panel",
     "moveToDock": "Move to bottom dock",
@@ -5152,6 +5699,15 @@
     "team": "Crew"
   },
   "Browser": {
+    "copySelection": "Copy",
+    "openBuiltIn": "Open in built-in browser",
+    "copyLink": "Copy link",
+    "findInPage": "Find in page",
+    "previousMatch": "Previous match",
+    "nextMatch": "Next match",
+    "closeFind": "Close find",
+    "attachScreenshot": "Attach screenshot",
+    "screenshotFailed": "Couldn't capture the page",
     "annotate": "Annotate",
     "annotateOn": "Annotate on",
     "annotateOff": "Annotate off",
@@ -5384,6 +5940,54 @@
     "issueSource": "Issue"
   },
   "Git": {
+    "rebaseOnto": "Rebase onto {branch}",
+    "ship": {
+      "commitPushPr": "Commit, push and open PR",
+      "commitPush": "Commit and push",
+      "selectFiles": "Select files to commit",
+      "commit": "Commit",
+      "push": "Push",
+      "pr": "Open PR",
+      "progress": "Ship progress",
+      "skipped": "Skipped",
+      "pending": "Pending",
+      "running": "In progress",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "uncertain": "Unconfirmed",
+      "succeeded": "Done",
+      "retryPr": "Retry opening PR",
+      "checkPr": "Check PR",
+      "checkStatus": "Check status",
+      "error": {
+        "changed": "The branch or staged files changed.",
+        "message": "Enter a commit message.",
+        "author": "Enter the Git author.",
+        "failed": "This step failed.",
+        "remote": "Could not read the pull request.",
+        "unknown": "The result is unconfirmed."
+      }
+    },
+    "history": {
+      "source": "Comparison source",
+      "working": "Working changes",
+      "commits": "Commits",
+      "compareBranch": "Compare branch",
+      "whitespace": "Ignore whitespace",
+      "wrap": "Wrap lines",
+      "more": "Show more",
+      "noCommits": "No commits",
+      "changed": "The comparison changed.",
+      "missing": "The comparison is unavailable.",
+      "failed": "Could not read the comparison.",
+      "partial": "Patch truncated",
+      "recentLimit": "Showing the latest 100 commits."
+    },
+    "retry": "Retry",
+    "baseMissing": "That branch is no longer available. Choose another base branch.",
+    "baseBranch": "Base branch",
+    "originalHead": "Source HEAD",
+    "moreBranches": "More branches",
     "title": "Git",
     "source": "Repository source",
     "sessionSource": "Worktree",
@@ -5401,7 +6005,8 @@
     "head": "HEAD",
     "upstream": "Upstream",
     "noUpstream": "No upstream",
-    "aheadBehind": "{ahead} ahead · {behind} behind",
+    "ahead": "{count} ahead",
+    "behind": "{count} behind",
     "detached": "Detached HEAD",
     "unborn": "No commits yet",
     "shallow": "Shallow repository",
@@ -5419,21 +6024,23 @@
     "unstage": "Unstage {path}",
     "stageAll": "Stage all",
     "unstageAll": "Unstage all",
+    "proposal": {
+      "placeholder": "Leave blank to generate a commit message",
+      "writing": "Writing message…",
+      "failed": "Couldn't write a commit message. Enter one or try again."
+    },
     "commitMessage": "Commit message",
     "commit": "Commit {count, plural, one {# file} other {# files}}",
     "committing": "Committing…",
     "cancel": "Cancel",
     "runHooks": "Run hooks",
-    "authorName": "Author name",
-    "authorEmail": "Author email",
     "unconfirmed": "The last Git change has no confirmed result yet.",
     "checkAgain": "Check again",
     "writeLocked": "Another Git process holds the index (index.lock). Let it finish or remove the lock, then try again.",
-    "hookFailed": "A hook stopped the commit.",
-    "signingUnavailable": "This repository requires a signed commit, and signing failed.",
-    "authorMissing": "Git has no author for this commit. Enter a name and email.",
+    "hookFailed": "A hook stopped the commit. Fix what it reports, or turn off Run hooks and commit again.",
+    "signingUnavailable": "This repository requires signed commits, and signing failed. Check the signing key, then try again.",
     "writeCancelled": "The Git change was cancelled.",
-    "writeFailed": "The Git change failed.",
+    "writeFailed": "The Git change failed. Refresh, then try again.",
     "branchActions": "Branch & remote",
     "newBranch": "New branch name",
     "createBranch": "Create branch",
@@ -5441,14 +6048,13 @@
     "fetch": "Fetch",
     "pull": "Pull",
     "push": "Push",
-    "branchInUse": "That branch is checked out in another worktree or the original folder.",
+    "branchInUse": "That branch is checked out in another worktree or the source folder.",
     "dirtyTree": "Commit or unstage the tracked changes before switching branch.",
     "nonFastForward": "The branches have diverged. Only fast-forward is done here; nothing was forced.",
-    "remoteUnavailable": "The remote could not be reached or refused the sign-in.",
+    "remoteUnavailable": "The remote could not be reached or refused the sign-in. Check the connection and your Git credentials, then try again.",
     "unsavedDocuments": "Save or close this worktree’s unsaved documents before switching branch.",
     "reconcile": "Check outcome and release lock",
     "advancedRunning": "Applying the reviewed Git change…",
-    "sequenceConflicted": "Integration paused at conflicts. Edit and save the working files, stage them, then continue.",
     "mergeIntoParent": "Merge into parent",
     "remoteAheadUnincorporated": "The remote has commits this worktree does not have. Fetch first.",
     "pushRewritten": "Push rewritten history",
@@ -5457,6 +6063,46 @@
       "count": "{count, plural, one {# remote commit is} other {# remote commits are}} replaced by the rebased commits.",
       "keep": "Keep as is",
       "confirm": "Replace and push"
+    },
+    "pushCount": "{count, plural, one {Push # commit} other {Push # commits}}",
+    "publish": "Push to {remote}",
+    "pushing": "Pushing…",
+    "changing": "Another Git change is in progress.",
+    "pushDiverged": "{count, plural, one {The remote has # commit} other {The remote has # commits}} this worktree lacks. Ask the agent in this conversation to integrate {count, plural, one {it} other {them}}, then push.",
+    "pushRejected": "The remote has commits this worktree lacks, so nothing was pushed. Ask the agent in this conversation to integrate them, then push again.",
+    "hookFailedPush": "A hook stopped the push. Fix what it reports, or turn off Run hooks and push again.",
+    "gitOutput": "Git output",
+    "pushDefault": {
+      "title": "Push straight to {to}?",
+      "count": "{count, plural, one {# commit goes} other {# commits go}} in without a pull request.",
+      "unknown": "The commits go in without a pull request.",
+      "keep": "Keep as is"
+    },
+    "done": {
+      "commit": "Committed",
+      "push": "Pushed",
+      "pushTo": "Pushed to {to}",
+      "merge": "Merged {branch}",
+      "mergeNoop": "{branch} is already included",
+      "rebase": "Rebased onto {branch}",
+      "continueMerge": "Merge finished",
+      "continueRebase": "Rebase finished",
+      "abortMerge": "Merge aborted",
+      "abortRebase": "Rebase aborted",
+      "fetch": "Fetched",
+      "fetchFrom": "Fetched from {remote}",
+      "pull": "Pulled",
+      "pullFrom": "Pulled from {remote}"
+    },
+    "author": {
+      "label": "Author",
+      "committer": "Committer",
+      "change": "Change",
+      "keep": "Keep as is",
+      "name": "Name",
+      "email": "Email",
+      "required": "Enter the Git author’s name and email.",
+      "invalid": "A name or email cannot contain <, > or control characters."
     }
   },
   "Checks": {
@@ -5464,7 +6110,9 @@
     "current": "Current",
     "output": "Output",
     "draftFix": "Draft a fix request",
-    "openProjectTools": "Open Folders & tools"
+    "openProjectTools": "Open Folders & tools",
+    "needsReview": "Execution content needs review",
+    "review": "Review content"
   },
   "Materials": {
     "heading": "Instructions & memory",
@@ -5489,6 +6137,8 @@
     "attachFailed": "Could not attach the entry."
   },
   "DevTasks": {
+    "add": "Add task",
+    "project": "Project",
     "title": "Tasks",
     "scripts": "Package scripts",
     "run": "Run {script}",
@@ -5496,6 +6146,7 @@
     "output": "Output of {script}",
     "empty": "No package scripts",
     "noCopy": "This conversation has no worktree.",
+    "failedWithCode": "Failed · exit code {code}",
     "state": {
       "running": "Running",
       "succeeded": "Exited",
@@ -5638,12 +6289,10 @@
       "noneChanged": "No pixels changed",
       "sizesDiffer": "The two images differ in size, so no pixel share was counted."
     },
-    "hero": {
-      "open": "Open Brief",
-      "newlyFailing": "{count, plural, one {# check newly failing} other {# checks newly failing}}"
-    },
     "openConversation": "Open conversation",
     "copyLink": "Copy link to Brief",
+    "linkCopied": "Copied",
+    "copyLinkFailed": "Could not copy the link.",
     "readOnly": "Read only on this device. Decide on the computer running Corral.",
     "remoteMoved": "The PR changed on GitHub. Fetch the latest PR commits before deciding.",
     "staleEvidence": "Stale evidence. {detail}",
@@ -5694,6 +6343,9 @@
     "fullSearch": "Run an untruncated search before replacing."
   },
   "ContentSearch": {
+    "sourceUnreadable": "Couldn’t read the source folder",
+    "worktreeUnreadable": "Couldn’t read the worktree",
+    "replace": "Replace all",
     "mode": "Search mode",
     "names": "Name",
     "contents": "Contents",
@@ -5706,7 +6358,8 @@
     "searching": "Searching…",
     "cancelled": "Search cancelled.",
     "empty": "No matches.",
-    "summary": "{matches} matches in {scanned} files; {skipped} files skipped.",
+    "summary": "{matches, plural, one {# match} other {# matches}} in {scanned, plural, one {# file} other {# files}}",
+    "skipped": "; {skipped, plural, one {# file} other {# files}} skipped",
     "truncated": "Search limit reached. Narrow your search.",
     "stale": "This file or worktree changed. Search again before jumping to a result.",
     "draft": "This file has an unsaved draft. Save or discard it before jumping to a saved-file result.",
@@ -5786,7 +6439,12 @@
       "finding": "Review finding",
       "fork": "Fork definition"
     },
-    "pendingCount": "{count, plural, one {# edit proposal to review} other {# edit proposals to review}}"
+    "pendingCount": "{count, plural, one {# edit proposal to review} other {# edit proposals to review}}",
+    "titles": {
+      "replace": "Replace “{query}”",
+      "inverse": "Undo: {title}",
+      "inverseAlone": "Undo an applied change"
+    }
   },
   "GitConflicts": {
     "title": "Resolve a conflict",
@@ -5799,6 +6457,7 @@
     "unsupported": "This conflict cannot be edited here",
     "drafts": "Save or discard this file’s draft before staging the resolution.",
     "stale": "This conflict changed. Refresh Git and review it again.",
+    "reread": "The file changed, so it was read again. Check it, then stage again.",
     "failed": "The conflict could not be opened.",
     "loading": "Loading comparison…",
     "close": "Close",
@@ -5813,9 +6472,6 @@
     "external": "This operation was started outside Corral. Continue or abort it with the tool that started it.",
     "unsupported": "This Git operation is not supported here.",
     "branch": "Local branch",
-    "currentBranch": "Current branch",
-    "restoreHead": "Starting commit",
-    "unknown": "Not available",
     "reviewMerge": "Review merge",
     "reviewRebase": "Review rebase",
     "reviewContinue": "Review continue",
@@ -5826,32 +6482,29 @@
     "runHooks": "Run hooks",
     "drafts": "Save or resolve all drafts in this worktree first. Pending saves and editor conflicts are preserved.",
     "incomplete": "The Git status list is incomplete. Review all changes before continuing.",
-    "author": "Author",
-    "configuredAuthor": "Saved Git identity",
-    "enabled": "Enabled",
-    "disabled": "Disabled",
-    "signing": "The saved Git signing settings still apply.",
     "affected": "Tracked files that may be restored",
     "abortLoss": "Aborting restores the operation’s starting state. Staged changes and conflict resolutions in these tracked files may be lost. This is not an editor undo.",
     "abortConfirm": "I understand that abort may discard these saved changes.",
     "cancel": "Cancel",
-    "confirm": "Confirm and run",
     "sending": "Running…",
     "active": {
       "merge": "Merge in progress",
       "rebase": "Rebase in progress"
     },
     "review": {
-      "merge": "Review local merge",
-      "rebase": "Review local rebase",
-      "continue": "Review continuation",
-      "abort": "Review abort"
+      "merge": "Merge branch",
+      "rebase": "Rebase branch",
+      "continueMerge": "Continue merge",
+      "continueRebase": "Continue rebase",
+      "abortMerge": "Abort merge",
+      "abortRebase": "Abort rebase"
     },
-    "hint": {
-      "merge": "Merge the reviewed local branch commit into this worktree. The final merge commit is created when you continue.",
-      "rebase": "Replay this branch’s commits on the reviewed local commit. This changes local commit history.",
-      "continue": "Continue the current operation using the reviewed index and saved files.",
-      "abort": "Return to the state before this merge or rebase. Review what may be discarded first."
+    "rebaseHistory": "This branch’s commits are replayed on {branch}, so their history changes, but their authors stay the same.",
+    "run": {
+      "merge": "Merge",
+      "rebase": "Rebase",
+      "continue": "Continue",
+      "abort": "Abort"
     }
   },
   "Deployment": {
@@ -6365,7 +7018,7 @@
       "edit": "Edit",
       "edit_hashline": "Edit",
       "read_hashline": "Read",
-      "run_command": "Run",
+      "run_command": "Run command",
       "search": "Search",
       "read_document": "Read",
       "read_artifact": "Read",
@@ -6394,8 +7047,6 @@
     "requestFinished": "Response complete",
     "requestUnconfirmed": "Response completion not recorded",
     "stepDetails": "Details of {step}",
-    "allowedByMode": "Allowed by mode",
-    "allowedForRun": "Allowed for this run",
     "steps": "{count, plural, one {# step} other {# steps}}",
     "failedCount": "{count} failed",
     "logToggle": "Work log · {state}",
@@ -6553,6 +7204,55 @@
       "CANCELLED": "Send the message again when you are ready."
     }
   },
+  "Errors": {
+    "invalid": "Corral could not accept a value that was sent. Check it and try again.",
+    "archiveRetired": "This archive uses a retired format and cannot be imported.",
+    "graph": "The crew's setup has a problem, so it did not start. Open the crew to check it.",
+    "denied": "That is not allowed here.",
+    "trust": "Trust this folder first, then set up its tools.",
+    "mcpPolicy": "MCP servers work only in a Harness with the Trusted native extensions policy.",
+    "gitAuthor": "There is no Git author to commit as. Enter a name and email.",
+    "prRead": "Could not read pull requests from GitHub.",
+    "ghMissing": "GitHub CLI (gh) is not installed, so GitHub could not be read.",
+    "ghSignedOut": "You are signed out of GitHub. Run {command} in a terminal.",
+    "gitMissing": "Git was not found. Install Git or check the server's PATH.",
+    "cloneAuth": "The repository refused access. Check your credentials, SSH key and access.",
+    "cloneNotFound": "No repository was found at that address.",
+    "cloneNetwork": "Could not reach the remote. Check the network and try again.",
+    "cloneExists": "That folder already exists. Enter a new folder path.",
+    "cloneUnwritable": "A folder cannot be created there. Check permissions and free space, or choose another place.",
+    "cloneCancelled": "The clone was cancelled.",
+    "cloneTimeout": "The clone did not finish in time.",
+    "cloneFailed": "The clone did not finish.",
+    "changed": "It changed in the meantime. Check where it stands now, then try again.",
+    "duplicate": "The same request is already in with different content, so this one was not taken.",
+    "unsupported": "That cannot be done here.",
+    "notFound": "It could not be found. It may have been deleted or moved.",
+    "ended": "It has already ended, so this did not apply.",
+    "busy": "Something else is using this worktree. Try again when it is done.",
+    "terminalActive": "A terminal is using this worktree. Stop it, then try again.",
+    "terminalUnconfirmed": "Corral could not confirm that the terminal ended, so it is holding the worktree.",
+    "serverRequired": "Only the local server can do this.",
+    "capacity": "There is no free slot to run this right now. Try again shortly.",
+    "criteria": "Completion criteria cannot change while a run is going. Change them with a new request.",
+    "limit": "It is over a limit, so it was not taken.",
+    "rate": "Too many requests at once. Try again shortly.",
+    "storage": "Corral could not read or write its records. Try again shortly.",
+    "session": "This window's connection has expired. Open the current start link, or reopen the workspace in the desktop app.",
+    "origin": "Corral did not accept a request from this window. Reload the page, then try again.",
+    "policy": "Policy does not allow this.",
+    "model": "No model is connected for this. Connect one in Settings › Models.",
+    "outcomeUnknown": "No response came back, so it is unknown whether the request arrived.",
+    "sharedConfig": "The repository shares this setting, so it cannot be changed here.",
+    "worktree": "This works only in a conversation with a worktree.",
+    "unreachable": "Could not reach the Corral server. Try again shortly.",
+    "other": "That did not go through. Try again.",
+    "actions": {
+      "openFolderSettings": "Open Folders & tools",
+      "changePolicy": "Change the policy",
+      "openHarness": "Open Harness"
+    }
+  },
   "RunIdentity": {
     "unnamed": "Run",
     "number": "Run #{number}",
@@ -6597,7 +7297,10 @@
       "review": "Review",
       "approval": "Approval",
       "check": "Check",
-      "task": "Task"
+      "task": "Task",
+      "check_result": "Check result",
+      "criteria_before": "Completion criteria before the change",
+      "criteria_after": "Completion criteria after the change"
     },
     "reason": {
       "required_tasks_completed": "Required tasks completed",
@@ -6607,6 +7310,8 @@
       "review_checks_failed": "Review checks require revision",
       "criteria_changed": "Review criteria changed",
       "inconclusive_review_approval": "Approval after an inconclusive review",
+      "review_recheck_once": "One more round after an inconclusive review",
+      "criteria_recheck_once": "One more round after the review criteria changed",
       "external_policy": "External routing policy",
       "model_route": "Route chosen by the router",
       "human_route": "Route picked by you",
@@ -7079,6 +7784,12 @@
     "loadFailed": "Could not load clone operations.",
     "startFailed": "Could not start clone.",
     "cancelFailed": "Cancellation failed.",
+    "state": {
+      "receiving": "Receiving",
+      "checkingOut": "Checking out files",
+      "completed": "Cloned",
+      "interrupted": "The server restarted, so this clone was cut short."
+    },
     "cleanupFailed": "Cleanup failed."
   },
   "ModelSelect": {
@@ -7268,6 +7979,7 @@
       "failed": "Failed",
       "interrupted": "Interrupted",
       "stopping": "Stopping",
+      "cancelling": "Cancelling",
       "pausing": "Pausing",
       "paused": "Paused",
       "starting": "Starting",
@@ -7352,6 +8064,31 @@
     }
   },
   "PullRequests": {
+    "settlement": {
+      "mergePr": "Merge PR",
+      "merge": "Merge",
+      "confirmMerge": "Merge PR #{number}?",
+      "mergeCommit": "Merge commit",
+      "headAtMerge": "Head at merge",
+      "deleteBranch": "Delete remote branch",
+      "confirmDelete": "Delete remote branch?",
+      "delete": "Delete",
+      "deleted": "Remote branch deleted",
+      "copy": "Copy PR link",
+      "check": "Check result",
+      "sending": "Sending…",
+      "error": {
+        "changed": "The reviewed PR changed.",
+        "notPushed": "This Worktree has no confirmed push for that PR head.",
+        "notMergeable": "GitHub cannot merge this PR.",
+        "checks": "The PR checks have not all passed.",
+        "child": "Another open PR still uses this branch.",
+        "keep": "This branch cannot be deleted.",
+        "failed": "The request failed.",
+        "unknown": "The result is unconfirmed."
+      }
+    },
+    "terminalLogin": "Sign in from the terminal",
     "number": "PR #{number}",
     "state": {
       "open": "Open",
@@ -7380,6 +8117,20 @@
     "head": {
       "observed": "Read from GitHub {time}",
       "stale": "The PR head is {pr}; this copy's HEAD is {local}. Read from GitHub {time}"
+    },
+    "commentWatch": {
+      "label": "Wake on reviews and comments",
+      "readFailed": "Couldn't read this setting",
+      "writeFailed": "Couldn't change this setting",
+      "stop": {
+        "comment_limit": "Stopped after 10 wakes in a row from reviews or comments",
+        "read_failure_limit": "Stopped after 8 failed reads in a row",
+        "pr_closed": "Stopped when the PR closed",
+        "merged": "Stopped when the PR merged",
+        "pr_replaced": "Stopped when the PR changed",
+        "branch_changed": "Stopped when the branch changed",
+        "session_archived": "Stopped when the conversation was archived"
+      }
     },
     "wakes": {
       "button": "Wake log {count}",
@@ -7698,12 +8449,24 @@
       "titleChanged": "Review changes to shared config",
       "version": "Version {hash}",
       "was": "Trusted until now: {hash}",
-      "hint": "Trusting loads these Crews, skills, checks and scenarios into this project. It runs nothing. Each command stays untrusted until you trust its launch under Project tools.",
+      "hint": "Trusting loads these Crews, skills, checks and scenarios into this project, and their commands run with the content shown here. It runs nothing now.",
+      "inputs": "Files the commands run",
       "commands": "Commands this version declares",
       "noCommands": "This version declares no commands.",
       "trust": "Trust this version",
       "cancel": "Not now",
       "moved": "The folder changed again while you were reading. Review the new version."
+    },
+    "launch": {
+      "check": {
+        "title": "Review the check command",
+        "submit": "Run this once"
+      },
+      "mcp": {
+        "title": "Review the server command",
+        "submit": "Start this once"
+      },
+      "moved": "This launch is no longer waiting for review. Try again to review the current command."
     },
     "loaded": "Loaded {hash}.",
     "revoked": "Shared config is no longer loaded.",
@@ -7853,7 +8616,7 @@
     "unsettle": "Unsettle",
     "failed": "Could not update the conversation’s settled state.",
     "settledWithReason": "Settled · {reason}",
-    "resurfacedWithReason": "Active again · {reason} (settled · {settled})",
+    "resurfacedWithReason": "Active again · {reason}",
     "reason": {
       "manual": "your choice",
       "pr_merged": "pull request merged",
@@ -7862,15 +8625,74 @@
     },
     "resurface": {
       "manual": "unsettled by you",
-      "activity": "new conversation or Run activity",
-      "approval": "new approval activity",
+      "activity": "new request or run",
+      "approval": "approval asked or given",
       "question": "new question",
       "pr_attention": "pull request needs attention",
       "failure": "new failure",
-      "uncertain_write": "a write needs verification",
-      "uncertain_terminal": "a terminal needs verification",
+      "uncertain_write": "file write with unknown outcome",
+      "uncertain_terminal": "terminal exit needs checking",
       "attention": "new item in Needs you"
     }
+  },
+  "WorktreeCleanup": {
+    "automatic": "Automatic worktree cleanup",
+    "card": {
+      "worktreeOnDelete": "When a conversation is deleted",
+      "worktreeOnMerge": "When its PR is merged",
+      "worktreeAfterDays": "After inactivity",
+      "worktreeSettledAfterDays": "After a conversation is settled",
+      "worktreeUnchanged": "When unchanged"
+    },
+    "duration": "{rule} duration",
+    "days": "{count, plural, one {# day} other {# days}}",
+    "custom": "Custom",
+    "customDays": "Custom days for {rule}",
+    "apply": "Apply",
+    "range": "Enter a whole number from {min} to {max}.",
+    "loading": "Loading…",
+    "readSettingsFailed": "Could not read cleanup settings.",
+    "retry": "Retry",
+    "settingsConflict": "Settings changed. Choose again.",
+    "saveFailed": "Could not save cleanup settings.",
+    "worktrees": "Worktrees",
+    "refresh": "Refresh",
+    "candidates": "Candidates",
+    "history": "Cleanup history",
+    "noCandidates": "No worktree candidates",
+    "noHistory": "No cleanup history",
+    "removed": "Removed",
+    "kept": "Kept",
+    "remove": "Remove",
+    "confirmTitle": "Remove this worktree?",
+    "confirmLoss": "Removing the worktree for {conversation} ({branch}) also removes ignored files such as .env. The conversation and branch stay.",
+    "cancel": "Cancel",
+    "confirm": "Remove worktree",
+    "lostResponse": "The removal result is unknown. Retry to check it.",
+    "stale": "The worktree changed. Confirm the new worktree to remove it.",
+    "removeFailed": "Could not remove the worktree.",
+    "outcomeFor": "{outcome} · {conversation}",
+    "conversation": "Conversation {id}",
+    "readHistoryFailed": "Could not read cleanup history.",
+    "autoCheck": "Automatic check",
+    "rule": {
+      "candidate": "Manual removal",
+      "conversation_deleted": "Conversation deleted",
+      "pr_merged": "PR merged",
+      "inactive": "Inactivity",
+      "settled": "After settlement",
+      "unchanged": "No changes"
+    },
+    "reason": {
+      "not_due": "The cleanup period has not elapsed.",
+      "not_settled": "The conversation is still open.",
+      "not_merged": "The PR has no confirmed merge.",
+      "new_commits": "The worktree has commits outside the base branch.",
+      "rule_disabled": "The cleanup rule was turned off.",
+      "rule_changed": "The cleanup rule changed during the check.",
+      "remove_failed": "The worktree could not be removed."
+    },
+    "automaticRemoval": "Worktree removed automatically · {rule}"
   },
   "WorktreeReclaim": {
     "title": "Worktree reclaim candidates",
@@ -7937,5 +8759,88 @@
     "passed": "The value was passed",
     "declined": "The request was declined",
     "noLongerCurrent": "This request is no longer current. The value was not passed."
+  },
+  "Grants": {
+    "title": "Allowed in this conversation",
+    "unread": "Could not read what this conversation allows.",
+    "reload": "Read again",
+    "empty": "Nothing is allowed for this conversation",
+    "revoke": "Withdraw",
+    "revokeNamed": "Withdraw {what}",
+    "refused": {
+      "busy": "Too many requests just now. Withdraw it again in a moment.",
+      "storage": "Could not save. Withdraw it again.",
+      "failed": "Could not withdraw it. Withdraw it again."
+    },
+    "where": {
+      "execution": "This task",
+      "worktree": "Worktree",
+      "project_folder": "Source folder",
+      "preview": "Preview",
+      "project_tool": "Project tool",
+      "image_profile": "Image model",
+      "artifact": "Output"
+    }
+  },
+  "Permission": {
+    "label": "Permissions",
+    "source": {
+      "request": "chosen for this request",
+      "conversation": "chosen for this conversation",
+      "project": "project default",
+      "personal": "my default",
+      "builtin": "Corral default"
+    },
+    "asking": "Asking",
+    "basis": {
+      "approval": "Allowed by you",
+      "conversation_grant": "Allowed for this conversation",
+      "run_grant": "Allowed for this run",
+      "rule": "Allowed by a rule",
+      "trust": "Allowed as a trusted registration"
+    },
+    "detail": {
+      "approval": "You allowed this call once.",
+      "conversation_grant": "Reused what you allowed in Run #{number}.",
+      "conversation_grantEarlier": "Reused what you allowed in an earlier run.",
+      "run_grant": "Reused what you allowed earlier in this run.",
+      "rule": "This run's harness allowed it: {rules}.",
+      "ruleAt": "rule {rule} of policy {policy}",
+      "trust": "It is a trusted registration, so nothing was asked.",
+      "approvalConversation": "You allowed this for the conversation."
+    },
+    "reviewed": {
+      "repository": "Reviewed content · repository",
+      "personal": "Reviewed content · my registration"
+    },
+    "reason": {
+      "policy_denied": "A rule blocked it",
+      "approval_declined": "Declined by you",
+      "mode_restricted": "Not available in this run's mode",
+      "trust_required": "Needs trust first",
+      "needs_working_copy": "Needs a worktree",
+      "invalid_arguments": "The arguments were not valid",
+      "tool_refused": "Not allowed",
+      "tool_target_changed": "The target changed",
+      "tool_capacity": "No capacity was free",
+      "tool_cancelled": "Cancelled",
+      "tool_timeout": "Timed out",
+      "tool_failed": "Could not finish",
+      "input_refused": "The input was refused",
+      "input_response_failed": "No usable response came back",
+      "input_cancelled": "The input was cancelled",
+      "input_timeout": "The input timed out",
+      "check_not_started": "The check could not start",
+      "check_capacity": "No capacity to run the check",
+      "termination_unconfirmed": "Could not confirm the process ended"
+    }
+  },
+  "PermissionDefaults": {
+    "personalTitle": "Permissions for new conversations in trusted projects",
+    "projectTitle": "Permissions for new conversations in this project, when trusted",
+    "corral": "Corral default",
+    "unread": "Could not read the default.",
+    "reload": "Read again",
+    "saveFailed": "Could not save the default."
   }
 }

@@ -59,7 +59,7 @@ const W = {
   dock: messages.SessionPanel.dock,
   dockToggle: messages.SessionPanel.dockToggle,
   dockTabs: messages.SessionPanel.dockTabs,
-  add: messages.SessionPanel.addToDock,
+  add: messages.Terminals.create,
   terminal: (n: number) => messages.SessionPanel.terminalTab.replace('{number}', String(n)),
   runningDot: messages.Terminals.runningTab,
   uncertainDot: messages.Terminals.uncertainTab,
@@ -181,49 +181,26 @@ const terminalListRow = () =>
   [...(dockList()?.querySelectorAll<HTMLElement>('button') ?? [])].find((row) =>
     spoken(row).trim().startsWith(W.terminalRow),
   ) ?? null;
-const menuRow = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
-    spoken(row).includes(name),
-  ) ?? null;
-/**
- * The dock's toggles only show it: a terminal's tab comes from its body's 터미널 row (the live
- * terminal where its tab is, or a new one, the first shell if it lists several).
- */
 async function dockTerminal() {
   if (dockState() !== 'open') await press(dockButton());
-  await until(() => Boolean(terminalListRow()));
-  await press(terminalListRow());
-  const shell = document.querySelector<HTMLElement>('[role="menu"] [role="menuitem"]');
-  if (shell) await press(shell);
   await until(() => dockSelected() !== null);
 }
 
-it('Paddock이 있고 터미널이 없으며 도크가 닫혀 있다 → 하단 도크 버튼 → 240px 도크에 탭도 "+"도 없이 목록만 있고 만들지 않는다; 터미널 줄 → 새 "터미널 1" 탭이 선택된다', async () => {
-  const world = await serverWorld({ terminals: [] });
-  await open(world, `/sessions/${world.sessionId}`);
-  expect(dockState()).toBe('closed');
-  expect(dockButton()?.getAttribute('aria-pressed')).toBe('false');
-  await press(dockButton());
-  await until(() => Boolean(terminalListRow()));
-  expect(dockState()).toBe('open');
-  expect(dock()?.style.height).toBe('240px');
-  expect(dockTabs()).toEqual([]);
-  expect(dockPlus()).toBeNull();
-  expect(dockButton()?.getAttribute('aria-pressed')).toBe('true');
-  await settle(20);
-  expect(world.server?.created).toEqual([]);
-  await until(() => document.activeElement === terminalListRow());
-  expect(document.activeElement).toBe(terminalListRow());
-  await press(terminalListRow());
-  await until(() => dockSelected() === W.terminal(1));
-  expect(dockTabNames()).toEqual([W.terminal(1)]);
-  expect(dockSelected()).toBe(W.terminal(1));
-  expect(dockButton()?.getAttribute('aria-pressed')).toBe('true');
-  expect(world.server?.created).toEqual(['bash']);
-  // The person opened it: the focus is in the new terminal's input.
-  await until(() => document.activeElement === terminalInput());
-  expect(document.activeElement).toBe(terminalInput());
-});
+it.each(['button', 'shortcut'])(
+  'opens and focuses a default shell with one %s action',
+  async (action) => {
+    const world = await serverWorld({ terminals: [] });
+    await open(world, `/sessions/${world.sessionId}`);
+    expect(dockState()).toBe('closed');
+    if (action === 'button') await press(dockButton());
+    else await key(dockButton() as HTMLElement, DOCK_KEY);
+    await until(() => document.activeElement === terminalInput() && terminalInput() !== null);
+    expect(dock()?.style.height).toBe('240px');
+    expect(dockSelected()).toBe(W.terminal(1));
+    expect(dockButton()?.getAttribute('aria-pressed')).toBe('true');
+    expect(world.server?.created).toEqual(['bash']);
+  },
+);
 
 it('터미널 화면이 붙기 전에 사람이 포커스를 옮겼다 → 화면이 붙어도 포커스는 옮긴 곳에 남는다', async () => {
   const world = await serverWorld();
@@ -248,18 +225,14 @@ it('터미널 화면이 붙기 전에 사람이 포커스를 옮겼다 → 화�
   expect(document.activeElement).toBe(composerInput());
 });
 
-it('셸이 둘이고 살아 있는 터미널이 없다 → 하단 도크 버튼 → 본문에 목록만 있고 만들지 않는다; 터미널 줄 → 셸을 고르는 하위 목록이 열린다', async () => {
+it('opens the listed default in one action when multiple shells are available', async () => {
   const world = await serverWorld({ terminals: [], shells: ['zsh', 'bash'] });
   await open(world, `/sessions/${world.sessionId}`);
   await press(dockButton());
-  await until(() => Boolean(terminalListRow()));
-  await settle(20);
-  expect(dockTabs()).toEqual([]);
-  expect(world.server?.created).toEqual([]);
-  await press(terminalListRow());
-  await until(() => document.querySelectorAll('[role="menu"] [role="menuitem"]').length === 2);
-  expect(document.querySelectorAll('[role="menu"] [role="menuitem"]')).toHaveLength(2);
-  expect(world.server?.created).toEqual([]);
+  await until(() => dockSelected() === W.terminal(1));
+  expect(world.server?.created).toEqual(['zsh']);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(dockPlus()).not.toBeNull();
 });
 
 it('도크에 실행 중인 터미널 1 탭이 있다 → 버튼으로 닫는다 → 명령은 없고 버튼에 실행 중 점이 있어 설명으로 읽힌다', async () => {
@@ -374,12 +347,10 @@ it('터미널 목록을 읽지 못한다 → 하단 도크 버튼 → 목록 대
   expect(world.server?.created).toEqual([]);
 });
 
-it('도크 본문의 터미널 줄로 보낸 만들기의 응답을 잃었다 → 도크를 다시 열면 본문은 그 한 줄과 "생성 결과 확인"이고 포커스는 그 버튼에 있으며, 호스트에 그 요청이 없으면 "기존 생성 요청 다시 시도"가 같은 요청 ID로 다시 보낸다', async () => {
+it('도크를 열 때 보낸 만들기의 응답을 잃었다 → 도크를 다시 열면 본문은 그 한 줄과 "생성 결과 확인"이고 포커스는 그 버튼에 있으며, 호스트에 그 요청이 없으면 "기존 생성 요청 다시 시도"가 같은 요청 ID로 다시 보낸다', async () => {
   const world = await serverWorld({ terminals: [], loseCreate: 'absent' });
   await open(world, `/sessions/${world.sessionId}`);
   await press(dockButton());
-  await until(() => Boolean(terminalListRow()));
-  await press(terminalListRow());
   await until(() => Boolean(dockLine()?.textContent?.includes(W.createPending)));
   await press(dockButton());
   expect(dockState()).toBe('closed');
@@ -406,8 +377,6 @@ it('만든 터미널 1의 결과를 확인하지 못했다 → "생성 결과 �
   const world = await serverWorld({ terminals: [], loseCreate: 'made' });
   await open(world, `/sessions/${world.sessionId}`);
   await press(dockButton());
-  await until(() => Boolean(terminalListRow()));
-  await press(terminalListRow());
   await until(() => buttons(W.checkCreate, dockLine()).length === 1);
   await press(buttons(W.checkCreate, dockLine())[0]);
   await until(() => Boolean(dockList()));
@@ -419,18 +388,13 @@ it('만든 터미널 1의 결과를 확인하지 못했다 → "생성 결과 �
   expect(world.server?.createIds).toHaveLength(1);
 });
 
-it('대화에 막 들어와 터미널 목록이 아직 답하지 않았다 → 하단 도크 버튼 → 본문이 잠깐 "터미널 여는 중…"이고, 목록이 답하면 본문은 목록이 되어 탭은 열리지 않고 만들지 않는다; 터미널 줄 → 터미널 1의 탭이 열린다', async () => {
+it('대화에 막 들어와 터미널 목록이 아직 답하지 않았다 → 하단 도크 버튼 → 본문이 잠깐 "터미널 여는 중…"이고, 목록이 답하면 살아 있는 터미널을 연다 → 터미널 1의 탭이 열린다', async () => {
   const world = await serverWorld({ holdLists: true });
   await open(world, `/sessions/${world.sessionId}`);
   await press(dockButton());
   await until(() => dockState() === 'open');
   expect(dockLine()?.textContent).toContain(W.loading);
   await act(async () => world.server?.releaseLists());
-  await until(() => Boolean(terminalListRow()));
-  await settle(20);
-  expect(dockTabs()).toEqual([]);
-  expect(world.server?.created).toEqual([]);
-  await press(terminalListRow());
   await until(() => dockSelected() === W.terminal(1));
   expect(dockSelected()).toBe(W.terminal(1));
   expect(world.server?.created).toEqual([]);
@@ -526,9 +490,8 @@ it('자리가 없고 패널이 서랍이며 도크가 닫혀 있다 → 하단 �
   await until(() => dockState() === 'open');
   expect(presentation()).toBe('closed');
   expect(dockState()).toBe('open');
-  // The dock's rule wins over the drawer's: the focus is on the dock's list.
-  await until(() => document.activeElement === terminalListRow());
-  expect(document.activeElement).toBe(terminalListRow());
+  await until(() => Boolean(terminalInput()) && document.activeElement === terminalInput());
+  expect(dockSelected()).toBe(W.terminal(1));
 });
 
 it('자리가 없고 하단 도크가 열린 채 서랍이 그 위를 덮고 있다 → 하단 도크 버튼 → 서랍이 닫히고, 도크는 닫히지 않고 열린 채 보이며 버튼은 눌린 상태다', async () => {
@@ -640,7 +603,7 @@ it('대화의 기억에 탭 없이 열린 도크와 패널의 실행 중인 터�
   expect(world.server?.stops).toEqual([]);
 });
 
-it('대화의 기억에 탭 없이 열린 도크가 있고 살아 있는 터미널이 없다 → 들어오면 도크는 닫혀 있고 만들지 않으며, 버튼을 눌러도 도크가 열려 목록을 보일 뿐 만들지 않는다', async () => {
+it('대화의 기억에 탭 없이 열린 도크가 있고 살아 있는 터미널이 없다 → 들어오면 도크는 닫혀 있고 만들지 않으며, 버튼을 누르면 기본 셸을 한 번 만든다', async () => {
   const world = await serverWorld({ terminals: [] });
   window.localStorage.setItem(
     dockMemoryKey(world.sessionId),
@@ -651,11 +614,9 @@ it('대화의 기억에 탭 없이 열린 도크가 있고 살아 있는 터미�
   expect(dockState()).toBe('closed');
   expect(world.server?.created).toEqual([]);
   await press(dockButton());
-  await until(() => Boolean(terminalListRow()));
-  await settle(20);
+  await until(() => dockSelected() === W.terminal(1));
   expect(dockState()).toBe('open');
-  expect(dockTabs()).toEqual([]);
-  expect(world.server?.created).toEqual([]);
+  expect(world.server?.created).toEqual(['bash']);
 });
 
 it('대화 A의 도크가 열려 있고 대화 B의 도크는 닫혀 있다 → B로 갔다가 A로 돌아오면 같은 탭과 높이로 열려 있다', async () => {
@@ -696,8 +657,6 @@ it('만드는 동안 도크를 닫았다 → 늦게 만들어진 터미널의 �
   const world = await serverWorld({ terminals: [], holdCreate: true });
   await open(world, `/sessions/${world.sessionId}`);
   await press(dockButton());
-  await until(() => Boolean(terminalListRow()));
-  await press(terminalListRow());
   await until(() => (world.server?.created.length ?? 0) === 1);
   await press(dockButton());
   expect(dockState()).toBe('closed');
@@ -885,4 +844,60 @@ it('도크에 터미널 1 · 2 탭이 있고 둘 다 명령이 돌지 않는다 
 
   expect(dockTabNames()).toEqual([W.terminal(1)]);
   expect(world.server?.stops).toEqual(['terminal_two']);
+});
+
+it('the dock plus creates a second default shell and closes only that tab', async () => {
+  const world = await serverWorld({ terminals: ['running'], shells: ['zsh', 'bash'] });
+  await open(world, `/sessions/${world.sessionId}`);
+  await dockTerminal();
+  expect(dockSelected()).toBe(W.terminal(1));
+  await press(dockPlus());
+  await until(() => dockSelected() === W.terminal(2));
+  expect(world.server?.created).toEqual(['zsh']);
+  expect(dockTabs().map(tabName)).toEqual([W.terminal(1), W.terminal(2)]);
+  expect(buttons(messages.Terminals.chooseShell, dock()).length).toBe(1);
+  await press(buttons(W.close(W.terminal(2)), dock())[0]);
+  await until(() => dockSelected() === W.terminal(1));
+  expect(world.server?.stops).toEqual(['terminal_two']);
+});
+
+it('chooses a second shell from the dock and Delete checks only that terminal’s foreground', async () => {
+  const world = await serverWorld({ terminals: ['running'], shells: ['zsh', 'bash'] });
+  await open(world, `/sessions/${world.sessionId}`);
+  await dockTerminal();
+  const chooser = () =>
+    buttons(messages.Terminals.chooseShell, dock())[0] as HTMLButtonElement | undefined;
+  await until(() => Boolean(chooser() && !chooser()?.disabled), 10000);
+  await press(chooser());
+  const option = () => buttons('bash').find((el) => el.getAttribute('role') === 'menuitem');
+  await until(() => Boolean(option()), 10000);
+  await press(option());
+  await until(() => dockSelected() === W.terminal(2));
+  expect(world.server?.created).toEqual(['bash']);
+  world.server?.setForeground('terminal_two', 'busy');
+  const tab = dockTabs().find((el) => tabName(el) === W.terminal(2))!;
+  await act(async () => tab.focus());
+  await key(tab, { key: 'Delete' });
+  await until(() => Boolean(document.querySelector('[role=dialog]')));
+  expect(world.server?.stops).toEqual([]);
+  await press(buttons(messages.Terminals.keepRunning)[0]);
+  expect(dockTabs().map(tabName)).toEqual([W.terminal(1), W.terminal(2)]);
+});
+
+it('keeps the sibling tab and disables New terminal while checking a lost creation', async () => {
+  const world = await serverWorld({ terminals: ['running'], loseCreate: 'made' });
+  await open(world, `/sessions/${world.sessionId}`);
+  await dockTerminal();
+  expect(buttons(messages.Terminals.chooseShell, dock())).toHaveLength(0);
+  await press(dockPlus());
+  await until(() => Boolean(buttons(W.checkCreate, dock())[0]), 10000);
+  expect(dockPlus()?.getAttribute('aria-disabled')).toBe('true');
+  expect(dockPlus()?.getAttribute('aria-description')).toBe(W.createPending);
+  await press(dockPlus());
+  expect(world.server?.createIds).toHaveLength(1);
+  await press(buttons(W.checkCreate, dock())[0]);
+  await until(() => dockPlus()?.getAttribute('aria-disabled') === 'false', 10000);
+  expect(world.server?.createIds).toHaveLength(1);
+  expect(world.server?.stops).toHaveLength(0);
+  expect(dockTabs().some((t) => tabName(t) === W.terminal(1))).toBe(true);
 });

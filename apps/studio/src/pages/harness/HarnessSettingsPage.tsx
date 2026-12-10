@@ -33,8 +33,14 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { CHOSEN_BUTTON_ROW } from '../../workbench/chosenRow.ts';
 import { useManagementConfirmation } from '../../workbench/harness/ConfirmAction.tsx';
+import {
+  HarnessRefusal,
+  type HarnessRefusalState,
+  useHarnessRefusal,
+} from '../../workbench/harness/HarnessRefusal.tsx';
 import { PermissionPolicyEditor } from '../../workbench/harness/PermissionPolicyEditor.tsx';
 import { updateResourceSelection } from '../../workbench/harness/selection.ts';
+import { useSkillDescription } from '../../workbench/harness/skillDescription.ts';
 import { operationId, profileInput } from '../../workbench/harness/Target.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import {
@@ -42,6 +48,7 @@ import {
   useSettingsForm,
   useSettingsTask,
 } from '../../workbench/SettingsLifecycle.tsx';
+import { settingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 import { HarnessMcpTools } from './HarnessMcpTools.tsx';
 
@@ -163,6 +170,7 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
   const t = useTranslations('Harness'),
     r = useTranslations('Resources');
   const projectsText = useTranslations('Projects');
+  const describe = useSkillDescription();
   const navigation = useSettingsNavigation();
   const { harnesses: api } = useServices();
   const [resources, setResources] = useState<HarnessResourceView[]>([]);
@@ -202,6 +210,9 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
     setPreviewState(value ? { projectId, value } : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [refusal, setRefusal] = useState<HarnessRefusalState | null>(null);
+  const refused = useHarnessRefusal();
+  const policyField = useRef<HTMLDivElement>(null);
   const [notice, setNotice] = useState('');
   const confirmation = useManagementConfirmation();
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -259,12 +270,13 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
   async function work(task: () => Promise<void>) {
     setBusy(true);
     setError('');
+    setRefusal(null);
     setNotice('');
     try {
       await runSettingsTask(task);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : t('error'));
+      setRefusal(refused(e, t('error')));
       return false;
     } finally {
       setBusy(false);
@@ -539,6 +551,21 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                 {error}
               </p>
             ) : null}
+            {refusal ? (
+              <HarnessRefusal
+                refusal={refusal}
+                onChangePolicy={
+                  selected || drafting
+                    ? () => {
+                        setProfile({ ...profile, policy: 'trusted-native' });
+                        setPreview(null);
+                        setRefusal(null);
+                        policyField.current?.querySelector<HTMLElement>('button')?.focus();
+                      }
+                    : undefined
+                }
+              />
+            ) : null}
             <p data-testid="harness-status" role="status" aria-live="polite" className="text-body">
               {busy ? t('busy') : notice}
             </p>
@@ -563,7 +590,10 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
             <fieldset disabled={busy} className="flex min-w-0 flex-col gap-4">
               <legend className="sr-only">{t('heading')}</legend>
               <div className="settings-list flex flex-col gap-3 p-4">
-                <div className="flex flex-wrap items-center gap-3">
+                <div
+                  {...settingsRowTarget(navigation.item, 'harness-list')}
+                  className="flex flex-wrap items-center gap-3"
+                >
                   <Input
                     aria-label={r('profileSearch')}
                     placeholder={r('profileSearch')}
@@ -731,20 +761,22 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                     <div>
                       <h3>{t('policy')}</h3>
                     </div>
-                    <Select
-                      label={t('policy')}
-                      value={profile.policy}
-                      disabled={busy}
-                      className="h-9 w-full sm:w-72"
-                      onValueChange={(value) => {
-                        setProfile({ ...profile, policy: value });
-                        setPreview(null);
-                      }}
-                      options={[
-                        { value: 'strict', label: t('strict') },
-                        { value: 'trusted-native', label: t('trusted-native') },
-                      ]}
-                    />
+                    <div ref={policyField} className="w-full sm:w-72">
+                      <Select
+                        label={t('policy')}
+                        value={profile.policy}
+                        disabled={busy}
+                        className="h-9 w-full"
+                        onValueChange={(value) => {
+                          setProfile({ ...profile, policy: value });
+                          setPreview(null);
+                        }}
+                        options={[
+                          { value: 'strict', label: t('strict') },
+                          { value: 'trusted-native', label: t('trusted-native') },
+                        ]}
+                      />
+                    </div>
                   </section>
                   {profile.policy === 'trusted-native' ? (
                     <p className="text-body text-warning">{t('nativeWarning')}</p>
@@ -830,7 +862,11 @@ function HarnessSettingsEditor({ projectId }: { projectId: string | undefined })
                                             id={descriptionId}
                                             className="line-clamp-2 text-caption text-muted-foreground"
                                           >
-                                            {skill.description}
+                                            {describe(
+                                              resource.hash,
+                                              skill.entry,
+                                              skill.description,
+                                            )}
                                           </p>
                                         ) : null}
                                         {entries.find(

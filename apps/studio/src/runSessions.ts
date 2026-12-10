@@ -1,6 +1,8 @@
 import type { CommandRecovery, RuntimeTransport } from '@corral/core';
 import { createRunSession, type RunSessionStore } from '@corral/react';
 
+const RELEASE_LINGER_MS = 2_000;
+
 /** Each services instance belongs to one host transport. Never retarget a run's store. */
 export function createRunSessions(transport: RuntimeTransport, recovery?: CommandRecovery) {
   const runs = new Map<string, RunSessionStore>();
@@ -63,10 +65,10 @@ export function createRunSessions(transport: RuntimeTransport, recovery?: Comman
         else {
           references.delete(runId);
           const store = runs.get(runId);
-          // React moves a view by releasing and retaining it in the same commit.
-          queueMicrotask(() => {
+          // A view that moves to another page is retained again a moment after its release.
+          setTimeout(() => {
             if (!references.has(runId) && runs.get(runId) === store) store?.getState().dispose();
-          });
+          }, RELEASE_LINGER_MS);
           changed();
         }
       };

@@ -1,8 +1,7 @@
-import type { RunReference, TextAttachment } from '@corral/contracts';
+import type { ConversationBranchDraft, RunReference, TextAttachment } from '@corral/contracts';
 import {
   type ImageAttachment,
   ImageAttachments,
-  PermissionMode,
   RunReferences,
   TEXT_ATTACHMENT_MAX_COUNT,
   textAttachmentKey,
@@ -40,10 +39,7 @@ import {
 // session's stored draft and filled by captures, "edit the request again" and a sent draft.
 
 /** What a request brings back into the box: the same from every way back. */
-export type TakenBackRequest = Pick<
-  SessionEntry,
-  'text' | 'permissionMode' | 'attachments' | 'images' | 'references'
->;
+export type TakenBackRequest = Pick<SessionEntry, 'text' | 'attachments' | 'images' | 'references'>;
 
 /** References a request may bring back: none of its attachments, and a valid start list. */
 const validReferences = (value: unknown): value is RunReference[] =>
@@ -58,6 +54,7 @@ export function useComposerDraft({
   team,
   runs = [],
   restored,
+  branchDraft,
   busy,
   input,
   targetLabel,
@@ -69,6 +66,7 @@ export function useComposerDraft({
   runs?: readonly RunSummary[];
   /** The stored draft read when the composer mounted. */
   restored: ComposerDraft;
+  branchDraft?: ConversationBranchDraft | undefined;
   busy: boolean;
   input: RefObject<HTMLTextAreaElement | null>;
   targetLabel: (id: string) => string | null;
@@ -78,9 +76,7 @@ export function useComposerDraft({
   const services = useServices();
   const { repository, transport } = services;
   const [text, setText] = useState(restored.text);
-  const [permissionMode, setPermissionMode] = useState<PermissionMode | undefined>(
-    restored.permissionMode,
-  );
+  const [skill, setSkill] = useState(restored.skill);
   const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
   const attachmentsRef = useRef<TextAttachment[]>(restored.attachments ?? []);
   const [pinTokens, setPinTokensState] = useState<Record<string, string>>(restored.pinTokens ?? {});
@@ -98,8 +94,9 @@ export function useComposerDraft({
       : null,
   );
   const [picked, setPicked] = useState<MentionItem[]>(restored.references);
-  const [missing, setMissing] = useState<Set<string>>(new Set());
+  const [unavailable, setMissing] = useState<Set<string>>(new Set());
   const tw = useTranslations('Workbench');
+  const shared = useTranslations();
   // The team's role names, as the `@` menu names roles; null while they are read.
   const [roleNames, setRoleNames] = useState<Map<string, string> | null>(team ? null : new Map());
   const teamKey = team ? `${team.corralId}:${team.definitionRevision}` : '';
@@ -173,12 +170,12 @@ export function useComposerDraft({
       target: lock?.target ?? null,
       targetLabel: lock?.target ? targetLabel(lock.target) : null,
       references: [],
+      ...(skill ? { skill } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
-      ...(permissionMode ? { permissionMode } : {}),
     };
-  }, [text, lock, attachments, pinTokens, images, permissionMode]);
+  }, [text, lock, attachments, pinTokens, images, skill]);
   const composerDraft = useMemo(
     () => ({
       ...inputDraft,
@@ -321,7 +318,7 @@ export function useComposerDraft({
       setAttachmentEpoch((epoch) => epoch + 1);
       setAttachmentsBusy(false);
       setImagesBusy(false);
-      setPermissionMode(undefined);
+      setSkill(undefined);
       setChosen(null);
       setLock(null);
       setText('');
@@ -380,8 +377,6 @@ export function useComposerDraft({
         (typeof value !== 'object' ||
           !value ||
           typeof value.text !== 'string' ||
-          (value.permissionMode !== undefined &&
-            !PermissionMode.safeParse(value.permissionMode).success) ||
           (value.attachments !== undefined && !validTextAttachments(value.attachments)) ||
           (value.images !== undefined && !ImageAttachments.safeParse(value.images).success) ||
           (value.references !== undefined && !validReferences(value.references)))
@@ -410,20 +405,44 @@ export function useComposerDraft({
 
   /**
    * What every way back into the box brings with the text (features/composer-flow.md "대기
-   * 요청과 넘겨받기"): its permission mode, text attachments, images, and its references as chips
+   * 요청과 넘겨받기"): its text attachments, images, and its references as chips
    * on their own tokens. The text itself is written by the caller.
    */
   const restore = (request: TakenBackRequest) => {
-    setPermissionMode(request.permissionMode);
+    setSkill(undefined);
     setAttachments(request.attachments ?? []);
     setImages(request.images ?? []);
     restoreChips(request.text, request.references ?? []);
+  };
+  const restoreBranch = (seed: NonNullable<ConversationBranchDraft['composer']>) => {
+    setText(seed.text);
+    setAttachments(seed.references.filter((ref) => ref.kind === 'text_attachment'));
+    setImages(seed.references.filter((ref) => ref.kind === 'image_attachment'));
+    const references = seed.references.filter(
+      (ref) => ref.kind !== 'text_attachment' && ref.kind !== 'image_attachment',
+    );
+    const inline = restoredMentions(seed.text, references, names);
+    setPicked(
+      references.map((ref) => {
+        const key = JSON.stringify(ref);
+        const matched = inline.find((item) => JSON.stringify(item.reference) === key);
+        if (matched) return matched;
+        const label =
+          ref.kind === 'file' || ref.kind === 'folder'
+            ? ref.path
+            : ref.kind === 'role'
+              ? (names.role(ref.roleId) ?? shared('Harness.role'))
+              : ref.kind === 'run'
+                ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
+                : shared('Desktop.result');
+        return { id: `${ref.kind}:${key}`, kind: ref.kind, reference: ref, inline: false, label };
+      }),
+    );
   };
   const bringBack = (request: TakenBackRequest) => {
     resetAttachments();
     const merged = mergeTakenBack({ text, attachments, images }, request);
     setText(merged.text);
-    setPermissionMode(request.permissionMode);
     setAttachments(merged.attachments);
     setImages(merged.images);
     restoreChips(request.text, request.references ?? [], merged.fresh ? [] : picked);
@@ -453,17 +472,27 @@ export function useComposerDraft({
     setLock(null);
   };
 
-  // The references the text still names, each once; a gone one stops sending.
   const references = pickedReferences(text, picked);
   const chips = picked.filter(
     (item, index) =>
       picked.findIndex((x) => x.id === item.id) === index &&
       pickedReferences(text, [item]).length > 0,
   );
-  const missingChips = chips.filter((item) => missing.has(item.id));
+  const keptReferences = branchDraft?.composer?.references.filter(
+    (ref) => ref.kind === 'result' || ref.kind === 'run',
+  );
+  const missingChips = chips.filter(
+    (item) =>
+      unavailable.has(item.id) &&
+      !keptReferences?.some((ref) => JSON.stringify(ref) === JSON.stringify(item.reference)),
+  );
+  const missing = new Set(missingChips.map((item) => item.id));
 
   return {
     takeBack,
+    restoreBranch,
+    skill,
+    setSkill,
     restore,
     applyRestored,
     guardStashWrite: (onConflict: () => void) => {
@@ -475,8 +504,6 @@ export function useComposerDraft({
     missingChips,
     text,
     setText,
-    permissionMode,
-    setPermissionMode,
     attachments,
     attachmentsRef,
     setAttachments,

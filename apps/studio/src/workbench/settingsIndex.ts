@@ -1,0 +1,220 @@
+import { enMessages, koMessages } from '@corral/react';
+import { shortcutSettingsLabels } from '../CommandPalette.tsx';
+import { LOCAL_KEYS, SHORTCUTS } from '../shortcuts.ts';
+import type { SettingsSection } from './navigation.ts';
+import { settingsSectionTitle } from './SettingsNavigation.tsx';
+
+type ShortcutLabelKey = {
+  [K in keyof typeof enMessages.Shortcuts]: (typeof enMessages.Shortcuts)[K] extends string
+    ? K
+    : never;
+}[keyof typeof enMessages.Shortcuts];
+
+interface SettingRow {
+  id: string;
+  section: SettingsSection;
+  labels: { en: string; ko: string };
+  keywords: string;
+}
+interface Availability {
+  desktop: boolean;
+  server: boolean;
+  project: boolean;
+  serverVersion: boolean;
+  models: boolean;
+  tools: boolean;
+}
+function row(
+  id: string,
+  section: SettingsSection,
+  label: (m: typeof enMessages) => string,
+  keywords = '',
+): SettingRow {
+  return { id, section, labels: { en: label(enMessages), ko: label(koMessages) }, keywords };
+}
+export function findSettings(query: string, available: Availability): SettingRow[] {
+  const normalize = (text: string) => text.normalize('NFKC').trim().toLowerCase();
+  const search = normalize(query);
+  if (!search) return [];
+  const terms = search.split(/\s+/);
+  const rows = [
+    row(
+      'theme',
+      'general',
+      (m) => m.Desktop.appearance,
+      'colors appearance theme dark light system 테마 밝기 다크 라이트 색상',
+    ),
+    row('density', 'general', (m) => m.Preferences.density, 'compact spacing 간격 밀도'),
+    row('send-key', 'general', (m) => m.Desktop.sendKey, 'enter return composer 줄바꿈 보내기'),
+    row(
+      'run-completion-alerts',
+      'general',
+      (m) => m.RunNotifications.title,
+      'finished failed notifications sound 성공 실패 소리 알림',
+    ),
+    row('language', 'general', (m) => m.Desktop.language, 'locale english korean 한국어 영어'),
+    ...(available.server
+      ? [
+          row(
+            'auto-resume',
+            'general',
+            (m) => m.InterruptedWork.setting,
+            'restart recovery interruption reconnect 재시작 복구 중단 이어가기 이어 가기',
+          ),
+          row('worktree-cleanup', 'general', (m) => m.WorktreeCleanup.automatic),
+          ...(
+            Object.keys(
+              enMessages.WorktreeCleanup.card,
+            ) as (keyof typeof enMessages.WorktreeCleanup.card)[]
+          ).map((key) =>
+            row(
+              `cleanup:${key}`,
+              'general',
+              (m) => m.WorktreeCleanup.card[key],
+              'automatic worktree cleanup 워크트리 자동 정리',
+            ),
+          ),
+          row(
+            'personal-permissions',
+            'general',
+            (m) => m.PermissionDefaults.personalTitle,
+            'permissions access trust 권한 신뢰',
+          ),
+        ]
+      : []),
+    ...(available.desktop
+      ? [
+          row('notifications', 'general', (m) => m.Desktop.notifyOn, 'notifications 알림'),
+          row(
+            'app-workspace',
+            'general',
+            (m) => m.Desktop.appWorkspace,
+            'switch workspace 작업공간',
+          ),
+          row('about-workspace', 'about', (m) => m.Desktop.appWorkspace, 'folder 폴더'),
+        ]
+      : []),
+    ...(available.serverVersion || available.desktop
+      ? [row('version', 'about', (m) => m.Desktop.version, 'build 빌드')]
+      : []),
+    row('releases', 'about', (m) => m.Desktop.releases, 'update 업데이트'),
+    ...(available.project
+      ? [
+          ...(available.server
+            ? [
+                row(
+                  'reclaim',
+                  'workspace',
+                  (m) => m.WorktreeCleanup.candidates,
+                  'worktree cleanup candidates 워크트리 회수 정리 후보',
+                ),
+                row(
+                  'cleanup-history',
+                  'workspace',
+                  (m) => m.WorktreeCleanup.history,
+                  'worktree cleanup receipts 워크트리 정리 기록',
+                ),
+                row(
+                  'project-permissions',
+                  'workspace',
+                  (m) => m.PermissionDefaults.projectTitle,
+                  'permissions access trust 권한 신뢰',
+                ),
+                row(
+                  'schedule-list',
+                  'schedules',
+                  (m) => m.Schedules.new,
+                  'schedule recurring cron 예약 반복',
+                ),
+              ]
+            : []),
+          row('folder', 'workspace', (m) => m.Files.pathLabel, 'repository path 저장소 경로'),
+          row(
+            'shared-config',
+            'workspace',
+            (m) => m.SharedConfig.title,
+            'repository config 공유 설정',
+          ),
+          row(
+            'pr-images',
+            'workspace',
+            (m) => m.PullRequestImages.title,
+            'github screenshots 캡처 이미지',
+          ),
+          ...(available.tools
+            ? [
+                row('checks', 'workspace', (m) => m.Harness.projectChecks, 'checks 검사'),
+                row('lsp', 'workspace', (m) => m.Harness.projectLsp, 'language servers 언어 서버'),
+              ]
+            : []),
+        ]
+      : []),
+    ...(available.tools
+      ? [
+          row('harness-list', 'harness', (m) => m.Harness.newProfile, 'agent work style 하네스'),
+          row('skill-create', 'skills', (m) => m.Resources.createSkill, 'skill 스킬'),
+          row('skill-import', 'skills', (m) => m.Resources.importSkills, 'skill 스킬'),
+          row('hook-list', 'hooks', (m) => m.Resources.add, 'hook extension 추가 확장'),
+          row(
+            'default:personal',
+            'defaults',
+            (m) => m.Harness.ladder.personal,
+            'harness default 기본 하네스',
+          ),
+          ...(available.project
+            ? [
+                row('mcp-list', 'mcp', (m) => m.Resources.add, 'mcp server 도구 서버 추가'),
+                row(
+                  'default:project',
+                  'project-defaults',
+                  (m) => m.Harness.ladder.project,
+                  'harness default 기본 하네스',
+                ),
+              ]
+            : []),
+        ]
+      : []),
+    ...(['models', 'server', 'folder', 'localAi'] as const).map((id) =>
+      row(`diagnostic:${id}`, 'diagnostics', (m) => m.Diagnostics.rows[id], 'diagnostics 진단'),
+    ),
+    ...(available.models
+      ? (['connections', 'profiles', 'localAi', 'images', 'usage'] as const).map((id) =>
+          row(`models:${id}`, 'models', (m) => m.Models.tabs[id], 'models 모델'),
+        )
+      : []),
+    ...SHORTCUTS.filter((s) => available.desktop || s.web !== null).map((s) =>
+      row(
+        `shortcut:${s.id}`,
+        'shortcuts',
+        (m) => m.Shortcuts[shortcutSettingsLabels[s.id] as ShortcutLabelKey],
+        'shortcut keyboard binding 단축키 키보드',
+      ),
+    ),
+    ...[...LOCAL_KEYS.map((key) => key.id), 'helpKey' as const].map((id) =>
+      row(`shortcut:${id}`, 'shortcuts', (m) => m.Shortcuts[id], 'shortcut keyboard 단축키 키보드'),
+    ),
+  ];
+  return rows
+    .map((item) => {
+      const labels = [normalize(item.labels.en), normalize(item.labels.ko)];
+      const fields = [
+        ...labels,
+        normalize(item.keywords),
+        normalize(settingsSectionTitle(enMessages, item.section)),
+        normalize(settingsSectionTitle(koMessages, item.section)),
+      ];
+      const rank = labels.includes(search)
+        ? 3
+        : labels.some((label) => label.startsWith(search))
+          ? 2
+          : 1;
+      return {
+        item,
+        rank,
+        matches: terms.every((term) => fields.some((field) => field.includes(term))),
+      };
+    })
+    .filter((match) => match.matches)
+    .sort((left, right) => right.rank - left.rank)
+    .map((match) => match.item);
+}

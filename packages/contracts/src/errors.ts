@@ -1,14 +1,33 @@
 import { z } from 'zod';
 import { Identifier } from './ids.ts';
 
-// API-Contract §3. Added in implementation: TARGET_NOT_FOUND (unknown target),
-// COMMAND_NOT_SUPPORTED (valid command whose runtime support arrives in a later phase) and
-// RUN_ALREADY_ACTIVE (a workspace runs one Run at a time) and
-// REVISION_CONFLICT (a Corral save based on an older definition revision, PUT /corrals/:id).
+export const GitCloneErrorCode = z.enum([
+  'GIT_NOT_INSTALLED',
+  'GIT_CLONE_AUTH_REQUIRED',
+  'GIT_CLONE_REPOSITORY_NOT_FOUND',
+  'GIT_CLONE_NETWORK_FAILED',
+  'GIT_CLONE_DESTINATION_EXISTS',
+  'GIT_CLONE_DESTINATION_UNWRITABLE',
+  'GIT_CLONE_CANCELLED',
+  'GIT_CLONE_TIMEOUT',
+  'GIT_CLONE_FAILED',
+]);
+export type GitCloneErrorCode = z.infer<typeof GitCloneErrorCode>;
+export interface GitCloneFailure {
+  code: GitCloneErrorCode;
+  detail?: { phase: 'clone' | 'inspect' | 'checkout'; exitCode: number | null; diagnostic: string };
+}
+
 export const ErrorCode = z.enum([
   'SCHEMA_INVALID',
+  'ARCHIVE_FORMAT_RETIRED',
   'GRAPH_INVALID',
   'CAPABILITY_DENIED',
+  'REPOSITORY_TRUST_REQUIRED',
+  'MCP_TRUSTED_NATIVE_REQUIRED',
+  'GIT_AUTHOR_REQUIRED',
+  'PULL_REQUEST_READ_FAILED',
+  ...GitCloneErrorCode.options,
   'STALE_CONTROL_REVISION',
   'IDEMPOTENCY_CONFLICT',
   'COMMAND_NOT_SUPPORTED',
@@ -18,15 +37,12 @@ export const ErrorCode = z.enum([
   'REVISION_CONFLICT',
   'RESOURCE_CAPACITY',
   'CRITERIA_CHANGE_REQUIRES_NEW_RUN',
-  'RESTART_NOT_ALLOWED',
   'APPROVAL_STALE',
   'LIMIT_REACHED',
   'STORAGE_UNAVAILABLE',
   'SESSION_INVALID',
   'ORIGIN_REJECTED',
-  /** An admission gate failed; the call is refused, never let through. */
   'POLICY_ERROR',
-  /** A model request outside a Run failed, or its answer did not fit the contract. */
   'MODEL_UNAVAILABLE',
   'REQUEST_OUTCOME_UNKNOWN',
 ]);
@@ -40,10 +56,15 @@ export const CommandError = z.strictObject({
     .optional(),
   forkReason: z.enum(['round_start_missing', 'files_unavailable', 'input_unavailable']).optional(),
   message: z.string().min(1),
-  /**
-   * What holds the working copy, when that is why the effect was refused: another run, a task, a
-   * terminal, or another person operation, whose kind `operationKind` carries.
-   */
+  recovery: z
+    .discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('review_repository_trust') }),
+      z.strictObject({
+        kind: z.literal('change_harness_policy'),
+        policy: z.literal('trusted-native'),
+      }),
+    ])
+    .optional(),
   owner: z
     .strictObject({
       kind: z.enum(['run', 'task', 'terminal', 'operation']),

@@ -39,6 +39,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
   useRouterState: ({ select }: { select: (state: { location: { href: string } }) => string }) =>
     select({ location: { href: fixture.href } }),
+  useNavigate: () => vi.fn(),
 }));
 vi.mock('../pages/FilesViews.tsx', () => ({
   WorkingCopyPanel: () => <span>copy preparation</span>,
@@ -46,7 +47,26 @@ vi.mock('../pages/FilesViews.tsx', () => ({
 }));
 vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => <input aria-label="commit message" /> }));
 vi.mock('./CheckpointPanel.tsx', () => ({
-  CheckpointPanel: () => <input aria-label="checkpoint name" />,
+  CheckpointPanel: ({
+    copy = true,
+    onRead,
+  }: {
+    copy?: boolean;
+    onRead?: (listed: boolean) => void;
+  }) =>
+    copy ? (
+      <input aria-label="checkpoint name" />
+    ) : (
+      <p>
+        original folder checkpoints
+        <button type="button" onClick={() => onRead?.(true)}>
+          lists some
+        </button>
+        <button type="button" onClick={() => onRead?.(false)}>
+          lists none
+        </button>
+      </p>
+    ),
 }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
   ReviewContent: ({
@@ -364,15 +384,49 @@ it('copies the address of the Brief reader from the more menu', async () => {
   );
   await act(async () => item?.click());
   expect(writeText).toHaveBeenCalledExactlyOnceWith(`${window.location.origin}/review/session`);
+  const said = [...view.container.querySelectorAll('[role="status"]')].map((n) => n.textContent);
+  expect(said).toContain('ProofBrief.linkCopied');
+  expect(view.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it('shows only the setup on Checkpoints while there is no worktree, and keeps the sub-views and the Git view', async () => {
+it('says in one line under the head when the link could not be copied', async () => {
+  const writeText = vi.fn(async () => Promise.reject(new Error('denied')));
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  cleanups.push(async () => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+  const view = await mount({ review: {} });
+  await openMore(view);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((row) =>
+    row.textContent?.includes('ProofBrief.copyLink'),
+  );
+  await act(async () => item?.click());
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'ProofBrief.copyLinkFailed',
+  );
+  const said = [...view.container.querySelectorAll('[role="status"]')].map((n) => n.textContent);
+  expect(said).not.toContain('ProofBrief.linkCopied');
+});
+
+it("shows the setup and only the original folder's checkpoints on Checkpoints while there is no worktree, and keeps the sub-views and the Git view", async () => {
   (fixture.services.workspaces as Record<string, unknown>).worktree = vi.fn(async () => null);
   const view = await mount();
   const checkpointForm = () => view.container.querySelector('input[aria-label="checkpoint name"]');
   await view.choose('Checkpoints.tab');
   expect(view.selected()).toBe('Checkpoints.tab');
-  expect(view.container.textContent).toContain('copy preparation');
+  // The setup stands over this view only once the view has read that it has nothing to list.
+  const press = (name: string) =>
+    act(async () =>
+      [...view.container.querySelectorAll('button')]
+        .find((button) => button.textContent === name)
+        ?.click(),
+    );
+  expect(view.container.textContent).not.toContain('copy preparation');
+  await press('lists none');
+  expect(view.container.textContent?.split('copy preparation')).toHaveLength(2);
+  await press('lists some');
+  expect(view.container.textContent).not.toContain('copy preparation');
+  expect(view.container.textContent).toContain('original folder checkpoints');
   expect(checkpointForm()).toBeNull();
   expect(view.tabs()).toHaveLength(5);
   await view.choose('Git.title');
@@ -392,7 +446,7 @@ it('shows the working copy setup once, whichever sub-view is open, while there i
   expect(setups()).toBe(2);
   // The review has nothing to compare, so it does not show an empty state of its own.
   expect(view.container.querySelector('textarea')).toBeNull();
-  for (const tab of ['Git.title', 'Checkpoints.tab', 'Checks.title']) {
+  for (const tab of ['Git.title', 'Checks.title']) {
     await view.choose(tab);
     expect(setups()).toBe(2);
   }

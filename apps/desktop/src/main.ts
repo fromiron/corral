@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { userInfo } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
 import type { CorralServer } from '@corral/server';
 import {
@@ -34,6 +35,7 @@ import { OVERLAY_SCHEME } from './annotate-overlay.ts';
 import { annotateHandlers, browserHandlers } from './browser-ipc.ts';
 import { BrowserTabs } from './browser-tabs.ts';
 import { canvasProcess } from './canvas-process.ts';
+import { createCliPath } from './cli-path.ts';
 import { commandLineReply } from './command-line.ts';
 import type { EditorId } from './editor-bridge.ts';
 import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
@@ -47,6 +49,7 @@ import {
   trayRunState,
 } from './lifecycle.ts';
 import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.ts';
+import { readBundledNotices } from './notices.ts';
 import { DesktopPreviews } from './preview.ts';
 import { forwardPreviewBrowser } from './preview-browser-ipc.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
@@ -84,6 +87,15 @@ const STARTUP = 'corral://startup/';
 const runtime = app.isPackaged
   ? join(process.resourcesPath, 'runtime')
   : resolve(import.meta.dirname, '../staging');
+const cliPath = app.isPackaged
+  ? createCliPath({
+      runtime,
+      userData: app.getPath('userData'),
+      home: app.getPath('home'),
+      platform: process.platform,
+      env: { ...process.env, SHELL: process.env.SHELL || userInfo().shell || undefined },
+    })
+  : null;
 const stateFile = join(app.getPath('userData'), 'desktop.json');
 interface SavedState {
   workspace: string;
@@ -146,6 +158,7 @@ try {
 let window: BrowserWindow | null = null;
 let child: ChildProcess | null = null;
 let origin: string | null = null;
+let reopenWorkspace: (() => Promise<void>) | null = null;
 let status: 'starting' | 'ready' | 'failed' = 'starting';
 let cleanupFailed = false;
 let failure: unknown = null;
@@ -485,7 +498,7 @@ async function startServer() {
       join(runtime, 'server/sidecar.mjs'),
       [
         saved.workspace,
-        join(runtime, 'studio'),
+        join(runtime, 'apps/studio/dist'),
         String(saved.port),
         String(process.argv.includes('--mock-only')),
         join(app.getPath('userData'), 'worktrees'),
@@ -555,8 +568,25 @@ async function startServer() {
       void pollActivity();
       gitAvailable = message.git === true;
       persist();
-      if (window && !window.isDestroyed())
-        void window.loadURL(`${origin}${localRoute(saved.route)}${bootstrap.hash}`).catch(fail);
+      const owner = window;
+      if (owner && !owner.isDestroyed()) {
+        const openRoute = () =>
+          owner.loadURL(`${url.origin}${localRoute(saved.route)}${bootstrap.hash}`).catch(fail);
+        const current = () =>
+          window === owner &&
+          !owner.isDestroyed() &&
+          generation === own &&
+          origin === url.origin &&
+          status === 'ready' &&
+          !switching &&
+          !closing;
+        reopenWorkspace = async () => {
+          if (!current()) return;
+          await owner.loadURL(STARTUP);
+          if (current()) await openRoute();
+        };
+        void openRoute();
+      }
     });
     sidecar.once('error', () => {
       clearTimeout(timer);
@@ -747,7 +777,7 @@ function createBrowserTabs() {
     overlayPreload: () => join(import.meta.dirname, 'annotate-preload.cjs'),
     // The studio's build, as the runtime carries it; annotate-overlay.ts names the files.
     overlayFile: (path) => {
-      const studio = join(runtime, 'studio');
+      const studio = join(runtime, 'apps/studio/dist');
       const file = resolve(studio, path);
       if (!file.startsWith(`${studio}${sep}`)) return null;
       try {
@@ -865,6 +895,16 @@ function buildMenu() {
             label: say('Forward', '앞으로'),
             accelerator: accelerator('nav.forward', 'CommandOrControl+]'),
             click: command('nav.forward'),
+          },
+          {
+            label: say('Previous conversation', '이전 대화'),
+            accelerator: accelerator('session.previous', 'CommandOrControl+Shift+['),
+            click: command('session.previous'),
+          },
+          {
+            label: say('Next conversation', '다음 대화'),
+            accelerator: accelerator('session.next', 'CommandOrControl+Shift+]'),
+            click: command('session.next'),
           },
           { type: 'separator' },
           { role: 'resetZoom' },
@@ -1170,6 +1210,7 @@ else {
       workspace: saved.workspace,
       node: nodeVersion,
       updates: updater?.enabled ?? false,
+      ...(cliPath ? { cliPath: cliPath.status() } : {}),
     }));
     handle('window', (action) => {
       if (action === 'minimize') window?.minimize();
@@ -1203,7 +1244,7 @@ else {
       if (!text || target === null || !window || window.isFocused() || !Notification.isSupported())
         return false;
       const source = { window, origin, workspace: saved.workspace, generation };
-      const note = new Notification({ ...text, silent: false });
+      const note = new Notification({ ...text, silent: target?.kind === 'completion' });
       note.on('click', () => {
         showWindow();
         // A native notification may outlive a workspace switch or sidecar restart.
@@ -1235,6 +1276,13 @@ else {
       return selected.canceled ? null : (selected.filePaths[0] ?? null);
     });
     handle('open-workspace', chooseWorkspace);
+    handle('reopen-workspace', () => reopenWorkspace?.());
+    handle('notices', () => readBundledNotices(join(runtime, 'THIRD-PARTY-NOTICES')));
+    handle('cli-path', (action) => {
+      if (cliPath && action === 'install') return cliPath.install();
+      if (cliPath && action === 'remove') return cliPath.remove();
+      throw new Error('Packaged CLI unavailable');
+    });
     handle('shortcuts', (value) => {
       keybindings = desktopAccelerators(value);
       capturingShortcut = Object.keys(value as object).length === 0;

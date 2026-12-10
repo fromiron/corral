@@ -13,8 +13,7 @@ vi.mock('../../navigation.ts', () => ({
 }));
 vi.mock('../../TerminalWriterNotice.tsx', () => ({ TerminalWriterNotice: () => null }));
 vi.mock('../../browser/NoteChips.tsx', () => ({ NoteChips: () => null }));
-vi.mock('../../ImageAttachments.tsx', () => ({ ImageAttachmentPicker: () => null }));
-vi.mock('../../TextAttachments.tsx', () => ({ TextAttachmentPicker: () => null }));
+vi.mock('./ComposerAttachments.tsx', () => ({ ComposerAttachments: () => null }));
 vi.mock('../../context/SourceAttachments.tsx', () => ({ SourceAttachments: () => null }));
 vi.mock('../../RefusalHelp.tsx', () => ({ RefusalHelp: () => null }));
 
@@ -36,6 +35,8 @@ it('opens the simulation demo in this window, not a new one', async () => {
     container.remove();
   });
   const draft = {
+    skill: undefined,
+    setSkill: () => {},
     text: '',
     attachmentEpoch: 0,
     images: [],
@@ -67,6 +68,8 @@ it('opens the simulation demo in this window, not a new one', async () => {
         draft={draft}
         imageFiles={{ current: null }}
         textFiles={{ current: null }}
+        intake={{ current: null }}
+        dropping={false}
         busy={false}
         destinationId="destination"
         destination=""

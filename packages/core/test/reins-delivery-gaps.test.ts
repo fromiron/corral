@@ -389,6 +389,52 @@ describe('a target that ends before it reads the directive', () => {
     expect(s.directive('late')?.status).toBe('not_delivered');
   });
 
+  it('records a confirmed pre-transport refusal for ordinary steering only once', async () => {
+    const s = setup();
+    const writer = await s.agent(0);
+    s.steer(writer.input.executionId, 'Keep the API.', 'unsent');
+    const permit = await writer.host.prepareModelRequest();
+    s.steer(writer.input.executionId, 'Review the tests.', 'follow_up');
+    await writer.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
+    await writer.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
+    expect(s.directive('unsent')?.status).toBe('not_delivered');
+    expect(s.directive('follow_up')?.status).toBe('queued');
+    expect(s.events().filter((e) => e.type === 'directive.undelivered')).toHaveLength(1);
+    expect(s.events().filter((e) => e.type === 'directive.dispatched')).toHaveLength(0);
+  });
+
+  it('keeps an ordinary interrupt claimed for the successor and ignores a late refusal of its old call', async () => {
+    const s = setup({ interrupts: true });
+    const { input, host } = await s.agent(0);
+    s.steer(input.executionId, 'Change the heading.', 'first', 'interrupt');
+    const old = await host.prepareModelRequest();
+    s.steer(input.executionId, 'Keep the references.', 'second', 'interrupt');
+    await host.modelRequestNotDispatched?.(old.modelCallId, 'target_cancelled');
+    expect(s.directive('first')?.status).toBe('queued');
+    await host.observe({
+      kind: 'model_completed',
+      modelCallId: old.modelCallId,
+      text: '',
+      usage: { inputTokens: null, outputTokens: null },
+      interrupted: true,
+    });
+    const next = await host.prepareModelRequest();
+    await host.modelRequestNotDispatched?.(old.modelCallId, 'target_cancelled');
+    expect(s.directive('first')).toMatchObject({
+      status: 'attached_to_request',
+      modelCallId: next.modelCallId,
+    });
+    await host.modelRequestDispatched?.(next.modelCallId);
+    await host.modelRequestDispatched?.(next.modelCallId);
+    expect([s.directive('first')?.status, s.directive('second')?.status]).toEqual([
+      'delivered',
+      'delivered',
+    ]);
+    expect(s.events().filter((e) => e.type === 'directive.requeued')).toHaveLength(1);
+    expect(s.events().filter((e) => e.type === 'directive.dispatched')).toHaveLength(2);
+    expect(s.events().filter((e) => e.type === 'directive.undelivered')).toEqual([]);
+  });
+
   it('a directive on a request whose start was never seen is delivery_unknown when the target ends', async () => {
     const s = setup();
     const writer = await s.agent(0);

@@ -327,9 +327,6 @@ const everyCommand: RunCommand[] = [
     payload: { targetExecutionId: 'exec_1', text: 'Keep it short', delivery: 'next_request' },
   }),
   command('compact_context', 7, { payload: { executionId: 'exec_1', attemptNo: 1 } }),
-  command('restart_task', 8, {
-    payload: { taskId: 'task_1', previousExecutionId: 'exec_1', instruction: 'again' },
-  }),
   command('resolve_approval', 9),
   command('answer_user', 10),
   command('answer_extension_ui', 11),
@@ -452,10 +449,9 @@ const names: Record<string, string> = {
   cmd_1: 'Pause run',
   cmd_2: 'Resume run',
   cmd_3: 'Stop the run',
-  cmd_4: 'Command · Cancel',
-  cmd_5: 'Command · Cancel',
+  cmd_4: 'Cancel',
+  cmd_5: 'Cancel',
   cmd_7: 'Command · Compaction',
-  cmd_8: 'Command · Restart task',
   cmd_9: 'Command · Approval decision',
   cmd_10: 'Command · Answer',
   cmd_11: 'Command · Extension answer',
@@ -507,6 +503,119 @@ describe('a command’s name', () => {
       'Command · Settings change · Queued',
     );
     expect(document.body.textContent).not.toContain('Whole-run command');
+  });
+
+  it('names a refused cancel of one execution by its role and task, once, in the run’s head, never as the run’s stop; an accepted or applied one leaves no receipt', () => {
+    const projection = { ...emptyProjection('run_receipts'), status: 'running' as const };
+    projection.executions = {
+      exec_1: { executionId: 'exec_1', nodeId: 'helper', taskId: 'task_1', status: 'active' },
+    } as never;
+    projection.tasks = { task_1: { taskId: 'task_1', label: 'Sources for part 1' } } as never;
+    const refused = {
+      commandType: 'cancel' as const,
+      target: 'execution:exec_1',
+      requestedBoundary: 'immediate' as const,
+    };
+    const session = sessionStore({
+      runId: 'run_receipts',
+      projection,
+      definition: { nodes: [{ id: 'helper', label: 'Helper' }] } as never,
+      receipts: {
+        cmd_refused: {
+          ...receipt('cmd_refused', 'rejected', refused),
+          error: { code: 'TARGET_TERMINAL', message: 'the cancellation target has ended' },
+        } as never,
+        cmd_accepted: receipt('cmd_accepted', 'accepted', { ...refused }),
+        cmd_applied: receipt('cmd_applied', 'applied', { ...refused }),
+      },
+    });
+    function Open() {
+      return (
+        <output data-testid="open">{String(useOpenReceipts(session, 'run:run_receipts'))}</output>
+      );
+    }
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <section data-testid="head">
+          <RunActions session={session} compact narrowIcons receiptsOnly receiptLines />
+        </section>
+        <section data-testid="reins">
+          <CommandReceipts session={session} target="execution:exec_1" />
+        </section>
+        <Open />
+      </IntlProvider>,
+    );
+    expect(words(screen.getByTestId('receipt-cmd_refused'))).toContain(
+      'Cancel: Helper · Sources for part 1 · Rejected',
+    );
+    expect(screen.getByTestId('head')).toContainElement(screen.getByTestId('receipt-cmd_refused'));
+    expect(screen.getByTestId('reins')).toHaveTextContent('');
+    expect(screen.queryByTestId('receipt-cmd_accepted')).toBeNull();
+    expect(screen.queryByTestId('receipt-cmd_applied')).toBeNull();
+    expect(screen.getByTestId('open')).toHaveTextContent('true');
+    expect(document.body.textContent).not.toContain(messages.Reins.cancelRun);
+    expect(document.body.textContent).not.toContain('Command · Cancel');
+  });
+
+  it('says no boundary for a refused command, in the titled block or on a line: its reason and next step stand there instead', () => {
+    const refused = {
+      ...receipt('cmd_refused', 'rejected', { commandType: 'cancel', target: 'run:run_receipts' }),
+      error: { code: 'TARGET_TERMINAL', message: 'the cancellation target has ended' },
+    } as never;
+    const session = sessionStore({
+      runId: 'run_receipts',
+      projection: { ...emptyProjection('run_receipts'), status: 'running' },
+      receipts: {
+        cmd_refused: refused,
+        cmd_waiting: receipt('cmd_waiting', 'accepted'),
+      },
+    });
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <section data-testid="block">
+          <CommandReceipts session={session} target="run:run_receipts" />
+        </section>
+        <section data-testid="lines">
+          <CommandReceipts session={session} target="run:run_receipts" lines />
+        </section>
+      </IntlProvider>,
+    );
+    const boundary = messages.Reins.boundary.immediate;
+    const why = messages.Failure.code.TARGET_TERMINAL;
+    for (const place of ['block', 'lines']) {
+      const within_ = within(screen.getByTestId(place));
+      const gone = within_.getByTestId('receipt-cmd_refused');
+      expect(gone).not.toHaveTextContent(boundary);
+      expect(gone).toHaveTextContent(why);
+      expect(within_.getByTestId('receipt-cmd_waiting')).toHaveTextContent(boundary);
+    }
+  });
+
+  it('leaves no receipt block in Reins after an applied cancel of its execution', () => {
+    const session = sessionStore({
+      runId: 'run_receipts',
+      projection: { ...emptyProjection('run_receipts'), status: 'awaiting_user' },
+      receipts: {
+        cmd_applied: receipt('cmd_applied', 'applied', {
+          commandType: 'cancel',
+          target: 'execution:exec_1',
+        } as never),
+      },
+    });
+    function Open() {
+      return (
+        <output data-testid="open">{String(useOpenReceipts(session, 'run:run_receipts'))}</output>
+      );
+    }
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <CommandReceipts session={session} target="execution:exec_1" />
+        <Open />
+      </IntlProvider>,
+    );
+    expect(screen.queryByText(messages.Reins.receipts)).toBeNull();
+    expect(screen.queryByTestId('receipt-cmd_applied')).toBeNull();
+    expect(screen.getByTestId('open')).toHaveTextContent('false');
   });
 
   it('names an instruction to one execution in its Reins', () => {

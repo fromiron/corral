@@ -9,6 +9,7 @@ export {
   type EditorState,
   type EditorStore,
 } from './editor/store.ts';
+export { type FailureSentence, failureSentence, useFailureText } from './failure-text.ts';
 export { forgetKeptInputs, keepInput, keptInput } from './keptInputs.ts';
 export { default as enMessages } from './messages/en.json' with { type: 'json' };
 export { default as koMessages } from './messages/ko.json' with { type: 'json' };
@@ -48,6 +49,7 @@ export {
   criteriaBoard,
   criteriaVersions,
 } from './run/criteria.ts';
+export { type DefaultPath, defaultPaths } from './run/default-path.ts';
 export { type RunDelegation, runDelegations } from './run/delegations.ts';
 export {
   awaitsPerson,
@@ -61,6 +63,12 @@ export {
   useRunDisplay,
   useRunDisplayPast,
 } from './run/display.tsx';
+export {
+  cancelExecution,
+  cancelledByPerson,
+  executionCancellable,
+  useCancelWaits,
+} from './run/executionControl.ts';
 export {
   type FlowEvidenceRef,
   type RunFlowDecision,
@@ -85,6 +93,7 @@ export {
 } from './run/history.ts';
 export { type RunPast, useRunPast } from './run/past.ts';
 export {
+  type ExecutionAwaits,
   executionPresence,
   executionWatching,
   PRESENCE_EXIT_GRACE_MS,
@@ -101,6 +110,7 @@ export {
   settle,
 } from './run/presence.ts';
 export {
+  executionAwaits,
   executionViewPresence,
   projectionPresence,
   statusPresence,

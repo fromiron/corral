@@ -9,15 +9,20 @@ import { formatChord, sendKeyLabel } from '../../shortcuts.ts';
 import { type SettingsSection, useSettingsNavigation } from '../../workbench/navigation.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSettingsSectionLabel } from '../../workbench/SettingsNavigation.tsx';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { WorkFolderSection } from '../FilesViews.tsx';
 import { AppearanceSettings, type ThemeListFocus } from './AppearanceSettings.tsx';
+import { PermissionDefaults } from './PermissionDefaults.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
+import { RecoverySettingsRow } from './RecoverySettingsRow.tsx';
+import { RunNotificationSettingsRow } from './RunNotificationSettingsRow.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
 import { SettingsScroll } from './SettingsScroll.tsx';
 import { SharedConfigReview } from './SharedConfigReview.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 import { ThemeEditor, type ThemeEditorTarget } from './ThemeEditor.tsx';
+import { WorktreeCleanupRules } from './WorktreeCleanupRules.tsx';
 import { WorktreeReclaimSettings } from './WorktreeReclaimSettings.tsx';
 
 export { SettingsFormDialog, SharedConfigReview };
@@ -46,7 +51,7 @@ export function SettingsLayout({
   const { projectId } = useSettingsNavigation();
   const n = useTranslations('Navigation');
   const label = useSettingsSectionLabel();
-  const projectSection = ['workspace', 'mcp', 'project-defaults'].includes(active);
+  const projectSection = ['workspace', 'mcp', 'project-defaults', 'schedules'].includes(active);
   const needsProject = projectSection && !projectId;
   return (
     <div className="settings-layout flex h-full min-h-0 flex-col" data-settings-section={active}>
@@ -95,7 +100,8 @@ export function SettingsPage({
 }) {
   const t = useTranslations('Desktop');
   const tp = useTranslations('Preferences');
-  const { serverVersion } = useServices();
+  const { serverVersion, mode, workspaces } = useServices();
+  const target = useSettingsRowTarget();
   const prefs = usePreferences();
   const { sendKey, notify, density } = prefs;
   const { locale, setLocale } = useLocale();
@@ -123,12 +129,14 @@ export function SettingsPage({
       <main className="settings-content">
         {section === 'general' ? (
           <div className="flex flex-col">
-            <AppearanceSettings
-              onEdit={(target, opener) => setEditing({ target, opener })}
-              focus={returnFocus}
-              onFocused={() => setReturnFocus(null)}
-            />
-            <section className="settings-row">
+            <div {...target('theme')}>
+              <AppearanceSettings
+                onEdit={(target, opener) => setEditing({ target, opener })}
+                focus={returnFocus}
+                onFocused={() => setReturnFocus(null)}
+              />
+            </div>
+            <section {...target('density')} className="settings-row">
               <div>
                 <h3>{tp('density')}</h3>
               </div>
@@ -142,7 +150,7 @@ export function SettingsPage({
                 ]}
               />
             </section>
-            <section className="settings-row">
+            <section {...target('send-key')} className="settings-row">
               <div>
                 <h3>{t('sendKey')}</h3>
                 {/* The one place the other key is named. */}
@@ -165,7 +173,7 @@ export function SettingsPage({
               />
             </section>
 
-            <section className="settings-row">
+            <section {...target('language')} className="settings-row">
               <div>
                 <h3>{t('language')}</h3>
               </div>
@@ -178,7 +186,7 @@ export function SettingsPage({
             </section>
             {/* Desktop shell only: remote windows never get local desktop controls. */}
             {desktop ? (
-              <section className="settings-row">
+              <section {...target('notifications')} className="settings-row">
                 <div>
                   <h3>{t('notifyOn')}</h3>
                 </div>
@@ -190,15 +198,38 @@ export function SettingsPage({
                 />
               </section>
             ) : null}
+            {typeof workspaces?.runNotificationSettings === 'function' ? (
+              <RunNotificationSettingsRow api={workspaces} />
+            ) : null}
+            {mode === 'server' ? (
+              <>
+                <RecoverySettingsRow />
+                <div {...target('personal-permissions')}>
+                  <PermissionDefaults />
+                </div>
+                <WorktreeCleanupRules />
+              </>
+            ) : null}
             <DesktopWorkspace />
           </div>
         ) : section === 'workspace' ? (
           project ? (
             <>
-              <WorkFolderSection key={`folder:${project}`} projectId={project} />
+              <div {...target('folder')}>
+                <WorkFolderSection key={`folder:${project}`} projectId={project} />
+              </div>
+              {mode === 'server' ? (
+                <div {...target('project-permissions')}>
+                  <PermissionDefaults key={`permissions:${project}`} projectId={project} />
+                </div>
+              ) : null}
               <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
-              <SharedConfigSettings key={`shared:${project}`} projectId={project} />
-              <PullRequestImagesSettings key={`pr-images:${project}`} projectId={project} />
+              <div {...target('shared-config')}>
+                <SharedConfigSettings key={`shared:${project}`} projectId={project} />
+              </div>
+              <div {...target('pr-images')}>
+                <PullRequestImagesSettings key={`pr-images:${project}`} projectId={project} />
+              </div>
               <WorkspaceToolSettings key={`tools:${project}`} projectId={project} />
             </>
           ) : null
@@ -210,6 +241,7 @@ export function SettingsPage({
           <>
             <DesktopAbout serverVersion={serverVersion} />
             <Button
+              {...target('releases')}
               variant="tertiary"
               className="self-start"
               render={

@@ -1,0 +1,208 @@
+import { z } from 'zod';
+import type { CheckpointRestore } from './checkpoints.ts';
+import { ContentHash } from './harness.ts';
+import { Identifier } from './ids.ts';
+import type { LspProposalSummary } from './lsp.ts';
+import type { CriteriaMatrixBlock, VisualCapturePair } from './proof-brief.ts';
+import type { RecipeStopReason } from './review-recipe.ts';
+import type { VerificationReport } from './verification.ts';
+import { WorkspaceTarget } from './workbench.ts';
+
+export const WholeCopyApply = z.strictObject({
+  operationId: Identifier,
+  scope: z.strictObject({ kind: z.literal('whole_copy'), runId: Identifier.optional() }),
+  target: WorkspaceTarget,
+  copyTree: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+  originalsHash: ContentHash,
+  planDigest: ContentHash,
+});
+export type WholeCopyApply = z.infer<typeof WholeCopyApply>;
+export type FileImage =
+  | { kind: 'file'; hash: string; mode: '100755' | '100644' }
+  | { kind: 'absent' | 'unsupported'; hash: null; mode: null };
+export type ChangeOrigin =
+  | {
+      kind: 'run';
+      sessionId: string;
+      runId: string;
+      relation: 'earlier' | 'selected' | 'later' | 'inherited';
+    }
+  | { kind: 'outside_run' | 'unknown' }
+  | { kind: 'person' | 'restore'; operationId: string };
+export type ApplyReason =
+  | 'original_changed'
+  | 'unsupported'
+  | 'baseline_unknown'
+  | 'write_failed'
+  | 'checkpoint_failed'
+  | 'interrupted';
+export interface WholeCopyPlanFile {
+  path: string;
+  action: 'write' | 'delete';
+  baseline: FileImage | null;
+  before: FileImage;
+  after: FileImage;
+  outcome: 'apply' | 'skip' | 'conflict';
+  reason: ApplyReason | null;
+  origins: ChangeOrigin[];
+}
+export interface WholeCopyPlan extends Omit<WholeCopyApply, 'operationId'> {
+  sourceIdentity: string;
+  original: { hostId: string; projectId: string; bindingId: string; identity: string };
+  baseline: string | null;
+  files: WholeCopyPlanFile[];
+}
+export interface RunIntegrationReceipt {
+  operationId: string;
+  integrationId: string;
+  approval: WholeCopyPlan & { decisionId: string; approvedAt: string };
+  beforeCheckpointId: string | null;
+  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'failed' | 'uncertain';
+  files: {
+    path: string;
+    action: 'write' | 'delete';
+    outcome:
+      | 'pending'
+      | 'unattempted'
+      | 'applied'
+      | 'skipped'
+      | 'conflict'
+      | 'failed'
+      | 'uncertain';
+    reason: ApplyReason | null;
+  }[];
+}
+export interface RunIntegrationRevert {
+  integrationId: string;
+  state: 'reverting' | 'reverted' | 'partial' | 'failed' | 'uncertain';
+  approval?: {
+    withdrawnDecisionId: string;
+    priorDecision: IntegrationReviewDecision | null;
+    effectiveDecision: IntegrationReviewDecision | null;
+  };
+  files: {
+    path: string;
+    outcome: 'unattempted' | 'reverted' | 'skipped' | 'conflict' | 'failed' | 'uncertain';
+    reason: ApplyReason | null;
+  }[];
+}
+export interface IntegrationReviewDecision {
+  decisionId: string;
+  decision: 'approved' | 'changes_requested';
+}
+export interface BundleChange {
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'type_changed';
+  additions: number | null;
+  deletions: number | null;
+  binary: boolean;
+  beforeBlob: string | null;
+  afterBlob: string | null;
+  provenance: 'external_observed' | 'managed_agent' | 'mixed';
+}
+export type BundleSource = 'worktree' | 'direct' | 'pr_review' | 'none';
+export interface BundleLineage {
+  sessionId: string;
+  copyGeneration: number;
+  throughObservation: number;
+  throughBaseline: number;
+}
+export interface BundlePoint {
+  checkpointId: string;
+  manifestHash: string;
+  target: 'working_copy' | 'original';
+}
+export interface SessionResultReview {
+  check: {
+    verificationId: string;
+    name: string;
+    tree: string;
+    state: 'running' | 'passed' | 'failed' | 'error';
+  } | null;
+  integration: {
+    integrationId: string;
+    state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed';
+  } | null;
+  pullRequest: {
+    number: number;
+    headSha: string;
+    url: string;
+    reason: 'review' | 'remarks' | 'wakes_stopped' | 'no_start' | null;
+  } | null;
+}
+export interface RunResultBundle {
+  sessionId: string;
+  runId: string;
+  status: 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+  source: BundleSource | null;
+  target:
+    | WorkspaceTarget
+    | {
+        kind: 'original';
+        sessionId: string;
+        projectId: string;
+        hostId: string;
+        bindingId: string;
+        identity: string;
+      }
+    | null;
+  lineage: BundleLineage[];
+  reviewComparison: {
+    baseTree: string;
+    headTree: string;
+    headSha: string;
+    baseSha: string;
+    mergeBase: string;
+  } | null;
+  changes:
+    | { kind: 'snapshot'; from: string; to: string; files: BundleChange[] }
+    | {
+        kind: 'direct_commands';
+        files: {
+          path: string;
+          before: { mode: string; oid: string } | null;
+          after: { mode: string; oid: string } | null;
+        }[];
+        incomplete: boolean;
+      }
+    | {
+        kind: 'unavailable';
+        reason: 'no_workspace' | 'snapshot_missing' | 'copy_replaced' | 'direct_evidence_missing';
+      };
+  checks: (Pick<
+    VerificationReport,
+    'verificationId' | 'commandId' | 'configRevision' | 'fingerprint' | 'tree' | 'state' | 'verdict'
+  > & {
+    name: string;
+    match: 'run' | 'end_tree';
+    matchesFinalTree: boolean;
+    qualifiesForRunEnd: boolean;
+  })[];
+  criteria: Pick<CriteriaMatrixBlock, 'rows' | 'latestVerdict'> & {
+    versionId: string | null;
+    candidateVersionId: string | null;
+  };
+  captures: VisualCapturePair[];
+  restorePoint: (BundlePoint & { latestRestore: CheckpointRestore | null }) | null;
+  requestRestorePoints: (BundlePoint & {
+    request: { modelCallId: string; directiveIds: string[] };
+  })[];
+  integrations: {
+    operationId: string;
+    runId: string;
+    state: RunIntegrationReceipt['state'];
+    revert: { state: RunIntegrationRevert['state'] } | null;
+  }[];
+  proposals: Pick<LspProposalSummary, 'proposalId' | 'executionId' | 'title' | 'hash' | 'state'>[];
+  recipeStopReason: RecipeStopReason | null;
+  sessionReview: SessionResultReview | null;
+  advice: {
+    adviceId: string;
+    targetExecutionId: string;
+    severity: 'nit' | 'concern' | 'blocker';
+    delivery: 'next_request' | 'interrupt' | 'preserve';
+    personRead: boolean;
+    note: string | null;
+    directiveStatus: string | null;
+  }[];
+}

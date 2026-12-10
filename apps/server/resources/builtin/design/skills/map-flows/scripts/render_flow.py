@@ -3,8 +3,13 @@
 
 The page chrome comes from assets/flow-page-template.html and its wording from
 assets/flow-page-strings.json. The map is drawn as state cards wired together:
-every row is an action, forward moves run on the right and returns on the
-left. Line style and a status word carry the evidence, never color alone.
+the default route comes first, every row is an action, wires that lead down
+the page run on the right and wires that lead back up run on the left. Line
+style and a status word carry the evidence, never color alone. The drawing
+keeps its full size and scrolls sideways when its column is narrower. A list
+built from the same cards is the accessible map at every width and replaces
+the drawing on narrow screens; print repeats the drawing in bands cut between
+cards, so no card splits across pages.
 
 Rendering shows the declared map and the recorded runs. It tests nothing.
 """
@@ -13,6 +18,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 import sys
 import unicodedata
 from html import escape
@@ -21,7 +28,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from analyze_flow import analyze, judged_layer, load_checked  # noqa: E402
+from analyze_flow import analyze, judged_layer, load_checked, varying_conditions  # noqa: E402
 from validate_flow import add_run_arguments, die, parse_literal  # noqa: E402
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
@@ -32,21 +39,85 @@ PAD_X = 14
 TEXT_X = 40
 HEAD_H = 54
 LINE_H = 17
+META_H = 15
+# Narrowest meta column kept beside a row's status before the status takes its own line.
+CJK_RUN = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+META_FLOOR = 120
 CARD_GAP = 26
-EDGE_GAP = 16
+DIVIDER_H = 30
+EDGE_GAP = 20
 TRACK = 13
 ARROW = 7
 EVIDENCE_ORDER = ("measured", "observed", "inferred", "unknown")
+RECOVERY_RANK = {"recoverable": 0, "exit-only": 1, "trapped": 2}
+# Widest drawing that sits at full size beside the key. The template's
+# container query puts the key beside the drawing only where the column left
+# for the drawing is at least this wide; a page with a wider drawing keeps
+# every key above its drawing.
+KEY_BESIDE_MAX = 568
+
+KANA = re.compile(r"[\u3041-\u309f\u30a0-\u30ff\u31f0-\u31ff\uff66-\uff9d]")
+HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")
+HIRAGANA = re.compile(r"[\u3041-\u309f]")
+KATAKANA = re.compile(r"[\u30a0-\u30ff]")
+HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+# Line-break rules for a word broken per character: closing marks, small kana,
+# and the long vowel mark never start a line; opening marks never end one.
+NO_LINE_START = frozenset(
+    "、。，．・：；？！ー)]）」』】〕〉》’”"
+    "ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ々ゝゞヽヾ"
+)
+NO_LINE_END = frozenset("([（「『【〔〈《‘“")
+CLOSING_MARKS = frozenset(")]）」』】〕〉》’”")
 
 
 class Strings:
     def __init__(self, language: str) -> None:
         bank = json.loads((ASSETS / "flow-page-strings.json").read_text(encoding="utf-8"))
+        self.language = language
         self.table = bank[language]
+        # Joins chrome words such as a status and its input: " · " in English
+        # and Korean, "・" with no spaces in Japanese.
+        self.separator = self.table["separator"]
 
     def __call__(self, key: str, **values: Any) -> str:
         text = self.table[key]
         return text.format(**values) if values else text
+
+
+# --- Language of map text ---------------------------------------------------
+# The chrome is in the page language; labels and actions are in whatever
+# language the map was written in. Kana marks Japanese and Hangul marks
+# Korean. Latin or Han-only text gives no sign of its language, so it keeps
+# the page's.
+
+
+def text_lang(text: str, language: str) -> str:
+    if language != "ja" and KANA.search(text):
+        return "ja"
+    if language != "ko" and HANGUL.search(text):
+        return "ko"
+    return ""
+
+
+def lang_attr(text: str, language: str) -> str:
+    lang = text_lang(text, language)
+    return f' lang="{lang}"' if lang else ""
+
+
+def local(text: str, language: str) -> str:
+    """Map text, escaped, in a span that names its language when it differs from the page."""
+    lang = text_lang(text, language)
+    return f'<span lang="{lang}">{escape(text)}</span>' if lang else escape(text)
+
+
+def localized(strings: Strings, key: str, **values: str) -> str:
+    """A page string with map text inserted, each value escaped and tagged with its language."""
+    marks = {name: f"\x00{index}\x00" for index, name in enumerate(values)}
+    text = escape(strings(key, **marks))
+    for name, mark in marks.items():
+        text = text.replace(mark, local(values[name], strings.language))
+    return text
 
 
 # --- Text metrics -----------------------------------------------------------
@@ -72,6 +143,11 @@ def text_width(text: str, size: float) -> float:
     return sum(char_width(char) for char in text) * size
 
 
+def tracked_width(text: str, size: float, tracking: float) -> float:
+    """Width of text set with letter-spacing, given in em."""
+    return text_width(text, size) + tracking * size * len(text)
+
+
 def truncate(text: str, size: float, width: float) -> str:
     if text_width(text, size) <= width:
         return text
@@ -83,32 +159,246 @@ def truncate(text: str, size: float, width: float) -> str:
     return kept.rstrip() + "…"
 
 
-def wrap_text(text: str, size: float, width: float, max_lines: int) -> list[str]:
-    """Greedy wrap on spaces; a word wider than the line, such as unspaced Japanese, breaks per character."""
-    pieces: list[tuple[str, str]] = []  # (glue before the piece, piece)
+def break_pieces(text: str, size: float, width: float) -> list[tuple[str, str]]:
+    """Pieces a line may break between, each with its glue: a space, or nothing inside a word.
+
+    Words break at spaces. A word with kana or kanji, which Japanese writes
+    without spaces, or a word wider than the line, also breaks inside: between
+    any two wide characters, and around a run of Latin letters or digits,
+    which stays whole unless it alone is wider than the line.
+    """
+    pieces: list[tuple[str, str]] = []
     for word in text.split(" "):
-        if text_width(word, size) <= width:
+        if text_width(word, size) <= width and not (KANA.search(word) or HAN.search(word)):
             pieces.append((" ", word))
-        else:
-            pieces.extend((" " if index == 0 else "", char) for index, char in enumerate(word))
-    lines: list[str] = []
-    current = ""
-    for glue, piece in pieces:
-        candidate = current + glue + piece if current else piece
-        if text_width(candidate, size) <= width:
-            current = candidate
             continue
-        lines.append(current)
-        current = piece
+        runs: list[str] = []
+        for char in word:
+            if runs and char_width(char) != 1.0 and char_width(runs[-1][-1]) != 1.0:
+                runs[-1] += char
+            else:
+                runs.append(char)
+        glue = " "
+        for run in runs:
+            for part in list(run) if text_width(run, size) > width else [run]:
+                pieces.append((glue, part))
+                glue = ""
+    return pieces
+
+
+def join_pieces(pieces: list[tuple[str, str]]) -> str:
+    return "".join((glue if index else "") + piece for index, (glue, piece) in enumerate(pieces))
+
+
+def greedy_lines(text: str, size: float, width: float) -> list[str]:
+    """Greedy wrap on the break pieces.
+
+    A break inside a word keeps closing marks and small kana off the start of
+    a line and opening marks off its end, carrying whole pieces to the next
+    line.
+    """
+    lines: list[str] = []
+    current: list[tuple[str, str]] = []
+    for glue, piece in break_pieces(text, size, width):
+        if not current or text_width(join_pieces(current + [(glue, piece)]), size) <= width:
+            current.append((glue, piece))
+            continue
+        carry = [(glue, piece)]
+        while (
+            len(current) > 1
+            and carry[0][0] == ""
+            and (carry[0][1][:1] in NO_LINE_START or current[-1][1][-1:] in NO_LINE_END)
+        ):
+            carry.insert(0, current.pop())
+        lines.append(join_pieces(current).rstrip())
+        current = carry
     if current:
-        lines.append(current)
-    if len(lines) > max_lines:
-        rest = " ".join(lines[max_lines - 1:])
-        lines = lines[: max_lines - 1] + [truncate(rest, size, width)]
+        lines.append(join_pieces(current))
     return lines or [""]
 
 
+def pair_score(last: str, first: str) -> int:
+    """How well a break between two characters falls in unspaced Japanese.
+
+    After punctuation or a particle is good; inside a katakana word, after the
+    honorific prefix お or ご, or before a particle, is not.
+    """
+    if last in "、。，．":
+        return 2
+    if last in CLOSING_MARKS:
+        # A particle after a quoted label belongs with it: 「保存」を.
+        return -1 if HIRAGANA.match(first) else 2
+    if first in NO_LINE_END:
+        return 1
+    if last in "おご" and HAN.match(first):
+        return -2
+    if HIRAGANA.match(last) and not HIRAGANA.match(first):
+        return 1
+    if KATAKANA.match(last) and KATAKANA.match(first):
+        return -2
+    if char_width(last) == 1.0 and char_width(first) == 1.0 and not HIRAGANA.match(last):
+        return -1
+    return 0
+
+
+def break_score(lines: list[str]) -> int:
+    """How well the line breaks fall, summed over every break."""
+    return sum(pair_score(before[-1], after[0]) for before, after in zip(lines, lines[1:]) if before and after)
+
+
+def phrase_lines(pieces: list[tuple[str, str]], size: float, width: float, count: int) -> list[str] | None:
+    """The best split of unspaced text into exactly count lines that each fit, or None.
+
+    Every break position is considered, not only the greedy ones, so a break
+    can fall after a particle even when the line could hold more. Splits are
+    ranked by fewest lines of under two characters, then the best breaks
+    (pair_score; a break at a space scores 0, and one inside 「…」 or another
+    pair of marks costs 2 more), then the most even lines. Kinsoku holds: no
+    line starts with a closing mark, small kana, or ー, and none ends with an
+    opening mark.
+    """
+    total = len(pieces)
+    depth = [0]  # paired marks still open before each piece
+    for _, piece in pieces:
+        opened = sum(char in NO_LINE_END for char in piece)
+        closed = sum(char in CLOSING_MARKS for char in piece)
+        depth.append(max(0, depth[-1] + opened - closed))
+
+    def line(start: int, stop: int) -> str:
+        return join_pieces(pieces[start:stop])
+
+    memo: dict[tuple[int, int], tuple[int, int, float, tuple[int, ...]] | None] = {}
+
+    def best(start: int, lines_left: int) -> tuple[int, int, float, tuple[int, ...]] | None:
+        if (start, lines_left) in memo:
+            return memo[(start, lines_left)]
+        result = None
+        if lines_left == 1:
+            measure = text_width(line(start, total), size)
+            if measure <= width:
+                result = (0 if measure >= 2 * size else -1, 0, measure, ())
+        else:
+            for stop in range(start + 1, total):
+                text = line(start, stop)
+                measure = text_width(text, size)
+                if measure > width:
+                    break
+                glue, piece = pieces[stop]
+                if glue == "" and (piece[:1] in NO_LINE_START or text[-1:] in NO_LINE_END):
+                    continue
+                rest = best(stop, lines_left - 1)
+                if rest is None:
+                    continue
+                score = pair_score(text[-1], piece[0]) if glue == "" else 0
+                candidate = (
+                    rest[0] + (0 if measure >= 2 * size else -1),
+                    rest[1] + score - (2 if depth[stop] > 0 else 0),
+                    min(measure, rest[2]),
+                    (stop,) + rest[3],
+                )
+                if result is None or candidate[:3] > result[:3]:
+                    result = candidate
+        memo[(start, lines_left)] = result
+        return result
+
+    found = best(0, count)
+    if found is None:
+        return None
+    edges = (0,) + found[3] + (total,)
+    return [line(start, stop) for start, stop in zip(edges, edges[1:])]
+
+
+def wrap_text(text: str, size: float, width: float, max_lines: int, pretty: bool = False) -> list[str]:
+    """Wrap text into at most max_lines lines; the last line ends with an ellipsis when text is cut.
+
+    With pretty, the line count holds and the breaks move. Unspaced text, such
+    as Japanese, takes the best split over every break position
+    (phrase_lines). Spaced text with a short last line, or with a poor break,
+    makes the measure narrow step by step; the lines kept first avoid a last
+    line of one character, then break best, then are the most even.
+    """
+    lines = greedy_lines(text, size, width)
+    pieces = break_pieces(text, size, width)
+    if pretty and 1 < len(lines) <= max_lines and any(glue == "" for glue, _ in pieces):
+        lines = phrase_lines(pieces, size, width, len(lines)) or lines
+    elif pretty and 1 < len(lines) <= max_lines and (
+        text_width(lines[-1], size) < width / 3 or break_score(lines) < 0
+    ):
+
+        def key(candidate: list[str]) -> tuple[bool, int, float]:
+            lone = text_width(candidate[-1], size) < 2 * size
+            return (not lone, break_score(candidate), min(text_width(line, size) for line in candidate))
+
+        best = lines
+        for step in range(1, 41):
+            candidate = greedy_lines(text, size, width * (1 - step / 80))
+            if len(candidate) > len(lines):
+                break
+            if key(candidate) > key(best):
+                best = candidate
+        lines = best
+    if len(lines) > max_lines:
+        rest = " ".join(lines[max_lines - 1:])
+        lines = lines[: max_lines - 1] + [truncate(rest, size, width)]
+    return lines
+
+
+def wrap_parts(parts: list[str], size: float, width: float, separator: str = " · ") -> list[list[str]]:
+    """Wrap parts joined by a separator, breaking between parts first so a part such as "in a menu" stays whole.
+
+    Nothing is cut: a part wider than the line wraps onto as many lines as it
+    needs, with the same phrase-aware breaks as labels and actions.
+    """
+    lines: list[list[str]] = []
+    current: list[str] = []
+    for part in parts:
+        if text_width(separator.join(current + [part]), size) <= width:
+            current.append(part)
+            continue
+        if current:
+            lines.append(current)
+        pieces = wrap_text(part, size, width, len(part) + 1, pretty=True)
+        lines.extend([piece] for piece in pieces[:-1])
+        current = [pieces[-1]]
+    if current:
+        lines.append(current)
+    return lines or [[""]]
+
+
 # --- Shared view model ------------------------------------------------------
+
+
+def condition_value(name: str, value: Any, strings: Strings) -> str:
+    """One recorded condition in words: a scenario, journey, viewport, or locale."""
+    if value is None:
+        return strings("locale_unrecorded")
+    if name == "scenario" and value == "default":
+        return strings("scenario_default")
+    return str(value)
+
+
+def results_by_input(item: dict[str, Any], strings: Strings) -> list[tuple[str, str]]:
+    """Label and result of each latest step result, one line per input method.
+
+    An input method whose latest results differ between conditions gets one
+    line per set of conditions, naming the conditions that differ.
+    """
+    lines: list[tuple[str, str]] = []
+    for name, summary in item["latest_by_input"].items():
+        entries = [entry for entry in item["latest_by_conditions"] if entry["input"] == name]
+        word = strings(f"input_{name}")
+        if len({entry["result"] for entry in entries}) <= 1:
+            lines.append((word, summary))
+            continue
+        differ = [
+            key
+            for key in ("journey", "scenario", "viewport", "locale")
+            if len({entry[key] for entry in entries}) > 1
+        ]
+        for entry in entries:
+            label = strings.separator.join([word] + [condition_value(key, entry[key], strings) for key in differ])
+            lines.append((label, entry["result"]))
+    return lines
 
 
 def transition_status(item: dict[str, Any], strings: Strings) -> dict[str, Any]:
@@ -117,25 +407,26 @@ def transition_status(item: dict[str, Any], strings: Strings) -> dict[str, Any]:
     broken = [name for name, result in latest.items() if result in ("blocked", "diverged")]
     if broken:
         word = "diverged" if any(latest[name] == "diverged" for name in broken) else "blocked"
-        inputs = ", ".join(strings(f"input_{name}") for name in broken)
-        # Broken for every recorded input: the wire itself is drawn as broken.
-        # Broken for some: the wire stays, and the words say which input failed.
-        partial = any(result == "reached" for result in latest.values())
+        inputs = strings("list_separator").join(strings(f"input_{name}") for name in broken)
+        # Broken under every recorded condition: the wire is drawn as broken, with a stop at its end.
+        # Broken under some: the wire keeps its line, a stop marks its start, and the words say which input failed.
+        partial = any(entry["result"] == "reached" for entry in item["latest_by_conditions"])
         return {
             "key": "measured" if partial else "drift",
             "wire": "is-measured" if partial else "is-drift",
+            "partial": partial,
             "tone": "problem",
-            "short": f"{strings('status_' + word)} · {inputs.upper()}",
-            "long": f"{strings('result_' + word).capitalize()} · {inputs}",
+            "short": f"{strings('status_' + word)}{strings.separator}{inputs.upper()}",
+            "long": f"{strings('result_' + word).capitalize()}{strings.separator}{inputs}",
         }
     state = item["evidence_state"]
     short = {"measured": "status_verified", "observed": "status_seen", "inferred": "status_inferred", "unknown": "status_unknown"}[state]
     tone = {"measured": "verified", "observed": "plain", "inferred": "plain", "unknown": "attention"}[state]
     long = strings(f"ev_{state}")
     if item["stale"]:
-        long = f"{long} · {strings('stale')}"
+        long = f"{long}{strings.separator}{strings('stale')}"
         tone = "attention"
-    return {"key": state, "wire": f"is-{state}", "tone": tone, "short": strings(short), "long": long}
+    return {"key": state, "wire": f"is-{state}", "partial": False, "tone": tone, "short": strings(short), "long": long}
 
 
 def condition_words(literals: list[str], strings: Strings) -> str:
@@ -161,8 +452,16 @@ def journey_states(flow: dict[str, Any], journey: dict[str, Any]) -> set[str]:
     return seen
 
 
-def order_states(flow: dict[str, Any], journey: dict[str, Any], route: list[str], reachable: set[str]) -> list[str]:
-    """Reading order: follow the route first, branch depth-first, end on ways out and the goal."""
+def order_states(
+    flow: dict[str, Any], journey: dict[str, Any], route: list[str], reachable: set[str]
+) -> tuple[list[str], int | None]:
+    """Reading order, and the position where states off the default route begin.
+
+    The default route comes first in route order and ends on its goal. The
+    other reachable states follow depth-first, then other goals, then ways
+    out. Without a route there is no split: states follow depth-first from the
+    entry and end on ways out and goals.
+    """
     position = {transition_id: index for index, transition_id in reversed(list(enumerate(route)))}
     outgoing: dict[str, list[dict[str, Any]]] = {}
     for index, item in enumerate(flow["transitions"]):
@@ -170,21 +469,31 @@ def order_states(flow: dict[str, Any], journey: dict[str, Any], route: list[str]
     for items in outgoing.values():
         items.sort(key=lambda item: (position.get(item["id"], len(route)), item["_index"]))
 
-    ordered: list[str] = []
+    walked: list[str] = []
     stack = [journey["entry"]]
     while stack:
         state_id = stack.pop()
-        if state_id in ordered:
+        if state_id in walked:
             continue
-        ordered.append(state_id)
+        walked.append(state_id)
         for item in reversed(outgoing.get(state_id, [])):
-            if item["to"] not in ordered:
+            if item["to"] not in walked:
                 stack.append(item["to"])
-    exits = journey.get("exits") or []
-    ends = [state_id for state_id in exits if state_id in reachable] + [
-        state_id for state_id in journey["success"] if state_id in reachable
-    ]
-    return [state_id for state_id in ordered if state_id not in ends] + ends
+    exits = [state_id for state_id in journey.get("exits") or [] if state_id in reachable]
+    goals = [state_id for state_id in journey["success"] if state_id in reachable]
+    if not route:
+        ends = exits + [state_id for state_id in goals if state_id not in exits]
+        return [state_id for state_id in walked if state_id not in ends] + ends, None
+
+    targets = {item["id"]: item["to"] for item in flow["transitions"]}
+    head = [journey["entry"]]
+    for transition_id in route:
+        if targets[transition_id] not in head:
+            head.append(targets[transition_id])
+    ends = [state_id for state_id in goals + exits if state_id not in head]
+    tail = [state_id for state_id in walked if state_id not in head and state_id not in ends]
+    tail += list(dict.fromkeys(ends))
+    return head + tail, (len(head) if tail else None)
 
 
 def default_route(journey_result: dict[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
@@ -199,7 +508,25 @@ def default_route(journey_result: dict[str, Any]) -> tuple[str | None, dict[str,
     return (judged[0], judged[1]) if judged else (None, None)
 
 
-# --- Map drawing ------------------------------------------------------------
+def failure_verdicts(journey_result: dict[str, Any]) -> dict[str, str]:
+    """Worst recovery of each failure state across every scenario.
+
+    Each scenario is read on the layer the Scenarios table judges, so a
+    failure card never contradicts the table.
+    """
+    recovery: dict[str, str] = {}
+    for scenario in journey_result["scenarios"]:
+        judged = judged_layer(scenario)
+        if judged is None:
+            continue
+        for failure in judged[1]["failure_states"]:
+            current = recovery.get(failure["state"])
+            if current is None or RECOVERY_RANK[failure["recovery"]] > RECOVERY_RANK[current]:
+                recovery[failure["state"]] = failure["recovery"]
+    return recovery
+
+
+# --- Map layout -------------------------------------------------------------
 
 
 def build_cards(
@@ -208,84 +535,135 @@ def build_cards(
     journey_result: dict[str, Any],
     overlay: dict[str, dict[str, Any]],
     strings: Strings,
-) -> tuple[list[dict[str, Any]], list[str]]:
+) -> dict[str, Any]:
+    """The one view model behind the drawing, its print bands, and the list version."""
     states = {item["id"]: item for item in flow["states"]}
-    layer, result = default_route(journey_result)
+    _, result = default_route(journey_result)
     route = result["route"] if result and result["meets_expectation"] else []
     reachable = journey_states(flow, journey)
-    order = order_states(flow, journey, route, reachable)
-    stuck = set(result["dead_ends"]) if result else set()
-    for failure in (result["failure_states"] if result else []):
-        if failure["recovery"] == "trapped":
-            stuck.add(failure["state"])
+    order, split = order_states(flow, journey, route, reachable)
+    recovery = failure_verdicts(journey_result)
+    # Dead ends come from the scenario and layer the numbered route is drawn from.
+    # A state on the route is never marked, even when a side trip can leave it
+    # with no way on; that case, and dead ends under other scenarios or on the
+    # product layer, are raised in Needs attention, where the scenario and layer
+    # are named.
+    dead = set(result["dead_ends"]) - set(result["route_states"]) if result else set()
 
     steps: dict[str, list[int]] = {}
     for number, transition_id in enumerate(route, start=1):
         steps.setdefault(transition_id, []).append(number)
 
     cards: list[dict[str, Any]] = []
+    divider = None
     y = 8.0
-    for state_id in order:
+    for position, state_id in enumerate(order):
+        if position == split:
+            divider = y
+            y += DIVIDER_H
         state = states[state_id]
-        label_lines = wrap_text(state["label"], 15, CARD_W - 2 * PAD_X, 2)
+        label_lines = wrap_text(state["label"], 15, CARD_W - 2 * PAD_X, 2, pretty=True)
         head_h = HEAD_H + 19 * (len(label_lines) - 1)
-        roles = []
+        failure = state.get("role") == "failure"
+        verdict = recovery.get(state_id)
+        # (words, whether they name a problem); only problem roles take the problem color.
+        roles: list[tuple[str, bool]] = []
         if state_id == journey["entry"]:
-            roles.append(strings("role_start"))
+            roles.append((strings("role_start"), False))
         if state_id in journey["success"]:
-            roles.append(strings("role_goal"))
+            roles.append((strings("role_goal"), False))
         if state_id in (journey.get("exits") or []):
-            roles.append(strings("role_exit"))
-        if state.get("role") == "failure":
-            roles.append(strings("role_failure"))
-        if state_id in stuck:
-            roles.append(strings("role_stuck"))
-        style = (
-            "card-stuck"
-            if state_id in stuck
-            else "card-failure"
-            if state.get("role") == "failure"
-            else "card-goal"
-            if state_id in journey["success"]
-            else ""
-        )
+            roles.append((strings("role_exit"), False))
+        if failure:
+            # A failure no scenario enters has no verdict; it is never shown as recovering.
+            words = strings("role_failure")
+            if verdict:
+                words += strings.separator + strings(f"recovery_{verdict}").upper()
+            roles.append((words, True))
+        elif state_id in dead:
+            roles.append((strings("role_stuck"), True))
+        if (failure and verdict in ("exit-only", "trapped")) or (not failure and state_id in dead):
+            style = "card-stuck"
+        elif failure:
+            style = "card-failure"
+        elif state_id in journey["success"]:
+            style = "card-goal"
+        else:
+            style = ""
 
         rows = []
         row_y = y + head_h
         for item in flow["transitions"]:
             if item["from"] != state_id:
                 continue
-            status = transition_status(overlay[item["id"]], strings)
-            action_lines = wrap_text(item["action"], 13, CARD_W - TEXT_X - PAD_X, 2)
-            parts = [strings("row_stays") if item["to"] == state_id else f"→ {states[item['to']]['label']}"]
+            info = overlay[item["id"]]
+            status = transition_status(info, strings)
+            action_lines = wrap_text(item["action"], 13, CARD_W - TEXT_X - PAD_X, 3, pretty=True)
+            stays = item["to"] == state_id
+            notes = []
             if item["intent"] == "none":
-                parts.append(strings("row_unplanned"))
+                notes.append(strings("row_unplanned"))
             elif item["intent"] == "proposed":
-                parts.append(strings("row_proposed"))
+                notes.append(strings("row_proposed"))
             if item["actor"] == "system":
-                parts.append(strings("row_system"))
+                notes.append(strings("row_system"))
             if item.get("visibility") in ("disclosed", "contextual"):
-                parts.append(strings(f"row_{item['visibility']}"))
-            status_width = text_width(status["short"], 10.5) + 6
-            meta = truncate(" · ".join(parts), 11.5, CARD_W - TEXT_X - PAD_X - status_width - 10)
-            condition = ""
-            if item.get("requires"):
-                condition = truncate(
-                    strings("row_if", conditions=condition_words(item["requires"], strings)),
-                    11.5,
-                    CARD_W - TEXT_X - PAD_X,
-                )
-            height = 10 + LINE_H * len(action_lines) + LINE_H + (15 if condition else 0) + 8
+                notes.append(strings(f"row_{item['visibility']}"))
+            destination = strings("row_stays") if stays else f"→ {states[item['to']]['label']}"
+            full = CARD_W - TEXT_X - PAD_X
+            status_width = tracked_width(status["short"], 10.5, 0.04) + 6
+            column = full - status_width - 10
+            parts = [destination] + notes
+            # Latin words cannot break; Hangul, kana, and kanji runs can, so only a short run counts.
+            widest = max(
+                (text_width(word[:4] if CJK_RUN.search(word) else word, 11.5) for part in parts for word in part.split()),
+                default=0.0,
+            )
+            # Beside the meta only while whole words still fit next to it; otherwise
+            # the status gets its own lines, broken between inputs, never cut.
+            status_inline = column >= META_FLOOR and widest <= column
+            status_lines = [status["short"]]
+            if not status_inline and status_width > full:
+                # Break between inputs; "BLOCKED ·" stays with the first one.
+                separator = strings("list_separator")
+                pieces = status["short"].split(separator)
+                status_lines, current = [], pieces[0]
+                for piece in pieces[1:]:
+                    if tracked_width(current + separator + piece, 10.5, 0.04) + 6 <= full:
+                        current += separator + piece
+                    else:
+                        status_lines.append(current + separator.rstrip())
+                        current = piece
+                status_lines.append(current)
+            meta = wrap_parts(parts, 11.5, column if status_inline else full, strings.separator)
+            condition = (
+                strings("row_if", conditions=condition_words(item["requires"], strings)) if item.get("requires") else ""
+            )
+            condition_lines = (
+                wrap_text(condition, 11.5, CARD_W - TEXT_X - PAD_X, len(condition) + 1, pretty=True) if condition else []
+            )
+            status_rows = 0 if status_inline else len(status_lines)
+            height = (
+                10 + LINE_H * len(action_lines) + LINE_H
+                + META_H * (len(meta) - 1 + len(condition_lines) + status_rows) + 8
+            )
             rows.append(
                 {
                     "id": item["id"],
                     "to": item["to"],
                     "y": row_y,
                     "h": height,
+                    "action": item["action"],
                     "lines": action_lines,
+                    "destination": None if stays else states[item["to"]]["label"],
+                    "notes": notes,
                     "meta": meta,
                     "condition": condition,
+                    "condition_lines": condition_lines,
                     "status": status,
+                    "status_inline": status_inline,
+                    "status_lines": status_lines,
+                    "inputs": results_by_input(info, strings) if status["partial"] else [],
                     "steps": steps.get(item["id"], []),
                 }
             )
@@ -298,17 +676,23 @@ def build_cards(
                 "head_h": head_h,
                 "kind": strings(f"kind_{state['kind']}"),
                 "roles": roles,
+                "name": state["label"],
                 "label": label_lines,
                 "style": style,
                 "rows": rows,
+                "off_route": split is not None and position >= split,
             }
         )
         y = row_y + CARD_GAP
-    return cards, route
+    return {"cards": cards, "route": route, "divider": divider}
 
 
 def route_wires(cards: list[dict[str, Any]]) -> dict[str, Any]:
-    """Give every wire a side, an entry slot on its target, and a track."""
+    """Give every wire a side, an entry slot on its target, and a track.
+
+    A wire to a card further down the page runs on the right; a wire to a card
+    further up runs on the left.
+    """
     index = {card["id"]: position for position, card in enumerate(cards)}
     by_id = {card["id"]: card for card in cards}
     wires = []
@@ -357,20 +741,57 @@ def route_wires(cards: list[dict[str, Any]]) -> dict[str, Any]:
     return {"wires": wires, "tracks": tracks}
 
 
-def draw_map(
-    cards: list[dict[str, Any]], routed: dict[str, Any], route: list[str], label: str, prefix: str
-) -> str:
-    wires, tracks = routed["wires"], routed["tracks"]
-    extent = {side: (EDGE_GAP + (count - 1) * TRACK + 12 if count else 8) for side, count in tracks.items()}
-    left = extent["left"]
-    width = left + CARD_W + extent["right"]
-    height = cards[-1]["y"] + cards[-1]["h"] + 8
-    out = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height:.0f}" '
-        f'viewBox="0 0 {width:.0f} {height:.0f}" role="img" aria-label="{escape(label, quote=True)}">'
-    ]
+def stop_mark(center_x: float, center_y: float, halo: bool = False) -> str:
+    """A red ×; with a halo when it sits on a line, so it reads over the wire and the route band."""
+    path = (
+        f"M{center_x - 3.5:.1f} {center_y - 3.5:.1f} L{center_x + 3.5:.1f} {center_y + 3.5:.1f} "
+        f"M{center_x - 3.5:.1f} {center_y + 3.5:.1f} L{center_x + 3.5:.1f} {center_y - 3.5:.1f}"
+    )
+    return (f'<path class="stop-halo" d="{path}"/>' if halo else "") + f'<path class="stop" d="{path}"/>'
 
-    for wire in sorted(wires, key=lambda item: -abs(item["ty"] - item["sy"])):
+
+def band_cuts(layout: dict[str, Any], height: float) -> list[tuple[float, float]]:
+    """Print bands, one per card, cut in the middle of the gap above each card.
+
+    A page break can then fall between any two cards and never inside one.
+    The cut above the first card off the route falls above the divider, so the
+    divider stays with the cards it introduces.
+    """
+    first_off = next((card for card in layout["cards"] if card["off_route"]), None)
+    cuts = [(layout["divider"] if card is first_off else card["y"]) - CARD_GAP / 2 for card in layout["cards"][1:]]
+    edges = [0.0] + cuts + [float(height)]
+    return list(zip(edges, edges[1:]))
+
+
+def track_extent(routed: dict[str, Any]) -> dict[str, int]:
+    """Room each side of the cards needs for its wire tracks."""
+    return {side: (EDGE_GAP + (count - 1) * TRACK + 12 if count else 8) for side, count in routed["tracks"].items()}
+
+
+def drawing_width(routed: dict[str, Any]) -> int:
+    extent = track_extent(routed)
+    return extent["left"] + CARD_W + extent["right"]
+
+
+def draw_map(layout: dict[str, Any], routed: dict[str, Any], prefix: str, strings: Strings) -> tuple[str, str]:
+    """The drawing as one SVG, and the print bands that reuse it with <use>."""
+    cards, route = layout["cards"], set(layout["route"])
+    language = strings.language
+    wires = routed["wires"]
+    left = track_extent(routed)["left"]
+    width = drawing_width(routed)
+    height = math.ceil(cards[-1]["y"] + cards[-1]["h"] + 8)
+
+    # Paint order: route bands and every vertical run first, then the stubs that
+    # leave and enter cards, then marks. A stub's halo then opens a short gap in
+    # the long runs it crosses, which reads as passing under, and never chops a
+    # stub. Halos have butt caps, so a wire's own halo never notches its corner.
+    # A route band is one path under the whole wire, so it has no seam at the
+    # corners; each stub repeats its piece of band over its own halo.
+    runs: list[str] = []
+    stubs: list[str] = []
+    marks: list[str] = []
+    for wire in sorted(wires, key=lambda item: (-abs(item["ty"] - item["sy"]), item["row"]["id"])):
         outward = 1 if wire["side"] == "right" else -1
         edge = left + CARD_W if outward == 1 else left
         track_x = edge + outward * (EDGE_GAP + wire["track"] * TRACK)
@@ -379,52 +800,74 @@ def draw_map(
         radius = min(7.0, abs(ty - sy) / 2)
         status = wire["row"]["status"]
         drift = status["key"] == "drift"
-        end = edge + outward * (ARROW if not drift else 15)
-        path = (
-            f"M{edge:.1f} {sy:.1f} H{track_x - outward * radius:.1f} "
-            f"Q{track_x:.1f} {sy:.1f} {track_x:.1f} {sy + direction * radius:.1f} "
-            f"V{ty - direction * radius:.1f} "
-            f"Q{track_x:.1f} {ty:.1f} {track_x - outward * radius:.1f} {ty:.1f} H{end:.1f}"
-        )
-        classes = [status["wire"]]
-        if wire["row"]["id"] in route and not drift:
-            classes.append("is-route")
-        joined = " ".join(classes)
-        out.append(f'<path class="wire-halo" d="{path}"/>')
-        out.append(f'<path class="wire {joined}" d="{path}"/>')
+        end = edge + outward * (15 if drift else ARROW)
+        turn_in, turn_out = sy + direction * radius, ty - direction * radius
+        corner = track_x - outward * radius
+        bend_in = f"Q{track_x:.1f} {sy:.1f} {track_x:.1f} {turn_in:.1f}"
+        bend_out = f"Q{track_x:.1f} {ty:.1f} {corner:.1f} {ty:.1f} H{end:.1f}"
+        first = f"M{edge:.1f} {sy:.1f} H{corner:.1f} {bend_in}"
+        run = f"M{track_x:.1f} {turn_in:.1f} V{turn_out:.1f}"
+        last = f"M{track_x:.1f} {turn_out:.1f} {bend_out}"
+        whole = f"M{edge:.1f} {sy:.1f} H{corner:.1f} {bend_in} V{turn_out:.1f} {bend_out}"
+        # Each piece starts its dashes as far into the pattern as the pieces before it are long.
+        run_offset = abs(corner - edge) + radius * 1.15
+        last_offset = run_offset + abs(turn_out - turn_in)
+        classes = status["wire"]
+        on_route = wire["row"]["id"] in route
+        if on_route:
+            runs.append(f'<path class="route-band" d="{whole}"/>')
+        if abs(turn_out - turn_in) > 0.05:
+            runs.append(f'<path class="wire {classes}" d="{run}" stroke-dashoffset="{run_offset:.1f}"/>')
+        for path, offset in ((first, 0.0), (last, last_offset)):
+            stubs.append(f'<path class="wire-halo" d="{path}"/>')
+            if on_route:
+                stubs.append(f'<path class="route-band" d="{path}"/>')
+            dash = f' stroke-dashoffset="{offset:.1f}"' if offset else ""
+            stubs.append(f'<path class="wire {classes}" d="{path}"{dash}/>')
         if drift:
-            center = edge + outward * 8
-            out.append(
-                f'<path class="stop" d="M{center - 3.5:.1f} {ty - 3.5:.1f} L{center + 3.5:.1f} {ty + 3.5:.1f} '
-                f'M{center - 3.5:.1f} {ty + 3.5:.1f} L{center + 3.5:.1f} {ty - 3.5:.1f}"/>'
-            )
+            marks.append(stop_mark(edge + outward * 8, ty))
         else:
             base = edge + outward * ARROW
-            out.append(
-                f'<path class="head {joined}" d="M{edge:.1f} {ty:.1f} L{base:.1f} {ty - 3.6:.1f} L{base:.1f} {ty + 3.6:.1f} Z"/>'
+            marks.append(
+                f'<path class="head {classes}" d="M{edge:.1f} {ty:.1f} L{base:.1f} {ty - 3.6:.1f} L{base:.1f} {ty + 3.6:.1f} Z"/>'
             )
+        if status["partial"]:
+            marks.append(stop_mark(edge + outward * 9, sy, halo=True))
 
-    for number, card in enumerate(cards):
+    out = runs + stubs + marks
+    if layout["divider"] is not None:
+        label = strings("map_off_route").upper()
+        top = layout["divider"]
+        rule_x = left + tracked_width(label, 10.5, 0.06) + 10
+        out.append(f'<text class="divider-label" x="{left}" y="{top + 9:.1f}">{escape(label)}</text>')
+        out.append(
+            f'<line class="divider-rule" x1="{rule_x:.1f}" y1="{top + 5.5:.1f}" x2="{left + CARD_W}" y2="{top + 5.5:.1f}"/>'
+        )
+
+    for card in cards:
         x, y = left, card["y"]
         group = f' class="{card["style"]}"' if card["style"] else ""
         out.append(f"<g{group}>")
-        clip = f"{prefix}-clip-{number}"
-        out.append(
-            f'<clipPath id="{clip}"><rect x="{x}" y="{y:.1f}" width="{CARD_W}" height="{card["h"]:.1f}" rx="6"/></clipPath>'
-        )
         if card["rows"]:
+            bottom = y + card["head_h"]
             out.append(
-                f'<rect class="card-head" x="{x}" y="{y:.1f}" width="{CARD_W}" height="{card["head_h"]:.1f}" clip-path="url(#{clip})"/>'
+                f'<path class="card-head" d="M{x} {bottom:.1f} V{y + 6:.1f} A6 6 0 0 1 {x + 6} {y:.1f} '
+                f'H{x + CARD_W - 6} A6 6 0 0 1 {x + CARD_W} {y + 6:.1f} V{bottom:.1f} Z"/>'
             )
-        caption = escape(card["kind"])
-        out.append(f'<text class="card-kind" x="{x + PAD_X}" y="{y + 21:.1f}">{caption}</text>')
+        out.append(f'<text class="card-kind" x="{x + PAD_X}" y="{y + 21:.1f}">{escape(card["kind"])}</text>')
         if card["roles"]:
-            out.append(
-                f'<text class="card-role" x="{x + CARD_W - PAD_X}" y="{y + 21:.1f}" text-anchor="end">'
-                f'{escape(" · ".join(card["roles"]))}</text>'
+            words = escape(strings.separator).join(
+                f'<tspan class="is-problem">{escape(text)}</tspan>' if problem else escape(text)
+                for text, problem in card["roles"]
             )
+            out.append(
+                f'<text class="card-role" x="{x + CARD_W - PAD_X}" y="{y + 21:.1f}" text-anchor="end">{words}</text>'
+            )
+        name_lang = lang_attr(card["name"], language)
         for number, line in enumerate(card["label"]):
-            out.append(f'<text class="card-label" x="{x + PAD_X}" y="{y + 41 + 19 * number:.1f}">{escape(line)}</text>')
+            out.append(
+                f'<text class="card-label" x="{x + PAD_X}" y="{y + 41 + 19 * number:.1f}"{name_lang}>{escape(line)}</text>'
+            )
         for row in card["rows"]:
             out.append(f'<line class="card-rule" x1="{x}" y1="{row["y"]:.1f}" x2="{x + CARD_W}" y2="{row["y"]:.1f}"/>')
             center_x, center_y = x + PAD_X + 9, row["y"] + 19
@@ -434,49 +877,164 @@ def draw_map(
                 out.append(f'<text class="row-step-num" x="{center_x}" y="{center_y + 3.7:.1f}">{step}</text>')
             else:
                 out.append(f'<circle class="row-dot" cx="{center_x}" cy="{center_y:.1f}" r="2.5"/>')
+            action_lang = lang_attr(row["action"], language)
             for number, line in enumerate(row["lines"]):
                 out.append(
-                    f'<text class="row-action" x="{x + TEXT_X}" y="{row["y"] + 23 + LINE_H * number:.1f}">{escape(line)}</text>'
+                    f'<text class="row-action" x="{x + TEXT_X}" y="{row["y"] + 23 + LINE_H * number:.1f}"{action_lang}>'
+                    f"{escape(line)}</text>"
                 )
             meta_y = row["y"] + 23 + LINE_H * len(row["lines"])
-            out.append(f'<text class="row-meta" x="{x + TEXT_X}" y="{meta_y:.1f}">{escape(row["meta"])}</text>')
-            if row["condition"]:
+            status_y = meta_y
+            if not row["status_inline"]:
+                # The status has its own lines under the action; the meta follows.
+                meta_y += META_H * len(row["status_lines"])
+            for number, fragments in enumerate(row["meta"]):
+                spans = escape(strings.separator).join(
+                    f'<tspan lang="{text_lang(fragment, language)}">{escape(fragment)}</tspan>'
+                    if text_lang(fragment, language)
+                    else escape(fragment)
+                    for fragment in fragments
+                )
+                out.append(f'<text class="row-meta" x="{x + TEXT_X}" y="{meta_y + META_H * number:.1f}">{spans}</text>')
+            condition_y = meta_y + META_H * len(row["meta"])
+            for number, line in enumerate(row["condition_lines"]):
                 out.append(
-                    f'<text class="row-meta" x="{x + TEXT_X}" y="{meta_y + 15:.1f}">{escape(row["condition"])}</text>'
+                    f'<text class="row-meta" x="{x + TEXT_X}" y="{condition_y + META_H * number:.1f}"'
+                    f'{lang_attr(line, language)}>{escape(line)}</text>'
                 )
             tone = {"verified": " is-verified", "attention": " is-attention", "problem": " is-problem"}.get(
                 row["status"]["tone"], ""
             )
-            out.append(
-                f'<text class="row-status{tone}" x="{x + CARD_W - PAD_X}" y="{meta_y:.1f}">{escape(row["status"]["short"])}</text>'
-            )
-        out.append(f'<rect class="card-box" x="{x}" y="{y:.1f}" width="{CARD_W}" height="{card["h"]:.1f}" rx="6" style="fill:none"/>')
+            for number, line in enumerate(row["status_lines"] if not row["status_inline"] else [row["status"]["short"]]):
+                out.append(
+                    f'<text class="row-status{tone}" x="{x + CARD_W - PAD_X}" y="{status_y + META_H * number:.1f}">'
+                    f"{escape(line)}</text>"
+                )
+        out.append(f'<rect class="card-box" x="{x}" y="{y:.1f}" width="{CARD_W}" height="{card["h"]:.1f}" rx="6"/>')
         out.append("</g>")
-    out.append("</svg>")
-    return "".join(out)
 
-
-def legend(strings: Strings) -> str:
-    samples = (
-        ("is-measured", "legend_measured"),
-        ("is-observed", "legend_observed"),
-        ("is-inferred", "legend_inferred"),
-        ("is-unknown", "legend_unknown"),
-        ("is-measured is-route", "legend_route"),
-        ("is-drift", "legend_drift"),
+    drawing = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" class="map-svg" width="{width:.0f}" height="{height}" '
+        f'viewBox="0 0 {width:.0f} {height}" aria-hidden="true" focusable="false">'
+        f'<g id="{escape(prefix, quote=True)}-drawing">{"".join(out)}</g></svg>'
     )
+    bands = "".join(
+        f'<svg class="map-band" width="{width:.0f}" height="{bottom - top:.1f}" '
+        f'viewBox="0 {top:.1f} {width:.0f} {bottom - top:.1f}" focusable="false">'
+        f'<use href="#{escape(prefix, quote=True)}-drawing"/></svg>'
+        for top, bottom in band_cuts(layout, height)
+    )
+    return drawing, bands
+
+
+def legend(strings: Strings, has_route: bool = True) -> str:
+    """Key to the drawing, led by the words the rows and cards use.
+
+    A word made of several terms wraps only between terms.
+    """
+    head = '<path class="head {0}" d="M38 9 L31 5.4 L31 12.6 Z"/>'
+    line = '<path class="wire {0}" d="M2 9 H31"/>'
+    either = [strings("status_blocked"), strings("status_diverged")]
+    card = '<g class="{0}"><rect class="card-box" x="3" y="2.5" width="34" height="13" rx="3"/></g>'
+    entries = [
+        (line.format("is-measured") + head.format("is-measured"), [strings("status_verified")], "legend_measured"),
+        (line.format("is-observed") + head.format("is-observed"), [strings("status_seen")], "legend_observed"),
+        (line.format("is-inferred") + head.format("is-inferred"), [strings("status_inferred")], "legend_inferred"),
+        (line.format("is-unknown") + head.format("is-unknown"), [strings("status_unknown")], "legend_unknown"),
+        ('<path class="wire is-drift" d="M2 9 H25"/>' + stop_mark(34, 9), either, "legend_drift"),
+        (
+            line.format("is-measured") + head.format("is-measured")
+            + stop_mark(9, 9, halo=True),
+            either,
+            "legend_partial",
+        ),
+        ('<path class="route-band" d="M2 9 H31"/>' + line.format("is-measured") + head.format("is-measured"), [], "legend_route"),
+        ('<circle class="row-step" cx="20" cy="9" r="8"/><text class="row-step-num" x="20" y="12.6">1</text>', [], "legend_step"),
+        (
+            card.format("card-failure"),
+            [strings("role_failure")],
+            "legend_failure",
+        ),
+        (
+            card.format("card-stuck"),
+            [strings("recovery_exit-only").upper(), strings("recovery_trapped").upper(), strings("role_stuck")],
+            "legend_stuck",
+        ),
+        (card.format("card-goal"), [strings("role_goal")], "legend_goal"),
+    ]
+    if not has_route:
+        entries = [entry for entry in entries if entry[2] not in ("legend_route", "legend_step")]
     items = []
-    for classes, key in samples:
-        mark = (
-            '<path class="stop" d="M30 2 L37 9 M30 9 L37 2"/>'
-            if classes == "is-drift"
-            else f'<path class="head {classes}" d="M38 5.5 L31 1.9 L31 9.1 Z"/>'
+    # Each term keeps its separator, so a line breaks only after a separator,
+    # never before one: "EXIT ONLY / TRAPPED /" then "NO WAY ON".
+    either_or = strings("or_separator")
+    mark, space = either_or.rstrip(), either_or[len(either_or.rstrip()) :]
+    for sample, words, key in entries:
+        terms = [escape(word + mark) for word in words[:-1]] + [escape(word) for word in words[-1:]]
+        lead = (
+            '<b class="legend-word">' + space.join(f"<span>{term}</span>" for term in terms) + "</b>"
+            if words
+            else ""
         )
         items.append(
-            f'<li><svg width="40" height="11" viewBox="0 0 40 11" aria-hidden="true">'
-            f'<path class="wire {classes}" d="M1 5.5 H{26 if classes == "is-drift" else 31}"/>{mark}</svg>{escape(strings(key))}</li>'
+            f'<li><svg class="legend-sample" width="40" height="18" viewBox="0 0 40 18">{sample}</svg>'
+            f"<span>{lead}{escape(strings(key))}</span></li>"
         )
-    return f'<ul class="legend">{"".join(items)}</ul>'
+    # The list version carries the same meaning in words, so the key is for sighted readers only.
+    return f'<ul class="legend" aria-hidden="true">{"".join(items)}</ul>'
+
+
+def map_list(layout: dict[str, Any], strings: Strings) -> str:
+    """The map as a list, built from the same cards: the accessible map, and the map on narrow screens."""
+    language = strings.language
+    style = {"card-goal": " is-goal", "card-failure": " is-failure", "card-stuck": " is-stuck"}
+
+    def row_item(row: dict[str, Any]) -> str:
+        parts = []
+        if row["steps"]:
+            numbers = strings("list_separator").join(str(number) for number in row["steps"])
+            parts.append(
+                f'<span class="map-step" aria-hidden="true">{numbers}</span>'
+                f'<span class="visually-hidden">{escape(strings("step_label", n=numbers) + strings("label_separator"))}</span>'
+            )
+        parts.append(f'<span class="map-row-action">{local(row["action"], language)}</span>')
+        place = (
+            escape(strings("row_stays"))
+            if row["destination"] is None
+            else localized(strings, "row_to", state=row["destination"])
+        )
+        meta = escape(strings.separator).join([place] + [escape(note) for note in row["notes"]])
+        parts.append(f'<span class="map-row-meta">{meta}</span>')
+        if row["condition"]:
+            parts.append(f'<span class="map-row-meta">{escape(row["condition"])}</span>')
+        results = "".join(
+            f'<span class="small">{escape(label)}{escape(strings("label_separator"))}{escape(strings("result_" + result))}</span>'
+            for label, result in row["inputs"]
+        )
+        parts.append(f'<span class="map-row-status">{tag(row["status"]["long"], row["status"]["tone"])}{results}</span>')
+        return f'<li class="map-row">{"".join(parts)}</li>'
+
+    def card_item(card: dict[str, Any]) -> str:
+        roles = "".join(
+            f'{escape(strings.separator)}<span class="map-card-role{" is-problem" if problem else ""}">{escape(text)}</span>'
+            for text, problem in card["roles"]
+        )
+        rows = f'<ul class="map-rows">{"".join(row_item(row) for row in card["rows"])}</ul>' if card["rows"] else ""
+        return (
+            f'<li class="map-card{style.get(card["style"], "")}"><div class="map-card-head">'
+            f'<h4>{local(card["name"], language)}</h4><p class="map-card-kind">{escape(card["kind"])}{roles}</p></div>'
+            f"{rows}</li>"
+        )
+
+    on_route = [card for card in layout["cards"] if not card["off_route"]]
+    off_route = [card for card in layout["cards"] if card["off_route"]]
+    body = f'<ol class="map-list-group">{"".join(card_item(card) for card in on_route)}</ol>'
+    if off_route:
+        body += (
+            f'<p class="map-list-divider">{escape(strings("map_off_route"))}</p>'
+            f'<ul class="map-list-group">{"".join(card_item(card) for card in off_route)}</ul>'
+        )
+    return f'<div class="map-list">{body}</div>'
 
 
 # --- Page -------------------------------------------------------------------
@@ -491,6 +1049,18 @@ def ident(text: str) -> str:
     return f'<span class="id">{escape(text)}</span>'
 
 
+def scroll_region(labelled_by: str, classes: str, content: str, role: str = "region") -> str:
+    """A named area that scrolls sideways when its content is wider than the column.
+
+    It is focusable so keyboard users can scroll it. The page script keeps its
+    tab stop, role, and name only while it actually scrolls, so a table that
+    fits, or that stacks on a phone, adds no empty tab stop or landmark;
+    without the script it stays focusable. An area inside a section named by
+    the same heading is a group, not a second landmark with that name.
+    """
+    return f'<div class="scroll {classes}" role="{role}" tabindex="0" aria-labelledby="{labelled_by}">{content}</div>'
+
+
 def layer_cell(result: dict[str, Any] | None, expect: str, empty_key: str, strings: Strings) -> str:
     if result is None:
         return f'<span class="small">{escape(strings(empty_key))}</span>'
@@ -499,13 +1069,22 @@ def layer_cell(result: dict[str, Any] | None, expect: str, empty_key: str, strin
     return tag(strings("exit_yes")) if result["meets_expectation"] else tag(strings("exit_no"), "problem")
 
 
-def scenario_table(journey_result: dict[str, Any], states: dict[str, Any], strings: Strings) -> str:
+def scenario_table(journey_result: dict[str, Any], states: dict[str, Any], strings: Strings, labelled_by: str) -> str:
+    """Scenarios as a table; on phones each row stacks into a block labelled by its column names.
+
+    The explicit roles keep table semantics where display: block would drop
+    them. The region is named by the journey and the Scenarios heading, so two
+    journeys' tables are told apart.
+    """
+    language = strings.language
+    columns = ("col_scenario", "col_design", "col_product", "col_effort", "col_recovery")
+    label = {key: escape(strings(key), quote=True) for key in columns}
     rows = []
     for scenario in journey_result["scenarios"]:
         if scenario["id"] == "default":
             name = f'<span>{escape(strings("scenario_default"))}</span>'
         else:
-            name = f'<span>{escape(scenario["description"])}</span>{ident(scenario["id"])}'
+            name = f'<span>{local(scenario["description"], language)}</span>{ident(scenario["id"])}'
         judged = judged_layer(scenario)
         effort = "—"
         recovery = "—"
@@ -522,7 +1101,7 @@ def scenario_table(journey_result: dict[str, Any], states: dict[str, Any], strin
             failures = result["failure_states"]
             if failures:
                 recovery = '<div class="cell-stack">' + "".join(
-                    f'<span>{escape(states[item["state"]]["label"])} '
+                    f'<span>{local(states[item["state"]]["label"], language)} '
                     + tag(strings("recovery_" + item["recovery"]), "" if item["recovery"] == "recoverable" else "problem")
                     + "</span>"
                     for item in failures
@@ -530,20 +1109,20 @@ def scenario_table(journey_result: dict[str, Any], states: dict[str, Any], strin
             else:
                 recovery = f'<span class="small">{escape(strings("recovery_none"))}</span>'
         rows.append(
-            f'<tr><th scope="row"><div class="cell-stack">{name}</div></th>'
-            f'<td>{layer_cell(scenario["intended"], scenario["expect"], "layer_none_design", strings)}</td>'
-            f'<td>{layer_cell(scenario["as_built"], scenario["expect"], "layer_none_product", strings)}</td>'
-            f'<td class="num">{effort}</td><td>{recovery}</td></tr>'
+            f'<tr role="row"><th scope="row" role="rowheader"><div class="cell-stack">{name}</div></th>'
+            f'<td role="cell" data-label="{label["col_design"]}">'
+            f'{layer_cell(scenario["intended"], scenario["expect"], "layer_none_design", strings)}</td>'
+            f'<td role="cell" data-label="{label["col_product"]}">'
+            f'{layer_cell(scenario["as_built"], scenario["expect"], "layer_none_product", strings)}</td>'
+            f'<td role="cell" class="num" data-label="{label["col_effort"]}">{effort}</td>'
+            f'<td role="cell" data-label="{label["col_recovery"]}">{recovery}</td></tr>'
         )
-    head = "".join(
-        f'<th scope="col">{escape(strings(key))}</th>'
-        for key in ("col_scenario", "col_design", "col_product", "col_effort", "col_recovery")
+    head = "".join(f'<th scope="col" role="columnheader">{label[key]}</th>' for key in columns)
+    table = (
+        f'<table role="table"><thead role="rowgroup"><tr role="row">{head}</tr></thead>'
+        f'<tbody role="rowgroup">{"".join(rows)}</tbody></table>'
     )
-    return (
-        f'<p>{escape(strings("scenarios_caption"))}</p>'
-        f'<div class="scroll scenario-table"><table>'
-        f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
-    )
+    return f'<p>{escape(strings("scenarios_caption"))}</p>{scroll_region(labelled_by, "scenario-table", table)}'
 
 
 def route_list(
@@ -558,24 +1137,29 @@ def route_list(
     for transition_id in result["route"]:
         item = transitions[transition_id]
         status = transition_status(overlay[transition_id], strings)
-        detail = [strings("route_to", state=states[item["to"]]["label"])]
+        detail = [localized(strings, "route_to", state=states[item["to"]]["label"])]
         if item["actor"] == "system":
-            detail.append(strings("row_system"))
+            detail.append(escape(strings("row_system")))
         if item.get("visibility") in ("disclosed", "contextual"):
-            detail.append(strings(f"row_{item['visibility']}"))
+            detail.append(escape(strings(f"row_{item['visibility']}")))
         if item["intent"] == "none":
-            detail.append(strings("row_unplanned"))
+            detail.append(escape(strings("row_unplanned")))
         items.append(
-            f'<li><span>{escape(item["action"])}</span><span class="small">{escape(" · ".join(detail))}</span>'
+            f'<li><span>{local(item["action"], strings.language)}</span>'
+            f'<span class="small">{escape(strings.separator).join(detail)}</span>'
             f'{tag(status["long"], status["tone"])}</li>'
         )
     return f'<p>{escape(strings("route_caption_" + layer))}</p><ol class="route">{"".join(items)}</ol>'
 
 
 def signal_section(flow: dict[str, Any], analysis: dict[str, Any], strings: Strings) -> str:
+    language = strings.language
     states = {item["id"]: item["label"] for item in flow["states"]}
     actions = {item["id"]: item["action"] for item in flow["transitions"]}
     journeys = {item["id"]: item["goal"] for item in flow["journeys"]}
+    separator = strings("list_separator")
+    # Name the viewport or locale of a drift only when runs were recorded under more than one.
+    varying = varying_conditions(analysis["transitions"])
     items = []
     for signal in analysis["signals"]:
         kind = signal["signal"]
@@ -584,15 +1168,15 @@ def signal_section(flow: dict[str, Any], analysis: dict[str, Any], strings: Stri
         elif kind == "failure-without-recovery":
             text = strings(f"sig_failure-without-recovery_{signal['recovery']}")
         elif kind == "run-drift":
-            broken = ", ".join(strings(f"input_{name}") for name in signal["broken"])
-            working = ", ".join(strings(f"input_{name}") for name in signal["working"])
+            broken = separator.join(strings(f"input_{name}") for name in signal["broken"])
+            working = separator.join(strings(f"input_{name}") for name in signal["working"])
             text = (
                 strings("sig_run-drift_partial", working=working, broken=broken)
                 if working
                 else strings("sig_run-drift_text", broken=broken)
             )
         elif kind == "guard-not-enforced":
-            text = strings("sig_guard-not-enforced_text", run=signal["run"], unmet=", ".join(signal["unmet"]))
+            text = strings("sig_guard-not-enforced_text", run=signal["run"], unmet=separator.join(signal["unmet"]))
         elif kind == "unmapped-step":
             text = strings("sig_unmapped-step_text", run=signal["run"], action=signal["action"])
         elif kind == "stale-evidence":
@@ -600,16 +1184,23 @@ def signal_section(flow: dict[str, Any], analysis: dict[str, Any], strings: Stri
         else:
             text = strings(f"sig_{kind}_text")
         where = ""
+        joint = escape(strings.separator)
+        if kind == "run-drift" and varying:
+            places = dict.fromkeys(
+                strings.separator.join(condition_value(name, condition[name], strings) for name in varying)
+                for condition in signal["conditions"]
+            )
+            where = f'<span class="small">{escape(separator.join(places))}</span>'
         if "journey" in signal:
             scenario = strings("scenario_default") if signal["scenario"] == "default" else signal["scenario"]
             where = (
-                f'<span class="small">{escape(journeys[signal["journey"]])} · {escape(scenario)} · '
+                f'<span class="small">{local(journeys[signal["journey"]], language)}{joint}{escape(scenario)}{joint}'
                 f'{escape(strings("layer_" + signal["layer"]))}</span>'
             )
         subjects = "".join(
-            f"<li>{escape(states[subject])}</li>"
+            f"<li>{local(states[subject], language)}</li>"
             if subject in states
-            else f"<li>{escape(actions.get(subject, subject))} {ident(subject)}</li>"
+            else f"<li>{local(actions.get(subject, subject), language)} {ident(subject)}</li>"
             for subject in signal["subjects"]
         )
         handoff = (
@@ -631,6 +1222,7 @@ def signal_section(flow: dict[str, Any], analysis: dict[str, Any], strings: Stri
 
 
 def transitions_table(flow: dict[str, Any], overlay: dict[str, dict[str, Any]], strings: Strings) -> str:
+    language = strings.language
     states = {item["id"]: item["label"] for item in flow["states"]}
     rows = []
     for item in flow["transitions"]:
@@ -639,7 +1231,7 @@ def transitions_table(flow: dict[str, Any], overlay: dict[str, dict[str, Any]], 
         notes = [strings("row_system")] if item["actor"] == "system" else []
         if item.get("visibility") in ("disclosed", "contextual"):
             notes.append(strings(f"row_{item['visibility']}"))
-        note = f'<span class="small">{escape(" · ".join(notes))}</span>' if notes else ""
+        note = f'<span class="small">{escape(strings.separator.join(notes))}</span>' if notes else ""
         conditions = []
         if item.get("requires"):
             conditions.append(f'{escape(strings("needs"))} {escape(condition_words(item["requires"], strings))}')
@@ -652,14 +1244,14 @@ def transitions_table(flow: dict[str, Any], overlay: dict[str, dict[str, Any]], 
         evidence = [tag(status["long"], status["tone"])]
         reference = item["evidence"].get("ref") or item["evidence"].get("note")
         if reference:
-            evidence.append(f'<span class="small">{escape(reference)}</span>')
-        for name, result in info["latest_by_input"].items():
+            evidence.append(f'<span class="small">{local(reference, language)}</span>')
+        for label, result in results_by_input(info, strings):
             evidence.append(
-                f'<span class="small">{escape(strings("input_" + name))}: {escape(strings("result_" + result))}</span>'
+                f'<span class="small">{escape(label)}{escape(strings("label_separator"))}{escape(strings("result_" + result))}</span>'
             )
         rows.append(
-            f'<tr><th scope="row"><div class="cell-stack"><span>{escape(item["action"])}</span>{ident(item["id"])}{note}</div></th>'
-            f'<td>{escape(states[item["from"]])} → {escape(states[item["to"]])}</td>'
+            f'<tr><th scope="row"><div class="cell-stack"><span>{local(item["action"], language)}</span>{ident(item["id"])}{note}</div></th>'
+            f'<td>{local(states[item["from"]], language)} → {local(states[item["to"]], language)}</td>'
             f'<td>{"<br>".join(conditions) or "—"}</td>'
             f'<td><div class="cell-stack">{design}</div></td>'
             f'<td><div class="cell-stack">{"".join(evidence)}</div></td></tr>'
@@ -668,11 +1260,12 @@ def transitions_table(flow: dict[str, Any], overlay: dict[str, dict[str, Any]], 
         f'<th scope="col">{escape(strings(key))}</th>'
         for key in ("col_action", "col_from_to", "col_conditions", "col_design", "col_evidence")
     )
+    table = f'<table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
     return (
         f'<section class="section" id="transitions" aria-labelledby="transitions-title"><div class="section-head">'
         f'<h2 id="transitions-title">{escape(strings("transitions_title"))}</h2>'
         f'<p class="lede">{escape(strings("transitions_lede"))}</p></div>'
-        f'<div class="scroll wide-table"><table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>'
+        f'{scroll_region("transitions-title", "wide-table", table, "group")}</section>'
     )
 
 
@@ -687,7 +1280,7 @@ def runs_table(flow: dict[str, Any], analysis: dict[str, Any], strings: Strings)
             stale = f'<span class="small">{escape(strings("stale"))}</span>' if run["stale"] else ""
             rows.append(
                 f'<tr><th scope="row"><div class="cell-stack">{ident(run["run"])}{baseline}</div></th>'
-                f'<td>{escape(goals[journey["id"]])}<span class="small">{escape(scenario)}</span></td>'
+                f'<td>{local(goals[journey["id"]], strings.language)}<span class="small">{escape(scenario)}</span></td>'
                 f'<td>{outcome}</td>'
                 f'<td>{escape(strings("input_" + run["input"]))}<span class="small">{escape(run["viewport"])}</span></td>'
                 f'<td>{ident(run["revision"])}{stale}</td><td class="num">{escape(run["recorded_at"])}</td></tr>'
@@ -697,13 +1290,41 @@ def runs_table(flow: dict[str, Any], analysis: dict[str, Any], strings: Strings)
             f'<th scope="col">{escape(strings(key))}</th>'
             for key in ("col_run", "col_journey", "col_outcome", "col_conditions_run", "col_revision", "col_recorded")
         )
-        body = f'<div class="scroll wide-table"><table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+        table = f'<table><thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+        body = scroll_region("runs-title", "wide-table", table, "group")
     else:
         body = f'<p class="well">{escape(strings("runs_none"))}</p>'
     return (
         f'<section class="section" id="runs" aria-labelledby="runs-title"><div class="section-head">'
         f'<h2 id="runs-title">{escape(strings("runs_title"))}</h2>'
         f'<p class="lede">{escape(strings("runs_lede"))}</p></div>{body}</section>'
+    )
+
+
+def map_block(
+    layout: dict[str, Any], routed: dict[str, Any], anchor: str, goal: str, wide: bool, strings: Strings
+) -> str:
+    """The map subsection: caption, then a figure holding the key, the drawing, its print bands, and the list.
+
+    The drawing is always drawn at full size. It sits in a scroll region that
+    scrolls sideways only when the drawing is wider than its column, and wide
+    sets the key above the drawing instead of beside it. The key, drawing, and
+    bands are hidden from assistive technology; the list carries the same
+    cards and rows in words.
+    """
+    drawing, bands = draw_map(layout, routed, anchor, strings)
+    caption = strings("map_caption" if layout["route"] else "map_caption_no_route")
+    glue = "" if strings.language == "ja" else " "
+    label = escape(strings("map_drawing_label", goal=goal), quote=True)
+    return (
+        f'<div class="sub" id="{anchor}-map"><h3 id="{anchor}-map-title">{escape(strings("map_title"))}</h3>'
+        f'<p>{escape(caption)}{glue}<span class="map-caption-wires" aria-hidden="true">'
+        f'{escape(strings("map_caption_wires"))}</span></p>'
+        f'<figure class="map{" map-wide" if wide else ""}" aria-labelledby="{anchor}-title {anchor}-map-title">'
+        f'<div class="map-visual">{legend(strings, bool(layout["route"]))}'
+        f'<div class="scroll map-drawing" role="region" tabindex="0" aria-label="{label}">{drawing}</div>'
+        f'<div class="map-bands" aria-hidden="true">{bands}</div></div>'
+        f"{map_list(layout, strings)}</figure></div>"
     )
 
 
@@ -731,18 +1352,18 @@ def render_page(flow: dict[str, Any], analysis: dict[str, Any], language: str, s
         for name in EVIDENCE_ORDER
     )
     meta = "".join(
-        f"<div><dt>{escape(strings(label))}</dt><dd>{escape(value)}</dd></div>"
+        f"<div><dt>{escape(strings(label))}</dt><dd>{value}</dd></div>"
         for label, value in (
-            ("meta_product", flow["product"]),
+            ("meta_product", local(flow["product"], language)),
             ("meta_journeys", str(len(analysis["journeys"]))),
-            ("meta_verified", strings("meta_verified_value", n=evidence["measured"], total=total)),
-            ("meta_revision", analysis["revision"] or strings("meta_revision_none")),
+            ("meta_verified", escape(strings("meta_verified_value", n=evidence["measured"], total=total))),
+            ("meta_revision", escape(analysis["revision"] or strings("meta_revision_none"))),
         )
     )
-    scope = f'<p class="lede">{escape(flow["scope"])}</p>' if flow.get("scope") else ""
+    scope = f'<p class="lede">{local(flow["scope"], language)}</p>' if flow.get("scope") else ""
     intro = (
         f'<header class="intro" id="overview"><p class="eyebrow">{escape(strings("eyebrow"))}</p>'
-        f'<h1>{escape(flow["title"])}</h1>{scope}<div class="intro-status">{status}</div>'
+        f'<h1>{local(flow["title"], language)}</h1>{scope}<div class="intro-status">{status}</div>'
         f'<dl class="meta">{meta}</dl>'
         f'<div class="evidence" role="group" aria-label="{escape(strings("evidence_title"), quote=True)}">'
         f'<div class="evidence-bar" aria-hidden="true">{segments}</div><ul class="evidence-key">{key}</ul></div>'
@@ -751,19 +1372,22 @@ def render_page(flow: dict[str, Any], analysis: dict[str, Any], language: str, s
     )
 
     sections = [intro, signal_section(flow, analysis, strings)]
-    nav = [("overview", strings("nav_overview")), ("attention", strings("nav_attention"))]
+    nav = [("overview", escape(strings("nav_overview"))), ("attention", escape(strings("nav_attention")))]
+    layouts = {}
+    for journey_result in analysis["journeys"]:
+        layout = build_cards(flow, journeys[journey_result["id"]], journey_result, overlay, strings)
+        layouts[journey_result["id"]] = (layout, route_wires(layout["cards"]))
+    # One layout per page: when any drawing is too wide to sit beside its key
+    # at full size, every key on the page goes above its drawing.
+    wide = any(drawing_width(routed) > KEY_BESIDE_MAX for _, routed in layouts.values())
     for journey_result in analysis["journeys"]:
         journey = journeys[journey_result["id"]]
         anchor = f"journey-{journey['id']}"
-        nav.append((anchor, journey["goal"]))
-        cards, route = build_cards(flow, journey, journey_result, overlay, strings)
-        actions = sum(len(card["rows"]) for card in cards)
-        drawing = draw_map(
-            cards, route_wires(cards), route, strings("map_label", states=len(cards), actions=actions), anchor
-        )
+        nav.append((anchor, local(journey["goal"], language)))
+        layout, routed = layouts[journey["id"]]
         critical = tag(strings("critical"), "accent") if journey["critical"] else ""
         facts = "".join(
-            f"<div><dt>{escape(strings(label))}</dt><dd>{escape(value)}</dd></div>"
+            f"<div><dt>{escape(strings(label))}</dt><dd>{local(value, language)}</dd></div>"
             for label, value in (
                 ("journey_user", journey["user"]),
                 ("journey_success", journey["success_condition"]),
@@ -772,12 +1396,12 @@ def render_page(flow: dict[str, Any], analysis: dict[str, Any], language: str, s
         )
         sections.append(
             f'<section class="section" id="{anchor}" aria-labelledby="{anchor}-title"><div class="section-head">'
-            f'<h2 id="{anchor}-title">{escape(journey["goal"])}</h2>'
+            f'<h2 id="{anchor}-title">{local(journey["goal"], language)}</h2>'
             f'<div class="chips">{ident(journey["id"])}{critical}</div></div>'
             f'<dl class="journey-facts">{facts}</dl>'
-            f'<div class="sub"><h3>{escape(strings("scenarios_title"))}</h3>{scenario_table(journey_result, states, strings)}</div>'
-            f'<div class="sub"><h3>{escape(strings("map_title"))}</h3><p>{escape(strings("map_caption"))}</p>'
-            f'<figure class="map"><div class="map-scroll">{drawing}</div>{legend(strings)}</figure></div>'
+            f'<div class="sub"><h3 id="{anchor}-scenarios-title">{escape(strings("scenarios_title"))}</h3>'
+            f'{scenario_table(journey_result, states, strings, f"{anchor}-title {anchor}-scenarios-title")}</div>'
+            f'{map_block(layout, routed, anchor, journey["goal"], wide, strings)}'
             f'<div class="sub"><h3>{escape(strings("route_title"))}</h3>{route_list(flow, journey_result, overlay, strings)}</div>'
             f"</section>"
         )
@@ -785,7 +1409,7 @@ def render_page(flow: dict[str, Any], analysis: dict[str, Any], language: str, s
     sections.append(runs_table(flow, analysis, strings))
     unknowns = flow["unknowns"]
     open_body = (
-        '<ul class="plain-list">' + "".join(f"<li>{escape(item)}</li>" for item in unknowns) + "</ul>"
+        '<ul class="plain-list">' + "".join(f"<li>{local(item, language)}</li>" for item in unknowns) + "</ul>"
         if unknowns
         else f'<p class="well">{escape(strings("open_none"))}</p>'
     )
@@ -794,17 +1418,21 @@ def render_page(flow: dict[str, Any], analysis: dict[str, Any], language: str, s
         f'<h2 id="open-title">{escape(strings("open_title"))}</h2><p class="lede">{escape(strings("open_lede"))}</p></div>'
         f'{open_body}<p class="small doc-footer">{escape(strings("footer", file=source))}</p></section>'
     )
-    nav += [("transitions", strings("nav_transitions")), ("runs", strings("nav_runs")), ("open", strings("nav_open"))]
+    nav += [
+        ("transitions", escape(strings("nav_transitions"))),
+        ("runs", escape(strings("nav_runs"))),
+        ("open", escape(strings("nav_open"))),
+    ]
 
     template = (ASSETS / "flow-page-template.html").read_text(encoding="utf-8")
     slots = {
         "LANG": language,
-        "TITLE": escape(f"{flow['title']} · {strings('kind')}"),
+        "TITLE": escape(f"{flow['title']}{strings.separator}{strings('kind')}"),
         "SKIP": escape(strings("skip")),
-        "PRODUCT": escape(flow["product"]),
+        "PRODUCT": local(flow["product"], language),
         "KIND": escape(strings("kind")),
         "NAV_LABEL": escape(strings("nav_label")),
-        "NAV": "<ul>" + "".join(f'<li><a href="#{anchor}">{escape(text)}</a></li>' for anchor, text in nav) + "</ul>",
+        "NAV": "<ul>" + "".join(f'<li><a href="#{anchor}">{text}</a></li>' for anchor, text in nav) + "</ul>",
         "CONTENT": "\n".join(sections),
     }
     for name, value in slots.items():

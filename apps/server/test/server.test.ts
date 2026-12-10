@@ -8,6 +8,7 @@ import { HttpSseTransport, RestCorralRepository, WorkspacesApi } from '@corral/c
 import {
   type AgentAdapter,
   type AgentStartInput,
+  type Clock,
   type CorralDefinition,
   DEFAULT_LIMITS,
   type RunEvent,
@@ -15,7 +16,7 @@ import {
 import { SPEC_HARD_CAPS, waitForProjection } from '@corral/core';
 import { describeTransportContract } from '@corral/core/testing';
 import { openDatabase } from '@corral/storage-sqlite';
-import { Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
+import { FakeClock, Gate, linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -38,13 +39,14 @@ function tempWorkspace() {
 }
 
 async function start(
-  options: { agents?: AgentAdapter; workspace?: string; staticDir?: string } = {},
+  options: { agents?: AgentAdapter; workspace?: string; staticDir?: string; clock?: Clock } = {},
 ) {
   const server = await startCorralServer({
     workspace: options.workspace ?? tempWorkspace(),
     port: 0,
     agents: options.agents ?? new ScriptedAgentAdapter({ turns: 1 }),
     bootstrapToken: TOKEN,
+    clock: options.clock,
     worktreeRoot: join(tempWorkspace(), 'worktrees'),
     ...(options.staticDir ? { staticDir: options.staticDir } : {}),
   });
@@ -536,6 +538,77 @@ describe('local security boundary', () => {
     }
   });
 
+  it('loads fourteen quick conversation switches after a warm minute of signed-in navigation reads', async () => {
+    const server = await start({ clock: new FakeClock() });
+    const { call } = await browser(server);
+    const repository = new RestCorralRepository({ baseUrl: server.url, fetch: call });
+    const ids: string[] = [];
+    for (let i = 0; i < 15; i++) {
+      const session = await repository.createSession({
+        projectId: 'default',
+        title: 'Switch ' + i,
+      });
+      if (!session.ok) throw new Error('Fixture conversation was refused');
+      ids.push(session.session.sessionId);
+    }
+    const visit = async (id: string) => {
+      const session = '/sessions/' + id;
+      const indexes = [
+        '/projects',
+        '/corrals',
+        '/sessions?projectId=default',
+        session,
+        '/projects/default/inbox',
+        '/inbox',
+        '/sessions/triage',
+      ];
+      const urls = [
+        ...indexes,
+        ...indexes,
+        ...indexes,
+        '/runs',
+        '/runs',
+        session + '/worktree',
+        session + '/terminals',
+        session + '/meeting-handoffs',
+        '/projects/default/workspace',
+        '/model-profiles',
+        session + '/previews',
+        session + '/previews/events',
+        session + '/pull-request?passive=1',
+      ];
+      const statuses = await Promise.all(
+        urls.map(async (path) => {
+          const response = await call(server.url + '/api/v1' + path);
+          if (path.endsWith('/events')) await response.body?.cancel();
+          else await response.arrayBuffer();
+          return response.status;
+        }),
+      );
+      expect(new Set(statuses)).toEqual(new Set([200]));
+    };
+    for (let step = 0; step < 46; step++) await visit(ids[step % ids.length]!);
+  }, 10000);
+
+  it('keeps unsigned navigation on the ordinary read limit', async () => {
+    const server = await start({ clock: new FakeClock() });
+    const { call } = await browser(server);
+    const index = server.url + '/api/v1/projects';
+    for (let batch = 0; batch < 60; batch++) {
+      const statuses = await Promise.all(
+        Array.from({ length: 20 }, async () => {
+          const response = await fetch(index);
+          await response.arrayBuffer();
+          return response.status;
+        }),
+      );
+      expect(new Set(statuses)).toEqual(new Set([401]));
+    }
+    expect((await fetch(index)).status).toBe(429);
+    expect((await call(index)).status).toBe(200);
+    expect((await call(server.url + '/api/v1/health')).status).toBe(429);
+  }, 10000);
+
   it('shares the mutation rate limit across canonical, encoded and absolute-form routes', async () => {
     const server = await start();
     const { cookie, login } = await browser(server);
@@ -545,6 +618,7 @@ describe('local security boundary', () => {
       'content-type': 'application/json',
       'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
     };
+    expect(await rawStatus(server.url, '/api/v1/projects', { cookie })).toBe(200);
     const prefixes = ['/api/v1', '/%61pi/v1', `${server.url}/api/v1`];
     for (let i = 0; i < 120; i++) {
       const status = await rawStatus(
@@ -2051,6 +2125,9 @@ describe('work folders and file changes', () => {
       });
     run('init', '-q', '-b', 'main');
     writeFileSync(join(dir, 'README.md'), 'hello\n');
+    writeFileSync(join(dir, 'exists.cjs'), "require('fs').statSync('notes/writer.md')");
+    writeFileSync(join(dir, 'fail.cjs'), 'process.exit(3)');
+    writeFileSync(join(dir, 'wait.cjs'), 'setInterval(()=>{},1000)');
     run('add', '.');
     run('commit', '-q', '-m', 'first');
     // Uncommitted work in the original stays out of the copy.
@@ -2176,12 +2253,25 @@ describe('work folders and file changes', () => {
         {
           id: 'ok',
           name: 'Exists',
-          argv: ['node', '-e', "require('fs').statSync('notes/writer.md')"],
+          argv: [process.execPath, 'exists.cjs'],
           timeoutMs: 20_000,
         },
-        { id: 'bad', name: 'Fails', argv: ['node', '-e', 'process.exit(3)'], timeoutMs: 20_000 },
+        {
+          id: 'bad',
+          name: 'Fails',
+          argv: [process.execPath, 'fail.cjs'],
+          timeoutMs: 20_000,
+        },
       ],
     });
+    const reviewChecks = async () => {
+      const review = await json('/projects/default/shared-config');
+      const receipt = await json('/projects/default/shared-config/trust', 'POST', {
+        expectedHash: review.body.diskHash,
+      });
+      expect(receipt.status).toBe(200);
+    };
+    await reviewChecks();
     await json(`/sessions/${sessionId}/verifications`, 'POST', { commandId: 'ok' });
     await json(`/sessions/${sessionId}/verifications`, 'POST', { commandId: 'bad' });
     let checks: { commandId: string; state: string; exitCode: number | null; stale: boolean }[] =
@@ -2215,11 +2305,12 @@ describe('work folders and file changes', () => {
         {
           id: 'wait',
           name: 'Wait',
-          argv: [process.execPath, '-e', 'setInterval(()=>{},1000)'],
+          argv: [process.execPath, 'wait.cjs'],
           timeoutMs: 10000,
         },
       ],
     });
+    await reviewChecks();
     const waiting = await json(`/sessions/${sessionId}/verifications`, 'POST', {
       commandId: 'wait',
     });
@@ -2380,4 +2471,144 @@ describe('fork and breakpoints', () => {
     // The source's step results ended with the fork's success.
     expect(await transport.getArtifactText(runId, aVersion)).toBeNull();
   });
+});
+
+it('tells an idle compact caller to wait for live work using the same bounded refusal on retry', async () => {
+  const server = await start();
+  const runtime = new HttpSseTransport({
+    baseUrl: server.url,
+    fetch: (await browser(server)).call,
+  });
+  const started = server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'old_work',
+    definition: linearCorral(['writer']),
+    mode: 'mock',
+  });
+  const runId = started.runId!;
+  const p = await waitForProjection(runtime, runId, (p) => p.status === 'succeeded');
+  const command = {
+    schemaVersion: '0.1' as const,
+    commandId: 'idle_compact',
+    runId,
+    type: 'compact_context' as const,
+    expectedControlRevision: p.controlRevision,
+    payload: { executionId: p.executionOrder[0]!, attemptNo: 1 },
+  };
+  const refused = await runtime.sendCommand(command);
+  expect(refused.error).toEqual({
+    code: 'TARGET_TERMINAL',
+    reason: 'compact_idle',
+    message: 'TARGET_TERMINAL',
+  });
+  expect(await runtime.sendCommand(command)).toEqual(refused);
+});
+
+it('pins and removes the project without erasing its folder or recorded Run', async () => {
+  const workspace = tempWorkspace(),
+    server = await start({ workspace });
+  const { call } = await browser(server);
+  const opts = { baseUrl: server.url, fetch: call },
+    repo = new RestCorralRepository(opts),
+    api = new WorkspacesApi(opts);
+  const a = await repo.createProject({ name: 'Alpha' }),
+    z = await repo.createProject({ name: 'Zulu' });
+  if (!a.ok || !z.ok) throw new Error();
+  const id = z.project.projectId;
+  const folder = tempWorkspace();
+  execFileSync('git', ['init', '-q', folder]);
+  writeFileSync(join(folder, 'keep.txt'), 'keep');
+  await api.bind(id, folder);
+  const made = await repo.createSession({ projectId: id, title: 'Earlier work' });
+  if (!made.ok) throw new Error();
+  const startRun = server.coordinator.startRun({
+    commandId: 'project_history',
+    schemaVersion: '0.1',
+    sessionId: made.session.sessionId,
+    mode: 'mock',
+    definition: linearCorral(['writer']),
+  });
+  const transport = new HttpSseTransport(opts);
+  await waitForProjection(transport, startRun.runId!, (p) => p.status === 'succeeded');
+  const execute = async (projectId: string, cmd: object) => {
+    const r = await call(server.url + '/api/v1/projects/' + projectId + '/commands', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(cmd),
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const pin = {
+    type: 'pin_project',
+    pinned: true,
+    expectedRevision: z.project.revision,
+    commandId: 'pin',
+  };
+  const pinned = await execute(id, pin);
+  expect(pinned).toMatchObject({
+    status: 200,
+    body: { type: 'project.meta-updated', pinnedAt: expect.any(String), deletedAt: null },
+  });
+  expect(await execute(id, pin)).toEqual(pinned);
+  expect((await repo.listProjects()).map((x) => x.projectId)).toEqual([
+    'default',
+    id,
+    a.project.projectId,
+  ]);
+  expect((await execute(id, { ...pin, pinned: false })).body).toMatchObject({
+    error: { code: 'IDEMPOTENCY_CONFLICT' },
+  });
+  const remove = {
+    type: 'remove_project',
+    commandId: 'remove',
+    expectedRevision: pinned.body.revision,
+  };
+  expect(
+    (await execute(id, { ...remove, expectedRevision: 1, commandId: 'stale' })).body,
+  ).toMatchObject({ error: { code: 'REVISION_CONFLICT' } });
+  const removed = await execute(id, remove);
+  expect(removed).toMatchObject({
+    status: 200,
+    body: { type: 'project.deleted', deletedAt: expect.any(String) },
+  });
+  expect(await execute(id, remove)).toEqual(removed);
+  expect((await repo.listProjects()).map((x) => x.projectId)).not.toContain(id);
+  expect((await repo.createSession({ projectId: id, title: 'New' })).ok).toBe(false);
+  expect((await repo.getSession(made.session.sessionId))?.title).toBe('Earlier work');
+  expect((await transport.getSnapshot(startRun.runId!)).projection.status).toBe('succeeded');
+  expect(readFileSync(join(folder, 'keep.txt'), 'utf8')).toBe('keep');
+  expect(
+    (await execute('default', { ...remove, commandId: 'default', expectedRevision: 1 })).body,
+  ).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
+});
+
+it('searches a directly linked non-Git folder and opens the current file over the existing browse route', async () => {
+  const server = await start();
+  const { call } = await browser(server);
+  const opts = { baseUrl: server.url, fetch: call };
+  const api = new WorkspacesApi(opts);
+  const folder = tempWorkspace();
+  const binding = await api.bind('default', folder);
+  await api.configure('default', { trusted: true });
+  const made = await new RestCorralRepository(opts).createSession({
+    projectId: 'default',
+    title: 'Direct search',
+  });
+  if (!made.ok) throw new Error(made.message);
+  writeFileSync(join(folder, 'notes.txt'), 'first\nsearch fixture');
+  const target = { kind: 'project' as const, id: 'default', bindingId: binding.bindingId };
+  const result = await api.searchContents(made.session.sessionId, {
+    target,
+    query: 'fixture',
+    queryId: 'query_direct',
+    caseSensitive: false,
+  });
+  expect(result.target).toEqual(target);
+  expect(result.matches.map((match) => [match.path, match.range.startLine])).toEqual([
+    ['notes.txt', 2],
+  ]);
+  writeFileSync(join(folder, 'notes.txt'), 'first\ncurrent');
+  expect(
+    (await api.readFile({ kind: 'project', id: 'default' }, 'notes.txt')).content,
+  ).toMatchObject({ kind: 'text', text: 'first\ncurrent' });
 });

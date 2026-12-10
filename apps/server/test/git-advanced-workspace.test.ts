@@ -8,11 +8,13 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
+import * as gitSequence from '../src/files/user-git-sequence.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
 
 vi.setConfig({ testTimeout: 40_000 });
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllEnvs();
 });
@@ -71,14 +73,16 @@ async function setup() {
   db.prepare(
     "INSERT INTO work_sessions(id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES('s1','default',NULL,'t','',0,1,'x','x','[]')",
   ).run();
-  const service = new WorkspaceService({
-    db,
-    clock: new FakeClock(),
-    worktreeRoot: join(root, 'copies'),
-    forbidden: [],
-    hostId: 'host',
-    allowSharedDevelopment: true,
-  });
+  const makeService = () =>
+    new WorkspaceService({
+      db,
+      clock: new FakeClock(),
+      worktreeRoot: join(root, 'copies'),
+      forbidden: [],
+      hostId: 'host',
+      allowSharedDevelopment: true,
+    });
+  let service = makeService();
   cleanups.push(async () => {
     await service.dispose();
     db.close();
@@ -119,7 +123,22 @@ async function setup() {
       hunkIds: [view.hunks[0].id],
     };
   };
-  return { service, db, copy, original, target, git, status, selection };
+  return {
+    get service() {
+      return service;
+    },
+    restart: async () => {
+      await service.dispose();
+      service = makeService();
+    },
+    db,
+    copy,
+    original,
+    target,
+    git,
+    status,
+    selection,
+  };
 }
 
 it('admits selected hunks on a shared copy, deduplicates them and refuses a foreign target', async () => {
@@ -157,12 +176,17 @@ it('records a real merge conflict, exposes three sides and continues after an or
     branch: topic.name,
     branchCommit: topic.oid,
     runHooks: false,
+    author: { name: 'Review Person', email: 'review@example.test' },
   };
   const merged = await s.service.changeGitSequence('s1', command);
   expect(merged).toMatchObject({
     kind: 'git.merge',
     state: 'succeeded',
-    result: { kind: 'conflicted', cleanupConfirmed: true },
+    result: {
+      kind: 'conflicted',
+      cleanupConfirmed: true,
+      intent: { author: { ...command.author, source: 'provided' } },
+    },
   });
   expect(await s.service.changeGitSequence('s1', command)).toEqual(merged);
   const state = await s.service.gitSequence('s1');
@@ -212,6 +236,23 @@ it('records a real merge conflict, exposes three sides and continues after an or
       paths: ['a.txt'],
     }),
   ).toMatchObject({ state: 'succeeded' });
+  writeFileSync(join(s.original, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', {
+    mode: 0o755,
+  });
+  const rejected = await s.service.changeGitSequence('s1', {
+    kind: 'continue',
+    ...basis(await s.service.gitSequence('s1'), 'rejected_continue'),
+    runHooks: true,
+    author: { name: 'Failed Continue', email: 'failed@example.test' },
+  });
+  expect(rejected).toMatchObject({
+    state: 'failed',
+    result: { kind: 'error', error: { code: 'POLICY_ERROR' } },
+  });
+  expect(await s.service.gitAuthors.read('default')).toEqual({
+    source: 'remembered',
+    author: command.author,
+  });
   const continued = await s.service.changeGitSequence('s1', {
     kind: 'continue',
     ...basis(await s.service.gitSequence('s1'), 'continue_merge'),
@@ -219,7 +260,12 @@ it('records a real merge conflict, exposes three sides and continues after an or
   });
   expect(continued, continued.result.error?.message).toMatchObject({
     state: 'succeeded',
-    result: { kind: 'applied' },
+    result: {
+      kind: 'applied',
+      sequence: null,
+      head: s.git(s.copy, 'rev-parse', 'HEAD').trim(),
+      intent: { author: { ...command.author, source: 'remembered' } },
+    },
   });
   expect((await s.service.gitSequence('s1')).sequence).toBeNull();
   expect(s.git(s.copy, 'show', 'HEAD:a.txt')).toBe('resolved\n');
@@ -227,10 +273,88 @@ it('records a real merge conflict, exposes three sides and continues after an or
     3,
   );
   expect(s.git(s.copy, 'log', '-1', '--format=%an <%ae>').trim()).toBe(
-    'Person <person@example.test>',
+    'Review Person <review@example.test>',
   );
   expect(readFileSync(join(s.original, 'a.txt'), 'utf8')).toBe('main\n');
 });
+
+it.each(['original merge', 'independent merge', 'restored original HEAD'] as const)(
+  'reconciles an interrupted clean merge only for the original operation: %s',
+  async (observed) => {
+    const s = await setup();
+    const git = (...args: string[]) => s.git(s.copy, ...args).trim();
+    s.git(s.original, 'commit', '--allow-empty', '-qm', 'ahead');
+    const state = await s.service.gitSequence('s1');
+    if (!state.head) throw new Error('fixture HEAD missing');
+    const command = {
+      ...basis(state, 'interrupted_merge'),
+      kind: 'merge' as const,
+      branch: 'main',
+      branchCommit: git('rev-parse', 'main'),
+      author: { name: 'Fixture', email: 'fixture@example.test' },
+      runHooks: false,
+    };
+    s.db.exec(`CREATE TRIGGER interrupt_merge BEFORE UPDATE ON workbench_operations
+      WHEN NEW.operation_id='interrupted_merge' AND json_extract(NEW.result_json, '$.head') IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'lost merge readback'); END;`);
+    await expect(s.service.changeGitSequence('s1', command)).rejects.toMatchObject({
+      code: 'STORAGE_UNAVAILABLE',
+    });
+    s.db.exec('DROP TRIGGER interrupt_merge');
+    const mergedHead = git('rev-parse', 'HEAD');
+    expect(git('show', '-s', '--format=%P', 'HEAD')).toBe(`${state.head} ${command.branchCommit}`);
+    expect(s.service.gitAdvancedOperation('s1', command.operationId).result.head).toBeUndefined();
+    if (observed === 'independent merge') {
+      const other = git(
+        'commit-tree',
+        'HEAD^{tree}',
+        '-p',
+        state.head,
+        '-p',
+        command.branchCommit,
+        '-m',
+        'independent',
+      );
+      git('update-ref', '-m', 'external merge', 'HEAD', other, mergedHead);
+    }
+    if (observed === 'restored original HEAD')
+      git('update-ref', '-m', 'external restore', 'HEAD', state.head, mergedHead);
+    const reflog = () => git('reflog', 'show', '--format=%H %gs', 'HEAD');
+    const beforeRecovery = reflog();
+    await s.restart();
+    const owner = () =>
+      s.db.prepare('SELECT state FROM workspace_access WHERE owner_id=?').get(command.operationId);
+    expect(owner()).toEqual({ state: 'uncertain' });
+    const restartGit = vi.spyOn(gitSequence, 'startGitSequence');
+    const receipt = await s.service.reconcileGitAdvanced('s1', {
+      target: s.target,
+      operationId: command.operationId,
+    });
+    if (observed === 'original merge') {
+      expect(receipt).toMatchObject({
+        state: 'succeeded',
+        result: {
+          kind: 'applied',
+          head: mergedHead,
+          sequence: null,
+          intent: { author: { ...command.author, source: 'provided' } },
+        },
+      });
+      expect(owner()).toEqual({ state: 'released' });
+      expect(await s.service.gitAuthors.read('default')).toEqual({
+        source: 'remembered',
+        author: command.author,
+      });
+    } else {
+      expect(receipt.state).toBe('uncertain');
+      expect(owner()).toEqual({ state: 'uncertain' });
+      expect(await s.service.gitAuthors.read('default')).toMatchObject({ source: 'git' });
+    }
+    expect(await s.service.changeGitSequence('s1', command)).toEqual(receipt);
+    expect(reflog()).toBe(beforeRecovery);
+    expect(restartGit).not.toHaveBeenCalled();
+  },
+);
 
 it('keeps a lost hunk receipt uncertain without replay, reconciles its index and refuses an external sequence', async () => {
   const s = await setup();

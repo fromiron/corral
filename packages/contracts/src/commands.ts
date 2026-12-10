@@ -42,6 +42,18 @@ export const SteerCommand = z.strictObject({
 });
 export type SteerCommand = z.infer<typeof SteerCommand>;
 
+export const SteerQueuedEntryCommand = z.strictObject({
+  ...base,
+  type: z.literal('steer_queued_entry'),
+  payload: z.strictObject({
+    entryId: Identifier,
+    expectedEntryRevision: ContentHash,
+    targetExecutionId: Identifier,
+    attemptNo: z.int().positive(),
+  }),
+});
+export type SteerQueuedEntryCommand = z.infer<typeof SteerQueuedEntryCommand>;
+
 export const AdviceSeverity = z.enum(['nit', 'concern', 'blocker']);
 export const AdviceCriterionId = z.string().min(1).max(40);
 export type AdviceSeverity = z.infer<typeof AdviceSeverity>;
@@ -143,25 +155,10 @@ export const ResolveApprovalCommand = z.strictObject({
     subjectVersionId: Identifier,
     /** Required when approving a `route` approval, and only then. */
     routeId: Identifier.optional(),
-    /**
-     * How far approving a tool call reaches: `once` (the default) this call only, `run` also every
-     * later call of the Run with the same fingerprint. `run` only approves a tool call.
-     */
-    scope: z.enum(['once', 'run']).optional(),
+    scope: z.enum(['once', 'conversation']).optional(),
   }),
 });
 export type ResolveApprovalCommand = z.infer<typeof ResolveApprovalCommand>;
-
-export const RestartTaskCommand = z.strictObject({
-  ...requiredRevision,
-  type: z.literal('restart_task'),
-  payload: z.strictObject({
-    taskId: Identifier,
-    previousExecutionId: Identifier,
-    instruction: z.string().min(1),
-  }),
-});
-export type RestartTaskCommand = z.infer<typeof RestartTaskCommand>;
 
 export const AnswerExtensionUiCommand = z.strictObject({
   ...requiredRevision,
@@ -212,13 +209,13 @@ export const RunCommand = z.discriminatedUnion('type', [
   AnswerExtensionUiCommand,
   AnswerUserCommand,
   SteerCommand,
+  SteerQueuedEntryCommand,
   SubmitAdviceCommand,
   PauseCommand,
   ResumeCommand,
   CancelCommand,
   PatchCommand,
   ResolveApprovalCommand,
-  RestartTaskCommand,
   SetBreakpointsCommand,
 ]);
 export type RunCommand = z.infer<typeof RunCommand>;

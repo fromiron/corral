@@ -5,6 +5,8 @@ import {
   answeredExtensionNotices,
   Button,
   clipToCodePoints,
+  cn,
+  focusRing,
   InteractionPanel,
   RequestRunContext,
 } from '@corral/react/components';
@@ -245,7 +247,7 @@ export function PendingTray({
       tabIndex={-1}
       // Named for assistive tech; on screen the cards and their place say what this is.
       aria-label={t('neededNow')}
-      className="flex flex-col gap-3 pb-4 outline-none"
+      className={cn('mb-4 flex scroll-my-2 flex-col gap-3 rounded-xl', focusRing)}
     >
       <AnswerDraftTarget.Provider value={sessionId}>
         {entries.map(({ runId, count }) => (

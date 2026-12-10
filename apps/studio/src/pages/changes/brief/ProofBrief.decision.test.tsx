@@ -6,6 +6,7 @@ import { Button } from '@corral/react/components';
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { planFile, resultBundle, wholeCopyPlan } from '../../../workbench/runResult.fixture.ts';
 import {
   BASE,
   briefView,
@@ -44,7 +45,6 @@ function services(brief: ProofBriefView) {
     proofCaptureImageUrl: (_: string, captureId: string) => `/captures/${captureId}.png`,
     captureProofBrief: vi.fn(async () => ({})),
     decisions: vi.fn(async () => [...decisions]),
-    integrations: vi.fn(async () => []),
     decide: vi.fn(
       async (_: string, input: Pick<ReviewDecisionView, 'from' | 'to' | 'decision'>) => {
         decisions.unshift({
@@ -318,17 +318,75 @@ it.each([
   ['an ordinary session', true, session],
   ['a PR review session', false, { ...session, reviewPrOrigin: { number: 128 } } as WorkSession],
 ] as const)(
-  'after approval in %s, offers applying to the original folder: %s',
+  'in %s, offers applying the latest finished run to the source folder with no approval first: %s',
   async (_, applies, own) => {
     fixture.binding = { id: 'binding' };
-    services(briefView());
+    const runResultBundle = vi.fn(async () => resultBundle({ runId: 'run_2' }));
+    Object.assign(services(briefView()), {
+      runResultBundle,
+      wholeCopyPlan: vi.fn(async () => wholeCopyPlan([planFile('src/app.ts')])),
+    });
+    (fixture.services as { transport: unknown }).transport = {
+      listRuns: vi.fn(async () => [
+        {
+          runId: 'run_1',
+          sessionId: 'session',
+          status: 'succeeded',
+          startedAt: '2026-12-01T09:00:00Z',
+        },
+        {
+          runId: 'run_2',
+          sessionId: 'session',
+          status: 'succeeded',
+          startedAt: '2026-12-01T10:00:00Z',
+        },
+        {
+          runId: 'run_9',
+          sessionId: 'other',
+          status: 'succeeded',
+          startedAt: '2026-12-01T11:00:00Z',
+        },
+      ]),
+    };
     const { container } = await render(<ProofBriefPanel session={own} />);
     await settle();
-    await click(button(bar(container), 'Approve these changes'));
-    await settle();
-    expect(textOf(container).includes(messages.Review.integrateHeading)).toBe(applies);
+    const apply = button(container, 'Apply 1 file to the source folder');
+    expect(Boolean(apply)).toBe(applies);
+    if (!applies) return;
+    expect(runResultBundle).toHaveBeenCalledWith('session', 'run_2');
+    expect(isPrimary(apply)).toBe(true);
+    expect(isPrimary(button(bar(container), 'Approve these changes'))).toBe(false);
   },
 );
+
+it('with no finished run, offers applying the whole worktree, held while a run is going', async () => {
+  fixture.binding = { id: 'binding' };
+  const runResultBundle = vi.fn(async () => resultBundle({ runId: 'run_1' }));
+  const plan = vi.fn(async () => ({
+    ...wholeCopyPlan([planFile('src/app.ts')]),
+    scope: { kind: 'whole_copy' as const },
+  }));
+  Object.assign(services(briefView()), {
+    runResultBundle,
+    wholeCopyPlan: plan,
+    integrations: vi.fn(async () => []),
+  });
+  (fixture.services as { transport: unknown }).transport = {
+    listRuns: vi.fn(async () => [
+      {
+        runId: 'run_1',
+        sessionId: 'session',
+        status: 'running',
+        startedAt: '2026-12-01T09:00:00Z',
+      },
+    ]),
+  };
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  await settle();
+  expect(plan).toHaveBeenCalledWith('session', undefined);
+  expect(runResultBundle).not.toHaveBeenCalled();
+  expect(button(container, 'Apply 1 file to the source folder')?.disabled).toBe(true);
+});
 
 it('says a review session’s decision stays in Corral, in words and not behind an info button', async () => {
   services(briefView());

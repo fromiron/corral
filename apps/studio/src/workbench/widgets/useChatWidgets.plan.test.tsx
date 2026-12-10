@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { ComposerActivity } from '../session/ComposerActivity.tsx';
+import { ContextDetail } from './ChatWidgets.tsx';
 import { type ChatWidgetModel, ChatWidgetProvider, useChatWidget } from './useChatWidgets.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -108,8 +109,9 @@ async function settle(done: () => boolean) {
   for (let tick = 0; tick < 100 && !done(); tick++)
     await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
 }
-function Probe() {
+function Probe({ detail }: { detail: boolean }) {
   seen = useChatWidget();
+  if (detail && seen) return <ContextDetail model={seen} />;
   return (
     <ComposerActivity
       sessionId="session_plan"
@@ -124,7 +126,7 @@ function Probe() {
   );
 }
 
-async function mount(live: boolean) {
+async function mount(live: boolean, detail = false) {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -142,7 +144,7 @@ async function mount(live: boolean) {
             live={isLive}
             runIds={['run_plan']}
           >
-            <Probe />
+            <Probe detail={detail} />
           </ChatWidgetProvider>
         </IntlProvider>,
       ),
@@ -162,6 +164,29 @@ function services(store: ReturnType<typeof runStore>) {
     mode: 'server',
   };
 }
+
+it('reads a stale manual compaction from the live receipt as guidance within the context detail', async () => {
+  const p = await projection('running');
+  p.mode = 'live';
+  fixture.services = services(
+    runStore({
+      runId: p.runId,
+      projection: p,
+      sendCommand: async () => ({
+        error: { code: 'TARGET_TERMINAL', reason: 'stale_attempt', message: 'TARGET_TERMINAL' },
+      }),
+    }),
+  );
+  const view = await mount(true, true);
+  const request = [...view.container.querySelectorAll('button')].find((item) =>
+    item.textContent?.includes(messages.RunStatus.compactRequest),
+  );
+  expect(request).toBeTruthy();
+  await act(async () => request!.click());
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'The run changed. Try again.',
+  );
+});
 
 it('shows no plan chip, and never a load error, for an ended run whose plan body was released', async () => {
   fixture.archived = await projection('succeeded');

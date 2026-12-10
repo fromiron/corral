@@ -1,4 +1,5 @@
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import { useFailureText } from '@corral/react';
 
 import {
   Button,
@@ -55,8 +56,10 @@ import {
 } from './shortcutBindings.ts';
 import {
   effectiveShortcuts,
+  isRegionKey,
   LOCAL_KEYS,
   passesTyping,
+  pressedKey,
   SHORTCUTS,
   type ShortcutId,
   shortcutFor,
@@ -74,18 +77,16 @@ import {
   settingsInteractionBlocked,
   useSettingsNavigation,
 } from './workbench/navigation.ts';
-import { deviceStorage, readSeenMemory } from './workbench/panel/memory.ts';
 import { usePreferences } from './workbench/preferences.ts';
 import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
+import { cycleRegion } from './workbench/regionFocus.ts';
 import { loadRunIdentities, runIdentity, runIdentityText } from './workbench/runIdentity.ts';
 import { SessionSearchDialog } from './workbench/SessionSearchDialog.tsx';
 import { useSettingsSectionLabel } from './workbench/SettingsNavigation.tsx';
+import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
 
 const recentUse = (session: WorkSession) =>
-  Math.max(
-    Date.parse(session.updatedAt) || 0,
-    Date.parse(readSeenMemory(deviceStorage(), session.sessionId)?.openedAt ?? '') || 0,
-  );
+  Math.max(Date.parse(session.updatedAt) || 0, Date.parse(session.readState?.openedAt ?? '') || 0);
 
 /**
  * Global shortcuts and window commands are held back while settings hold the screen or a modal
@@ -180,8 +181,21 @@ export function CommandLayer({
         close();
         return;
       }
+      if (isRegionKey(event)) {
+        if (!palette && !help && cycleRegion(event.shiftKey ? -1 : 1)) event.preventDefault();
+        return;
+      }
       const hit = shortcutFor(event);
       if (typing(event) && !(hit && passesTyping(hit.id, event.target as Element | null))) return;
+      if (hit?.id === 'search.conversation') {
+        const target = event.target;
+        if (
+          !(target instanceof Element) ||
+          (target !== document.body &&
+            !target.closest('[data-chat-view], [data-conversation-find]'))
+        )
+          return;
+      }
       if (hit?.id === 'palette') {
         event.preventDefault();
         if (palette) close();
@@ -356,6 +370,12 @@ function useGlobalCommands(showHelp: () => void) {
       shortcut: shortcutLabel('settings'),
       run: () => navigate(navigation.link('general')),
     },
+    {
+      id: 'settings:change-theme',
+      title: t('changeTheme'),
+      group: t('groups.settings'),
+      run: () => navigate(navigation.link('general', navigation.projectId, 'row:theme')),
+    },
     // Every settings section is found by its name and opens in the settings dialog (#92).
     ...SETTINGS_GROUPS.flatMap((group) =>
       group.items.map(
@@ -426,6 +446,7 @@ export function Palette({
 }) {
   const navigation = useSettingsNavigation();
   const t = useTranslations('CommandPalette');
+  const failureText = useFailureText();
   const tp = useTranslations('Projects');
   const ts = useTranslations('SessionSearch');
   const ti = useTranslations('RunIdentity');
@@ -712,7 +733,7 @@ export function Palette({
     try {
       await openPrReview(automation, navigate, projectId, number, onClose);
     } catch (failure) {
-      setReviewOpening({ number, failure: prReviewFailure(failure, number, t) });
+      setReviewOpening({ number, failure: prReviewFailure(failure, number, t, failureText) });
     }
   };
   const reviewPending = reviewOpening !== null && reviewOpening.failure === null;
@@ -900,9 +921,13 @@ const LABEL: Record<ShortcutId, string> = {
   help: 'help',
   'session.new': 'sessionNew',
   'session.jump': 'sessionJump',
+  'session.previous': 'sessionPrevious',
+  'session.next': 'sessionNext',
   'view.sidebar': 'viewSidebar',
   'view.panel': 'viewPanel',
   'view.dock': 'viewDock',
+  'search.contents': 'findProject',
+  'search.conversation': 'findConversation',
   'composer.focus': 'composerFocus',
   settings: 'settings',
   'nav.back': 'navBack',
@@ -912,12 +937,16 @@ const LABEL: Record<ShortcutId, string> = {
   'browser.annotate': 'browserAnnotate',
 };
 
-/** Every shortcut that works here, from the one table the key handler uses. */
+export { LABEL as shortcutSettingsLabels };
 export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   useShortcutBindings();
+  const target = useSettingsRowTarget();
   const [capture, setCapture] = useState<ShortcutId | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const keep = useRef<HTMLButtonElement>(null);
   const t = useTranslations('Shortcuts');
+  const changed = Object.keys(readShortcutBindings()).length;
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('corral:shortcut-context', { detail: { capture } }));
     return () => {
@@ -940,7 +969,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
         ? 'Digit'
         : /^Key[A-Z]$/.test(event.code)
           ? event.code.slice(3).toLowerCase()
-          : event.key.toLowerCase();
+          : pressedKey(event, { alt: event.altKey, shift: event.shiftKey }).toLowerCase();
     const chord = {
       key,
       mod: mac ? event.metaKey : event.ctrlKey,
@@ -965,8 +994,12 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   };
   const { sendKey } = usePreferences();
   const sessionIds = new Set([
+    'search.contents',
+    'search.conversation',
     'session.new',
     'session.jump',
+    'session.previous',
+    'session.next',
     'run.stop',
     'reply.quote',
     'browser.annotate',
@@ -974,14 +1007,27 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
   const commands = (session: boolean): [string, string, ShortcutId?][] =>
     SHORTCUTS.flatMap((s) => {
       const keys = shortcutLabel(s.id);
-      return keys && sessionIds.has(s.id) === session
-        ? [[t(LABEL[s.id] as 'palette'), keys, s.id]]
+      const configurable = Boolean(desktop) || s.web !== null;
+      return (keys || (editable && configurable)) && sessionIds.has(s.id) === session
+        ? [[t(LABEL[s.id] as 'palette'), keys ?? '', s.id]]
         : [];
     });
-  const local = (ids: string[]): [string, string][] =>
-    LOCAL_KEYS.filter((k) => ids.includes(k.id)).map((k) => [t(k.id), k.keys(sendKey === 'enter')]);
+  const local = (ids: string[]): [string, string, undefined, string][] =>
+    LOCAL_KEYS.filter((k) => ids.includes(k.id)).map((k) => [
+      t(k.id),
+      k.keys(sendKey === 'enter'),
+      undefined,
+      k.id,
+    ]);
   const groups = [
-    { id: 'app', rows: [...commands(false), [t('helpKey'), '?'], ...local(['close'])] },
+    {
+      id: 'app',
+      rows: [
+        ...commands(false),
+        [t('helpKey'), '?', undefined, 'helpKey'],
+        ...local(['regionNext', 'regionPrevious', 'close']),
+      ],
+    },
     { id: 'session', rows: commands(true) },
     {
       id: 'composer',
@@ -1003,23 +1049,42 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       {editable ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-ui text-muted-foreground">{t('editHint')}</p>
-          <Button
-            variant="ghost"
-            size="compact"
-            onClick={() => {
-              try {
-                writeShortcutBindings({});
-                setCapture(null);
-                setError(null);
-              } catch {
-                setError(t('saveFailed'));
-              }
-            }}
-          >
-            {t('reset')}
-          </Button>
+          {changed ? (
+            <Button variant="ghost" size="compact" onClick={() => setResetting(true)}>
+              {t('reset')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
+      <Dialog open={resetting} onOpenChange={setResetting}>
+        <DialogContent
+          initialFocus={keep}
+          showCloseButton={false}
+          className="flex flex-col gap-4 p-6"
+        >
+          <DialogTitle>{t('resetConfirm.title', { count: changed })}</DialogTitle>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button ref={keep} variant="secondary" onClick={() => setResetting(false)}>
+              {t('resetConfirm.keep')}
+            </Button>
+            <Button
+              tone="warning"
+              onClick={() => {
+                setResetting(false);
+                try {
+                  writeShortcutBindings({});
+                  setCapture(null);
+                  setError(null);
+                } catch {
+                  setError(t('saveFailed'));
+                }
+              }}
+            >
+              {t('resetConfirm.reset')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
       {error ? (
         <p role="alert" className="text-ui text-danger">
           {error}
@@ -1033,18 +1098,42 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
           >
             {t(`groups.${group.id}`)}
           </h3>
-          <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5">
-            {group.rows.map(([what, keys, id]) => (
-              <div key={what} className="contents">
+          <dl className="grid gap-y-1.5">
+            {group.rows.map(([what, keys, id, localId]) => (
+              <div
+                key={what}
+                {...(editable ? target(`shortcut:${id ?? localId}`) : {})}
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6"
+              >
                 <dt className="text-ui">{what}</dt>
-                <dd className="text-right">
+                <dd className="flex items-center justify-end gap-1">
+                  {editable && id && keys ? (
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      aria-label={t('unbindNamed', { command: what })}
+                      onClick={(event) => {
+                        try {
+                          const editor = event.currentTarget.nextElementSibling;
+                          writeShortcutBindings({ ...readShortcutBindings(), [id]: null });
+                          if (editor instanceof HTMLButtonElement) editor.focus();
+                          setCapture(null);
+                          setError(null);
+                        } catch {
+                          setError(t('saveFailed'));
+                        }
+                      }}
+                    >
+                      {t('unbind')}
+                    </Button>
+                  ) : null}
                   {editable && id ? (
                     <Button
                       variant="ghost"
                       size="compact"
                       aria-label={t('edit', {
                         command: what,
-                        keys: capture === id ? t('capture') : keys,
+                        keys: capture === id ? t('capture') : keys || t('unbound'),
                       })}
                       aria-pressed={capture === id}
                       data-shortcut-capture={capture === id ? 'true' : undefined}
@@ -1057,7 +1146,13 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
                         capture === id ? (event) => record(event, id as ShortcutId) : undefined
                       }
                     >
-                      {capture === id ? <Kbd>{t('capture')}</Kbd> : <ShortcutKeys label={keys} />}
+                      {capture === id ? (
+                        <Kbd>{t('capture')}</Kbd>
+                      ) : keys ? (
+                        <ShortcutKeys label={keys} />
+                      ) : (
+                        t('unbound')
+                      )}
                     </Button>
                   ) : (
                     <span className="inline-flex h-7 items-center px-3">

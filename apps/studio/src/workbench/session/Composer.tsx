@@ -1,4 +1,5 @@
-import { ApiError } from '@corral/client';
+import { ApiError, parseGoalCommand } from '@corral/client';
+import type { ConversationBranchDraft } from '@corral/contracts';
 import {
   type AutoModelChoice,
   type GitHubPinDeniedReason,
@@ -18,7 +19,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
-import { Archive, CircleHelp } from '@corral/react/icons';
+import { Archive, CircleHelp, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
   type ClipboardEvent,
@@ -44,6 +45,7 @@ import { sessionRunMode } from '../autoChoice.ts';
 import { usePublishComposerAnnotate } from '../browser/annotate.tsx';
 import { noteNumber } from '../browser/noteChips.ts';
 import { ComposerSurface } from '../ComposerSurface.tsx';
+import { ConversationGrantsDialog } from '../ConversationGrants.tsx';
 import type { SendChoice, SendKeyRole } from '../composerIntent.ts';
 import {
   hasPin,
@@ -59,7 +61,10 @@ import {
   valueCommand,
   withoutMentions,
 } from '../composerMenu.ts';
+import { useConversationPermission, useGrantList } from '../conversationPermission.ts';
+import { useComposerSources } from '../conversationToolsData.ts';
 import type { FileReference } from '../FilePanel.tsx';
+import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
 import { usePreferences } from '../preferences.ts';
 import {
@@ -72,6 +77,7 @@ import {
 import {
   clearSentComposerDraft,
   composerDraftRevision,
+  hasComposerDraftHistory,
   isComposerDraftChangedElsewhere,
   readComposerDraft,
   storeComposerDraft,
@@ -135,9 +141,12 @@ import {
 import { useComposerDraft, useFileReference } from './composer/useComposerDraft.ts';
 import { useComposerIntent } from './composer/useIntent.ts';
 import { useSteerTargets } from './composer/useRunState.ts';
+import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
 import { useSettledAppearance } from './settle.ts';
 import { useActiveExecutionCount, useCommandSending } from './useActivity.ts';
+
+const GOAL_COMMAND = 'composer:goal';
 
 /**
  * The composer (features/composer-flow.md "화면 틀"): one component for a conversation and a
@@ -163,6 +172,7 @@ const GITHUB_PIN_REASONS: readonly GitHubPinDeniedReason[] = [
 ];
 
 function SessionComposer({
+  branchDraft,
   session,
   team,
   corrals,
@@ -173,6 +183,7 @@ function SessionComposer({
   queued,
   onChange,
   onSent,
+  onGoalShown,
   onRunStarted,
   reference,
   onReferenceUsed,
@@ -182,6 +193,7 @@ function SessionComposer({
   folder = UNKNOWN_FOLDER,
   onFolderAction,
 }: {
+  branchDraft?: ConversationBranchDraft;
   session: WorkSession;
   team: CorralSummary | null;
   corrals: CorralSummary[];
@@ -195,6 +207,7 @@ function SessionComposer({
   onChange: () => void;
   /** The person sent. The conversation follows the end again. */
   onSent?: () => void;
+  onGoalShown?: () => void;
   onRunStarted?: (runId: string) => void;
   reference: FileReference | null;
   onReferenceUsed: () => void;
@@ -215,6 +228,7 @@ function SessionComposer({
   useShortcutBindings();
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
+  const tGoal = useTranslations('Goal');
   const format = useFormatter();
   const destinationId = useId();
   const tr = useTranslations('Reins');
@@ -228,9 +242,13 @@ function SessionComposer({
   const router = useRouter();
   const invalidate = () => router.invalidate();
   // UX-02: the draft comes back with its intent, target and exact references.
+  const [seenBranch, setSeenBranch] = useState<string | null>(null);
   const [restored] = useState(() => readComposerDraft(session.sessionId));
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const textFiles = useRef<HTMLInputElement>(null);
+  const outerDrop = useContext(FileDropContext);
+  const ownDrop = useFileDropArea();
+  const drop = outerDrop ?? ownDrop.drop;
   const imageFiles = useRef<HTMLInputElement>(null);
   const autoSaving = useRef(false);
   const mounted = useRef(true);
@@ -332,6 +350,7 @@ function SessionComposer({
   );
   // a follow-up carries the session's turns through the newest ended run.
   const lastEnded = runs.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status)) ?? null;
+  const sources = useComposerSources(session.sessionId);
   const searchMentions = useMentionSearch({
     projectId: session.projectId,
     sessionId: session.sessionId,
@@ -351,13 +370,27 @@ function SessionComposer({
   // An interrupt the runtime could not deliver was read at the next request instead.
   const [lowered, setLowered] = useState(false);
 
-  const { targets, lead, ready, ended, targetNames } = useSteerTargets(ownActive, restored);
+  const {
+    targets,
+    lead,
+    ready,
+    ended,
+    targetNames,
+    projection: steerProjection,
+  } = useSteerTargets(ownActive, restored);
   // Once the run's own record says it ended, the composer is idle at once, before the run list
   // says so: a send is a new request that carries the conversation through that run.
   const going = ended ? null : ownActive;
   const waitingOn = ended && active?.runId === ownActive?.runId ? null : active;
   const throughRunId = (ended ? ownActive?.runId : lastEnded?.runId) ?? null;
   const worktreeChosen = folder.access === 'direct' && folder.git && workPlace === 'worktree';
+  const permission = useConversationPermission(session.sessionId, {
+    plannedWorktree: Boolean(worktreeChosen),
+    simulated: services.mode === 'browser',
+  });
+  const grants = useGrantList(session.sessionId);
+  const [grantsOpen, setGrantsOpen] = useState(false);
+  const grantsFrom = useRef<HTMLElement | null>(null);
   const admits = (sendIntent: SessionIntent) =>
     !going &&
     (sendIntent === 'next' || sendIntent === 'queue') &&
@@ -367,12 +400,25 @@ function SessionComposer({
     team,
     runs,
     restored,
+    branchDraft,
     busy,
     input,
     targetLabel: (id) => targetNames.current.get(id) ?? null,
     onEditRequest: () => setRefusal(null),
   });
-  const { text, permissionMode, setPermissionMode, attachments, setAttachments } = draft;
+  if (branchDraft && seenBranch !== branchDraft.sessionId) {
+    setSeenBranch(branchDraft.sessionId);
+    if (
+      branchDraft.composer &&
+      session.entries.length === 0 &&
+      !hasComposerDraftHistory(session.sessionId)
+    ) {
+      draft.restoreBranch(branchDraft.composer);
+      if (branchDraft.composer.unavailableReferences?.length)
+        setNotice(tc('branchInputsUnavailable'));
+    }
+  }
+  const { text, attachments, setAttachments } = draft;
   const { images, picked, setPicked, missing } = draft;
   const {
     situation,
@@ -400,6 +446,21 @@ function SessionComposer({
   const { references, chips, missingChips } = draft;
   // Whether a send of this intent can go now, and why not. Until the run's record is read the
   // send key's target is unknown; only an explicit next request goes meanwhile.
+  const queueTarget = targets.some((item) => item.id === steerTarget)
+    ? steerProjection?.executions[steerTarget ?? '']
+    : null;
+  const promotion = useSendQueuedNow(
+    session,
+    mode === 'server' ? (ownActive?.runId ?? null) : null,
+    queueTarget &&
+      steerProjection?.tasks[queueTarget.taskId]?.activeExecutionId === queueTarget.executionId
+      ? queueTarget
+      : null,
+    () => {
+      void invalidate().catch(onChange);
+    },
+    setNotice,
+  );
   const availableFor = (sendIntent: typeof intent, explicitQueue = false) =>
     composerAvailability({
       intent: sendIntent,
@@ -454,7 +515,7 @@ function SessionComposer({
   const send = async (pick: { role: SendKeyRole } | { choice: SendChoice }, readOnly = false) => {
     if (pinning) return;
     const typed = valueCommand(text, slashCommands);
-    if (typed) {
+    if (typed && typed.command.id !== GOAL_COMMAND) {
       if (typed.command.disabled) return busy ? undefined : setNotice(typed.command.hint ?? null);
       if (!typed.command.multiline) onText('');
       return void typed.command.run(typed.value);
@@ -463,21 +524,35 @@ function SessionComposer({
     const body = text.trim();
     const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
     const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
+    const typedGoal =
+      services.mode === 'server'
+        ? parseGoalCommand(body, [...references, ...attachments, ...images])
+        : null;
+    const goalControl = typedGoal?.kind === 'show' || typedGoal?.kind === 'clear';
+    const goal = goalControl || how.intent === 'next' ? typedGoal : null;
+    if (typedGoal && !goal) return busy ? undefined : setNotice(tGoal('newRequestOnly'));
     const now = availableFor(how.intent, explicitQueue);
-    if (!body || busy || admission.busy || autoSaving.current || now.unavailable) {
+    if (
+      !body ||
+      busy ||
+      admission.busy ||
+      autoSaving.current ||
+      (!goalControl && now.unavailable)
+    ) {
       if (body && (now.autoBlocked || now.notReady.length)) connectModel.current?.focus();
       return;
     }
     // Whether the advisor rides along is not known: the session is read first, or nothing goes.
-    if (advisorUnknown && !(await recheckAdvisor())) {
+    if (!goalControl && advisorUnknown && !(await recheckAdvisor())) {
       if (mounted.current) setError(tc('advisor.unconfirmedSend'));
       return;
     }
     onSent?.();
+    permission.dismissFailure();
     lastPick.current = pick;
     setLowered(false);
     const revision = draft.submit();
-    if (readOnly || admits(how.intent)) {
+    if (!goalControl && (readOnly || admits(how.intent))) {
       setBusy(true);
       const ready = readOnly ? await admission.dropCopy() : await admission.admit();
       if (!mounted.current) return;
@@ -485,6 +560,8 @@ function SessionComposer({
       if (!ready) return;
       if (readOnly) setWorkPlace('direct');
     }
+    const remembered = await permission.remembered();
+    if (!mounted.current) return;
     const outcome = await sendRequest(
       {
         ...startDeps,
@@ -497,18 +574,25 @@ function SessionComposer({
       },
       {
         body,
-        intent: how.intent,
+        intent: goalControl ? 'next' : how.intent,
         delivery: how.delivery,
         steerTarget,
         references,
         attachments,
         images,
-        permissionMode,
+        permissionMode: how.intent === 'queue' ? (remembered ?? undefined) : undefined,
+        ...(draft.skill
+          ? { invokedSkill: { resourceHash: draft.skill.resourceHash, entry: draft.skill.entry } }
+          : {}),
         revision,
       },
     );
     if (!mounted.current) return;
     setLowered(outcome.lowered);
+    if (goal?.kind === 'show') {
+      if (session.goal) onGoalShown?.();
+      else setNotice(tGoal('none'));
+    }
     if (outcome.startedRunId) onRunStarted?.(outcome.startedRunId);
   };
 
@@ -528,7 +612,6 @@ function SessionComposer({
     unavailable: (sendIntent, explicitQueue) =>
       Boolean(availableFor(sendIntent, explicitQueue).unavailable) || admits(sendIntent),
     steerTarget: () => steerTarget,
-    permissionMode: () => permissionMode,
     advisorConfirmed: async () => !advisorUnknown || (await recheckAdvisor()),
     refusalText: (kind) => tRefusal(kind),
     advisorUnconfirmed: tc('advisor.unconfirmedSend'),
@@ -558,6 +641,7 @@ function SessionComposer({
         imagesNow,
         markers,
       }),
+      attachScreenshot: async (file) => Boolean(await drop.intake.current?.([file])),
       sendNote: notes.sendNote,
       forgetNote: notes.forgetNote,
       addNote: collector.addNote,
@@ -674,9 +758,10 @@ function SessionComposer({
       : tc(`destination.${intent}`);
   // What Send does now, said where it is pressed (#89); its name stays Send.
   // While no role can take an instruction, why is said on Send, not on the tool line.
-  const sendMeaning = noTargetReason({ situation, target: steerTarget || null, loading })
-    ? `${tc(`sendAs.${sendKeys.send}`)} · ${tc('targetNone')}`
-    : tc(`sendAs.${sendKeys.send}`);
+  const sendMeaning =
+    !draft.skill && noTargetReason({ situation, target: steerTarget || null, loading })
+      ? `${tc(`sendAs.${sendKeys.send}`)} · ${tc('targetNone')}`
+      : tc(`sendAs.${sendKeys.send}`);
   const attachBusy = busy || draft.attachmentsBusy || draft.imagesBusy;
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
@@ -686,8 +771,16 @@ function SessionComposer({
       inlinePasteKeyAt.current !== null && performance.now() - inlinePasteKeyAt.current < 1000;
     inlinePasteKeyAt.current = null;
     setPasteStatus(null);
-    if (fromInlineKey || pasteStatus === 'inline') return;
     const pasted = event.clipboardData.getData('text/plain');
+    const pastedFiles = [...(event.clipboardData.files ?? [])];
+    const richText =
+      Boolean(pasted) && [...(event.clipboardData.types ?? [])].includes('text/html');
+    if (pastedFiles.length && !richText) {
+      event.preventDefault();
+      drop.intake.current?.(pastedFiles, true);
+      return;
+    }
+    if (fromInlineKey || pasteStatus === 'inline') return;
     if (!pasted) return;
     const field = event.currentTarget;
     const replaced = field.selectionEnd - field.selectionStart;
@@ -1022,6 +1115,21 @@ function SessionComposer({
       hint: tc('stash.empty'),
       run: (value) => void stashText(value ?? ''),
     },
+    ...(services.mode === 'server'
+      ? [
+          {
+            id: GOAL_COMMAND,
+            title: tGoal('command'),
+            group: tc('groupRequest'),
+            slash: 'goal',
+            icon: Target,
+            keywords: ['goal', '목표'],
+            takesValue: true,
+            multiline: true,
+            run: (value?: string) => onText(value ? `/goal ${value}` : '/goal '),
+          },
+        ]
+      : []),
   ];
   useRegisterCommands('composer-context', contextCommands);
   useRegisterCommands(
@@ -1069,8 +1177,20 @@ function SessionComposer({
     modelOpen: autoModelOpen,
     onModelOpenChange: setAutoModelOpen,
     onAutoChange: (value: AutoModelChoice) => void updateAuto(value),
-    permissionMode,
-    onPermissionMode: setPermissionMode,
+    permission,
+    grantCount: grants.grants?.length ?? 0,
+    onPermissionOpen: () => {
+      permission.dismissFailure();
+      grants.load();
+    },
+    ...(services.mode === 'browser'
+      ? {}
+      : {
+          onOpenGrants: (from: HTMLElement | null) => {
+            grantsFrom.current = from;
+            setGrantsOpen(true);
+          },
+        }),
   };
   // The send target adapter: the join target, and what each key sends to it.
   const joinTarget: SendTarget = {
@@ -1123,12 +1243,16 @@ function SessionComposer({
         keys.onKeyDown(event);
       }}
       onPaste={onPaste}
+      dropping={drop.dragging}
+      {...(outerDrop ? {} : { dropHandlers: ownDrop.handlers })}
       sendKey={prefs.sendKey}
       sendLabel={t('send')}
       target={joinTarget}
       menus={{
         commands: slashCommands,
         searchMentions,
+        sources,
+        onSkill: draft.setSkill,
         onMention: (item) => {
           const selected = selectMention(item, picked);
           setPicked((list) =>
@@ -1181,6 +1305,8 @@ function SessionComposer({
             draft={draft}
             imageFiles={imageFiles}
             textFiles={textFiles}
+            intake={drop.intake}
+            dropping={drop.dragging}
             busy={busy}
             destinationId={destinationId}
             destination={destination}
@@ -1219,6 +1345,11 @@ function SessionComposer({
           folder={folder}
           place={going ? 'direct' : workPlace}
           placeDisabled={busy || Boolean(going)}
+          baseChoice={{
+            projectId: session.projectId,
+            ref: admission.baseRef,
+            onChange: admission.chooseBase,
+          }}
           onPlace={(value) => {
             setWorkPlace(value);
             admission.clear();
@@ -1238,7 +1369,7 @@ function SessionComposer({
               teamMode={teamMode}
               corrals={corrals}
               isAuto={isAuto}
-              policyChosen={permissionMode !== undefined}
+              policyChosen={permission.chosen}
               disabled={busy}
               open={teamOpen}
               onOpenChange={setTeamOpen}
@@ -1284,7 +1415,7 @@ function SessionComposer({
                 )}
                 profiles={profiles}
                 preferred={autoChoice.modelProfile}
-                permissionMode={permissionMode}
+                permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}
                 disabled={attachBusy}
               />
             ) : null}
@@ -1352,6 +1483,7 @@ function SessionComposer({
             onAutoStartChange={(value) => void updateAutoStart(value)}
             running={Boolean(active)}
             startDisabled={busy || savedRequestUnavailable}
+            promotion={promotion}
             onStart={(entry) => void queue.start(entry)}
             onEdit={(entry) => void queue.edit(entry)}
             onRemove={(entry) => void queue.remove(entry)}
@@ -1379,7 +1511,11 @@ function SessionComposer({
         runs={runs}
         liveUnavailable={liveUnavailable}
         reasoningBlocked={reasoningBlocked}
-        error={error}
+        error={
+          permission.failed
+            ? [error, tc('permissionMode.saveFailed')].filter(Boolean).join(' · ')
+            : error
+        }
         notice={notice}
       />
       {lowered ? (
@@ -1409,6 +1545,13 @@ function SessionComposer({
         autoModel={autoProfile?.label ?? autoChoice.modelProfile}
         sessionId={session.sessionId}
         serverMode={mode === 'server'}
+      />
+      <ConversationGrantsDialog
+        open={grantsOpen}
+        onOpenChange={setGrantsOpen}
+        returnTo={grantsFrom}
+        store={grants}
+        runNumber={runNumber}
       />
       <StopRunDialog
         open={confirmStop && !conversationInoperable}

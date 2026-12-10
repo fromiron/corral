@@ -6,6 +6,7 @@ import {
   type AnswerHost,
   AnswerHostContext,
   Button,
+  RunNumberContext,
   SidePanelFrame,
   type TabsClosableHandle,
   Tooltip,
@@ -29,17 +30,16 @@ import { sessionRoute } from '../../router.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
 import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
+import {
+  useConversationVisit,
+  useMeetingAnswersRead,
+} from '../../workbench/useConversationSignals.ts';
 
 export type { SessionPanel } from '../../workbench/panels/registry.ts';
 export { Composer } from '../../workbench/session/Composer.tsx';
 
 import { useServices } from '../../services.tsx';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
-import {
-  AdviceArrival,
-  type AdviceRequest,
-  useAdviceArrivalRequest,
-} from '../../workbench/adviceArrival.ts';
 import { openAnswerFile } from '../../workbench/answerHost.ts';
 import {
   BrowserAnnotateProvider,
@@ -77,6 +77,7 @@ import {
   watchLivePreviews,
 } from '../../workbench/livePreviews.tsx';
 import { ProblemsPanel } from '../../workbench/ProblemsPanel.tsx';
+import { ProjectContentSearchDialog } from '../../workbench/ProjectContentSearchDialog.tsx';
 import { watchFirstDelegation } from '../../workbench/panel/firstDelegation.ts';
 import { deviceStorage, selfOpenDeclined } from '../../workbench/panel/memory.ts';
 import {
@@ -255,21 +256,26 @@ function useCurrentCopy(sessionId: string) {
 
 export function SessionPage() {
   const { session } = sessionRoute.useLoaderData();
+  const { workspaces, repository } = useServices();
+  const markRead = useConversationVisit(workspaces, session.sessionId);
+  const noteAnswers = useMeetingAnswersRead(repository, session.sessionId, markRead);
+  const latestCompletion = session.readState?.latestRunId ?? null;
   useEffect(() => {
+    markRead(latestCompletion);
     const previousTitle = document.title;
     document.title = `${session.title} · Corral Studio`;
     return () => {
       document.title = previousTitle;
     };
-  }, [session.title]);
+  }, [session.title, latestCompletion, markRead]);
   return session.meeting ? (
-    <MeetingPage key={session.sessionId} session={session} />
+    <MeetingPage key={session.sessionId} session={session} onDisplayedAnswers={noteAnswers} />
   ) : (
-    <WorkSessionPage />
+    <WorkSessionPage markRead={markRead} />
   );
 }
 
-function WorkSessionPage() {
+function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null) => void }) {
   const services = useServices();
   const documents =
     services.mode === 'server' && services.workspaces
@@ -283,6 +289,7 @@ function WorkSessionPage() {
     search.run,
     session.revision,
     session.entries,
+    session.goalRevision,
   );
   useEffect(() => setCurrentProject(session.projectId), [session.projectId]);
   const team = corrals.find((c) => c.corralId === session.corralId) ?? null;
@@ -298,6 +305,10 @@ function WorkSessionPage() {
   // The conversation's runs, oldest first, once a listing asked since entering it answered; kept
   // while later listings (asked for another run) are on their way.
   const runIdsKey = runs.map((run) => run.runId).join(',');
+  const runNumber = useMemo(() => {
+    const ids = runIdsKey.split(',');
+    return (runId: string) => ids.indexOf(runId) + 1 || null;
+  }, [runIdsKey]);
   const [latched, setLatched] = useState<{ sessionId: string; ids: string[] } | null>(null);
   useEffect(() => {
     if (!listed) return;
@@ -316,10 +327,11 @@ function WorkSessionPage() {
   );
   const newestEndedLive = useSyncExternalStore(subscribeNewest, () => {
     const status = newestStore?.getState().projection?.status;
-    return Boolean(status && TERMINAL_RUN_STATUSES.has(status));
+    return status === 'succeeded' || status === 'failed';
   });
   const endedRun =
-    newestRun && (TERMINAL_RUN_STATUSES.has(newestRun.status) || newestEndedLive)
+    newestRun &&
+    (newestRun.status === 'succeeded' || newestRun.status === 'failed' || newestEndedLive)
       ? newestRun.runId
       : null;
 
@@ -330,7 +342,6 @@ function WorkSessionPage() {
   const [rememberedWidth, setRememberedWidth] = useState(() => readPanelWidth(deviceStorage()));
 
   const [tray] = useState(createPendingTrayStore);
-  const [adviceRequest, setAdviceRequest] = useState<AdviceRequest | null>(null);
   // The conversation's terminals, read once on entry (features/session-panel.md 터미널 탭).
   const terminals =
     services.mode === 'server' && services.terminals ? terminalStore(services.terminals) : null;
@@ -378,6 +389,8 @@ function WorkSessionPage() {
     folder: Boolean(binding) || Boolean(folderFailed),
     runIds,
     endedRun,
+    readState: session.readState,
+    markRead,
     paddock: Boolean(terminals && terminalList.value?.list?.target),
     plan: Boolean(session.criteria?.length),
     terminalIds: terminalList.answer.kind === 'answered' ? terminalList.answer.ids : null,
@@ -390,10 +403,6 @@ function WorkSessionPage() {
     onEnter: forgetTreeState,
     onBringForward: (arrived) => {
       if (arrived.respond) revealPendingTray(tray, session.sessionId, arrived.run);
-      // The frame consumes `advice` from the address as it brings the conversation forward: the
-      // arrival is taken from here, never from a later read of the address.
-      const runId = arrived.advice;
-      if (runId) setAdviceRequest((previous) => ({ runId, n: (previous?.n ?? 0) + 1 }));
     },
     // A link that opens or selects a tab is an opening way: the focus goes as open() sends it,
     // and closing the panel gives it back to the link. A link inside the panel opens no panel and
@@ -956,9 +965,6 @@ function WorkSessionPage() {
     }),
     [tray, session.sessionId, frame.dispatch],
   );
-  // A link to read an advice: the frame brings the conversation forward and lets the request go
-  // from the address; the run's row holding it takes the arrival.
-  const adviceArrival = useAdviceArrivalRequest(adviceRequest);
   const runStatus = runStatusOf(runs);
   const routeStop = () => {
     const route = stopCommandRoute(state, runStatus, active?.runId ?? null);
@@ -1033,7 +1039,7 @@ function WorkSessionPage() {
       return true;
     }
     setLimited(null);
-    if (range && !original) setReveal({ sessionId: session.sessionId, key, range });
+    if (range) setReveal({ sessionId: session.sessionId, key, range: { ...range } });
     open(
       { panel: 'document', file: path, ...(original ? { target: 'original' as const } : {}) },
       'way',
@@ -1244,6 +1250,11 @@ function WorkSessionPage() {
           projectId={session.projectId}
           sessionId={session.sessionId}
           path={tab.path}
+          reveal={
+            reveal?.sessionId === session.sessionId && reveal.key === tabKey(tab)
+              ? reveal.range
+              : undefined
+          }
           noCopy={copyNow.known && !copyNow.copy}
           onReference={handleReference}
         />
@@ -1389,237 +1400,247 @@ function WorkSessionPage() {
     <OpenTerminalContext.Provider
       value={(terminalId) => open({ panel: 'terminal', terminal: terminalId })}
     >
-      {dockArea.endDialog}
-      <SessionActions
-        session={session}
-        corrals={corrals}
-        team={team}
-        // No changes chip in the bar: changes are reached by the activity bar's chip and the 변경 tab.
-        changes={null}
-        panel={search.panel}
-        onPanel={(value) => showPanel({ panel: value })}
-        panelToggle={toggleAvailable(state, ctx) ? { pressed: onScreen, onToggle: toggle } : null}
-        dockToggle={dockArea.toggle}
-        canOpenSubSession={Boolean(copyNow.copy)}
-        activeCopy={copyNow.copy}
-        previews={livePreviews}
-        onEditTeam={(corralId) => {
-          open({ panel: 'graph', corral: corralId });
-          return true;
-        }}
-      />
-      <ArchivedSessionNotice key={session.sessionId} session={session} />
-      {!onScreen && candidateFailed?.sessionId === session.sessionId ? (
-        <p role="alert" className="shrink-0 px-4 py-1.5 text-caption text-destructive">
-          {tpreview('candidateFailed', { address: `localhost:${candidateFailed.port}` })}
-        </p>
-      ) : null}
-      {session.triage?.reason && !session.archivedAt ? (
-        <p role="status" className="shrink-0 px-4 py-1.5 text-caption text-muted-foreground">
-          <SessionTriageStatus triage={session.triage} />
-        </p>
-      ) : null}
-      {(() => {
-        const asked = closing?.sessionId === session.sessionId ? closing : null;
-        const entry = asked && documents ? documents.getState().documents[asked.buffer] : undefined;
-        return (
-          <DocumentCloseDialog
-            path={asked ? asked.path.slice(asked.path.lastIndexOf('/') + 1) : null}
-            busy={asked?.busy ?? false}
-            failed={Boolean(asked?.failed || entry?.pendingSave)}
-            saveDisabled={Boolean(entry?.pendingSave && !entry.canRetrySave)}
-            discardDisabled={Boolean(entry?.pendingSave)}
-            // Kept, the tab takes the focus back; closed, its close already sent it on.
-            finalFocus={() => {
-              if (closedByDialog.current) {
-                closedByDialog.current = false;
-                return false;
-              }
-              return (askedTab.current && tabElement(askedTab.current)) ?? false;
-            }}
-            onChoose={(choice) => void chooseClosing(choice)}
-            onDismiss={() => setClosing(null)}
-          />
-        );
-      })()}
-      <QuickOpen
-        key={`${session.projectId}:${session.sessionId}`}
-        projectId={session.projectId}
-        sessionId={session.sessionId}
-        openDocument={(request) => openDocument(request)}
-        showInFiles={(request) => {
-          // A file of the source folder opens its read-only tab; a folder is shown in the tree.
-          if (request.kind === 'file' && request.source === 'project') {
-            openDocument({ source: 'original', path: request.path });
-            return;
-          }
-          requestFileReveal(request);
-          open({ panel: 'files' });
-        }}
-      />
-      <SourceNavigationContext.Provider
-        value={{
-          openDocument: (target, path, range) => openDocument({ target, path }, range),
-          openTerminal: (source) => {
-            if (
-              source.target.sessionId !== session.sessionId ||
-              source.target.projectId !== session.projectId
-            )
-              throw new Error(contextMessages('unavailable'));
-            setTerminalSource(source);
-            open({ panel: 'terminal', terminal: source.terminalId });
-          },
-        }}
-      >
-        <SessionContexts
-          answerHost={answerHost}
-          composerAnnotate={composerAnnotate}
-          livePreviews={livePreviews}
+      <div className="flex h-full min-h-0 flex-col">
+        {dockArea.endDialog}
+        <SessionActions
+          session={session}
+          corrals={corrals}
+          team={team}
+          // No changes chip in the bar: changes are reached by the activity bar's chip and the 변경 tab.
+          changes={null}
+          panel={search.panel}
+          onPanel={(value) => showPanel({ panel: value })}
+          panelToggle={toggleAvailable(state, ctx) ? { pressed: onScreen, onToggle: toggle } : null}
+          dockToggle={dockArea.toggle}
+          canOpenSubSession={Boolean(copyNow.copy)}
+          activeCopy={copyNow.copy}
+          previews={livePreviews}
+          onEditTeam={(corralId) => {
+            open({ panel: 'graph', corral: corralId });
+            return true;
+          }}
+        />
+        <ArchivedSessionNotice key={session.sessionId} session={session} />
+        {!onScreen && candidateFailed?.sessionId === session.sessionId ? (
+          <p role="alert" className="shrink-0 px-4 py-1.5 text-caption text-destructive">
+            {tpreview('candidateFailed', { address: `localhost:${candidateFailed.port}` })}
+          </p>
+        ) : null}
+        {session.triage?.reason && !session.archivedAt ? (
+          <p role="status" className="shrink-0 px-4 py-1.5 text-caption text-muted-foreground">
+            <SessionTriageStatus triage={session.triage} />
+          </p>
+        ) : null}
+        {(() => {
+          const asked = closing?.sessionId === session.sessionId ? closing : null;
+          const entry =
+            asked && documents ? documents.getState().documents[asked.buffer] : undefined;
+          return (
+            <DocumentCloseDialog
+              path={asked ? asked.path.slice(asked.path.lastIndexOf('/') + 1) : null}
+              busy={asked?.busy ?? false}
+              failed={Boolean(asked?.failed || entry?.pendingSave)}
+              saveDisabled={Boolean(entry?.pendingSave && !entry.canRetrySave)}
+              discardDisabled={Boolean(entry?.pendingSave)}
+              // Kept, the tab takes the focus back; closed, its close already sent it on.
+              finalFocus={() => {
+                if (closedByDialog.current) {
+                  closedByDialog.current = false;
+                  return false;
+                }
+                return (askedTab.current && tabElement(askedTab.current)) ?? false;
+              }}
+              onChoose={(choice) => void chooseClosing(choice)}
+              onDismiss={() => setClosing(null)}
+            />
+          );
+        })()}
+        <ProjectContentSearchDialog
+          key={`contents:${session.sessionId}`}
+          binding={session.reviewPrOrigin ? null : binding}
+          bindingFailed={Boolean(folderFailed)}
+          projectId={session.projectId}
+          sessionId={session.sessionId}
+          owner={documents ?? null}
+          openDocument={openDocument}
+          prepare={() => open({ panel: 'changes' })}
+        />
+        <QuickOpen
+          key={`${session.projectId}:${session.sessionId}`}
+          projectId={session.projectId}
+          sessionId={session.sessionId}
+          openDocument={(request) => openDocument(request)}
+          showInFiles={(request) => {
+            // A file of the source folder opens its read-only tab; a folder is shown in the tree.
+            if (request.kind === 'file' && request.source === 'project') {
+              openDocument({ source: 'original', path: request.path });
+              return;
+            }
+            requestFileReveal(request);
+            open({ panel: 'files' });
+          }}
+        />
+        <SourceNavigationContext.Provider
+          value={{
+            openDocument: (target, path, range) => openDocument({ target, path }, range),
+            openTerminal: (source) => {
+              if (
+                source.target.sessionId !== session.sessionId ||
+                source.target.projectId !== session.projectId
+              )
+                throw new Error(contextMessages('unavailable'));
+              setTerminalSource(source);
+              open({ panel: 'terminal', terminal: source.terminalId });
+            },
+          }}
         >
-          <BrowserAnnotateProvider value={annotate}>
-            <BrowserAnnouncer annotate={annotate} />
-            <p className="sr-only" role="status" aria-live="polite" data-self-opened="">
-              {selfOpened?.sessionId !== session.sessionId
-                ? ''
-                : selfOpened.number > 0
-                  ? tpanel('selfOpened', { number: selfOpened.number })
-                  : tpanel('selfOpenedUnnumbered')}
-            </p>
-            <ChatWidgetProvider
-              sessionId={session.sessionId}
-              presentationRunId={presentationRunId}
-              live={Boolean(liveRunId)}
-              runIds={sessionRunIds}
-              entries={session.entries}
-            >
-              <PendingTrayContext.Provider value={trayContext}>
-                <StopCommandContext.Provider value={routeStop}>
-                  <SidePanelFrame
-                    className="min-h-0 flex-1"
-                    presentation={state.presentation}
-                    sideLabel={tpanel('label')}
-                    sideWidth={sideWidth}
-                    drawerWidth={
-                      workArea === null ? PANEL_MIN_WIDTH : drawerWidth(workArea, rememberedWidth)
-                    }
-                    onFrameWidthChange={setMeasured}
-                    sideRef={side}
-                    mainRef={setMainElement}
-                    {...dockArea.frame}
-                    resize={{
-                      'aria-label': tpanel('width'),
-                      min: PANEL_MIN_WIDTH,
-                      max: Math.max(PANEL_MIN_WIDTH, (workArea ?? 0) - CONVERSATION_MIN_WIDTH),
-                      onChange: setRememberedWidth,
-                      onCommit: (px) => writePanelWidth(deviceStorage(), px),
-                      onDragChange: splitterDrag,
-                    }}
-                    onEscape={() => {
-                      if (!heldByConfirmation()) frame.dispatch({ type: 'closeDrawer' });
-                    }}
-                    onScrimPress={() => {
-                      if (!heldByConfirmation()) frame.dispatch({ type: 'closeDrawer' });
-                    }}
-                    main={
-                      <AdviceArrival.Provider
-                        key={panelKey(services, {
-                          kind: 'chat',
-                          projectId: session.projectId,
-                          sessionId: session.sessionId,
-                        })}
-                        value={adviceArrival}
-                      >
-                        {/* While the changes tab is on screen it says the change count, not the bar. */}
-                        <ChangesTabShownContext.Provider
-                          value={state.selected === 'changes' && onScreen}
-                        >
-                          <RunTabShownContext.Provider value={runViewsShown}>
-                            <SessionChat
-                              key={panelKey(services, {
-                                kind: 'chat',
-                                projectId: session.projectId,
-                                sessionId: session.sessionId,
-                              })}
-                              connection={{ lost, retry: refresh }}
-                              session={session}
-                              team={team}
-                              corrals={corrals}
+          <SessionContexts
+            runNumber={runNumber}
+            answerHost={answerHost}
+            composerAnnotate={composerAnnotate}
+            livePreviews={livePreviews}
+          >
+            <BrowserAnnotateProvider value={annotate}>
+              <BrowserAnnouncer annotate={annotate} />
+              <p className="sr-only" role="status" aria-live="polite" data-self-opened="">
+                {selfOpened?.sessionId !== session.sessionId
+                  ? ''
+                  : selfOpened.number > 0
+                    ? tpanel('selfOpened', { number: selfOpened.number })
+                    : tpanel('selfOpenedUnnumbered')}
+              </p>
+              <ChatWidgetProvider
+                sessionId={session.sessionId}
+                presentationRunId={presentationRunId}
+                live={Boolean(liveRunId)}
+                runIds={sessionRunIds}
+                entries={session.entries}
+              >
+                <PendingTrayContext.Provider value={trayContext}>
+                  <StopCommandContext.Provider value={routeStop}>
+                    <SidePanelFrame
+                      className="min-h-0 flex-1"
+                      presentation={state.presentation}
+                      sideLabel={tpanel('label')}
+                      sideWidth={sideWidth}
+                      drawerWidth={
+                        workArea === null ? PANEL_MIN_WIDTH : drawerWidth(workArea, rememberedWidth)
+                      }
+                      onFrameWidthChange={setMeasured}
+                      sideRef={side}
+                      mainRef={setMainElement}
+                      {...dockArea.frame}
+                      resize={{
+                        'aria-label': tpanel('width'),
+                        min: PANEL_MIN_WIDTH,
+                        max: Math.max(PANEL_MIN_WIDTH, (workArea ?? 0) - CONVERSATION_MIN_WIDTH),
+                        onChange: setRememberedWidth,
+                        onCommit: (px) => writePanelWidth(deviceStorage(), px),
+                        onDragChange: splitterDrag,
+                      }}
+                      onEscape={() => {
+                        if (!heldByConfirmation()) frame.dispatch({ type: 'closeDrawer' });
+                      }}
+                      onScrimPress={() => {
+                        if (!heldByConfirmation()) frame.dispatch({ type: 'closeDrawer' });
+                      }}
+                      main={
+                        <>
+                          {/* While the changes tab is on screen it says the change count, not the bar. */}
+                          <ChangesTabShownContext.Provider
+                            value={state.selected === 'changes' && onScreen}
+                          >
+                            <RunTabShownContext.Provider value={runViewsShown}>
+                              <SessionChat
+                                key={panelKey(services, {
+                                  kind: 'chat',
+                                  projectId: session.projectId,
+                                  sessionId: session.sessionId,
+                                })}
+                                openBrowserLink={browserTabs?.openMessageLink}
+                                connection={{ lost, retry: refresh }}
+                                session={session}
+                                team={team}
+                                corrals={corrals}
+                                runs={runs}
+                                active={active}
+                                liveRunId={liveRunId}
+                                canOpenDelegation={Boolean(copyNow.copy)}
+                                conversationInoperable={!operable}
+                                onChange={refresh}
+                                sessionReads={sessionReads}
+                                runsListed={listed}
+                                reference={reference}
+                                onReferenceUsed={() => setReference(null)}
+                                onPanel={(value, run) => open({ ...run, panel: value })}
+                                // The conversation's place only: no history entry, no other view.
+                                onPlace={(message) =>
+                                  frame.writeTab({ message }, { replace: true })
+                                }
+                                seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
+                                onRunStarted={watchDelegation}
+                              />
+                            </RunTabShownContext.Provider>
+                          </ChangesTabShownContext.Provider>
+                        </>
+                      }
+                      side={
+                        <BrowserTabsProvider value={browserTabs}>
+                          <PreviewTabsContext.Provider value={previewTabs}>
+                            <SessionPanelSide
+                              sessionId={session.sessionId}
+                              teamNames={teamNames}
+                              unsaved={unsavedTabs}
+                              notice={
+                                limited === session.sessionId &&
+                                state.tabs.filter((tab) => tab.kind === 'document').length >=
+                                  DOCUMENT_LIMIT
+                                  ? tdock('tabLimit')
+                                  : candidateFailed?.sessionId === session.sessionId
+                                    ? tpreview('candidateFailed', {
+                                        address: `localhost:${candidateFailed.port}`,
+                                      })
+                                    : null
+                              }
+                              opened={opened?.sessionId === session.sessionId ? opened : null}
+                              state={state}
+                              ctx={ctx}
+                              strip={strip}
+                              onSelect={select}
+                              onClose={close}
+                              onCloseMany={closeMany}
+                              onReorder={(key, toIndex) => {
+                                if (!heldByConfirmation())
+                                  frame.dispatch({ type: 'reorder', key, toIndex });
+                              }}
+                              // Out by drag into the dock: as a close, ending nothing.
+                              onMoveOut={(key) => closeTab(key)}
+                              onMoveIn={(terminalId, index) =>
+                                frame.dispatch({ type: 'moveIn', terminalId, index })
+                              }
                               runs={runs}
-                              active={active}
-                              liveRunId={liveRunId}
-                              canOpenDelegation={Boolean(copyNow.copy)}
-                              conversationInoperable={!operable}
-                              onChange={refresh}
-                              sessionReads={sessionReads}
-                              runsListed={listed}
-                              reference={reference}
-                              onReferenceUsed={() => setReference(null)}
-                              onPanel={(value, run) => open({ ...run, panel: value })}
-                              // The conversation's place only: no history entry, no other view.
-                              onPlace={(message) => frame.writeTab({ message }, { replace: true })}
-                              seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
-                              onRunStarted={watchDelegation}
+                              runNames={runNames}
+                              onPlus={(item) => open(plusTarget(item, ctx), 'plus')}
+                              terminalRow={dockArea.terminalRow}
+                              terminals={terminalList.value?.list?.terminals ?? []}
+                              onTerminal={(shellId) => dockArea.onPlusTerminal('panel', shellId)}
+                              onOpenRun={(runId) => open({ panel: 'run', run: runId }, 'plus')}
+                              onMaximize={() => {
+                                if (!heldByConfirmation()) frame.dispatch({ type: 'maximize' });
+                              }}
+                              renderTab={renderTab}
                             />
-                          </RunTabShownContext.Provider>
-                        </ChangesTabShownContext.Provider>
-                      </AdviceArrival.Provider>
-                    }
-                    side={
-                      <BrowserTabsProvider value={browserTabs}>
-                        <PreviewTabsContext.Provider value={previewTabs}>
-                          <SessionPanelSide
-                            sessionId={session.sessionId}
-                            teamNames={teamNames}
-                            unsaved={unsavedTabs}
-                            notice={
-                              limited === session.sessionId &&
-                              state.tabs.filter((tab) => tab.kind === 'document').length >=
-                                DOCUMENT_LIMIT
-                                ? tdock('tabLimit')
-                                : candidateFailed?.sessionId === session.sessionId
-                                  ? tpreview('candidateFailed', {
-                                      address: `localhost:${candidateFailed.port}`,
-                                    })
-                                  : null
-                            }
-                            opened={opened?.sessionId === session.sessionId ? opened : null}
-                            state={state}
-                            ctx={ctx}
-                            strip={strip}
-                            onSelect={select}
-                            onClose={close}
-                            onCloseMany={closeMany}
-                            onReorder={(key, toIndex) => {
-                              if (!heldByConfirmation())
-                                frame.dispatch({ type: 'reorder', key, toIndex });
-                            }}
-                            // Out by drag into the dock: as a close, ending nothing.
-                            onMoveOut={(key) => closeTab(key)}
-                            onMoveIn={(terminalId, index) =>
-                              frame.dispatch({ type: 'moveIn', terminalId, index })
-                            }
-                            runs={runs}
-                            runNames={runNames}
-                            onPlus={(item) => open(plusTarget(item, ctx), 'plus')}
-                            terminalRow={dockArea.terminalRow}
-                            terminals={terminalList.value?.list?.terminals ?? []}
-                            onTerminal={(shellId) => dockArea.onPlusTerminal('panel', shellId)}
-                            onOpenRun={(runId) => open({ panel: 'run', run: runId }, 'plus')}
-                            onMaximize={() => {
-                              if (!heldByConfirmation()) frame.dispatch({ type: 'maximize' });
-                            }}
-                            renderTab={renderTab}
-                          />
-                        </PreviewTabsContext.Provider>
-                      </BrowserTabsProvider>
-                    }
-                  />
-                </StopCommandContext.Provider>
-              </PendingTrayContext.Provider>
-            </ChatWidgetProvider>
-          </BrowserAnnotateProvider>
-        </SessionContexts>
-      </SourceNavigationContext.Provider>
+                          </PreviewTabsContext.Provider>
+                        </BrowserTabsProvider>
+                      }
+                    />
+                  </StopCommandContext.Provider>
+                </PendingTrayContext.Provider>
+              </ChatWidgetProvider>
+            </BrowserAnnotateProvider>
+          </SessionContexts>
+        </SourceNavigationContext.Provider>
+      </div>
     </OpenTerminalContext.Provider>
   );
 }
@@ -1675,22 +1696,28 @@ function RunTab({
 }
 
 function SessionContexts({
+  runNumber,
   answerHost,
   composerAnnotate,
   livePreviews,
   children,
 }: {
+  runNumber: (runId: string) => number | null;
   answerHost: AnswerHost;
   composerAnnotate: ComposerAnnotateRegistry;
   livePreviews: LivePreviews | null;
   children: ReactNode;
 }) {
   return (
-    <AnswerHostContext.Provider value={answerHost}>
-      <ComposerAnnotateContext.Provider value={composerAnnotate}>
-        <LivePreviewsContext.Provider value={livePreviews}>{children}</LivePreviewsContext.Provider>
-      </ComposerAnnotateContext.Provider>
-    </AnswerHostContext.Provider>
+    <RunNumberContext.Provider value={runNumber}>
+      <AnswerHostContext.Provider value={answerHost}>
+        <ComposerAnnotateContext.Provider value={composerAnnotate}>
+          <LivePreviewsContext.Provider value={livePreviews}>
+            {children}
+          </LivePreviewsContext.Provider>
+        </ComposerAnnotateContext.Provider>
+      </AnswerHostContext.Provider>
+    </RunNumberContext.Provider>
   );
 }
 

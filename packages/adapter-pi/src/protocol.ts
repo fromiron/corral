@@ -111,6 +111,12 @@ export const WorkerFrame = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('request_dispatched'), ...head, modelCallId: Identifier }),
   z.strictObject({
+    type: z.literal('request_not_dispatched'),
+    ...head,
+    modelCallId: Identifier,
+    reason: z.enum(['adapter_refused', 'target_cancelled']),
+  }),
+  z.strictObject({
     type: z.literal('authorize_tool'),
     ...head,
     requestId: RequestId,
@@ -395,6 +401,8 @@ export type StartFrame = z.infer<typeof StartFrame>;
 
 /** Private IPC configuration. Never persisted in run events or exports. */
 export const SdkResources = z.strictObject({
+  recordMcpDispatch: z.literal(true).optional(),
+  recordHookInvocations: z.literal(true).optional(),
   cwd: z.string().min(1).optional(),
   mcp: z
     .array(z.strictObject({ server: RegisteredMcpServer, fingerprint: ContentHash }))
@@ -411,7 +419,12 @@ export const SdkResources = z.strictObject({
     .max(MAX_SNAPSHOT_RESOURCES),
   extensions: z
     .array(
-      z.strictObject({ path: z.string().min(1), hash: ContentHash, source: z.string().min(1) }),
+      z.strictObject({
+        path: z.string().min(1),
+        hash: ContentHash,
+        source: z.string().min(1),
+        entry: ResourcePath.optional(),
+      }),
     )
     .max(64),
   skills: z
@@ -449,6 +462,24 @@ export const SdkStartFrame = StartFrame.extend({
 });
 export type SdkStartFrame = z.infer<typeof SdkStartFrame>;
 export const SdkWorkerFrame = z.union([
+  z.strictObject({
+    type: z.literal('hook_invoked'),
+    ...sdkHead,
+    requestId: RequestId,
+    hash: ContentHash,
+    entry: ResourcePath,
+    event: z.literal('session_start'),
+  }),
+  z.strictObject({
+    type: z.literal('mcp_dispatched'),
+    ...sdkHead,
+    requestId: RequestId,
+    serverId: Identifier,
+    tool: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,120}$/)
+      .optional(),
+  }),
   z.strictObject({
     type: z.literal('mcp_authorization'),
     ...sdkHead,

@@ -1,9 +1,5 @@
-import type {
-  InboxItemView,
-  SessionEvidenceView,
-  WorkspaceBindingView,
-  WorktreeView,
-} from '@corral/client';
+import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import {
   type CorralSummary,
   DEFAULT_PROJECT_ID,
@@ -280,7 +276,7 @@ export function WorkspacePage() {
 }
 
 interface ProjectInbox {
-  items: InboxItemView[];
+  items: NeedsYouItem[];
   /** The latest read failed; `items` are what the last good read found, or none. */
   failed: boolean;
   /** Each session's recorded check, decision and applying, by session. */
@@ -300,7 +296,7 @@ const NO_EVIDENCE: ReadonlyMap<string, SessionEvidenceView> = new Map();
 function useProjectInbox(projectId: string): ProjectInbox {
   const { workspaces, mode } = useServices();
   const router = useRouter();
-  const [items, setItems] = useState<InboxItemView[]>([]);
+  const [items, setItems] = useState<NeedsYouItem[]>([]);
   const [failed, setFailed] = useState(false);
   const [evidence, setEvidence] = useState(NO_EVIDENCE);
   const [evidenceFailed, setEvidenceFailed] = useState(false);
@@ -1237,8 +1233,8 @@ function SessionList({
         </div>
       ) : null}
       {loadFailed ? (
-        // The groups below are then by run state, or the last items read: no review group is not
-        // "nothing to review", and rows without facts are not "nothing recorded". One line says
+        // The groups below are then by run state, or the last items read: no Needs attention group
+        // is not "nothing waiting", and rows without facts are not "nothing recorded". One line says
         // what could not be read, and one retry reads both again.
         <Banner status="error" size="compact">
           <BannerTitle>{t(loadFailed)}</BannerTitle>
@@ -1399,7 +1395,7 @@ function SessionGroupHeading({ id, name, count }: { id: string; name: string; co
 /**
  * One session: its title, then its recorded facts (docs/specs/features/session-evidence.md) and
  * only what its group does not already say (docs/specs/workbench.md#세션-목록의-상태와-처리할-항목):
- * why it needs attention, or what there is to review; then its runs and when it last changed,
+ * why it needs attention; then its runs and when it last changed,
  * worded as the sidebar words it. Pinned is the sidebar's pin, at the row's end.
  */
 function SessionRow({
@@ -1421,7 +1417,7 @@ function SessionRow({
   /** Check · decision · applied, as recorded; none when they could not be read. */
   facts: SessionFact[];
   runs: RunSummary[];
-  attention: InboxItemView[];
+  attention: NeedsYouItem[];
   /** Some listed row is pinned: every row keeps the pin's room. */
   pinSlot: boolean;
   archivable: boolean;
@@ -1429,7 +1425,7 @@ function SessionRow({
   onArchive: (session: WorkSession) => void;
   onDelete?: (session: WorkSession) => void;
 }) {
-  const { session: x, attention: reasons, review } = row;
+  const { session: x, attention: reasons } = row;
   const presenceText = useTranslations('Presence');
   const t = useTranslations('Sessions');
   const ti = useTranslations('Inbox');
@@ -1527,11 +1523,14 @@ function SessionRow({
             >
               {/* A long line wraps between items, never inside one; the dot ends its line. */}
               {[
-                row.state ? { text: presenceText(`state.${row.state}`) } : null,
+                row.state
+                  ? {
+                      text: presenceText(`state.${row.state}`),
+                      label: latest ? (`run:${latest.runId}` as const) : undefined,
+                    }
+                  : null,
                 ...facts.map((fact) => ({ text: t(`fact.${fact}`) })),
                 ...reasons.map((value) => ({ text: reason(value), label: target(value) })),
-                // What there is to review, by kind: never a count or a request's text.
-                ...review.map((kind) => ({ text: ti(`kind.${kind}`) })),
                 runCount ? { text: t('runCount', { count: runCount }) } : null,
                 { text: ago(x.updatedAt) },
               ]

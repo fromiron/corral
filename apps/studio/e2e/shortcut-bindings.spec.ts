@@ -34,6 +34,9 @@ test('shortcuts edit, persist, dispatch, reset and keep Search reachable', async
   await page.keyboard.press('Escape');
   await openShortcuts();
   await page.getByRole('button', { name: 'Reset shortcuts', exact: true }).click();
+  const reset = page.getByRole('dialog', { name: 'Reset 1 changed shortcut to the default?' });
+  await expect(reset.getByRole('button', { name: 'Keep them', exact: true })).toBeFocused();
+  await reset.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(edit).toHaveText('Ctrl+K');
   await closeSettings();
   await page.keyboard.press('Control+k');

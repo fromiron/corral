@@ -165,13 +165,23 @@ it('reviews conflict sides, opens the existing draft without overwriting and onl
   });
 });
 
-it('rejects changed disk content and late conflict reads from a replaced copy', async () => {
+it('shows changed disk content in place before staging it, and rejects late reads from a replaced copy', async () => {
   const f = await mount();
   await f.click('a.ts');
-  f.api.gitConflict.mockResolvedValueOnce({ ...conflict, currentHash: '1'.repeat(64) });
+  const saved: GitConflict = {
+    ...conflict,
+    current: { kind: 'text', text: 'saved' },
+    currentHash: '1'.repeat(64),
+  };
+  f.api.gitConflict.mockResolvedValueOnce(saved);
   await f.click('GitConflicts.stage');
   expect(f.onStage).not.toHaveBeenCalled();
-  expect(document.body.textContent).toContain('GitConflicts.stale');
+  expect(document.body.textContent).toContain('GitConflicts.reread');
+  expect(document.body.textContent).toContain('base → saved');
+  f.api.gitConflict.mockResolvedValueOnce(saved);
+  await f.click('GitConflicts.stage');
+  expect(f.onStage).toHaveBeenCalledOnce();
+  f.onStage.mockClear();
   let resolve!: (value: GitConflict) => void;
   f.api.gitConflict.mockImplementationOnce(
     () =>

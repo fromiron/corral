@@ -10,9 +10,11 @@ static and say that nothing was executed.
 2. Choose the journey and scenario, and note how the scenario's starting facts
    are produced: a guest session, a simulated lost connection, an empty field.
 3. Fix the conditions and write them down: revision, target, viewport, input
-   method, locale. Use the tool the client already provides, such as a browser
-   automation tool, the project's end-to-end tests, or a person operating the
-   product. No particular tool is required.
+   method, locale. Record the locale even when the product has one language:
+   a comparison pairs runs only under the same journey, scenario, input
+   method, viewport, and locale. Use the tool the client already provides,
+   such as a browser automation tool, the project's end-to-end tests, or a
+   person operating the product. No particular tool is required.
 4. Use test accounts and test data. Do not perform purchases, deletions, or
    messages against real accounts, and stop before an action that cannot be
    undone unless the user approved it for this environment.

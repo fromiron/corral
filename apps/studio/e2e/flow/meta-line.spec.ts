@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
-import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
+import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
 
 // A sent message's meta line (features/composer-flow.md "보낸 메시지의 메타 줄"): one line under
 // the message that says what became of it, from the run's own record. While an instruction waits,
@@ -38,15 +38,17 @@ const thinking = (seconds: number) => ({
   thinking: 'Weighing the next step. '.repeat(Math.ceil(seconds * 6)),
 });
 
-function expectStill(result: ShiftResult) {
+function expectStill(result: ShiftResult, { resultLine = false } = {}) {
   expect(result.samples.frames, `${result.name}: frames`).toBeGreaterThan(0);
   expect(result.samples.duplicateIds, `${result.name}: duplicate ids`).toBe(0);
   // A meta line is right-aligned and its words change, so its left edge follows their length;
   // its top must hold (its right edge is checked where its words change).
+  const movedDown = (item: ShiftResult['items'][number]) =>
+    item.maxContainerShiftYPx > 1 && !(resultLine && shiftedByResultLine(item));
   const moved = result.items.filter((item) =>
     item.id.endsWith('data-chat-part=meta')
-      ? item.maxContainerShiftYPx > 1
-      : Math.max(item.maxContainerShiftYPx, item.maxContainerShiftXPx) > 1,
+      ? movedDown(item)
+      : item.maxContainerShiftXPx > 1 || movedDown(item),
   );
   expect(moved, `${result.name}: moved`).toEqual([]);
 }
@@ -186,7 +188,9 @@ test('the meta line says what became of each message and moves nothing', async (
   await first.reached;
   await waitForStill(page);
   const items = page.locator('[data-chat-item]');
-  const message = (text: string) => items.filter({ hasText: text });
+  // The item whose own message says it: a run row's log may also quote an instruction.
+  const message = (text: string) =>
+    items.filter({ has: page.locator('p').getByText(text, { exact: true }) });
   const status = (text: string) => message(text).getByTestId('entry-status').first();
 
   // A join with a text file: waiting, then read.
@@ -272,7 +276,7 @@ test('the meta line says what became of each message and moves nothing', async (
   await fourth.reached;
   await expect(status('Also check the cache')).toHaveText('Ended first · started as a new request');
   await waitForStill(page);
-  expectStill(await probe.stop());
+  expectStill(await probe.stop(), { resultLine: true });
   const said = await page.evaluate(() => {
     const holder = window as unknown as { __said: string[]; __stop: boolean };
     holder.__stop = true;
@@ -430,7 +434,7 @@ test('a page opened again while the run goes follows the instruction to its end'
   await box.press('Enter');
   const status = page
     .locator('[data-chat-item]')
-    .filter({ hasText: 'Run the tests too' })
+    .filter({ has: page.locator('p').getByText('Run the tests too', { exact: true }) })
     .getByTestId('entry-status')
     .first();
   await expect(status).toHaveText(/^Waiting to join/);

@@ -9,6 +9,8 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { ContentSearch } from './ContentSearch.tsx';
 import type { DocumentStore } from './documents/store.ts';
 
+const service = vi.hoisted(() => ({ workspaces: null as unknown as WorkspacesApi }));
+vi.mock('../services.tsx', () => ({ useServices: () => service }));
 vi.mock('./EditProposalReview.tsx', () => ({
   EditProposals: ({ proposal }: { proposal?: { title: string } }) =>
     proposal ? <div data-edit-review>{proposal.title}</div> : null,
@@ -65,6 +67,7 @@ async function mount(editing = false, dirty = false) {
     ),
     readDocument: vi.fn(async () => file),
   };
+  service.workspaces = api as unknown as WorkspacesApi;
   const edits = {
     fileEditProposals: vi.fn(async () => []),
     previewFileEdits: vi.fn(async (_session: string, input: { replacement: string }) => ({
@@ -123,6 +126,7 @@ async function mount(editing = false, dirty = false) {
             api={api}
             edits={editing ? (edits as unknown as WorkspacesApi) : undefined}
             owner={owner}
+            sessionId={value.sessionId}
             target={value}
             onOpenDocument={open}
           />
@@ -136,7 +140,7 @@ async function mount(editing = false, dirty = false) {
   await render();
   const query = async (value: string) =>
     act(async () => {
-      const input = element.querySelector<HTMLInputElement>('input[type="text"]')!;
+      const input = element.querySelector<HTMLInputElement>('input[role="combobox"]')!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -165,7 +169,7 @@ it('searches saved content and opens the existing document with the exact range'
   await f.search();
   // Saved files are all there is to search: nothing to say about drafts.
   expect(f.element.textContent).not.toContain(messages.ContentSearch.diskOnly);
-  expect(f.element.textContent).toContain('1 matches in 2 files');
+  expect(f.element.textContent).toContain('1 match in 2 files; 1 file skipped');
   f.entry.baseHash = 'c'.repeat(64);
   f.owner.refresh = vi.fn(async () => {
     f.entry.baseHash = match.sha256;
@@ -217,6 +221,23 @@ it('cancels requests and prevents late search or open responses from crossing qu
   await f.render({ ...target, copyGeneration: 2 });
   await act(async () => finishRead(file));
   expect(f.open).not.toHaveBeenCalled();
+});
+it('leaves the skipped clause out when no file was skipped', async () => {
+  const f = await mount();
+  f.api.searchContents.mockImplementationOnce(async (_target, input) => ({
+    target,
+    queryId: input.queryId,
+    query: input.query,
+    caseSensitive: input.caseSensitive,
+    matches: [match],
+    scannedFiles: 1,
+    skippedFiles: 0,
+    truncated: false,
+  }));
+  await f.query('greet');
+  await f.search();
+  expect(f.element.textContent).toContain('1 match in 1 file');
+  expect(f.element.textContent).not.toContain('skipped');
 });
 it('rejects stale disk results and preserves unsaved drafts without jumping to disk coordinates', async () => {
   const f = await mount();

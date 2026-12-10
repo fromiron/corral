@@ -332,13 +332,15 @@ SelectTrigger.displayName = 'SelectTrigger';
 // ─── SelectContent ───────────────────────────────────────────────────────────
 
 interface SelectContentProps {
+  'aria-label'?: string;
   align?: ComponentProps<typeof SelectPrimitive.Positioner>['align'];
+  side?: 'top' | 'bottom';
   className?: string;
   children: ReactNode;
 }
 
 const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
-  ({ className, children, align = 'start' }, ref) => {
+  ({ className, children, align = 'start', side = 'bottom', 'aria-label': label }, ref) => {
     const { open, value, actionsRef } = useSelectContext();
     const shape = popupShape;
     const containerRef = useRef<HTMLDivElement>(null);
@@ -425,7 +427,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
     return (
       <SelectPrimitive.Portal>
         <SelectPrimitive.Positioner
-          side="bottom"
+          side={side}
           align={align}
           sideOffset={6}
           alignItemWithTrigger={false}
@@ -447,6 +449,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
           >
             <SelectContentContext.Provider value={contentCtx}>
               <SelectPrimitive.Popup
+                aria-label={label}
                 data-slot="select-popup"
                 render={<Elevated offset={2} shadowLevel={3} ref={ref} />}
                 // Capture phase: the primitive moves focus during its own keydown
@@ -727,6 +730,7 @@ SelectSeparator.displayName = 'SelectSeparator';
 type SelectOption<T extends string> = {
   value: T;
   label: ReactNode;
+  triggerLabel?: ReactNode;
   hint?: ReactNode;
   disabled?: boolean;
   group?: string;
@@ -748,6 +752,8 @@ function OptionsSelect<T extends string>({
   className,
   icon,
   align = 'start',
+  side,
+  whole = false,
   open,
   onOpenChange,
   trigger = (control) => control,
@@ -766,6 +772,8 @@ function OptionsSelect<T extends string>({
   className?: string;
   icon?: ReactNode;
   align?: 'start' | 'center' | 'end';
+  side?: 'top' | 'bottom';
+  whole?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Wraps the trigger, as a tooltip that explains it does; the trigger keeps its name. */
@@ -802,7 +810,10 @@ function OptionsSelect<T extends string>({
     <SelectRoot
       value={value ?? ''}
       onValueChange={(next) => onValueChange(next as T)}
-      items={options.map(({ value, label }) => ({ value, label }))}
+      items={options.map(({ value, label, triggerLabel }) => ({
+        value,
+        label: triggerLabel ?? label,
+      }))}
       // A chip sits among compact buttons (the composer, the top bar) and hugs its value. No size
       // takes the step of the surrounding size scope (the person's interface density).
       size={variant === 'chip' ? 'compact' : size}
@@ -823,8 +834,13 @@ function OptionsSelect<T extends string>({
         />,
       )}
       <SelectContent
+        aria-label={label}
         align={align}
-        className={hasHints ? 'max-w-[min(24rem,calc(100vw-2rem))]' : undefined}
+        side={side}
+        className={cn(
+          hasHints && 'max-w-[min(24rem,calc(100vw-2rem))]',
+          whole && 'max-h-[var(--available-height)]',
+        )}
       >
         {groups.map((group, index) => (
           <Fragment key={group.options[0]?.index}>

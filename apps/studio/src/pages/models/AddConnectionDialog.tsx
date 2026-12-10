@@ -36,6 +36,7 @@ import {
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
+import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { ApiKeyInput } from './ApiKeyInput.tsx';
@@ -134,6 +135,8 @@ export function AddConnectionDialog({
   profiles: ModelProfileView[];
   agents?: AgentConnections | null;
 }) {
+  const { finishFirstModel } = useSettingsNavigation();
+  const [firstConnection] = useState(() => !profiles.some(modelReady));
   const t = useTranslations('AddConnection');
   const te = useTranslations('ExternalAgents');
   const { models } = useServices();
@@ -493,7 +496,10 @@ export function AddConnectionDialog({
       <FoundFace
         providerId={face.providerId}
         profiles={profiles}
-        onDone={() => onOpenChange(false)}
+        onDone={(usable) => {
+          onOpenChange(false);
+          if (firstConnection && usable) void finishFirstModel?.();
+        }}
       />
     );
   }
@@ -534,7 +540,7 @@ function FoundFace({
 }: {
   providerId: string;
   profiles: ModelProfileView[];
-  onDone: () => void;
+  onDone: (usable: boolean) => void;
 }) {
   const t = useTranslations('AddConnection');
   const refresh = useModelSettingsRefresh();
@@ -584,7 +590,7 @@ function FoundFace({
             {t('tryAgain')}
           </Button>
         ) : null}
-        <Button variant="primary" onClick={onDone}>
+        <Button variant="primary" onClick={() => onDone(unique.length > 0)}>
           {t('done')}
         </Button>
       </div>

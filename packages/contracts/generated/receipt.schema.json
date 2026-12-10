@@ -2,6 +2,45 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "queuedSteering": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "entryId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "entryRevision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "attemptNo": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "executionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "directiveId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        }
+      },
+      "required": [
+        "sessionId",
+        "entryId",
+        "entryRevision",
+        "attemptNo",
+        "executionId",
+        "directiveId"
+      ],
+      "additionalProperties": false
+    },
     "secretResponse": {
       "type": "object",
       "properties": {
@@ -73,6 +112,10 @@
       ],
       "additionalProperties": false
     },
+    "commandType": {
+      "type": "string",
+      "const": "cancel"
+    },
     "commandId": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -132,8 +175,22 @@
           "type": "string",
           "enum": [
             "SCHEMA_INVALID",
+            "ARCHIVE_FORMAT_RETIRED",
             "GRAPH_INVALID",
             "CAPABILITY_DENIED",
+            "REPOSITORY_TRUST_REQUIRED",
+            "MCP_TRUSTED_NATIVE_REQUIRED",
+            "GIT_AUTHOR_REQUIRED",
+            "PULL_REQUEST_READ_FAILED",
+            "GIT_NOT_INSTALLED",
+            "GIT_CLONE_AUTH_REQUIRED",
+            "GIT_CLONE_REPOSITORY_NOT_FOUND",
+            "GIT_CLONE_NETWORK_FAILED",
+            "GIT_CLONE_DESTINATION_EXISTS",
+            "GIT_CLONE_DESTINATION_UNWRITABLE",
+            "GIT_CLONE_CANCELLED",
+            "GIT_CLONE_TIMEOUT",
+            "GIT_CLONE_FAILED",
             "STALE_CONTROL_REVISION",
             "IDEMPOTENCY_CONFLICT",
             "COMMAND_NOT_SUPPORTED",
@@ -143,7 +200,6 @@
             "REVISION_CONFLICT",
             "RESOURCE_CAPACITY",
             "CRITERIA_CHANGE_REQUIRES_NEW_RUN",
-            "RESTART_NOT_ALLOWED",
             "APPROVAL_STALE",
             "LIMIT_REACHED",
             "STORAGE_UNAVAILABLE",
@@ -169,6 +225,41 @@
         "message": {
           "type": "string",
           "minLength": 1
+        },
+        "recovery": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "review_repository_trust"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "change_harness_policy"
+                },
+                "policy": {
+                  "type": "string",
+                  "const": "trusted-native"
+                }
+              },
+              "required": [
+                "kind",
+                "policy"
+              ],
+              "additionalProperties": false
+            }
+          ]
         },
         "owner": {
           "type": "object",

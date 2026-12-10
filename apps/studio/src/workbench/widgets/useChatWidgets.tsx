@@ -7,7 +7,9 @@ import {
   type SessionEntry,
 } from '@corral/core';
 import {
+  type ExecutionAwaits,
   estimateRunCost,
+  executionAwaits,
   type Presence,
   projectionPresence,
   type RunCostEstimate,
@@ -32,7 +34,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useRemembered } from '../../pages/Workbench.tsx';
 import { useModelPrices } from '../../prices.ts';
 import { useServices } from '../../services.tsx';
-import { type CompactReason, compactTarget } from '../compactTarget.ts';
+import { type CompactReason, compactRefusal, compactTarget } from '../compactTarget.ts';
 import { useQuestionNotice } from '../questionNotice.ts';
 import { readRunView } from '../readRunView.ts';
 import { type AttachedReference, attachedReferences } from './attachedReferences.ts';
@@ -83,7 +85,7 @@ export interface ChatWidgetModel {
   changeDeletions: number | null;
   agents: { total: number; working: number; waiting: number; failed: number } | null;
   /** Current attempts only; the execution view retains retry history. */
-  agentRows: { id: string; name: string; status: ExecutionStatus }[];
+  agentRows: { id: string; name: string; status: ExecutionStatus; awaits?: ExecutionAwaits }[];
   tools: { id: string; name: string; tone: string }[];
   results: { id: string; label: string; name: string; madeBy: string | null }[];
   environment: 'simulated' | 'restricted' | null;
@@ -484,6 +486,7 @@ function useChatWidgetState(
   const tools = runToolRows(projection);
   const currentTool = tools.find((row) => row.tone === 'running') ?? null;
   const resultText = useTranslations('Results');
+  const compactText = useTranslations('RunStatus');
   const turnText = useTranslations('Turn');
   const listed = projection ? runResults(projection) : null;
   const resultItems = (
@@ -611,11 +614,16 @@ function useChatWidgetState(
     changeAdditions: changes?.kind === 'count' ? changes.additions : null,
     changeDeletions: changes?.kind === 'count' ? changes.deletions : null,
     agents,
-    agentRows: currentAgents.map((execution) => ({
-      id: execution.executionId,
-      name: execution.roleName,
-      status: execution.status,
-    })),
+    agentRows: currentAgents.map((execution) => {
+      const known = projection?.executions[execution.executionId];
+      const awaits = projection && known ? executionAwaits(projection, known) : undefined;
+      return {
+        id: execution.executionId,
+        name: execution.roleName,
+        status: execution.status,
+        ...(awaits ? { awaits } : {}),
+      };
+    }),
     tools,
     results: resultItems,
     environment: simulated ? 'simulated' : restricted ? 'restricted' : null,
@@ -630,6 +638,7 @@ function useChatWidgetState(
       projection,
       context.executionId,
       compactions,
+      compactText,
     ),
     activity,
     plan: {
@@ -663,6 +672,7 @@ function compactionControl(
     phase: NonNullable<ChatWidgetModel['compaction']>['phase'];
     automatic?: boolean;
   }[],
+  translate: (key: ReturnType<typeof compactRefusal>) => string,
 ): NonNullable<ChatWidgetModel['compaction']> {
   const decision = compactTarget(projection, executionId);
   const targetId = decision.ok ? decision.executionId : executionId;
@@ -685,9 +695,9 @@ function compactionControl(
           expectedControlRevision: next.expectedControlRevision,
           payload: { executionId: next.executionId, attemptNo: next.attemptNo },
         });
-        return receipt.error?.message ?? null;
-      } catch (failure) {
-        return failure instanceof Error ? failure.message : String(failure);
+        return receipt.error ? translate(compactRefusal(receipt.error.reason)) : null;
+      } catch {
+        return translate(compactRefusal());
       }
     },
   };

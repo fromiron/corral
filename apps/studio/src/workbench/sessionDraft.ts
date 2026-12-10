@@ -2,14 +2,14 @@ import {
   HarnessBindingRef,
   type ImageAttachment,
   ImageAttachments,
-  PermissionMode,
+  RoleSkillRef,
   type TextAttachment,
   textAttachmentKey,
 } from '@corral/contracts';
 import type { SessionIntent } from '@corral/core';
 import { validTextAttachments } from '@corral/core';
 import { onUnsentAnswer } from '@corral/react';
-import type { MentionItem } from './composerMenu.ts';
+import type { ComposerSkill, MentionItem } from './composerMenu.ts';
 
 // A session's unsent request, kept in this browser: the text, what it is for (intent
 // and instruction target), and the exact references it carries. Older drafts were text only.
@@ -25,9 +25,9 @@ const consumed = new Map<string, number>();
 const derived = new Map<string, string | null>();
 
 export interface ComposerDraft {
+  skill?: ComposerSkill;
   meetingMentions?: string[];
   harness?: HarnessBindingRef;
-  permissionMode?: PermissionMode;
   images?: ImageAttachment[];
   taskScope?: 'review_only';
   verificationScope?: 'release';
@@ -88,6 +88,11 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
   if (!raw.startsWith('{"v":2')) return empty(raw);
   try {
     const value = JSON.parse(raw) as Record<string, unknown>;
+    const selected = value.skill as Partial<ComposerSkill> | null | undefined;
+    const skill = RoleSkillRef.safeParse({
+      resourceHash: selected?.resourceHash,
+      entry: selected?.entry,
+    });
     const attachments = Array.isArray(value.attachments)
       ? validTextAttachments(value.attachments)
         ? value.attachments
@@ -104,11 +109,11 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
         : undefined;
     const pinTokens = rawPinTokens ? migratePinTokens(attachments, rawPinTokens) : undefined;
     return {
+      ...(skill.success && typeof selected?.name === 'string'
+        ? { skill: { ...skill.data, name: selected.name } }
+        : {}),
       ...(HarnessBindingRef.safeParse(value.harness).success
         ? { harness: HarnessBindingRef.parse(value.harness) }
-        : {}),
-      ...(PermissionMode.safeParse(value.permissionMode).success
-        ? { permissionMode: PermissionMode.parse(value.permissionMode) }
         : {}),
       ...(value.images !== undefined
         ? { images: ImageAttachments.safeParse(value.images).data ?? [] }
@@ -144,13 +149,24 @@ export function serializeComposerDraft(draft: ComposerDraft): string | null {
     !draft.references.length &&
     !draft.attachments?.length &&
     !draft.images?.length &&
-    !draft.permissionMode &&
+    !draft.skill &&
     !draft.harness &&
     !draft.taskScope &&
     !draft.verificationScope
   )
     return null;
   return JSON.stringify({ v: 2, ...draft });
+}
+
+export function hasComposerDraftHistory(sessionId: string) {
+  try {
+    return (
+      window.localStorage.getItem(key(sessionId)) !== null ||
+      window.localStorage.getItem(revisionKey(sessionId)) !== null
+    );
+  } catch {
+    return revisions.get(sessionId)?.value != null;
+  }
 }
 
 export function readComposerDraft(sessionId: string): ComposerDraft {

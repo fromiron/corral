@@ -1,3 +1,4 @@
+import { ApiError } from '@corral/client';
 import type {
   CorralRepository,
   RunArchive,
@@ -43,7 +44,17 @@ export function createDemoRuntime(repository?: Pick<CorralRepository, 'getRevisi
       const call = pending.get(message.id);
       pending.delete(message.id);
       if (message.type === 'result') call?.resolve(message.value);
-      else call?.reject(new Error(message.message));
+      else
+        call?.reject(
+          message.refusal
+            ? new ApiError(
+                message.refusal.status,
+                message.refusal.code,
+                message.message,
+                message.refusal.reason ? { reason: message.refusal.reason } : {},
+              )
+            : new Error(message.message),
+        );
     } else {
       const handlers = subscriptions.get(message.id);
       try {

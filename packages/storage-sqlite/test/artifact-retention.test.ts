@@ -22,6 +22,8 @@ it('migrates existing immutable bodies and releases text and media atomically wi
       runId,
       projection: emptyProjection(runId),
       snapshot: {
+        permissionMode: 'legacy',
+        permissionModeSource: 'builtin',
         definition: linearCorral(['writer']),
         definitionHash: 'a'.repeat(64),
         criteriaVersionId: 'crit_1',

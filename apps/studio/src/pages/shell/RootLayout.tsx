@@ -1,5 +1,6 @@
 import { ApiError } from '@corral/client';
 import type { ProjectSummary } from '@corral/core';
+import { useFailureText } from '@corral/react';
 import {
   type AnswerHost,
   AnswerHostContext,
@@ -28,7 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useTranslations } from 'use-intl';
 import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
-import { desktop, onTopbarDoubleClick } from '../../desktop.tsx';
+import { desktop, onTopbarDoubleClick, ReopenWorkspaceButton } from '../../desktop.tsx';
 import { useServices } from '../../services.tsx';
 import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
@@ -55,7 +56,7 @@ import {
 } from '../../workbench/navigation.ts';
 import { useRecordHistoryActions } from '../../workbench/panel/historyActions.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
-import { useSessionJump } from '../../workbench/SessionJump.tsx';
+import { useSessionJump, useSessionStep } from '../../workbench/SessionJump.tsx';
 import { SettingsDialog } from '../../workbench/SettingsDialog.tsx';
 import {
   SettingsLeavePrompt,
@@ -157,6 +158,7 @@ function RootFrame() {
         : undefined));
   const project = sidebar.projects.find((item) => item.projectId === projectId) ?? data?.project;
   useSessionJump(sidebar.sessions, projectId);
+  useSessionStep(sidebar.projects, sidebar.sessions, location.pathname);
   const entryProjectId = overlay
     ? sidebar.projects.find(
         (item) => item.projectId === (overlaySearch.settingsProject ?? projectId),
@@ -195,6 +197,30 @@ function RootFrame() {
     overlay,
     section: overlay ? overlaySearch.settings : undefined,
     close: overlay ? closeSettings : undefined,
+    finishFirstModel: async () => {
+      const origin = router.state.location;
+      if (!overlay || !entryProjectId || origin.search.settings !== 'models') return;
+      const empty = await repository
+        .listProjects()
+        .then(async (projects) => {
+          const sessions = await Promise.all(
+            projects.map((p) => repository.listSessions(p.projectId)),
+          );
+          return (
+            projects.some((p) => p.projectId === entryProjectId && !p.archivedAt) &&
+            sessions.every((rows) => rows.length === 0)
+          );
+        })
+        .catch(() => false);
+      if (empty && router.state.location.href === origin.href)
+        await navigate({
+          to: '/projects/$projectId',
+          params: { projectId: entryProjectId },
+          search: { newSession: true },
+          replace: true,
+          state: settingsClosedState,
+        });
+    },
     item: overlay ? settingsItemOf(location.state) : undefined,
     link: (section: string, targetProject = entryProjectId, item?: string) => {
       // A screen that cannot hold the dialog takes the settings address,
@@ -378,6 +404,7 @@ function RootFrame() {
               {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
                   the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}
               <div
+                data-focus-region="page"
                 className={cn(
                   'app-main relative overflow-hidden bg-background',
                   'peer-data-[variant=inset]:m-2 peer-data-[variant=inset]:peer-data-[side=left]:ml-0',
@@ -488,6 +515,7 @@ export function NotFoundView() {
 
 export function ErrorView({ error }: ErrorComponentProps) {
   const t = useTranslations('Studio');
+  const failureText = useFailureText();
   const router = useRouter();
   if (error instanceof ApiError && error.code === 'SESSION_INVALID') return <SessionMissingView />;
   return (
@@ -497,7 +525,7 @@ export function ErrorView({ error }: ErrorComponentProps) {
           ? t('tooManyRequests')
           : error instanceof ServerUnreachable
             ? error.message
-            : t('error', { message: error instanceof Error ? error.message : String(error) })}
+            : failureText(error, t('pageFailed'))}
       </h2>
       <div className="flex gap-2">
         <Button variant="tertiary" size="compact" onClick={() => router.invalidate()}>
@@ -513,13 +541,10 @@ export function ErrorView({ error }: ErrorComponentProps) {
 }
 
 export function PageErrorView(props: ErrorComponentProps) {
-  const t = useTranslations('Studio');
   if (props.error instanceof ApiError && props.error.code === 'SESSION_INVALID')
     return (
       <main className="flex flex-col items-start gap-3 p-6">
-        <Button variant="secondary" onClick={() => window.location.reload()}>
-          {t('retryConnection')}
-        </Button>
+        <ReopenWorkspaceButton />
       </main>
     );
   return <ErrorView {...props} />;
@@ -536,9 +561,7 @@ export function SessionMissingView() {
       <p role="alert" className="text-body text-danger">
         {t('sessionMissing')}
       </p>
-      <Button variant="secondary" onClick={() => window.location.reload()}>
-        {t('retryConnection')}
-      </Button>
+      <ReopenWorkspaceButton />
     </main>
   );
 }

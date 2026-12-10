@@ -15,6 +15,7 @@ import {
   type RunEvent,
   type RunLimits,
   TERMINAL_EXECUTION_STATUSES,
+  type ToolBlockedReason,
   type ToolProposal,
   UserInputRequest,
   workPlanProblem,
@@ -56,6 +57,7 @@ export type GateDecision =
       code: ErrorCode;
       message: string;
       limit?: LimitHit;
+      reason?: ToolBlockedReason;
     }
   /** Only the person can let this request through; the default gates never ask (no progress only warns). */
   | { kind: 'require_approval'; approval: 'user_action'; limit: LimitHit };
@@ -323,7 +325,10 @@ const roleAllowlist: Gate<ToolGateView> = {
         'update_plan',
       ].includes(proposal.name)
     )
-      return denied('this tool needs an actual harness execution');
+      return {
+        ...denied('this tool needs an actual harness execution'),
+        reason: 'mode_restricted',
+      };
     // publishing a final reply is the Coordinator's act, not a tool the work style offers.
     const hostPublishes =
       view.hostAnswer === true &&

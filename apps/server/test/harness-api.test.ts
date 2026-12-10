@@ -47,7 +47,6 @@ it('binds browser OAuth to reviewed settings and allows logout after trust revoc
       return { status: response.status, body: await response.json() };
     };
     await call('/projects/default/workspace', { path: source }, 'PUT');
-    await call('/projects/default/workspace', { trusted: true }, 'PATCH');
     const config = {
       checks: [],
       lspServers: [],
@@ -69,13 +68,23 @@ it('binds browser OAuth to reviewed settings and allows logout after trust revoc
       operationId: 'create-docs',
       draft: { ...draft, enabled: true, auth: { kind: 'oauth', scope: 'docs:read' } },
     };
+    expect(await call('/harness/projects/default/mcp', createRequest)).toEqual({
+      status: 403,
+      body: {
+        error: {
+          code: 'REPOSITORY_TRUST_REQUIRED',
+          message: expect.any(String),
+          recovery: { kind: 'review_repository_trust' },
+        },
+      },
+    });
+    await call('/projects/default/workspace', { trusted: true }, 'PATCH');
     const created = await call('/harness/projects/default/mcp', createRequest);
     expect(created.status, JSON.stringify(created.body)).toBe(200);
     const serverId = created.body.mcpServers[0].id;
     const path = `/harness/projects/default/mcp-servers/${serverId}`;
     const { fingerprint } = (await call(`${path}/launch`)).body;
-    expect((await call(`${path}/auth`, { action: 'sign_in', fingerprint })).status).toBe(400);
-    await call(`${path}/trust`, { fingerprint, trusted: true }, 'PUT');
+    expect((await call(`${path}/launch`)).body.trustedAt).toEqual(expect.any(String));
     const started = await call(`${path}/auth`, { action: 'sign_in', fingerprint });
     expect(started.status, JSON.stringify(started.body)).toBe(200);
     await fetch(started.body.url);
@@ -347,9 +356,17 @@ it.each(['check', 'lsp'] as const)(
     };
     expect((await call('/harness/projects/default/tools')).body).toBeNull();
     expect(
-      (await call('/harness/projects/default/tools', { expectedRevision: 0, config }, 'PUT'))
-        .status,
-    ).toBe(400);
+      await call('/harness/projects/default/tools', { expectedRevision: 0, config }, 'PUT'),
+    ).toEqual({
+      status: 403,
+      body: {
+        error: {
+          code: 'REPOSITORY_TRUST_REQUIRED',
+          message: expect.any(String),
+          recovery: { kind: 'review_repository_trust' },
+        },
+      },
+    });
     expect((await call('/projects/default/workspace', { path: source }, 'PUT')).status).toBe(201);
     expect((await call('/projects/default/workspace', { trusted: true }, 'PATCH')).status).toBe(
       200,
@@ -499,6 +516,24 @@ it('resource API requires review and trust, pins revisions and protects local pa
   expect((await call('/profiles/writer', { expectedRevision: 0, profile }, 'PUT')).status).toBe(
     409,
   );
+  const strictMcp = await call(
+    '/profiles/strict-mcp',
+    {
+      expectedRevision: 0,
+      profile: { ...profile, policy: 'strict', resources: [], mcpServerIds: ['docs'] },
+    },
+    'PUT',
+  );
+  expect(strictMcp).toEqual({
+    status: 403,
+    body: {
+      error: {
+        code: 'MCP_TRUSTED_NATIVE_REQUIRED',
+        message: expect.any(String),
+        recovery: { kind: 'change_harness_policy', policy: 'trusted-native' },
+      },
+    },
+  });
   const binding = { profileId: 'writer', revision: 1 };
   const preview = await call('/preview', { binding, projectId: 'default' });
   expect(preview.body.snapshot.binding).toEqual(binding);

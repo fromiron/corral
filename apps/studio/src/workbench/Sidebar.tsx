@@ -1,6 +1,5 @@
-import type { InboxItemView } from '@corral/client';
 import type { CorralSummary, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { type Presence, sessionGroupOf } from '@corral/react';
+import { failureSentence, type Presence, sessionGroupOf, useFailureText } from '@corral/react';
 import {
   Button,
   ContextMenu,
@@ -79,57 +78,124 @@ import {
 import { useServices } from '../services.tsx';
 import { useShortcutBindings } from '../shortcutBindings.ts';
 import { shortcutLabel } from '../shortcuts.ts';
+import { useLiveRunPresences } from './liveRunPresence.ts';
 import { openNewMeeting } from './NewMeeting.tsx';
 import { useSettingsNavigation, workHref } from './navigation.ts';
+import { useNeedsYou } from './needsYouData.ts';
 import {
+  completionBody,
+  completionHref,
   inboxNotificationTargets,
   type NotificationTarget,
   notificationDestination,
+  notificationSound,
+  presentRunCompletion,
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
 import { navigateFromOutside } from './panel/historyActions.ts';
-import { deviceStorage, readSeenMemory, sawRun } from './panel/memory.ts';
 import { changePreferences, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
+import { playCompletionAudio, unlockCompletionAudio } from './runCompletionAudio.ts';
 import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
+import { SidebarConversationActions } from './SidebarConversationActions.tsx';
+import { useSidebarProjects } from './SidebarProjects.tsx';
+import { sessionLiveStates, sessionRunOpen, uncertainSessionTerminal } from './sessionList.ts';
+import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
-  needsYouCount,
-  sessionLiveStates,
-  sessionRunOpen,
-  uncertainSessionTerminal,
-} from './sessionList.ts';
-import { familyOrder } from './sessionOrder.ts';
+  useRunNotifications,
+  useSessionSettleReceipts,
+  useSessionSidebar,
+} from './useConversationSignals.ts';
 import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
 
 const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
-const COUNTS_ONLY = new Set<InboxItemView['kind']>(['unreviewed', 'lsp_proposal']);
 
 export function useCorralSidebar() {
-  const { repository, transport, workspaces, terminals } = useServices();
+  const { repository, transport, workspaces } = useServices();
   const td = useTranslations('Desktop');
+  const tn = useTranslations('RunNotifications');
+  const tp = useTranslations('Projects');
+  const failureText = useFailureText();
   const navigate = useNavigate();
   const href = useRouterState({ select: (s) => workHref(s.location.href) ?? s.location.href });
   const version = useProjectsVersion();
   const current = useCurrentProject();
+  const sidebarReading = useSessionSidebar();
+  const sidebarKey = useRef<string | null>(null);
+  if (sidebarReading.value)
+    sidebarKey.current = JSON.stringify(
+      sidebarReading.value.map(({ sessionId, revision, readState }) => [
+        sessionId,
+        revision,
+        readState.openedAt,
+        readState.seenRunId,
+        readState.latestRunId,
+      ]),
+    );
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [corrals, setCorrals] = useState<CorralSummary[]>([]);
   const [sessions, setSessions] = useState<WorkSession[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
-  const [inbox, setInbox] = useState(0);
-  const [waiting, setWaiting] = useState<readonly string[]>([]);
-  const [terminalAttention, setTerminalAttention] = useState<InboxItemView[]>([]);
+  const soundEnabled = useRef(false);
+  const { settings: completionSetting } = useRunNotifications(
+    typeof workspaces?.runCompletions === 'function' ? workspaces : null,
+    (fact, mode) => {
+      void presentRunCompletion(fact, mode, {
+        labels: { succeeded: tn('succeeded'), failed: tn('failed') },
+        focused: () => document.visibilityState === 'visible' && document.hasFocus(),
+        name: async () => {
+          const session =
+            sessions.find((s) => s.sessionId === fact.sessionId) ??
+            (await repository.getSession(fact.sessionId));
+          if (!session || session.archivedAt) return null;
+          const title = completionBody(session);
+          if (title) return title;
+          const project =
+            projects.find((p) => p.projectId === session.projectId) ??
+            (await repository.listProjects()).find((p) => p.projectId === session.projectId);
+          return completionBody(session, project && projectName(project, tp('defaultName'))) ?? '';
+        },
+        open: (target) => {
+          window.focus();
+          void navigateFromOutside(navigate as never, completionHref(target));
+        },
+        play: (outcome) => void playCompletionAudio(outcome, () => soundEnabled.current),
+        native: desktop?.notify.bind(desktop),
+      }).catch(() => {});
+    },
+  );
+  const sound = notificationSound(completionSetting?.mode);
+  soundEnabled.current = sound;
+  const items = useNeedsYou().value;
+  const inbox = items?.length ?? 0;
+  const waiting = useMemo(() => [...new Set(items?.map((item) => item.sessionId))], [items]);
+  const terminalAttention = useMemo(
+    () => items?.filter((item) => item.kind === 'uncertain_terminal') ?? [],
+    [items],
+  );
+  const itemsKey = useRef<string | null>(null);
+  if (items)
+    itemsKey.current = JSON.stringify(
+      items.map(({ sessionId, kind, runId, terminalId }) => [sessionId, kind, runId, terminalId]),
+    );
+  const seen = useRef<NotificationTarget[] | null>(null);
   useEffect(() => {
-    void terminals;
-    setTerminalAttention([]);
-  }, [terminals]);
+    if (!items) return;
+    const added = inboxNotificationTargets(items, seen.current ?? items);
+    seen.current = inboxNotificationTargets(items);
+    void desktop?.badge(items.length).catch(() => {});
+    if (added[0] && preferences.getState().notify && !document.hasFocus())
+      void desktop
+        ?.notify(td('notifyTitle'), td('notifyBody', { count: items.length }), added[0])
+        .catch(() => {});
+  }, [items, td]);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     void href;
     void version;
-    let seen: NotificationTarget[] | null = null;
     let runKey: string | null = null;
     let attentionKey: string | null = null;
     let triageKey: string | null = null;
@@ -137,30 +203,12 @@ export function useCorralSidebar() {
       try {
         if ('error' in result) throw result.error;
         const latestRuns = result.runs;
-        const [items, terminalItems, triage] = await Promise.all([
-          workspaces?.inbox(current).catch(() => null) ?? Promise.resolve(null),
-          terminals?.attention().catch(() => null) ?? Promise.resolve([]),
-          workspaces?.sessionTriage?.().catch(() => null) ?? Promise.resolve(null),
-        ]);
         const nextRunKey = latestRuns
           .map((run) => `${run.runId}:${run.status}`)
           .sort()
           .join(',');
-        const nextAttentionKey = items
-          ? JSON.stringify(
-              items.map((item) => [
-                item.sessionId,
-                item.kind,
-                item.runId,
-                item.terminalId,
-                item.executionId,
-                item.kind === 'pull_request' ? item.detail : null,
-              ]),
-            )
-          : attentionKey;
-        const nextTriageKey = triage
-          ? JSON.stringify(triage.map(({ sessionId, revision }) => [sessionId, revision]))
-          : triageKey;
+        const nextAttentionKey = itemsKey.current;
+        const nextTriageKey = sidebarKey.current;
         if (
           force ||
           nextRunKey !== runKey ||
@@ -182,54 +230,46 @@ export function useCorralSidebar() {
           triageKey = nextTriageKey;
         }
         if (!currentRead()) return;
-        if (terminalItems) setTerminalAttention(terminalItems);
         setRuns(latestRuns);
         setError(null);
-        if (items) {
-          setInbox(items.length);
-          setWaiting([
-            ...new Set(
-              items.filter((item) => !COUNTS_ONLY.has(item.kind)).map((item) => item.sessionId),
-            ),
-          ]);
-          const added = inboxNotificationTargets(items, seen ?? items);
-          seen = inboxNotificationTargets(items);
-          void desktop?.badge(items.length).catch(() => {});
-          if (added[0] && preferences.getState().notify && !document.hasFocus())
-            void desktop
-              ?.notify(td('notifyTitle'), td('notifyBody', { count: items.length }), added[0])
-              .catch(() => {});
-        }
       } catch (failure) {
-        if (currentRead()) setError(failure instanceof Error ? failure.message : String(failure));
+        if (currentRead())
+          setError(failureSentence(failure) === 'session' ? null : failureText(failure));
       }
     });
     return watcher.dispose;
-  }, [repository, transport, workspaces, terminals, current, href, version, td]);
+  }, [repository, transport, href, version, failureText]);
   useEffect(() => {
-    if (!desktop?.onNotification || !workspaces) return;
+    if (sound) {
+      window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
+      window.addEventListener('keydown', unlockCompletionAudio, { once: true });
+    }
     let version = 0;
-    const off = desktop.onNotification((target) => {
-      const request = ++version;
-      void notificationDestination(target, {
-        getSession: (id) => repository.getSession(id),
-        inbox: (id) => workspaces.inbox(id),
-      })
-        .then(async (to) => {
-          if (!to || request !== version) return;
-          // An OS notification is an address from outside the app (features/session-panel.md).
-          await navigateFromOutside(navigate as never, to);
-          if (request !== version || target.kind !== 'decision' || !target.runId) return;
-          // Existing compact run views own the response form and its initial focus.
-          document.querySelector<HTMLElement>(`[data-run-response="${target.runId}"]`)?.focus();
+    const off =
+      workspaces &&
+      desktop?.onNotification?.((target) => {
+        const request = ++version;
+        void notificationDestination(target, {
+          getSession: (id) => repository.getSession(id),
+          inbox: (id) => workspaces.inbox(id),
         })
-        .catch(() => {});
-    });
+          .then(async (to) => {
+            if (!to || request !== version) return;
+            // An OS notification is an address from outside the app (features/session-panel.md).
+            await navigateFromOutside(navigate as never, to);
+            if (request !== version || target.kind !== 'decision' || !target.runId) return;
+            // Existing compact run views own the response form and its initial focus.
+            document.querySelector<HTMLElement>(`[data-run-response="${target.runId}"]`)?.focus();
+          })
+          .catch(() => {});
+      });
     return () => {
       version++;
-      off();
+      off?.();
+      window.removeEventListener('pointerdown', unlockCompletionAudio);
+      window.removeEventListener('keydown', unlockCompletionAudio);
     };
-  }, [repository, workspaces, navigate]);
+  }, [repository, workspaces, navigate, sound]);
   return {
     projects,
     corrals,
@@ -287,10 +327,12 @@ export const Sidebar = memo(function Sidebar({
   const ts = useTranslations('Sessions');
   const shell = useTranslations('Shell');
   const studio = useTranslations('Studio');
+  const failureText = useFailureText();
   const ago = useSessionAge();
   const profiles = useModelProfiles();
   const connected = Boolean(profiles?.some((p) => p.available));
-  const { repository, mode, live, sessionDeletion, leaveDemo } = useServices();
+  const { repository, mode, live, sessionDeletion, leaveDemo, workspaces } = useServices();
+  const receipts = useSessionSettleReceipts(workspaces);
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
@@ -298,16 +340,14 @@ export const Sidebar = memo(function Sidebar({
   const [editing, setEditing] = useState<WorkSession | null>(null);
   const [deleting, setDeleting] = useState<WorkSession | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const projectActions = useSidebarProjects(model.current, path, setError);
   const [busy, setBusy] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [contextRow, setContextRow] = useState<
     { session: WorkSession; working: boolean } | { projectId: string } | null
   >(null);
   const [contextOpen, setContextOpen] = useState(false);
-  const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(
-    'corral:sidebar-collapsed:v1',
-    {},
-  );
+  const [collapsed, setCollapsed] = useRemembered<Record<string, boolean>>(SIDEBAR_COLLAPSED, {});
   const scroll = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -315,39 +355,44 @@ export const Sidebar = memo(function Sidebar({
   const compact = size.variant === 'compact';
   const heights = useMemo(() => sidebarRowHeights(compact), [compact]);
   const [projectHeight, setProjectHeight] = useState<number | undefined>(undefined);
-  const waiting = useMemo(
-    () => needsYouCount(model.sessions, model.runs, model.terminalAttention),
-    [model.sessions, model.runs, model.terminalAttention],
+  const followed = useLiveRunPresences(
+    useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
   );
-  // Rows read the held state (exit grace); the badge above and archiving read the live one.
+  const waiting = model.inbox;
+  // Rows read the held state (exit grace); archiving reads the live one.
   const livePresence = useMemo(
-    () => sessionLiveStates(model.sessions, model.runs),
-    [model.sessions, model.runs],
+    () => sessionLiveStates(model.sessions, model.runs, followed),
+    [model.sessions, model.runs, followed],
   );
   const shownPresence = useSettledPresence(livePresence);
+  const currentSessions = useMemo(
+    () =>
+      model.sessions.map((session) => {
+        const receipt = receipts?.get(session.sessionId);
+        return receipt && session.revision < receipt.revision
+          ? { ...session, revision: receipt.revision, triage: receipt.triage ?? undefined }
+          : session;
+      }),
+    [model.sessions, receipts],
+  );
   const rows = useMemo(() => {
     const result: (
       | { kind: 'project'; project: ProjectSummary }
       | { kind: 'session'; session: WorkSession; depth: number }
       | { kind: 'empty'; id: string }
     )[] = [];
-    const groups = new Map<string, WorkSession[]>();
-    for (const session of model.sessions) {
-      if (session.triage?.settled) continue;
-      const group = groups.get(session.projectId) ?? [];
-      group.push(session);
-      groups.set(session.projectId, group);
-    }
-    for (const project of model.projects) {
-      const sessions = groups.get(project.projectId) ?? [];
+    for (const { project, sessions } of projectSessions(
+      model.projects,
+      currentSessions,
+      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision,
+    )) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
-      for (const { session, depth } of familyOrder(sessions))
-        result.push({ kind: 'session', session, depth });
+      for (const { session, depth } of sessions) result.push({ kind: 'session', session, depth });
       if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
     }
     return result;
-  }, [model.projects, model.sessions, collapsed]);
+  }, [model.projects, currentSessions, collapsed, receipts]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -484,7 +529,7 @@ export const Sidebar = memo(function Sidebar({
         expectedRevision: session.revision,
       });
       if (!result.ok) {
-        setError(result.message);
+        setError(failureText(result));
         return false;
       }
       setEditing(null);
@@ -492,7 +537,7 @@ export const Sidebar = memo(function Sidebar({
       await router.invalidate();
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(failureText(e));
       return false;
     } finally {
       setBusy(false);
@@ -500,10 +545,33 @@ export const Sidebar = memo(function Sidebar({
   };
 
   const projectItems = (projectId: string) => (
-    <MenuItem onClick={() => openNewMeeting(projectId)}>{shell('newMeeting')}</MenuItem>
+    <>
+      <MenuItem onClick={() => openNewMeeting(projectId)}>{shell('newMeeting')}</MenuItem>
+      {projectActions.menu(model.projects.find((project) => project.projectId === projectId))}
+    </>
   );
+  const signalActions = (session: WorkSession, working: boolean, menu = false) =>
+    workspaces && (
+      <SidebarConversationActions
+        api={workspaces}
+        session={session}
+        working={working}
+        menu={menu}
+        onError={(e) => setError(failureText(e))}
+        focusAction={() =>
+          requestAnimationFrame(() =>
+            list.current
+              ?.querySelector<HTMLElement>(
+                `[data-session-row="${session.sessionId}"] [data-settle-action]`,
+              )
+              ?.focus(),
+          )
+        }
+      />
+    );
   const sessionItems = (session: WorkSession, working: boolean) => (
     <>
+      {signalActions(session, working, true)}
       <MenuItem onClick={() => setEditing(session)}>{t('rename')}</MenuItem>
       <MenuItem disabled={busy} onClick={() => void update(session, { pinned: !session.pinned })}>
         {session.pinned ? ts('unpin') : ts('pin')}
@@ -521,7 +589,7 @@ export const Sidebar = memo(function Sidebar({
   const contextProject = contextRow && 'projectId' in contextRow ? contextRow.projectId : null;
   const contextSession =
     contextRow && 'session' in contextRow
-      ? (model.sessions.find((item) => item.sessionId === contextRow.session.sessionId) ??
+      ? (currentSessions.find((item) => item.sessionId === contextRow.session.sessionId) ??
         contextRow.session)
       : null;
 
@@ -645,7 +713,11 @@ export const Sidebar = memo(function Sidebar({
               </span>
             </Button>
           ) : null}
-          <Tooltip content={tw('collapseSidebar')} shortcut={shortcutLabel('view.sidebar')}>
+          <Tooltip
+            escapeThrough
+            content={tw('collapseSidebar')}
+            shortcut={shortcutLabel('view.sidebar')}
+          >
             <Button
               variant="ghost"
               size="icon-compact"
@@ -682,7 +754,11 @@ export const Sidebar = memo(function Sidebar({
           {model.error}
         </p>
       ) : null}
-      <nav aria-label={tw('sidebar')} className="flex min-h-0 flex-1 flex-col">
+      <nav
+        aria-label={tw('sidebar')}
+        data-focus-region="sidebar"
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <p id="session-list-keys" className="sr-only">
           {ts('keyboardHint')}
         </p>
@@ -697,7 +773,7 @@ export const Sidebar = memo(function Sidebar({
               <SidebarMenuItem>
                 {newShortcut ? (
                   // The row already says what it does; its tooltip adds only the shortcut.
-                  <Tooltip content={null} shortcut={newShortcut}>
+                  <Tooltip escapeThrough content={null} shortcut={newShortcut}>
                     {newConversation}
                   </Tooltip>
                 ) : (
@@ -730,9 +806,9 @@ export const Sidebar = memo(function Sidebar({
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
-          <SidebarGroup>
+          <SidebarGroup {...projectActions.drop}>
             <SidebarGroupLabel>{tw('sidebarProjects')}</SidebarGroupLabel>
-            <Tooltip content={shell('newProject')}>
+            <Tooltip escapeThrough content={shell('newProject')}>
               <SidebarGroupAction
                 aria-label={shell('newProject')}
                 render={<Link to="/projects" hash="new-project" />}
@@ -851,7 +927,7 @@ export const Sidebar = memo(function Sidebar({
                           open={openMenu === projectMenu}
                           onOpenChange={(open) => setOpenMenu(open ? projectMenu : null)}
                         >
-                          <Tooltip content={shell('projectActions', { name })}>
+                          <Tooltip escapeThrough content={shell('projectActions', { name })}>
                             <MenuTrigger
                               render={
                                 <SidebarMenuAction
@@ -867,7 +943,7 @@ export const Sidebar = memo(function Sidebar({
                             {projectItems(project.projectId)}
                           </MenuPopup>
                         </Menu>
-                        <Tooltip content={t('toggleProject', { name })}>
+                        <Tooltip escapeThrough content={t('toggleProject', { name })}>
                           <SidebarMenuAction
                             aria-label={t('toggleProject', { name })}
                             aria-expanded={!folded}
@@ -927,11 +1003,15 @@ export const Sidebar = memo(function Sidebar({
                             !terminal &&
                             !model.waiting.includes(session.sessionId) &&
                             Boolean(presence && CALM.has(presence.kind));
-                          const lastRun = livePresence.get(session.sessionId)?.runId ?? null;
-                          const seen =
-                            Boolean(session.meeting) ||
-                            lastRun === null ||
-                            sawRun(readSeenMemory(deviceStorage(), session.sessionId), lastRun);
+                          const seen = !session.readState?.unread;
+                          const unreadDot =
+                            !seen &&
+                            presence?.kind === 'succeeded' &&
+                            !working &&
+                            !terminal &&
+                            !model.waiting.includes(session.sessionId);
+                          const retained =
+                            receipts?.get(session.sessionId)?.undoRevision === session.revision;
                           return (
                             <SidebarMenuSubItem
                               key={item.key}
@@ -960,6 +1040,10 @@ export const Sidebar = memo(function Sidebar({
                                 className={cn(
                                   SESSION_ROW[size.variant],
                                   'items-start py-1 [&>svg]:mt-0.5',
+                                  workspaces &&
+                                    (retained
+                                      ? 'pr-24'
+                                      : 'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16'),
                                 )}
                                 icon={session.meeting ? Users : MessageCircle}
                                 render={
@@ -984,9 +1068,8 @@ export const Sidebar = memo(function Sidebar({
                                       !(calm && seen) && 'text-foreground',
                                     )}
                                     style={{
-                                      fontVariationSettings: active
-                                        ? fontWeights.semibold
-                                        : fontWeights.normal,
+                                      fontVariationSettings:
+                                        active || !seen ? fontWeights.semibold : fontWeights.normal,
                                     }}
                                   >
                                     {session.title}
@@ -1002,26 +1085,43 @@ export const Sidebar = memo(function Sidebar({
                                       body says it (docs/specs/features/presence.md). The slot
                                       stays without a mark, so the time never moves. */}
                                     <span className="mr-1.5 inline-flex align-middle">
-                                      <PresenceMark presence={presence} />
+                                      {unreadDot ? (
+                                        <span
+                                          className="inline-flex size-3 shrink-0 items-center justify-center align-middle"
+                                          aria-hidden="true"
+                                        >
+                                          <span
+                                            data-unread-dot=""
+                                            className="size-1.5 rounded-full bg-foreground"
+                                          />
+                                        </span>
+                                      ) : (
+                                        <PresenceMark presence={presence} />
+                                      )}
                                     </span>
                                     {terminal ? `${ts('terminalNeedsAttention')} · ` : null}
                                     {ago(session.updatedAt)}
                                   </span>
-                                  {calm && !seen ? (
-                                    <span className="sr-only">{ts('unread')}</span>
+                                  {!seen ? <span className="sr-only">{ts('unread')}</span> : null}
+                                  {retained ? (
+                                    <span className="sr-only">{ts('settledStatus')}</span>
                                   ) : null}
                                 </span>
                                 {session.pinned ? (
                                   <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
                                 ) : null}
                               </SidebarMenuSubButton>
+                              {signalActions(session, working)}
                               <Menu
                                 open={openMenu === session.sessionId}
                                 onOpenChange={(open) =>
                                   setOpenMenu(open ? session.sessionId : null)
                                 }
                               >
-                                <Tooltip content={t('sessionActions', { title: session.title })}>
+                                <Tooltip
+                                  escapeThrough
+                                  content={t('sessionActions', { title: session.title })}
+                                >
                                   <MenuTrigger
                                     render={
                                       <SidebarMenuAction
@@ -1082,6 +1182,7 @@ export const Sidebar = memo(function Sidebar({
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarFooter>
+      {projectActions.confirmation}
       <RenameSessionDialog
         title={editing?.title ?? null}
         busy={busy}

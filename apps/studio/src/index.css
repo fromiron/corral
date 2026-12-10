@@ -70,6 +70,10 @@
     border-bottom: 1px solid var(--border);
     padding-block: 16px;
   }
+  [data-settings-match] {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
   .settings-row:last-child {
     border-bottom: 0;
   }
@@ -162,12 +166,14 @@
   --chat-composer-width: 672px;
 }
 /* A turn's icon row keeps its place and its buttons stay in the tab order. It shows on hover or
-   focus within its message, always under the latest answer, and wherever nothing can hover. */
+   focus within its message, while its turn holds the focus itself, always under the latest
+   answer, and wherever nothing can hover. */
 .turn-actions {
   opacity: 0;
 }
 .turn-actions-scope:hover .turn-actions,
 .turn-actions-scope:focus-within .turn-actions,
+[data-chat-item]:focus-visible .turn-actions,
 [data-chat-item][data-latest] .turn-actions {
   opacity: 1;
 }
@@ -213,6 +219,20 @@
 /* Each message reserves its own action row, so turns need only the kit's gap between them. */
 .chat-turn {
   margin-bottom: 16px;
+}
+/* A turn holding the focus itself wears the kit's ring around its content, clear of the gap
+   under it, so the ring is never cut by the header nor covered by what follows the turn. */
+[data-chat-item]:focus-visible {
+  outline: none;
+}
+[data-chat-item]:focus-visible > * {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 6px;
+}
+@layer components {
+  .chat-turn {
+    border-radius: var(--radius-lg);
+  }
 }
 /* The meeting: the conversation with the core decisions beside it, or the whiteboard. The core
    decisions take a rail right of the conversation when the stage can hold both; narrower, or
@@ -386,7 +406,14 @@
   }
 }
 
-/* A sent quote's passage, marked for a moment where it leads back to (ReplySelection.tsx). */
+::highlight(corral-conversation-find) {
+  background-color: color-mix(in srgb, var(--primary) 24%, transparent);
+}
+::highlight(corral-conversation-find-current) {
+  background-color: var(--foreground);
+  color: var(--background);
+}
+
 ::highlight(corral-quote) {
   background-color: var(--selected);
   text-decoration: underline;

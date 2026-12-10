@@ -1,9 +1,16 @@
-import { ApiError, type AutoCancelResult, type AutoRunStart } from '@corral/client';
+import {
+  ApiError,
+  type AutoCancelResult,
+  type AutoRunStart,
+  parseGoalCommand,
+} from '@corral/client';
 import type {
   AutoModelChoice,
   CommandError,
+  ConversationGoalInput,
   ImageAttachment,
   PermissionMode,
+  RoleSkillRef,
   RunReference,
   TextAttachment,
 } from '@corral/contracts';
@@ -104,6 +111,7 @@ export const teamKeyOf = (
 ) => (team ? `${flow ? 'flow' : 'corral'}:${team.corralId}` : teamMode);
 
 export interface StartDeps {
+  invokedSkill?: RoleSkillRef;
   services: Pick<StudioServices, 'mode' | 'live' | 'startAuto'>;
   session: WorkSession;
   choice: AutoModelChoice;
@@ -142,6 +150,7 @@ export function entryStart(request: AutoRunStart): SessionEntryStart {
     sessionId: _sessionId,
     conversation: _conversation,
     references: _references,
+    goal: _goal,
     ...start
   } = request;
   return start;
@@ -174,11 +183,12 @@ export async function startNext(
   requestPermissionMode?: PermissionMode,
   /** A saved request's own start snapshot, so a person's start equals the server's. */
   start?: SessionEntryStart,
+  goal?: ConversationGoalInput,
 ): Promise<StartOutcome> {
   // every chat turn is the conversation lead; a saved Corral lends it its roles.
   // A deleted Corral is never replaced by another way of working.
   if (deps.missingTeam) return { runId: null, detail: deps.messages.selectedTeamMissing };
-  return startAuto(deps, brief, commandId, refs, requestPermissionMode, start);
+  return startAuto(deps, brief, commandId, refs, requestPermissionMode, start, goal);
 }
 
 /** with no team chosen, the runtime picks a template for this request. */
@@ -189,6 +199,7 @@ async function startAuto(
   refs: RunReference[],
   requestPermissionMode?: PermissionMode,
   start?: SessionEntryStart,
+  goal?: ConversationGoalInput,
 ): Promise<StartOutcome> {
   const { services, session, commands } = deps;
   const controller = new AbortController();
@@ -212,6 +223,8 @@ async function startAuto(
         ...(deps.throughRunId ? { throughRunId: deps.throughRunId } : {}),
         ...(refs.length ? { references: refs } : {}),
       });
+  if (goal) proposed.goal = goal;
+  if (!start && deps.invokedSkill) proposed.invokedSkill = deps.invokedSkill;
   const command = commands.pending.current;
   // A completed run may change `lastEnded` before its lost start receipt is recovered.
   let body = proposed;
@@ -308,7 +321,10 @@ export interface Refusal {
 }
 
 export interface SendDeps extends StartDeps, RecordDeps {
-  services: Pick<StudioServices, 'mode' | 'live' | 'startAuto' | 'transport' | 'repository'>;
+  services: Pick<
+    StudioServices,
+    'mode' | 'live' | 'startAuto' | 'controlGoal' | 'transport' | 'repository'
+  >;
   messages: {
     selectedTeamMissing: string;
     failed: (message: string) => string;
@@ -326,6 +342,7 @@ export interface SendDeps extends StartDeps, RecordDeps {
 }
 
 export interface SendInput {
+  invokedSkill?: RoleSkillRef;
   body: string;
   intent: SessionIntent;
   /** An instruction's delivery, a join or an interrupt; null for any other intent. */
@@ -392,13 +409,19 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     ...(attachments.length ? { attachments } : {}),
     ...(images.length ? { images } : {}),
     ...(permissionMode ? { permissionMode } : {}),
-    start: queuedStart(deps, body, permissionMode),
+    start: {
+      ...queuedStart(deps, body, permissionMode),
+      ...(input.invokedSkill ? { invokedSkill: input.invokedSkill } : {}),
+    },
   });
   const refs: RunReference[] = [...input.references, ...attachments, ...images];
   // The team is part of the request: changing it after a lost answer is a new request.
   const seed =
     autoCommandSeed(body, refs, deps.choice, teamKeyOf(team, deps.teamMode, deps.teamFlow)) +
-    (permissionMode ? `\u0000permission:${permissionMode}` : '');
+    (permissionMode ? `\u0000permission:${permissionMode}` : '') +
+    (input.invokedSkill
+      ? `\u0000skill:${input.invokedSkill.resourceHash}:${input.invokedSkill.entry}`
+      : '');
   const arrived = async (key: string, commandId: string) =>
     deps.commands.pending.current?.key === key
       ? ((await services.repository.getSession(deps.session.sessionId))?.entries.find(
@@ -414,8 +437,33 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
     outcome.sent = true;
     return outcome;
   };
+  const goal =
+    intent === 'next' && services.mode === 'server' ? parseGoalCommand(body, refs) : null;
   let started: string | null = null;
   try {
+    if (goal?.kind === 'show' || goal?.kind === 'clear') {
+      let control =
+        deps.commands.pending.current?.key === seed
+          ? deps.commands.pending.current.goalControl
+          : undefined;
+      if (!control) {
+        const session = await services.repository.getSession(deps.session.sessionId);
+        if (goal.kind === 'clear' && session?.goal) {
+          control = {
+            type: 'clear_goal',
+            commandId: commandFor(deps.commands, seed),
+            goalId: session.goal.goalId,
+            expectedGoalRevision: session.goalRevision ?? 0,
+          };
+          const pending = deps.commands.pending.current!;
+          pending.goalControl = control;
+          deps.commands.store.set(session.sessionId, pending);
+        }
+      }
+      if (control && services.controlGoal)
+        await services.controlGoal(deps.session.sessionId, control);
+      return await sent();
+    }
     if (intent === 'next') {
       const again = deps.commands.pending.current?.key === seed;
       const commandId = commandFor(deps.commands, seed);
@@ -434,7 +482,17 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         cancelled,
         cancelError,
         request,
-      } = await startNext(deps, body, commandId, refs, permissionMode);
+      } = await startNext(
+        input.invokedSkill ? { ...deps, invokedSkill: input.invokedSkill } : deps,
+        goal?.kind === 'set' ? goal.criteria.join('\n') : body,
+        commandId,
+        refs,
+        permissionMode,
+        undefined,
+        goal?.kind === 'set'
+          ? { criteria: goal.criteria, expectedGoalRevision: deps.session.goalRevision ?? 0 }
+          : undefined,
+      );
       await recordEntry(deps, {
         ...(permissionMode ? { permissionMode } : {}),
         intent,
@@ -532,7 +590,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
       clearPending(deps.commands);
       return outcome;
     }
-    if (intent === 'next' && started && waitsForSetup(failure)) {
+    if (intent === 'next' && !goal && started && waitsForSetup(failure)) {
       try {
         await recordEntry(deps, waiting(started, true));
       } catch (lost) {
@@ -543,6 +601,10 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
         return outcome;
       }
       return await sent();
+    }
+    if (goal && failure instanceof ApiError && failure.status >= 400 && failure.status < 500) {
+      await refused(deps, failure.message, failure.code, failure.owner);
+      return outcome;
     }
     if (
       failure instanceof ApiError &&

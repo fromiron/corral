@@ -108,6 +108,7 @@ export function AppearanceSettings({
   const file = useRef<HTMLInputElement>(null);
   const [pendingFocus, setPendingFocus] = useState<ThemeListFocus | null>(focus ?? null);
   const [importError, setImportError] = useState<ImportError | null>(null);
+  const [imported, setImported] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<PersonalTheme | null>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const afterDelete = useRef<ThemeListFocus | null>(null);
@@ -172,6 +173,7 @@ export function AppearanceSettings({
 
   async function importFile(chosen: File) {
     setImportError(null);
+    setImported(null);
     let result: Awaited<ReturnType<typeof importPersonalTheme>>;
     try {
       result = await importPersonalTheme(chosen);
@@ -180,7 +182,10 @@ export function AppearanceSettings({
       return;
     }
     if (!result.ok) setImportError(result.error);
-    else setPendingFocus({ kind: 'card', id: result.theme.id });
+    else {
+      setImported(result.theme.palette.name);
+      setPendingFocus({ kind: 'card', id: result.theme.id });
+    }
   }
 
   function remove(theme: PersonalTheme) {
@@ -291,6 +296,10 @@ export function AppearanceSettings({
             {importError ? (
               <p id={errorId} role="alert" className="m-0 px-1 text-body text-destructive">
                 {importReason(tt, importError)}
+              </p>
+            ) : imported ? (
+              <p role="status" className="m-0 px-1 text-body text-muted-foreground">
+                {tt('imported', { name: imported })}
               </p>
             ) : null}
             <PreviewCardGrid>

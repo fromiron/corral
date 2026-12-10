@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import koMessages from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import type { WorkspacesClient } from '../../demo/workspaces-client.ts';
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
 import { DiagnosticsSettingsPage } from './DiagnosticsSettingsPage.tsx';
@@ -29,7 +30,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function mount(projectId?: string) {
+async function mount(projectId?: string, locale: 'en' | 'ko' = 'en') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
@@ -43,7 +44,11 @@ async function mount(projectId?: string) {
   const show = (id?: string) =>
     act(async () =>
       root.render(
-        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <IntlProvider
+          locale={locale}
+          messages={locale === 'ko' ? koMessages : messages}
+          timeZone="UTC"
+        >
           <SettingsNavigationContext.Provider
             value={{
               projects: [],
@@ -66,34 +71,36 @@ async function mount(projectId?: string) {
   return { container, show };
 }
 
-async function render(projectId?: string) {
-  return (await mount(projectId)).container;
+async function render(projectId?: string, locale: 'en' | 'ko' = 'en') {
+  return (await mount(projectId, locale)).container;
 }
 
 const row = (container: HTMLElement, id: string) =>
   container.querySelector<HTMLElement>(`[data-diagnostic="${id}"]`);
 
+const browserDemo = () => ({
+  mode: 'browser',
+  live: false,
+  models: null,
+  harnesses: null,
+  workspaces: {
+    binding: async () => ({
+      bindingId: 'b',
+      projectId: 'p',
+      path: 'demo://example-repo',
+      isGit: true,
+      trusted: false,
+      verifyCommands: [],
+      setupCommand: null,
+      setupRevision: 0,
+      status: null,
+      missing: false,
+    }),
+  } as unknown as WorkspacesClient,
+});
+
 it('says which parts need the local server in the browser demo instead of leaving them blank', async () => {
-  fixture.services = {
-    mode: 'browser',
-    live: false,
-    models: null,
-    harnesses: null,
-    workspaces: {
-      binding: async () => ({
-        bindingId: 'b',
-        projectId: 'p',
-        path: 'demo://example-repo',
-        isGit: true,
-        trusted: false,
-        verifyCommands: [],
-        setupCommand: null,
-        setupRevision: 0,
-        status: null,
-        missing: false,
-      }),
-    } as unknown as WorkspacesClient,
-  };
+  fixture.services = browserDemo();
   const container = await render('p');
   for (const id of ['models', 'localAi'])
     expect(row(container, id)?.textContent).toContain('Available with the local server');
@@ -107,7 +114,7 @@ it('copies a summary without the folder path, a key or a login link', async () =
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
   fixture.services = {
     mode: 'server',
-    serverVersion: '1.4.0',
+    serverVersion: '1.4.0+sk-live-1234567890abcdef',
     live: true,
     harnesses: null,
     models: {
@@ -181,11 +188,36 @@ it('copies a summary without the folder path, a key or a login link', async () =
   await act(async () => copy?.click());
   expect(writeText).toHaveBeenCalledOnce();
   const text = writeText.mock.calls[0]?.[0] ?? '';
-  expect(text).toContain('model connection: connected');
-  expect(text).toContain('<local path>');
-  for (const secret of ['/home/', 'secret-code', 'auth.example', 'model.bin'])
+  expect(text.split('\n')).toEqual([
+    'Corral diagnostics',
+    'Model connection: Connected · 1 of 1 models ready · 1 of 1 providers signed in',
+    'Server: Local server · 1.4.0',
+    'Project source folder: Linked · trusted',
+    'File path search: Built-in',
+    'Local AI: Error · localAiError',
+  ]);
+  for (const secret of ['/home/', 'secret-code', 'auth.example', 'model.bin', 'sk-live'])
     expect(text).not.toContain(secret);
   expect(container.textContent).toContain('Diagnostics copied');
+});
+
+it('copies the summary in the screen language', async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  fixture.services = browserDemo();
+  const container = await render('p', 'ko');
+  const copy = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === '진단 정보 복사',
+  );
+  await act(async () => copy?.click());
+  expect(writeText.mock.calls[0]?.[0]?.split('\n')).toEqual([
+    'Corral 진단',
+    '모델 연결: 로컬 서버에서 사용할 수 있습니다',
+    '서버: 브라우저 데모',
+    '프로젝트 원본 폴더: 연결됨 · 신뢰하지 않음',
+    '파일 경로 검색: 내장',
+    '로컬 AI: 로컬 서버에서 사용할 수 있습니다',
+  ]);
 });
 
 it('gives an endpoint whose last model list fetch failed as the models row cause, in the words of its connection row', async () => {

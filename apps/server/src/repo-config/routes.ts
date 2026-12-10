@@ -1,15 +1,16 @@
-import { ContentHash, TrustSharedConfig } from '@corral/contracts';
+import { ContentHash, SharedRegistrationPreview } from '@corral/contracts';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ZodError, z } from 'zod';
+import { ContentReviewRequired } from './decisions.ts';
 import { PathError } from './paths.ts';
 import type { SharedConfig } from './service.ts';
 export class FeatureError extends Error {
-  readonly status: number;
   readonly code: string;
+  readonly status: number;
   constructor(status: number, code: string, message: string) {
     super(message);
-    this.status = status;
     this.code = code;
+    this.status = status;
   }
 }
 export function conflict(message = 'The target changed while you were reading') {
@@ -22,6 +23,14 @@ export async function respond(reply: FastifyReply, work: () => unknown) {
   try {
     return await work();
   } catch (error) {
+    if (error instanceof ContentReviewRequired)
+      return reply.code(403).send({
+        error: {
+          code: error.code,
+          message: error.message,
+          recovery: { kind: 'review_repository_trust' },
+        },
+      });
     if (error instanceof FeatureError)
       return reply.code(error.status).send({ error: { code: error.code, message: error.message } });
     if (error instanceof PathError)
@@ -58,6 +67,11 @@ export function registerSharedConfig(
       );
     }),
   );
+  app.post<Params>(path, (req, reply) =>
+    respond(reply, () =>
+      config.preview(req.params.projectId, SharedRegistrationPreview.parse(req.body)),
+    ),
+  );
   app.get<Params>(path, (req, reply) =>
     respond(reply, () => config.status(req.params.projectId, source(req.params.projectId))),
   );
@@ -66,7 +80,7 @@ export function registerSharedConfig(
       config.trust(
         req.params.projectId,
         source(req.params.projectId),
-        TrustSharedConfig.parse(req.body).expectedHash,
+        z.strictObject({ expectedHash: ContentHash }).parse(req.body).expectedHash,
       ),
     ),
   );

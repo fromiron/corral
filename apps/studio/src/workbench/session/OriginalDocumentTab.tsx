@@ -2,6 +2,7 @@
 // 문서 탭): the file read-only, as the folder holds it. It reads the file itself and keeps no
 // buffer, editor model or draft; its more menu references lines into the conversation's input.
 import type { FileSideView } from '@corral/client';
+import type { TextRange } from '@corral/contracts';
 import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
@@ -21,11 +22,13 @@ export function OriginalDocumentTab({
   projectId,
   sessionId,
   path,
+  reveal,
   noCopy = false,
   onReference,
 }: {
   projectId: string;
   noCopy?: boolean;
+  reveal?: TextRange | undefined;
   /** The conversation whose tree the head may be beside: it names the source only if the tree's differs. */
   sessionId: string;
   path: string;
@@ -48,6 +51,7 @@ export function OriginalDocumentTab({
   useEffect(() => onSourceReread(sessionId, () => readAgain((n) => n + 1)), [sessionId]);
   useEffect(() => {
     void again;
+    void reveal;
     if (!workspaces) return;
     let live = true;
     void workspaces.readFile({ kind: 'project', id: projectId }, path).then(
@@ -66,10 +70,10 @@ export function OriginalDocumentTab({
     return () => {
       live = false;
     };
-  }, [workspaces, projectId, path, again]);
+  }, [workspaces, projectId, path, again, reveal]);
   const content = read.path === path ? read.content : null;
   const failed = read.path === path ? read.failed : null;
-  const lineCount = content?.kind === 'text' ? content.text.split('\n').length : 1;
+  const lineCount = content?.kind === 'text' ? content.text.split(/\r\n|\r|\n/).length : 1;
   return (
     <section aria-label={path} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <DocumentHeader
@@ -121,7 +125,19 @@ export function OriginalDocumentTab({
                 <p className="p-3 text-caption text-muted-foreground">{t('loadingFile')}</p>
               }
             >
-              <SourceCode path={path} text={content.text} onSelect={setRange} />
+              <SourceCode
+                path={path}
+                text={content.text}
+                onSelect={setRange}
+                revealRange={
+                  reveal
+                    ? {
+                        start: Math.min(reveal.startLine, lineCount),
+                        end: Math.min(reveal.endLine, lineCount),
+                      }
+                    : undefined
+                }
+              />
             </Suspense>
           </section>
           <LineRangePopover

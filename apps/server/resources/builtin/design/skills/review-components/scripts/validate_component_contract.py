@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, NoReturn
@@ -17,6 +18,59 @@ EVIDENCE_STATES = {"observed", "measured", "inferred", "unknown"}
 CHECK_STATUSES = {"pass", "fail", "unknown", "not-applicable"}
 PARITY_STATUSES = {"aligned", "drift", "unknown", "not-inspected"}
 REQUIREMENTS = {"required", "optional", "conditional"}
+SOURCE_SURFACES = {"design", "documentation", "code", "live", "split"}
+OWNED_SURFACES = {"design", "documentation", "code", "live"}
+# A pass on runtime behavior needs evidence of the behavior itself. Check and
+# state names are free text, so these words are matched on a best-effort basis
+# after case, hyphens, and underscores are normalized. A term matches only as a
+# whole word, with a common ending such as -s, -ed, -ing, or -ment, so
+# "promotion" does not match "motion". Prefixed and abbreviated forms that
+# whole-word matching would miss are listed as their own terms. Every
+# responsive_behavior record is treated as a reflow check without matching.
+RUNTIME_TERMS = (
+    "keyboard",
+    "focus",
+    "refocus",
+    "autofocus",
+    "tab order",
+    "tabbing",
+    "reading order",
+    "escape",
+    "esc",
+    "reflow",
+    "zoom",
+    "resize",
+    "text spacing",
+    "motion",
+    "screen reader",
+    "voiceover",
+    "nvda",
+    "jaws",
+    "talkback",
+    "assistive",
+    "status",
+    "live region",
+    "announce",
+)
+ANCHOR_TERMS = ("anchor stability", "control anchor")
+WORD_ENDINGS = r"(?:s|es|d|ed|ing|able|ment|ments)?"
+OBSERVED_OR_MEASURED = {"observed", "measured"}
+
+
+def term_pattern(terms: tuple[str, ...]) -> re.Pattern[str]:
+    """Match any term as a whole word, allowing a common English ending."""
+    forms = []
+    for term in terms:
+        if term.endswith("e"):
+            # resize -> resizes, resized, resizing; announce -> announcement
+            forms.append(f"{re.escape(term[:-1])}(?:e{WORD_ENDINGS}|ing)")
+        else:
+            forms.append(f"{re.escape(term)}{WORD_ENDINGS}")
+    return re.compile(r"\b(?:" + "|".join(forms) + r")\b")
+
+
+RUNTIME_PATTERN = term_pattern(RUNTIME_TERMS)
+ANCHOR_PATTERN = term_pattern(ANCHOR_TERMS)
 
 
 def die(message: str) -> NoReturn:
@@ -42,6 +96,11 @@ def nonempty_string(value: Any) -> bool:
 
 def string_list(value: Any) -> bool:
     return isinstance(value, list) and all(nonempty_string(item) for item in value)
+
+
+def member(value: Any, allowed: set[str]) -> bool:
+    """Membership that reports a list or object as invalid instead of raising."""
+    return isinstance(value, str) and value in allowed
 
 
 def require_object(
@@ -91,11 +150,93 @@ def validate_status_record(
 ) -> None:
     if not isinstance(item.get("required"), bool):
         errors.append(f"{prefix}.required must be boolean")
-    if item.get("status") not in CHECK_STATUSES:
+    if not member(item.get("status"), CHECK_STATUSES):
         errors.append(f"{prefix}.status must be one of {sorted(CHECK_STATUSES)}")
-    if item.get("evidence_state") not in EVIDENCE_STATES:
+    if not member(item.get("evidence_state"), EVIDENCE_STATES):
         errors.append(
             f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
+        )
+
+
+def check_kind(label: Any) -> str | None:
+    """Classify a check or state name as anchor, runtime, or neither."""
+    if not isinstance(label, str):
+        return None
+    text = " ".join(label.casefold().replace("-", " ").replace("_", " ").split())
+    if ANCHOR_PATTERN.search(text):
+        return "anchor"
+    if RUNTIME_PATTERN.search(text):
+        return "runtime"
+    return None
+
+
+def validate_pass_evidence(
+    prefix: str,
+    item: dict[str, Any],
+    kind: str | None,
+    errors: list[str],
+) -> None:
+    """Apply the shared pass rule to one check record."""
+    if item.get("status") != "pass":
+        return
+    evidence_state = item.get("evidence_state")
+    if isinstance(evidence_state, (list, dict)):
+        # A list or object is already reported as an invalid evidence_state.
+        return
+    if evidence_state == "unknown":
+        errors.append(
+            f"{prefix}: a passing check cannot rest on unknown evidence; "
+            "record the status as unknown"
+        )
+    elif kind == "anchor" and evidence_state != "measured":
+        errors.append(
+            f"{prefix}: a passing control anchor stability check requires measured "
+            "evidence; read the control's coordinates at runtime or record the "
+            "status as unknown"
+        )
+    elif kind == "runtime" and evidence_state not in OBSERVED_OR_MEASURED:
+        errors.append(
+            f"{prefix}: a passing runtime-behavior check needs observed or measured "
+            f"evidence, not {evidence_state}; run the behavior or record the status "
+            "as unknown"
+        )
+
+
+def validate_source_of_truth(
+    source: dict[str, Any],
+    errors: list[str],
+    warnings: list[str],
+) -> None:
+    if not member(source.get("surface"), SOURCE_SURFACES):
+        errors.append("source_of_truth.surface is invalid")
+    for key in ("deprecation_path", "review_trigger"):
+        if key in source and not nonempty_string(source[key]):
+            errors.append(f"source_of_truth.{key} must be a non-empty string when present")
+    surfaces = source.get("authoritative_surfaces")
+    if "authoritative_surfaces" in source:
+        if not isinstance(surfaces, list):
+            errors.append("source_of_truth.authoritative_surfaces must be an array")
+            surfaces = []
+        dimensions: set[str] = set()
+        for index, item in enumerate(surfaces):
+            prefix = f"source_of_truth.authoritative_surfaces[{index}]"
+            if not isinstance(item, dict):
+                errors.append(f"{prefix} must be an object")
+                continue
+            for key in ("dimension", "location", "owner"):
+                if not nonempty_string(item.get(key)):
+                    errors.append(f"{prefix}.{key} must be a non-empty string")
+            if not member(item.get("surface"), OWNED_SURFACES):
+                errors.append(f"{prefix}.surface must be one of {sorted(OWNED_SURFACES)}")
+            dimension = item.get("dimension")
+            if nonempty_string(dimension):
+                if dimension in dimensions:
+                    errors.append(f"{prefix}.dimension duplicates {dimension!r}")
+                dimensions.add(dimension)
+    if source.get("surface") == "split" and not surfaces:
+        warnings.append(
+            "source_of_truth.surface is split; name the surface that owns each "
+            "dimension in source_of_truth.authoritative_surfaces"
         )
 
 
@@ -114,10 +255,8 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
         ("location", "owner", "change_process"),
         errors,
     )
-    if source and source.get("surface") not in {
-        "design", "documentation", "code", "live", "split"
-    }:
-        errors.append("source_of_truth.surface is invalid")
+    if source:
+        validate_source_of_truth(source, errors, warnings)
 
     evidence = validate_records(
         data,
@@ -129,7 +268,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
         prefix = f"evidence[{index}]"
         if not nonempty_string(item.get("location")):
             errors.append(f"{prefix}.location must be a non-empty string")
-        if item.get("evidence_state") not in EVIDENCE_STATES:
+        if not member(item.get("evidence_state"), EVIDENCE_STATES):
             errors.append(
                 f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
             )
@@ -152,13 +291,13 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"{prefix}.name duplicates {name!r}")
         else:
             anatomy_names.add(name)
-        if item.get("requirement") not in REQUIREMENTS:
+        if not member(item.get("requirement"), REQUIREMENTS):
             errors.append(f"{prefix}.requirement must be one of {sorted(REQUIREMENTS)}")
         elif item.get("requirement") == "required":
             required_parts += 1
         if not nonempty_string(item.get("role")):
             errors.append(f"{prefix}.role must be a non-empty string")
-        if item.get("evidence_state") not in EVIDENCE_STATES:
+        if not member(item.get("evidence_state"), EVIDENCE_STATES):
             errors.append(
                 f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
             )
@@ -178,9 +317,10 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
         if not nonempty_string(item.get("purpose")):
             errors.append(f"{prefix}.purpose must be a non-empty string")
         validate_status_record(prefix, item, errors)
+        validate_pass_evidence(prefix, item, None, errors)
         if (
             item.get("required") is True
-            and item.get("status") in {"fail", "unknown"}
+            and member(item.get("status"), {"fail", "unknown"})
         ):
             blockers.append(f"variant:{item.get('name')}:{item.get('status')}")
 
@@ -211,16 +351,17 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             state_names.add(name)
         if not isinstance(item.get("applicable"), bool):
             errors.append(f"{prefix}.applicable must be boolean")
-        if item.get("status") not in CHECK_STATUSES:
+        if not member(item.get("status"), CHECK_STATUSES):
             errors.append(f"{prefix}.status must be one of {sorted(CHECK_STATUSES)}")
-        if item.get("evidence_state") not in EVIDENCE_STATES:
+        if not member(item.get("evidence_state"), EVIDENCE_STATES):
             errors.append(
                 f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
             )
+        validate_pass_evidence(prefix, item, check_kind(name), errors)
         if item.get("applicable") is True:
             if item.get("status") == "not-applicable":
                 errors.append(f"{prefix} is applicable but status is not-applicable")
-            elif item.get("status") in {"fail", "unknown"}:
+            elif member(item.get("status"), {"fail", "unknown"}):
                 blockers.append(f"state:{name}:{item.get('status')}")
         elif item.get("applicable") is False and item.get("status") != "not-applicable":
             errors.append(f"{prefix} is not applicable but status is not not-applicable")
@@ -257,7 +398,14 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 or item.get("rule")
                 or str(index)
             )
-            if item.get("required") is True and item.get("status") in {"fail", "unknown"}:
+            if field == "responsive_behavior":
+                kind = "anchor" if check_kind(label) == "anchor" else "runtime"
+            elif field == "accessibility":
+                kind = check_kind(item.get("check"))
+            else:
+                kind = None
+            validate_pass_evidence(prefix, item, kind, errors)
+            if item.get("required") is True and member(item.get("status"), {"fail", "unknown"}):
                 blockers.append(f"{field}:{label}:{item.get('status')}")
 
     mappings = validate_records(
@@ -271,7 +419,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
         for key in ("role", "token"):
             if not nonempty_string(item.get(key)):
                 errors.append(f"{prefix}.{key} must be a non-empty string")
-        if item.get("evidence_state") not in EVIDENCE_STATES:
+        if not member(item.get("evidence_state"), EVIDENCE_STATES):
             errors.append(
                 f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
             )
@@ -287,7 +435,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
     for index, item in enumerate(parity):
         prefix = f"parity[{index}]"
         surface = item.get("surface")
-        if surface not in {"design", "documentation", "code", "live"}:
+        if not member(surface, OWNED_SURFACES):
             errors.append(f"{prefix}.surface is invalid")
         elif surface in parity_surfaces:
             errors.append(f"{prefix}.surface duplicates {surface!r}")
@@ -295,12 +443,31 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             parity_surfaces.add(surface)
         if not isinstance(item.get("required"), bool):
             errors.append(f"{prefix}.required must be boolean")
-        if item.get("status") not in PARITY_STATUSES:
+        if not member(item.get("status"), PARITY_STATUSES):
             errors.append(f"{prefix}.status must be one of {sorted(PARITY_STATUSES)}")
-        if item.get("required") is True and item.get("status") in {
-            "drift", "unknown", "not-inspected"
-        }:
+        if item.get("required") is True and member(
+            item.get("status"), {"drift", "unknown", "not-inspected"}
+        ):
             blockers.append(f"parity:{surface}:{item.get('status')}")
+        # evidence_state is optional on parity records; absent counts as unknown.
+        evidence_state = item.get("evidence_state")
+        if "evidence_state" in item and not member(evidence_state, EVIDENCE_STATES):
+            errors.append(
+                f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)} "
+                "when present"
+            )
+        elif item.get("status") == "aligned":
+            if evidence_state == "unknown":
+                errors.append(
+                    f"{prefix}: an aligned surface cannot rest on unknown evidence; "
+                    "record the status as unknown"
+                )
+            elif "evidence_state" not in item and item.get("required") is True:
+                blockers.append(f"parity:{surface}:evidence-unknown")
+                warnings.append(
+                    f"{prefix}: a required aligned surface has no evidence_state, which "
+                    "counts as unknown; record how the alignment was checked"
+                )
 
     exceptions = validate_records(
         data,
@@ -318,7 +485,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
     )
     for index, item in enumerate(exceptions):
         prefix = f"exceptions[{index}]"
-        if item.get("evidence_state") not in EVIDENCE_STATES:
+        if not member(item.get("evidence_state"), EVIDENCE_STATES):
             errors.append(
                 f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
             )
@@ -341,13 +508,13 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
     )
     for index, item in enumerate(findings):
         prefix = f"findings[{index}]"
-        if item.get("severity") not in {"high", "medium", "low"}:
+        if not member(item.get("severity"), {"high", "medium", "low"}):
             errors.append(f"{prefix}.severity must be high, medium, or low")
-        if item.get("evidence_state") not in EVIDENCE_STATES:
+        if not member(item.get("evidence_state"), EVIDENCE_STATES):
             errors.append(
                 f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}"
             )
-        if item.get("confidence") not in {"high", "medium", "low"}:
+        if not member(item.get("confidence"), {"high", "medium", "low"}):
             errors.append(f"{prefix}.confidence must be high, medium, or low")
 
     for field in ("accepted_risks", "unknowns"):
@@ -366,7 +533,11 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Validate a leeskills component contract audit JSON file."
+        description=(
+            "Validate a leeskills component contract audit JSON file. Exits 0 "
+            "when the report is valid with no blocker, 1 when a blocker remains, "
+            "and 2 when the report is invalid or unreadable."
+        )
     )
     parser.add_argument("input", type=Path)
     parser.add_argument("--output", type=Path)
@@ -379,7 +550,9 @@ def main() -> int:
         args.output.write_text(rendered, encoding="utf-8")
     else:
         sys.stdout.write(rendered)
-    return 0 if result["valid"] else 1
+    if not result["valid"]:
+        return 2
+    return 1 if result["blockers"] else 0
 
 
 if __name__ == "__main__":

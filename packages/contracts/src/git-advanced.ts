@@ -2,7 +2,15 @@ import { z } from 'zod';
 import type { ErrorCode } from './errors.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
-import { GitAuthor, GitDiffRequest, type GitFileSide, GitOid } from './user-git.ts';
+import {
+  GitAuthor,
+  GitBranchRef,
+  GitDiffRequest,
+  type GitFileSide,
+  GitOid,
+  type GitOperationAuthor,
+  type GitRefTip,
+} from './user-git.ts';
 import { type WorkbenchOperation, WorkspaceTarget } from './workbench.ts';
 
 export const GitHunksRequest = GitDiffRequest.extend({
@@ -49,9 +57,9 @@ export interface GitSequenceState {
   workingTreeHash: string;
   sequence: GitSequence | null;
   conflicts: string[];
-  /** Null means this state was not started or continued by a Corral operation. */
   ownerOperationId: string | null;
   localBranches: { name: string; oid: string }[];
+  upstream?: GitRefTip;
 }
 export const GitConflictRequest = z.strictObject({
   target: WorkspaceTarget,
@@ -86,14 +94,25 @@ const Branch = z
   .min(1)
   .max(250)
   .regex(/^[^-\s][^\s]*$/);
+const branchStart = SequenceBase.extend({
+  branch: Branch,
+  branchCommit: GitOid,
+  runHooks: z.boolean(),
+  author: GitAuthor.optional(),
+});
 export const GitSequenceCommand = z.discriminatedUnion('kind', [
-  SequenceBase.extend({
-    kind: z.enum(['merge', 'rebase']),
-    branch: Branch,
-    branchCommit: GitOid,
-    runHooks: z.boolean(),
-    author: GitAuthor.optional(),
-  }),
+  branchStart.extend({ kind: z.literal('merge') }),
+  branchStart
+    .extend({
+      kind: z.literal('rebase'),
+      branch: z.string().min(1).max(1024),
+      branchSource: z.literal('remote_tracking').optional(),
+    })
+    .refine((c) =>
+      c.branchSource
+        ? c.branch.startsWith('refs/remotes/') && GitBranchRef.safeParse(c.branch).success
+        : Branch.safeParse(c.branch).success,
+    ),
   SequenceBase.extend({
     kind: z.literal('continue'),
     runHooks: z.boolean(),
@@ -105,10 +124,9 @@ export type GitSequenceCommand = z.infer<typeof GitSequenceCommand>;
 export type GitAdvancedCommand = GitHunkWrite | GitSequenceCommand;
 export interface GitAdvancedIntent {
   command: GitAdvancedCommand;
-  /** The exact index content prepared before publication or process start. */
+  author?: GitOperationAuthor;
   expectedIndexHash?: string;
   sequenceBefore?: GitSequence | null;
-  /** Frozen local branch commit; never a remote operation. */
   branchCommit?: string;
 }
 export interface GitAdvancedOperation extends WorkbenchOperation {

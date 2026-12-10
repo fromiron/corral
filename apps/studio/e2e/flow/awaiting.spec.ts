@@ -9,6 +9,7 @@ import { expect, type Harness, test } from '../server/harness.ts';
 import {
   activityBar,
   activityLine,
+  askBeforeTools,
   closePanel,
   closeSettings,
   earlierRequests,
@@ -69,6 +70,7 @@ async function commandSession(page: Page, corral: Harness) {
   await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
   // The conversation alone again, so the scene measures it at its own width.
   await closePanel(page);
+  await askBeforeTools(page);
   // Requests that never ran, so the conversation is taller than its view.
   await earlierRequests(page, sessionId, 20);
   await page.reload();
@@ -230,6 +232,8 @@ test('④ an approval and a question: at the end once, decided from the bar whil
     await waitForStill(page);
     await measure(page, SCENE, 'question-answered', async () => {
       await form.getByRole('textbox', { name: msg('Harness.yourAnswer') }).focus();
+      await page.keyboard.press('Tab');
+      await expect(form.getByRole('button', { name: 'Attach files', exact: true })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(
         form.getByRole('button', { name: msg('Harness.sendAnswer'), exact: true }),

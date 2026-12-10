@@ -121,15 +121,11 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
   await expect(sidebar.getByText('Use ↑ and ↓ to move between conversations.')).toBeVisible();
   const menu = sidebar.getByRole('button', { name: /Actions for/ }).first();
   await menu.click();
-  await expect(
-    page.getByRole('menuitem', { name: 'Rename conversation', exact: true }),
-  ).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Settle', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(menu).toBeFocused();
   await menu.press('Enter');
-  await expect(
-    page.getByRole('menuitem', { name: 'Rename conversation', exact: true }),
-  ).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Settle', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toBeFocused();
   // The row already says what it does, so its tooltip holds only its shortcut (workbench.md:

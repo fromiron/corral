@@ -1,6 +1,6 @@
 import {
   canonicalJson,
-  type GitAuthor,
+  type GitRefTip,
   type GitSequenceCommand,
   type GitSequenceState,
   type GitStatus,
@@ -10,15 +10,17 @@ import {
   Checkbox,
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogTitle,
   fontWeights,
   Select,
   Switch,
 } from '@corral/react/components';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
+import { shortHash } from './automation.ts';
 import type { DocumentStore } from './documents/store.ts';
+import { GitAuthorField, type GitAuthorModel } from './GitAuthorField.tsx';
+import { branchLabel } from './gitBrowseData.ts';
 
 type WithoutOperation<T> = T extends unknown ? Omit<T, 'operationId'> : never;
 export type GitSequenceInput = WithoutOperation<GitSequenceCommand>;
@@ -29,18 +31,27 @@ interface Props {
   owner: DocumentStore;
   disabled: boolean;
   runHooks: boolean;
-  author?: GitAuthor;
+  author: GitAuthorModel;
   onRunHooksChange(value: boolean): void;
-  onCommand(command: GitSequenceInput): Promise<void>;
+  onCommand(command: GitSequenceInput): Promise<'author_required' | undefined>;
   preferredBranch?: string;
+  remoteTip?: GitRefTip;
+  onRemoteClose?(): void;
+  onRemoteRefresh?(tip: GitRefTip): void;
+  openReview?: boolean;
+  said?: ReactNode;
 }
 type Review = {
   snapshot: string;
-  command: GitSequenceInput;
+  base: Pick<GitSequenceInput, 'target' | 'expect' | 'sequenceIdentity' | 'workingTreeHash'>;
   paths: string[];
   originalHead: string | null;
   branch: string | null;
-};
+  active: 'merge' | 'rebase';
+} & (
+  | { kind: 'merge' | 'rebase'; pick: { name: string; oid: string; trackingRef?: string } }
+  | { kind: 'continue' | 'abort' }
+);
 
 export function GitSequence(props: Props) {
   return (
@@ -59,8 +70,15 @@ function SequenceControls({
   onRunHooksChange,
   onCommand,
   preferredBranch,
+  remoteTip,
+  onRemoteClose,
+  onRemoteRefresh,
+  openReview = false,
+  said,
 }: Props) {
   const t = useTranslations('GitSequence');
+  const ta = useTranslations('Git.author');
+  const tg = useTranslations('Git');
   const { documents } = useSyncExternalStore(owner.subscribe, owner.getState, owner.getState);
   const [selected, setSelected] = useState(preferredBranch ?? '');
   const [preferredSeen, setPreferredSeen] = useState(preferredBranch);
@@ -72,13 +90,6 @@ function SequenceControls({
   const [confirmed, setConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
   const { kind: _kind, ...statusTarget } = status.target;
   const matches =
     state &&
@@ -115,7 +126,7 @@ function SequenceControls({
   const clean =
     !status.entries.length && !status.head.detached && !status.head.unborn && !status.truncated;
   const blocked = disabled || sending || !!drafts || !matches || !!unsupported || status.truncated;
-  const prepare = (kind: GitSequenceInput['kind']) => {
+  const prepare = (kind: GitSequenceInput['kind'], remote?: GitRefTip) => {
     if (blocked || !state || !snapshot || hasDrafts()) return;
     const base = {
       target: { ...state.target },
@@ -123,51 +134,109 @@ function SequenceControls({
       sequenceIdentity: sequence?.identity ?? null,
       workingTreeHash: state.workingTreeHash,
     };
-    const policy = { runHooks, ...(author?.name && author.email ? { author: { ...author } } : {}) };
-    let command: GitSequenceInput;
-    if (kind === 'merge' || kind === 'rebase') {
-      if (sequence || !clean || !branch) return;
-      command = { ...base, ...policy, kind, branch: branch.name, branchCommit: branch.oid };
-    } else if (kind === 'continue') {
-      if (!sequence || state.conflicts.length) return;
-      command = { ...base, ...policy, kind };
-    } else {
-      if (!sequence) return;
-      command = { ...base, kind, confirmed: true };
-    }
-    setError('');
-    setConfirmed(false);
-    setReview({
+    const shared = {
       snapshot,
-      command,
+      base,
       paths: status.entries
         .filter((entry) => entry.kind !== 'untracked')
         .map((entry) => entry.path),
       originalHead: sequence?.originalHead ?? null,
-      branch: status.head.branch ?? sequence?.headName ?? null,
-    });
+      branch: status.head.branch ?? sequence?.headName?.replace(/^refs\/heads\//, '') ?? null,
+    };
+    if (kind === 'merge' || kind === 'rebase') {
+      const pick = remote
+        ? { name: branchLabel(remote.ref), oid: remote.commit, trackingRef: remote.ref }
+        : branch;
+      if (sequence || !clean || !pick) return;
+      setReview({ ...shared, kind, active: kind, pick });
+    } else {
+      if (!sequence || (kind === 'continue' && state.conflicts.length)) return;
+      setReview({ ...shared, kind, active: sequence.kind === 'rebase' ? 'rebase' : 'merge' });
+    }
+    setError('');
+    setConfirmed(false);
   };
-  const stale = review && review.snapshot !== snapshot;
+  const [arrived, setArrived] = useState<string | undefined>(undefined);
+  if (openReview && preferredBranch !== arrived && selected === preferredBranch && matches) {
+    setArrived(preferredBranch);
+    if (branch?.name === preferredBranch) prepare('merge');
+  }
+  const [openedRemote, setOpenedRemote] = useState<GitRefTip | undefined>(undefined);
+  if (!remoteTip && openedRemote) setOpenedRemote(undefined);
+  if (remoteTip && remoteTip !== openedRemote && matches && !blocked && clean && !sequence) {
+    setOpenedRemote(remoteTip);
+    prepare('rebase', remoteTip);
+  }
+  const closeReview = () => {
+    setReview(null);
+    if (remoteTip) onRemoteClose?.();
+  };
+  const tracking = review && 'pick' in review ? review.pick.trackingRef : undefined;
+  const currentTip = tracking && state?.upstream?.ref === tracking ? state.upstream : null;
+  const stale =
+    review &&
+    (review.snapshot !== snapshot ||
+      ('pick' in review && currentTip && review.pick.oid !== currentTip.commit));
+  const held = blocked || !!stale || (review?.kind === 'abort' ? !confirmed : author.blocked);
   const execute = async () => {
-    if (
-      !review ||
-      blocked ||
-      stale ||
-      hasDrafts() ||
-      (review.command.kind === 'abort' && !confirmed)
-    )
-      return;
+    if (!review || held || hasDrafts()) return;
+    const policy = { runHooks, ...(author.provided ? { author: author.provided } : {}) };
+    const command: GitSequenceInput =
+      'pick' in review
+        ? {
+            ...review.base,
+            ...policy,
+            kind: review.kind,
+            branch: review.pick.trackingRef ?? review.pick.name,
+            ...(review.kind === 'rebase' && review.pick.trackingRef
+              ? { branchSource: 'remote_tracking' as const }
+              : {}),
+            branchCommit: review.pick.oid,
+          }
+        : review.kind === 'abort'
+          ? { ...review.base, kind: 'abort', confirmed: true }
+          : { ...review.base, ...policy, kind: 'continue' };
     setSending(true);
     setError('');
     try {
-      await onCommand(review.command);
-      if (alive.current) setReview(null);
+      if ((await onCommand(command)) !== 'author_required') closeReview();
     } catch (failure) {
-      if (alive.current) setError(failure instanceof Error ? failure.message : t('failed'));
+      setError(failure instanceof Error ? failure.message : t('failed'));
     } finally {
-      if (alive.current) setSending(false);
+      setSending(false);
     }
   };
+  const head = review?.base.expect.head ?? null;
+  const here = `${review?.branch ?? '—'} ${shortHash(head)}`;
+  const movement = !review
+    ? null
+    : review.kind === 'merge'
+      ? {
+          ends: [here, `← ${review.pick.name} ${shortHash(review.pick.oid)}`],
+          whole: `${head} ← ${review.pick.oid}`,
+        }
+      : review.kind === 'rebase'
+        ? {
+            ends: [here, `→ ${review.pick.name} ${shortHash(review.pick.oid)}`],
+            whole: `${head} → ${review.pick.oid}`,
+          }
+        : review.kind === 'abort' && review.originalHead
+          ? {
+              ends: [here, `→ ${shortHash(review.originalHead)}`],
+              whole: `${head} → ${review.originalHead}`,
+            }
+          : { ends: [here], whole: head ?? '' };
+  const title = !review
+    ? ''
+    : review.kind === 'merge' || review.kind === 'rebase'
+      ? t(`review.${review.kind}`)
+      : t(
+          `review.${review.kind}${review.active === 'rebase' ? 'Rebase' : 'Merge'}` as
+            | 'review.continueMerge'
+            | 'review.continueRebase'
+            | 'review.abortMerge'
+            | 'review.abortRebase',
+        );
   if (!state)
     return (
       <p role="status" className="text-caption text-muted-foreground">
@@ -243,12 +312,7 @@ function SequenceControls({
           ) : null}
         </>
       )}
-      <Switch
-        label={t('runHooks')}
-        checked={runHooks}
-        disabled={disabled || sending}
-        onToggle={() => onRunHooksChange(!runHooks)}
-      />
+      {said}
       {drafts ? (
         <p role="alert" className="text-warning">
           {t('drafts')}
@@ -262,49 +326,30 @@ function SequenceControls({
       <Dialog
         open={!!review}
         onOpenChange={(open) => {
-          if (!open && !sending) setReview(null);
+          if (!open && !sending) closeReview();
         }}
       >
         <DialogContent
           showCloseButton={false}
           className="flex max-w-xl flex-col gap-3 overflow-auto p-5"
         >
-          <DialogTitle>{t(`review.${review?.command.kind ?? 'merge'}`)}</DialogTitle>
-          <DialogDescription>{t(`hint.${review?.command.kind ?? 'merge'}`)}</DialogDescription>
-          {review ? (
+          <DialogTitle>{title}</DialogTitle>
+          {review && movement ? (
             <>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-caption">
-                <dt>{t('currentBranch')}</dt>
-                <dd className="break-all font-mono">{review.branch ?? '—'}</dd>
-                <dt>HEAD</dt>
-                <dd className="break-all font-mono">{review.command.expect.head ?? '—'}</dd>
-                {'branch' in review.command ? (
-                  <>
-                    <dt>{t('branch')}</dt>
-                    <dd className="break-all font-mono">
-                      {review.command.branch} · {review.command.branchCommit}
-                    </dd>
-                  </>
-                ) : null}
-                {review.command.kind === 'abort' ? (
-                  <>
-                    <dt>{t('restoreHead')}</dt>
-                    <dd className="break-all font-mono">{review.originalHead ?? t('unknown')}</dd>
-                  </>
-                ) : (
-                  <>
-                    <dt>{t('runHooks')}</dt>
-                    <dd>{t(review.command.runHooks ? 'enabled' : 'disabled')}</dd>
-                    <dt>{t('author')}</dt>
-                    <dd className="break-all">
-                      {review.command.author
-                        ? `${review.command.author.name} <${review.command.author.email}>`
-                        : t('configuredAuthor')}
-                    </dd>
-                  </>
-                )}
-              </dl>
-              {review.command.kind === 'abort' ? (
+              <code
+                className="flex flex-wrap gap-x-[1ch] rounded-lg bg-muted px-3 py-2 font-mono text-caption"
+                title={movement.whole}
+              >
+                {movement.ends.map((end, index) => (
+                  <span key={end} className="min-w-0 wrap-anywhere">
+                    {index ? ` ${end}` : end}
+                  </span>
+                ))}
+              </code>
+              {review.kind === 'rebase' ? (
+                <p className="text-body">{t('rebaseHistory', { branch: review.pick.name })}</p>
+              ) : null}
+              {review.kind === 'abort' ? (
                 <>
                   <p className="text-body text-warning">{t('abortLoss')}</p>
                   <ul
@@ -325,11 +370,29 @@ function SequenceControls({
                   />
                 </>
               ) : (
-                <p className="text-caption text-muted-foreground">{t('signing')}</p>
+                <>
+                  <GitAuthorField
+                    model={author}
+                    label={ta(review.active === 'rebase' ? 'committer' : 'label')}
+                    disabled={sending}
+                  />
+                  <Switch
+                    className="self-start px-0"
+                    label={t('runHooks')}
+                    checked={runHooks}
+                    disabled={sending}
+                    onToggle={() => onRunHooksChange(!runHooks)}
+                  />
+                </>
               )}
               {stale ? (
                 <p role="alert" className="text-body text-warning">
                   {t('changed')}
+                  {currentTip ? (
+                    <Button variant="tertiary" onClick={() => onRemoteRefresh?.(currentTip)}>
+                      {tg('refresh')}
+                    </Button>
+                  ) : null}
                 </p>
               ) : null}
               {drafts ? (
@@ -343,14 +406,15 @@ function SequenceControls({
                 </p>
               ) : null}
               <div className="flex flex-wrap justify-end gap-2">
-                <Button variant="ghost" disabled={sending} onClick={() => setReview(null)}>
+                <Button variant="ghost" disabled={sending} onClick={closeReview}>
                   {t('cancel')}
                 </Button>
                 <Button
-                  disabled={blocked || !!stale || (review.command.kind === 'abort' && !confirmed)}
+                  tone={review.kind === 'abort' ? 'warning' : undefined}
+                  disabled={held}
                   onClick={() => void execute()}
                 >
-                  {t(sending ? 'sending' : 'confirm')}
+                  {sending ? t('sending') : t(`run.${review.kind}`)}
                 </Button>
               </div>
             </>

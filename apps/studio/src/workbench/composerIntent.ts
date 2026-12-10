@@ -173,8 +173,20 @@ function openExecutions(
   });
 }
 
+export function executionPlace(
+  projection: Pick<RunProjection, 'executions' | 'tasks' | 'executionOrder'>,
+  executionId: string,
+  peers: readonly string[],
+): string {
+  const taskOf = (id: string) => projection.tasks[projection.executions[id]?.taskId ?? '']?.label;
+  const task = taskOf(executionId);
+  return task && !peers.some((id) => id !== executionId && taskOf(id) === task)
+    ? task
+    : `#${projection.executionOrder.indexOf(executionId) + 1}`;
+}
+
 /**
- * The name the send menu gives an execution: its role, and its run position when another
+ * The name the send menu gives an execution: its role, and what tells it apart when another
  * execution of that role can take an instruction too. An instruction's meta line names its
  * target the same way, after the execution has ended as well.
  */
@@ -188,11 +200,16 @@ export function targetLabel(
     definition?.nodes.find((item) => item.id === execution?.nodeId)?.label ??
     execution?.nodeId ??
     executionId;
-  const position = projection.executionOrder.indexOf(executionId) + 1;
   const others = openExecutions(projection, definition).filter(
     (item) => item.id !== executionId && item.name === name,
   );
-  return others.length > 0 ? `${name} · #${position}` : name;
+  return others.length > 0
+    ? `${name} · ${executionPlace(
+        projection,
+        executionId,
+        others.map((item) => item.id),
+      )}`
+    : name;
 }
 
 /**

@@ -21,7 +21,8 @@ export const ProposedTextFile = z.strictObject({
   afterHash: ContentHash,
 });
 export type ProposedTextFile = z.infer<typeof ProposedTextFile>;
-export const FileEditPreview = ContentSearch.omit({ queryId: true }).extend({
+export const FileEditPreview = ContentSearch.pick({ query: true, caseSensitive: true }).extend({
+  target: WorkspaceTarget,
   kind: z.literal('replace'),
   requestId: Identifier,
   replacement: z.string().max(1024 * 1024),
@@ -55,7 +56,13 @@ export type FileEditProposal = FileEditProposalContent & {
   dismissed: boolean;
   operationId: string | null;
 };
+export const FileEditSummarySource = z.discriminatedUnion('kind', [
+  FileEditSource.options[0].pick({ kind: true, query: true }),
+  FileEditSource.options[1].pick({ kind: true }),
+  FileEditSource.options[2].pick({ kind: true }),
+]);
 export type FileEditProposalSummary = Omit<FileEditProposal, 'files' | 'source'> & {
+  source: z.infer<typeof FileEditSummarySource>;
   files: Pick<ProposedTextFile, 'path' | 'beforeHash' | 'afterHash'>[];
 };
 export interface FileEditPreviewResult {

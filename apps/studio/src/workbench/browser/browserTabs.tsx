@@ -17,7 +17,7 @@ import type {
   BrowserTabState,
   SitePermission,
 } from '../../../../desktop/src/browser-bridge.ts';
-import type { OpenTab, PanelEvent, PanelState } from '../panel/model.ts';
+import type { OpenTab, PanelEvent, PanelResult, PanelState } from '../panel/model.ts';
 import { pageAt, tabKey } from '../panel/tabs.ts';
 
 export type BrowserTab = Extract<OpenTab, { kind: 'browser' }>;
@@ -40,7 +40,41 @@ const NO_LOGINS: readonly LoginAsk[] = [];
 const NO_DOWNLOADS: readonly BrowserDownload[] = [];
 
 /** What the page of each browser tab says now, by tab ID; the bodies and the strip read it. */
+interface PageFind {
+  focus: number;
+  query: string;
+  active: number;
+  matches: number;
+}
 export class BrowserPages {
+  readonly rejectedLinks = new Map<string, string>();
+  rejectLink(id: string, href: string | null) {
+    if (href) this.rejectedLinks.set(id, href);
+    else if (!this.rejectedLinks.delete(id)) return;
+    this.changed();
+  }
+  readonly finds = new Map<string, PageFind>();
+  openFind(id: string) {
+    const previous = this.finds.get(id);
+    this.finds.set(id, {
+      query: '',
+      active: 0,
+      matches: 0,
+      ...previous,
+      focus: (previous?.focus ?? 0) + 1,
+    });
+    this.changed();
+  }
+  changeFind(id: string, patch: Partial<PageFind>) {
+    const find = this.finds.get(id);
+    if (find) {
+      this.finds.set(id, { ...find, ...patch });
+      this.changed();
+    }
+  }
+  closeFind(id: string) {
+    if (this.finds.delete(id)) this.changed();
+  }
   private readonly pages = new Map<string, BrowserTabState>();
   private readonly listeners = new Set<() => void>();
   private readonly focusAsks = new Map<string, number>();
@@ -60,11 +94,15 @@ export class BrowserPages {
   /** Changes with every change, for a reader of several tabs. */
   snapshot = () => this.version;
   set(state: BrowserTabState) {
+    if (state.page !== 'live' || this.get(state.tabId)?.url !== state.url)
+      this.finds.delete(state.tabId);
     this.pages.set(state.tabId, state);
     this.changed();
   }
   /** The tab's page is gone (closed, unloaded): its lines go; a later load asks again. */
   drop(tabId: string) {
+    this.rejectedLinks.delete(tabId);
+    this.finds.delete(tabId);
     this.pageFocusAsks.delete(tabId);
     const asked = this.asks.delete(tabId) || this.logins.delete(tabId);
     let lines = false;
@@ -77,6 +115,8 @@ export class BrowserPages {
     if (this.pages.delete(tabId) || this.focusAsks.delete(tabId) || asked || lines) this.changed();
   }
   clear() {
+    this.rejectedLinks.clear();
+    this.finds.clear();
     this.pages.clear();
     this.focusAsks.clear();
     this.pageFocusAsks.clear();
@@ -188,6 +228,7 @@ export interface BrowserTabs {
   readonly pages: BrowserPages;
   readonly sessionId: string;
   readonly projectId: string;
+  openMessageLink(href: string): void;
   /** Opens what the person typed in that tab's address field, in the project's storage. */
   navigate(
     tabId: string,
@@ -220,6 +261,24 @@ export function useBrowserTabsContext(): BrowserTabs | null {
 }
 
 /** What one tab's page says now; undefined until the desktop says anything of it. */
+export function useRejectedLink(tabId: string) {
+  const tabs = useContext(BrowserTabsContext);
+  return useSyncExternalStore(
+    tabs?.pages.subscribe ?? noSubscribe,
+    () => tabs?.pages.rejectedLinks.get(tabId),
+    () => undefined,
+  );
+}
+
+export function usePageFind(tabId: string) {
+  const tabs = useContext(BrowserTabsContext);
+  return useSyncExternalStore(
+    tabs?.pages.subscribe ?? noSubscribe,
+    () => tabs?.pages.finds.get(tabId),
+    () => undefined,
+  );
+}
+
 export function useBrowserPage(tabId: string): BrowserTabState | undefined {
   const tabs = useContext(BrowserTabsContext);
   return useSyncExternalStore(
@@ -279,7 +338,7 @@ export interface BrowserTabsInput {
   state: PanelState;
   /** The panel is on screen (옆, 넓힘, 서랍): only then does choosing a tab load its page. */
   onScreen: boolean;
-  dispatch: (event: PanelEvent) => void;
+  dispatch: (event: PanelEvent) => PanelResult;
   /** The conversation now (an event for one left is dropped). */
   current: () => string;
   /** Makes a browser tab's ID, for a tab the page's menu asks for. */
@@ -323,6 +382,31 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
       pages,
       sessionId,
       projectId,
+      openMessageLink: (address) => {
+        if (!visit.visiting()) return;
+        const previous = latest.current.state;
+        const result = latest.current.dispatch({
+          type: 'open',
+          target: { panel: 'browser' },
+          from: 'way',
+        });
+        const tab = result.state.tabs.find((item) => tabKey(item) === result.state.selected);
+        if (
+          tab?.kind !== 'browser' ||
+          tab.lease ||
+          previous.tabs.some((item) => tabKey(item) === result.state.selected)
+        )
+          return;
+        const id = tab.browserId;
+        pages.focusPage(id);
+        const reject = () => {
+          if (visit.visiting() && loaded.current.get(id) === sessionId)
+            pages.rejectLink(id, address);
+        };
+        void visit.navigate(id, address).then((result) => {
+          if (!result.ok) reject();
+        }, reject);
+      },
       navigate: (tabId, address) => {
         loaded.current.set(tabId, sessionId);
         return bridge.navigate(tabId, projectId, address);
@@ -402,6 +486,23 @@ export function useBrowserTabs(input: BrowserTabsInput): BrowserTabs | null {
           void bridge.navigate(tabId, event.projectId, event.url).catch(() => {});
           return;
         }
+        case 'find-open':
+          if (own(event.tabId)) pages.openFind(event.tabId);
+          return;
+        case 'find-result': {
+          const find = pages.finds.get(event.tabId);
+          if (own(event.tabId) && find?.query) {
+            const matches = event.matches < 0 ? find.matches : event.matches;
+            pages.changeFind(event.tabId, {
+              active: Math.min(event.active < 0 ? find.active : event.active, matches),
+              matches,
+            });
+          }
+          return;
+        }
+        case 'find-reset':
+          if (own(event.tabId)) pages.closeFind(event.tabId);
+          return;
         case 'leave':
           if (own(event.tabId)) pages.focusAddress(event.tabId);
           return;

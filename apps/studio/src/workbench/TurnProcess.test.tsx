@@ -78,8 +78,10 @@ it.each(['en', 'ko'] as const)(
   },
 );
 
+// features/permission-surface.md "허용 근거": the run says its mode and where it came from once; a
+// row says what it was allowed on only when that is not the run's mode.
 it.each(['en', 'ko'] as const)(
-  'a call that passed on an approval for the run says so on its line, with no approval id (%s)',
+  'the run says its mode once, and a row says its basis only when it is not that mode (%s)',
   (locale) => {
     const projection = emptyProjection('run_granted');
     projection.status = 'succeeded';
@@ -90,7 +92,7 @@ it.each(['en', 'ko'] as const)(
       status: 'succeeded',
     } as (typeof projection.executions)[string];
     const actor = { kind: 'agent', id: 'lead' };
-    const lifecycle = (toolCallId: string, granted: boolean) => [
+    const lifecycle = (toolCallId: string, basis: Record<string, unknown> | null, end = {}) => [
       {
         type: 'tool.requested',
         actor,
@@ -99,11 +101,12 @@ it.each(['en', 'ko'] as const)(
           toolCallId,
           name: 'run_command',
           validatedArgs: { command: 'npm test' },
-          ...(granted ? { intent: 'Rerun the tests after the fix' } : {}),
+          ...(basis?.kind === 'conversation_grant'
+            ? { intent: 'Rerun the tests after the fix' }
+            : {}),
         },
       },
-      { type: 'tool.allowed', actor, payload: { executionId: 'lead', toolCallId } },
-      ...(granted
+      ...(basis
         ? [
             {
               type: 'tool.authorized',
@@ -111,36 +114,93 @@ it.each(['en', 'ko'] as const)(
               payload: {
                 executionId: 'lead',
                 toolCallId,
-                approvalId: 'appr_0001',
+                attemptNo: 1,
+                target: {
+                  tool: 'run_command',
+                  kind: 'worktree',
+                  id: 'copy_one',
+                  argumentsHash: 'd'.repeat(64),
+                },
+                basis,
+                ...(basis.kind === 'mode' ? {} : { approvalId: 'appr_0001' }),
                 fingerprint: 'f'.repeat(64),
               },
             },
           ]
         : []),
+      end,
+    ];
+    const finished = (toolCallId: string) => ({
+      type: 'tool.finished',
+      actor,
+      payload: { executionId: 'lead', toolCallId, resultRef: null, error: null },
+    });
+    const events = [
       {
+        type: 'run.started',
+        actor: { kind: 'system', id: 'corral' },
+        payload: { permissionMode: 'accept_checks', permissionModeSource: 'project' },
+      },
+      ...lifecycle(
+        'call_mode',
+        {
+          kind: 'mode',
+          mode: 'accept_checks',
+          source: 'project',
+          policyVersion: 'role-allowlist@2',
+        },
+        finished('call_mode'),
+      ),
+      ...lifecycle(
+        'call_again',
+        { kind: 'conversation_grant', originRunId: 'run_origin' },
+        finished('call_again'),
+      ),
+      ...lifecycle('call_declined', null, {
+        type: 'tool.blocked',
+        actor,
+        payload: { executionId: 'lead', toolCallId: 'call_declined', reason: 'approval_declined' },
+      }),
+      ...lifecycle('call_refused', null, {
         type: 'tool.finished',
         actor,
-        payload: { executionId: 'lead', toolCallId, resultRef: null, error: null },
-      },
-    ];
-    const events = [
-      ...lifecycle('call_first', false),
-      ...lifecycle('call_again', true),
-      ...lifecycle('call_mode', true).map((event) =>
-        event.type === 'tool.authorized'
-          ? {
-              ...event,
-              payload: {
-                executionId: 'lead',
-                toolCallId: 'call_mode',
-                mode: 'accept_checks',
-                fingerprint: 'a'.repeat(64),
-                configRevision: 2,
-              },
-            }
-          : event,
-      ),
+        payload: {
+          executionId: 'lead',
+          toolCallId: 'call_refused',
+          resultRef: null,
+          error: 'tool_refused',
+        },
+      }),
+      ...lifecycle('call_waiting', null, {
+        type: 'tool.allowed',
+        actor,
+        payload: { executionId: 'lead', toolCallId: 'call_waiting' },
+      }),
+      ...lifecycle('call_once', { kind: 'approval' }, finished('call_once')),
+      ...lifecycle('call_kept', { kind: 'approval' }, finished('call_kept')),
     ] as unknown as RunEvent[];
+    projection.approvals.appr_once = {
+      approvalId: 'appr_once',
+      status: 'approved',
+      scope: 'once',
+      tool: { toolCallId: 'call_once' },
+    } as (typeof projection.approvals)[string];
+    projection.approvals.appr_kept = {
+      approvalId: 'appr_kept',
+      status: 'approved',
+      scope: 'conversation',
+      tool: { toolCallId: 'call_kept' },
+    } as (typeof projection.approvals)[string];
+    projection.approvals.appr_refused = {
+      approvalId: 'appr_refused',
+      status: 'rejected',
+      tool: { toolCallId: 'call_refused' },
+    } as (typeof projection.approvals)[string];
+    projection.approvals.appr_waiting = {
+      approvalId: 'appr_waiting',
+      status: 'pending',
+      tool: { toolCallId: 'call_waiting' },
+    } as (typeof projection.approvals)[string];
     const messages = locale === 'en' ? en : ko;
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(
@@ -159,15 +219,31 @@ it.each(['en', 'ko'] as const)(
       (row) => row.textContent ?? '',
     );
     const done = messages.Transcript.tool.finished;
-    expect(rows).toHaveLength(3);
-    expect(rows[2]).toContain(locale === 'en' ? 'Allowed by mode' : '모드로 허용');
+    const said = container.querySelectorAll('[data-run-permission]');
+    expect(said).toHaveLength(1);
+    expect(said[0]?.textContent).toBe(
+      `${messages.Permission.label} ${messages.Composer.permissionMode.accept_checks} · ${messages.Permission.source.project}`,
+    );
+    expect(rows).toHaveLength(7);
     expect(rows[0]).toContain(`npm test · ${done}`);
-    expect(rows[0]).not.toContain(messages.Turn.allowedForRun);
+    for (const mark of Object.values(messages.Permission.basis))
+      expect(rows[0]).not.toContain(mark);
     // The agent's own words for why, first on the line, when it gave them (llm-runtime.md).
     expect(rows[1]).toContain(
-      `Rerun the tests after the fix · npm test · ${done} · ${messages.Turn.allowedForRun}`,
+      `Rerun the tests after the fix · npm test · ${done} · ${messages.Permission.basis.conversation_grant}`,
     );
+    expect(rows[1]?.split(messages.Permission.detail.conversation_grantEarlier)).toHaveLength(2);
+    expect(rows[2]).toContain(`npm test · ${messages.Permission.reason.approval_declined}`);
+    // A run recorded before declines ended as blocked keeps the refused finish it recorded.
+    expect(rows[3]).toContain(
+      `npm test · ${messages.Transcript.tool.failed} · ${messages.Permission.reason.tool_refused}`,
+    );
+    expect(rows[4]).toContain(`npm test · ${messages.Permission.asking}`);
+    const allowed = `npm test · ${done} · ${messages.Permission.basis.approval}`;
+    expect(rows[5]).toContain(`${allowed}${messages.Permission.detail.approval}`);
+    expect(rows[6]).toContain(`${allowed}${messages.Permission.detail.approvalConversation}`);
     expect(container.textContent).not.toContain('appr_0001');
+    expect(container.textContent).not.toContain('f'.repeat(64));
   },
 );
 
