@@ -1,7 +1,20 @@
 import type { DelegationOrigin, SubSessionRequest } from '@corral/contracts';
 import type { RunProjection, WorkSession } from '@corral/core';
-import { executionViewPresence, runDelegations } from '@corral/react';
-import { Button, cn, focusRing, fontWeights, Tooltip } from '@corral/react/components';
+import {
+  cancelledByPerson,
+  executionCancellable,
+  executionViewPresence,
+  type RunSessionStore,
+  runDelegations,
+} from '@corral/react';
+import {
+  Button,
+  CancelExecutionButton,
+  cn,
+  focusRing,
+  fontWeights,
+  Tooltip,
+} from '@corral/react/components';
 import { ArrowUpRight, GitBranch } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { createContext, type MouseEvent, useContext, useRef, useState } from 'react';
@@ -14,6 +27,8 @@ import { PresenceMark } from './PresenceMark.tsx';
 
 const SHOWN = 5;
 const LINE = 'flex h-6 max-w-full min-w-0 items-center gap-1.5 rounded-sm text-caption';
+const REVEALED =
+  'opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out-soft) motion-reduce:transition-none group-focus-within/line:opacity-100 group-hover/line:opacity-100 pointer-coarse:opacity-100';
 
 export type LinkedDelegation = Pick<WorkSession, 'sessionId' | 'title' | 'parentSessionId'> & {
   delegationOrigin: DelegationOrigin;
@@ -32,11 +47,13 @@ export function DelegationLines({
   runId,
   sessionId,
   label,
+  session,
 }: {
   projection: RunProjection;
   runId: string;
   sessionId: string;
   label: (nodeId: string) => string;
+  session?: RunSessionStore | null;
 }) {
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
@@ -58,7 +75,7 @@ export function DelegationLines({
     <ul className="flex min-w-0 flex-col">
       {shown.map((delegation) => {
         const execution = projection.executions[delegation.executionId];
-        const presence = execution ? executionViewPresence(execution) : null;
+        const presence = execution ? executionViewPresence(execution, projection) : null;
         const state = presence
           ? [tp(presence.labelKey), presence.detailKey ? tp(presence.detailKey) : null]
               .filter(Boolean)
@@ -75,6 +92,7 @@ export function DelegationLines({
         ]
           .filter(Boolean)
           .join(' · ');
+        const task = [receiver, delegation.label].filter(Boolean).join(' · ');
         const children = linked.filter(
           (child) => child.delegationOrigin.sourceTaskId === delegation.taskId,
         );
@@ -96,7 +114,7 @@ export function DelegationLines({
             key={delegation.taskId}
             data-chat-part={`delegation:${delegation.taskId}`}
             className={cn(
-              'flex min-w-0 items-center gap-x-2',
+              'group/line flex min-w-0 items-center gap-x-2',
               (canOpen || children.length > 0) && 'min-h-(--control-height-compact)',
               children.length > 1 && 'flex-wrap',
             )}
@@ -168,6 +186,20 @@ export function DelegationLines({
                 ) : null}
               </span>
             ))}
+            {execution && cancelledByPerson(projection, execution.executionId) && presence ? (
+              <span data-delegation-state className="shrink-0 text-caption text-muted-foreground">
+                {tp(presence.labelKey)}
+              </span>
+            ) : null}
+            {session && execution && executionCancellable(projection, execution.executionId) ? (
+              <CancelExecutionButton
+                icon
+                session={session}
+                executionId={execution.executionId}
+                name={task}
+                className={cn('size-6 shrink-0', REVEALED)}
+              />
+            ) : null}
             {canOpen &&
             execution &&
             !children.some(

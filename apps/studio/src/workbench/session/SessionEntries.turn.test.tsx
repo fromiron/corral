@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { ApiError, ConversationBranchesApi } from '@corral/client';
+import type { BranchMessageAnchor, ConversationBranchDraft } from '@corral/contracts';
 import {
   createTextAttachment,
   emptyProjection,
   type RunSummary,
   type SessionEntry,
+  type StoredConversationTurn,
 } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
 import { act, type ReactNode, useState } from 'react';
@@ -12,33 +15,41 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useStore } from 'zustand';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { sessionStore } from '../../../../../packages/react/src/stories/fixtures.tsx';
-import { EntryCard, RunCard, RunChecks } from './SessionEntries.tsx';
+import { BranchConversation, useBranchDraft } from '../branchData.ts';
+import { EntryCard, RunCard } from './SessionEntries.tsx';
 
 // One turn of the conversation: a plain bubble with a quiet icon row, then the run's one
 // process line, whose run part opens the run record.
 
 const fixture = vi.hoisted(() => ({
   store: null as unknown,
+  turn: null as StoredConversationTurn | null,
   editRequest: vi.fn(),
+  navigate: vi.fn(async () => {}),
+  locale: 'en',
+  sourceTitle: 'Order list',
+  transport: {
+    getSnapshot: async () => ({
+      projection: { executions: {}, executionOrder: [], directives: {} },
+    }),
+    getRunDefinition: async () => null,
+  },
+  resultCountsFiles: false,
 }));
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({
     workspaces: null,
-    mode: 'browser',
-    transport: {
-      getSnapshot: async () => ({
-        projection: { executions: {}, executionOrder: [], directives: {} },
-      }),
-      getRunDefinition: async () => null,
-    },
+    mode: 'server',
+    transport: fixture.transport,
   }),
 }));
 vi.mock('../useCorralChat.ts', () => ({
   useCorralRun: () => ({
     store: fixture.store,
     state: useStore(fixture.store as RunSessionStore),
-    conversationTurn: null,
+    conversationTurn: fixture.turn,
     bodyMetadataCurrent: true,
   }),
 }));
@@ -46,10 +57,31 @@ vi.mock('../../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
 }));
 vi.mock('../../pages/GettingStarted.tsx', () => ({ markRunReviewed() {} }));
-vi.mock('../RunChanges.tsx', () => ({ RunChanges: () => null }));
-vi.mock('../../pages/changes/ReviewPage.tsx', () => ({
-  ProofBriefHero: ({ sessionId, onOpen }: { sessionId: string; onOpen: () => void }) => (
-    <button type="button" data-testid="brief-hero" data-session={sessionId} onClick={onOpen}>
+vi.mock('../RunResult.tsx', () => ({
+  useRunResult: () => null,
+  countsChangedFiles: () => fixture.resultCountsFiles,
+  RunResult: ({
+    sessionId,
+    runId,
+    held,
+    runNumber,
+    onOpenBrief,
+  }: {
+    sessionId: string;
+    runId: string;
+    held: boolean;
+    runNumber: (runId: string) => number | undefined;
+    onOpenBrief: () => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="run-result"
+      data-session={sessionId}
+      data-run={runId}
+      data-held={String(held)}
+      data-number={runNumber(runId)}
+      onClick={onOpenBrief}
+    >
       Open Brief
     </button>
   ),
@@ -72,12 +104,20 @@ vi.mock('../RefusalHelp.tsx', async (original) => ({
 vi.mock('../navigation.ts', () => ({
   useSettingsNavigation: () => ({ link: () => ({ to: '/settings' }) }),
 }));
-vi.mock('../MessageBranch.tsx', () => ({
-  MessageBranch: ({ request }: { request: string }) => (
-    <button type="button" aria-label="Run this request again" data-request={request} />
-  ),
-}));
+vi.mock('../MessageBranch.tsx', async (original) => {
+  const { MessageBranch } = await original<typeof import('../MessageBranch.tsx')>();
+  return {
+    MessageBranch: (props: Parameters<typeof MessageBranch>[0]) =>
+      'request' in props ? (
+        <button type="button" aria-label="Run this request again" data-request={props.request} />
+      ) : (
+        <MessageBranch {...props} />
+      ),
+  };
+});
 vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => fixture.navigate,
+  useRouter: () => ({ invalidate: async () => {} }),
   Link: ({ children, ...props }: { children?: ReactNode; 'aria-label'?: string }) => (
     <a href="#link" aria-label={props['aria-label']}>
       {children}
@@ -85,6 +125,20 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 
+const requestAnchor = { kind: 'request', runId: 'run_turn' } as const;
+const answerAnchor = { kind: 'answer', runId: 'run_turn', artifactVersionId: 'answer' } as const;
+const branch = (anchor: BranchMessageAnchor): ConversationBranchDraft => ({
+  sessionId: 'child',
+  projectId: 'project',
+  title: 'Child',
+  sourceSessionId: 'session_turn',
+  anchor,
+  inclusive: anchor.kind === 'answer',
+  turns: [],
+  composer:
+    anchor.kind === 'request' ? { text: 'Please tidy the conversation', references: [] } : null,
+  files: { kind: 'current', source: 'none', tree: null, head: null },
+});
 const cleanup: (() => void)[] = [];
 Element.prototype.getAnimations ??= () => [];
 beforeEach(() => {
@@ -102,7 +156,19 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  fixture.locale = 'en';
+  fixture.sourceTitle = 'Order list';
+  fixture.turn = null;
   fixture.editRequest.mockClear();
+  fixture.navigate.mockClear();
+  vi.spyOn(ConversationBranchesApi.prototype, 'points').mockResolvedValue({
+    request: { anchor: requestAnchor, checkpoint: null },
+    answer: { anchor: answerAnchor, checkpoint: null },
+  });
+  vi.spyOn(ConversationBranchesApi.prototype, 'open').mockImplementation(async (_source, body) =>
+    branch(body.anchor),
+  );
+  fixture.resultCountsFiles = false;
   const projection = emptyProjection('run_turn');
   projection.status = 'succeeded';
   projection.artifacts.answer = {
@@ -132,6 +198,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const entry = (patch: Partial<SessionEntry> = {}): SessionEntry => ({
@@ -173,30 +240,40 @@ async function show(value: SessionEntry, props: Partial<Parameters<typeof EntryC
     root.unmount();
     container.remove();
   });
-  await act(async () =>
-    root.render(
-      <IntlProvider
-        locale="en"
-        messages={messages}
-        timeZone="UTC"
-        now={new Date('2026-11-09T12:00:00Z')}
-      >
-        <EntryCard
-          sessionId="session_turn"
-          entry={value}
-          runs={runs}
-          artifactMetadataVersion="run_turn"
-          onPanel={onPanel}
-          {...props}
-        />
-      </IntlProvider>,
-    ),
-  );
+  function Destination() {
+    const draft = useBranchDraft('child').value;
+    return <textarea aria-label="Request" value={draft?.composer?.text ?? ''} readOnly />;
+  }
+  const showChild = () => root.render(<Destination />);
+  const api = new ConversationBranchesApi({ baseUrl: '' });
+  const render = () =>
+    act(async () =>
+      root.render(
+        <IntlProvider
+          locale={fixture.locale}
+          messages={fixture.locale === 'ko' ? ko : messages}
+          timeZone="UTC"
+          now={new Date('2026-11-09T12:00:00Z')}
+        >
+          <BranchConversation.Provider value={{ api, title: fixture.sourceTitle }}>
+            <EntryCard
+              sessionId="session_turn"
+              entry={value}
+              runs={runs}
+              artifactMetadataVersion="run_turn"
+              onPanel={onPanel}
+              {...props}
+            />
+          </BranchConversation.Provider>
+        </IntlProvider>,
+      ),
+    );
+  await render();
   const button = (name: string) =>
     [...container.querySelectorAll<HTMLButtonElement>('button')].find(
       (node) => node.getAttribute('aria-label') === name || node.textContent === name,
     );
-  return { container, onPanel, button };
+  return { container, onPanel, button, render, showChild };
 }
 
 it('a sent message is a plain bubble; copy, edit and branch are named icon buttons under it', async () => {
@@ -208,7 +285,7 @@ it('a sent message is a plain bubble; copy, edit and branch are named icon butto
     (node) => node.textContent === value.text,
   );
   expect(text).toBeDefined();
-  for (const name of [messages.MessageBody.copyMessage, messages.MessageBody.editAsNew]) {
+  for (const name of [messages.MessageBody.copyMessage, 'Edit in a branch']) {
     const action = f.button(name);
     expect(action, name).toBeDefined();
     // An icon, never a text button, and outside the bubble that holds the text.
@@ -223,8 +300,188 @@ it('a sent message is a plain bubble; copy, edit and branch are named icon butto
   expect(f.button('Run this request again')?.dataset.request).toBe(value.text);
   await act(async () => f.button(messages.MessageBody.copyMessage)?.click());
   expect(writeText).toHaveBeenCalledWith(value.text);
-  await act(async () => f.button(messages.MessageBody.editAsNew)?.click());
-  expect(fixture.editRequest).toHaveBeenCalledWith(value.text, value);
+  await act(async () => f.button('Edit in a branch')?.click());
+  expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledWith(
+    'session_turn',
+    expect.objectContaining({ anchor: requestAnchor, title: 'Order list · branch' }),
+  );
+  expect(fixture.navigate).toHaveBeenCalledWith(
+    expect.objectContaining({ params: { sessionId: 'child' } }),
+  );
+  expect(fixture.editRequest).not.toHaveBeenCalled();
+});
+
+it('branches only at the submitted answer and offers the recorded checkpoint on that row', async () => {
+  const checkpoint = { checkpointId: 'cp', manifestHash: 'b'.repeat(64), tree: 'a'.repeat(40) };
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: { anchor: requestAnchor, checkpoint: null },
+    answer: { anchor: answerAnchor, checkpoint },
+  });
+  const f = await show(entry());
+  const open = f.button('Branch here');
+  expect(open).toBeDefined();
+  await act(async () => open?.click());
+  const choices = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(choices.map((item) => item.getAttribute('aria-label'))).toEqual([
+    messages.MessageBranch.now.label,
+    messages.MessageBranch.then.label,
+  ]);
+  await act(async () => choices[1]?.click());
+  expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledWith(
+    'session_turn',
+    expect.objectContaining({
+      anchor: answerAnchor,
+      files: { kind: 'checkpoint', checkpointId: 'cp', manifestHash: checkpoint.manifestHash },
+    }),
+  );
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: { anchor: requestAnchor, checkpoint: null },
+    answer: { anchor: { ...answerAnchor, artifactVersionId: 'different' }, checkpoint: null },
+  });
+  const other = await show(entry());
+  expect(other.button('Branch here')).toBeUndefined();
+});
+
+it('opens the checkpoint choices from the keyboard and returns to the answer on Escape without opening a child', async () => {
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: null,
+    answer: {
+      anchor: answerAnchor,
+      checkpoint: { checkpointId: 'cp', manifestHash: 'b'.repeat(64), tree: 'a'.repeat(40) },
+    },
+  });
+  const f = await show(entry());
+  const trigger = f.button('Branch here')!;
+  await act(async () => {
+    trigger.focus();
+    trigger.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+    );
+  });
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu).not.toBeNull();
+  await act(async () =>
+    menu?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  await vi.waitFor(
+    () => {
+      expect(trigger.getAttribute('aria-expanded')).not.toBe('true');
+      expect(document.activeElement).toBe(trigger);
+    },
+    { timeout: 10_000 },
+  );
+  expect(ConversationBranchesApi.prototype.open).not.toHaveBeenCalled();
+});
+
+it('keeps the original command on lost branch response and leaves the source in place', async () => {
+  const opening = vi
+    .mocked(ConversationBranchesApi.prototype.open)
+    .mockRejectedValueOnce(new TypeError('lost response'));
+  const f = await show(entry());
+  const action = f.button('Edit in a branch');
+  expect(action).toBeDefined();
+  await act(async () => action?.click());
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'Couldn’t open the branch.',
+  );
+  expect(fixture.navigate).not.toHaveBeenCalled();
+  await act(async () => f.button('Edit in a branch')?.click());
+  expect(opening.mock.calls[1]).toEqual(opening.mock.calls[0]);
+  expect(fixture.navigate).toHaveBeenCalledOnce();
+});
+
+it('shows a changed checkpoint as a refusal while preserving the original conversation', async () => {
+  vi.mocked(ConversationBranchesApi.prototype.open).mockRejectedValue(
+    new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'),
+  );
+  vi.mocked(ConversationBranchesApi.prototype.points).mockResolvedValue({
+    request: {
+      anchor: requestAnchor,
+      checkpoint: { checkpointId: 'cp', manifestHash: 'b'.repeat(64), tree: 'a'.repeat(40) },
+    },
+    answer: null,
+  });
+  const f = await show(entry());
+  await act(async () => f.button('Edit in a branch')?.click());
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (row) => row.getAttribute('aria-label') === messages.MessageBranch.then.label,
+  );
+  expect(choice).toBeDefined();
+  await act(async () => choice?.click());
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe(
+    'The checkpoint changed. Choose the files again.',
+  );
+  expect(fixture.navigate).not.toHaveBeenCalled();
+});
+
+it('keeps Branch here on the retained primary answer after the artifact body is released', async () => {
+  const store = fixture.store as RunSessionStore;
+  const projection = store.getState().projection!;
+  projection.artifacts.answer!.bodyAvailable = false;
+  fixture.turn = {
+    runId: 'run_turn',
+    request: 'Original request',
+    answer: 'Retained final answer',
+    artifactVersionId: 'answer',
+    status: 'succeeded',
+  };
+  store.setState({ projection, artifactTexts: {} });
+  const f = await show(entry());
+  expect(f.container.textContent).toContain('Retained final answer');
+  await act(async () => f.button('Branch here')?.click());
+  expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledWith(
+    'session_turn',
+    expect.objectContaining({ anchor: answerAnchor }),
+  );
+});
+
+it('announces a pending open once, disables the pencil, and keeps the original request', async () => {
+  const held = Promise.withResolvers<ConversationBranchDraft>();
+  vi.mocked(ConversationBranchesApi.prototype.open).mockReturnValue(held.promise);
+  const f = await show(entry());
+  await act(async () => f.button('Edit in a branch')?.click());
+  const action = f.button('Edit in a branch');
+  expect(action?.disabled).toBe(true);
+  expect(
+    [...f.container.querySelectorAll('[role="status"].sr-only')].filter(
+      (node) => node.textContent === 'Opening branch…',
+    ),
+  ).toHaveLength(1);
+  await act(async () => action?.click());
+  expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledOnce();
+  expect(f.container.textContent).toContain(entry().text);
+  await act(async () => held.resolve(branch(requestAnchor)));
+  expect(fixture.navigate).toHaveBeenCalledOnce();
+});
+
+it('freezes the localized branch title on an exact retry and keeps its suffix within the title limit', async () => {
+  fixture.locale = 'ko';
+  fixture.sourceTitle = '가'.repeat(120);
+  const opening = vi
+    .mocked(ConversationBranchesApi.prototype.open)
+    .mockRejectedValueOnce(new TypeError('lost'));
+  const f = await show(entry());
+  await act(async () => f.button('가지 대화에서 수정')?.click());
+  const title = opening.mock.calls[0]?.[1].title;
+  expect(title).toBeDefined();
+  expect(title).toMatch(/ · 가지 대화$/);
+  expect(title!.length).toBeLessThanOrEqual(120);
+  fixture.sourceTitle = '바뀐 제목';
+  await f.render();
+  await act(async () => f.button('가지 대화에서 수정')?.click());
+  expect(opening.mock.calls[1]).toEqual(opening.mock.calls[0]);
+});
+
+it('arrives with the request from the successful open even if a second read cannot complete', async () => {
+  vi.spyOn(ConversationBranchesApi.prototype, 'read').mockRejectedValue(
+    new TypeError('connection lost'),
+  );
+  const f = await show(entry());
+  fixture.navigate.mockImplementationOnce(async () => f.showChild());
+  await act(async () => f.button('Edit in a branch')?.click());
+  expect(f.container.querySelector('textarea')?.value).toBe(entry().text);
 });
 
 it('a refused request is edited with everything it was sent with, as the pencil edits it', async () => {
@@ -367,6 +624,45 @@ it('a run no request names reads like any turn: its status is said once, by the 
   expect(card?.textContent).not.toContain((runs[1] as RunSummary).runId);
 });
 
+it('a finished run’s changes are counted once: by its result line when that counts files, by the tail otherwise', async () => {
+  const projection = emptyProjection('run_turn');
+  projection.status = 'succeeded';
+  projection.toolCalls.edit = {
+    toolCallId: 'edit',
+    executionId: 'lead',
+    name: 'edit',
+    status: 'requested',
+    phase: 'finished',
+    reason: null,
+  };
+  fixture.store = sessionStore({ runId: 'run_turn', projection });
+  const tail = async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    cleanup.push(() => {
+      root.unmount();
+      container.remove();
+    });
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <RunCard
+            run={runs[1] as RunSummary}
+            number={2}
+            artifactMetadataVersion="run_turn"
+            onPanel={vi.fn()}
+          />
+        </IntlProvider>,
+      ),
+    );
+    return container.querySelector('[data-chat-part="tail"]')?.textContent ?? '';
+  };
+  expect(await tail()).toContain('1 change');
+  fixture.resultCountsFiles = true;
+  expect(await tail()).not.toContain('1 change');
+});
+
 it('a run whose record is not read yet is still said with its listed state, once', async () => {
   fixture.store = sessionStore({ runId: 'run_turn' });
   const container = document.createElement('div');
@@ -471,7 +767,7 @@ it('a sent request shows its page notes as what they carried, apart from its oth
   expect(container.textContent).toContain('button.pay 120×32');
 });
 
-it('only the newest finished run offers its brief, as one row that opens the Changes view', async () => {
+it('every finished run of a conversation has its result under it, and the result opens the Brief', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -488,30 +784,35 @@ it('only the newest finished run offers its brief, as one row that opens the Cha
         timeZone="UTC"
         now={new Date('2026-11-09T12:00:00Z')}
       >
-        <RunChecks.Provider value={{ known: true, of: () => null }}>
-          {runs.map((run) => (
-            <EntryCard
-              key={run.runId}
-              sessionId="session_turn"
-              entry={entry({ entryId: `entry_${run.runId}`, runId: run.runId })}
-              runs={runs}
-              artifactMetadataVersion="run_turn"
-              onPanel={onPanel}
-            />
-          ))}
-        </RunChecks.Provider>
+        {runs.map((run) => (
+          <EntryCard
+            key={run.runId}
+            sessionId="session_turn"
+            entry={entry({ entryId: `entry_${run.runId}`, runId: run.runId })}
+            runs={runs}
+            artifactMetadataVersion="run_turn"
+            onPanel={onPanel}
+          />
+        ))}
       </IntlProvider>,
     ),
   );
-  const heroes = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="brief-hero"]')];
-  expect(heroes).toHaveLength(1);
-  expect(heroes[0]?.closest('[data-testid="run-card-run_turn"]')).not.toBeNull();
-  expect(heroes[0]?.getAttribute('data-session')).toBe('session_turn');
-  await act(async () => heroes[0]?.click());
+  const results = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="run-result"]')];
+  expect(results.map((result) => [result.dataset.run, result.dataset.number])).toEqual([
+    ['run_first', '1'],
+    ['run_turn', '2'],
+  ]);
+  expect(results[1]?.closest('[data-testid="run-card-run_turn"]')).not.toBeNull();
+  expect(results.map((result) => result.dataset.held)).toEqual(['false', 'false']);
+  await act(async () => results[1]?.click());
   expect(onPanel).toHaveBeenCalledExactlyOnceWith('changes', { brief: true });
 });
 
-it('a run of a session whose checks are not known offers no brief', async () => {
-  const f = await show(entry());
-  expect(f.container.querySelector('[data-testid="brief-hero"]')).toBeNull();
+it('a run that is still going has no result under it, and holds the apply of the ended ones', async () => {
+  const going = [runs[0], { ...runs[1], status: 'running' }] as RunSummary[];
+  const f = await show(entry({ runId: 'run_first' }), { runs: going });
+  const results = [...f.container.querySelectorAll<HTMLElement>('[data-testid="run-result"]')];
+  expect(results.map((result) => [result.dataset.run, result.dataset.held])).toEqual([
+    ['run_first', 'true'],
+  ]);
 });

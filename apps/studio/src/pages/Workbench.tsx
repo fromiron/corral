@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useState } from 'react';
 
 // Remembered per-browser view choices, and the frame of the project and review pages.
 
-function stored<T>(key: string, fallback: T): T {
+export function remembered<T>(key: string, fallback: T): T {
   try {
     const raw = window.localStorage.getItem(key);
     return raw === null ? fallback : (JSON.parse(raw) as T);
@@ -13,8 +13,8 @@ function stored<T>(key: string, fallback: T): T {
 
 /** A view preference kept in this browser; never a fact about a run. */
 export function useRemembered<T>(key: string, fallback: T): [T, (value: T) => void] {
-  const [state, setValue] = useState(() => ({ key, value: stored(key, fallback) }));
-  const value = state.key === key ? state.value : stored(key, fallback);
+  const [state, setValue] = useState(() => ({ key, value: remembered(key, fallback) }));
+  const value = state.key === key ? state.value : remembered(key, fallback);
   if (state.key !== key) setValue({ key, value });
   const set = useCallback(
     (next: T) => {

@@ -45,6 +45,7 @@ type Pending = {
 export type TerminationMode = 'normal' | 'forced' | 'unconfirmed';
 export class AcpTimeout extends Error {}
 export class AcpInvalidFrame extends Error {}
+export class AcpWorkerLost extends Error {}
 
 export function connect(
   binary: string,
@@ -80,7 +81,7 @@ export function connect(
     broken = false,
     invalidFrame = false;
   let failure: Error | undefined;
-  const fail = (cause: Error = new Error('ACP connection failed')) => {
+  const fail = (cause: Error = new AcpWorkerLost('ACP connection failed')) => {
     broken = true;
     if (!failure || cause instanceof AcpInvalidFrame) failure = cause;
     if (pending) {

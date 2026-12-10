@@ -80,7 +80,9 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
     const inspected = await api.sharedConfig('default');
     expect(inspected.state).toBe('untrusted');
     await api.trustSharedConfig('default', inspected.diskHash!);
-    expect((await library.inspectProjectTool('default', 'check', 'test')).trustedAt).toBeNull();
+    expect((await library.inspectProjectTool('default', 'check', 'test')).trustedAt).toEqual(
+      expect.any(String),
+    );
     writeFileSync(checksFile, JSON.stringify([{ ...check, argv: ['date'] }]));
     await expect(api.trustSharedConfig('default', inspected.diskHash!)).rejects.toMatchObject({
       status: 409,
@@ -128,6 +130,8 @@ test('authenticated SDK trusts only reviewed bytes, creates new Paddock and libr
       sessionId: session,
       projection,
       snapshot: {
+        permissionMode: 'legacy',
+        permissionModeSource: 'builtin',
         definition: crew.definition,
         definitionHash: definitionHash(crew.definition),
         source: { corralId: crew.corralId, definitionRevision: 1 },

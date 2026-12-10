@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { RunEvent } from '@corral/contracts';
+import { RunEvent } from '@corral/contracts';
 import {
   applyEvent,
   Coordinator,
@@ -308,4 +308,84 @@ it('a step past the record so far, and the step before anything happened', async
     (button) => button.getAttribute('aria-label') === 'Previous step',
   );
   expect(previous?.disabled).toBe(true);
+});
+
+it('says a default path once in the run head and opens its record in the events view', async () => {
+  const { runId, records, second } = await recorded();
+  const last = records.at(-1) as RunEvent;
+  const taken = RunEvent.parse({
+    ...last,
+    eventId: 'evt_default',
+    runSeq: last.runSeq + 1,
+    causedByEventIds: [],
+    executionId: undefined,
+    type: 'workflow.default_selected',
+    payload: {
+      activationId: 'activation_second',
+      nodeId: 'second',
+      iterationId: null,
+      splitActivationId: null,
+      armIndex: null,
+      attemptNo: 1,
+      controlRevision: 0,
+      site: 'review',
+      reasonCode: 'review_recheck_once',
+      action: 'take_revise',
+      evidenceRefs: [],
+    },
+  });
+  const screen = await mount(runId, [...records, taken]);
+  const sentence = messages.Events.defaultPath.reviewRecheck;
+  const head = screen.container.querySelector<HTMLElement>('[data-testid="run-default-paths"]');
+  expect(head?.textContent).toContain(messages.DefaultPath.label);
+  expect(head?.textContent).toContain(sentence);
+  expect(head?.textContent).not.toContain('review_recheck_once');
+  const detail = () =>
+    screen.container.querySelector<HTMLElement>('[data-testid="timeline-selected"]');
+
+  await act(async () => head?.querySelector('button')?.click());
+  expect(screen.navigations.at(-1)?.patch.event).toBe('evt_default');
+  expect(screen.tab('Events')?.getAttribute('aria-selected')).toBe('true');
+  expect(detail()?.textContent).toContain(sentence);
+  expect(head?.textContent).toContain(sentence);
+  expect(head?.querySelector('button')).toBeNull();
+
+  const other = Math.min(10, second.seq - 1);
+  await act(async () =>
+    screen.container
+      .querySelector<HTMLElement>(`[data-testid="timeline-row"][data-seq="${other}"] button`)
+      ?.click(),
+  );
+  expect(screen.navigations.at(-1)).toEqual({
+    patch: { event: undefined },
+    options: { replace: true },
+  });
+  expect('event' in (screen.navigations.at(-1)?.patch ?? {})).toBe(true);
+  expect(detail()?.textContent).not.toContain(sentence);
+});
+
+it('shows a recovery decision only at or after its event in the historical record', async () => {
+  const { runId, records, first } = await recorded();
+  const head = records.slice(0, first.seq);
+  const last = head.at(-1)!;
+  const recovery = RunEvent.parse({
+    ...last,
+    eventId: 'evt_recovered',
+    runSeq: last.runSeq + 1,
+    type: 'run.recovery_decided',
+    executionId: undefined,
+    causedByEventIds: [],
+    payload: {
+      sourceRunId: runId,
+      trigger: 'adapter_worker_lost',
+      status: 'refused',
+      reason: 'recovery_limit',
+    },
+  });
+  const screen = await mount(runId, [...head, recovery], { atSeq: last.runSeq });
+  expect(screen.container.textContent).not.toContain('Resumed three times in five minutes');
+  await screen.press('Back to live');
+  expect(screen.container.querySelector('[data-testid="run-header"]')?.textContent).toContain(
+    'Resumed three times in five minutes',
+  );
 });

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, NoReturn
@@ -16,11 +17,27 @@ for _stream in (sys.stdout, sys.stderr):
 
 STATUSES = {"verified", "inferred", "placeholder", "prohibited"}
 CONFIDENCE = {"high", "medium", "low"}
+# The six groups named in SKILL.md. A group says what content is about; the
+# fact's status says whether it may be published.
+GROUPS = ("identity", "offer", "task_support", "proof", "constraints", "actions")
+# Statuses each group may hold. Placeholders stay in allowed_placeholders.
+# Only constraints may carry prohibited facts, so material that must not be
+# said stays attached to the content it limits.
+GROUP_STATUSES = {
+    group: {"verified", "inferred"} for group in GROUPS
+}
+GROUP_STATUSES["constraints"] = {"verified", "inferred", "prohibited"}
+AS_OF_RE = re.compile(r"[0-9]{4}(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01]))?)?")
 
 
 def die(message: str) -> NoReturn:
     print(f"error: {message}", file=sys.stderr)
     raise SystemExit(2)
+
+
+def one_of(value: Any, choices: set[str]) -> bool:
+    """Membership that reports a list or object as invalid instead of crashing."""
+    return isinstance(value, str) and value in choices
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -74,7 +91,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"{prefix}.claim must be a non-empty string")
 
         status = fact.get("status")
-        if status not in STATUSES:
+        if not one_of(status, STATUSES):
             errors.append(f"{prefix}.status must be one of {sorted(STATUSES)}")
             continue
         counts[status] += 1
@@ -96,16 +113,39 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             warnings.append(f"{prefix}: add a rationale for the {status} status")
 
         confidence = fact.get("confidence")
-        if confidence not in CONFIDENCE:
+        if not one_of(confidence, CONFIDENCE):
             errors.append(f"{prefix}.confidence must be one of {sorted(CONFIDENCE)}")
+
+        for field in ("owner", "replacement"):
+            value = fact.get(field)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                errors.append(f"{prefix}.{field} must be a non-empty string or null")
+        as_of = fact.get("as_of")
+        if as_of is not None and (
+            not isinstance(as_of, str) or not AS_OF_RE.fullmatch(as_of)
+        ):
+            errors.append(f"{prefix}.as_of must be YYYY, YYYY-MM, YYYY-MM-DD, or null")
+        if status == "placeholder" and not fact.get("replacement"):
+            warnings.append(
+                f"{prefix}: add a replacement stating what replaces the placeholder "
+                "and who supplies it"
+            )
+
+    fact_status_by_id = {
+        fact.get("id"): fact.get("status")
+        for fact in facts
+        if isinstance(fact, dict) and isinstance(fact.get("id"), str)
+    }
 
     content_groups = data.get("content_groups")
     if not isinstance(content_groups, dict):
         errors.append("content_groups must be an object")
     else:
         for group, fact_ids in content_groups.items():
-            if not isinstance(group, str) or not group.strip():
-                errors.append("content_groups keys must be non-empty strings")
+            if group not in GROUP_STATUSES:
+                errors.append(
+                    f"content_groups.{group} is not a content group; use {list(GROUPS)}"
+                )
                 continue
             if not isinstance(fact_ids, list) or any(
                 not isinstance(item, str) or not item.strip() for item in fact_ids
@@ -117,9 +157,65 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
                 errors.append(
                     f"content_groups.{group} references unknown fact IDs: {', '.join(unknown_ids)}"
                 )
+            allowed = GROUP_STATUSES[group]
+            for fact_id in fact_ids:
+                status = fact_status_by_id.get(fact_id)
+                if fact_id in ids and not one_of(status, allowed):
+                    errors.append(
+                        f"content_groups.{group} contains {fact_id!r} with status "
+                        f"{status!r}; expected one of {sorted(allowed)}"
+                    )
+
+    contradictions = data.get("contradictions")
+    if not isinstance(contradictions, list):
+        errors.append("contradictions must be an array")
+        contradictions = []
+    safe_claims = data.get("safe_claims")
+    safe_ids = (
+        {x for x in safe_claims if isinstance(x, str)}
+        if isinstance(safe_claims, list)
+        else set()
+    )
+    for index, item in enumerate(contradictions):
+        prefix = f"contradictions[{index}]"
+        if isinstance(item, str):
+            if not item.strip():
+                errors.append(f"{prefix} must be a non-empty string or an object")
+            continue
+        if not isinstance(item, dict):
+            errors.append(f"{prefix} must be a non-empty string or an object")
+            continue
+        summary = item.get("summary")
+        if not isinstance(summary, str) or not summary.strip():
+            errors.append(f"{prefix}.summary must be a non-empty string")
+        linked = item.get("facts")
+        if not isinstance(linked, list) or any(
+            not isinstance(x, str) or not x.strip() for x in linked
+        ):
+            errors.append(f"{prefix}.facts must be an array of fact IDs")
+        else:
+            if len(set(linked)) < 2 or len(set(linked)) != len(linked):
+                errors.append(f"{prefix}.facts must name at least two different facts once each")
+            unknown_ids = sorted(set(linked) - ids)
+            if unknown_ids:
+                errors.append(
+                    f"{prefix}.facts references unknown fact IDs: {', '.join(unknown_ids)}"
+                )
+            # A listed contradiction is open; its facts are not yet safe.
+            contested = sorted(set(linked) & safe_ids)
+            if contested:
+                warnings.append(
+                    f"{prefix} is unresolved, but safe_claims lists "
+                    f"{', '.join(contested)}; keep contradicted facts out of "
+                    "safe_claims until the conflict is resolved"
+                )
+        resolution = item.get("resolution")
+        if resolution is not None and (
+            not isinstance(resolution, str) or not resolution.strip()
+        ):
+            errors.append(f"{prefix}.resolution must be a non-empty string or null")
 
     for field in (
-        "contradictions",
         "missing",
         "prohibited_generation",
         "questions",
@@ -129,12 +225,6 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             not isinstance(x, str) or not x.strip() for x in value
         ):
             errors.append(f"{field} must be an array of non-empty strings")
-
-    fact_status_by_id = {
-        fact.get("id"): fact.get("status")
-        for fact in facts
-        if isinstance(fact, dict) and isinstance(fact.get("id"), str)
-    }
     for field, allowed_statuses in (
         ("safe_claims", {"verified", "inferred"}),
         ("allowed_placeholders", {"placeholder"}),
@@ -147,7 +237,7 @@ def validate(data: dict[str, Any]) -> dict[str, Any]:
             continue
         for fact_id in value:
             status = fact_status_by_id.get(fact_id)
-            if status not in allowed_statuses:
+            if not one_of(status, allowed_statuses):
                 errors.append(
                     f"{field} contains {fact_id!r} with status {status!r}; "
                     f"expected one of {sorted(allowed_statuses)}"

@@ -1,0 +1,320 @@
+import {
+  type BundleLineage,
+  canonicalJson,
+  type ErrorCode,
+  RecipeStopReason,
+  type RunResultBundle,
+  type SessionResultReview,
+  TERMINAL_RUN_STATUSES,
+  VerificationReport,
+  VisualCompareBlock,
+} from '@corral/contracts';
+import type { RunStore } from '@corral/core';
+import type { Db } from '@corral/storage-sqlite';
+import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
+import { readWatchedPullRequest } from '../pull-requests/watch.ts';
+import type { JoinPath } from './join-apply.ts';
+import { qualifiedEndCheck, type RunEvidenceRow, retainedRunStart } from './run-end-evidence.ts';
+import type { WorkspaceService } from './service.ts';
+
+export class ResultRefusal extends Error {
+  readonly code: ErrorCode;
+  readonly reason?: string;
+  constructor(code: ErrorCode, reason?: string) {
+    super(code);
+    this.code = code;
+    this.reason = reason;
+  }
+}
+export class ResultBundles {
+  readonly db: Db;
+  readonly files: WorkspaceService;
+  readonly store: RunStore;
+  private readonly image: (sessionId: string, id: string) => Promise<Buffer>;
+  constructor(
+    db: Db,
+    files: WorkspaceService,
+    store: RunStore,
+    image: (sessionId: string, id: string) => Promise<Buffer>,
+  ) {
+    this.db = db;
+    this.files = files;
+    this.store = store;
+    this.image = image;
+  }
+  selected(sessionId: string, runId: string) {
+    const run = this.store.getRun(runId);
+    if (!run || run.sessionId !== sessionId) throw new ResultRefusal('TARGET_NOT_FOUND');
+    if (!TERMINAL_RUN_STATUSES.has(run.projection.status))
+      throw new ResultRefusal('RUN_ALREADY_ACTIVE');
+    return run;
+  }
+  target(sessionId: string, runId: string) {
+    return this.db
+      .prepare<[string, string], RunEvidenceRow>(
+        'SELECT * FROM result_run_targets WHERE run_id=? AND session_id=?',
+      )
+      .get(runId, sessionId);
+  }
+  async interval(row: RunEvidenceRow) {
+    const root = this.files.retainedDirectory(row.session_id, row.original_id);
+    if (!root || !row.start_tree || !row.end_tree) return null;
+    const seal = await this.files.sealedRunEnd(row.session_id, row.run_id);
+    const start = await retainedRunStart(this.db, row, root);
+    if (!seal || !start) return null;
+    return { root, from: row.start_tree, to: row.end_tree };
+  }
+  private direct(row: RunEvidenceRow | undefined): RunResultBundle['changes'] {
+    const stored: { incomplete: boolean; files: JoinPath[] } = row?.direct_json
+      ? JSON.parse(row.direct_json)
+      : { incomplete: true, files: [] };
+    return {
+      kind: 'direct_commands',
+      incomplete: stored.incomplete,
+      files: stored.files.filter((p) => canonicalJson(p.before) !== canonicalJson(p.after)),
+    };
+  }
+  private sessionReview(sessionId: string, runId: string): SessionResultReview | null {
+    const latest = this.db
+      .prepare<[string], { id: string }>(`
+      SELECT id FROM runs WHERE session_id=? AND NOT coalesce(json_extract(snapshot_json,'$.aside'),0)
+      AND status IN ('succeeded','failed','cancelled','interrupted')
+      ORDER BY started_at DESC, rowid DESC LIMIT 1
+    `)
+      .get(sessionId);
+    if (latest?.id !== runId) return null;
+    const check = this.db
+      .prepare<[string], NonNullable<SessionResultReview['check']>>(`
+      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree, state
+      FROM verifications WHERE session_id=? AND (report_json IS NULL OR json_extract(report_json,'$.owner.kind')='manual')
+      ORDER BY started_at DESC, rowid DESC LIMIT 1
+    `)
+      .get(sessionId);
+    const integration = this.db
+      .prepare<[string], NonNullable<SessionResultReview['integration']>>(`
+      SELECT i.id AS integrationId, i.state FROM integrations i WHERE i.session_id=?
+        AND NOT EXISTS (SELECT 1 FROM run_integrations r WHERE r.id=i.id)
+      ORDER BY i.created_at DESC, i.rowid DESC LIMIT 1
+    `)
+      .get(sessionId);
+    return {
+      check: check ?? null,
+      integration: integration ?? null,
+      pullRequest: readWatchedPullRequest(this.db, sessionId),
+    };
+  }
+  async read(sessionId: string, runId: string): Promise<RunResultBundle> {
+    const run = this.selected(sessionId, runId);
+    await this.files.waitRunEnd(runId)?.catch(() => null);
+    const row = this.target(sessionId, runId);
+    const interval = row && (await this.interval(row));
+    const source = row?.source ?? null;
+    const files = interval
+      ? await this.files
+          .recordedTreeChanges(sessionId, runId, interval.root, interval.from, interval.to)
+          .catch(() => null)
+      : null;
+    const changes: RunResultBundle['changes'] =
+      source === 'direct'
+        ? this.direct(row)
+        : interval && files
+          ? { kind: 'snapshot', from: interval.from, to: interval.to, files }
+          : {
+              kind: 'unavailable',
+              reason: source === 'none' || !source ? 'no_workspace' : 'snapshot_missing',
+            };
+    const reports = this.db
+      .prepare<
+        [string, string, string | null],
+        { name: string; report: string }
+      >(`SELECT json_extract(command_json,'$.name') name,json_set(report_json,'$.output.text','') report
+      FROM verifications WHERE session_id=? AND report_json IS NOT NULL AND
+      (json_extract(report_json,'$.owner.runId')=? OR (json_extract(report_json,'$.owner.kind')='manual' AND tree=?)) ORDER BY rowid`)
+      .all(sessionId, runId, interval?.to ?? null)
+      .flatMap((r) => {
+        const v = VerificationReport.safeParse(JSON.parse(r.report));
+        return v.success ? [{ name: r.name, report: v.data }] : [];
+      });
+    const checks = reports.map(({ name, report: r }) => ({
+      name,
+      verificationId: r.verificationId,
+      commandId: r.commandId,
+      configRevision: r.configRevision,
+      fingerprint: r.fingerprint,
+      tree: r.tree,
+      state: r.state,
+      verdict: r.verdict,
+      match: r.owner.kind === 'manual' ? ('end_tree' as const) : ('run' as const),
+      matchesFinalTree: r.tree === interval?.to,
+      qualifiesForRunEnd: Boolean(
+        qualifiedEndCheck(this.db, row, run.projection, interval?.to ?? null, r),
+      ),
+    }));
+    const { projection, snapshot } = run;
+    const candidates = new Set(
+      (projection.output?.artifactVersionIds ?? []).map(
+        (id) => projection.reviews[id]?.targetVersionId ?? id,
+      ),
+    );
+    const candidateVersionId = candidates.size === 1 ? ([...candidates][0] ?? null) : null;
+    const criteria = reviewInputs(
+      projection,
+      snapshot.definition,
+      snapshot.criteriaVersionId,
+      (id) => this.store.getArtifactText(runId, id),
+      new Set(candidateVersionId ? [candidateVersionId] : []),
+    );
+    const matrix = criteriaMatrix(
+      criteria.lines,
+      criteria.findings,
+      criteria.verdict,
+      interval?.to ?? '',
+      reports,
+      criteria.itemMap,
+    );
+    const captures: RunResultBundle['captures'] = [];
+    if (interval) {
+      const saved = this.db
+        .prepare<[string], { block_json: string; scenario_id: string; scenario_revision: number }>(
+          'SELECT block_json,scenario_id,scenario_revision FROM proof_captures WHERE session_id=? ORDER BY id',
+        )
+        .all(sessionId);
+      for (const capture of saved) {
+        const block = VisualCompareBlock.safeParse(JSON.parse(capture.block_json));
+        if (!block.success) continue;
+        for (const pair of block.data.pairs) {
+          if (
+            pair.scenarioId !== capture.scenario_id ||
+            pair.scenarioRevision !== capture.scenario_revision ||
+            pair.baseTree !== interval.from ||
+            pair.headTree !== interval.to ||
+            pair.base.provenance.kind !== 'observed' ||
+            pair.base.provenance.tree !== interval.from ||
+            pair.head.provenance.kind !== 'observed' ||
+            pair.head.provenance.tree !== interval.to
+          )
+            continue;
+          if (
+            await Promise.all(
+              [pair.base, pair.head].map((side) => this.image(sessionId, side.captureId)),
+            ).then(
+              () => true,
+              () => false,
+            )
+          )
+            captures.push(pair);
+        }
+      }
+    }
+    const points = this.files
+      .checkpoints(sessionId)
+      .filter(
+        (p) =>
+          p.runId === runId &&
+          p.state === 'ready' &&
+          p.manifestHash &&
+          (source === 'direct'
+            ? p.target === 'original' && p.direct?.rootIdentity === row?.original_id
+            : (source === 'worktree' || source === 'pr_review') &&
+              (p.target ?? 'working_copy') === 'working_copy'),
+      );
+    const point = (p: (typeof points)[number]) => ({
+      checkpointId: p.checkpointId,
+      manifestHash: p.manifestHash!,
+      target: p.target ?? ('working_copy' as const),
+    });
+    const before = points.find(
+      (p) => p.kind === 'before_run' && (source === 'direct' || p.tree === row?.start_tree),
+    );
+    const latestRestore =
+      before &&
+      this.db
+        .prepare<[string, string, string], { result_json: string }>(`
+        SELECT result_json FROM checkpoint_restores WHERE session_id=?
+          AND json_extract(result_json,'$.checkpointId')=?
+          AND coalesce(json_extract(result_json,'$.target'),'working_copy')=?
+        ORDER BY rowid DESC LIMIT 1`)
+        .get(sessionId, before.checkpointId, before.target ?? 'working_copy');
+    type Integration = RunResultBundle['integrations'][number];
+    const integrations = this.db
+      .prepare<
+        [string, string],
+        Omit<Integration, 'revert'> & {
+          revertState: NonNullable<Integration['revert']>['state'] | null;
+        }
+      >(
+        `SELECT id AS operationId,run_id AS runId,state,json_extract(revert_json,'$.state') AS revertState
+        FROM run_integrations WHERE session_id=? AND run_id=? ORDER BY rowid`,
+      )
+      .all(sessionId, runId)
+      .map(({ revertState, ...integration }) => ({
+        ...integration,
+        revert: revertState ? { state: revertState } : null,
+      }));
+    const proposals = this.db
+      .prepare<[string, string], RunResultBundle['proposals'][number]>(`
+      SELECT id AS proposalId, json_extract(summary_json,'$.executionId') AS executionId,
+        json_extract(summary_json,'$.title') AS title, content_hash AS hash, state FROM lsp_proposals
+      WHERE session_id=? AND json_extract(summary_json,'$.runId')=? ORDER BY created_at, rowid
+    `)
+      .all(sessionId, runId);
+    const recipe =
+      projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
+        ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
+        : null;
+    const advice = Object.values(projection.advice ?? {}).map((a) => {
+      const event = this.store.readEvents(runId, a.acceptedSeq - 1, 1)[0];
+      const read = this.db
+        .prepare<[string, string], { opened_at: string }>(
+          'SELECT opened_at FROM execution_views WHERE run_id=? AND execution_id=?',
+        )
+        .get(runId, a.targetExecutionId);
+      const directive = a.directiveId ? projection.directives[a.directiveId] : null;
+      return {
+        adviceId: a.adviceId,
+        targetExecutionId: a.targetExecutionId,
+        severity: a.severity,
+        delivery: a.delivery,
+        directiveStatus: directive?.status ?? null,
+        note: a.note ?? directive?.text ?? null,
+        personRead: Boolean(
+          read && event && Date.parse(read.opened_at) >= Date.parse(event.recordedAt),
+        ),
+      };
+    });
+    return {
+      sessionId,
+      runId,
+      status: projection.status as RunResultBundle['status'],
+      source,
+      target: row?.target_json ? (JSON.parse(row.target_json) as RunResultBundle['target']) : null,
+      lineage: row ? (JSON.parse(row.lineage_json) as BundleLineage[]) : [],
+      reviewComparison: row?.comparison_json ? JSON.parse(row.comparison_json) : null,
+      changes,
+      checks,
+      criteria: {
+        versionId: criteria.version ?? null,
+        candidateVersionId,
+        rows: matrix.rows,
+        latestVerdict: matrix.latestVerdict,
+      },
+      captures,
+      restorePoint: before
+        ? {
+            ...point(before),
+            latestRestore: latestRestore ? JSON.parse(latestRestore.result_json) : null,
+          }
+        : null,
+      requestRestorePoints: points.flatMap((p) =>
+        p.kind === 'before_request' && p.direct?.request
+          ? [{ ...point(p), request: p.direct.request }]
+          : [],
+      ),
+      integrations,
+      proposals,
+      recipeStopReason: recipe?.success ? recipe.data : null,
+      sessionReview: this.sessionReview(sessionId, runId),
+      advice,
+    };
+  }
+}

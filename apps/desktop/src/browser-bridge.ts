@@ -92,6 +92,8 @@ export type BrowserEvent =
   /** Shift+Escape in the page: focus is back in the host; move it to the address field. */
   | { type: 'leave'; tabId: string }
   /** An app shortcut pressed in the page; focus is back in the host. */
+  | { type: 'find-open' | 'find-reset'; tabId: string }
+  | { type: 'find-result'; tabId: string; active: number; matches: number }
   | { type: 'shortcut'; tabId: string; id: string; digit?: number }
   /**
    * Ask on the line below the head. A second `permission` with a `requestId` already shown
@@ -187,6 +189,9 @@ export interface BrowserBridge {
   forward(tabId: string): Promise<void>;
   /** "다시 열기" after the page closed itself: the last address in a new page. */
   reopen(tabId: string): Promise<void>;
+  find(tabId: string, query: string, step: 'new' | 'next' | 'previous'): Promise<void>;
+  stopFind(tabId: string): Promise<void>;
+  screenshot(tabId: string): Promise<Uint8Array>;
   zoom(tabId: string, zoom: 'in' | 'out' | 'reset'): Promise<void>;
   /** Moves keyboard focus into the page. */
   focus(tabId: string): Promise<void>;

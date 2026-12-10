@@ -62,6 +62,64 @@
       "type": "object",
       "properties": {
         "schemaVersion": {
+          "type": "string",
+          "const": "0.1"
+        },
+        "commandId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "type": {
+          "type": "string",
+          "const": "steer_queued_entry"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "entryId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "expectedEntryRevision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "targetExecutionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "attemptNo": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "entryId",
+            "expectedEntryRevision",
+            "targetExecutionId",
+            "attemptNo"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "commandId",
+        "runId",
+        "type",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
           "const": "0.1"
         },
         "commandId": {
@@ -438,62 +496,6 @@
             "approvalId",
             "decision",
             "subjectVersionId"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "schemaVersion",
-        "commandId",
-        "runId",
-        "type",
-        "payload",
-        "expectedControlRevision"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "schemaVersion": {
-          "const": "0.1"
-        },
-        "commandId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-        },
-        "runId": {
-          "type": "string",
-          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-        },
-        "expectedControlRevision": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 1000000
-        },
-        "type": {
-          "const": "restart_task"
-        },
-        "payload": {
-          "type": "object",
-          "properties": {
-            "taskId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "previousExecutionId": {
-              "type": "string",
-              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
-            },
-            "instruction": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "taskId",
-            "previousExecutionId",
-            "instruction"
           ],
           "additionalProperties": false
         }

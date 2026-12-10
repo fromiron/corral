@@ -13,6 +13,7 @@ import type {
 import { ToolRefusal } from '@corral/core';
 import { checkGitEnvironment, GitError, git, gitText } from './git.ts';
 import { readGitBlob, readUserGitStatus } from './user-git.ts';
+import { gitUpstream, resolveGitBranch } from './user-git-refs.ts';
 import {
   type GitPlanProcessOptions,
   type GitWritePlan,
@@ -65,7 +66,6 @@ async function fileBytes(path: string, max: number): Promise<Buffer | null> {
   }
 }
 
-/** Full contents, not mtimes, bind resume to the files Git itself will consume. */
 async function stateFiles(root: string) {
   const files = new Map<string, Buffer>();
   let total = 0;
@@ -120,7 +120,6 @@ async function stateFiles(root: string) {
   return files;
 }
 
-/** Ignored files are absent from status but Git may overwrite them during a checkout. */
 async function guardIgnored(root: string, tree: string, commits: string[] = []) {
   const ignored = (
     await git(
@@ -248,7 +247,6 @@ function sequence(
       text('@original-branch-ref') !== text('rebase-merge/orig-head')
     )
       reason = 'The original rebase branch moved; restore it or finish outside Corral';
-    // Modern Git writes an "interactive" marker even for --merge; only pick-only work is accepted.
     for (const name of ['git-rebase-todo', 'done'])
       if (
         (text(`rebase-merge/${name}`) ?? '')
@@ -322,12 +320,14 @@ export async function readGitSequence(root: string): Promise<SequenceState> {
         throw refused('Git returned an invalid local branch');
       return { name: ref.slice('refs/heads/'.length), oid };
     });
+  const upstream = status.head.upstream ? await gitUpstream(root) : null;
   return {
     head: status.head.oid,
     indexHash: status.indexHash,
     workingTreeHash,
     sequence: value,
     localBranches,
+    ...(upstream && { upstream: { ref: upstream.ref, commit: upstream.commit } }),
     conflicts: status.entries
       .filter((entry) => entry.kind === 'unmerged')
       .map((entry) => entry.path),
@@ -419,12 +419,17 @@ export async function planGitSequence(
     const status = await readUserGitStatus(root);
     if (status.entries.length || status.head.unborn || status.head.detached)
       throw refused('A clean working tree and local branch are required');
-    await git(root, ['check-ref-format', '--branch', command.branch], { env });
-    const branchCommit = await gitText(
-      root,
-      ['rev-parse', '--verify', `refs/heads/${command.branch}^{commit}`],
-      env,
-    );
+    let branchCommit: string | null;
+    if (command.kind === 'rebase' && command.branchSource === 'remote_tracking') {
+      branchCommit = await resolveGitBranch(root, command.branch).catch(() => null);
+    } else {
+      await git(root, ['check-ref-format', '--branch', command.branch], { env });
+      branchCommit = await gitText(
+        root,
+        ['rev-parse', '--verify', `refs/heads/${command.branch}^{commit}`],
+        env,
+      );
+    }
     if (branchCommit !== command.branchCommit) throw changed();
     const commits =
       command.kind === 'rebase'
@@ -440,11 +445,12 @@ export async function planGitSequence(
         ? [
             'merge',
             '--no-ff',
-            '--no-commit',
+            '--commit',
             '--no-edit',
             '--no-autostash',
             '--no-rerere-autoupdate',
             '--no-overwrite-ignore',
+            plan.signing ? '--gpg-sign' : '--no-gpg-sign',
             ...(command.runHooks ? [] : ['--no-verify']),
             '--',
             branchCommit,

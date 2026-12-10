@@ -1,4 +1,5 @@
 import './csp.ts';
+import { ApiError } from '@corral/client';
 import { type CorralDefinition, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { Coordinator, exportRunArchive, InMemoryRunStore, InProcessTransport } from '@corral/core';
 import { ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
@@ -149,15 +150,26 @@ self.addEventListener('message', (event: MessageEvent<DemoMessage>) => {
       if (!(DEMO_WORKSPACE_METHODS as readonly string[]).includes(message.method))
         throw new Error('unknown demo workspace call');
       const method = files[message.method] as (...args: unknown[]) => unknown;
-      void Promise.resolve(method.apply(files, message.args)).then(
-        (value) => send({ type: 'result', id: message.id, value }),
-        (error: unknown) =>
-          send({
-            type: 'error',
-            id: message.id,
-            message: error instanceof Error ? error.message : 'Demo request failed.',
-          }),
-      );
+      void Promise.resolve()
+        .then(() => method.apply(files, message.args))
+        .then(
+          (value) => send({ type: 'result', id: message.id, value }),
+          (error: unknown) =>
+            send({
+              type: 'error',
+              id: message.id,
+              message: error instanceof Error ? error.message : 'Demo request failed.',
+              ...(error instanceof ApiError
+                ? {
+                    refusal: {
+                      status: error.status,
+                      code: error.code,
+                      reason: error.reason ?? null,
+                    },
+                  }
+                : {}),
+            }),
+        );
     } catch (error) {
       send({
         type: 'error',

@@ -16,7 +16,7 @@ import {
 /**
  * The three cases an address is read as. `neither` covers a bare address and one carrying only
  * other parameters; `respond` counts as neither even with `panel`. `bringForward` is set when
- * the address asks for the conversation (`respond`, `advice`, `message` without `panel`).
+ * the address asks for the conversation (`respond`, `message` without `panel`).
  */
 export type AddressCase =
   | { readonly kind: 'panel'; readonly target: PanelTarget; readonly bringForward: boolean }
@@ -45,6 +45,7 @@ export const FRAME_PARAMS = [
   'execution',
   'artifact',
   'atSeq',
+  'event',
   'terminal',
   'review',
   'brief',
@@ -58,7 +59,6 @@ export const FRAME_PARAMS = [
   'delegationRun',
   'delegationTask',
   'respond',
-  'advice',
   'compose',
 ] as const;
 
@@ -66,7 +66,7 @@ export function readAddress(search: SessionSearch): AddressCase {
   // A message without `panel` is going to that message; with `panel` the address is a panel
   // address and the conversation is only placed at the message.
   const bringForward = Boolean(
-    search.respond || search.advice || ((search.message || search.delegationTask) && !search.panel),
+    search.respond || ((search.message || search.delegationTask) && !search.panel),
   );
   // A request to respond is answered in the conversation and never opens a tab.
   if (search.respond) return { kind: 'neither', bringForward };
@@ -116,13 +116,14 @@ export function panelAddress(state: PanelState, fronts?: PanelFronts): PanelAddr
   return { panel: front && PANEL_TAB_OF[front] === tab.kind ? front : tabPanel(tab) };
 }
 
-/** What a tab writes into the address beside `panel`; respond, advice and message are not. */
+/** What a tab writes into the address beside `panel`; respond and message are not. */
 export const TAB_PARAMS = [
   'view',
   'result',
   'execution',
   'artifact',
   'atSeq',
+  'event',
   'terminal',
   'review',
   'brief',
@@ -138,7 +139,7 @@ export const TAB_PARAMS = [
  * caller passes it for a strip choice and for an opening way that points inside a tab.
  * - Restoring on entry drops the other frame parameters; a parameter the frame does not read
  *   (`settings`) is kept.
- * - `respond` and `advice` are consumed; `message` stays (on entry it is gone to after restoring).
+ * - `respond` is consumed; `message` stays (on entry it is gone to after restoring).
  * - Without `own`, the tab's state in `current` is kept only while the same tab stays selected,
  *   so a clean-up that swaps the run drops the old run's view, result, execution, artifact and
  *   position.

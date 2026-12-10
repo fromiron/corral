@@ -75,6 +75,10 @@ export const APP_PAGE_SHORTCUTS: readonly PageChord[] = [
   { id: 'help', key: '/', mod: true },
   { id: 'session.new', key: 'n', mod: true },
   { id: 'session.jump', key: 'Digit', mod: true },
+  { id: 'session.previous', key: '[', mod: true, shift: true },
+  { id: 'session.next', key: ']', mod: true, shift: true },
+  { id: 'search.contents', key: 'f', mod: true, shift: true },
+  { id: 'search.conversation', key: 'f', mod: true },
   { id: 'view.sidebar', key: 'b', mod: true },
   { id: 'view.panel', key: 'b', mod: true, alt: true },
   { id: 'view.dock', key: 'j', mod: true },
@@ -121,6 +125,8 @@ export function pageShortcuts(value: unknown): PageChord[] {
   return chords;
 }
 
+const BRACKETS: Record<string, string> = { BracketLeft: '[', BracketRight: ']' };
+
 export interface PageKeyInput {
   type: string;
   key: string;
@@ -133,6 +139,7 @@ export interface PageKeyInput {
 }
 
 export type PageKey =
+  | { action: 'find' }
   | { action: 'leave' }
   | { action: 'reload' }
   | { action: 'zoom'; zoom: 'in' | 'out' | 'reset' }
@@ -156,6 +163,7 @@ export function pageKey(
   if (!mod || other) return null;
   const key = input.key.toLowerCase();
   if (!input.alt) {
+    if (key === 'f' && !input.shift) return { action: 'find' };
     if (key === 'r' && !input.shift) return { action: 'reload' };
     if (key === '=' || key === '+' || input.code === 'NumpadAdd')
       return { action: 'zoom', zoom: 'in' };
@@ -165,6 +173,7 @@ export function pageKey(
       return { action: 'zoom', zoom: 'reset' };
   }
   for (const chord of chords) {
+    if (chord.id === 'search.conversation') continue;
     if (!chord.mod || Boolean(chord.alt) !== input.alt || Boolean(chord.shift) !== input.shift)
       continue;
     if (chord.key === 'Digit') {
@@ -173,7 +182,9 @@ export function pageKey(
       continue;
     }
     // Alt changes `key` on a Mac keyboard (⌥B is ∫); the physical key decides then.
-    const pressed = chord.alt && /^Key[A-Z]$/.test(input.code) ? input.code.slice(3) : input.key;
+    const pressed =
+      (chord.alt && /^Key[A-Z]$/.test(input.code) ? input.code.slice(3) : undefined) ??
+      (((chord.alt || chord.shift) && BRACKETS[input.code]) || input.key);
     if (pressed.toLowerCase() === chord.key.toLowerCase())
       return { action: 'shortcut', id: chord.id };
   }

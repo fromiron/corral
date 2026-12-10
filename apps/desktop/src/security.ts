@@ -77,6 +77,8 @@ export const DESKTOP_COMMANDS = [
   'palette',
   'help',
   'session.new',
+  'session.previous',
+  'session.next',
   'view.sidebar',
   'view.panel',
   'settings',
@@ -97,6 +99,8 @@ export function desktopCommand(value: unknown): DesktopCommand | null {
  * checked and kept clear of the menu's, but never bound here.
  */
 const PAGE_ONLY_SHORTCUTS = [
+  'search.contents',
+  'search.conversation',
   'run.stop',
   'session.jump',
   'view.dock',
@@ -144,7 +148,11 @@ export function desktopAccelerators(value: unknown): Partial<Record<DesktopComma
       continue;
     }
     const key = chord.key.toLowerCase();
-    if (!/^[a-z0-9,./[\]]$/.test(key) || 'acvxzysfqwt'.includes(key))
+    const ownFind =
+      key === 'f' &&
+      !chord.alt &&
+      (chord.shift ? id === 'search.contents' : id === 'search.conversation');
+    if (!/^[a-z0-9,./[\]]$/.test(key) || (!ownFind && 'acvxzysfqwt'.includes(key)))
       throw new Error('This shortcut is reserved for editing or the operating system');
     const accelerator = [
       'CommandOrControl',
@@ -190,56 +198,27 @@ export function notificationText(value: unknown): { title: string; body: string 
   return clean.title ? clean : null;
 }
 
-/** Only local inbox identities; destinations are resolved by the current Studio. */
 export function notificationTarget(value: unknown): {
   kind: string;
   sessionId: string;
   runId: string | null;
   terminalId?: string;
-  executionId?: string;
 } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  if (
-    Object.keys(value).some(
-      (key) => !['kind', 'sessionId', 'runId', 'terminalId', 'executionId'].includes(key),
-    )
-  )
+  if (Object.keys(value).some((key) => !['kind', 'sessionId', 'runId', 'terminalId'].includes(key)))
     return null;
-  const { kind, sessionId, runId, terminalId, executionId } = value as Record<string, unknown>;
+  const { kind, sessionId, runId, terminalId } = value as Record<string, unknown>;
   const identifier = (id: unknown): id is string =>
     typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id);
-  if (
-    typeof kind !== 'string' ||
-    ![
-      'decision',
-      'queued',
-      'uncertain_write',
-      'uncertain_terminal',
-      'integration',
-      'check_failed',
-      'unreviewed',
-      'recipe_stopped',
-      'lsp_proposal',
-      'advice',
-      'pull_request',
-    ].includes(kind) ||
-    !identifier(sessionId) ||
-    !(runId === null || identifier(runId)) ||
-    ((kind === 'decision' || kind === 'recipe_stopped' || kind === 'advice') && !runId) ||
-    (kind === 'uncertain_terminal'
-      ? !identifier(terminalId) || runId !== null
-      : Object.hasOwn(value, 'terminalId')) ||
-    // An advice names the execution row it was for; no other kind carries one.
-    (kind === 'advice' ? !identifier(executionId) : Object.hasOwn(value, 'executionId'))
-  )
-    return null;
-  return {
-    kind,
-    sessionId,
-    runId,
-    ...(kind === 'uncertain_terminal' ? { terminalId: terminalId as string } : {}),
-    ...(kind === 'advice' ? { executionId: executionId as string } : {}),
-  };
+  if (!identifier(sessionId) || typeof kind !== 'string') return null;
+  if (kind === 'uncertain_terminal')
+    return runId === null && identifier(terminalId) ? { kind, sessionId, runId, terminalId } : null;
+  if (Object.hasOwn(value, 'terminalId')) return null;
+  if ((kind === 'decision' || kind === 'completion') && identifier(runId))
+    return { kind, sessionId, runId };
+  if ((kind === 'queued' || kind === 'uncertain_write') && runId === null)
+    return { kind, sessionId, runId };
+  return null;
 }
 
 /** Up to five absolute workspace paths, the newest first, without repeats. */

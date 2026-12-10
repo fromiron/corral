@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { conflictCode, failureText } from './automation.ts';
+import { PullRequestCommentWatch } from './PullRequestCommentWatch.tsx';
 import {
   newId,
   type Opening,
@@ -28,6 +29,8 @@ import {
   usePullRequestDialog,
 } from './PullRequestDialog.tsx';
 import { LineageRail, READ_TIME } from './PullRequestLineage.tsx';
+import { PullRequestSettlement } from './PullRequestSettlement.tsx';
+import { useGitHubTerminalLogin } from './pullRequestData.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 const TODAY_TIME = { timeStyle: 'short' } as const;
@@ -241,19 +244,22 @@ function useFetchLatest(sessionId: string, onChanged: () => void) {
 
 export function PullRequestRow({
   sessionId,
+  archived = false,
   view,
   review,
   onSync,
   onChanged,
 }: {
   sessionId: string;
+  archived?: boolean;
   view: PullRequestView | null;
   review?: ReviewPrOrigin | null | undefined;
   onSync(): void;
   onChanged(): void;
 }) {
   const t = useTranslations('PullRequests');
-  const { workspaces } = useServices();
+  const { workspaces, terminals } = useServices();
+  const openLogin = useGitHubTerminalLogin(sessionId);
   const dialog = usePullRequestDialog(sessionId, onChanged);
   const [pushing, setPushing] = useState(false);
   const [pushOperation, setPushOperation] = useState(() => newId('git'));
@@ -284,7 +290,16 @@ export function PullRequestRow({
     >
       <span className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-3 gap-y-1">
         {view.kind === 'gh_missing' ? t('ghMissing') : null}
-        {view.kind === 'gh_signed_out' ? t('ghSignedOut', { command: 'gh auth login' }) : null}
+        {view.kind === 'gh_signed_out' ? (
+          <>
+            <span>{t('ghSignedOut', { command: 'gh auth login' })}</span>
+            {terminals ? (
+              <Button variant="ghost" onClick={() => void openLogin()}>
+                {t('terminalLogin')}
+              </Button>
+            ) : null}
+          </>
+        ) : null}
         {view.kind === 'read_failed' ? (
           <>
             <span>{t('readFailed')}</span>
@@ -306,7 +321,7 @@ export function PullRequestRow({
       </span>
       <span
         data-pull-request-actions=""
-        className="ml-auto inline-flex shrink-0 items-center gap-3 empty:hidden"
+        className="ml-auto inline-flex max-w-full flex-wrap items-center gap-3 empty:hidden"
       >
         {latest.offered && view.kind === 'open' && review && view.reviewObservation?.stale ? (
           <Button
@@ -345,7 +360,19 @@ export function PullRequestRow({
             {t(view.action === 'push_and_open' ? 'pushAndOpen' : 'open')}
           </Button>
         ) : null}
+        {own && summary && workspaces.pullRequestWatch ? (
+          <PullRequestCommentWatch
+            key={JSON.stringify([sessionId, summary.number, summary.url])}
+            sessionId={sessionId}
+            pr={summary}
+            archived={archived}
+            onChanged={onChanged}
+          />
+        ) : null}
         {own ? <PullRequestWakeLog wakes={wakes} /> : null}
+        {own && summary ? (
+          <PullRequestSettlement sessionId={sessionId} view={view} onChanged={onChanged} />
+        ) : null}
         {summary ? (
           <a
             href={summary.url}

@@ -18,6 +18,7 @@ import {
 import { useModelSettings } from '../../workbench/modelSettings.tsx';
 import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { SettingsLayout } from './SettingsPage.tsx';
@@ -58,6 +59,7 @@ export function DiagnosticsSettingsPage() {
     pathEngine: readPathEngine,
   } = useServices();
   const navigation = useSettingsNavigation();
+  const target = useSettingsRowTarget();
   const router = useRouter();
   const projectId = navigation.projectId;
   const serverModels = mode === 'server' ? models : null;
@@ -177,6 +179,13 @@ export function DiagnosticsSettingsPage() {
         return report.localAi.state === 'loaded' ? report.localAi.view.error : null;
     }
   };
+  const summary = () =>
+    diagnosticsSummary(report, {
+      title: t('summaryTitle'),
+      label: (id) => t(`rows.${id}`),
+      status,
+      providers: (counts) => t('summaryProviders', counts),
+    });
   const retry = () => {
     setCheck((count) => count + 1);
     void modelSettings.refresh().catch(() => {});
@@ -184,7 +193,7 @@ export function DiagnosticsSettingsPage() {
   };
   const copySummary = async () => {
     try {
-      await navigator.clipboard.writeText(diagnosticsSummary(report));
+      await navigator.clipboard.writeText(summary());
       setCopy('copied');
     } catch {
       setCopy('failed');
@@ -192,7 +201,7 @@ export function DiagnosticsSettingsPage() {
   };
   const startDraft = async () => {
     const origin = router.state.location.href;
-    const text = diagnosticsSummary(report);
+    const text = summary();
     setDraft('creating');
     try {
       const result = await repository.createSession({
@@ -218,6 +227,7 @@ export function DiagnosticsSettingsPage() {
           {rows.map((row) => (
             <section
               key={row.id}
+              {...target(`diagnostic:${row.id}`)}
               data-diagnostic={row.id}
               aria-labelledby={`diagnostic-${row.id}`}
               className="settings-row"

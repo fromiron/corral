@@ -15,11 +15,19 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'use-intl';
 import { desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
+import { shortHash } from '../workbench/automation.ts';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
+import { useWorktreeCleanupReceipts } from '../workbench/cleanupData.ts';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
+import { GitBranchPicker } from '../workbench/GitBranchPicker.tsx';
+import { createFromBranch, unavailableBase } from '../workbench/gitBrowseData.ts';
 import { useSettingsNavigation } from '../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../workbench/SettingsLifecycle.tsx';
-import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../workbench/workspaceEvents.ts';
+import {
+  readSharedConfigAgain,
+  readWorkspaceAgain,
+  WORKSPACE_CHANGED,
+} from '../workbench/workspaceEvents.ts';
 
 // Work folders and working copies in Studio, on the local server or the demo's
 // in-memory example folder.
@@ -271,6 +279,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                     await workspaces.configure(projectId, {
                       verifyCommands: parseChecks(checks ?? ''),
                     });
+                    readSharedConfigAgain();
                     setChecks((current) => (current === checks ? null : current));
                   })
                 }
@@ -324,17 +333,44 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   );
 }
 
+function RemovedWorktreeView({
+  projectId,
+  sessionId,
+  view,
+}: {
+  projectId: string;
+  sessionId: string;
+  view: Parameters<typeof EmptyView>[0];
+}) {
+  const t = useTranslations('WorktreeCleanup');
+  const history = useWorktreeCleanupReceipts(projectId, 0, sessionId);
+  const receipt = history.value?.[0];
+  const title =
+    receipt?.projectId === projectId &&
+    receipt.sessionId === sessionId &&
+    receipt.trigger === 'automatic' &&
+    receipt.outcome === 'removed' &&
+    receipt.rule &&
+    receipt.rule !== 'candidate'
+      ? t('automaticRemoval', { rule: t(`rule.${receipt.rule}`) })
+      : view.title;
+  return <EmptyView {...view} title={title} />;
+}
+
 /** The session's working copy: make one, open the review, or remove it (session page). */
 export function WorkingCopyPanel({
   sessionId,
   projectId,
+  reviewVariant = 'primary',
 }: {
   sessionId: string;
   projectId: string;
+  reviewVariant?: 'primary' | 'tertiary';
 }) {
   const t = useTranslations('Files');
   const tc = useTranslations('Commands');
-  const { workspaces } = useServices();
+  const tg = useTranslations('Git');
+  const { workspaces, mode } = useServices();
   const folder = useBinding(projectId);
   const { binding } = folder;
   const navigation = useSettingsNavigation();
@@ -342,6 +378,8 @@ export function WorkingCopyPanel({
   const [copyFailed, setCopyFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedBase, setSelectedBase] = useState({ sessionId, ref: '' });
+  const baseRef = selectedBase.sessionId === sessionId ? selectedBase.ref : '';
   const [removing, setRemoving] = useState(false);
   const reload = useCallback(async () => {
     if (!workspaces) return setWorktree(null);
@@ -357,7 +395,11 @@ export function WorkingCopyPanel({
     void reload();
     const changed = () => void reload();
     window.addEventListener(WORKSPACE_CHANGED, changed);
-    return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
+    window.addEventListener('focus', changed);
+    return () => {
+      window.removeEventListener(WORKSPACE_CHANGED, changed);
+      window.removeEventListener('focus', changed);
+    };
   }, [reload]);
   if (!workspaces) return null;
   const readFailed = copyFailed
@@ -387,7 +429,9 @@ export function WorkingCopyPanel({
       window.dispatchEvent(new Event(WORKSPACE_CHANGED));
     } catch (failure) {
       setError(
-        t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
+        !worktree && unavailableBase(baseRef, failure)
+          ? tg('baseMissing')
+          : t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
       );
     } finally {
       setBusy(false);
@@ -409,20 +453,39 @@ export function WorkingCopyPanel({
           : {
               ...(left > 0 ? { text: t('createHint', { changed: left }) } : {}),
               action: {
-                label: t('create', { head: binding.status?.head ?? 'HEAD' }),
+                label: baseRef
+                  ? tc('makeCopy')
+                  : t('create', { head: binding.status?.head ?? 'HEAD' }),
+                before: (
+                  <GitBranchPicker
+                    key={sessionId}
+                    scope={{ kind: 'project', id: projectId }}
+                    value={baseRef}
+                    onChange={(ref) => {
+                      setSelectedBase({ sessionId, ref });
+                      setError(null);
+                    }}
+                    original
+                    disabled={busy}
+                  />
+                ),
                 disabled: busy,
-                onClick: () => void act(() => workspaces.createWorktree(sessionId)),
+                onClick: () => void act(() => createFromBranch(workspaces, sessionId, baseRef)),
               },
             };
+    const view = {
+      title: t('noCopyTitle'),
+      titleAction: <TermHint term="paddock" firstLine />,
+      ...next,
+    };
     return (
       <section aria-label={t('copyHeading')} className="flex flex-col gap-2">
         {/* The pane's one place for the Worktree term (glossary.md): after the empty title. */}
-        <EmptyView
-          title={t('noCopyTitle')}
-          titleAction={<TermHint term="paddock" firstLine />}
-          text={next.text}
-          action={next.action}
-        />
+        {mode === 'server' ? (
+          <RemovedWorktreeView projectId={projectId} sessionId={sessionId} view={view} />
+        ) : (
+          <EmptyView {...view} />
+        )}
         {error ? (
           <p role="alert" className="m-0 text-center text-caption text-destructive">
             {error}
@@ -454,10 +517,10 @@ export function WorkingCopyPanel({
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-caption text-muted-foreground">
-          {t('ready', { commit: worktree.baseCommit.slice(0, 8) })}
+          {t('ready', { commit: shortHash(worktree.baseCommit) })}
         </span>
         <Button
-          variant="primary"
+          variant={reviewVariant}
           render={<Link to="/sessions/$sessionId/review" params={{ sessionId }} />}
         >
           {t('review')}

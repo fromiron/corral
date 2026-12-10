@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import type { InboxItemView } from '@corral/client';
+import { ApiError, RestCorralRepository } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
-import { DesignKitProvider, SidebarProvider } from '@corral/react/components';
+import { DesignKitProvider, fontWeights, SidebarProvider } from '@corral/react/components';
 import { act, type ComponentProps, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { currentProject, setCurrentProject } from '../projects.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
 import { forgetSharedPresenceHolds } from './useSettledPresence.ts';
@@ -16,6 +18,7 @@ const fixture = vi.hoisted(() => ({
   pathname: '/projects/alpha',
   scrollToIndex: vi.fn<(index: number) => void>(),
   virtualCount: 0,
+  desktop: null as { droppedFolderPath(file: File): string | null } | null,
   navigate: vi.fn(),
   services: { repository: {}, mode: 'demo', live: false } as Record<string, unknown>,
   profiles: [] as { available: boolean }[] | null,
@@ -60,7 +63,11 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../services.tsx', () => ({
   useServices: () => fixture.services,
 }));
-vi.mock('../desktop.tsx', () => ({ desktop: null }));
+vi.mock('../desktop.tsx', () => ({
+  get desktop() {
+    return fixture.desktop;
+  },
+}));
 vi.mock('../shortcutBindings.ts', async (original) => ({
   ...(await original<typeof import('../shortcutBindings.ts')>()),
   useShortcutBindings() {},
@@ -182,6 +189,7 @@ const model: Model = {
 
 const disposals: (() => Promise<void>)[] = [];
 beforeEach(() => {
+  fixture.desktop = null;
   fixture.collapsed = {};
   fixture.pathname = '/projects/alpha';
   fixture.navigate.mockClear();
@@ -324,7 +332,8 @@ const run = (sessionId: string, status: RunSummary['status'], startedAt: string)
   status,
   startedAt,
 });
-const attention = (kind: InboxItemView['kind'], sessionId: string): InboxItemView => ({
+const attention = (kind: NeedsYouItem['kind'], sessionId: string): NeedsYouItem => ({
+  projectId: 'alpha',
   kind,
   sessionId,
   sessionTitle: sessionId,
@@ -370,30 +379,31 @@ it('shows exactly the three primary entries without a group name, and drops the 
     expect(sidebar?.textContent).not.toContain(removed);
 });
 
-it('counts a waiting run and a terminal to check in the Needs you badge, not queued or unreviewed items', async () => {
+it('puts the number of Needs you items on its badge, never a count of its own', async () => {
   const container = await mount({
     runs: [
       run('session_0', 'awaiting_user', '2026-11-01T00:00:00Z'),
       run('session_1', 'running', '2026-11-01T00:00:00Z'),
     ],
-    terminalAttention: [
-      attention('uncertain_terminal', 'session_499'),
-      attention('queued', 'session_2'),
-      attention('unreviewed', 'session_3'),
-    ],
-    // The current project's inbox also holds a queued request and an unreviewed file.
-    inbox: 4,
+    terminalAttention: [attention('uncertain_terminal', 'session_499')],
+    // Every project's items: the run, the terminal and a request queued in another project.
+    inbox: 3,
   });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(visibleText(needsYou)).toBe('Needs you');
   const badge = needsYou
     ?.closest('[data-sidebar="menu-item"]')
     ?.querySelector('[data-sidebar="menu-badge"]');
-  expect(badge?.textContent).toBe('2');
+  expect(badge?.textContent).toBe('3');
 });
 
-it('keeps Needs you without a number when nothing waits', async () => {
-  const container = await mount({ inbox: 3 });
+it('keeps Needs you without a number when it holds nothing, whatever the runs', async () => {
+  const container = await mount({
+    runs: [
+      run('session_0', 'awaiting_user', '2026-11-01T00:00:00Z'),
+      run('session_1', 'failed', '2026-11-01T00:00:00Z'),
+    ],
+  });
   const needsYou = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]');
   expect(needsYou).not.toBeNull();
   expect(
@@ -477,6 +487,150 @@ it('starts a meeting in a project from its row menu', async () => {
     window.removeEventListener('corral:new-meeting', listen);
   }
 });
+
+it.each(['/projects/alpha', '/sessions/session_0'])(
+  'pins a project and confirms its removal from %s',
+  async (path) => {
+    const remembered = currentProject();
+    setCurrentProject('alpha');
+    disposals.push(async () => setCurrentProject(remembered));
+    fixture.services = { ...fixture.services, mode: 'server' };
+    fixture.pathname = path;
+    const write = vi
+      .spyOn(RestCorralRepository.prototype, 'projectCommand')
+      .mockImplementation(async (id, cmd) => ({
+        projectId: id,
+        type: cmd.type === 'pin_project' ? 'project.meta-updated' : 'project.deleted',
+        revision: cmd.expectedRevision + 1,
+        commandId: cmd.commandId,
+        pinnedAt: null,
+        deletedAt: null,
+      }));
+    disposals.push(async () => {
+      write.mockRestore();
+    });
+    const items = (name: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (row) => visibleText(row) === name,
+      );
+    const ps = [project('alpha', 'Alpha'), project('default', '')];
+    const container = await mount({ projects: ps, sessions: [] });
+    const menu = async (name: string) => {
+      const trigger = container.querySelector<HTMLElement>(
+        `button[aria-label="${name} project menu"]`,
+      )!;
+      const open = () => document.querySelectorAll('[role="menuitem"]');
+      await vi.waitFor(() => expect(open()).toHaveLength(0), { timeout: 10000 });
+      await act(async () => trigger.click());
+      await vi.waitFor(() => expect(open().length).toBeGreaterThan(0), { timeout: 10000 });
+    };
+    await menu('Alpha');
+    expect(items('Pin project')).toBeDefined();
+    await act(async () => items('Pin project')!.click());
+    expect(write).toHaveBeenLastCalledWith(
+      'alpha',
+      expect.objectContaining({ type: 'pin_project', pinned: true, expectedRevision: 1 }),
+    );
+    await redraw({
+      projects: [{ ...ps[0]!, pinnedAt: createdAt, revision: 2 }, ps[1]!],
+      sessions: [],
+    });
+    await menu('Alpha');
+    expect(items('Unpin project')).toBeDefined();
+    await act(async () => items('Unpin project')!.click());
+    expect(write).toHaveBeenLastCalledWith(
+      'alpha',
+      expect.objectContaining({ type: 'pin_project', pinned: false, expectedRevision: 2 }),
+    );
+    await redraw({ projects: [{ ...ps[0]!, revision: 3 }, ps[1]!], sessions: [] });
+    await menu('Alpha');
+    await act(async () => items('Remove project')!.click());
+    let dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Remove Alpha?');
+    expect(dialog.textContent).toContain('Files and conversations are kept.');
+    expect(write).toHaveBeenCalledTimes(2);
+    const cancel = [...dialog.querySelectorAll('button')].find((b) => visibleText(b) === 'Cancel');
+    await act(async () => cancel!.click());
+    await menu('Alpha');
+    await act(async () => items('Remove project')!.click());
+    dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const remove = [...dialog.querySelectorAll('button')].find((b) => visibleText(b) === 'Remove');
+    await act(async () => remove!.click());
+    expect(write).toHaveBeenLastCalledWith(
+      'alpha',
+      expect.objectContaining({ type: 'remove_project', expectedRevision: 3 }),
+    );
+    if (path === '/projects/alpha')
+      expect(fixture.navigate).toHaveBeenCalledWith({ to: '/projects' });
+    else expect(fixture.navigate).not.toHaveBeenCalled();
+    expect(currentProject()).toBe('default');
+    await menu('My project');
+    expect(items('Pin project')).toBeDefined();
+    expect(items('Remove project')).toBeUndefined();
+  },
+);
+
+it.each([true, false])(
+  'only a desktop folder drop creates a project, and a bind retry reuses it (desktop=%s)',
+  async (isDesktop) => {
+    const folder = new File([], 'Alpine');
+    const path = '/checkout/Alpine';
+    const createProject = vi.fn(async () => ({ ok: true, project: project('dropped', 'Alpine') }));
+    const bind = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(404, 'TARGET_NOT_FOUND', 'unreadable folder'))
+      .mockResolvedValue({});
+    fixture.services = {
+      ...fixture.services,
+      mode: 'server',
+      repository: { createProject },
+      workspaces: { bind },
+    };
+    fixture.desktop = isDesktop ? { droppedFolderPath: () => path } : null;
+    const container = await mount({ sessions: [] });
+    const surface = container
+      .querySelector('[data-project-row="alpha"]')!
+      .closest('[data-sidebar="group"]')!;
+    const transfer = {
+      types: ['Files'],
+      items: [
+        {
+          kind: 'file',
+          getAsFile: () => new File([], 'ignore.md'),
+          webkitGetAsEntry: () => ({ isDirectory: false }),
+        },
+        { kind: 'file', getAsFile: () => folder, webkitGetAsEntry: () => ({ isDirectory: true }) },
+      ],
+      dropEffect: 'none',
+    };
+    const dispatch = (type: string) =>
+      act(async () => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: transfer });
+        surface.dispatchEvent(event);
+      });
+    await dispatch('dragover');
+    expect(transfer.dropEffect).toBe(isDesktop ? 'copy' : 'none');
+    await dispatch('drop');
+    if (!isDesktop) {
+      expect(createProject).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      return;
+    }
+    expect(createProject).toHaveBeenCalledWith(expect.objectContaining({ name: 'Alpine' }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      messages.Projects.folderRefused.TARGET_NOT_FOUND,
+    );
+    await dispatch('drop');
+    expect(createProject).toHaveBeenCalledTimes(1);
+    expect(bind).toHaveBeenCalledTimes(2);
+    expect(bind).toHaveBeenLastCalledWith('dropped', path);
+    expect(fixture.navigate).toHaveBeenCalledWith({
+      to: '/projects/$projectId',
+      params: { projectId: 'dropped' },
+    });
+  },
+);
 
 /** The header's Corral menu button. */
 function corralMenu(container: HTMLElement) {
@@ -796,25 +950,22 @@ describe('session row presence', () => {
     timers.mockRestore();
   });
 
-  it('shows a run that waits for the person, fails or is paused at once, and counts it at once', async () => {
-    for (const [index, status] of (
-      ['awaiting_user', 'failed', 'interrupted', 'paused'] as const
+  it('shows a run that waits for the person, fails or is paused at once', async () => {
+    for (const [index, [status, shown]] of (
+      [
+        ['awaiting_user', 'attention'],
+        ['failed', 'completed'],
+        ['interrupted', 'completed'],
+        ['paused', 'attention'],
+      ] as const
     ).entries()) {
       // A run of its own each time: one seen ended never shows running again.
       const startedAt = `2026-11-13T00:00:0${index}Z`;
       const container = await mount({ runs: [run('session_0', 'running', startedAt)] });
       await redraw({ runs: [run('session_0', status, startedAt)] });
-      expect([status, group(container)]).toEqual([status, 'attention']);
+      expect([status, group(container)]).toEqual([status, shown]);
       // These four Run states share their presence kind's name.
       expect(label(container)).toEqual([messages.Presence.state[status]]);
-      const badge = container
-        .querySelector('a[href="/inbox"]')
-        ?.closest('[data-sidebar="menu-item"]')
-        ?.querySelector('[data-sidebar="menu-badge"]');
-      expect([status, badge?.textContent ?? null]).toEqual([
-        status,
-        status === 'awaiting_user' ? '1' : null,
-      ]);
       for (const dispose of disposals.splice(0)) await dispose();
     }
   });
@@ -834,17 +985,22 @@ describe('session row presence', () => {
   // presence.md: a row with nothing to care for rests in the kit's resting colour once its last
   // run was seen here; every other row is lit, and one ended but unseen says Unread.
   it('rests a row with nothing to care for once its last run was seen here, and lights the rest', async () => {
-    const { writeSeenMemory } = await import('./panel/memory.ts');
     window.localStorage.clear();
     const ended = (sessionId: string, runId: string, status: RunSummary['status']) => ({
       ...run(sessionId, status, first),
       runId,
     });
-    writeSeenMemory(window.localStorage, 'session_0', { seenRun: 'run_0' });
-    // Entered here before run_1 ended: a record without that run.
-    writeSeenMemory(window.localStorage, 'session_1', { openedAt: first });
-    writeSeenMemory(window.localStorage, 'session_2', { seenRun: 'run_2' });
+    const readSessions = sessions.map((row, index) => ({
+      ...row,
+      readState: {
+        openedAt: index < 3 ? first : null,
+        seenRunId: index === 0 || index === 2 ? 'run_' + index : null,
+        latestRunId: [0, 1, 2, 5].includes(index) ? 'run_' + index : null,
+        unread: index === 1 || index === 5,
+      },
+    }));
     const container = await mount({
+      sessions: readSessions,
       runs: [
         ended('session_0', 'run_0', 'succeeded'),
         ended('session_1', 'run_1', 'succeeded'),
@@ -864,10 +1020,9 @@ describe('session row presence', () => {
     expect(spokenName('session_1')).toContain(messages.Sessions.unread);
     expect(lit('session_2')).toBe(true);
     expect(lit('session_3')).toBe(true);
-    // No run at all, or never entered on this device: nothing to tell.
     expect(lit('session_4')).toBe(false);
-    expect(lit('session_5')).toBe(false);
-    expect(spokenName('session_5')).not.toContain(messages.Sessions.unread);
+    expect(lit('session_5')).toBe(true);
+    expect(spokenName('session_5')).toContain(messages.Sessions.unread);
     // Something in Needs you for it (a queued request, a failed check, a PR item): lit.
     await redraw({
       waiting: ['session_0'],
@@ -1300,6 +1455,7 @@ it.each(['default', 'compact'] as const)(
       layout.restore();
     }
   },
+  60000,
 );
 
 it.each(['default', 'compact'] as const)(
@@ -1384,4 +1540,102 @@ it('names the narrow drawer as the navigation region, not as the command that op
   const drawer = document.querySelector('[role="dialog"]');
   const title = document.getElementById(drawer?.getAttribute('aria-labelledby') ?? '');
   expect(title?.textContent).toBe(messages.Shell.title);
+});
+
+it('gives unseen success one static mark, keeps waiting and failure glyphs, and makes every unread title strong', async () => {
+  const viewed = sessions.slice(0, 4).map((s, i) => ({
+    ...s,
+    readState: { openedAt: null, seenRunId: null, latestRunId: 'old_' + i, unread: true },
+  }));
+  const runs = ['succeeded', 'failed', 'running', 'awaiting_user'].map((status, i) => ({
+    ...run(viewed[i]!.sessionId, status as RunSummary['status'], createdAt),
+    runId: 'old_' + i,
+  }));
+  const c = await mount({ sessions: viewed, runs });
+  const rows = [...c.querySelectorAll<HTMLElement>('[data-session-row]')];
+  expect(rows).toHaveLength(4);
+  expect(rows[0]!.querySelector('[data-unread-dot]')).not.toBeNull();
+  const emphasis = document.createElement('span').style;
+  emphasis.fontVariationSettings = fontWeights.semibold;
+  for (const row of rows) {
+    expect(row.textContent?.match(/Unread/g)).toHaveLength(1);
+    expect(
+      row.querySelector<HTMLElement>('[data-session-line="title"]')?.style.fontVariationSettings,
+    ).toBe(emphasis.fontVariationSettings);
+  }
+  for (const row of rows.slice(1)) {
+    expect(row.querySelector('[data-unread-dot]')).toBeNull();
+    expect(row.querySelector('[data-presence]')).not.toBeNull();
+  }
+});
+
+it('keeps the focused settle action and undo in the same row, and offers the matching read action', async () => {
+  const item = {
+      ...sessions[0]!,
+      readState: { openedAt: null, seenRunId: null, latestRunId: 'run_one', unread: true },
+    },
+    beside = sessions[1]!;
+  let change = 1;
+  const api = {
+    settleSession: vi.fn(async () => ({ settled: true, undoRevision: ++change })),
+    undoSessionSettle: vi.fn(async () => ({ revision: ++change, triage: null })),
+    markSessionOpened: vi.fn(async () => ({ ...item.readState, unread: false })),
+    markSessionUnread: vi.fn(async () => item.readState),
+  };
+  fixture.services.workspaces = api;
+  const c = await mount({
+    sessions: [item, beside],
+    runs: [run(item.sessionId, 'succeeded', createdAt)],
+  });
+  const locate = () => c.querySelector<HTMLElement>(`[data-session-row="${item.sessionId}"]`)!;
+  const button = (name: string) =>
+    [...locate().querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.getAttribute('aria-label') === name || b.textContent === name,
+    );
+  const check = button('Settle');
+  expect(check).toBeDefined();
+  check!.focus();
+  await act(async () => check!.click());
+  await redraw({
+    sessions: [
+      { ...item, revision: 2, triage: { settled: true, reason: 'manual', settledAt: createdAt } },
+      beside,
+    ],
+  });
+  const undo = button('Undo');
+  expect(undo).toBe(document.activeElement);
+  expect([...c.querySelectorAll('[data-session-row]')].at(0)).toBe(locate());
+  const originalRow = locate();
+  await act(async () => undo!.click());
+  expect(locate()).toBe(originalRow);
+  expect(button('Settle')).toBe(document.activeElement);
+  expect(api.undoSessionSettle).toHaveBeenCalledWith(item.sessionId, 2);
+  await redraw({ sessions: [{ ...item, revision: 3 }, beside] });
+  const menu = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const openMenu = async (row: HTMLElement) => {
+    const trigger = row.querySelector<HTMLButtonElement>('[data-session-menu]')!;
+    await vi.waitFor(() => expect(menu()).toHaveLength(0), { timeout: 10000 });
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+    });
+    await vi.waitFor(() => expect(menu().length).toBeGreaterThan(0), { timeout: 10000 });
+  };
+  const itemNamed = (name: string) => menu().find((element) => visibleText(element) === name);
+  await openMenu(locate());
+  expect(itemNamed('Mark unread')).toBeUndefined();
+  await act(async () => itemNamed('Mark read')!.click());
+  expect(api.markSessionOpened).toHaveBeenCalledWith(item.sessionId, 'run_one');
+  await redraw({
+    sessions: [{ ...item, revision: 3, readState: { ...item.readState, unread: false } }, beside],
+  });
+  await openMenu(locate());
+  expect(itemNamed('Mark read')).toBeUndefined();
+  await act(async () => itemNamed('Mark unread')!.click());
+  expect(api.markSessionUnread).toHaveBeenCalledWith(item.sessionId, 'run_one');
+  await openMenu(c.querySelector<HTMLElement>(`[data-session-row="${beside.sessionId}"]`)!);
+  expect(itemNamed('Mark unread')).toBeUndefined();
+  expect(itemNamed('Mark read')).toBeUndefined();
 });

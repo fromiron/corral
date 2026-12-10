@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import type { ImageAttachment, RunReference, TextAttachment } from '@corral/contracts';
+import { ApiError, RestCorralRepository } from '@corral/client';
+import type {
+  ConversationBranchDraft,
+  ImageAttachment,
+  PermissionMode,
+  RunReference,
+  TextAttachment,
+} from '@corral/contracts';
 import type { RunProjection, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { createTextAttachment, emptyProjection, queuedSessionCommandId } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
@@ -149,9 +156,13 @@ async function mount({
   sendKey,
   mode = 'server',
   runState = {},
+  branchDraft,
   folder,
   workspaces = null,
   models = null,
+  harnesses = null,
+  permission = null,
+  onGoalShown,
 }: {
   active?: RunSummary | null;
   executions?: Record<string, string>;
@@ -161,13 +172,29 @@ async function mount({
   mode?: 'server' | 'browser';
   /** The run's record as the store holds it at first. */
   runState?: Partial<RunState>;
+  branchDraft?: ConversationBranchDraft;
   folder?: FolderState;
   /** The server's files and images; none in a browser demo. */
   workspaces?: Record<string, unknown> | null;
   /** The server's model settings; none unless a test reads them. */
   models?: Record<string, unknown> | null;
+  harnesses?: Record<string, unknown> | null;
+  /** The mode the conversation remembers; none follows the default. */
+  permission?: PermissionMode | null;
+  onGoalShown?: () => void;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (!String(path).includes('/permission-mode')) throw new TypeError('fetch failed');
+    return Response.json({
+      permissionMode: permission,
+      revision: 1,
+      default: { mode: 'auto', source: 'builtin' },
+      effective: permission
+        ? { mode: permission, source: 'conversation' }
+        : { mode: 'auto', source: 'builtin' },
+    });
+  });
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -242,11 +269,13 @@ async function mount({
     receipt: { commandId: 'x', accepted: true },
     autoRoute: null,
   }));
+  const getReceipt = vi.fn(async (_runId: string, _commandId: string) => null as unknown);
   fixture.services = {
     promptStash: memoryPromptStash().stash,
     repository,
     transport: {
       sendCommand,
+      getReceipt,
       getSnapshot: vi.fn(async () => ({ projection: store.getState().projection, seq: 1 })),
       getRunDefinition: vi.fn(async () => definition()),
     },
@@ -258,6 +287,7 @@ async function mount({
     workspaces,
     startAuto,
     models,
+    harnesses,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -273,6 +303,7 @@ async function mount({
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <Composer
             session={next}
+            {...(branchDraft ? { branchDraft } : {})}
             team={null}
             corrals={[]}
             runs={run ? [run] : []}
@@ -282,6 +313,7 @@ async function mount({
             reference={null}
             onReferenceUsed={() => {}}
             {...(folder ? { folder } : {})}
+            {...(onGoalShown ? { onGoalShown } : {})}
           />
         </IntlProvider>,
       ),
@@ -332,6 +364,7 @@ async function mount({
   return {
     container,
     store,
+    getReceipt,
     sendCommand,
     storeSend,
     repository,
@@ -352,6 +385,150 @@ async function mount({
 
 const steerPayload = (sendCommand: ReturnType<typeof vi.fn>) =>
   (sendCommand.mock.calls.at(-1)?.[0] as { payload: Record<string, unknown> } | undefined)?.payload;
+
+async function pickerOption(label: string) {
+  return vi.waitFor(
+    () => {
+      const option = [
+        ...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]'),
+      ].find((row) => row.textContent?.includes(label));
+      expect(option, label).toBeDefined();
+      return option!;
+    },
+    { timeout: 10_000 },
+  );
+}
+
+it('opens recent issues and PRs at # and pins only the filtered choice', async () => {
+  const recent = vi
+    .spyOn(RestCorralRepository.prototype, 'githubCandidates')
+    .mockImplementation(async (_id, q) => ({
+      items: q
+        ? [{ number: 22, title: 'Fix parser', kind: 'pull_request' }]
+        : [
+            { number: 17, title: 'Build hangs', kind: 'issue' },
+            { number: 22, title: 'Fix parser', kind: 'pull_request' },
+          ],
+    }));
+  const attachment = createTextAttachment('parser.md', 'text/markdown', 'Pull request');
+  const pinContext = vi.fn(async () => ({ attachment }));
+  try {
+    const f = await mount({ active: null, workspaces: { worktree: async () => null, pinContext } });
+    await f.type('#');
+    expect((await pickerOption('Build hangs')).textContent).toContain('Issue');
+    expect((await pickerOption('Fix parser')).textContent).toContain('PR');
+    expect(pinContext).not.toHaveBeenCalled();
+    recent.mockResolvedValueOnce({ items: [] });
+    await f.type('#unknown');
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="listbox"]')?.textContent).toBe(
+        messages.Composer.noGitHub,
+      ),
+    );
+    await f.type('#par');
+    await vi.waitFor(() => expect(recent).toHaveBeenCalledWith('session', 'par'));
+    expect(document.querySelector('[role="listbox"]')?.textContent).not.toContain('Build hangs');
+    await pickerOption('Fix parser');
+    await f.press();
+    expect(pinContext).toHaveBeenCalledWith('session', { kind: 'github_number', number: 22 });
+    expect(f.box().value).toBe('#22 ');
+  } finally {
+    recent.mockRestore();
+  }
+});
+
+it.each([true, false])(
+  'picks one skill in the existing slash menu and sends its exact version (running=%s)',
+  async (active) => {
+    const skills = ['Draft', 'Verify'].map((name, i) => ({
+      kind: 'skill',
+      name,
+      resourceHash: (i ? 'b' : 'a').repeat(64),
+      entry: name + '/SKILL.md',
+      resource: { trustedAt: '2026-01-01' },
+    }));
+    const harnesses = { entries: async () => skills, packages: async () => [] };
+    const f = await mount({ active: active ? running : null, harnesses });
+    for (const name of ['Draft', 'Verify']) {
+      await f.type('/skill:' + name.toLowerCase());
+      await pickerOption(name);
+      await f.press();
+      expect(f.box().value.trim()).toBe('');
+      expect(f.container.querySelector(`button[aria-label="Remove ${name}"]`)).toBeTruthy();
+    }
+    expect(f.container.querySelector('button[aria-label="Remove Draft"]')).toBeNull();
+    if (!active) {
+      await act(async () =>
+        f.container.querySelector<HTMLButtonElement>('button[aria-label="Remove Verify"]')!.click(),
+      );
+      expect(readComposerDraft('session').skill).toBeUndefined();
+      await f.type('/skill:nosuchskill');
+      await vi.waitFor(() =>
+        expect(document.querySelector('[role="listbox"]')?.textContent).toBe(
+          messages.Composer.noSkill,
+        ),
+      );
+      await f.type('/skill:verify');
+      await pickerOption('Verify');
+      await f.press();
+    }
+    await f.type('Check the build');
+    if (active)
+      expect(
+        f.container.querySelector('button[aria-label="Send"]')?.getAttribute('aria-description'),
+      ).toBe(messages.Composer.sendAs.queue);
+    if (!active) {
+      f.startAuto.mockRejectedValueOnce(new Error('lost response'));
+      await f.press();
+      expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeTruthy();
+      expect(f.box().value).toBe('Check the build');
+    }
+    await f.press();
+    const invokedSkill = { resourceHash: skills[1]!.resourceHash, entry: skills[1]!.entry };
+    if (active) {
+      expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
+        'session',
+        expect.objectContaining({
+          intent: 'queue',
+          start: expect.objectContaining({ invokedSkill }),
+        }),
+      );
+      expect(f.sendCommand).not.toHaveBeenCalled();
+    } else {
+      expect(f.startAuto).toHaveBeenCalledWith(
+        expect.objectContaining({ brief: 'Check the build', invokedSkill }),
+        expect.anything(),
+      );
+      expect(f.startAuto.mock.calls[1]?.[0]).toEqual(f.startAuto.mock.calls[0]?.[0]);
+    }
+    expect(f.container.querySelector('button[aria-label="Remove Verify"]')).toBeNull();
+  },
+);
+
+it('keeps what was typed before the next frame after a skill is picked', async () => {
+  const skills = ['Draft', 'Verify'].map((name, i) => ({
+    kind: 'skill',
+    name,
+    resourceHash: (i ? 'b' : 'a').repeat(64),
+    entry: name + '/SKILL.md',
+    resource: { trustedAt: '2026-01-01' },
+  }));
+  const harnesses = { entries: async () => skills, packages: async () => [] };
+  const f = await mount({ active: null, harnesses });
+  await f.type('/skill:draft');
+  await pickerOption('Draft');
+  const frames: FrameRequestCallback[] = [];
+  const nextFrame = globalThis.requestAnimationFrame;
+  vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
+  await f.press();
+  await f.type('/skill:verify');
+  vi.stubGlobal('requestAnimationFrame', nextFrame);
+  await act(async () => {
+    for (const frame of frames.splice(0)) frame(0);
+  });
+  expect(f.box().selectionStart).toBe('/skill:verify'.length);
+  await pickerOption('Verify');
+});
 
 describe('sending while a run goes', () => {
   it('the send key joins the execution writing the answer at its next request', async () => {
@@ -567,6 +744,81 @@ describe('the target', () => {
   });
 });
 
+describe('/goal with nothing after it', () => {
+  it('says the conversation has no goal, and starts nothing', async () => {
+    const onGoalShown = vi.fn();
+    const f = await mount({ active: null, onGoalShown });
+    await f.type('/goal');
+    await f.press();
+    await vi.waitFor(() => expect(f.container.textContent).toContain(messages.Goal.none));
+    expect(onGoalShown).not.toHaveBeenCalled();
+    expect(f.startAuto).not.toHaveBeenCalled();
+  });
+
+  it('opens the goal the conversation has', async () => {
+    const onGoalShown = vi.fn();
+    const f = await mount({
+      active: null,
+      onGoalShown,
+      session: {
+        ...baseSession,
+        goalRevision: 2,
+        goal: {
+          goalId: 'goal_1',
+          criteria: ['Every test passes'],
+          maxContinuations: 5,
+          roundNo: 1,
+          phase: 'stopped',
+          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          currentRunId: null,
+          latestResultRunId: 'run_1',
+          lastJudgement: null,
+          stopReason: 'met',
+        },
+      },
+    });
+    await f.type('/goal');
+    await f.press();
+    await vi.waitFor(() => expect(onGoalShown).toHaveBeenCalledTimes(1));
+    expect(f.container.textContent).not.toContain(messages.Goal.none);
+    expect(f.startAuto).not.toHaveBeenCalled();
+  });
+
+  it('while a run goes, keeps a goal to set in the box and says why, and still opens the goal', async () => {
+    const onGoalShown = vi.fn();
+    const f = await mount({
+      onGoalShown,
+      session: {
+        ...baseSession,
+        goalRevision: 2,
+        goal: {
+          goalId: 'goal_1',
+          criteria: ['Every test passes'],
+          maxContinuations: 5,
+          roundNo: 1,
+          phase: 'working',
+          judge: { roleId: 'worker', modelProfile: 'model-a' },
+          currentRunId: 'run_live',
+          latestResultRunId: null,
+          lastJudgement: null,
+          stopReason: null,
+        },
+      },
+    });
+    await f.type('/goal Ship another thing');
+    await f.press();
+    await vi.waitFor(() => expect(f.container.textContent).toContain(messages.Goal.newRequestOnly));
+    expect(f.box().value).toBe('/goal Ship another thing');
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    await f.type('/goal');
+    await f.press();
+    await vi.waitFor(() => expect(onGoalShown).toHaveBeenCalledTimes(1));
+    expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+  });
+});
+
 describe('the key line', () => {
   it('is not there while every key sends a new request, and names the three keys while a run goes', async () => {
     const f = await mount({ active: null });
@@ -676,8 +928,11 @@ const lastEntry = (repository: { addSessionEntry: ReturnType<typeof vi.fn> }) =>
   repository.addSessionEntry.mock.calls.at(-1)?.[1] as Record<string, unknown> | undefined;
 
 describe('a queued request taken back to edit', () => {
-  it('during a run, goes again as a next request with its permission mode, never as a join', async () => {
-    const f = await mount({ queued: [saved] });
+  it('during a run, goes again as a next request with the mode the conversation remembers, never as a join', async () => {
+    const f = await mount({
+      queued: [{ ...saved, permissionMode: 'ask' }],
+      permission: 'accept_edits',
+    });
     const edit = f.container.querySelector<HTMLButtonElement>(
       `button[aria-label="${messages.Sessions.editQueuedMessage.replace('{text}', saved.text)}"]`,
     );
@@ -700,6 +955,59 @@ describe('a queued request taken back to edit', () => {
       permissionMode: 'accept_edits',
       start: { permissionMode: 'accept_edits', choice: { modelProfile: 'model-a' } },
     });
+  });
+});
+
+// features/permission-surface.md "권한 칩": the mode belongs to the conversation. A request that
+// starts now names none and the server resolves it; a request that waits keeps the choice made.
+describe('the conversation’s permission mode', () => {
+  it('is not named by a request that starts now: the server resolves it', async () => {
+    const f = await mount({ active: null, executions: {}, permission: 'ask' });
+    await f.type('Fix the login bug');
+    await f.press();
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(f.startAuto.mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
+  });
+
+  it('says a refused save until the next request is sent', async () => {
+    const f = await mount({ active: null, executions: {}, permission: 'ask' });
+    const read = fetch;
+    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? Response.json(
+            { error: { code: 'STORAGE_UNAVAILABLE', message: 'storage' } },
+            { status: 503 },
+          )
+        : read(path, init),
+    );
+    const failure = messages.Composer.permissionMode.saveFailed;
+    const chip = await vi.waitFor(() => {
+      const found = f.container.querySelector<HTMLElement>(
+        `[aria-label="${messages.Composer.permissionMode.chipLabel}"]`,
+      );
+      expect(found?.textContent).toContain(messages.Composer.permissionMode.ask);
+      return found!;
+    });
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      chip.click();
+    });
+    await act(async () => (await pickerOption(messages.Composer.permissionMode.auto)).click());
+    await vi.waitFor(() => expect(f.container.textContent).toContain(failure), {
+      timeout: 10_000,
+    });
+    await f.type('Fix the login bug');
+    await f.press();
+    await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
+    expect(f.container.textContent).not.toContain(failure);
+  });
+
+  it('is not pinned on a queued request while the conversation follows the default', async () => {
+    const f = await mount({ executions: { exec_writer: 'succeeded' } });
+    await f.type('Write the summary after');
+    await f.press();
+    expect(lastEntry(f.repository)).toMatchObject({ intent: 'queue', state: 'queued' });
+    expect(lastEntry(f.repository)?.permissionMode).toBeUndefined();
   });
 });
 
@@ -747,7 +1055,7 @@ describe('while the run’s record is read', () => {
     const f = await mount({ runState: another });
     const settings = () => [
       f.container.querySelector('[aria-label="Crew"]'),
-      f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.label}"]`),
+      f.container.querySelector(`[aria-label="${messages.Composer.permissionMode.chipLabel}"]`),
     ];
     expect(settings()).toEqual([null, null]);
     // Send's place keeps its button: Stop while nothing is written, Send once something is.
@@ -1786,7 +2094,7 @@ describe('what a next request carries', () => {
         attachments: [NOTE],
         images: [IMAGE],
       };
-      const f = await mount({ queued: [entry] });
+      const f = await mount({ queued: [entry], permission: 'accept_edits' });
       const edit = [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
         (button) =>
           button.getAttribute('aria-label') ===
@@ -1864,21 +2172,25 @@ it('a menu opened again before the focus comes back stays open, and the box does
   expect(document.activeElement).not.toBe(f.box());
 });
 
+// The picker turns a picked file into a PNG and saves it; jsdom has no canvas, so both are faked.
+const fakePngEncoding = () => {
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 10, height: 10, close() {} }));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage() {},
+  } as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
+    callback(new Blob(['png'], { type: 'image/png' }));
+  });
+};
+
 // features/composer-flow.md "합류 대상": images and references can be added while a run goes.
 describe('adding images while a run goes', () => {
   const imageInput = (f: { container: HTMLElement }) =>
     f.container.querySelector<HTMLInputElement>(
       `input[type="file"][aria-label="${messages.Composer.attachImages}"]`,
     );
-  // The picker turns a picked file into a PNG and saves it; jsdom has no canvas, so both are faked.
   const uploads = () => {
-    vi.stubGlobal('createImageBitmap', async () => ({ width: 10, height: 10, close() {} }));
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage() {},
-    } as never);
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => {
-      callback(new Blob(['png'], { type: 'image/png' }));
-    });
+    fakePngEncoding();
     return { uploadImage: vi.fn(async () => IMAGE), imageUrl: () => '' };
   };
   const attach = async (f: { container: HTMLElement }) => {
@@ -1956,6 +2268,195 @@ describe('adding images while a run goes', () => {
   });
 });
 
+describe('files dropped on or pasted into the request box', () => {
+  const card = (f: { container: HTMLElement }) =>
+    f.container.querySelector<HTMLElement>('[data-focus-region="composer"]') as HTMLElement;
+  const picture = (name: string) => new File(['x'], name, { type: 'image/png' });
+  const saved = (name: string): ImageAttachment => ({
+    ...IMAGE,
+    name,
+    imageId: `img_${name.replace(/\W/g, '').padEnd(16, '0').slice(0, 16)}`,
+  });
+  const uploads = () => {
+    fakePngEncoding();
+    return {
+      uploadImage: vi.fn(async (_sessionId: string, name: string) => saved(name)),
+      imageUrl: (_sessionId: string, imageId: string) => `/images/${imageId}`,
+    };
+  };
+  const drag = async (
+    type: 'dragover' | 'dragleave' | 'drop',
+    target: HTMLElement,
+    files: File[],
+    related: Node | null = null,
+  ) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { types: ['Files'], files, dropEffect: 'none' },
+    });
+    Object.defineProperty(event, 'relatedTarget', { value: related });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    for (let turn = 0; turn < 3; turn++) await act(async () => {});
+    return event;
+  };
+  const paste = async (target: HTMLElement, files: File[]) => {
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { files, getData: () => '' } });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    for (let turn = 0; turn < 3; turn++) await act(async () => {});
+    return event;
+  };
+  const strip = (f: { container: HTMLElement }) =>
+    f.container.querySelector<HTMLElement>(`ul[aria-label="${messages.Composer.attachmentStrip}"]`);
+  const chipNames = (f: { container: HTMLElement }) =>
+    [...(strip(f)?.querySelectorAll<HTMLElement>('[data-attachment]') ?? [])].map((chip) =>
+      chip.getAttribute('data-attachment'),
+    );
+  const refusal = (f: { container: HTMLElement }) =>
+    f.container.querySelector<HTMLElement>('[data-attachments-refused]')?.textContent ?? '';
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows where a dragged file will land while it is over the box, text written or not, and stops when it leaves', async () => {
+    const f = await mount({ workspaces: uploads() });
+    await f.type('Half a thought');
+    const over = await drag('dragover', card(f), [picture('screen.png')]);
+    expect(over.defaultPrevented).toBe(true);
+    expect(card(f).textContent).toContain(messages.Composer.dropToAttach);
+    await drag('dragleave', card(f), []);
+    expect(card(f).textContent).not.toContain(messages.Composer.dropToAttach);
+    expect(f.box().value).toBe('Half a thought');
+  });
+
+  it('does not take a drag that carries no file', async () => {
+    const f = await mount({ workspaces: uploads() });
+    const event = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', { value: { types: ['text/plain'], files: [] } });
+    await act(async () => {
+      card(f).dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(false);
+    expect(card(f).textContent).not.toContain(messages.Composer.dropToAttach);
+  });
+
+  it('attaches a dropped picture as a chip with its picture and name, and keeps the text', async () => {
+    const api = uploads();
+    const f = await mount({ workspaces: api });
+    await f.type('Look at this');
+    const dropped = await drag('drop', card(f), [picture('screen.png')]);
+    expect(dropped.defaultPrevented).toBe(true);
+    expect(api.uploadImage).toHaveBeenCalledTimes(1);
+    expect(readComposerDraft('session').images).toEqual([saved('screen.png')]);
+    expect(chipNames(f)).toEqual(['screen.png']);
+    expect(strip(f)?.querySelector('img')?.getAttribute('src')).toBe(
+      `/images/${saved('screen.png').imageId}`,
+    );
+    expect(card(f).textContent).not.toContain(messages.Composer.dropToAttach);
+    expect(f.box().value).toBe('Look at this');
+  });
+
+  it('attaches what fits of a mixed drop and says which file it left and why', async () => {
+    const f = await mount({ workspaces: uploads() });
+    await drag('drop', card(f), [
+      new File(['Keep it short.'], 'notes.txt', { type: 'text/plain' }),
+      new File(['8BPS'], 'mock.psd', { type: 'image/vnd.adobe.photoshop' }),
+    ]);
+    expect(readComposerDraft('session').attachments?.map((item) => item.name)).toEqual([
+      'notes.txt',
+    ]);
+    expect(chipNames(f)).toEqual(['notes.txt']);
+    expect(refusal(f)).toContain('mock.psd');
+    expect(refusal(f)).toContain(messages.Composer.refused.unsupported);
+  });
+
+  it('with two pictures attached, takes one more of two dropped and names the other', async () => {
+    const api = uploads();
+    writeComposerDraft('session', {
+      text: '',
+      intent: null,
+      target: null,
+      targetLabel: null,
+      references: [],
+      attachments: [],
+      images: [saved('one.png'), saved('two.png')],
+    });
+    const f = await mount({ workspaces: api });
+    await drag('drop', card(f), [picture('three.png'), picture('four.png')]);
+    expect(api.uploadImage).toHaveBeenCalledTimes(1);
+    expect(chipNames(f)).toEqual(['one.png', 'two.png', 'three.png']);
+    expect(refusal(f)).toContain('four.png');
+    expect(refusal(f)).toContain(messages.Composer.refused.imageLimit.replace('{max}', '3'));
+  });
+
+  it('names a picture pasted from the clipboard and attaches it', async () => {
+    const api = uploads();
+    const f = await mount({ workspaces: api });
+    const pasted = await paste(f.box(), [picture('image.png')]);
+    expect(pasted.defaultPrevented).toBe(true);
+    expect(api.uploadImage.mock.calls[0]?.[1]).toBe('pasted-image.png');
+    expect(chipNames(f)).toEqual(['pasted-image.png']);
+  });
+
+  it('names a picture pasted while another is still uploading apart from it, says a shared reason once, and never names an attached picture as refused', async () => {
+    const api = uploads();
+    let finish: (image: ImageAttachment) => void = () => undefined;
+    api.uploadImage.mockImplementationOnce(
+      () => new Promise<ImageAttachment>((resolve) => (finish = resolve)),
+    );
+    const f = await mount({ workspaces: api });
+    await paste(f.box(), [picture('image.png')]);
+    expect(strip(f)?.querySelector('[aria-busy="true"]')).not.toBeNull();
+    const late = await paste(f.box(), [picture('image.png')]);
+    expect(late.defaultPrevented).toBe(true);
+    const dropped = await drag('drop', card(f), [picture('late.png')]);
+    expect(dropped.defaultPrevented).toBe(true);
+    const again = await paste(f.box(), [picture('image.png')]);
+    expect(again.defaultPrevented).toBe(true);
+    const reason = messages.Composer.refused.attachBusy;
+    const attachedNamed = /(?<![\w-])pasted-image\.png/;
+    expect(refusal(f)).toContain(messages.Composer.notAttached.replace('{items}', ''));
+    expect(refusal(f)).toContain('pasted-image-2.png');
+    expect(refusal(f)).toContain('late.png');
+    expect(refusal(f)).toContain('pasted-image-3.png');
+    expect(refusal(f).split(reason)).toHaveLength(2);
+    expect(refusal(f)).not.toMatch(attachedNamed);
+    await act(async () => finish(saved('pasted-image.png')));
+    for (let turn = 0; turn < 3; turn++) await act(async () => {});
+    expect(api.uploadImage).toHaveBeenCalledTimes(1);
+    expect(chipNames(f)).toEqual(['pasted-image.png']);
+    expect(refusal(f)).toContain('late.png');
+    expect(refusal(f)).not.toMatch(attachedNamed);
+    await paste(f.box(), [picture('image.png')]);
+    expect(api.uploadImage.mock.calls[1]?.[1]).toBe('pasted-image-2.png');
+    expect(chipNames(f)).toEqual(['pasted-image.png', 'pasted-image-2.png']);
+    expect(refusal(f)).toBe('');
+  });
+
+  it('opens a chip as a preview of that attachment', async () => {
+    const f = await mount({ workspaces: uploads() });
+    await drag('drop', card(f), [picture('screen.png')]);
+    const open = strip(f)?.querySelector<HTMLButtonElement>('[data-attachment] button');
+    await act(async () => open?.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('screen.png');
+    expect(dialog?.querySelector('img')?.getAttribute('alt')).toBe('screen.png');
+  });
+
+  it('where pictures are not taken, says so for the picture and still takes the file', async () => {
+    const f = await mount({ mode: 'browser' });
+    await drag('drop', card(f), [
+      picture('screen.png'),
+      new File(['Keep it short.'], 'notes.txt', { type: 'text/plain' }),
+    ]);
+    expect(chipNames(f)).toEqual(['notes.txt']);
+    expect(refusal(f)).toContain('screen.png');
+    expect(refusal(f)).toContain(messages.Composer.refused.imagesUnavailable);
+  });
+});
+
 // features/composer-flow.md "대기 요청과 넘겨받기": every way back into the box brings the same.
 describe('a request taken back into the box', () => {
   const RUN_REF: RunReference = { kind: 'run', runId: 'run_live' };
@@ -2014,7 +2515,6 @@ describe('a request taken back into the box', () => {
     const draft = readComposerDraft('session');
     expect(draft.attachments).toEqual([DRAFT_NOTE, NOTE]);
     expect(draft.images).toEqual([IMAGE]);
-    expect(draft.permissionMode).toBe('accept_edits');
   });
 
   it('taken back into a draft with images and references, each one stays once and goes out once', async () => {
@@ -2400,7 +2900,6 @@ describe('where the run works', () => {
     targetLabel: null,
     references: [],
     attachments: [createTextAttachment('notes.md', 'text/markdown', 'notes')],
-    permissionMode: 'accept_edits' as const,
   };
 
   it('a trusted Git repository works in a worktree by default: it is made before the run starts', async () => {
@@ -2426,7 +2925,35 @@ describe('where the run works', () => {
     expect(order).toEqual(['worktree', 'run']);
   });
 
-  it('a folder that is not a Git repository works read only, its worktree choice off with why', async () => {
+  it('creates the composer Worktree from the chosen tracking branch on send', async () => {
+    const ref = 'refs/remotes/origin/release';
+    const workspaces = {
+      worktree: vi.fn(async () => null),
+      gitRefs: vi.fn(async () => ({
+        refs: [{ ref, commit: 'a'.repeat(40) }],
+        nextOffset: null,
+        truncated: false,
+      })),
+      createWorktree: vi.fn(async () => copy()),
+    };
+    const f = await mount({ active: null, executions: {}, folder: repo, workspaces });
+    const picker = f.container.querySelector<HTMLButtonElement>('[aria-label="Base branch"]');
+    expect(picker?.textContent).toContain('Source HEAD');
+    await act(async () => picker?.click());
+    const choice = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        (row) => row.textContent === 'origin/release',
+      );
+    await vi.waitFor(() => expect(choice()).toBeDefined());
+    await act(async () => choice()?.click());
+    await f.type('Use the release branch');
+    await f.press();
+    await vi.waitFor(() =>
+      expect(workspaces.createWorktree).toHaveBeenCalledWith('session', { baseRef: ref }),
+    );
+  });
+
+  it('a folder that is not a Git repository works in the source folder, which says what commands can do there, its worktree choice off with why', async () => {
     const workspaces = { worktree: vi.fn(async () => null), createWorktree: vi.fn() };
     const f = await mount({
       active: null,
@@ -2441,6 +2968,10 @@ describe('where the run works', () => {
     );
     expect(worktree?.textContent).toContain(messages.Composer.workPlace.needsRepo);
     expect(worktree?.getAttribute('aria-disabled')).toBe('true');
+    const source = options.find((node) =>
+      node.textContent?.startsWith(messages.Composer.workPlace.direct),
+    );
+    expect(source?.textContent).toContain(messages.Composer.workPlace.directHint);
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     await f.type('Read the README');
     await f.press();
@@ -2448,7 +2979,7 @@ describe('where the run works', () => {
     expect(workspaces.createWorktree).not.toHaveBeenCalled();
   });
 
-  it('a worktree that cannot be made sends nothing and keeps the draft; only Send read only goes read only', async () => {
+  it('a worktree that cannot be made sends nothing and keeps the draft; only Send to the source folder goes there', async () => {
     writeComposerDraft('session', DRAFT);
     const workspaces = {
       worktree: vi.fn(async () => null),
@@ -2465,7 +2996,6 @@ describe('where the run works', () => {
     expect(readComposerDraft('session')).toMatchObject({
       text: DRAFT.text,
       attachments: DRAFT.attachments,
-      permissionMode: 'accept_edits',
     });
     expect(banner(f.container)?.textContent).toContain(
       'the repository does not contain the requested commit',
@@ -2474,11 +3004,10 @@ describe('where the run works', () => {
     expect(action(f.container, messages.Composer.workPlace.tryAgain)).toBeDefined();
     expect(placeChip(f.container)?.textContent).toContain(messages.Composer.workPlace.worktree);
 
-    await act(async () => action(f.container, messages.Composer.workPlace.sendReadOnly)?.click());
+    await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
     await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
     expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
       brief: DRAFT.text,
-      permissionMode: 'accept_edits',
       references: DRAFT.attachments,
     });
     expect(workspaces.createWorktree).toHaveBeenCalledOnce();
@@ -2530,7 +3059,7 @@ describe('where the run works', () => {
     expect(workspaces.createWorktree).toHaveBeenCalledOnce();
   });
 
-  it('after a failed setup, Send read only takes away the worktree it made, then sends', async () => {
+  it('after a failed setup, Send to the source folder takes away the worktree it made, then sends', async () => {
     const order: string[] = [];
     let made = false;
     const workspaces = {
@@ -2553,13 +3082,13 @@ describe('where the run works', () => {
     await f.press();
     await vi.waitFor(() => expect(banner(f.container)).toBeDefined());
     expect(f.startAuto).not.toHaveBeenCalled();
-    await act(async () => action(f.container, messages.Composer.workPlace.sendReadOnly)?.click());
+    await act(async () => action(f.container, messages.Composer.workPlace.sendDirect)?.click());
     await vi.waitFor(() => expect(f.startAuto).toHaveBeenCalledOnce());
     expect(workspaces.removeWorktree).toHaveBeenCalledExactlyOnceWith('session', 4);
     expect(order).toEqual(['remove', 'run']);
   });
 
-  it('while a run works in the source folder the choice is off and read only; a next request makes no worktree', async () => {
+  it('while a run works in the source folder the choice is off and names the source folder; a next request makes no worktree', async () => {
     const workspaces = { worktree: vi.fn(async () => null), createWorktree: vi.fn() };
     const f = await mount({ folder: repo, workspaces });
     const chip = placeChip(f.container);
@@ -2608,5 +3137,227 @@ describe('where the run works', () => {
       expect(worktree?.textContent).toContain(said);
       if (lastMs === null) expect(worktree?.textContent).not.toContain('1:24');
     },
+  );
+});
+
+it('seeds the request branch composer once with the child inputs and preserves an intentional clear on reopening', async () => {
+  const branchDraft: ConversationBranchDraft = {
+    sessionId: 'session',
+    projectId: 'project',
+    title: 'Child',
+    sourceSessionId: 'parent',
+    anchor: { kind: 'request', runId: 'source' },
+    inclusive: false,
+    turns: [],
+    composer: {
+      text: 'Look at @src/main.ts',
+      references: [NOTE, { kind: 'file', path: 'src/main.ts' }],
+      unavailableReferences: [{ kind: 'role', roleId: 'gone' }],
+    },
+    files: { kind: 'current', source: 'none', head: null, tree: null },
+  };
+  const f = await mount({ active: null, branchDraft });
+  expect(f.box().value).toBe('Look at @src/main.ts');
+  expect(f.container.textContent).toContain(NOTE.name);
+  expect(f.container.textContent).toContain('Some inputs are unavailable.');
+  expect(readComposerDraft('session').references.map((x) => x.reference)).toContainEqual({
+    kind: 'file',
+    path: 'src/main.ts',
+  });
+  await f.type('');
+  await disposals.pop()?.();
+  const opened = await mount({ active: null, branchDraft });
+  expect(opened.box().value).toBe('');
+  expect(opened.startAuto).not.toHaveBeenCalled();
+});
+
+function currentQueueTarget() {
+  const current = projection();
+  current.tasks.task_exec_writer = {
+    taskId: 'task_exec_writer',
+    nodeId: 'writer',
+    roleId: 'writer',
+    contract: 'text',
+    status: 'in_progress',
+    activeExecutionId: 'exec_writer',
+    attemptCount: 1,
+    submittedArtifactVersionIds: [],
+  };
+  return current;
+}
+
+it('sends only an offered queued request to the displayed attempt, reads its lost receipt and starts no Run', async () => {
+  const entries = [
+    saved,
+    { ...saved, entryId: 'images', text: 'Wait for a new Run', images: [IMAGE] },
+  ];
+  const session = {
+    ...baseSession,
+    queueSteeringOffers: {
+      [saved.entryId]: { entryRevision: 'rev1', reason: null },
+      images: { entryRevision: 'rev2', reason: 'images_not_supported' as const },
+    },
+  };
+  const f = await mount({
+    session,
+    queued: entries,
+    runState: { projection: currentQueueTarget() },
+  });
+  const send = [...f.container.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (el) => el.textContent === 'Send now',
+  );
+  expect(send).toHaveLength(1);
+  f.sendCommand.mockRejectedValueOnce(new TypeError('lost response'));
+  f.getReceipt.mockImplementation(async (_run, commandId) => ({
+    commandId,
+    runId: 'run_live',
+    status: 'accepted',
+    relatedEventIds: [],
+  }));
+  await act(async () => send[0]?.click());
+  expect(f.sendCommand).toHaveBeenCalledWith(
+    expect.objectContaining({
+      runId: 'run_live',
+      type: 'steer_queued_entry',
+      payload: {
+        entryId: saved.entryId,
+        expectedEntryRevision: 'rev1',
+        targetExecutionId: 'exec_writer',
+        attemptNo: 1,
+      },
+    }),
+  );
+  const id = f.sendCommand.mock.calls[0]?.[0].commandId;
+  expect(f.getReceipt).toHaveBeenCalledWith('run_live', id);
+  expect(f.sendCommand).toHaveBeenCalledTimes(1);
+  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.repository.updateSessionEntry).not.toHaveBeenCalled();
+});
+
+it('refreshes a stale offer without sending to a different attempt and leaves the saved request editable', async () => {
+  const f = await mount({
+    session: {
+      ...baseSession,
+      queueSteeringOffers: { [saved.entryId]: { entryRevision: 'rev', reason: null } },
+    },
+    queued: [saved],
+    runState: { projection: currentQueueTarget() },
+  });
+  const send = () =>
+    [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Send now',
+    );
+  f.sendCommand.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'private diagnostic'));
+  await act(async () => send()?.click());
+  expect(f.container.textContent).toContain('The queue or run changed. Try again.');
+  expect(f.container.textContent).not.toContain('private diagnostic');
+  expect(fixture.invalidate).toHaveBeenCalled();
+  const next = currentQueueTarget();
+  next.tasks.task_exec_writer!.activeExecutionId = 'other';
+  await act(async () => f.store.setState({ projection: next }));
+  expect(send()).toBeUndefined();
+  expect(f.container.querySelector('[aria-label^="Edit queued request"]')).not.toBeNull();
+  expect(f.getReceipt).not.toHaveBeenCalled();
+  expect(f.sendCommand).toHaveBeenCalledOnce();
+  expect(f.startAuto).not.toHaveBeenCalled();
+});
+
+it('a lost response with no receipt only retries the identical command when the person clicks again', async () => {
+  const f = await mount({
+    session: {
+      ...baseSession,
+      queueSteeringOffers: { [saved.entryId]: { entryRevision: 'rev', reason: null } },
+    },
+    queued: [saved],
+    runState: { projection: currentQueueTarget() },
+  });
+  f.sendCommand.mockRejectedValue(new TypeError('network detail'));
+  const send = () =>
+    [...f.container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent === 'Send now',
+    );
+  await act(async () => send()?.click());
+  expect(f.container.textContent).toContain('Couldn’t send this request now.');
+  expect(f.getReceipt).toHaveBeenCalledOnce();
+  expect(f.sendCommand).toHaveBeenCalledOnce();
+  await act(async () => send()?.click());
+  expect(f.sendCommand.mock.calls[1]).toEqual(f.sendCommand.mock.calls[0]);
+});
+
+it('leaves images, references and run-only requests in the queue without a send-now control or reason', async () => {
+  const reasons = [
+    'images_not_supported',
+    'references_not_supported',
+    'run_only_request',
+    'run_only_request',
+  ] as const;
+  const queued = ['Image', 'Reference', 'Goal', 'Skill'].map((text, i) => ({
+    ...saved,
+    entryId: `q${i}`,
+    text,
+  }));
+  const offers = Object.fromEntries(
+    queued.map((entry, i) => [
+      entry.entryId,
+      { entryRevision: entry.entryId, reason: reasons[i]! },
+    ]),
+  );
+  const f = await mount({
+    session: { ...baseSession, queueSteeringOffers: offers },
+    queued,
+    runState: { projection: currentQueueTarget() },
+  });
+  expect(
+    [...f.container.querySelectorAll('button')].some((b) => b.textContent === 'Send now'),
+  ).toBe(false);
+  for (const entry of queued) {
+    expect(
+      f.container.querySelector(`[aria-label="Edit queued request: ${entry.text}"]`),
+    ).not.toBeNull();
+    expect(
+      f.container.querySelector(`[aria-label="Remove queued request: ${entry.text}"]`),
+    ).not.toBeNull();
+  }
+  for (const reason of reasons) expect(f.container.textContent).not.toContain(reason);
+});
+
+it('keeps a cleared text-only branch empty and keeps separately attached child references with the first request', async () => {
+  const branchDraft: ConversationBranchDraft = {
+    sessionId: 'session',
+    projectId: 'project',
+    sourceSessionId: 'removed',
+    title: 'Child',
+    anchor: { kind: 'request', runId: 'source' },
+    inclusive: false,
+    turns: [],
+    files: { kind: 'current', source: 'none', head: null, tree: null },
+    composer: { text: 'Continue here', references: [] },
+  };
+  const f = await mount({ active: null, branchDraft });
+  expect(f.box().value).toBe('Continue here');
+  await f.type('');
+  await disposals.pop()?.();
+  expect((await mount({ active: null, branchDraft })).box().value).toBe('');
+  await disposals.pop()?.();
+  const child = { ...baseSession, sessionId: 'child_with_refs' };
+  const ref = {
+    kind: 'result' as const,
+    runId: 'removed_source',
+    artifactVersionId: 'kept_version',
+  };
+  const input = await mount({
+    active: null,
+    session: child,
+    branchDraft: {
+      ...branchDraft,
+      sessionId: child.sessionId,
+      composer: { text: 'Use the previous result', references: [ref] },
+    },
+  });
+  expect(input.box().value).toBe('Use the previous result');
+  await input.press();
+  expect(input.startAuto).toHaveBeenCalledWith(
+    expect.objectContaining({ brief: 'Use the previous result', references: [ref] }),
+    expect.anything(),
   );
 });

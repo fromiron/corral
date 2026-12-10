@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "recovery": {
+      "anyOf": [
+        {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "sourceRunId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "trigger": {
+                  "type": "string",
+                  "enum": [
+                    "server_restart",
+                    "provider_stream_cut",
+                    "adapter_worker_lost",
+                    "host_slot_lost"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "const": "pending"
+                }
+              },
+              "required": [
+                "sourceRunId",
+                "trigger",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "sourceRunId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "trigger": {
+                  "type": "string",
+                  "enum": [
+                    "server_restart",
+                    "provider_stream_cut",
+                    "adapter_worker_lost",
+                    "host_slot_lost"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "const": "continued"
+                },
+                "successorRunId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "checkpoint",
+                    "fresh"
+                  ]
+                }
+              },
+              "required": [
+                "sourceRunId",
+                "trigger",
+                "status",
+                "successorRunId",
+                "mode"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "sourceRunId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "trigger": {
+                  "type": "string",
+                  "enum": [
+                    "server_restart",
+                    "provider_stream_cut",
+                    "adapter_worker_lost",
+                    "host_slot_lost"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "const": "refused"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "disabled",
+                    "waiting_for_person",
+                    "stop_requested",
+                    "conversation_settled",
+                    "conversation_archived",
+                    "superseded",
+                    "retry_owned",
+                    "recovery_limit",
+                    "unsupported_interruption",
+                    "target_gone",
+                    "admission_refused"
+                  ]
+                }
+              },
+              "required": [
+                "sourceRunId",
+                "trigger",
+                "status",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "recovery"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:run-recovery:1",
+  "title": "RecoveryResponse"
+}

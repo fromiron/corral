@@ -269,6 +269,10 @@ export interface AgentHost {
   finishNativeTool?(toolCallId: string, outcome: 'succeeded' | 'failed'): Promise<void>;
   /** Reports local transport dispatch; a prepared request alone is never delivery. */
   modelRequestDispatched?(modelCallId: string): Promise<void>;
+  modelRequestNotDispatched?(
+    modelCallId: string,
+    reason: 'adapter_refused' | 'target_cancelled',
+  ): Promise<void>;
   /** Authorizes and runs a tool in one step, for agents without a separate tool phase. */
   invokeTool(proposal: ToolProposal): Promise<ToolOutcome>;
   /** Records the request and decides on it; nothing runs. */
@@ -285,6 +289,7 @@ export interface AgentHost {
 }
 
 export interface AgentSettlement {
+  interruption?: { kind: import('./run-recovery.ts').TransientInterruption };
   /** Clean final text with no attempted tools; the Coordinator may accept it for a meeting. */
   finalTextModelCallId?: string;
   outcome: 'succeeded' | 'failed' | 'cancelled';

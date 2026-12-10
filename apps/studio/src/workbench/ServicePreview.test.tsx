@@ -236,6 +236,7 @@ it('a port row under the port input fills the port and opens the preview from th
   const { container } = await render('/sessions/session_a?panel=preview');
   const list = container.querySelector(`ul[aria-label="${messages.Preview.candidates}"]`);
   expect(list?.querySelectorAll('button')).toHaveLength(2);
+  expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('5173');
   await act(async () => candidateRow(container, 'localhost:3000 · Terminal 1')?.click());
   await flush();
   expect(fixture.workspaces.startPreview).toHaveBeenCalledWith('session_a', {
@@ -245,6 +246,21 @@ it('a port row under the port input fills the port and opens the preview from th
   });
   expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('3000');
   expect(open.mock.calls).toEqual([['lease_svc', { started: true }]]);
+});
+
+it('starts the port input at the one detected port and keeps what the person types over it', async () => {
+  withCommand();
+  withCandidates([TERMINAL]);
+  fixture.tabs = { open: vi.fn(() => true) };
+  const { container } = await render('/sessions/session_a?panel=preview');
+  const input = container.querySelector<HTMLInputElement>('input[type="number"]');
+  expect(input?.value).toBe('3000');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '4321');
+    input?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await flush();
+  expect(container.querySelector<HTMLInputElement>('input[type="number"]')?.value).toBe('4321');
 });
 
 it('with only a terminal’s port and no running command, shows the section and its rows, not “no service”', async () => {

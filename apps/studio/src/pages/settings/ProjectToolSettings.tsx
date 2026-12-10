@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
+import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
@@ -31,6 +32,7 @@ export function ProjectToolSettings({
   config: ProjectToolConfigRevision | null;
   onChange(config: ProjectToolConfigRevision): void;
 }) {
+  const target = useSettingsRowTarget();
   const t = useTranslations('Harness'),
     heading = useId();
   const [draft, setDraft] = useState(empty);
@@ -135,7 +137,11 @@ export function ProjectToolSettings({
         </p>
       ) : null}
       {tools.map(([kind, list]) => (
-        <div key={kind} className="flex flex-col gap-3">
+        <div
+          key={kind}
+          {...target(kind === 'check' ? 'checks' : 'lsp')}
+          className="flex flex-col gap-3"
+        >
           <SettingsListHead
             title={t(kind === 'check' ? 'projectChecks' : 'projectLsp')}
             {...(kind === 'lsp'

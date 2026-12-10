@@ -1,4 +1,4 @@
-import type { PullRequestWakeEvent, Scheduler } from '@corral/contracts';
+import type { PullRequestWakeEvent, Scheduler, SessionResultReview } from '@corral/contracts';
 import type { NewSessionEntry, SessionResult, WorkSession } from '@corral/core';
 import {
   evaluatePullRequestWatch,
@@ -10,7 +10,9 @@ import {
   redactCredentialsAndPaths,
   type WatchedCheck,
 } from '@corral/core';
-import { type Db, recordSessionTriageActivity } from '@corral/storage-sqlite';
+import type { Db } from '@corral/storage-sqlite';
+import { attachRemarks, CommentWatches } from './comment-watch.ts';
+import type { CommentRead } from './remarks.ts';
 
 export const PULL_REQUEST_SWEEP_MS = 2 * 60_000;
 const WAKE_LOG_KEPT = 50;
@@ -62,7 +64,20 @@ export interface WatchedPr {
   reviews?: unknown[];
 }
 
-export type PullRequestNeed = 'review' | 'remarks' | 'wakes_stopped' | 'no_start';
+export function readWatchedPullRequest(
+  db: Db,
+  sessionId: string,
+): SessionResultReview['pullRequest'] {
+  return (
+    db
+      .prepare<[string], NonNullable<SessionResultReview['pullRequest']>>(`
+    SELECT w.number, w.head_sha AS headSha, w.url, w.needs AS reason
+    FROM pull_request_watches w JOIN work_sessions s ON s.id=w.session_id
+    WHERE w.session_id=? AND w.ended_at IS NULL AND s.review_pr_origin_json IS NULL
+  `)
+      .get(sessionId) ?? null
+  );
+}
 
 export interface PullRequestWatchContext {
   branch: string;
@@ -73,6 +88,7 @@ export interface PullRequestWatchContext {
 }
 
 interface Row {
+  comment_watch_json: string | null;
   session_id: string;
   branch: string;
   number: number;
@@ -104,7 +120,7 @@ export interface PullRequestWatcherDeps {
     entryId: string,
     reason: 'newer_push' | 'base_changed' | 'watch_ended',
   ): Promise<boolean>;
-  read(sessionId: string): Promise<void>;
+  read(sessionId: string): Promise<void | boolean>;
   branch(sessionId: string): Promise<string | null>;
   queued(sessionId: string): void;
 }
@@ -150,12 +166,45 @@ const watchState = (row: Row): PullRequestWatchState => ({
 
 export class PullRequestWatcher {
   private readonly deps: PullRequestWatcherDeps;
+  private readonly comments: CommentWatches;
   private cancelSweep: (() => void) | null = null;
   private closed = false;
   private readonly turns = new Map<string, Promise<void>>();
 
   constructor(deps: PullRequestWatcherDeps) {
     this.deps = deps;
+    this.comments = new CommentWatches(deps);
+  }
+
+  commentWatchStartedAt(sessionId: string, context: PullRequestWatchContext, number: number) {
+    const row = this.row(sessionId);
+    return row && row.number === number && sameCopy(row, context)
+      ? this.comments.startedAt(row)
+      : null;
+  }
+
+  commentHistory(session: WorkSession) {
+    return this.comments.read(session, this.row(session.sessionId));
+  }
+
+  setCommentWatch(session: WorkSession, number: number, enabled: boolean) {
+    return this.inTurn(session.sessionId, async () => {
+      const row = this.row(session.sessionId);
+      const latest = await this.deps.getSession(session.sessionId);
+      if (
+        !row ||
+        row.ended_at ||
+        row.number !== number ||
+        !latest ||
+        (enabled &&
+          (latest.archivedAt ||
+            latest.reviewPrOrigin ||
+            (await this.deps.branch(session.sessionId)) !== row.branch))
+      )
+        return null;
+      await this.comments.set(row, latest, enabled);
+      return this.commentHistory(latest);
+    });
   }
 
   observe(
@@ -164,13 +213,16 @@ export class PullRequestWatcher {
     prs: readonly WatchedPr[],
     source: 'screen' | 'server',
     chosen?: WatchedPr | null,
+    comments?: CommentRead,
   ): Promise<{ source: string; at: string } | undefined> {
-    return this.inTurn(sessionId, () => this.transition(sessionId, context, prs, source, chosen));
+    return this.inTurn(sessionId, () =>
+      this.transition(sessionId, context, prs, source, chosen, comments),
+    );
   }
 
   leave(sessionId: string, branch: string | null): Promise<void> {
     return this.inTurn(sessionId, async () => {
-      if ((await this.deps.branch(sessionId)) !== branch) return;
+      if ((await this.deps.branch(sessionId)) !== branch || this.closed) return;
       const row = this.row(sessionId);
       if (row && !row.ended_at && row.branch !== branch) await this.end(row, 'branch_changed');
     });
@@ -195,9 +247,10 @@ export class PullRequestWatcher {
     prs: readonly WatchedPr[],
     source: 'screen' | 'server',
     chosen?: WatchedPr | null,
+    comments?: CommentRead,
   ): Promise<{ source: string; at: string } | undefined> {
-    if ((await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
-    if ((await this.deps.branch(sessionId)) !== context.branch) return;
+    if (this.closed || (await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
+    if ((await this.deps.branch(sessionId)) !== context.branch || this.closed) return;
     const found = this.row(sessionId);
     const row = found && !found.ended_at ? found : null;
     const open = chosen === undefined ? (prs.find((pr) => pr.state === 'OPEN') ?? null) : chosen;
@@ -262,10 +315,11 @@ export class PullRequestWatcher {
         .run(open.url, associatedHead, remarksOf(open), remarksOf(open), reviewOf(open), sessionId);
       return;
     }
-    await this.evaluate(current, context, open);
+    await this.evaluate(current, context, open, comments);
   }
 
   private async retarget(row: Row, pr: WatchedPr, base: string): Promise<Row> {
+    await this.dismissComments(row, 'base_changed');
     await this.dropPending(row, 'base_changed');
     const baseline = evaluatePullRequestWatch(null, {
       headSha: pr.headRefOid,
@@ -290,8 +344,22 @@ export class PullRequestWatcher {
   }
 
   async onRunEnded(sessionId: string): Promise<void> {
-    if ((await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
-    return this.deps.read(sessionId).catch(() => {});
+    if (this.closed || (await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
+    return this.refresh(sessionId);
+  }
+
+  private async refresh(sessionId: string) {
+    if (this.closed) return;
+    const before = this.row(sessionId);
+    const startedAt = this.comments.startedAt(before);
+    const read = await this.deps.read(sessionId).catch(() => false);
+    if (read !== false || !startedAt || !before) return;
+    await this.inTurn(sessionId, async () => {
+      if (this.closed) return;
+      const current = this.row(sessionId);
+      if (current?.number === before.number && this.comments.startedAt(current) === startedAt)
+        this.comments.failed(current);
+    });
   }
 
   onPersonRequest(sessionId: string) {
@@ -302,28 +370,6 @@ export class PullRequestWatcher {
          WHERE session_id=?`,
       )
       .run(sessionId);
-  }
-
-  inboxItems(sessions: readonly WorkSession[]) {
-    const titles = new Map(
-      sessions
-        .filter((session) => !session.reviewPrOrigin)
-        .map((session) => [session.sessionId, session.title]),
-    );
-    const rows = this.deps.db
-      .prepare(
-        'SELECT session_id, number, needs FROM pull_request_watches WHERE needs IS NOT NULL AND ended_at IS NULL',
-      )
-      .all() as { session_id: string; number: number; needs: PullRequestNeed }[];
-    return rows
-      .filter((row) => titles.has(row.session_id))
-      .map((row) => ({
-        kind: 'pull_request' as const,
-        sessionId: row.session_id,
-        sessionTitle: titles.get(row.session_id) ?? '',
-        runId: null,
-        detail: `#${row.number} ${row.needs}`,
-      }));
   }
 
   watched(sessionId: string): { branch: string; number: number } | null {
@@ -432,11 +478,21 @@ export class PullRequestWatcher {
       .run(row.session_id, row.session_id, WAKE_LOG_KEPT);
   }
 
+  private async dismissComments(row: Row, reason: 'watch_ended' | 'base_changed') {
+    if (!row.comment_watch_json) return;
+    const session = await this.deps.getSession(row.session_id);
+    if (session) await this.comments.dismiss(row, session, reason, row.pending_entry);
+  }
+
   private async end(row: Row, reason: EndReason) {
+    await this.dismissComments(row, 'watch_ended');
     await this.dropPending(row, reason);
-    this.deps.db
-      .prepare('UPDATE pull_request_watches SET ended_at=?, needs=NULL WHERE session_id=?')
-      .run(this.deps.now(), row.session_id);
+    this.deps.db.transaction(() => {
+      this.comments.end(row, reason);
+      this.deps.db
+        .prepare('UPDATE pull_request_watches SET ended_at=?, needs=NULL WHERE session_id=?')
+        .run(this.deps.now(), row.session_id);
+    })();
   }
 
   private async dropPending(row: Row, reason: EndReason | 'base_changed') {
@@ -463,13 +519,20 @@ export class PullRequestWatcher {
       .run(row.session_id);
   }
 
-  private async evaluate(row: Row, context: PullRequestWatchContext, pr: WatchedPr) {
+  private async evaluate(
+    row: Row,
+    context: PullRequestWatchContext,
+    pr: WatchedPr,
+    comments?: CommentRead,
+  ) {
     const session = await this.deps.getSession(row.session_id);
     if (session?.reviewPrOrigin) return;
     if (!session || session.archivedAt) {
       await this.end(row, 'session_archived');
       return;
     }
+    if (pr.headRefOid !== row.head_sha)
+      await this.comments.dismiss(row, session, 'newer_push', row.pending_entry);
     let pending = row.pending_entry
       ? (session.entries.find((item) => item.entryId === row.pending_entry) ?? null)
       : null;
@@ -491,6 +554,7 @@ export class PullRequestWatcher {
       mergeable: pr.mergeable ?? 'UNKNOWN',
     };
     const report = evaluatePullRequestWatch(watchState(row), observation);
+    let batch = this.comments.inspect(row, pr, report.changes.length > 0, comments);
     let wakes = row.wakes;
     let pendingEntry = pending?.entryId ?? null;
     let needs = row.needs;
@@ -522,10 +586,16 @@ export class PullRequestWatcher {
           needs = 'no_start';
           this.record(row, pr.number, { ...seen, outcome: 'skipped', reason: 'no_start' });
         } else {
-          const saved = await this.deps.addEntry(row.session_id, entry);
-          // The watch moves on only once the wake is saved, so a failed save is tried again.
+          const saved = await this.deps.addEntry(
+            row.session_id,
+            batch ? attachRemarks(entry, batch) : entry,
+          );
           if (!saved.ok) return;
           pendingEntry = saved.session.entries.at(-1)?.entryId ?? null;
+          if (batch && pendingEntry) {
+            this.comments.finish(row, pr.headRefOid, batch, pendingEntry);
+            batch = null;
+          }
           wakes += 1;
           this.record(row, pr.number, {
             ...seen,
@@ -535,6 +605,23 @@ export class PullRequestWatcher {
           });
           this.deps.queued(row.session_id);
         }
+      }
+    }
+    if (batch) {
+      const entry = pullRequestWakeEntry(session, {
+        number: pr.number,
+        headSha: pr.headRefOid,
+        text: `Note from Corral, not from the person: review the attached feedback on pull request #${pr.number} (${pr.url}) in the context of the current task.`,
+      });
+      if (entry) {
+        const saved = await this.deps.addEntry(row.session_id, attachRemarks(entry, batch));
+        if (saved.ok) {
+          this.comments.finish(row, pr.headRefOid, batch, saved.session.entries.at(-1)!.entryId);
+          this.deps.queued(row.session_id);
+        }
+      } else {
+        needs = 'no_start';
+        this.comments.finish(row, pr.headRefOid, batch);
       }
     }
     const review = reviewOf(pr);
@@ -550,12 +637,6 @@ export class PullRequestWatcher {
         !sameCopy(current, context)
       )
         return;
-      const newAttention =
-        needs !== null &&
-        (needs !== current.needs ||
-          (review !== null && review !== current.review) ||
-          remarks > current.remarks_now ||
-          evaluatePullRequestWatch(watchState(current), observation).changes.length > 0);
       this.deps.db
         .prepare(
           `UPDATE pull_request_watches SET url=?, base=?, associated_head_sha=?, head_sha=?, failed_checks_json=?, conflicting=?,
@@ -575,8 +656,6 @@ export class PullRequestWatcher {
           needs,
           row.session_id,
         );
-      if (newAttention || (pendingEntry && pendingEntry !== current.pending_entry))
-        recordSessionTriageActivity(this.deps.db, row.session_id, 'pr_attention', this.deps.now());
     })();
   }
 
@@ -600,7 +679,7 @@ export class PullRequestWatcher {
         'SELECT session_id FROM pull_request_watches w JOIN work_sessions s ON s.id=w.session_id WHERE w.ended_at IS NULL AND s.review_pr_origin_json IS NULL',
       )
       .all() as { session_id: string }[];
-    for (const row of rows) await this.deps.read(row.session_id).catch(() => {});
+    for (const row of rows) await this.refresh(row.session_id);
     this.arm();
   }
 }

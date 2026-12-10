@@ -353,6 +353,69 @@ describe('ExecutionTranscript end marker', () => {
   });
 });
 
+describe('ExecutionTranscript of a cancelled execution', () => {
+  const cancelledMidRequest = async (received: string) => {
+    const { sessionStore, projectionWith } = await import('../src/stories/fixtures.tsx');
+    const event = (runSeq: number, type: string, payload: object) => ({
+      schemaVersion: '0.1',
+      eventId: `e${runSeq}`,
+      runId: 'run_cut',
+      runSeq,
+      recordedAt: '2026-11-10T00:00:00.000Z',
+      actor: { kind: 'runtime', id: 'runtime' },
+      causedByEventIds: [],
+      type,
+      payload,
+    });
+    const session = sessionStore({
+      runId: 'run_cut',
+      projection: projectionWith({
+        status: 'awaiting_user',
+        executionOrder: ['exec_a'],
+        executions: {
+          exec_a: {
+            executionId: 'exec_a',
+            nodeId: 'assistant',
+            status: 'cancelled',
+            modelCallIds: ['call_1'],
+          },
+        } as never,
+        modelCalls: {
+          call_1: { modelCallId: 'call_1', executionId: 'exec_a', finished: false },
+        } as never,
+      }),
+      events: [
+        event(1, 'model.request_prepared', {
+          executionId: 'exec_a',
+          modelCallId: 'call_1',
+          directiveIds: [],
+        }),
+        event(2, 'execution.settled', { executionId: 'exec_a', outcome: 'cancelled' }),
+      ] as never,
+      streams: received
+        ? { call_1: { text: received, next: 1, broken: false, completed: false } }
+        : {},
+    });
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ExecutionTranscript session={session} executionId="exec_a" />
+      </IntlProvider>,
+    );
+    return screen.getByRole('log');
+  };
+
+  it.each([
+    ['nothing received', ''],
+    ['part of a reply received', 'Half a sentence'],
+  ])('does not say the request it cut is still waiting or complete (%s)', async (_, received) => {
+    const log = await cancelledMidRequest(received);
+    expect(within(log).getByText(messages.Transcript.settled.cancelled)).toBeInTheDocument();
+    for (const word of ['waiting', 'streaming', 'emptyReply'] as const)
+      expect(within(log).queryByText(messages.Transcript[word])).toBeNull();
+    if (received) expect(within(log).getByText(received)).toBeInTheDocument();
+  });
+});
+
 describe('ExecutionTranscript external agent turns (request-inputs.md, acp-adapter.md)', () => {
   it('names the unobserved area and keeps unreported usage unreported, never zero', async () => {
     const { session, writer } = await collaborationRun();

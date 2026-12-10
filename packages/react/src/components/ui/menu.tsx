@@ -224,7 +224,14 @@ function MenuItem({
           {...sourceRow(element)}
           {...props}
           label={text}
-          render={props.render ?? element}
+          render={
+            props.render ??
+            (props['aria-describedby']
+              ? cloneElement(element as ReactElement<HTMLAttributes<HTMLDivElement>>, {
+                  'aria-describedby': props['aria-describedby'],
+                })
+              : element)
+          }
           className={(state) =>
             cn(
               sourceRow(element).className,

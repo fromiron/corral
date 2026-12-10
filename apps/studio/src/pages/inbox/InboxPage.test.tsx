@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
-import type { InboxItemView } from '@corral/client';
-import { type Receipt, RunEvent } from '@corral/contracts';
+import { type NeedsYouItem, type Receipt, RunEvent } from '@corral/contracts';
 import {
   emptyProjection,
   type ProjectSummary,
@@ -97,15 +96,23 @@ const ALPHA = project('alpha', 'Alpha');
 const BETA = project('beta', 'Beta');
 
 const item = (
-  kind: InboxItemView['kind'],
+  kind: NeedsYouItem['kind'],
   sessionId: string,
   sessionTitle: string,
-  extra: Partial<InboxItemView> = {},
-): InboxItemView => ({ kind, sessionId, sessionTitle, runId: null, detail: null, ...extra });
+  extra: Partial<NeedsYouItem> = {},
+): NeedsYouItem => ({
+  projectId: 'alpha',
+  kind,
+  sessionId,
+  sessionTitle,
+  runId: null,
+  detail: null,
+  ...extra,
+});
 const decisionA = item('decision', 's_a', 'Fix login', { runId: 'run_a' });
 const decisionB = item('decision', 's_b', 'Ship it', { runId: 'run_b' });
 const queuedC = item('queued', 's_c', 'Write docs', { detail: 'Private request body' });
-const checkD = item('check_failed', 's_d', 'Tidy tests', { detail: 'Types' });
+const writesD = item('uncertain_write', 's_d', 'Tidy tests', { detail: '3' });
 
 const runSummary = (runId: string, sessionId: string, startedAt: string): RunSummary => ({
   runId,
@@ -184,22 +191,31 @@ async function mount({
   projects = [ALPHA],
   inbox,
   runs = [],
-  executionOpened = async () => undefined,
   messages = en,
 }: {
   projects?: ProjectSummary[];
-  inbox: (projectId: string) => Promise<InboxItemView[]>;
+  inbox: (projectId: string) => Promise<NeedsYouItem[]>;
   runs?: RunSummary[];
-  executionOpened?: (runId: string, executionId: string) => Promise<void>;
   messages?: typeof en;
 }) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const stores = new Map<string, RunFixture>();
   const releases: string[] = [];
+  const perProject = vi.fn(inbox);
+  // The server's one global read: every project's items, each stamped with its project.
+  const allInbox = vi.fn(async () =>
+    (
+      await Promise.all(
+        projects.map(async ({ projectId }) =>
+          (await perProject(projectId)).map((listed) => ({ ...listed, projectId })),
+        ),
+      )
+    ).flat(),
+  );
   const services = {
     repository: { listProjects: vi.fn(async () => projects) },
     transport: { listRuns: vi.fn(async () => runs) },
-    workspaces: { inbox: vi.fn(inbox), executionOpened: vi.fn(executionOpened) },
+    workspaces: { inbox: perProject, allInbox },
     runFor: vi.fn((runId: string) => {
       let run = stores.get(runId);
       if (!run) {
@@ -287,7 +303,7 @@ it('shows each group as a titled list of project, session and run number, never 
   const name = (list: HTMLElement) =>
     document.getElementById(list.getAttribute('aria-labelledby') ?? '')?.textContent;
   // The first group is named by the state it holds.
-  expect(lists.map(name)).toEqual(['Waiting for you', 'Waiting & stopped']);
+  expect(lists.map(name)).toEqual(['Waiting for you', 'Queued requests']);
   expect(lists[0]?.textContent).toContain('Fix login');
   // The group already says a response is waiting: a decision's row names only its run.
   const decision = lists[0]?.querySelector('[role="listitem"]');
@@ -297,9 +313,9 @@ it('shows each group as a titled list of project, session and run number, never 
   );
   expect(lists[0]?.textContent).not.toContain('Response needed');
   expect(lists[0]?.textContent).toContain('Alpha');
-  // Other kinds keep their kind beside the run number.
+  // The group names a queued request, so its row adds no line of its own.
   expect(lists[1]?.textContent).toContain('Write docs');
-  expect(lists[1]?.textContent).toContain('Queued request');
+  expect(lists[1]?.querySelector('[data-slot="card-description"]')).toBeNull();
   expect(lists[1]?.textContent).toContain('Beta');
   expect(container.textContent).not.toContain('Private request body');
   // Rows open no run stores or subscriptions.
@@ -322,9 +338,7 @@ it('names a decision whose run number is not known by its session alone, never b
 it('names the project on each row only when the list spans more than one', async () => {
   const one = await mount({ inbox: async () => [decisionA, queuedC] });
   expect(one.container.querySelector('[role="list"]')?.textContent).not.toContain('Alpha');
-  expect(one.rowButton('Write docs')?.getAttribute('aria-label')).toBe(
-    'Write docs · Queued request',
-  );
+  expect(one.rowButton('Write docs')?.getAttribute('aria-label')).toBe('Write docs');
   const two = await mount({
     projects: [ALPHA, BETA],
     inbox: async (projectId) => (projectId === 'alpha' ? [decisionA] : [queuedC]),
@@ -336,9 +350,7 @@ it('names the project on each row only when the list spans more than one', async
   ]);
   // Narrow, the chosen item stands in the list's place and names its project as its row did.
   await two.click(two.rowButton('Write docs'));
-  expect(two.detail()?.querySelector('header p.lg\\:hidden')?.textContent).toBe(
-    'Queued request · Beta',
-  );
+  expect(two.detail()?.querySelector('header p.lg\\:hidden')?.textContent).toBe('Beta');
 });
 
 it('opens one run store for the selected decision only and releases it when the selection moves', async () => {
@@ -499,10 +511,10 @@ it('leaves the detail column empty until an item is chosen', async () => {
 });
 
 it('never brings back a handled item from a reply that was already on its way', async () => {
-  const replies: Deferred<InboxItemView[]>[] = [];
+  const replies: Deferred<NeedsYouItem[]>[] = [];
   const { stores, rowButton, detail, click, buttonIn, refocus } = await mount({
     inbox: () => {
-      const reply = deferred<InboxItemView[]>();
+      const reply = deferred<NeedsYouItem[]>();
       replies.push(reply);
       return reply.promise;
     },
@@ -521,76 +533,58 @@ it('never brings back a handled item from a reply that was already on its way', 
   });
   await flush();
   expect(rowButton('Fix login')).toBeUndefined();
-  expect(replies).toHaveLength(3);
+  // The read asked after the answer leaves once the earlier one is back.
+  expect(replies).toHaveLength(2);
   await act(async () => replies[1]?.resolve([decisionA, decisionB]));
   await flush();
   expect(rowButton('Fix login')).toBeUndefined();
   expect(rowButton('Ship it')).toBeDefined();
+  expect(replies).toHaveLength(3);
   await act(async () => replies[2]?.resolve([decisionB]));
   await flush();
   expect(rowButton('Fix login')).toBeUndefined();
   expect(rowButton('Ship it')).toBeDefined();
 });
 
-it('shows a failed project’s retry in its own place and keeps the other projects’ items', async () => {
-  let alphaFails = true;
-  const { container, services, rowButton, click, buttonIn } = await mount({
+it('says once that the list could not be read, keeps what it last read and clears on the next read', async () => {
+  let fails = false;
+  const { container, rowButton, refocus } = await mount({
     projects: [ALPHA, BETA],
     inbox: async (projectId) => {
-      if (projectId === 'beta') return [queuedC];
-      if (alphaFails) throw new Error('offline');
-      return [decisionA];
+      if (fails) throw new Error('offline');
+      return projectId === 'alpha' ? [decisionA] : [queuedC];
     },
   });
   expect(rowButton('Write docs')).toBeDefined();
+  fails = true;
+  await refocus();
   const alerts = [...container.querySelectorAll<HTMLElement>('[role="alert"]')];
   expect(alerts).toHaveLength(1);
-  expect(alerts[0]?.textContent).toContain('Alpha');
-  expect(alerts[0]?.textContent).not.toContain('Beta');
-  const betaReads = () =>
-    services.workspaces.inbox.mock.calls.filter(([projectId]) => projectId === 'beta').length;
-  const before = betaReads();
-  alphaFails = false;
-  await click(buttonIn(alerts[0] ?? null, 'Try again'));
-  expect(betaReads()).toBe(before);
+  expect(alerts[0]?.textContent).toBe(en.Sessions.reviewLoadFailed);
   expect(rowButton('Fix login')).toBeDefined();
   expect(rowButton('Write docs')).toBeDefined();
+  fails = false;
+  await refocus();
   expect(container.querySelector('[role="alert"]')).toBeNull();
 });
 
 it('names a non-decision item fully on its row, and its detail is only the way to its screen', async () => {
   const listed = [
-    checkD,
     item('uncertain_write', 's_w', 'Unsure writes', { detail: '3' }),
-    item('unreviewed', 's_u', 'Fresh writes', { detail: '1' }),
-    item('lsp_proposal', 's_l', 'Rename proposals', { detail: '2400' }),
-    item('integration', 's_i', 'Apply conflict', { detail: 'conflict' }),
-    item('integration', 's_j', 'Apply oddity', { detail: 'not_a_state' }),
     item('uncertain_write', 's_x', 'Garbled count', { detail: '2 files' }),
-    item('unreviewed', 's_z', 'Zero count', { detail: '0' }),
     item('uncertain_terminal', 's_t', 'Shell owner', { terminalId: 'pty_1' }),
-    item('recipe_stopped', 's_r', 'Recipe review', { runId: 'run_r', detail: 'attempt_limit' }),
-    item('pull_request', 's_p', 'Login review', { detail: '#12 review' }),
-    item('pull_request', 's_q', 'Login wakes', { detail: '#7 wakes_stopped' }),
-    item('pull_request', 's_o', 'Login oddity', { detail: '#7 not_a_need' }),
     queuedC,
   ];
   const { container, rowButton, detail, click } = await mount({ inbox: async () => listed });
-  /**
-   * The row's line under its title, and the chosen item's detail: its header and what else it
-   * holds. The item is named once, on its row: by the server's summary when there is one, else
-   * by its kind. The detail is its title and its one link, nothing the row already says; only
-   * narrow, where it stands in the list's place, its header carries the row's line.
-   */
   const shown = async (title: string) => {
     const row = rowButton(title)?.closest('[role="listitem"]');
     const line = row?.querySelector('[data-slot="card-description"]')?.textContent;
     await click(rowButton(title));
     const header = detail()?.querySelector('header');
     const narrow = [...(header?.querySelectorAll('p') ?? [])];
-    expect(narrow.map((p) => [p.textContent, p.classList.contains('lg:hidden')])).toEqual([
-      [line, true],
-    ]);
+    expect(narrow.map((p) => [p.textContent, p.classList.contains('lg:hidden')])).toEqual(
+      line ? [[line, true]] : [],
+    );
     const rest = [...(detail()?.children ?? [])]
       .filter((element) => element !== header && element.tagName !== 'BUTTON')
       .filter((element) => element.tagName !== 'A')
@@ -601,66 +595,25 @@ it('names a non-decision item fully on its row, and its detail is only the way t
     ]);
     return { line, header: header?.querySelector('h2')?.textContent, rest, links };
   };
-  // A failed check names the check and opens the session's Changes › Checks.
-  expect(await shown('Tidy tests')).toEqual({
-    line: 'Check failed: Types',
-    header: 'Tidy tests',
-    rest: [],
-    links: [['Open checks', '/sessions/s_d?panel=checks']],
-  });
-  expect(await shown('Unsure writes')).toMatchObject({
+  expect(await shown('Unsure writes')).toEqual({
     line: '3 file writes with unknown outcomes',
+    header: 'Unsure writes',
     rest: [],
     links: [['Open changes', '/sessions/s_w/review']],
   });
-  expect(await shown('Fresh writes')).toMatchObject({
-    line: '1 unreviewed file write',
-    rest: [],
-    links: [['Open changes', '/sessions/s_u/review']],
-  });
-  expect(await shown('Rename proposals')).toMatchObject({
-    line: '2,400 language server proposals',
-    rest: [],
-    links: [['Open changes', '/sessions/s_l/review']],
-  });
-  expect(await shown('Apply conflict')).toMatchObject({
-    line: 'Not applied: conflicts',
-    rest: [],
-    links: [['Open changes', '/sessions/s_i/review']],
-  });
-  // What the server says but the screen cannot name is left out rather than shown raw; the
-  // row then names the kind.
-  expect(await shown('Apply oddity')).toMatchObject({
-    line: 'Applying did not finish cleanly',
-    rest: [],
-  });
+  // A count the screen cannot read is left out rather than shown raw; the row names the kind.
   expect(await shown('Garbled count')).toMatchObject({
     line: 'File writes with unknown outcome',
     rest: [],
   });
-  expect(await shown('Zero count')).toMatchObject({ line: 'Unread file writes', rest: [] });
-  expect(container.textContent).not.toContain('not_a_state');
+  expect(container.textContent).not.toContain('2 files');
   expect(await shown('Shell owner')).toMatchObject({
     line: 'Terminal exit needs checking',
     rest: [],
     links: [['Open terminal', '/sessions/s_t?panel=terminal&terminal=pty_1']],
   });
-  expect(await shown('Recipe review')).toMatchObject({
-    line: 'Review stopped: Generation attempt limit reached',
-    rest: [],
-    links: [['Open run', '/sessions/s_r?panel=run&view=run&run=run_r']],
-  });
-  // A PR item names its number and what changed, and opens the session's Changes with the PR row.
-  expect(await shown('Login review')).toMatchObject({
-    line: 'PR #12: review changed',
-    rest: [],
-    links: [['Open pull request', '/sessions/s_p?panel=changes']],
-  });
-  expect(await shown('Login wakes')).toMatchObject({ line: 'PR #7: automatic wakes stopped' });
-  expect(await shown('Login oddity')).toMatchObject({ line: 'Pull request' });
-  // A queued request's body is never shown, in the row or the detail.
-  expect(await shown('Write docs')).toMatchObject({
-    line: 'Queued request',
+  expect(await shown('Write docs')).toEqual({
+    line: undefined,
     header: 'Write docs',
     rest: [],
     links: [['Open conversation', '/sessions/s_c']],
@@ -670,46 +623,87 @@ it('names a non-decision item fully on its row, and its detail is only the way t
 
 it('links a non-decision item to the exact screen a notification opens', async () => {
   const terminal = item('uncertain_terminal', 's_t', 'Shell owner', { terminalId: 'pty_1' });
-  const stopped = item('recipe_stopped', 's_r', 'Recipe review', {
-    runId: 'run_r',
-    detail: 'attempt_limit',
-  });
   const { services, rowButton, detail, click } = await mount({
-    inbox: async () => [checkD, terminal, stopped],
+    inbox: async () => [writesD, terminal, queuedC],
   });
   const source = {
     getSession: async () => ({ projectId: 'alpha', archivedAt: null }),
-    inbox: async () => [checkD, terminal, stopped],
+    inbox: async () => [writesD, terminal, queuedC],
   };
-  expect(rowButton('Recipe review')?.getAttribute('aria-label')).toBe(
-    'Recipe review · Review stopped: Generation attempt limit reached',
-  );
-  await click(rowButton('Recipe review'));
-  expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
-    await notificationDestination(stopped, source),
-  );
-  expect(detail()?.querySelector('a')?.textContent).toBe('Open run');
-  await click(rowButton('Tidy tests'));
-  expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
-    await notificationDestination(checkD, source),
-  );
+  for (const [title, listed] of [
+    ['Tidy tests', writesD],
+    ['Shell owner', terminal],
+    ['Write docs', queuedC],
+  ] as const) {
+    await click(rowButton(title));
+    expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
+      await notificationDestination(listed, source),
+    );
+  }
   await click(rowButton('Shell owner'));
-  expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
-    await notificationDestination(terminal, source),
-  );
   expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
     '/sessions/s_t?panel=terminal&terminal=pty_1',
   );
   expect(services.runFor).not.toHaveBeenCalled();
 });
 
+const pausedE = item('decision', 's_e', 'Hold the release', { runId: 'run_e', detail: 'paused' });
+
+it('names a paused run on its row and offers resuming it alone, keeping it until the receipt', async () => {
+  let listed = [pausedE, queuedC];
+  const { stores, rowButton, detail, click, buttonIn } = await mount({
+    runs: [runSummary('run_e', 's_e', '2026-11-10T00:00:00Z')],
+    inbox: async () => listed,
+  });
+  const row = rowButton('Hold the release')?.closest('[role="listitem"]');
+  expect(row?.querySelector('[data-slot="card-description"]')?.textContent).toBe('Paused · Run #1');
+  await click(rowButton('Hold the release'));
+  // Its run opens without the response area: resuming is done here.
+  expect(
+    [...(detail()?.querySelectorAll('a') ?? [])]
+      .find((link) => link.textContent === 'Open run')
+      ?.getAttribute('href'),
+  ).toBe('/sessions/s_e?panel=run&view=run&run=run_e');
+  const run = stores.get('run_e');
+  await act(async () =>
+    run?.store.setState({ projection: { ...emptyProjection('run_e'), status: 'paused' } }),
+  );
+  await flush();
+  expect(detail()?.textContent).not.toContain('Nothing waits on this run now.');
+  const resume = buttonIn(detail(), 'Resume run');
+  await click(resume);
+  expect(run?.sendCommand).toHaveBeenCalledOnce();
+  expect(JSON.stringify(run?.sendCommand.mock.calls[0])).toContain('"type":"resume"');
+  expect(resume?.disabled).toBe(true);
+  expect(rowButton('Hold the release')).toBeDefined();
+  listed = [queuedC];
+  await act(async () => {
+    run?.store.setState({ projection: { ...emptyProjection('run_e'), status: 'running' } });
+    run?.sent[0]?.resolve(applied('run_e'));
+  });
+  await flush();
+  expect(rowButton('Hold the release')).toBeUndefined();
+  expect(document.activeElement).toBe(rowButton('Write docs'));
+});
+
+it('names a paused run in Korean too', async () => {
+  const { container } = await mount({
+    runs: [runSummary('run_e', 's_e', '2026-11-10T00:00:00Z')],
+    inbox: async () => [pausedE],
+    messages: ko,
+  });
+  expect(container.querySelector('[data-slot="card-description"]')?.textContent).toBe(
+    `${ko.Presence.state.paused} · ${ko.Workbench.runNumber.replace('{number}', '1')}`,
+  );
+});
+
 it('says a selected item was handled when a refresh drops it, without choosing another', async () => {
-  let listed = [queuedC, checkD];
+  let listed = [queuedC, writesD];
   const { container, rowButton, detail, click, refocus } = await mount({
     inbox: async () => listed,
   });
   await click(rowButton('Write docs'));
-  listed = [checkD];
+  listed = [writesD];
   await refocus();
   expect(rowButton('Write docs')).toBeUndefined();
   expect(detail()?.textContent).toContain('This item was handled.');
@@ -717,7 +711,7 @@ it('says a selected item was handled when a refresh drops it, without choosing a
 });
 
 /** The address key of one listed item, as the page writes it. */
-const keyOf = (projectId: string, items: InboxItemView[], index = 0) =>
+const keyOf = (projectId: string, items: NeedsYouItem[], index = 0) =>
   inboxEntries(projectId, items)[index]?.key ?? '';
 /** A navigate that moves the address the page reads on its next render, as the router does. */
 const addressNavigate = () =>
@@ -777,17 +771,17 @@ it('clears an unknown or handled item from the address quietly and says it was h
   const navigate = addressNavigate();
   fixture.navigate = navigate as (...args: unknown[]) => void;
   fixture.search = { item: keyOf('alpha', [item('queued', 's_gone', 'Gone')]) };
-  const replies: Deferred<InboxItemView[]>[] = [];
+  const replies: Deferred<NeedsYouItem[]>[] = [];
   const { container, detail } = await mount({
     inbox: () => {
-      const reply = deferred<InboxItemView[]>();
+      const reply = deferred<NeedsYouItem[]>();
       replies.push(reply);
       return reply.promise;
     },
   });
   // Nothing is decided before the list is read.
   expect(navigate).not.toHaveBeenCalled();
-  await act(async () => replies[0]?.resolve([checkD]));
+  await act(async () => replies[0]?.resolve([writesD]));
   await flush();
   expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/inbox', search: {}, replace: true });
   expect(detail()?.textContent).toContain('This item was handled.');
@@ -796,10 +790,10 @@ it('clears an unknown or handled item from the address quietly and says it was h
 });
 
 it('says the list is loading until the first read settles, and not on later reads', async () => {
-  const replies: Deferred<InboxItemView[]>[] = [];
+  const replies: Deferred<NeedsYouItem[]>[] = [];
   const { container, refocus } = await mount({
     inbox: () => {
-      const reply = deferred<InboxItemView[]>();
+      const reply = deferred<NeedsYouItem[]>();
       replies.push(reply);
       return reply.promise;
     },
@@ -819,18 +813,19 @@ it('says the list is loading until the first read settles, and not on later read
   expect(loading()).toBeUndefined();
 });
 
-it('shows the empty state and asks again only when the window regains focus', async () => {
+it('reads the list again every five seconds, as the Needs you badge does', async () => {
   vi.useFakeTimers();
-  const { container, services, refocus } = await mount({ inbox: async () => [] });
+  const { container, services } = await mount({ inbox: async () => [] });
   expect(container.textContent).toContain('All quiet in the Corral');
-  const reads = services.workspaces.inbox.mock.calls.length;
-  expect(reads).toBe(1);
+  expect(services.workspaces.allInbox).toHaveBeenCalledTimes(1);
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(4_999);
   });
-  expect(services.workspaces.inbox).toHaveBeenCalledTimes(reads);
-  await refocus();
-  expect(services.workspaces.inbox).toHaveBeenCalledTimes(reads + 1);
+  expect(services.workspaces.allInbox).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  expect(services.workspaces.allInbox).toHaveBeenCalledTimes(2);
 });
 
 // A decision's detail is the run's one response area, as the conversation's needed-now tray draws
@@ -1261,105 +1256,4 @@ it('moves focus between an extension’s request and an approval waiting on the 
   await flush();
   await frames();
   expect(document.activeElement).toBe(inputOf(second.requestId));
-});
-
-const adviceV = item('advice', 's_v', 'Compare sources', {
-  runId: 'run_v',
-  executionId: 'exec_v',
-  severity: 'concern',
-  detail: 'The answer cites one source where the brief asks for two.',
-});
-const adviceW = item('advice', 's_w', 'Rewrite intro', {
-  runId: 'run_w',
-  executionId: 'exec_w',
-  severity: 'blocker',
-  detail: '<img src=x onerror="alert(1)"> keeps the old API',
-});
-
-it('lists an advice in the review group by its severity name and its first line, as text', async () => {
-  const { container } = await mount({
-    runs: [runSummary('run_v', 's_v', '2026-11-10T00:00:00Z')],
-    inbox: async () => [adviceV, adviceW, checkD],
-  });
-  const lists = [...container.querySelectorAll<HTMLElement>('[role="list"]')];
-  expect(lists).toHaveLength(1);
-  const heading = document.getElementById(lists[0]?.getAttribute('aria-labelledby') ?? '');
-  expect(heading?.textContent).toBe('Review');
-  // The group's count holds the advice with the other review items.
-  expect(heading?.parentElement?.textContent).toBe('Review3');
-  const line = (title: string) =>
-    [...(lists[0]?.querySelectorAll('[role="listitem"]') ?? [])]
-      .find((row) => row.textContent?.includes(title))
-      ?.querySelector('[data-slot="card-description"]')?.textContent;
-  expect(line('Compare sources')).toBe(
-    'Concern · The answer cites one source where the brief asks for two. · Run #1',
-  );
-  expect(line('Rewrite intro')).toBe('Blocker · <img src=x onerror="alert(1)"> keeps the old API');
-  // The advice is read as text: nothing in it becomes markup.
-  expect(container.querySelector('img')).toBeNull();
-});
-
-it('names a severity by its Korean name too', async () => {
-  const { container } = await mount({ inbox: async () => [adviceV, adviceW], messages: ko });
-  const lines = [...container.querySelectorAll('[data-slot="card-description"]')].map(
-    (line) => line.textContent?.split(' · ')[0],
-  );
-  expect(lines).toEqual(['우려', '중단 권고']);
-});
-
-it('opens an advice’s execution row where a notification would, and only goes there', async () => {
-  const { services, rowButton, detail, click } = await mount({
-    inbox: async () => [adviceV, checkD],
-  });
-  await click(rowButton('Compare sources'));
-  const link = detail()?.querySelector('a');
-  expect([link?.textContent, link?.getAttribute('href')]).toEqual([
-    'Open advice',
-    '/sessions/s_v?advice=run_v',
-  ]);
-  // The link leads where a notification would.
-  expect(link?.getAttribute('href')).toBe(
-    await notificationDestination(adviceV, {
-      getSession: async () => ({ projectId: 'alpha', archivedAt: null }),
-      inbox: async () => [adviceV],
-    }),
-  );
-  link?.addEventListener('click', (event) => event.preventDefault());
-  await click(link);
-  // Going there is not reading it: the server is told only where the advice is read.
-  expect(services.workspaces.executionOpened).not.toHaveBeenCalled();
-  expect(rowButton('Compare sources')).toBeDefined();
-});
-
-it('names an advice by its severity when its first line is empty', async () => {
-  const { container } = await mount({
-    runs: [runSummary('run_v', 's_v', '2026-11-10T00:00:00Z')],
-    inbox: async () => [{ ...adviceV, detail: null }],
-  });
-  expect(container.querySelector('[data-slot="card-description"]')?.textContent).toBe(
-    'Concern · Run #1',
-  );
-});
-
-it('isolates an advice’s first line, so a direction mark in it cannot turn the row around', async () => {
-  const rtl = '\u202Eecivda desrever\u202C';
-  const { container } = await mount({ inbox: async () => [{ ...adviceV, detail: rtl }] });
-  const line = container.querySelector('[data-slot="card-description"]');
-  expect(line?.textContent).toBe(`Concern · ${rtl}`);
-  expect(line?.querySelector('bdi')?.textContent).toBe(rtl);
-});
-
-it('shows a severity this version has no name for as it was recorded', async () => {
-  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    const { container } = await mount({
-      inbox: async () => [{ ...adviceV, severity: 'critical' as never }],
-    });
-    expect(container.querySelector('[data-slot="card-description"]')?.textContent).toBe(
-      'critical · The answer cites one source where the brief asks for two.',
-    );
-    expect(errors).not.toHaveBeenCalled();
-  } finally {
-    errors.mockRestore();
-  }
 });

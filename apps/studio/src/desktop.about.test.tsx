@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { readBundledNotices } from '../../desktop/src/notices.ts';
 import { DesktopAbout } from './desktop.tsx';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -43,10 +47,11 @@ it('writes the version once: the row’s name, then the version or the developme
   });
 });
 
-async function desktopAbout(updates: boolean) {
+async function desktopAbout(updates: boolean, bridge = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.resetModules();
   vi.stubGlobal('corralDesktop', {
+    ...bridge,
     info: async () => ({
       version: '0.0.1-alpha.1',
       platform: 'linux',
@@ -56,6 +61,7 @@ async function desktopAbout(updates: boolean) {
       workspace: '/data/workspaces/default',
       node: '26.13.1',
       updates,
+      cliPath: null,
     }),
   });
   const { DesktopAbout: About } = await import('./desktop.tsx');
@@ -73,10 +79,50 @@ async function desktopAbout(updates: boolean) {
       </IntlProvider>,
     ),
   );
-  return container.textContent ?? '';
+  return container;
 }
 
 it('says under the version that a build without an update channel is updated by hand', async () => {
-  expect(await desktopAbout(false)).toContain(messages.Desktop.manualUpdates);
-  expect(await desktopAbout(true)).not.toContain(messages.Desktop.manualUpdates);
+  expect((await desktopAbout(false)).textContent).toContain(messages.Desktop.manualUpdates);
+  expect((await desktopAbout(true)).textContent).not.toContain(messages.Desktop.manualUpdates);
+});
+
+it('reads a distributed license as text inside About', async () => {
+  const text = 'Distribution notice\n<em>verbatim</em>';
+  const dir = await mkdtemp(join(tmpdir(), 'corral-notices-'));
+  cleanup.push(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'Node-LICENSE'), text);
+  const notices = await readBundledNotices(dir);
+  const container = await desktopAbout(false, { notices: async () => notices });
+  const open = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'View open-source notices',
+  );
+  expect(open).toBeDefined();
+  await act(async () => open?.click());
+  expect(container.textContent).toContain('Node-LICENSE');
+  expect(container.querySelector('pre')?.textContent).toBe(text);
+  expect(container.querySelector('pre em')).toBeNull();
+});
+
+it('shows where the CLI was linked, the PATH edit and the undo action', async () => {
+  const receipt = {
+    status: 'installed',
+    command: '/home/person/.local/bin/corral',
+    target: '/bundle/bin/corral',
+    pathChange: '/home/person/.zshrc',
+  };
+  const setCliPath = vi.fn(async (action: string) => ({
+    ...receipt,
+    status: action === 'install' ? 'installed' : 'removed',
+  }));
+  const container = await desktopAbout(false, { setCliPath });
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((item) => item.textContent === label);
+  expect(button('Add to PATH')).toBeDefined();
+  await act(async () => button('Add to PATH')?.click());
+  for (const path of [receipt.command, receipt.target, receipt.pathChange])
+    expect(container.textContent).toContain(path);
+  await act(async () => button('Remove from PATH')?.click());
+  expect(setCliPath.mock.calls).toEqual([['install'], ['remove']]);
+  expect(button('Add to PATH')).toBeDefined();
 });

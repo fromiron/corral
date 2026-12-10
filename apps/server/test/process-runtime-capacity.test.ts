@@ -1,8 +1,10 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ToolRefusal } from '@corral/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as processGroup from '../src/files/process-group.ts';
+import * as owned from '../src/processes/owned-process.ts';
 import {
   CommandCapacityError,
   CommandRuntime,
@@ -46,6 +48,46 @@ afterEach(async () => {
 });
 
 describe('command process capacity', () => {
+  it.each(['commit-failure', 'cancelled', 'capacity'] as const)(
+    'settles a %s at the actual process boundary without starting a process',
+    async (scenario) => {
+      const runtime = new CommandRuntime();
+      runtimes.push(runtime);
+      const cancellation = live();
+      let grants = 0;
+      const spawn = vi.spyOn(owned, 'spawnOwnedProcess').mockImplementation(() => {
+        expect(grants).toBe(1);
+        throw new owned.HostProcessCapacityError();
+      });
+      const service = runtime.startService(
+        input(await directory(), 'effect'),
+        cancellation,
+        undefined,
+        undefined,
+        () => {
+          if (scenario === 'commit-failure')
+            throw new ToolRefusal('STORAGE_UNAVAILABLE', 'grant not committed');
+          grants++;
+          if (scenario === 'cancelled') cancellation.aborted = true;
+        },
+      );
+      const completion =
+        scenario === 'commit-failure'
+          ? expect(service.completion).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' })
+          : expect(service.completion).resolves.toMatchObject({
+              state: scenario === 'capacity' ? 'failed' : 'cancelled',
+              exitCode: null,
+              cleanupConfirmed: true,
+              ...(scenario === 'capacity'
+                ? { output: { text: expect.stringMatching(/capacity|active processes/i) } }
+                : {}),
+            });
+      await completion;
+      expect(await service.started).toBe(false);
+      expect(grants).toBe(scenario === 'commit-failure' ? 0 : 1);
+      expect(spawn).toHaveBeenCalledTimes(scenario === 'capacity' ? 1 : 0);
+    },
+  );
   it('reserves all twelve slots during startup, deduplicates, and admits another process only after confirmed cleanup', async () => {
     const runtime = new CommandRuntime();
     runtimes.push(runtime);

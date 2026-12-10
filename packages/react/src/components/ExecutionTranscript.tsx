@@ -10,6 +10,8 @@ import {
 } from '../run/advisor.ts';
 import { criteriaVersions } from '../run/criteria.ts';
 import { useRunDisplay } from '../run/display.tsx';
+import type { PresenceTone } from '../run/presence.ts';
+import { statusPresence } from '../run/projectionPresence.ts';
 import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
@@ -20,9 +22,10 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
-  Badge,
+  AgentStatusIcon,
   Button,
   ChatMessage,
+  cn,
   fontWeights,
   type ToolCall,
   ToolCallGroup,
@@ -31,6 +34,7 @@ import {
 import { ExternalTurns, type ReadSkillBody, RequestLine } from './RequestInputs.tsx';
 import { ReviewVersion } from './ReviewVersion.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
+import { useToolBasis } from './ToolBasis.tsx';
 
 /**
  * One execution as a conversation (roadmap UX-A3): what it was asked, what it replied while it
@@ -213,6 +217,14 @@ const toolStatus: Record<ToolEntry['status'], ToolCall['status']> = {
   cancelled: 'stopped',
 };
 
+const SETTLED_TEXT: Record<PresenceTone, string> = {
+  neutral: 'text-muted-foreground',
+  active: 'text-muted-foreground',
+  success: 'text-success',
+  warning: 'text-warning',
+  danger: 'text-danger',
+};
+
 type ActivityState = { status: 'waiting' | 'stopped'; label: string };
 
 /** The kit tool-call labels in this locale. */
@@ -248,62 +260,66 @@ function useToolCalls(
   tools: ToolEntry[],
   onOpenArtifact: ((id: string) => void) | undefined,
   activityState: ActivityState | undefined,
+  ownBasis = true,
 ): ToolCall[] {
   const t = useTranslations('Transcript');
-  return tools.map((tool) => ({
-    id: tool.toolCallId,
-    name: tool.name,
-    status: activityState && unfinished(tool) ? activityState.status : toolStatus[tool.status],
-    statusLabel:
-      activityState && unfinished(tool)
-        ? activityState.label
-        : // A call that passed on an approval for the run says so after its state.
-          [t(`tool.${tool.status}`), tool.allowedForRun ? t('allowedForRun') : null]
-            .filter(Boolean)
-            .join(' · '),
-    args: tool.args,
-    ...(tool.modeAuthorization
-      ? {
-          badge: <Badge color="gray">{t('allowedByMode')}</Badge>,
-          detailContent: (
-            <pre className="whitespace-pre-wrap break-all">
-              {JSON.stringify(tool.modeAuthorization, null, 2)}
-            </pre>
-          ),
-        }
-      : {}),
-    ...(tool.detail ? { error: tool.detail } : {}),
-    ...(tool.resultRef
-      ? {
-          resultContent:
-            tool.resultRef.startsWith('artv_') && onOpenArtifact ? (
-              <Button
-                variant="ghost"
-                onClick={() => onOpenArtifact(tool.resultRef as string)}
-                className="font-mono"
-              >
-                {tool.resultRef}
-              </Button>
-            ) : (
-              <code className="font-mono text-caption">{tool.resultRef}</code>
-            ),
-        }
-      : {}),
-  }));
+  const basis = useToolBasis();
+  return tools.map((tool) => {
+    const detailContent = ownBasis ? basis.detail(tool) : null;
+    const ended = tool.status === 'blocked' || tool.status === 'failed';
+    const declined = tool.status === 'blocked' && tool.detail === 'approval_declined';
+    return {
+      id: tool.toolCallId,
+      name: tool.name,
+      status:
+        activityState && unfinished(tool)
+          ? activityState.status
+          : declined
+            ? 'stopped'
+            : toolStatus[tool.status],
+      statusLabel:
+        activityState && unfinished(tool) && !tool.asking
+          ? activityState.label
+          : ownBasis || declined
+            ? basis.status(tool, t(`tool.${tool.status}`))
+            : t(`tool.${tool.status}`),
+      args: tool.args,
+      ...(detailContent ? { detailContent } : {}),
+      ...(ended ? { error: basis.saysWhy(tool) ? null : t('toolReason.other') } : {}),
+      ...(tool.resultRef
+        ? {
+            resultContent:
+              tool.resultRef.startsWith('artv_') && onOpenArtifact ? (
+                <Button
+                  variant="ghost"
+                  onClick={() => onOpenArtifact(tool.resultRef as string)}
+                  className="font-mono"
+                >
+                  {tool.resultRef}
+                </Button>
+              ) : (
+                <code className="font-mono text-caption">{tool.resultRef}</code>
+              ),
+          }
+        : {}),
+    };
+  });
 }
 
 export function ExecutionToolGroup({
   tools,
   onOpenArtifact,
   activityState,
+  ownBasis = true,
 }: {
   tools: ToolEntry[];
   onOpenArtifact?: (id: string) => void;
   /** Current owner state for unfinished calls; finished/error observations stay unchanged. */
   activityState?: ActivityState;
+  ownBasis?: boolean;
 }) {
   const labels = useToolLabels();
-  const calls = useToolCalls(tools, onOpenArtifact, activityState);
+  const calls = useToolCalls(tools, onOpenArtifact, activityState, ownBasis);
   return (
     <ToolCallGroup
       calls={calls}
@@ -435,18 +451,23 @@ function Entry({
           )}
         </p>
       );
-    case 'settled':
+    case 'settled': {
       // The host's cause line above already says this execution failed: no second "Failed".
       if (failureShown && entry.outcome === 'failed') return null;
+      const state = statusPresence(entry.outcome);
       return (
-        <div
-          className={`text-center text-caption ${entry.outcome === 'succeeded' ? 'text-success' : 'text-danger'}`}
-        >
-          {t(`settled.${entry.outcome}`)}
+        <div className={cn('text-center text-caption', SETTLED_TEXT[state?.tone ?? 'neutral'])}>
+          <span className="inline-flex items-center gap-1">
+            {state?.glyph ? (
+              <AgentStatusIcon status={state.glyph} size={11} colored={false} />
+            ) : null}
+            {t(`settled.${entry.outcome}`)}
+          </span>
           {entry.error ? (
             <FailureNotice message={entry.error} cancelled={entry.outcome === 'cancelled'} />
           ) : null}
         </div>
       );
+    }
   }
 }

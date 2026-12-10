@@ -243,6 +243,7 @@ export function ApprovalPanel({
         (a) =>
           a.status === 'approved' &&
           a.reason !== 'allowed_for_run' &&
+          a.reason !== 'allowed_for_conversation' &&
           a.tool?.purpose !== 'secret' &&
           !skip?.(a),
       ),
@@ -399,6 +400,10 @@ export function ApprovalPanel({
               nodes?.find((node) => node.id === approval.nodeId)?.label ?? approval.nodeId ?? '',
           });
   const toolLabel = (name: string) => (tTurn.has(`tool.${name}`) ? tTurn(`tool.${name}`) : name);
+  const refusalText = (error: NonNullable<Receipt['error']>) =>
+    t.has(`refusedAs.${error.code}`)
+      ? t(`refusedAs.${error.code}`)
+      : t('refused', { message: error.message });
   /** A decision already made, in words: the limit, the call or check, or the version. */
   const doneText = (approval: ApprovalView) => {
     if (approval.joinWorktrees && approval.routeId)
@@ -412,7 +417,14 @@ export function ApprovalPanel({
         : name
           ? toolLabel(name)
           : t('toolHeading');
-      return t(approval.scope === 'run' ? 'doneToolRun' : 'doneTool', { call });
+      return t(
+        approval.scope === 'conversation'
+          ? 'doneToolConversation'
+          : approval.scope === 'run'
+            ? 'doneToolRun'
+            : 'doneTool',
+        { call },
+      );
     }
     if (approval.tool) {
       const name = checkPlans[approval.tool.bodyRef]?.name;
@@ -448,7 +460,7 @@ export function ApprovalPanel({
   const decide = async (
     approvalId: string,
     decision: 'approve' | 'reject',
-    options?: { routeId?: string; scope?: 'run' },
+    options?: { routeId?: string; scope?: 'conversation' },
   ) => {
     // Focus in this decision's card is handed on when the card leaves.
     handoff.current = document.activeElement?.closest(`[data-approval="${approvalId}"]`)
@@ -495,17 +507,16 @@ export function ApprovalPanel({
             ? t('limit.reject')
             : t(`rejectAs.${approval.kind}`)}
       </Button>
-      {approval.tool?.purpose === 'tool' ? (
-        // The same call again needs no answer until the run ends; a command is matched by its
-        // launch, so it reaches past the run's file changes, and any other change asks again.
+      {approval.tool?.purpose === 'tool' &&
+      approval.tool.allowScopes?.some((scope) => scope === 'conversation') ? (
         <Button
           variant="secondary"
-          data-approval-action="run"
+          data-approval-action="conversation"
           disabled={busy || !toolPlans[approval.tool.bodyRef]}
-          title={t(approval.tool.grantFingerprint ? 'toolRunCommand' : 'toolRun')}
-          onClick={() => void decide(approval.approvalId, 'approve', { scope: 'run' })}
+          title={t(approval.tool.grantFingerprint ? 'toolConversationCommand' : 'toolConversation')}
+          onClick={() => void decide(approval.approvalId, 'approve', { scope: 'conversation' })}
         >
-          {t('approveToolRun')}
+          {t('approveToolConversation')}
         </Button>
       ) : null}
       <Button
@@ -682,8 +693,8 @@ export function ApprovalPanel({
               }
             />
             {refused?.error ? (
-              <Banner role="alert" status="error" className="mx-3 mb-3">
-                <BannerTitle>{t('refused', { message: refused.error.message })}</BannerTitle>
+              <Banner role="alert" status="error" className="mx-3 mb-3 w-auto">
+                <BannerTitle>{refusalText(refused.error)}</BannerTitle>
               </Banner>
             ) : null}
           </AgentCard>
@@ -729,7 +740,14 @@ export function ApprovalPanel({
             )}
             <div className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}>
               {approval.tool?.purpose === 'tool' ? (
-                <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
+                <>
+                  <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
+                  {approval.tool.restorePointUnavailable ? (
+                    <p data-no-restore-point="" className="text-warning">
+                      {t(`noRestorePoint.${approval.tool.restorePointUnavailable}`)}
+                    </p>
+                  ) : null}
+                </>
               ) : approval.tool ? (
                 <div className="flex min-w-0 flex-col gap-1">
                   {checkPlans[approval.tool.bodyRef] ? (
@@ -821,8 +839,8 @@ export function ApprovalPanel({
               </div>
             )}
             {refused?.error ? (
-              <Banner role="alert" status="error" className="mx-3 mb-3">
-                <BannerTitle>{t('refused', { message: refused.error.message })}</BannerTitle>
+              <Banner role="alert" status="error" className="mx-3 mb-3 w-auto">
+                <BannerTitle>{refusalText(refused.error)}</BannerTitle>
               </Banner>
             ) : null}
           </AgentCard>
@@ -973,8 +991,18 @@ function permissionSummary(
           <dt className="text-muted-foreground">{t('toolSummary.shell')}</dt>
           <dd>{shellNames[command.shellId]}</dd>
           <dt className="text-muted-foreground">{t('toolSummary.workingDirectory')}</dt>
-          <dd className="break-words font-mono">
-            {command.cwd === '.' ? t('toolSummary.workingCopyRoot') : command.cwd}
+          <dd className="break-words">
+            {command.workspaceKind === 'project_folder'
+              ? t('toolSummary.sourceFolder')
+              : command.cwd === '.'
+                ? t('toolSummary.workingCopyRoot')
+                : null}
+            {command.cwd === '.' ? null : (
+              <>
+                {command.workspaceKind === 'project_folder' ? ' · ' : null}
+                <span className="font-mono">{command.cwd}</span>
+              </>
+            )}
           </dd>
           <dt className="text-muted-foreground">{t('toolSummary.mode')}</dt>
           <dd>

@@ -1,6 +1,22 @@
 import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 
+export function compactRefusal(reason?: string) {
+  switch (reason) {
+    case 'compact_idle':
+      return 'compactNoExecution';
+    case 'stale_attempt':
+    case 'stale_revision':
+      return 'compactChanged';
+    case 'compact_unavailable':
+      return 'compactUnsupported';
+    case 'compact_pending':
+      return 'compactPending';
+    default:
+      return 'compactUnavailable';
+  }
+}
+
 export type CompactReason =
   | 'compactNoExecution'
   | 'compactNotLive'

@@ -223,3 +223,33 @@ it('a session without a working copy does not read deployments until a copy is c
   expect(fixture.api.deployments).toHaveBeenCalledExactlyOnceWith('session');
   expect(f.button('review')).toBeDefined();
 });
+
+it('reads an unsettled deployment again every five seconds and stops once it settles, even uncertain', async () => {
+  vi.useFakeTimers();
+  cleanups.push(async () => {
+    vi.useRealTimers();
+  });
+  const running = { ...receipt, state: 'running', phase: 'deploy', exitCode: null };
+  let now: typeof receipt | typeof running = running;
+  const deployment = vi.fn(async () => now);
+  const f = await mount({
+    deployments: vi.fn(async () => ({ profiles: [profile], deployments: [running] })),
+    deployment,
+  });
+  await act(async () => {});
+  expect(f.container.textContent).toContain('state.running');
+  const reads = deployment.mock.calls.length;
+  now = { ...receipt, updatedAt: '2026-10-23T00:01:00Z' };
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_000);
+  });
+  expect(deployment.mock.calls.length).toBe(reads + 1);
+  expect(f.container.textContent).toContain('state.uncertain');
+  expect(f.container.textContent).not.toContain('state.running');
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+  });
+  expect(deployment.mock.calls.length).toBe(reads + 1);
+  // The provider check is still the person's to press.
+  expect(fixture.api.checkDeployment).not.toHaveBeenCalled();
+});

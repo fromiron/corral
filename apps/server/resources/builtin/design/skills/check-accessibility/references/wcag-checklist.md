@@ -31,6 +31,13 @@ Use the official WCAG 2.2 Quick Reference for full criteria and techniques.
 - Large text: at least 3:1.
 - Record actual colors and measurement method.
 
+### 1.4.4 Resize Text — AA
+
+- Text can be resized up to 200% without assistive technology and without
+  loss of content or functionality; captions and images of text are excepted.
+- Test with browser zoom or a larger default text size, and check controls,
+  fixed-height containers, and truncated labels as well as body copy.
+
 ### 1.4.10 Reflow — AA
 
 - Content remains usable without loss or two-dimensional scrolling at the
@@ -48,6 +55,17 @@ Use the official WCAG 2.2 Quick Reference for full criteria and techniques.
 - Treat this as a resilience test, not a prescription for the design's default
   letter spacing or line height. Evaluate default typography with the actual
   font, fallback, script, language, size, weight, role, and rendered evidence.
+
+### 1.4.13 Content on Hover or Focus — AA
+
+- Tooltips, popovers, and other content that appears on hover or focus can be
+  dismissed without moving the pointer or focus, such as with Escape, unless
+  it reports an input error or covers no other content.
+- The pointer can move onto the new content without it disappearing.
+- The content stays visible until it is dismissed, hover or focus leaves, or
+  it is no longer valid.
+- Content controlled by the user agent, such as a native `title` tooltip, is
+  excepted.
 
 ## Operable
 
@@ -73,6 +91,12 @@ Use the official WCAG 2.2 Quick Reference for full criteria and techniques.
 
 - Repeated blocks can be bypassed where applicable.
 
+### 2.4.2 Page Titled — A
+
+- Each page has a title that describes its topic or purpose.
+- Where a single-page application presents distinct views, check that the
+  title follows the view.
+
 ### 2.4.3 Focus Order — A
 
 - Focus order preserves meaning and operability.
@@ -94,6 +118,18 @@ Use the official WCAG 2.2 Quick Reference for full criteria and techniques.
 - Focused components are not entirely hidden by sticky headers, overlays, or
   authored content.
 
+### 2.5.1 Pointer Gestures — A
+
+- Functions that use multipoint or path-based gestures, such as pinch or
+  swipe, can also be operated with a single pointer without a path, unless the
+  gesture is essential.
+
+### 2.5.2 Pointer Cancellation — A
+
+- A single-pointer function does not complete on the down-event, or it can be
+  aborted or undone, or the up-event reverses it, unless completing on the
+  down-event is essential.
+
 ### 2.5.3 Label in Name — A
 
 - Visible control text is included in the accessible name.
@@ -108,10 +144,36 @@ Use the official WCAG 2.2 Quick Reference for full criteria and techniques.
 
 ## Understandable
 
-### 3.2 Consistency
+### 3.1.1 Language of Page — A
 
-- Simplification does not make navigation or control identification
-  inconsistent.
+- The page's default human language is programmatically determinable, usually
+  through `lang` on the `html` element.
+- Screen readers use the page language to choose a voice, whatever the
+  language.
+- For `ko` and `ja` content, the language also lets browsers choose fonts and
+  glyph forms suited to the locale for shared Han characters.
+
+### 3.1.2 Language of Parts — AA
+
+- Passages in another language carry their own `lang`, except proper names,
+  technical terms, words of indeterminate language, and words that have
+  become part of the surrounding language.
+
+### 3.2.3 Consistent Navigation — AA
+
+- Navigation repeated across pages keeps the same relative order unless the
+  user changes it; simplification does not reorder it page by page.
+
+### 3.2.4 Consistent Identification — AA
+
+- Components with the same function are identified consistently across pages,
+  in their labels, icons, and accessible names.
+
+### 3.2.6 Consistent Help — A
+
+- Help mechanisms repeated across pages, such as contact details, a contact
+  form, a chat, or a help page link, appear in the same order relative to the
+  rest of the page content unless the user changes it.
 
 ### 3.3.1 Error Identification — A
 
@@ -125,6 +187,23 @@ Use the official WCAG 2.2 Quick Reference for full criteria and techniques.
 
 - Suggestions are provided when known and appropriate.
 
+### 3.3.7 Redundant Entry — A
+
+- Information the user already entered or was given in the same process is
+  filled in or available to select when asked for again, unless re-entry is
+  essential, required for security, or the earlier information is no longer
+  valid.
+
+### 3.3.8 Accessible Authentication Minimum — AA
+
+- No authentication step requires a cognitive function test, such as
+  remembering a password or transcribing a code, unless an alternative method
+  or a mechanism to assist exists, or the test only asks the user to recognize
+  objects or identify content they supplied.
+- Paste and password-manager autofill in password and code fields are the usual
+  mechanism to assist; blocking them fails this criterion when no alternative
+  exists.
+
 ## Robust
 
 ### 4.1.2 Name, Role, Value — A
@@ -136,13 +215,27 @@ Use the official WCAG 2.2 Quick Reference for full criteria and techniques.
 - Important status changes are available to assistive technology without
   moving focus unnecessarily.
 
-## Strong project guardrail
+## Strong project guardrails
 
 ### 2.3.3 Animation from Interactions — AAA
 
 - Nonessential interaction motion can be disabled or reduced.
 - Motion preference is supported.
 - Meaning remains available without animation.
+
+### Forced colors and focus contrast
+
+- In forced-colors mode, such as a Windows contrast theme, control and input
+  boundaries, focus indicators, and selected states stay visible. A check in a
+  forced-colors emulation is `observed`.
+- A focus indicator reaches 3:1 against each color it touches: the control's
+  fill where the indicator sits on or directly against the control, and the
+  surface wherever it borders the indicator. An indicator drawn outside with
+  an offset that shows the surface in between is measured against the surface
+  alone.
+- This is a project guardrail, not a WCAG success criterion. Record it under a
+  criterion name with no WCAG number, such as `Forced colors and focus
+  contrast`, with level `project`, separately from conformance.
 
 ## Required manual evidence
 

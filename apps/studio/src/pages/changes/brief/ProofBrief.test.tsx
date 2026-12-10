@@ -21,7 +21,7 @@ import {
   textOf,
   unavailable,
 } from './brief.fixture.tsx';
-import { ProofBrief, ProofBriefHero, ProofBriefPanel } from './ProofBrief.tsx';
+import { ProofBrief, ProofBriefPanel } from './ProofBrief.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('@tanstack/react-router', async () => (await import('./brief.fixture.tsx')).routerMock());
@@ -163,12 +163,15 @@ const parts = (container: HTMLElement) =>
   );
 
 const drawn = (container: HTMLElement, title: string) =>
-  vi.waitFor(async () => {
-    await act(async () => {});
-    const found = [...container.querySelectorAll('h3')].find((item) => textOf(item) === title);
-    if (!found) throw new Error(`${title} is not drawn yet`);
-    return found;
-  });
+  vi.waitFor(
+    async () => {
+      await act(async () => {});
+      const found = [...container.querySelectorAll('h3')].find((item) => textOf(item) === title);
+      if (!found) throw new Error(`${title} is not drawn yet`);
+      return found;
+    },
+    { timeout: 10000 },
+  );
 
 it('lays the blocks out in order, each with its own provenance, then the extra blocks', async () => {
   const brief = briefView({
@@ -447,32 +450,4 @@ it('reads the brief again when the panel comes back into view', async () => {
   await rerender(<ProofBriefPanel session={session} shown />);
   for (let i = 0; i < 3; i++) await act(async () => {});
   expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
-});
-
-it('heads a finished run with a one-line verdict and a way into the brief', async () => {
-  services();
-  const onOpen = vi.fn();
-  const { container } = await render(
-    <ProofBriefHero sessionId="session" settled="run_1:succeeded" onOpen={onOpen} />,
-  );
-  const hero = container.querySelector('[data-testid="brief-hero"]');
-  const verdict = hero?.querySelector('[data-testid="brief-hero-line"]');
-  expect(verdict?.className).toContain('truncate');
-  expect(textOf(verdict?.lastElementChild)).toBe('Latest review: Revise');
-  expect(textOf(hero?.querySelector('[data-testid="brief-hero-failing"]'))).toBe(
-    '1 check newly failing',
-  );
-  expect(hero?.querySelector('[data-testid="brief-criteria"]')).toBeNull();
-  await click(
-    [...(hero?.querySelectorAll('button') ?? [])].find((button) => textOf(button) === 'Open Brief'),
-  );
-  expect(onOpen).toHaveBeenCalledOnce();
-});
-
-it('leaves no hero behind when the brief cannot be read', async () => {
-  services({ proofBrief: vi.fn(async () => Promise.reject(new Error('no worktree'))) });
-  const { container } = await render(
-    <ProofBriefHero sessionId="session" settled="run_1:failed" onOpen={() => {}} />,
-  );
-  expect(container.querySelector('[data-testid="brief-hero"]')).toBeNull();
 });

@@ -100,6 +100,15 @@ export function writeModelConfig(
 ):
   | { ok: true; config: WorkspaceConfig; revision: string }
   | { ok: false; conflict: boolean; errors: string[] } {
+  return writeConfigFields(root, change, expectedRevision, check);
+}
+
+export function writeConfigFields(
+  root: string,
+  fields: Partial<WorkspaceConfig> | ModelConfigChange,
+  expectedRevision: string,
+  check: (config: WorkspaceConfig) => string[] = () => [],
+): ReturnType<typeof writeModelConfig> {
   if (configRevision(root) !== expectedRevision) {
     return { ok: false, conflict: true, errors: ['the config changed since it was read'] };
   }
@@ -107,11 +116,7 @@ export function writeModelConfig(
   const raw = existsSync(path)
     ? (JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>)
     : { schemaVersion: '0.1' };
-  const next = {
-    ...raw,
-    modelProfiles: change.modelProfiles,
-    modelProviders: change.modelProviders,
-  };
+  const next = { ...raw, ...fields };
   const parsed = parseWorkspaceConfig(next);
   if (!parsed.ok) return { ok: false, conflict: false, errors: parsed.errors };
   const refused = check(parsed.config);

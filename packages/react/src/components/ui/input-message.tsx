@@ -145,9 +145,9 @@ interface InputMessageProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onChan
   /** Bottom-right actions, before the send button. Same shape as leftSlot. */
   rightSlot?: InputMessageSlot;
   /**
-   * `single` keeps the toolbar on one line, as the source kit does, from the `sm` width up: the
-   * right actions keep their size and the left slot gives way (its items truncate or clip).
-   * Narrower, it wraps like `wrap`, the default.
+   * `single` keeps the right actions on the toolbar's last line at their own size. From the `sm`
+   * width up the toolbar is one line and the left slot gives way (its items truncate or clip);
+   * narrower, the left slot's items fold onto further lines beside them. `wrap` is the default.
    */
   toolbar?: 'wrap' | 'single';
   /** Disables the textarea, send button, and drag-and-drop. */
@@ -1175,7 +1175,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
               // still, the chip clips its own marks at its edge rather than draw them over the
               // next control.
               toolbar === 'single' &&
-                'sm:flex-nowrap sm:[&_[data-slot=model-picker-name]]:truncate sm:[&_[data-slot=model-picker-trigger]]:min-w-0 sm:[&_[data-slot=model-picker-trigger]]:overflow-x-clip sm:[&_[data-slot=model-picker]]:min-w-0',
+                'flex-nowrap items-end sm:items-center sm:[&_[data-slot=model-picker-name]]:truncate sm:[&_[data-slot=model-picker-trigger]]:min-w-0 sm:[&_[data-slot=model-picker-trigger]]:overflow-x-clip sm:[&_[data-slot=model-picker]]:min-w-0',
               // Compact scales every button in the row (slots are
               // consumer-authored) down to 24px. The model chip keeps 24px as its least
               // height: a name it cannot fit takes another line instead of being cut.
@@ -1187,8 +1187,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
             <div
               className={cn(
                 'flex min-w-0 flex-wrap items-center gap-1.5',
-                toolbar === 'single' &&
-                  'sm:-ml-1 sm:flex-1 sm:flex-nowrap sm:overflow-x-clip sm:pl-1',
+                toolbar === 'single' && 'flex-1 sm:-ml-1 sm:flex-nowrap sm:overflow-x-clip sm:pl-1',
               )}
             >
               {leftContent}
@@ -1196,7 +1195,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
             <div
               className={cn(
                 'ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5',
-                toolbar === 'single' && 'sm:shrink-0 sm:flex-nowrap',
+                toolbar === 'single' && 'shrink-0 flex-nowrap',
               )}
             >
               {rightContent}

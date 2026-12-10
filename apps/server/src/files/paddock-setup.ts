@@ -4,6 +4,7 @@ import {
   type HostProcessReservation,
   restoreHostProcessGroupReservation,
 } from '@corral/adapter-pi/processes';
+import type { RegisteredExecutionRecord } from '@corral/contracts';
 import {
   type Clock,
   type CommandError,
@@ -40,6 +41,7 @@ export interface SetupSummary {
   endedAt: string | null;
 }
 export interface SetupDetail extends SetupSummary {
+  executionTrust?: RegisteredExecutionRecord;
   target: WorkspaceTarget;
   output: { text: string; truncated: boolean };
 }
@@ -53,6 +55,7 @@ export interface SetupCopy {
 }
 
 interface Stored {
+  executionTrust?: RegisteredExecutionRecord;
   commandHash: string;
   reason: SetupReason | null;
   exitCode: number | null;
@@ -114,7 +117,13 @@ export function setupEnvironment(
   };
 }
 
+type SetupContent = (
+  sessionId: string,
+  copy: SetupCopy,
+  operationId: string,
+) => Promise<{ evidence: RegisteredExecutionRecord | null; dispatch: () => Promise<() => void> }>;
 export class PaddockSetups {
+  private readonly content: SetupContent;
   private readonly db: Db;
   private readonly clock: Clock;
   private readonly operations: WorkbenchOperations;
@@ -133,6 +142,7 @@ export class PaddockSetups {
     hostId: string;
     shares: boolean;
     copy: (sessionId: string) => SetupCopy | null;
+    content: SetupContent;
     options?: SetupOptions;
   }) {
     this.db = input.db;
@@ -142,6 +152,7 @@ export class PaddockSetups {
     this.runtime = input.runtime;
     this.hostId = input.hostId;
     this.copy = input.copy;
+    this.content = input.content;
     this.options = input.options ?? {};
     // The ledger has already turned an earlier host process's running setups uncertain.
     for (const receipt of this.operations.list('setup')) {
@@ -258,6 +269,7 @@ export class PaddockSetups {
     return {
       ...this.summary(receipt),
       target: receipt.target,
+      ...(stored.executionTrust ? { executionTrust: stored.executionTrust } : {}),
       output: live
         ? { text: live.text, truncated: live.truncated }
         : (stored.output ?? { text: '', truncated: false }),
@@ -352,8 +364,10 @@ export class PaddockSetups {
       );
     }
     const command = copy.command;
+    const content = await this.content(sessionId, copy, input.operationId);
     const stored: Stored = {
       commandHash: hash(command),
+      ...(content.evidence ? { executionTrust: content.evidence } : {}),
       reason: null,
       exitCode: null,
       cleanupConfirmed: false,
@@ -365,7 +379,7 @@ export class PaddockSetups {
     );
     if (!admitted.admitted) return this.summary(admitted.receipt);
     try {
-      await this.launch(sessionId, input.operationId, stored, copy, command);
+      await this.launch(sessionId, input.operationId, stored, copy, command, content.dispatch);
     } catch {
       this.end(sessionId, input.operationId, 'failed', {
         ...stored,
@@ -382,6 +396,7 @@ export class PaddockSetups {
     stored: Stored,
     copy: SetupCopy,
     command: string,
+    dispatch: () => Promise<() => void>,
   ) {
     const shell = await resolveShellCommand(command);
     const environment = setupEnvironment(
@@ -401,6 +416,10 @@ export class PaddockSetups {
         hiddenPaths: [copy.sourceDir, environment.HOME ?? '', environment.USERPROFILE ?? ''],
       },
       noCancel,
+      undefined,
+      undefined,
+      undefined,
+      dispatch,
     );
     void launched.completion.then(
       (report) => this.completed(sessionId, operationId, report),
@@ -409,7 +428,18 @@ export class PaddockSetups {
     await launched.started;
     const pid = this.runtime.pid(operationId);
     if (!pid) return;
-    const running: Stored = { ...stored, pid };
+    const running: Stored = {
+      ...stored,
+      pid,
+      ...(stored.executionTrust
+        ? {
+            executionTrust: {
+              ...stored.executionTrust,
+              launchedCommand: stored.executionTrust.reviewedCommand,
+            },
+          }
+        : {}),
+    };
     try {
       if (this.options.identity) running.processIdentity = this.options.identity(pid, operationId);
       else if (process.platform === 'linux')

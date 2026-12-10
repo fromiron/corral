@@ -16,6 +16,7 @@ import { useStore } from 'zustand';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { sessionStore } from '../../../../packages/react/src/stories/fixtures.tsx';
 import { DelegationNavigation } from './DelegationLines.tsx';
+import { SettingsNavigationContext } from './navigation.ts';
 import { changePreferences, parsePreferences, preferences } from './preferences.ts';
 import { RunMessage } from './RunMessage.tsx';
 
@@ -49,12 +50,14 @@ vi.mock('@tanstack/react-router', () => ({
   }: {
     children?: ReactNode;
     'aria-label'?: string;
+    to?: string;
     search?: Record<string, unknown>;
     params?: Record<string, string>;
   }) => (
     <a
       href="#link"
       aria-label={props['aria-label']}
+      data-to={props.to}
       data-search={JSON.stringify(props.search)}
       data-session={props.params?.sessionId}
     >
@@ -1547,6 +1550,58 @@ it('keeps five lines and one more for the rest on a folded finished turn read wi
     );
 });
 
+it('a working delegation’s line ends with Cancel, outside its link: one press sends that execution’s cancel and asks nothing', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1' });
+  delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2', status: 'succeeded' });
+  const f = await show(projection);
+  const sendCommand = vi.fn(() => new Promise<never>(() => undefined));
+  act(() => fixture.store?.setState({ sendCommand }));
+  const [first, second] = delegationLines(f.container);
+  const cancel = first?.querySelector<HTMLButtonElement>(
+    'button[aria-label="Cancel: Helper · Sources for part 1"]',
+  );
+  expect(cancel).toBeTruthy();
+  expect(cancel?.closest('a')).toBeNull();
+  expect(second?.querySelector('button')).toBeNull();
+  await act(async () => cancel?.click());
+  await act(async () => cancel?.click());
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  expect(sendCommand).toHaveBeenCalledWith({
+    type: 'cancel',
+    payload: {
+      scope: { kind: 'execution', executionId: 'd1' },
+      reason: 'User cancelled the selected execution',
+    },
+  });
+  expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+});
+
+it('a line the person cancelled writes Cancelling and then Cancelled at its end; a run stopped as a whole writes neither', async () => {
+  const projection = running();
+  delegated(projection, 'd1', 'Helper', { label: 'Sources for part 1', status: 'cancelling' });
+  delegated(projection, 'd2', 'Helper', { label: 'Sources for part 2' });
+  const f = await show(projection);
+  const text = () => delegationLines(f.container).map((line) => line.textContent);
+  expect(text()).toEqual([
+    `Helper Sources for part 1${messages.Presence.state.cancelling}`,
+    'Helper Sources for part 2',
+  ]);
+  expect(delegationLines(f.container)[0]?.querySelector('button[aria-label^="Cancel"]')).toBeNull();
+  const cancelled = structuredClone(projection);
+  (cancelled.executions.d1 as ExecutionView).status = 'cancelled';
+  await f.set(cancelled);
+  expect(text()).toEqual([
+    `Helper Sources for part 1${messages.Presence.state.cancelled}`,
+    'Helper Sources for part 2',
+  ]);
+  const stopped = structuredClone(cancelled);
+  stopped.status = 'cancelled';
+  (stopped.executions.d2 as ExecutionView).status = 'cancelled';
+  await f.set(stopped);
+  expect(text()).toEqual(['Helper Sources for part 1', 'Helper Sources for part 2']);
+});
+
 it('names who gave the task when the receiving role passed it on', async () => {
   const projection = running();
   delegated(projection, 'd1', 'Helper', { label: 'Find sources', status: 'waiting_children' });
@@ -1577,4 +1632,74 @@ it('a run that delegated nothing keeps its row as it was', async () => {
   const f = await show(projection);
   expect(parts(f.container)).toEqual(['head', 'body', 'tail']);
   expect(f.container.querySelector('[data-chat-part^="delegation"]')).toBeNull();
+});
+
+it('places only the continued run’s origin beside its run-number button from the existing projection', async () => {
+  const sourceRunId = 'private_source_ref';
+  const view = await show({ ...running(), recoveryOf: { sourceRunId, mode: 'fresh' } });
+  const head = part(view.container, 'head');
+  expect(head?.textContent?.match(/Resumed/g)).toHaveLength(1);
+  const previous = [...(head?.querySelectorAll('a') ?? [])].find(
+    (el) => el.textContent === 'Open previous run',
+  );
+  expect(previous?.getAttribute('data-search')).toContain(sourceRunId);
+  expect(previous?.closest('button')).toBeNull();
+  expect(head?.textContent).not.toContain(sourceRunId);
+  expect(head?.textContent).not.toContain('Server restarted');
+  await view.set({
+    ...running(),
+    status: 'interrupted',
+    statusReason: 'backend_restarted',
+    recovery: {
+      sourceRunId: RUN,
+      trigger: 'server_restart',
+      status: 'continued',
+      successorRunId: 'later',
+      mode: 'fresh',
+    },
+  });
+  expect(view.container.textContent).not.toContain('Resumed');
+  expect(view.container.textContent).not.toContain('nothing was resumed automatically');
+});
+
+it('marks a run a schedule started with one word that opens its schedule, beside its run number', async () => {
+  const view = await show(
+    {
+      ...running(),
+      scheduledOccurrence: {
+        occurrenceId: 'occurrence_one',
+        scheduleId: 'schedule_two',
+        dueAt: '2026-12-09T09:00:00.000Z',
+      },
+    },
+    undefined,
+    'session_row',
+    (row) => (
+      <SettingsNavigationContext.Provider
+        value={{
+          projects: [],
+          returnTo: '/projects',
+          search: {},
+          link: (section, _project, item) => ({
+            to: `/settings/${section}`,
+            search: { item },
+            resetScroll: false,
+          }),
+        }}
+      >
+        {row}
+      </SettingsNavigationContext.Provider>
+    ),
+  );
+  const head = part(view.container, 'head');
+  const origin = [...(head?.querySelectorAll('a') ?? [])].filter(
+    (el) => el.textContent === 'Scheduled',
+  );
+  expect(origin).toHaveLength(1);
+  expect(origin[0]?.closest('button')).toBeNull();
+  expect(`${origin[0]?.getAttribute('data-to')} ${origin[0]?.getAttribute('data-search')}`).toBe(
+    '/settings/schedules {"item":"schedule_two"}',
+  );
+  expect(view.container.textContent?.match(/Scheduled/g)).toHaveLength(1);
+  expect(head?.textContent).not.toContain('occurrence_one');
 });

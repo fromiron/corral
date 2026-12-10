@@ -27,7 +27,6 @@ const ConflictQuery = GitConflictRequest.omit({
 });
 const Command = z.union([GitHunkWrite, GitSequenceCommand]);
 
-/** Advanced Git uses the same session authentication and durable human operation ledger. */
 export function registerGitAdvancedRoutes(
   app: FastifyInstance,
   files: WorkspaceService,
@@ -36,7 +35,7 @@ export function registerGitAdvancedRoutes(
   const base = '/api/v1/sessions/:sessionId/worktree/git';
   const invalid = (reply: FastifyReply) =>
     reply.code(400).send({
-      error: { code: 'SCHEMA_INVALID', message: 'invalid Git request or target' },
+      error: { code: 'SCHEMA_INVALID', message: 'SCHEMA_INVALID' },
     });
   const run = async (reply: FastifyReply, action: () => unknown) => {
     try {
@@ -45,6 +44,24 @@ export function registerGitAdvancedRoutes(
       return failure(reply, error);
     }
   };
+  type ProjectParams = { Params: { projectId: string } };
+  const authorPath = '/api/v1/projects/:projectId/git-author';
+  app.get<ProjectParams>(authorPath, (request, reply) => {
+    if (
+      !Identifier.safeParse(request.params.projectId).success ||
+      !z.strictObject({}).safeParse(request.query).success
+    )
+      return invalid(reply);
+    return run(reply, () => files.gitAuthors.read(request.params.projectId));
+  });
+  app.put<ProjectParams>(authorPath, (request, reply) => {
+    if (
+      !Identifier.safeParse(request.params.projectId).success ||
+      !z.strictObject({}).safeParse(request.query).success
+    )
+      return invalid(reply);
+    return run(reply, () => files.gitAuthors.remember(request.params.projectId, request.body));
+  });
   app.get<{ Params: SessionParams }>(`${base}/hunks`, (request, reply) => {
     const query = HunksQuery.safeParse(request.query);
     if (!query.success) return invalid(reply);

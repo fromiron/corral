@@ -62,6 +62,7 @@ export const SettingsNavigationContext = createContext<{
     ) => import('@tanstack/react-router').ParsedLocation['state'];
   };
   close?: () => void;
+  finishFirstModel?: () => Promise<void>;
   selectProject?: (projectId: string) => void;
 }>({
   projects: [],
@@ -84,6 +85,7 @@ export const SETTINGS_SECTIONS = [
   'mcp',
   'defaults',
   'project-defaults',
+  'schedules',
   'diagnostics',
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -94,7 +96,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export const SETTINGS_GROUPS = [
   { id: 'app', items: ['general', 'shortcuts', 'diagnostics', 'about'] },
   { id: 'agents', items: ['models', 'harness', 'defaults', 'skills', 'hooks'] },
-  { id: 'project', items: ['workspace', 'mcp', 'project-defaults'] },
+  { id: 'project', items: ['workspace', 'mcp', 'project-defaults', 'schedules'] },
 ] as const satisfies readonly { id: string; items: readonly SettingsSection[] }[];
 export type SettingsOverlaySearch = { settings?: SettingsSection; settingsProject?: string };
 export function validateSettingsOverlay(search: Record<string, unknown>): SettingsOverlaySearch {

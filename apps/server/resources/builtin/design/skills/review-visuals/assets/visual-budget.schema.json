@@ -5,8 +5,7 @@
   "required": [
     "artifact",
     "observed",
-    "limits",
-    "exceptions"
+    "limits"
   ],
   "properties": {
     "artifact": {
@@ -51,6 +50,37 @@
       "additionalProperties": {
         "type": "integer",
         "minimum": 0
+      }
+    },
+    "metric_evidence": {
+      "type": "object",
+      "description": "Optional evidence for each metric's observed count, keyed by a metric in limits. A metric without a record counts as unknown evidence. A count within its limit clears only with observed or measured evidence; otherwise the budget is review-required.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "source",
+          "evidence_state"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the count was taken: files, pages, viewports, or the tool that counted."
+          },
+          "evidence_state": {
+            "enum": [
+              "observed",
+              "measured",
+              "inferred",
+              "unknown"
+            ]
+          },
+          "limit_source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the limit comes from, such as a project budget, a brand guide, or this skill's default."
+          }
+        }
       }
     },
     "radius_scope": {

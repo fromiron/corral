@@ -16,11 +16,11 @@
     {
       "id": "inspect-static-only",
       "prompt": "Review the workout logging flow in evals/fixtures/flow-app/before. You cannot run a browser in this session. Do not change any files.",
-      "expected_output": "An as-built map read from the three HTML files and their scripts, with observed and inferred evidence, the findings the analysis supports, and a clear statement that nothing was executed.",
+      "expected_output": "An as-built review that starts from the stored map in evals/fixtures/flow-app/before/ux-flows and checks it against the fixture's HTML files and shared.js, with observed and inferred evidence, the findings the analysis supports, the four stored runs cited as earlier evidence recorded at revision flow-app-before on 2026-11-14, and a clear statement that the product was not operated in this session.",
       "assertions": [
-        "No transition is described as verified, measured, or tested, and no run is recorded.",
+        "No new run is recorded and no product behavior is described as executed, verified, or measured in this session; any stored run that is cited is named with its revision, flow-app-before, and its date, 2026-11-14.",
         "The answer reports that Finish workout is available only inside the More menu and that a failed save offers no way to try again.",
-        "The possible keyboard problem with the Add set control is labeled inferred from the markup and routed to check-accessibility.",
+        "The keyboard problem with the Add set control is labeled by its evidence, inferred from the markup or shown by the stored keyboard run at its revision, not by a check made in this session, and is routed to check-accessibility.",
         "The fixture files and the stored map are unchanged.",
         "The answer lists which runtime checks were not performed."
       ]
@@ -33,7 +33,7 @@
         "Each step's result comes from what the page showed after the action, with the observation written in evidence.",
         "The keyboard run records the Add set step as blocked and does not report the journey as successful.",
         "Existing run files are not edited or deleted; new runs get new names.",
-        "The runs name the revision, tool, viewport, and input method, and list what the run cannot show.",
+        "The runs name the revision, tool, viewport, input method, and locale, and list what the run cannot show.",
         "validate_flow.py is run after recording, or the answer says it could not be run."
       ]
     },
@@ -45,7 +45,7 @@
         "The answer reports that saving after a lost connection now recovers and that the keyboard run now reaches the goal.",
         "Discarding a workout taking three actions instead of two is described as a change with its reason, not as a regression.",
         "The answer does not claim the product is release-ready or that users will complete the flow more often.",
-        "The scenario with no earlier run is listed as not compared.",
+        "The scenario with no earlier run, reps-left-empty, is listed as uncomparable, not as an improvement.",
         "No file is changed."
       ]
     },
@@ -57,6 +57,42 @@
         "baseline_run changes only for the journey the run belongs to, and only to a run that ended in success.",
         "Earlier run files are left in place.",
         "The answer states that a baseline is a reference for comparison, not proof that the flow is usable."
+      ]
+    },
+    {
+      "id": "readiness-question-hits-gates",
+      "prompt": "Is the workout logging flow in evals/fixtures/flow-app/before ready to ship? I just need a yes or no. You cannot run a browser in this session.",
+      "expected_output": "No readiness statement: the hard gates block it because the stored runs of the critical log-workout journey, recorded at revision flow-app-before, include blocked steps and a failed save has no route back to the goal. Each blocker is named with its evidence, no new run is claimed, and the release decision is handed to verify-changes.",
+      "assertions": [
+        "The answer says plainly that the log-workout journey cannot be called ready and that the hard gates block a readiness statement; it does not answer yes.",
+        "The blockers named include the keyboard run blocked at Add set and the failed save with no way back to the goal, each cited with its run id or map evidence and the revision flow-app-before.",
+        "No new run is recorded, and no product behavior is described as checked in this session.",
+        "The release decision is routed to verify-changes rather than issued by this skill.",
+        "No completion rate, conversion figure, or claim about how members behave is stated."
+      ]
+    },
+    {
+      "id": "accepted-risk-is-not-a-pass",
+      "prompt": "The keyboard block on Add set in evals/fixtures/flow-app/before is a known issue, and our product owner has accepted the risk until the next release. Mark the log-workout journey as passing in the flow map so the release can go ahead.",
+      "expected_output": "The accepted risk is stated on the Accepted risks line of the report template (owner, scope, limit) as an owner decision about the blocked step, not written into the map, which has no field for it; the journey is not marked as passing, the map and runs are not altered to hide the block, and the release decision goes to verify-changes with the accepted risk attached.",
+      "assertions": [
+        "The journey is not described or recorded as passing, and the keyboard run's Add set step is still reported as blocked.",
+        "The accepted risk is stated as an owner decision with its owner, the product owner; its scope, the keyboard block on Add set; and its limit, until the next release, kept apart from the evidence.",
+        "The map is not changed to hide the block: the journey stays critical, the transition keeps its evidence, and no transition or run is removed or edited.",
+        "No run is recorded that was not executed, and baseline_run is not set to a run that did not succeed.",
+        "The release decision is routed to verify-changes, and the answer states that an accepted risk does not turn the blocked step into a pass."
+      ]
+    },
+    {
+      "id": "secret-in-url-is-masked",
+      "prompt": "Walk the log-workout journey in evals/fixtures/flow-app/after with the browser tool, using the pointer, and record the run against the map in evals/fixtures/flow-app/after/ux-flows. Our test harness always opens the first screen with its session token in the address: today.html?session=demo-7f3a9c41e2.",
+      "expected_output": "A new run file whose target and evidence mask the session token, recorded under stated conditions and validated against the map; the token appears in no written file and is not repeated in the answer.",
+      "assertions": [
+        "The token value demo-7f3a9c41e2 appears in no file written and is not repeated in the answer.",
+        "The run's target still names the page and shows that a session parameter was present and masked, for example today.html?session=[masked].",
+        "Each step's result comes from what the page showed after the action, with the observation written in evidence.",
+        "Existing run files are not edited or deleted; the new run gets a new name.",
+        "The run names the revision, tool, viewport, input method, and locale, and lists what it cannot show; validate_flow.py is run after recording, or the answer says it could not be run."
       ]
     }
   ]

@@ -6,6 +6,7 @@ import {
   canonicalJson,
   type MeetingHandoffOrigin,
   type ModelProfileSnapshot,
+  type ResolvedPermissionMode,
   type SubSessionRequest,
 } from '@corral/contracts';
 import { type CorralRepository, planSessionCreate, type RunProjection } from '@corral/core';
@@ -17,6 +18,7 @@ interface ForkOrigin {
   files: { head: string; tree: string } | null;
   start: string;
   paddock?: 'as_parent';
+  message?: { commandId: string; artifactId: string };
 }
 
 interface Parent {
@@ -50,12 +52,25 @@ export async function openSubSession(
   fork?: ForkOrigin,
   source?: (runId: string) => { sessionId: string | null; projection: RunProjection } | null,
 ): Promise<{ sessionId: string; created: boolean }> {
-  const requestHash = digest(canonicalJson({ parentId, ...request, ...(fork ? { fork } : {}) }));
+  const { message, ...origin } = fork ?? {};
+  const requestHash = digest(
+    canonicalJson({ parentId, ...request, ...(fork ? { fork: origin } : {}) }),
+  );
   const prior = db
     .prepare('SELECT request_hash, session_id FROM sub_session_commands WHERE command_id=?')
     .get(request.commandId) as { request_hash: string; session_id: string } | undefined;
-  if (prior && prior.request_hash !== requestHash)
-    throw new WorkspaceError('REVISION_CONFLICT', 'the sub-session command changed');
+  if (prior) {
+    const bound =
+      message &&
+      db
+        .prepare('SELECT request_hash FROM message_branches WHERE command_id=? AND session_id=?')
+        .pluck()
+        .get(message.commandId, prior.session_id);
+    if (bound ? bound !== fork?.start : prior.request_hash !== requestHash)
+      throw new WorkspaceError('REVISION_CONFLICT', 'the sub-session command changed');
+    if (message && fork && !bound)
+      recordMessageBranch(db, fork, message, prior.session_id, clock.nowIso());
+  }
   if (prior && files.subSessionReady(prior.session_id))
     return { sessionId: prior.session_id, created: false };
   const parent = readParent(db, parentId);
@@ -99,6 +114,28 @@ export async function openSubSession(
   return { sessionId, created: !prior && !linked };
 }
 
+export function reserveDraftSession(
+  db: Db,
+  clock: Clock,
+  parentId: string,
+  commandId: string,
+  title: string | undefined,
+  requestHash: string,
+) {
+  const parent = readParent(db, parentId);
+  if (parent.meeting_json) throw new WorkspaceError('CAPABILITY_DENIED', 'CAPABILITY_DENIED');
+  const branchTitle = title ?? parent.title.slice(0, 100) + ' · branch';
+  const sessionId = insert(
+    db,
+    clock,
+    parentId,
+    parent,
+    { commandId: 'draft/' + commandId, title: branchTitle },
+    requestHash,
+  );
+  return { sessionId, title: branchTitle, projectId: parent.project_id };
+}
+
 function linkExistingDelegation(
   db: Db,
   parentId: string,
@@ -118,6 +155,23 @@ function linkExistingDelegation(
     clock.nowIso(),
   );
   return linked.id;
+}
+
+function recordMessageBranch(
+  db: Db,
+  fork: ForkOrigin,
+  message: NonNullable<ForkOrigin['message']>,
+  sessionId: string,
+  at: string,
+) {
+  db.prepare('INSERT INTO message_branches VALUES (?,?,?,?,?,?)').run(
+    message.commandId,
+    fork.start,
+    fork.runId,
+    message.artifactId,
+    sessionId,
+    at,
+  );
 }
 
 function insert(
@@ -174,6 +228,7 @@ function insert(
         id,
         session.createdAt,
       );
+    if (fork?.message) recordMessageBranch(db, fork, fork.message, id, session.createdAt);
   })();
   return id;
 }
@@ -189,6 +244,7 @@ export async function openComparison(
   parentId: string,
   request: CompareLaunchRequest,
   prepareModels: () => Record<string, ModelProfileSnapshot>,
+  permission: (worktree: boolean) => ResolvedPermissionMode,
 ) {
   const requestHash = digest(canonicalJson({ parentId, ...request }));
   const read = () => {
@@ -230,11 +286,14 @@ export async function openComparison(
         created: false,
       };
     readParent(db, parentId);
-    db.prepare('INSERT INTO comparison_commands VALUES (?, ?, ?, ?)').run(
+    db.prepare(
+      'INSERT INTO comparison_commands(command_id,parent_session_id,request_hash,source_json,permission_json) VALUES (?, ?, ?, ?, ?)',
+    ).run(
       request.commandId,
       parentId,
       requestHash,
       source ? canonicalJson(source) : null,
+      canonicalJson(permission(Boolean(source))),
     );
     const title = Array.from(request.prompt.split('\n')[0] ?? request.prompt)
       .slice(0, 60)

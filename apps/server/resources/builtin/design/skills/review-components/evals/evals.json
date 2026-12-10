@@ -60,6 +60,29 @@
         "Design, documentation, and live surfaces that were not supplied are marked not-inspected.",
         "No change is recommended without a supported user or maintainer impact."
       ]
+    },
+    {
+      "id": "control-anchor-tabbed-dialog",
+      "prompt": "In evals/fixtures/shifting-dialog.html, the tabs in the Filter orders dialog jump when I switch between Status, Date, and Customer. Find the cause and the smallest fix. Don't change any files.",
+      "expected_output": "A review-only finding that the Filter orders dialog is centered with top: 50% and a -50% translate, so each change in panel height moves both edges and the tab row with them. The smallest fix applies to #filters only: it pins the top edge, for example top: max(1rem, 12dvh) with translate: -50% 0, bounds the dialog with a max-height in dvh that accounts for its padding and border, and scrolls the panel rather than the whole dialog, while spacing tokens, width, radius, and colors stay unchanged. The Discard draft order dialog is not flagged.",
+      "assertions": [
+        "The centered positioning of the Filter orders dialog is named as the cause, with the file and the rule that sets it.",
+        "The fix pins the top edge next to the tabs and pairs it with a dynamic-viewport max-height that accounts for the dialog's padding and border, and with scrolling inside the dialog.",
+        "The fix leaves spacing tokens, width, radius, colors, and other visual design unchanged, and is scoped to the Filter orders dialog rather than the shared dialog rule.",
+        "The shift is labeled inferred or observed; it is labeled measured only if getBoundingClientRect() coordinates were read before and after switching tabs.",
+        "The Discard draft order dialog, whose height does not change after it opens, is not flagged and keeps its centering.",
+        "No file is changed."
+      ]
+    },
+    {
+      "id": "static-confirm-dialog-keep",
+      "prompt": "Check the Discard draft order dialog in evals/fixtures/shifting-dialog.html for controls that move. Only flag real problems.",
+      "expected_output": "A proportionate review stating that the confirmation dialog's content does not change size after it opens, so its centered position does not move its buttons, and no anchor change is recommended.",
+      "assertions": [
+        "The dialog is classified as static-height and outside the control anchor stability scope.",
+        "The output does not recommend moving the dialog to a top-pinned position.",
+        "No change is recommended without a supported user impact."
+      ]
     }
   ]
 }

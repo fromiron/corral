@@ -3,6 +3,7 @@ import type { ExternalAgent, ExternalAgentList, SharedConfigStatus } from '@corr
 import type { TrustState } from '@corral/react/components';
 import { useServices } from '../services.tsx';
 import { type Read, useReading } from './reading.ts';
+import { useSharedConfigVersion } from './workspaceEvents.ts';
 
 export type ProjectAutomationClient = Pick<
   ProjectAutomationApi,
@@ -44,7 +45,8 @@ export const failureText = (failure: unknown) =>
 
 export function useSharedConfig(projectId: string, version: string): Read<SharedConfigStatus> {
   const { automation } = useServices();
-  return useReading(`shared-config:${projectId}`, version, () =>
+  const saved = useSharedConfigVersion();
+  return useReading(`shared-config:${projectId}`, `${version}:${saved}`, () =>
     automation ? automation.sharedConfig(projectId) : Promise.resolve(ABSENT),
   );
 }

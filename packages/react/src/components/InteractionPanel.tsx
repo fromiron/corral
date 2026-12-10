@@ -960,6 +960,7 @@ function UserQuestionPrompt({
     <AgentCard data-question={event.payload.requestId} className="text-caption">
       <form
         ref={form}
+        data-takes-files=""
         onPaste={(e) => {
           const files = [...e.clipboardData.files];
           if (!fileTarget || !files.length) return;

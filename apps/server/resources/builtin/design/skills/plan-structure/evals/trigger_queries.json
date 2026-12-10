@@ -24,6 +24,18 @@
     "should_trigger": false
   },
   {
+    "id": "en-negative-3",
+    "language": "en",
+    "query": "Map the checkout journey from cart to order confirmation, including what happens when the card is declined.",
+    "should_trigger": false
+  },
+  {
+    "id": "en-negative-4",
+    "language": "en",
+    "query": "Check the claims on this product page against the spec sheet and flag anything the sources don't support.",
+    "should_trigger": false
+  },
+  {
     "id": "ko-positive-1",
     "language": "ko",
     "query": "사용자의 탐색 과제를 기준으로 이 포트폴리오를 타임라인·프로젝트 인덱스·카탈로그 중에서 선택해줘.",
@@ -48,6 +60,18 @@
     "should_trigger": false
   },
   {
+    "id": "ko-negative-3",
+    "language": "ko",
+    "query": "장바구니부터 주문 완료까지 결제 흐름을 정리해 주고, 카드 결제가 거절되면 어디로 가는지도 같이 그려줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-4",
+    "language": "ko",
+    "query": "이 제품 페이지에 적힌 주장들을 스펙 문서랑 대조해서 근거 없는 건 표시해줘.",
+    "should_trigger": false
+  },
+  {
     "id": "ja-positive-1",
     "language": "ja",
     "query": "利用者の検索タスクを基準に、このポートフォリオを年表・プロジェクト索引・カタログのどれにするか選んでください。",
@@ -69,6 +93,18 @@
     "id": "ja-negative-2",
     "language": "ja",
     "query": "メニューのフォーカス表示が見えるかだけ確認してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-3",
+    "language": "ja",
+    "query": "カートから注文完了までの購入フローを、カードが拒否されたときの戻り方も含めて洗い出してください。",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-4",
+    "language": "ja",
+    "query": "この製品ページの記載内容を仕様書と突き合わせて、根拠のないものに印を付けてください。",
     "should_trigger": false
   }
 ]

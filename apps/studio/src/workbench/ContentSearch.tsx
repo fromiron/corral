@@ -2,9 +2,9 @@ import type { WorkspacesApi } from '@corral/client';
 import type {
   ContentSearchMatch,
   ContentSearchResult,
+  ContentSearchTarget,
   FileEditProposal,
   TextRange,
-  WorkspaceTarget,
 } from '@corral/contracts';
 import { Button, Input, Switch } from '@corral/react/components';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -12,40 +12,58 @@ import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStor
 import { useTranslations } from 'use-intl';
 import type { DocumentStore } from './documents/store.ts';
 import { EditProposals } from './EditProposalReview.tsx';
-import type { OpenDocumentRequest } from './FilePanel.tsx';
+import type { SearchDocumentRequest } from './FilePanel.tsx';
+import { useWorkspaceSearch } from './searchData.ts';
 
-const targetKey = (target: WorkspaceTarget) =>
-  JSON.stringify([
-    target.hostId,
-    target.projectId,
-    target.bindingId,
-    target.sessionId,
-    target.copyGeneration,
-  ]);
+const focusSearchInput = (input: HTMLInputElement | null) => input?.focus();
 
-/** Search only saved bytes. Opening a result never substitutes a disk result for a draft. */
+const targetKey = (target: ContentSearchTarget) =>
+  'kind' in target
+    ? JSON.stringify(['project', target.id, target.bindingId])
+    : JSON.stringify([
+        target.hostId,
+        target.projectId,
+        target.bindingId,
+        target.sessionId,
+        target.copyGeneration,
+      ]);
+
 export function ContentSearch({
   api,
   edits,
   owner,
+  sessionId,
   target,
   onOpenDocument,
   modeControl,
+  targetLabel,
 }: {
-  api: Pick<WorkspacesApi, 'searchContents' | 'readDocument'>;
+  api: Pick<WorkspacesApi, 'readDocument'>;
   edits?: Pick<WorkspacesApi, keyof WorkspacesApi>;
   owner: DocumentStore;
-  target: WorkspaceTarget;
-  onOpenDocument: (document: OpenDocumentRequest, range?: TextRange) => boolean;
+  sessionId: string;
+  target: ContentSearchTarget;
+  onOpenDocument: (document: SearchDocumentRequest, range?: TextRange) => boolean;
   modeControl?: ReactNode;
+  targetLabel?: string;
 }) {
+  const { contents } = useWorkspaceSearch(sessionId);
+  const source = 'kind' in target;
+  const canReplace = typeof edits?.previewFileEdits === 'function';
+  const hasHistory = typeof edits?.fileEditProposals === 'function';
   const t = useTranslations('ContentSearch');
   const te = useTranslations('FileEdits');
+  const files = useTranslations('Files');
   const replacementId = useId();
   const [query, setQuery] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
+  const [composing, setComposing] = useState(false);
+  const [selected, setSelected] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const itemId = useId();
   const [result, setResult] = useState<ContentSearchResult | null>(null);
-  const [phase, setPhase] = useState<'idle' | 'searching' | 'preparing' | 'cancelled'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'searching' | 'preparing'>('idle');
   const [replacement, setReplacement] = useState('');
   const [proposal, setProposal] = useState<FileEditProposal | null>(null);
   const prepared = useRef<{ key: string; requestId: string } | null>(null);
@@ -55,8 +73,7 @@ export function ContentSearch({
   const scope = `${targetKey(target)}:${JSON.stringify([query, caseSensitive])}`;
   const current = useRef(scope);
   current.current = scope;
-  const scroll = useRef<HTMLElement>(null);
-  // Search reads saved files; that it leaves drafts out matters only while this copy has one.
+  const scroll = useRef<HTMLDivElement>(null);
   const hasDraft = useSyncExternalStore(
     owner.subscribe,
     () =>
@@ -79,22 +96,29 @@ export function ContentSearch({
     request.current?.abort();
     setResult(null);
     setProposal(null);
-    setPhase('idle');
+    setPhase(query && !composing ? 'searching' : 'idle');
     setError(null);
+    setFailed(false);
+    setSelected(0);
+    if (query && !composing) timer.current = window.setTimeout(() => void search(), 150);
     return () => {
+      window.clearTimeout(timer.current);
       ++epoch.current;
       request.current?.abort();
     };
-  }, [scope, api]);
+  }, [scope, api, contents, composing]);
   const cancel = () => {
     ++epoch.current;
     request.current?.abort();
     setResult(null);
-    setPhase('cancelled');
+    window.clearTimeout(timer.current);
+    setPhase('idle');
     setError(null);
   };
   const search = async () => {
-    if (!query || query.length > 200) return;
+    if (!query || query.length > 200 || composing) return;
+    window.clearTimeout(timer.current);
+    setFailed(false);
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -104,11 +128,7 @@ export function ContentSearch({
     setPhase('searching');
     setError(null);
     try {
-      const found = await api.searchContents(
-        target.sessionId,
-        { target, queryId, query, caseSensitive },
-        controller.signal,
-      );
+      const found = await contents({ target, queryId, query, caseSensitive }, controller.signal);
       if (controller.signal.aborted || revision !== epoch.current || current.current !== scope)
         return;
       if (
@@ -121,9 +141,9 @@ export function ContentSearch({
         return;
       }
       setResult(found);
-    } catch (failure) {
+    } catch {
       if (!controller.signal.aborted && revision === epoch.current && current.current === scope)
-        setError(failure instanceof Error ? failure.message : t('unavailable'));
+        setFailed(true);
     } finally {
       if (revision === epoch.current && current.current === scope) setPhase('idle');
     }
@@ -136,7 +156,14 @@ export function ContentSearch({
         (entry.dirty || entry.saving || entry.pendingSave || entry.conflict),
     );
   const previewReplace = async () => {
-    if (!edits || !result || result.truncated || !result.matches.length || phase === 'preparing')
+    if (
+      source ||
+      !edits ||
+      !result ||
+      result.truncated ||
+      !result.matches.length ||
+      phase === 'preparing'
+    )
       return;
     if (affectedDraft(result.matches.map((match) => match.path))) {
       setError(te('dirty'));
@@ -198,7 +225,12 @@ export function ContentSearch({
     const currentResult = () => revision === epoch.current && current.current === scope;
     setError(null);
     try {
-      const file = await api.readDocument(target.sessionId, match.path);
+      if (source) {
+        if (!onOpenDocument({ source: 'original', path: match.path }, match.range))
+          setError(t('openFailed'));
+        return;
+      }
+      const file = await api.readDocument(sessionId, match.path);
       if (!currentResult()) return;
       if (
         targetKey(file.target) !== targetKey(target) ||
@@ -247,14 +279,53 @@ export function ContentSearch({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          void search();
+          if (composing) return;
+          const match = result?.matches[selected];
+          if (match) void open(match);
+          else void search();
         }}
         className="flex min-w-0 flex-col gap-2"
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className={`flex min-w-0 flex-wrap items-center gap-2${targetLabel ? ' pr-8' : ''}`}>
           {modeControl}
+          {targetLabel ? (
+            <span className="shrink-0 text-caption text-muted-foreground">{targetLabel}</span>
+          ) : null}
           <Input
-            type="text"
+            ref={targetLabel ? focusSearchInput : undefined}
+            type="search"
+            role="combobox"
+            aria-controls={result ? itemId : undefined}
+            aria-expanded={Boolean(result?.matches.length)}
+            aria-activedescendant={result?.matches[selected] ? `${itemId}-${selected}` : undefined}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={(event) => {
+              setQuery(event.currentTarget.value);
+              setComposing(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || composing) {
+                if (event.key === 'Enter') event.preventDefault();
+                return;
+              }
+              if (event.key === 'Escape' && !targetLabel) {
+                cancel();
+                return;
+              }
+              const count = result?.matches.length ?? 0;
+              if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                event.preventDefault();
+                const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+                setSelected(next);
+                rows.scrollToIndex?.(next, { align: 'auto' });
+              }
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                const match = result?.matches[selected];
+                if (match) void open(match);
+                else if (phase !== 'searching') void search();
+              }
+            }}
             aria-label={t('placeholder')}
             placeholder={t('placeholder')}
             maxLength={200}
@@ -269,21 +340,22 @@ export function ContentSearch({
             checked={caseSensitive}
             onToggle={() => setCaseSensitive(!caseSensitive)}
           />
-          <Button
-            type="submit"
-            variant="tertiary"
-            disabled={!query || phase === 'searching' || phase === 'preparing'}
-          >
-            {t('search')}
-          </Button>
-          {phase === 'searching' || phase === 'preparing' ? (
+          {phase === 'preparing' ? (
             <Button type="button" variant="ghost" onClick={cancel}>
-              {phase === 'preparing' ? te('cancel') : t('cancel')}
+              {te('cancel')}
             </Button>
           ) : null}
         </div>
       </form>
       {hasDraft ? <p className="text-caption text-muted-foreground">{t('diskOnly')}</p> : null}
+      {failed ? (
+        <div role="alert" className="flex items-center gap-2 text-caption">
+          <span>{t(source ? 'sourceUnreadable' : 'worktreeUnreadable')}</span>
+          <Button variant="ghost" onClick={() => void search()}>
+            {files('retry')}
+          </Button>
+        </div>
+      ) : null}
       {error ? (
         <p role="alert" className="text-caption text-danger">
           {error}
@@ -294,59 +366,69 @@ export function ContentSearch({
           ? te('previewing')
           : phase === 'searching'
             ? t('searching')
-            : phase === 'cancelled'
-              ? t('cancelled')
-              : result
-                ? t('summary', {
-                    matches: result.matches.length,
-                    scanned: result.scannedFiles,
-                    skipped: result.skippedFiles,
-                  })
-                : null}
+            : result && (result.matches.length || result.skippedFiles || result.truncated)
+              ? `${t('summary', {
+                  matches: result.matches.length,
+                  scanned: result.scannedFiles,
+                })}${result.skippedFiles > 0 ? t('skipped', { skipped: result.skippedFiles }) : ''}`
+              : null}
       </p>
       {result?.truncated ? (
         <p role="note" className="text-caption text-warning">
           {t('truncated')}
         </p>
       ) : null}
-      {edits?.previewFileEdits && result?.matches.length ? (
-        <div className="flex flex-col gap-2 fill-group p-2">
-          <label htmlFor={replacementId} className="flex flex-col gap-1 text-caption">
-            {te('replacement')}
-            <Input
-              id={replacementId}
-              aria-label={te('replacement')}
-              value={replacement}
-              onChange={(event) => {
-                setReplacement(event.target.value);
-                ++epoch.current;
-                request.current?.abort();
-                setPhase('idle');
-                setProposal(null);
-              }}
+      {!source &&
+      edits &&
+      ((result?.matches.length && canReplace) || (!targetLabel && hasHistory)) ? (
+        <details className="fill-group p-2">
+          <summary className="cursor-pointer text-caption">{t('replace')}</summary>
+          {result?.matches.length && canReplace ? (
+            <div className="mt-2 flex flex-col gap-2">
+              <label htmlFor={replacementId} className="flex flex-col gap-1 text-caption">
+                {te('replacement')}
+                <Input
+                  id={replacementId}
+                  aria-label={te('replacement')}
+                  value={replacement}
+                  onChange={(event) => {
+                    setReplacement(event.target.value);
+                    ++epoch.current;
+                    request.current?.abort();
+                    setPhase('idle');
+                    setProposal(null);
+                  }}
+                />
+              </label>
+              <p className="text-caption text-muted-foreground">{te('savedOnly')}</p>
+              <Button
+                variant="tertiary"
+                disabled={result.truncated || phase === 'preparing'}
+                onClick={() => void previewReplace()}
+              >
+                {te('previewReplace')}
+              </Button>
+            </div>
+          ) : null}
+          {hasHistory ? (
+            <EditProposals
+              api={edits}
+              owner={owner}
+              target={target}
+              proposal={proposal}
+              onConsumed={() => setProposal(null)}
             />
-          </label>
-          <p className="text-caption text-muted-foreground">{te('savedOnly')}</p>
-          <Button
-            variant="tertiary"
-            disabled={result.truncated || phase === 'preparing'}
-            onClick={() => void previewReplace()}
-          >
-            {te('previewReplace')}
-          </Button>
-        </div>
-      ) : null}
-      {edits?.fileEditProposals ? (
-        <EditProposals
-          api={edits}
-          owner={owner}
-          target={target}
-          proposal={proposal}
-          onConsumed={() => setProposal(null)}
-        />
+          ) : null}
+        </details>
       ) : null}
       {result ? (
-        <section ref={scroll} className="h-64 overflow-auto" aria-label={t('contents')}>
+        <div
+          ref={scroll}
+          id={itemId}
+          role="listbox"
+          className="max-h-[50vh] overflow-auto"
+          aria-label={t('contents')}
+        >
           <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
             {rows.getVirtualItems().map((row) => {
               const match = result.matches[row.index];
@@ -355,6 +437,10 @@ export function ContentSearch({
                 <button
                   key={`${match.path}:${match.range.startLine}:${match.range.startColumn}`}
                   type="button"
+                  id={`${itemId}-${row.index}`}
+                  role="option"
+                  aria-selected={selected === row.index}
+                  onFocus={() => setSelected(row.index)}
                   aria-label={t('open', { path: match.path, line: match.range.startLine })}
                   onClick={() => void open(match)}
                   style={{
@@ -364,10 +450,13 @@ export function ContentSearch({
                     width: '100%',
                     height: row.size,
                   }}
-                  className="flex min-w-0 flex-col justify-center gap-1 rounded-sm px-2 text-left text-caption hover:bg-card"
+                  className="flex min-w-0 flex-col justify-center gap-1 rounded-sm px-2 text-left text-caption hover:bg-card aria-selected:bg-hover"
                 >
                   <span className="w-full truncate">
-                    {match.path}:{match.range.startLine}:{match.range.startColumn}
+                    {row.index === 0 || result.matches[row.index - 1]?.path !== match.path
+                      ? `${match.path}:`
+                      : ''}
+                    {match.range.startLine}:{match.range.startColumn}
                   </span>
                   <span className="w-full truncate whitespace-pre font-mono text-muted-foreground">
                     {match.preview}
@@ -379,7 +468,7 @@ export function ContentSearch({
           {!result.matches.length ? (
             <p className="p-2 text-caption text-muted-foreground">{t('empty')}</p>
           ) : null}
-        </section>
+        </div>
       ) : null}
     </div>
   );

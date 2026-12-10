@@ -77,6 +77,16 @@ async function project(page: Page, corral: Harness, options: { check?: string } 
     .getByRole('textbox', { name: /Checks/ })
     .fill(options.check ?? 'Typecheck = node check.js');
   await folder.getByRole('button', { name: 'Save checks' }).click();
+  // The check runs a repository file: its content is reviewed once (repo-config.md), from the
+  // shared config section that reads the saved check.
+  await folder.getByRole('button', { name: 'Review and trust', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Review shared config' })
+    .getByRole('button', { name: 'Trust this version', exact: true })
+    .click();
+  await expect(folder.getByRole('button', { name: 'Review and trust', exact: true })).toHaveCount(
+    0,
+  );
   await closeSettings(page);
   return { original, remote, before };
 }
@@ -136,7 +146,8 @@ async function commitAndPush(page: Page, path: string, message: string, branch: 
   await expect(gitPane.getByRole('textbox', { name: 'New branch name', exact: true })).toHaveValue(
     '',
   );
-  await gitPane.getByRole('button', { name: 'Push', exact: true }).click();
+  // A new branch with no upstream counts what the push adds to the remote (workbench.md).
+  await gitPane.getByRole('button', { name: 'Push 1 commit', exact: true }).click();
 }
 
 test('without a model: edit, task, preview, check, review, stage, commit and push from a session copy', async ({
@@ -198,9 +209,17 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   await tasks.getByRole('button', { name: 'Stop serve', exact: true }).click();
   await expect(tasks.getByRole('button', { name: 'Run serve', exact: true })).toBeVisible();
 
-  // The registered check runs on the saved tree.
+  // The registered check runs on the saved tree. Its file was edited here, so the conversation's
+  // content review is opened from the refusal, and the check runs again once trusted
+  // (repo-config.md).
   await page.goto(`${url}?panel=checks`);
   await page.getByRole('button', { name: 'Run App prints', exact: true }).click();
+  await expect(page.getByText('Execution content needs review', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Review content', exact: true }).click();
+  const review = page.getByRole('dialog', { name: 'Review shared config' });
+  await review.getByRole('button', { name: 'app.js', exact: true }).click();
+  await expect(review.getByTestId('file-diff')).toContainText('two');
+  await review.getByRole('button', { name: 'Trust this version', exact: true }).click();
   await expect(
     page.getByTestId('check-result').first().getByText('Pass', { exact: true }),
   ).toBeVisible({
@@ -239,7 +258,10 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   // The project folder's checkout, index and files are untouched.
   expect(git(original, 'rev-parse', 'HEAD')).toBe(before.head);
   expect(git(original, 'status', '--porcelain')).toBe(before.status);
-  expect(corral.errors).toEqual([]);
+  // The one refused check run before its content review is the page's only failed request.
+  expect(corral.errors).toEqual([
+    'Failed to load resource: the server responded with a status of 403 (Forbidden)',
+  ]);
 });
 
 function writerTeam(path: string) {

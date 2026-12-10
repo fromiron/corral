@@ -446,6 +446,8 @@ it('invalidates c1 on the same tree when a criteria patch changes the applied or
       sessionId,
       projection,
       snapshot: {
+        permissionMode: 'legacy',
+        permissionModeSource: 'builtin',
         definition,
         definitionHash: definitionHash(definition),
         source: null,

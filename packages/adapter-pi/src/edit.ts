@@ -31,12 +31,11 @@ export async function editText(
   return new Promise((resolve, reject) => {
     let started = false;
     let response: EditTextResult | undefined;
-    let error: string | undefined;
-    let refusal = false;
+    let failure: Error | undefined;
     let cancelTimer = () => {};
     let unsubscribe = () => {};
-    const stop = (reason: string) => {
-      error = reason;
+    const stop = (error: Error) => {
+      failure = error;
       channel.kill();
     };
     channel.onFrame((raw) => {
@@ -44,28 +43,30 @@ export async function editText(
       if (frame.type === 'ready' && !started) {
         started = true;
         channel.send(request);
-      } else if (frame.type === 'edited' && started && !response && !error) {
+      } else if (frame.type === 'edited' && started && !response && !failure) {
         const parsed = EditTextResult.safeParse(frame.result);
         if (parsed.success) response = parsed.data;
-        else stop('invalid edit worker response');
+        else stop(new Error('invalid edit worker response'));
       } else if (
         frame.type === 'error' &&
         typeof frame.message === 'string' &&
         frame.message.length <= 2000 &&
         !response
       ) {
-        error = frame.message;
-        refusal = true;
-      } else stop('invalid edit worker response');
+        failure = new PiEditError(frame.message);
+      } else stop(new Error('invalid edit worker response'));
     });
     channel.onExit((code) => {
       cancelTimer();
       unsubscribe();
-      if (error || code !== 0 || !response || options.cancellation?.aborted)
-        reject(refusal ? new PiEditError(error) : new Error(error ?? 'edit worker failed'));
+      if (failure || code !== 0 || !response || options.cancellation?.aborted)
+        reject(failure ?? new Error('edit worker failed'));
       else resolve(response);
     });
-    cancelTimer = (options.timers ?? timers).after(10000, () => stop('edit worker timed out'));
-    unsubscribe = options.cancellation?.onCancel(() => stop('edit cancelled')) ?? (() => {});
+    cancelTimer = (options.timers ?? timers).after(10000, () =>
+      stop(new DOMException('edit worker timed out', 'TimeoutError')),
+    );
+    unsubscribe =
+      options.cancellation?.onCancel(() => stop(new Error('edit cancelled'))) ?? (() => {});
   });
 }

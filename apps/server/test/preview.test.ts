@@ -1,9 +1,18 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { request, Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterEach, expect, it } from 'vitest';
+import * as previewAdapter from '@corral/adapter-pi';
+import type { AgentHost, EffectiveHarnessSnapshot, ToolDescriptor } from '@corral/contracts';
+import { Coordinator, InMemoryRunStore } from '@corral/core';
+import { FakeClock, Gate, linearCorral, SequentialIdFactory } from '@corral/testkit';
+import {
+  LATEST_PROTOCOL_VERSION,
+  McpTimeoutError,
+  StreamableHttpTransport,
+} from '@earendil-works/pi-mcp';
+import { afterEach, expect, it, vi } from 'vitest';
 import { PreviewService } from '../src/preview/service.ts';
 import { PreviewToolsBroker } from '../src/preview/tools.ts';
 import { CommandRuntime } from '../src/processes/runtime.ts';
@@ -324,3 +333,321 @@ server.listen(0,'127.0.0.1',()=>fs.writeFileSync('port.json',JSON.stringify(serv
   },
   40000,
 );
+
+async function startPreviewRun(permissionMode: 'auto' | 'accept_checks') {
+  const { root, service } = await setup();
+  const broker = new PreviewToolsBroker(service, {
+    sessionOfRun: () => 'session_1',
+    directory: join(root, 'evidence'),
+  });
+  cleanup.push(() => broker.dispose());
+  const clock = new FakeClock(),
+    store = new InMemoryRunStore(),
+    ready = new Gate(),
+    done = new Gate();
+  const names = ['preview_file', 'preview_action', 'read_file'];
+  const tools: ToolDescriptor[] = names.map((name) => ({
+    name,
+    source: 'corral',
+    exposure: 'direct',
+    schemaHash: 'a'.repeat(64),
+    sideEffect: 'external',
+  }));
+  const harness: EffectiveHarnessSnapshot = {
+    binding: { profileId: 'preview', revision: 1 },
+    snapshotHash: 'b'.repeat(64),
+    piVersion: '1.3.0',
+    policyRevision: 1,
+    policy: 'trusted-native',
+    resources: [],
+    allowedTools: names,
+    tools,
+    diagnostics: [],
+  };
+  let host!: AgentHost;
+  const coordinator = new Coordinator({
+    clock,
+    timers: clock,
+    store,
+    ids: new SequentialIdFactory(),
+    previewTools: broker,
+    files: { available: () => true, ownedWorktree: () => 'copy_1', execute: async () => ({}) },
+    harnesses: { resolve: () => harness },
+    agents: {
+      start: async (_input, h) => {
+        host = h;
+        ready.open();
+        return {
+          cancel: async () => done.open(),
+          waitForSettlement: async () => {
+            await done.wait();
+            return { outcome: 'cancelled' };
+          },
+        };
+      },
+    },
+  });
+  const definition = linearCorral(['reader']);
+  Object.assign(definition.roles[0]!, { harness: harness.binding, allowedWorkTools: names });
+  const start = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'preview',
+    sessionId: 'session_1',
+    definition,
+    mode: 'mock',
+    permissionMode,
+  });
+  if (!start.runId) throw new Error(start.receipt.error?.message);
+  const runId = start.runId;
+  await ready.wait();
+  await host.reportHarness!({
+    ok: true,
+    snapshotHash: harness.snapshotHash,
+    tools,
+    diagnostics: [],
+  });
+  return { service, broker, clock, store, coordinator, host, runId, done };
+}
+
+it('records the MCP deadline on a ready preview before the Coordinator deadline', async () => {
+  const { service, broker, clock, store, host, runId, done } = await startPreviewRun('auto');
+  const received = new Gate();
+  const lateReply = new Gate();
+  const diagnostic = 'private preview diagnostic at https://private.invalid/action';
+  const transport = new StreamableHttpTransport({
+    url: 'https://preview.invalid/mcp',
+    openGetStream: false,
+    fetch: async (_url, init) => {
+      const { id, method, params } = JSON.parse(String(init?.body));
+      if (id === undefined) return new Response(null, { status: 202 });
+      if (params?.name === 'browser_click') {
+        received.open();
+        await lateReply.wait();
+        return Response.json({ jsonrpc: '2.0', id, error: { code: -32000, message: diagnostic } });
+      }
+      const result =
+        method === 'initialize'
+          ? {
+              protocolVersion: LATEST_PROTOCOL_VERSION,
+              capabilities: { tools: {} },
+              serverInfo: { name: 'fixture', version: '1' },
+            }
+          : { content: [] };
+      return Response.json({ jsonrpc: '2.0', id, result });
+    },
+  });
+  const factory = vi
+    .spyOn(previewAdapter, 'createPreviewBrowserTransport')
+    .mockReturnValue(transport);
+  const preflight = vi
+    .spyOn(broker, 'verifyBrowserPreflight')
+    .mockResolvedValue({ ok: true, executablePath: process.execPath });
+  try {
+    const opened = await host.invokeTool({
+      name: 'preview_file',
+      args: { path: 'site/index.html' },
+    });
+    if (!opened.ok) throw new Error(opened.error.message);
+    const leaseId = opened.result.leaseId;
+    expect(service.list('session_1')).toContainEqual(
+      expect.objectContaining({ leaseId, state: 'ready' }),
+    );
+    const action = (tool: string, args: Record<string, unknown>) =>
+      host.invokeTool({ name: 'preview_action', args: { leaseId, tool, args } });
+    expect((await action('browser_press_key', { key: 'Tab' })).ok).toBe(true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = action('browser_click', { element: 'private element', target: 'button' });
+    await received.wait();
+    clock.advance(20_000);
+    await vi.advanceTimersByTimeAsync(20_000);
+    const result = await pending;
+    lateReply.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.ok).toBe(false);
+    const events = store.readEvents(runId, 0);
+    expect(
+      events.some(
+        (e) => e.type === 'tool.authorized' && e.payload.toolCallId === result.toolCallId,
+      ),
+    ).toBe(true);
+    const finished = events.find(
+      (e) => e.type === 'tool.finished' && e.payload.toolCallId === result.toolCallId,
+    );
+    expect(finished?.payload).toMatchObject({
+      error: 'tool_timeout',
+      errorCode: 'TARGET_TERMINAL',
+      resultRef: null,
+    });
+    expect(JSON.stringify(finished?.payload)).not.toContain(new McpTimeoutError(20_000).message);
+    expect(JSON.stringify(finished?.payload)).not.toContain(diagnostic);
+    expect(clock.monotonicMs()).toBe(20_000);
+    expect(store.getRun(runId)?.projection.status).toBe('running');
+  } finally {
+    vi.useRealTimers();
+    lateReply.open();
+    factory.mockRestore();
+    preflight.mockRestore();
+    done.open();
+  }
+});
+
+it.each(['auto', 'approved', 'commit_failure', 'missing'] as const)(
+  'static preview %s commits exactly one current-attempt grant before the real listener or opens none',
+  async (scenario) => {
+    const { service, store, coordinator, host, runId, done } = await startPreviewRun(
+      scenario === 'approved' ? 'accept_checks' : 'auto',
+    );
+    const grants = () => store.readEvents(runId, 0).filter((e) => e.type === 'tool.authorized');
+    const observed: ReturnType<typeof grants>[] = [];
+    const listen = Server.prototype.listen;
+    const listener = vi.spyOn(Server.prototype, 'listen').mockImplementation(function (
+      this: Server,
+      ...args: Parameters<Server['listen']>
+    ) {
+      observed.push(grants());
+      return Reflect.apply(listen, this, args);
+    });
+    const append = store.appendEvents.bind(store);
+    if (scenario === 'commit_failure')
+      vi.spyOn(store, 'appendEvents').mockImplementation((id, events) => {
+        if (events.some((e) => e.type === 'tool.authorized'))
+          throw new Error('fixture grant write failed');
+        return append(id, events);
+      });
+    try {
+      const pending = host.invokeTool({
+        name: 'preview_file',
+        args: { path: scenario === 'missing' ? 'gone.html' : 'site/index.html' },
+      });
+      let approvalId: string | undefined;
+      if (scenario === 'approved') {
+        const approval = await vi.waitFor(() => {
+          const value = Object.values(coordinator.getSnapshot(runId).projection.approvals).find(
+            (a) => a.status === 'pending',
+          );
+          if (!value) throw new Error('waiting for file preview approval');
+          return value;
+        });
+        approvalId = approval.approvalId;
+        expect(observed).toEqual([]);
+        expect(
+          coordinator.submit({
+            schemaVersion: '0.1',
+            commandId: 'allow_preview',
+            runId,
+            type: 'resolve_approval',
+            expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+            payload: {
+              decision: 'approve',
+              approvalId,
+              subjectVersionId: approval.subjectVersionIds[0]!,
+            },
+          }).status,
+        ).toBe('applied');
+      }
+      const outcome = await pending.catch(() => null);
+      if (scenario === 'missing' || scenario === 'commit_failure') {
+        expect(observed).toEqual([]);
+        expect(grants()).toHaveLength(0);
+        expect(outcome?.ok).not.toBe(true);
+        if (scenario === 'missing')
+          expect(
+            store
+              .readEvents(runId, 0)
+              .find(
+                (e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome?.toolCallId,
+              )?.payload,
+          ).toMatchObject({ error: 'tool_target_changed', errorCode: 'TARGET_NOT_FOUND' });
+        return;
+      }
+      if (!outcome?.ok) throw new Error('static preview failed');
+      const lease = outcome.result.leaseId;
+      expect(observed).toHaveLength(1);
+      expect(observed[0]?.map((e) => e.payload)).toMatchObject([
+        {
+          attemptNo: 1,
+          toolCallId: outcome.toolCallId,
+          target: { kind: 'preview', id: lease },
+          ...(approvalId
+            ? { approvalId, basis: { kind: 'approval' } }
+            : { basis: { kind: 'mode' } }),
+        },
+      ]);
+      expect(grants()).toHaveLength(1);
+      if (scenario === 'auto') {
+        const refused = await host.invokeTool({
+          name: 'preview_action',
+          args: {
+            leaseId: lease,
+            tool: 'browser_navigate',
+            args: { url: 'https://outside.invalid/' },
+          },
+        });
+        expect(refused.ok).toBe(false);
+        expect(grants().filter((e) => e.payload.toolCallId === refused.toolCallId)).toEqual([]);
+        const terminal = (id: string) =>
+          store
+            .readEvents(runId, 0)
+            .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === id)?.payload;
+        expect(terminal(refused.toolCallId)).toMatchObject({
+          error: 'tool_refused',
+          errorCode: 'CAPABILITY_DENIED',
+        });
+        for (let i = 1; i < 8; i++) await service.start('session_1', { path: 'site/index.html' });
+        const full = await host.invokeTool({
+          name: 'preview_file',
+          args: { path: 'site/index.html' },
+        });
+        expect(terminal(full.toolCallId)).toMatchObject({
+          error: 'tool_capacity',
+          errorCode: 'RESOURCE_CAPACITY',
+        });
+        await service.stop('session_1', String(lease));
+        const closed = await host.invokeTool({
+          name: 'preview_action',
+          args: { leaseId: lease, tool: 'browser_snapshot', args: {} },
+        });
+        expect(terminal(closed.toolCallId)).toMatchObject({
+          error: 'tool_target_changed',
+          errorCode: 'CAPABILITY_DENIED',
+        });
+      }
+    } finally {
+      listener.mockRestore();
+      done.open();
+    }
+  },
+);
+
+it('refuses an invalid final browser action without authorizing it or opening a browser', async () => {
+  const { root, service } = await setup();
+  const broker = new PreviewToolsBroker(service, {
+    sessionOfRun: () => 'session_1',
+    directory: join(root, 'evidence'),
+  });
+  cleanup.push(() => broker.dispose());
+  const owner = { runId: 'run_1', executionId: 'exec_1', attemptNo: 1 },
+    cancel = { aborted: false, onCancel: () => () => {} };
+  const preview = await broker.execute(
+    { ...owner, effectId: 'open', name: 'preview_file', args: { path: 'site/index.html' } },
+    cancel,
+  );
+  const grant = vi.fn();
+  await expect(
+    broker.execute(
+      {
+        ...owner,
+        effectId: 'action',
+        name: 'preview_action',
+        args: {
+          leaseId: preview.leaseId,
+          tool: 'browser_navigate',
+          args: { url: 'https://outside.invalid/' },
+        },
+      },
+      cancel,
+      grant,
+    ),
+  ).rejects.toThrow();
+  expect(grant).not.toHaveBeenCalled();
+});

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HunkActions } from './HunkActions.tsx';
@@ -157,6 +157,67 @@ it('names each part by the lines the diff shows for it, keeps its hash for suppo
     const shown = container.querySelector('[dir="rtl"]');
     expect(shown?.textContent).toBe(path);
     expect(shown?.getAttribute('title')).toBe(path);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it('keeps the result line of an applied part when the comparison reads again and redraws the part', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const from = 'a'.repeat(40),
+    to = 'b'.repeat(40);
+  const workspaces = {
+    hunks: vi.fn(async () => ({
+      from,
+      to,
+      path: 'src/file.ts',
+      patchHash: 'c'.repeat(64),
+      hunks: [{ id: 'd'.repeat(64), patch: '@@ -1 +1 @@\n+part' }],
+    })),
+    planHunks: vi.fn(async () => ({
+      target: 'working_copy',
+      checkpointId: 'cp',
+      manifestHash: 'm'.repeat(64),
+      expectedTree: from,
+      targetTree: to,
+      files: [{ path: 'src/file.ts', status: 'M' }],
+    })),
+    restoreCheckpoint: vi.fn(async () => ({ state: 'applied' })),
+  };
+  fixture.services = { mode: 'server', workspaceId: 'host', workspaces };
+  // As the review page does: an applied part reads the comparison again, so the part is new.
+  function Page() {
+    const [said, setSaid] = useState<'applied' | null>(null);
+    const [read, setRead] = useState(0);
+    return (
+      <HunkActions
+        key={read}
+        sessionId="session"
+        projectId="project"
+        from={from}
+        to={to}
+        path="src/file.ts"
+        active={false}
+        said={said}
+        onResult={(state) => setSaid(state === 'applied' ? state : null)}
+        onApplied={() => setRead((value) => value + 1)}
+      />
+    );
+  }
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const button = (label: string) =>
+    [...container.querySelectorAll('button')].find((item) => item.textContent === label);
+  try {
+    await act(async () => root.render(<Page />));
+    await act(async () => button('Hunks.heading')?.click());
+    await act(async () => container.querySelector<HTMLElement>('[role=checkbox]')?.click());
+    await act(async () => button('Hunks.planRevert')?.click());
+    await act(async () => button('Hunks.revertCopy')?.click());
+    expect(workspaces.restoreCheckpoint).toHaveBeenCalledOnce();
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Hunks.state.applied');
   } finally {
     await act(async () => root.unmount());
     container.remove();

@@ -128,6 +128,9 @@ export function createFakeBrowserBridge(options: FakeBrowserOptions = {}): FakeB
     permissions: [],
     stillAnswer: null,
     freezeAnswer: true,
+    find: record('find', async () => {}),
+    stopFind: record('stopFind', async () => {}),
+    screenshot: record('screenshot', async (_tabId: string) => new Uint8Array([1, 2, 3])),
     navigate: record('navigate', async (tabId: string, _projectId: string, input: string) => {
       const url = address(input);
       if (!url) return { ok: false as const, reason: 'unsupported-address' as const };

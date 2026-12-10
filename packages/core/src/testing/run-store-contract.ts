@@ -24,6 +24,8 @@ export function describeRunStoreContract(
     return {
       runId,
       snapshot: {
+        permissionMode: 'legacy',
+        permissionModeSource: 'builtin',
         definition,
         definitionHash: definitionHash(definition),
         source: null,

@@ -255,6 +255,36 @@ def check_radius_relationships(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def metric_evidence(value: Any, metrics: set[str]) -> dict[str, dict[str, str]]:
+    """Read the optional evidence record for each metric's observed count."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        die("metric_evidence must be an object keyed by metric")
+    unknown_metrics = sorted(set(value) - metrics)
+    if unknown_metrics:
+        die("metric_evidence names metrics missing from limits: " + ", ".join(unknown_metrics))
+    records: dict[str, dict[str, str]] = {}
+    for metric, item in value.items():
+        prefix = f"metric_evidence.{metric}"
+        if not isinstance(item, dict):
+            die(f"{prefix} must be an object with source and evidence_state")
+        source = item.get("source")
+        state = item.get("evidence_state")
+        if not nonempty(source):
+            die(f"{prefix}.source must be a non-empty string")
+        if not isinstance(state, str) or state not in EVIDENCE_STATES:
+            die(f"{prefix}.evidence_state must be one of {sorted(EVIDENCE_STATES)}")
+        record = {"source": source.strip(), "evidence_state": state}
+        if "limit_source" in item:
+            limit_source = item["limit_source"]
+            if not nonempty(limit_source):
+                die(f"{prefix}.limit_source must be a non-empty string when present")
+            record["limit_source"] = limit_source.strip()
+        records[metric] = record
+    return records
+
+
 def check(data: dict[str, Any]) -> dict[str, Any]:
     artifact = data.get("artifact")
     if not isinstance(artifact, str) or not artifact.strip():
@@ -295,33 +325,56 @@ def check(data: dict[str, Any]) -> dict[str, Any]:
             "evidence": evidence.strip(),
         }
 
+    count_evidence = metric_evidence(data.get("metric_evidence"), set(limits))
+
     results: dict[str, Any] = {}
     unresolved = 0
     documented = 0
+    unverified_metrics: list[str] = []
+    warnings: list[str] = []
 
     for metric, limit in limits.items():
         count = observed[metric]
         overage = max(0, count - limit)
         exception = exceptions.get(metric)
+        record = count_evidence.get(metric)
+        # An absent record counts as unknown evidence.
+        evidence_state = record["evidence_state"] if record else "unknown"
         if overage == 0:
             status = "within-budget"
+            # A count within its limit clears only on observed or measured evidence.
+            if evidence_state not in DIRECT_EVIDENCE:
+                unverified_metrics.append(metric)
         elif exception:
             status = "documented-exception"
             documented += 1
         else:
             status = "over-budget"
             unresolved += 1
+        if overage and record is None:
+            warnings.append(
+                f"{metric} is over its limit but its count has no evidence; "
+                "record where the count came from in metric_evidence"
+            )
+        elif overage and evidence_state == "unknown":
+            # The record already names a source; what is missing is a confirmed count.
+            warnings.append(
+                f"{metric} is over its limit and its count evidence is unknown; "
+                "confirm the count from the artifact"
+            )
         results[metric] = {
             "observed": count,
             "limit": limit,
             "overage": overage,
             "status": status,
             "exception": exception,
+            "evidence_state": evidence_state,
+            "evidence": record,
         }
 
     unused_exceptions = sorted(set(exceptions) - set(limits))
     radius = check_radius_relationships(data)
-    review_required = documented > 0 or radius["review_items"] > 0
+    review_required = documented > 0 or radius["review_items"] > 0 or bool(unverified_metrics)
     passed = unresolved == 0 and radius["unresolved"] == 0 and not review_required
     if unresolved or radius["unresolved"]:
         budget_status = "fail"
@@ -340,17 +393,24 @@ def check(data: dict[str, Any]) -> dict[str, Any]:
         "documented_exceptions": documented,
         "documented_radius_exceptions": radius["documented_exceptions"],
         "unused_exceptions": unused_exceptions,
+        "unverified_metrics": unverified_metrics,
+        "warnings": warnings,
         "metrics": results,
         "radius": radius,
         "note": (
-            "Documented exceptions and unverified nested-radius scope still "
-            "require human review."
+            "Documented exceptions, counts without observed or measured evidence, "
+            "and unverified nested-radius scope still require human review."
         ),
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Check a visual entropy budget.")
+    parser = argparse.ArgumentParser(
+        description=(
+            "Check a visual entropy budget. Exit status: 0 when the budget passes, "
+            "1 for fail or review-required, 2 when the input is invalid."
+        )
+    )
     parser.add_argument("input", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()

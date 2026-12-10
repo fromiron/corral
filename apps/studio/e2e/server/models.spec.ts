@@ -10,6 +10,7 @@ import {
   openLibrary,
   openLibraryTeams,
   openTestRun,
+  requestBox,
   saveNewTeam,
   teamCanvas,
 } from '../workbench.ts';
@@ -151,6 +152,9 @@ test('signing in from Settings shows the connection and its models, never the to
   await expect(foundModels(dialog)).toContainText('Test B');
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(page.locator('[data-settings-dialog]')).toHaveCount(0);
+  await expect(requestBox(page)).toBeFocused();
+  await openModels(page);
   await expect(openai).toContainText('Subscription · 2 models');
   profiles = await modelSettingsTab(page, 'Profiles');
   await expect(modelField(profiles, 'model-a')).toHaveAccessibleName('Model of model-a: Test A');
@@ -262,6 +266,9 @@ test('an API key typed under Models runs live, is never shown, and can be remove
   await expect(foundModels(dialog)).toContainText('Test B (API only)');
   await expect(dialog.getByLabel('API key')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.locator('[data-settings-dialog]')).toHaveCount(0);
+  await expect(requestBox(page)).toBeFocused();
+  await openModels(page);
   await expect(openai).toContainText('API key · 3 models');
   expect(await page.content()).not.toContain('sk-e2e-entered-secret');
 

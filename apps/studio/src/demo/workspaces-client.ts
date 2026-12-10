@@ -1,6 +1,8 @@
-import type { WorkspacesApi } from '@corral/client';
-import type { CorralRepository, RuntimeTransport } from '@corral/core';
+import { ApiError, type WorkspacesApi } from '@corral/client';
+import type { Clock, NeedsYouItem } from '@corral/contracts';
+import { type CorralRepository, isAsideRun, type RuntimeTransport } from '@corral/core';
 import type { DemoWorkspaceCall } from '../runtime.ts';
+import { demoConversationSignals } from './conversation-signals.ts';
 
 // The browser demo's side of the work folder: the same calls Studio makes to
 // the local server, answered by the demo worker's in-memory folder (demo/workspace.ts).
@@ -12,7 +14,8 @@ export function createDemoWorkspaces(
   call: DemoWorkspaceCall,
   repository: CorralRepository,
   transport: RuntimeTransport,
-): WorkspacesClient {
+  clock: Pick<Clock, 'nowIso'>,
+) {
   const as = <T>(promise: Promise<unknown>) => promise as Promise<T>;
   const projectOf = async (sessionId: string) => {
     const session = await repository.getSession(sessionId);
@@ -29,15 +32,52 @@ export function createDemoWorkspaces(
     throw new Error('File editing requires the local server.');
   };
   const noGit = async (): Promise<never> => {
-    throw new Error('Git inspection requires the local server.');
+    throw new ApiError(501, 'COMMAND_NOT_SUPPORTED', 'Git inspection requires the local server.', {
+      reason: 'server_required',
+    });
   };
   const noTasks = async (): Promise<never> => {
     throw new Error('Development tasks require the local server.');
   };
-  return {
+  const { sessionReads, ...signals } = demoConversationSignals(repository, transport, clock);
+  /** Stopped work in this browser's sessions, by the server's rules; the demo writes nothing uncertain. */
+  const needsYou = async (projectId?: string) => {
+    const projects = (await repository.listProjects()).filter(
+      (p) => !p.archivedAt && (projectId === undefined || p.projectId === projectId),
+    );
+    const sessions = (await Promise.all(projects.map((p) => repository.listSessions(p.projectId))))
+      .flat()
+      .filter((s) => !s.archivedAt);
+    const listed = new Map(sessions.map((s) => [s.sessionId, s]));
+    const items: NeedsYouItem[] = [];
+    for (const run of await transport.listRuns()) {
+      const s = run.sessionId ? listed.get(run.sessionId) : undefined;
+      if (s && (run.status === 'awaiting_user' || run.status === 'paused') && !isAsideRun(run))
+        items.push({
+          projectId: s.projectId,
+          kind: 'decision',
+          sessionId: s.sessionId,
+          sessionTitle: s.title,
+          runId: run.runId,
+          detail: run.status === 'paused' ? 'paused' : null,
+        });
+    }
+    for (const s of sessions)
+      for (const entry of s.entries)
+        if (entry.state === 'queued')
+          items.push({
+            projectId: s.projectId,
+            kind: 'queued',
+            sessionId: s.sessionId,
+            sessionTitle: s.title,
+            runId: null,
+            detail: null,
+          });
+    return items;
+  };
+  const workspaces: WorkspacesClient = {
+    ...signals,
     worktreeCandidates: async () => [],
-    settleSession: noGit,
-    sessionTriage: async () => [],
     exportRunArchive: (runId) => as(call('exportRunArchive', runId)),
     joinBranches: async () => ({ branches: [] }),
     materializeJoinBranches: noGit,
@@ -74,6 +114,10 @@ export function createDemoWorkspaces(
     openSubSession: noGit,
     compareLaunch: noGit,
     parentMerge: noGit,
+    projectGitAuthor: async () => ({ source: 'none', author: null }),
+    rememberProjectGitAuthor: async () => {
+      throw new ApiError(501, 'COMMAND_NOT_SUPPORTED', 'COMMAND_NOT_SUPPORTED');
+    },
     commandReport: noCheckpoints,
     commandOutput: noCheckpoints,
     stopCommand: noCheckpoints,
@@ -199,41 +243,20 @@ export function createDemoWorkspaces(
     integrate: (sessionId, decisionId) => as(call('integrate', sessionId, decisionId)),
     integrations: (sessionId) => as(call('integrations', sessionId)),
     revert: (sessionId, integrationId) => as(call('revert', sessionId, integrationId)),
-    /** Decisions and queued tasks come from this browser's sessions; file facts from the worker. */
-    inbox: async (projectId) => {
-      const sessions = (await repository.listSessions(projectId)).filter((s) => !s.archivedAt);
-      const runs = await transport.listRuns();
-      const items: Awaited<ReturnType<WorkspacesApi['inbox']>> = [];
-      const titles = new Map(sessions.map((s) => [s.sessionId, s.title]));
-      for (const run of runs)
-        if (run.status === 'awaiting_user' && run.sessionId && titles.has(run.sessionId))
-          items.push({
-            kind: 'decision',
-            sessionId: run.sessionId,
-            sessionTitle: titles.get(run.sessionId) ?? '',
-            runId: run.runId,
-            detail: null,
-          });
-      for (const s of sessions)
-        for (const entry of s.entries.filter((e) => e.state === 'queued'))
-          items.push({
-            kind: 'queued',
-            sessionId: s.sessionId,
-            sessionTitle: s.title,
-            runId: null,
-            detail: entry.text.slice(0, 120),
-          });
-      const facts = await as<typeof items>(
-        call(
-          'inboxFacts',
-          sessions.map((s) => ({ sessionId: s.sessionId, title: s.title })),
-        ),
-      );
-      return [...items, ...facts];
-    },
+    runResultBundle: (sessionId, runId) => as(call('runResultBundle', sessionId, runId)),
+    wholeCopyPlan: (sessionId, runId) => as(call('wholeCopyPlan', sessionId, runId)),
+    applyWholeCopy: (sessionId, command) => as(call('applyWholeCopy', sessionId, command)),
+    runIntegration: (sessionId, operationId) => as(call('runIntegration', sessionId, operationId)),
+    runIntegrationRevert: (sessionId, operationId) =>
+      as(call('runIntegrationRevert', sessionId, operationId)),
+    revertRunIntegration: (sessionId, operationId) =>
+      as(call('revertRunIntegration', sessionId, operationId)),
+    inbox: (projectId) => needsYou(projectId),
+    allInbox: () => needsYou(),
     /** The demo has no server workspace; Studio does not read evidence there. */
     sessionEvidence: async () => [],
     /** The demo lists no advice, so there is no opened row to record. */
     executionOpened: async () => {},
   };
+  return { workspaces, sessionReads };
 }

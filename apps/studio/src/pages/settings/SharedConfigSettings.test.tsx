@@ -7,6 +7,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import type { ProjectAutomationClient } from '../../workbench/automation.ts';
+import { readSharedConfigAgain } from '../../workbench/workspaceEvents.ts';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 
 const services = vi.hoisted(() => ({ automation: undefined as unknown }));
@@ -87,6 +88,17 @@ const button = (name: string) =>
 it('shows nothing when the project has no .corral folder', async () => {
   const container = await mount('absent', { sharedConfig: async () => status('absent') });
   expect(container.textContent).toBe('');
+});
+
+it('reads again once checks are saved, so the saved check shows its review', async () => {
+  let saved = false;
+  const container = await mount('saved', {
+    sharedConfig: async () => status(saved ? 'untrusted' : 'absent'),
+  });
+  expect(container.textContent).toBe('');
+  saved = true;
+  await act(async () => readSharedConfigAgain());
+  expect(button(messages.SharedConfig.review)).toBeDefined();
 });
 
 it('trusts only from the review dialog, with the version the person read', async () => {

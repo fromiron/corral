@@ -1123,6 +1123,62 @@ it('with the panel open, the waiting line leaves its state to the role row that 
   expect(visibleText(view.panel())).toContain(messages.Presence.state.awaiting_user);
 });
 
+it('gives a delegated role’s row its own Cancel at the row’s end: one press sends that execution’s cancel; the answering role has none', async () => {
+  const projection = teamProjection({
+    exec_lead: { node: 'lead', status: 'waiting_children' },
+    exec_w2: { node: 'writer', status: 'active' },
+  });
+  (projection.executions.exec_w2 as { parentExecutionId: string }).parentExecutionId = 'exec_lead';
+  projection.tasks.task_exec_w2 = { taskId: 'task_exec_w2', label: 'Draft part 2' } as never;
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const sendCommand = vi.fn(() => new Promise<never>(() => undefined));
+  fixture.store.setState({ sendCommand });
+  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
+  await act(async () => view.toggle()?.click());
+  const row = (id: string) => view.panel()?.querySelector(`[data-activity-role="${id}"]`);
+  expect(row('exec_lead')?.querySelector('[data-cancel-execution]')).toBeNull();
+  const cancel = row('exec_w2')?.querySelector<HTMLButtonElement>('[data-cancel-execution]');
+  expect(cancel?.getAttribute('aria-label')).toBe('Cancel: writer · Draft part 2');
+  expect(row('exec_w2')?.lastElementChild?.contains(cancel ?? null)).toBe(true);
+  expect(row('exec_lead')?.children.length).toBe(row('exec_w2')?.children.length);
+  await act(async () => cancel?.click());
+  await act(async () => cancel?.click());
+  expect(sendCommand).toHaveBeenCalledTimes(1);
+  expect(sendCommand).toHaveBeenCalledWith({
+    type: 'cancel',
+    payload: {
+      scope: { kind: 'execution', executionId: 'exec_w2' },
+      reason: 'User cancelled the selected execution',
+    },
+  });
+  expect(document.querySelector('[role="dialog"], [role="alertdialog"]')).toBeNull();
+});
+
+it('names the Cancel of two delegated roles of one name by role and task, the task said once', async () => {
+  const projection = teamProjection({
+    exec_lead: { node: 'lead', status: 'waiting_children' },
+    exec_w1: { node: 'writer', status: 'active' },
+    exec_w2: { node: 'writer', status: 'active' },
+  });
+  for (const [id, label] of [
+    ['exec_w1', 'Draft part 1'],
+    ['exec_w2', 'Draft part 2'],
+  ] as const) {
+    (projection.executions[id] as { parentExecutionId: string }).parentExecutionId = 'exec_lead';
+    projection.tasks[`task_${id}`] = { taskId: `task_${id}`, label } as never;
+  }
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const view = await mount(live(), { ownActive: ownRun, rowShown: true });
+  await act(async () => view.toggle()?.click());
+  const cancel = (id: string) =>
+    view
+      .panel()
+      ?.querySelector(`[data-activity-role="${id}"] [data-cancel-execution]`)
+      ?.getAttribute('aria-label');
+  expect(cancel('exec_w1')).toBe('Cancel: writer · Draft part 1');
+  expect(cancel('exec_w2')).toBe('Cancel: writer · Draft part 2');
+});
+
 it('tells executions of one role apart as the send menu does, and lists only live ones', async () => {
   fixture.store = sessionStore({
     runId: 'run_plan',
@@ -1146,11 +1202,11 @@ it('tells executions of one role apart as the send menu does, and lists only liv
   expect(name('exec_w2')?.textContent).toContain('writer · #3');
   expect(name('exec_w3')?.textContent).toContain('writer · #4');
   expect(name('exec_lead')?.textContent).not.toContain('#');
-  // The place is its own part at the name's end, whole while the name before it shortens; the
+  // The place is its own part at the name's end, shortening no further than its own floor; the
   // parts joined are the whole name, the tooltip.
   const named = name('exec_w3')?.querySelector('[title="writer · #4"]');
   expect([...(named?.children ?? [])].map((part) => part.textContent)).toEqual(['writer', ' · #4']);
-  expect(named?.lastElementChild?.classList.contains('shrink-0')).toBe(true);
+  expect(named?.lastElementChild?.querySelector('[data-floor]')).not.toBeNull();
   // The buttons say which one.
   const views = [...(name('exec_w3')?.querySelectorAll('button') ?? [])].map((button) =>
     button.getAttribute('aria-label'),

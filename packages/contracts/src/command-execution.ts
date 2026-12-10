@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { type DirectRequestBoundary, RestorePointUnavailable } from './checkpoints.ts';
 import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 
@@ -34,6 +35,7 @@ export interface PreviewServiceRegistration {
   request: RunCommandArgs;
 }
 export interface CommandExecution {
+  requestBoundary?: DirectRequestBoundary;
   workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   runId: string;
   executionId: string;
@@ -50,8 +52,10 @@ export const CommandPlan = z.strictObject({
   copyGeneration: z.int().nonnegative().optional(),
   requiredSecretEnvVars: SecretEnvSlots.optional(),
   workspaceBindingId: Identifier,
+  workspaceKind: z.enum(['project_folder', 'worktree']).optional(),
   worktreeId: Identifier,
   rootIdentity: ContentHash,
+  restorePointUnavailable: RestorePointUnavailable.optional(),
   /**
    * The working tree the call was planned against, compared again at launch. A Paddock a local
    * host shares has none: a person's save between plan and launch does not fail the command.
@@ -69,11 +73,6 @@ export const CommandPlan = z.strictObject({
   environmentHash: ContentHash,
   timeoutMs: z.int().min(1000).max(1800000),
   mode: z.enum(['foreground', 'service']).optional(),
-  /**
-   * The launch without this call's own operation and the working tree's contents: executable and
-   * its content hash, argv, shell, cwd, environment, timeout, mode, the working-copy identity, the
-   * source command and the call's final arguments. "Allow for this run" matches commands by it.
-   */
   launchFingerprint: ContentHash,
   /** This call exactly, operation and any tree included: what an approval names and the broker checks. */
   fingerprint: ContentHash,

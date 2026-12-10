@@ -45,6 +45,8 @@ beforeEach(async () => {
     sessionId: 'session',
     projection: emptyProjection('run'),
     snapshot: {
+      permissionMode: 'legacy',
+      permissionModeSource: 'builtin',
       definition,
       definitionHash: definitionHash(definition),
       source: null,
@@ -55,7 +57,7 @@ beforeEach(async () => {
     },
   });
   const files = {
-    currentTree: async () => head,
+    treeAsItStands: async () => head,
     worktreeView: () => null,
     copyOf: () => ({ baseTree: base, worktree: root }),
     projectTools: { latest: () => ({ checks: [{ id: 'check', name: 'Build' }] }) },

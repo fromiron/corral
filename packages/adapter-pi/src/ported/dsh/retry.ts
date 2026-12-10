@@ -77,8 +77,12 @@ export function providerFailure(
   } catch {
     /* Raw provider errors are classified without retaining their text. */
   }
+  const rejection = /^HTTP(?:\/\d+(?:\.\d+)?)?\s+(4\d\d)\b/i.exec(text)?.[1];
   const status =
-    response?.status ?? (Number(text.match(/\b(401|403|408|429|500|502|503|504)\b/)?.[1]) || null);
+    rejection && (!response || response.status < 400)
+      ? Number(rejection)
+      : (response?.status ??
+        (Number(text.match(/\b(401|403|408|429|500|502|503|504)\b/)?.[1]) || null));
   const after = response?.headers.get('retry-after');
   const afterMs = Number(response?.headers.get('retry-after-ms') ?? Number.NaN);
   const retryAfterMs =

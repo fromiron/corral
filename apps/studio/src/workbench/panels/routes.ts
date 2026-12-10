@@ -7,6 +7,7 @@ export interface RunDetailSearch {
   artifact?: string | undefined;
   view?: 'results' | 'run' | undefined;
   result?: string | undefined;
+  event?: string | undefined;
   /**
    * An explicit request to answer this run (the conversation's notice, the waiting run control,
    * a notification): the run page opens its response area and consumes the request once.
@@ -19,8 +20,6 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   message?: string | undefined;
   delegationRun?: string | undefined;
   delegationTask?: string | undefined;
-  /** A run whose row's unread advice the conversation opens (features/inbox.md `advice`). */
-  advice?: string | undefined;
   compose?: true | undefined;
   panel?: SessionPanel | undefined;
   run?: string | undefined;
@@ -88,8 +87,8 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
     'execution',
     'artifact',
     'result',
+    'event',
     'message',
-    'advice',
     'card',
     'item',
   ] as const) {
@@ -113,6 +112,7 @@ export function validateRunSearch(search: Record<string, unknown>): RunDetailSea
     ...(typeof search.artifact === 'string' ? { artifact: search.artifact } : {}),
     ...(search.view === 'results' || search.view === 'run' ? { view: search.view } : {}),
     ...(typeof search.result === 'string' ? { result: search.result } : {}),
+    ...(typeof search.event === 'string' && search.event ? { event: search.event } : {}),
     ...(search.respond === true ? { respond: true as const } : {}),
   };
 }
@@ -167,9 +167,8 @@ export function patchSessionSearch(
 ): SessionSearch {
   return validateSessionSearch({
     ...current,
-    // Only the change that asks to respond, or to read an advice, carries the request.
+    // Only the change that asks to respond carries the request.
     respond: undefined,
-    advice: undefined,
     ...('run' in patch && patch.run !== current.run
       ? {
           execution: undefined,
@@ -177,10 +176,11 @@ export function patchSessionSearch(
           result: undefined,
           view: undefined,
           atSeq: undefined,
+          event: undefined,
         }
       : {}),
     ...patch,
-    ...('panel' in patch && patch.panel !== 'run' ? { atSeq: undefined } : {}),
+    ...('panel' in patch && patch.panel !== 'run' ? { atSeq: undefined, event: undefined } : {}),
     ...(patch.panel !== undefined ? { compose: undefined } : {}),
     ...(patch.view === 'results' ? { artifact: undefined } : {}),
   });

@@ -1,7 +1,8 @@
-import type { InboxItemView, SessionEvidenceView } from '@corral/client';
+import type { SessionEvidenceView } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { type Presence, runPresence, sessionGroupOf, sessionPresence } from '@corral/react';
-import { INBOX_GROUPS, type InboxGroupId } from './inbox.ts';
+import { INBOX_GROUPS } from './inbox.ts';
 import { type SessionNode, sessionTree } from './sessionOrder.ts';
 
 /** Each session's newest run, by start time. */
@@ -31,8 +32,16 @@ export function listedRunPresence(run: Pick<RunSummary, 'status'>) {
   return runPresence(run, [], []);
 }
 
-function presenceOf(session: WorkSession, latest: RunSummary | undefined, terminal: boolean) {
-  return sessionPresence(latest ? listedRunPresence(latest) : null, {
+type FollowedRuns = ReadonlyMap<string, Presence>;
+
+function presenceOf(
+  session: WorkSession,
+  latest: RunSummary | undefined,
+  terminal: boolean,
+  followed?: FollowedRuns,
+) {
+  const run = latest ? (followed?.get(latest.runId) ?? listedRunPresence(latest)) : null;
+  return sessionPresence(run, {
     terminalAttention: terminal,
     hasContent: Boolean(
       session.entries.length ||
@@ -58,20 +67,35 @@ export function sessionPresences(
 export interface LivePresence {
   presence: Presence;
   runId: string | null;
+  unheld?: boolean;
 }
+
+const startsNext = (session: WorkSession, listed: ReadonlySet<string>) =>
+  session.autoStart &&
+  session.entries.some(
+    (entry) =>
+      entry.state === 'queued' ||
+      (entry.state === 'started' && entry.runId !== null && !listed.has(entry.runId)),
+  );
 
 /** `sessionPresences` with each state's run, which the exit grace keys its holds by. */
 export function sessionLiveStates(
   sessions: readonly WorkSession[],
   runs: readonly RunSummary[],
+  followed?: FollowedRuns,
 ): Map<string, LivePresence> {
   const latest = latestRunsBySession(runs);
+  const listed = new Set(runs.map((run) => run.runId));
   return new Map(
     sessions.map((session) => {
       const run = latest.get(session.sessionId);
       return [
         session.sessionId,
-        { presence: presenceOf(session, run, false), runId: run?.runId ?? null },
+        {
+          presence: presenceOf(session, run, false, followed),
+          runId: run?.runId ?? null,
+          unheld: Boolean(run && followed?.has(run.runId) && !startsNext(session, listed)),
+        },
       ];
     }),
   );
@@ -91,29 +115,11 @@ export function sessionRunOpen(presence: Pick<Presence, 'kind'>) {
   return !ENDED_OR_NONE.has(presence.kind);
 }
 
-type SessionAttention = Pick<InboxItemView, 'kind' | 'sessionId' | 'terminalId'>;
+type SessionAttention = Pick<NeedsYouItem, 'kind' | 'sessionId' | 'terminalId'>;
 
 export function uncertainSessionTerminal(sessionId: string, items: readonly SessionAttention[]) {
   return items.find((item) => item.kind === 'uncertain_terminal' && item.sessionId === sessionId)
     ?.terminalId;
-}
-
-/**
- * The sidebar's Needs you badge: every run of a listed session that waits for the person, newest
- * or not, plus terminals whose result needs checking. Queued requests and unreviewed files stay
- * in the list only (docs/specs/features/inbox.md). It reads the live runs: no exit grace delays it.
- */
-export function needsYouCount(
-  sessions: readonly WorkSession[],
-  runs: RunSummary[],
-  attention: readonly SessionAttention[],
-) {
-  const listed = new Set(sessions.map((session) => session.sessionId));
-  const waiting = runs.filter(
-    (run) =>
-      run.sessionId && listed.has(run.sessionId) && listedRunPresence(run).kind === 'awaiting_user',
-  ).length;
-  return waiting + attention.filter((item) => item.kind === 'uncertain_terminal').length;
 }
 
 /**
@@ -136,7 +142,6 @@ export function sessionListState(
 /** The project Sessions tab's groups, in display order (docs/specs/workbench.md). */
 export const SESSION_GROUPS = [
   'attention',
-  'review',
   'running',
   'ready',
   'completed',
@@ -146,32 +151,19 @@ export const SESSION_GROUPS = [
 ] as const;
 export type SessionGroupId = (typeof SESSION_GROUPS)[number];
 
-type InboxKind = InboxItemView['kind'];
-type InboxGroup<Id extends InboxGroupId> = Extract<(typeof INBOX_GROUPS)[number], { id: Id }>;
-const kindsOf = <Id extends InboxGroupId>(id: Id) =>
-  (INBOX_GROUPS.find((group) => group.id === id) as InboxGroup<Id>).kinds;
-const RESPONSE_KINDS: readonly InboxKind[] = kindsOf('response');
-const REVIEW_KINDS = kindsOf('review');
-export type ReviewKind = (typeof REVIEW_KINDS)[number];
+type InboxKind = NeedsYouItem['kind'];
+const RESPONSE_KINDS: readonly InboxKind[] = INBOX_GROUPS[0].kinds;
 
 /**
  * Why a session needs attention: a terminal to check, the latest run's state that waits on the
  * person, or else a response item ('awaiting_user' stands for a decision, whose run waits).
  */
-export type AttentionReason =
-  | 'uncertain_terminal'
-  | 'awaiting_user'
-  | 'failed'
-  | 'interrupted'
-  | 'paused'
-  | 'uncertain_write';
+export type AttentionReason = 'uncertain_terminal' | 'awaiting_user' | 'paused' | 'uncertain_write';
 
 export interface SessionGroupRow {
   session: WorkSession;
   /** Why a row of the attention group is there, each once; else empty. */
   attention: AttentionReason[];
-  /** The review kinds a row of the review group names, in the Needs you order; else empty. */
-  review: ReviewKind[];
   state: Presence['kind'] | null;
   empty: boolean;
   children: SessionGroupRow[];
@@ -192,10 +184,9 @@ function attentionReasons(presence: Presence, has: ReadonlySet<InboxKind>): Atte
 
 /**
  * Each session in the first group whose rule it meets: something waits for the person, then a
- * run in progress, then something to review, then the latest run (or none); a family sits in the
- * first group any member meets (docs/specs/features/sub-sessions.md). The sidebar keeps
- * `sessionListState`, which has no review state. `shown` holds the states the screen keeps
- * through the exit grace; a session missing from it is live.
+ * run in progress, then the latest run (or none); a family sits in the first group any member
+ * meets (docs/specs/features/sub-sessions.md). `shown` holds the states the screen keeps through
+ * the exit grace; a session missing from it is live.
  */
 export function sessionGroups(
   sessions: readonly WorkSession[],
@@ -214,22 +205,16 @@ export function sessionGroups(
     const has = kinds.get(session.sessionId) ?? new Set<InboxKind>();
     const presence = (shown?.get(session.sessionId) ?? live.get(session.sessionId)) as Presence;
     const state = sessionGroupOf(presence, has.has('uncertain_terminal'));
-    const review = REVIEW_KINDS.filter((kind) => has.has(kind));
     const id: SessionGroupId =
       !session.archivedAt && session.triage?.settled
         ? 'settled'
         : state === 'attention' || RESPONSE_KINDS.some((kind) => has.has(kind))
           ? 'attention'
-          : state === 'running'
-            ? 'running'
-            : review.length
-              ? 'review'
-              : state;
+          : state;
     return {
       id,
       kind: presence.kind,
       attention: id === 'attention' ? attentionReasons(presence, has) : [],
-      review: id === 'review' ? review : [],
     };
   };
   const rank = (id: SessionGroupId) => SESSION_GROUPS.indexOf(id);
@@ -256,9 +241,11 @@ export function sessionGroups(
     const row = ({ node, mine, children }: Built): SessionGroupRow => ({
       session: node.session,
       attention: mine.attention,
-      review: mine.review,
       state:
-        mine.id === first || mine.id === 'attention' || mine.id === 'review' ? null : mine.kind,
+        mine.id === 'attention' ||
+        (mine.id === first && (mine.id !== 'completed' || mine.kind === 'succeeded'))
+          ? null
+          : mine.kind,
       empty: mine.id === 'empty',
       children: children.map(row),
     });
@@ -284,7 +271,8 @@ export type SessionFact =
 /**
  * What a session's latest check, decision and applying say on its row, in that order. Only the
  * good outcomes show: a failed check, a decision with writes after it and an applying that did
- * not finish are the Review group's kinds, and a fact never changes a session's group.
+ * not finish are read in the result of the conversation's latest request, and a fact never
+ * changes a session's group.
  */
 export function sessionFacts(
   evidence: Pick<SessionEvidenceView, 'check' | 'decision' | 'integration'> | undefined,

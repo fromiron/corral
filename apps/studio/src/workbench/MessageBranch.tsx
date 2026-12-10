@@ -1,13 +1,19 @@
 import { ApiError } from '@corral/client';
 import { type MessageBranchPreview, SESSION_TITLE_MAX } from '@corral/contracts';
-import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
+import { Button, Menu, MenuPopup, MenuTrigger, Tooltip } from '@corral/react/components';
 import { GitBranch, Play } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
+import {
+  type BranchActionProps,
+  BranchDraftAction,
+  BranchFileChoice,
+} from './BranchDraftAction.tsx';
+import { holderKind } from './refusal.ts';
 
 const SETUP_RETRY_MS = 2000;
 const SETUP_WAIT_MS = 300_000;
@@ -16,23 +22,34 @@ const TITLE_REQUEST_MAX = 48;
 type Way = 'then' | 'now';
 type Checked = Record<Way, MessageBranchPreview | null>;
 
-export function MessageBranch({
-  runId,
-  request,
-  disabled,
-}: {
-  runId: string;
-  request: string;
-  disabled: boolean;
-}) {
+function branchSetup(failure: unknown) {
+  return (
+    failure instanceof ApiError &&
+    failure.code === 'RUN_ALREADY_ACTIVE' &&
+    failure.owner?.kind === 'operation' &&
+    failure.owner.operationKind === 'setup' &&
+    failure.owner.state === 'active'
+  );
+}
+
+type RerunProps = { runId: string; request: string; disabled: boolean };
+
+export function MessageBranch(props: RerunProps | BranchActionProps) {
+  return 'anchor' in props ? <BranchDraftAction {...props} /> : <RerunRequest {...props} />;
+}
+
+function RerunRequest({ runId, request, disabled }: RerunProps) {
   const t = useTranslations('MessageBranch');
+  const text = useTranslations();
   const { workspaces, mode } = useServices();
   const navigate = useNavigate(),
     router = useRouter();
   const [open, setOpen] = useState(false),
     [checked, setChecked] = useState<Checked | null>(null),
     [busy, setBusy] = useState<'starting' | 'setup' | null>(null),
-    [error, setError] = useState<string | null>(null);
+    [error, setError] = useState<string | null>(null),
+    [crewClosed, setCrewClosed] = useState(false);
+  const reasonId = useId();
   const asked = useRef(0);
   const held = useRef(new Map<string, string>());
   if (mode !== 'server' || !workspaces) return null;
@@ -71,19 +88,14 @@ export function MessageBranch({
         try {
           result = await workspaces.branchMessage(send);
         } catch (failure) {
-          const settingUp =
-            failure instanceof ApiError &&
-            failure.code === 'RUN_ALREADY_ACTIVE' &&
-            failure.owner?.kind === 'operation';
-          if (!settingUp || waited >= SETUP_WAIT_MS) throw failure;
+          if (!branchSetup(failure) || waited >= SETUP_WAIT_MS) throw failure;
           setBusy('setup');
           await new Promise((resolve) => setTimeout(resolve, SETUP_RETRY_MS));
         }
       }
       answered = true;
       held.current.delete(key);
-      if (!result.runId || !result.sessionId)
-        throw new Error(result.receipt.error?.message ?? t('unavailable'));
+      if (!result.runId || !result.sessionId) throw new Error(t('unavailable'));
       projectsChanged();
       await router.invalidate();
       if (globalThis.location?.pathname !== place) return;
@@ -94,17 +106,24 @@ export function MessageBranch({
       });
     } catch (failure) {
       const waiting = failure instanceof ApiError && failure.code === 'RUN_ALREADY_ACTIVE';
-      const unsaved = failure instanceof ApiError && failure.code === 'STORAGE_UNAVAILABLE';
-      if (!answered && (waiting || unsaved || !(failure instanceof ApiError)))
-        held.current.set(key, send.commandId);
+      const unconfirmed =
+        !(failure instanceof ApiError) ||
+        failure.code === 'UNKNOWN' ||
+        failure.code === 'STORAGE_UNAVAILABLE' ||
+        failure.code === 'REQUEST_OUTCOME_UNKNOWN';
+      if (!answered && (waiting || unconfirmed)) held.current.set(key, send.commandId);
       else held.current.delete(key);
-      setError(
-        waiting
-          ? t(failure.owner?.kind === 'operation' ? 'setup' : 'activeRun')
-          : t('failed', {
-              message: failure instanceof Error ? failure.message : String(failure),
-            }),
-      );
+      const owner = waiting ? failure.owner : undefined;
+      if (branchSetup(failure)) setError(t('setup'));
+      else if (owner?.kind === 'run' && owner.state === 'active') setError(t('activeRun'));
+      else if (owner) setError(text(`Refusal.${holderKind(owner)}`));
+      else if (unconfirmed)
+        setError(answered ? t('unavailable') : text('Compare.launchUnconfirmed'));
+      else if (failure.code === 'GRAPH_INVALID') setCrewClosed(true);
+      else if (t.has(`refused.${failure.code}`)) setError(t(`refused.${failure.code}`));
+      else if (text.has(`Failure.code.${failure.code}`))
+        setError(text(`Failure.code.${failure.code}`));
+      else setError(text('Refusal.other'));
       check();
       setOpen(true);
     } finally {
@@ -119,20 +138,22 @@ export function MessageBranch({
         : way === 'then' && checked.then?.kind !== 'checkpoint'
           ? t('then.none')
           : null;
+  const said = crewClosed ? t('refused.GRAPH_INVALID') : error;
   const row = (way: Way, icon: typeof Play) => {
     const reason = closed(way);
     const preview = checked?.[way];
-    return (
-      <MenuItem
+    return crewClosed ? (
+      <BranchFileChoice way={way} icon={icon} disabled aria-describedby={reasonId} />
+    ) : (
+      <BranchFileChoice
+        way={way}
         icon={icon}
         disabled={!!reason}
         description={reason ?? t(`${way}.detail`)}
         onClick={() => {
           if (!reason && preview) void run(way, preview);
         }}
-      >
-        {t(`${way}.label`)}
-      </MenuItem>
+      />
     );
   };
   return (
@@ -161,9 +182,9 @@ export function MessageBranch({
           </MenuTrigger>
         </Tooltip>
         <MenuPopup align="end" className="w-[300px]">
-          {error ? (
-            <p role="alert" className="px-2 py-1.5 text-caption text-danger">
-              {error}
+          {said ? (
+            <p id={reasonId} role="alert" className="px-2 py-1.5 text-caption text-danger">
+              {said}
             </p>
           ) : null}
           {row('then', GitBranch)}

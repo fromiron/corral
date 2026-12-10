@@ -15,6 +15,8 @@ interface Field {
   required?: string[];
   items?: Field;
   prefixItems?: Field[];
+  minItems?: number;
+  maxItems?: number;
   anyOf?: Field[];
   oneOf?: Field[];
 }
@@ -43,7 +45,15 @@ function matches(schema: Field, value: unknown): boolean {
         );
       })
     );
-  if (schema.type === 'array') return Array.isArray(value);
+  if (schema.type === 'array')
+    return (
+      Array.isArray(value) &&
+      value.length >= (schema.minItems ?? 0) &&
+      value.length <= (schema.maxItems ?? Infinity) &&
+      (schema.prefixItems ?? []).every(
+        (item, index) => index >= value.length || matches(item, value[index]),
+      )
+    );
   if (schema.type === 'null') return value === null;
   return typeof value === (schema.type === 'integer' ? 'number' : schema.type);
 }

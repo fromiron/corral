@@ -1,9 +1,6 @@
 import type { CorralDefinition } from '@corral/contracts';
 import type { CompiledPlan, PlanTarget } from './compiler/index.ts';
 
-// Where a fork may start and what it copies (docs/specs/features/fork-and-breakpoints.md).
-
-/** Every step reachable from `nodeId`, the step itself and the members of boxes it reaches. */
 export function reachableFrom(plan: CompiledPlan, nodeId: string): Set<string> {
   const seen = new Set<string>();
   const queue = [nodeId];
@@ -34,25 +31,16 @@ export interface ForkIssue {
   message: string;
 }
 
-/**
- * The steps a fork at `nodeId` runs: a top-level scheduled Agent, Loop or Team outside any
- * parallel branch, so every gathering Join it reaches also has its fan-out reached.
- */
 export function forkSteps(
   definition: CorralDefinition,
   plan: CompiledPlan,
   nodeId: string,
 ): { reached: Set<string> } | { error: ForkIssue } {
   if (!definition.nodes.some((node) => node.id === nodeId))
-    return { error: { code: 'TARGET_NOT_FOUND', message: `this team has no step ${nodeId}` } };
+    return { error: { code: 'TARGET_NOT_FOUND', message: 'TARGET_NOT_FOUND' } };
   const step = plan.steps[nodeId];
   if (!step || !['agent', 'loop', 'team'].includes(step.kind) || step.parentId !== null)
-    return {
-      error: {
-        code: 'GRAPH_INVALID',
-        message: `${nodeId}: only a top-level scheduled Agent, Loop or Team can be forked`,
-      },
-    };
+    return { error: { code: 'GRAPH_INVALID', message: 'GRAPH_INVALID' } };
   const reached = reachableFrom(plan, nodeId);
   for (const id of reached) {
     const join = plan.steps[id];
@@ -61,17 +49,11 @@ export function forkSteps(
       join.gathers &&
       !reached.has(join.gathers.port.split('\u0000')[0] ?? '')
     )
-      return {
-        error: { code: 'GRAPH_INVALID', message: `${nodeId} is inside a parallel branch` },
-      };
+      return { error: { code: 'GRAPH_INVALID', message: 'GRAPH_INVALID' } };
   }
   return { reached };
 }
 
-/**
- * The scheduled nodes a fork does not run again whose results the remaining nodes read with
- * `task_output`, each with whether a reader requires it (a binding that is not optional).
- */
 export function carriedSources(
   definition: CorralDefinition,
   plan: CompiledPlan,
@@ -91,7 +73,6 @@ export function carriedSources(
   return needed;
 }
 
-/** The plan a fork runs: its step is the start and only the steps it reaches are left. */
 export function forkPlan(
   plan: CompiledPlan,
   nodeId: string,

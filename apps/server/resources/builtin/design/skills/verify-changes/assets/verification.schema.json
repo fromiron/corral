@@ -32,7 +32,7 @@
     },
     "scope": {
       "type": "object",
-      "description": "Optional. Without scope the report is a release verification. Targeted verification covers the declared changed surfaces only and never establishes release readiness.",
+      "description": "Optional. Without scope the report is validated as a release verification. Declare release only when the user asked for a release decision; otherwise declare targeted. Targeted verification covers the declared changed surfaces only and never establishes release readiness. Release verification needs at least one baseline check executed to a pass or a fail on observed or measured evidence.",
       "required": [
         "operation",
         "verification"
@@ -184,6 +184,7 @@
               "grouping-cues",
               "system-lifecycle",
               "journey-paths",
+              "control-anchor-stability",
               "custom"
             ]
           },
@@ -200,6 +201,7 @@
             ]
           },
           "evidence_state": {
+            "description": "measured: a value read by running a check on the artifact or its rendering. observed: seen directly in the artifact, its source, a rendering, a recording, or a keyboard or assistive-technology walk, without a numeric reading. inferred: reasoned from other evidence without seeing the behavior. unknown: not checked, or the evidence could not be obtained. A report validator's result is evidence about the report, never a measurement of the product.",
             "enum": [
               "observed",
               "measured",
@@ -227,7 +229,88 @@
             "type": "string",
             "minLength": 1
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "test": {
+                  "const": "control-anchor-stability"
+                },
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "test",
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "const": "measured"
+                }
+              }
+            }
+          },
+          {
+            "description": "A pass on a runtime-behavior test needs the behavior to have been run.",
+            "if": {
+              "properties": {
+                "test": {
+                  "enum": [
+                    "primary-task",
+                    "reflow",
+                    "keyboard-focus",
+                    "reduced-motion",
+                    "assistive-technology",
+                    "journey-paths"
+                  ]
+                },
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "test",
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "enum": [
+                    "observed",
+                    "measured"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "description": "A pass never rests on unknown evidence.",
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "pass"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evidence_state": {
+                  "not": {
+                    "const": "unknown"
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "minItems": 1
     },

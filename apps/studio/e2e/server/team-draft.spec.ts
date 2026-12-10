@@ -140,11 +140,11 @@ const crew: Compose = (agent) => ({
     },
     {
       id: 'c',
-      agent: agent('Challenge'),
+      agent: agent('Review'),
       name: 'Injection check',
       duty: 'Look for injection flaws.',
     },
-    { id: 'k', agent: agent('Challenge'), name: 'Secrets check', duty: 'Look for leaked secrets.' },
+    { id: 'k', agent: agent('Review'), name: 'Secrets check', duty: 'Look for leaked secrets.' },
     {
       id: 'w',
       agent: agent('Writing'),
@@ -230,13 +230,13 @@ test('a team that starts with work in parallel is applied, saved without problem
       seats: [
         {
           id: 'c',
-          agent: agent('Challenge'),
+          agent: agent('Review'),
           name: 'Injection check',
           duty: 'Look for injection flaws.',
         },
         {
           id: 'k',
-          agent: agent('Challenge'),
+          agent: agent('Review'),
           name: 'Secrets check',
           duty: 'Look for leaked secrets.',
         },

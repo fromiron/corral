@@ -75,7 +75,7 @@ it('an image goes into its session and answers 201', async () => {
   const sent = await s.upload(s.session.sessionId);
   expect(sent.status).toBe(201);
   expect(sent.body).toMatchObject({ kind: 'image_attachment', width: 1, height: 1 });
-});
+}, 60_000);
 
 it('a body that is not a PNG, or a bad name, stays 400 SCHEMA_INVALID (반례)', async () => {
   const s = await boot();

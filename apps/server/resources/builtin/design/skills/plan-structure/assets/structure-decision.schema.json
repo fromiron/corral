@@ -15,13 +15,22 @@
     "unknowns"
   ],
   "properties": {
+    "status": {
+      "enum": [
+        "final",
+        "provisional"
+      ],
+      "description": "provisional when the primary user, task, or publishable content is not grounded; absent means final."
+    },
     "primary_user": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "The primary user, or the literal 'unknown' in a provisional decision."
     },
     "primary_task": {
       "type": "string",
-      "minLength": 1
+      "minLength": 1,
+      "description": "The primary task, or the literal 'unknown' in a provisional decision."
     },
     "dominant_grammar": {
       "enum": [
@@ -33,6 +42,7 @@
         "collection-catalog",
         "institution-information",
         "task-workflow",
+        "data-overview",
         "justified-hybrid"
       ]
     },
@@ -85,7 +95,35 @@
     },
     "rejected_patterns": {
       "type": "array",
-      "minItems": 2
+      "minItems": 2,
+      "description": "Plausible alternatives that were rejected. Each pattern must differ from dominant_grammar and from the other rejected patterns; the validator checks this.",
+      "items": {
+        "type": "object",
+        "required": [
+          "pattern",
+          "reason"
+        ],
+        "properties": {
+          "pattern": {
+            "enum": [
+              "identity-profile",
+              "chronological-ledger",
+              "writing-index",
+              "portfolio-index",
+              "product-service",
+              "collection-catalog",
+              "institution-information",
+              "task-workflow",
+              "data-overview",
+              "justified-hybrid"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     },
     "hybrid_justification": {
       "type": [
@@ -96,8 +134,107 @@
     "unknowns": {
       "type": "array",
       "items": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Evidence gaps that remain open."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "dominant_grammar"
+        ],
+        "properties": {
+          "dominant_grammar": {
+            "const": "justified-hybrid"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "hybrid_justification"
+        ],
+        "properties": {
+          "hybrid_justification": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "primary_user"
+        ],
+        "properties": {
+          "primary_user": {
+            "type": "string",
+            "pattern": "^\\s*[Uu][Nn][Kk][Nn][Oo][Ww][Nn]\\.?\\s*$"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "provisional"
+          },
+          "unknowns": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "primary_task"
+        ],
+        "properties": {
+          "primary_task": {
+            "type": "string",
+            "pattern": "^\\s*[Uu][Nn][Kk][Nn][Oo][Ww][Nn]\\.?\\s*$"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "provisional"
+          },
+          "unknowns": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "provisional"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "unknowns": {
+            "minItems": 1
+          }
+        }
       }
     }
-  }
+  ]
 }

@@ -136,23 +136,32 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return cookies;
 }
 
-/** One local workspace session: fixed windows avoid an attacker-controlled key map. */
+export const NAVIGATION_READ_ROUTES = new Set([
+  '/api/v1/projects',
+  '/api/v1/corrals',
+  '/api/v1/runs',
+  '/api/v1/sessions',
+  '/api/v1/sessions/:sessionId',
+  '/api/v1/sessions/triage',
+  '/api/v1/projects/:projectId/inbox',
+  '/api/v1/inbox',
+]);
+const requestLimits = { read: 1200, write: 120, navigation: 3000 };
+
 export class RequestLimiter {
   private began = Number.NEGATIVE_INFINITY;
-  private reads = 0;
-  private writes = 0;
+  private used = { read: 0, write: 0, navigation: 0 };
   private readonly now: () => number;
   constructor(now: () => number) {
     this.now = now;
   }
-  allow(write: boolean): boolean {
+  allow(kind: keyof typeof requestLimits): boolean {
     const now = this.now();
     if (now - this.began >= 60_000) {
       this.began = now;
-      this.reads = 0;
-      this.writes = 0;
+      this.used = { read: 0, write: 0, navigation: 0 };
     }
-    return write ? ++this.writes <= 120 : ++this.reads <= 1200;
+    return ++this.used[kind] <= requestLimits[kind];
   }
 }
 

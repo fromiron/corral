@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { SETTINGS_GROUPS, type SettingsSection, useSettingsNavigation } from './navigation.ts';
 import { SettingsContent } from './SettingsContent.tsx';
+import { SettingsFind } from './SettingsFind.tsx';
 import { SettingsLeavePrompt } from './SettingsLifecycle.tsx';
 import {
   SettingsNavigation,
@@ -26,9 +27,9 @@ const FOCUS_FALLBACKS = [
 ];
 
 /** Where focus goes when what opened settings is gone: the first of these that can be seen. */
-function fallbackFocus() {
+function fallbackFocus(page: Document = document) {
   for (const selector of FOCUS_FALLBACKS)
-    for (const element of document.querySelectorAll<HTMLElement>(selector))
+    for (const element of page.querySelectorAll<HTMLElement>(selector))
       if (!element.closest('[data-settings-dialog]') && element.getClientRects().length)
         return element;
   return null;
@@ -39,18 +40,15 @@ function fallbackFocus() {
  * connect notice, an empty state's link). For a moment after closing, focus that fell to the
  * page is handed to the screen instead.
  */
-function keepFocusAfterClose() {
+function keepFocusAfterClose(page: Document) {
+  const view = page.defaultView;
+  if (!view) return;
   let checks = 0;
-  const timer = setInterval(() => {
-    checks += 1;
-    if (document.activeElement !== document.body) {
-      // Still on the opener, or the person moved it: nothing to do unless the opener leaves.
-      if (checks >= 15) clearInterval(timer);
-      return;
-    }
-    clearInterval(timer);
-    if (!document.querySelector('[data-settings-dialog]'))
-      fallbackFocus()?.focus({ preventScroll: true });
+  const timer = view.setInterval(() => {
+    if (page.activeElement !== page.body && ++checks < 15) return;
+    view.clearInterval(timer);
+    if (page.activeElement === page.body && !page.querySelector('[data-settings-dialog]'))
+      fallbackFocus(page)?.focus({ preventScroll: true });
   }, 100);
 }
 
@@ -59,9 +57,13 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
   const navigate = useNavigate();
   const t = useTranslations('SettingsDialog');
   const n = useTranslations('Navigation');
+  const [generalVisit, setGeneralVisit] = useState(0);
   const [trigger] = useState(() => document.activeElement as HTMLElement | null);
-  useEffect(() => keepFocusAfterClose, []);
-  const projectScope = ['workspace', 'mcp', 'project-defaults'].includes(section);
+  useEffect(() => {
+    const page = document;
+    return () => keepFocusAfterClose(page);
+  }, []);
+  const projectScope = ['workspace', 'mcp', 'project-defaults', 'schedules'].includes(section);
   // Sections that read the settings target project; on a narrow screen the picker joins them.
   const projectTarget = projectScope || section === 'harness' || section === 'diagnostics';
   const label = useSettingsSectionLabel();
@@ -94,6 +96,10 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
         className="settings-dialog flex h-[min(820px,90dvh)] w-[min(1120px,94vw)] max-w-none flex-col overflow-hidden p-0 max-sm:h-[100dvh] max-sm:w-full max-sm:rounded-none"
         showCloseButton={false}
         initialFocus={() => {
+          const found = document.querySelector<HTMLElement>(
+            '[data-settings-dialog] [data-settings-match]',
+          );
+          if (found) return found;
           const active = document.querySelector<HTMLElement>(
             '[data-settings-dialog] [data-sidebar="menu-button"][data-active="true"]',
           );
@@ -137,9 +143,10 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
               />
               {projectTarget ? <SettingsProjectPicker /> : null}
             </div>
+            <SettingsFind reopenGeneral={() => setGeneralVisit((visit) => visit + 1)} />
             <div className="min-h-0 min-w-0 flex-1">
               <SettingsContent
-                key={`${section}:${projectScope ? (navigation.projectId ?? '') : ''}`}
+                key={`${section}:${projectScope ? (navigation.projectId ?? '') : ''}:${section === 'general' ? generalVisit : ''}`}
                 section={section}
               />
             </div>

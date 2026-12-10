@@ -68,6 +68,7 @@ export interface TaskView {
 
 export interface DirectiveView {
   directiveId: string;
+  queueEntry?: EventPayload<'directive.accepted'>['queueEntry'];
   targetExecutionId: string;
   text: string;
   /** Who made it: the person or an accepted advice. */
@@ -213,9 +214,7 @@ export interface ApprovalView {
   nodeId?: string;
   /** The route the person picked, once a `route` approval is approved. */
   routeId?: string;
-  /** How far an approved tool call reaches; `run` also covers the Run's same-fingerprint calls. */
-  scope?: 'once' | 'run';
-  /** Why the runtime closed it, when it did (`allowed_for_run`: another approval covered it). */
+  scope?: EventPayload<'approval.resolved'>['scope'];
   reason?: EventPayload<'approval.resolved'>['reason'];
   /** The exact versions this decision is about; the first is the one being approved. */
   subjectVersionIds: string[];
@@ -242,6 +241,7 @@ export interface PatchView extends EventPayload<'patch.committed'> {
 }
 
 export interface ReviewView {
+  valid?: boolean;
   design?: EventPayload<'review.recorded'>['design'];
   stale: boolean;
   newCriteriaVersionId: string | null;
@@ -291,6 +291,8 @@ export function acceptsPreviewControl(
 }
 
 export interface RunProjection {
+  recoveryOf?: EventPayload<'run.started'>['recoveryOf'];
+  recovery?: EventPayload<'run.recovery_decided'>;
   /** When run.started and the terminal state change were recorded; null until then. */
   startedAt: string | null;
   endedAt: string | null;
@@ -300,6 +302,7 @@ export interface RunProjection {
   startedFrom: { runId: string; artifactVersionId: string } | null;
   /** The finished run and step this run forked from, with the results it copied; null otherwise. */
   meetingHandoff?: EventPayload<'run.started'>['meetingHandoff'];
+  scheduledOccurrence?: EventPayload<'run.started'>['scheduledOccurrence'];
   providerHandoff?: EventPayload<'run.started'>['providerHandoff'];
   forkedFrom: NonNullable<EventPayload<'run.started'>['forkedFrom']> | null;
   branchedFrom: NonNullable<EventPayload<'run.started'>['branchedFrom']> | null;
@@ -353,6 +356,7 @@ export interface RunProjection {
   interruptedBy: string | null;
   output: { nodeId: string; artifactVersionIds: string[] } | null;
   /** Actual workflow routes; absent in older snapshots. */
+  workflowDefaults?: Record<string, EventPayload<'workflow.default_selected'>>;
   workflowBranches?: Record<string, WorkflowBranchView>;
   /** The latest `limit.reached` fact and its sequence, so the approval right after can name it. */
   lastLimit?: { runSeq: number } & EventPayload<'limit.reached'>;
@@ -482,14 +486,20 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         ),
       };
     }
+    case 'run.recovery_decided':
+      return { ...p, recovery: event.payload };
     case 'run.started':
       return {
         ...p,
+        ...(event.payload.recoveryOf ? { recoveryOf: event.payload.recoveryOf } : {}),
         corralId: event.payload.corralId,
         definitionHash: event.payload.definitionHash,
         mode: event.payload.mode,
         startedFrom: event.payload.startedFrom ?? null,
         ...(event.payload.meetingHandoff ? { meetingHandoff: event.payload.meetingHandoff } : {}),
+        ...(event.payload.scheduledOccurrence
+          ? { scheduledOccurrence: event.payload.scheduledOccurrence }
+          : {}),
         ...(event.payload.providerHandoff
           ? { providerHandoff: event.payload.providerHandoff }
           : {}),
@@ -646,6 +656,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         text,
         origin,
         delivery,
+        ...(event.payload.queueEntry ? { queueEntry: event.payload.queueEntry } : {}),
         ...(attachments?.length ? { attachments } : {}),
         status: 'queued',
         commandId: event.commandId ?? null,
@@ -666,6 +677,19 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         contextSnapshotId: event.payload.contextSnapshotId,
         modelCallId: event.payload.modelCallId,
       });
+    case 'directive.requeued': {
+      const directive = p.directives[event.payload.directiveId];
+      if (
+        directive?.status !== 'attached_to_request' ||
+        directive.modelCallId !== event.payload.modelCallId
+      )
+        return p;
+      return updateDirective(p, event.payload.directiveId, {
+        status: 'queued',
+        modelCallId: null,
+        contextSnapshotId: null,
+      });
+    }
     case 'directive.dispatched':
       return updateDirective(p, event.payload.directiveId, { status: 'delivered' });
     case 'directive.undelivered':
@@ -703,7 +727,13 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'tool.blocked': {
       const call = p.toolCalls[event.payload.toolCallId];
       if (!call) return p;
-      const blocked: ToolCallView = { ...call, status: 'blocked', reason: event.payload.reason };
+      const { phase: _phase, ...requested } = call;
+      const blocked: ToolCallView = {
+        ...requested,
+        status: 'blocked',
+        reason: event.payload.reason,
+        ...(event.payload.errorCode ? { errorCode: event.payload.errorCode } : {}),
+      };
       return { ...p, toolCalls: { ...p.toolCalls, [call.toolCallId]: blocked } };
     }
     case 'tool.finished': {
@@ -765,6 +795,8 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       return updateTask(p, event.payload.taskId, { status: 'completed' });
     case 'workflow.joined':
       return p;
+    case 'workflow.default_selected':
+      return { ...p, workflowDefaults: { ...p.workflowDefaults, [event.eventId]: event.payload } };
     case 'workflow.branch_selected':
       return {
         ...p,
@@ -854,6 +886,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         event.payload;
       const review: ReviewView = {
         ...(event.payload.design ? { design: event.payload.design } : {}),
+        ...(event.payload.valid !== undefined ? { valid: event.payload.valid } : {}),
         stale: false,
         newCriteriaVersionId: null,
         reviewVersionId,
@@ -988,8 +1021,6 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         },
       };
     }
-    case 'task.blocked':
-      return updateTask(p, event.payload.taskId, { status: 'blocked' });
     case 'review.stale': {
       const review = p.reviews[event.payload.reviewVersionId];
       return review
@@ -1215,26 +1246,9 @@ function updateModelCall(
   return { ...p, modelCalls: { ...p.modelCalls, [id]: { ...current, ...change } } };
 }
 
-/** The key "allow for this run" matches a later call by: a command's launch, else the call. */
-export const toolGrantKey = (tool: NonNullable<ApprovalView['tool']>) =>
-  tool.grantFingerprint ?? tool.fingerprint;
-
-/**
- * The Run's "allow for this run" grant for a call with exactly this key: an approved tool approval
- * resolved with `scope: run`. It is read from the approvals alone, so a projection rebuilt from the
- * Run's events has the same grants, and another Run has none.
- */
-export function toolRunGrant(projection: RunProjection, key: string): ApprovalView | null {
-  for (const approval of Object.values(projection.approvals))
-    if (
-      approval.status === 'approved' &&
-      approval.scope === 'run' &&
-      approval.tool?.purpose === 'tool' &&
-      toolGrantKey(approval.tool) === key
-    )
-      return approval;
-  return null;
-}
+export const toolGrantKey = (
+  tool: Pick<NonNullable<ApprovalView['tool']>, 'fingerprint' | 'grantFingerprint'>,
+) => tool.grantFingerprint ?? tool.fingerprint;
 
 /**
  * Directives directly applied to an artifact: those fixed into the snapshot of the model

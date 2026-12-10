@@ -38,7 +38,7 @@ export interface Presence {
   /** The kit glyph; a session without a run has none. */
   glyph: AgentStatus | null;
   /** Key in the `Presence` message namespace. */
-  labelKey: `state.${PresenceKind}`;
+  labelKey: `state.${PresenceKind | 'cancelling'}`;
   detailKey?: `detail.${PresenceDetail}`;
 }
 
@@ -118,23 +118,31 @@ function presence(kind: PresenceKind, need?: PresenceNeed, detail?: PresenceDeta
   };
 }
 
+export type ExecutionAwaits = 'agents' | 'person' | 'nothing';
+
 export function executionPresence(execution: {
   status: ExecutionStatus;
   observer?: boolean;
+  awaits?: ExecutionAwaits;
 }): Presence {
+  if (execution.status === 'waiting_children' && execution.awaits === 'person')
+    return presence('awaiting_user', 'continue');
   const detail: PresenceDetail | undefined =
     execution.status === 'waiting_children'
-      ? 'waiting_agents'
+      ? execution.awaits === 'nothing'
+        ? undefined
+        : 'waiting_agents'
       : execution.status === 'waiting_message'
         ? execution.observer
           ? 'watching'
           : 'waiting_reply'
         : undefined;
-  return presence(
+  const shown = presence(
     EXECUTION_KIND[execution.status],
     execution.status === 'waiting_approval' ? 'approval' : undefined,
     detail,
   );
+  return execution.status === 'cancelling' ? { ...shown, labelKey: 'state.cancelling' } : shown;
 }
 
 /** An advisor resting between reviews: it watches, and waits for nobody's answer. */
@@ -154,7 +162,10 @@ export function executionWatching(
  * row, not as the Run's state.
  */
 export function runPresence(
-  run: { status: RunStatus },
+  run: {
+    status: RunStatus;
+    answerable?: boolean;
+  },
   executions: readonly { status: ExecutionStatus }[],
   pending: readonly PresenceRequest[],
   /** Each Loop's last finished round's outcome, in the order the Loops started. */
@@ -166,9 +177,9 @@ export function runPresence(
       undefined,
     );
     const approvalWaits = executions.some((execution) => execution.status === 'waiting_approval');
-    if (earliest || approvalWaits || run.status === 'awaiting_user')
-      // With nothing open, the Run waits on whether to restart a cancelled required task.
+    if (earliest || approvalWaits || (run.status === 'awaiting_user' && run.answerable !== false))
       return presence('awaiting_user', earliest?.kind ?? (approvalWaits ? 'approval' : 'continue'));
+    if (run.status === 'awaiting_user') return presence('working');
   }
   const kind = RUN_KIND[run.status];
   // A completed Run that went on from a Loop's last candidate says why: the first Loop to start
@@ -189,8 +200,8 @@ export function sessionPresence(
 
 const GROUP: Record<PresenceKind, PresenceGroup> = {
   awaiting_user: 'attention',
-  failed: 'attention',
-  interrupted: 'attention',
+  failed: 'completed',
+  interrupted: 'completed',
   paused: 'attention',
   starting: 'running',
   working: 'running',
@@ -202,7 +213,7 @@ const GROUP: Record<PresenceKind, PresenceGroup> = {
   empty: 'empty',
 };
 
-/** The session list group of a state; the review group is the inbox's call, not this one. */
+/** The session list group of a state; a conversation with an inbox item is the inbox's call. */
 export function sessionGroupOf(
   state: Pick<Presence, 'kind'>,
   terminalAttention: boolean,

@@ -29,7 +29,7 @@ function freePort(): Promise<number> {
   });
 }
 
-async function setup() {
+async function setup(scripts: Record<string, string> = {}) {
   const root = mkdtempSync(join(tmpdir(), 'corral-tasks-'));
   const original = join(root, 'original');
   execFileSync('git', ['init', '-q', '-b', 'main', original]);
@@ -43,6 +43,7 @@ async function setup() {
       scripts: {
         serve: 'node server.js',
         prepare: "node -e \"require('fs').writeFileSync('prepared','x')\"",
+        ...scripts,
       },
     }),
   );
@@ -116,6 +117,23 @@ async function connection(port: number): Promise<Socket> {
   return socket;
 }
 
+it.each([
+  [0, 'succeeded'],
+  [1, 'failed'],
+] as const)('records a script that exits %i as %s', async (exitCode, state) => {
+  const { service, target } = await setup({ check: `exit ${exitCode}` });
+  const operationId = 'task_check';
+  await service.startTask('s1', { operationId, target, script: 'check' });
+  const task = await vi.waitUntil(
+    async () =>
+      (await service.tasks('s1')).find(
+        (item) => item.operationId === operationId && item.state !== 'running',
+      ),
+    { timeout: 10_000 },
+  );
+  expect(task).toMatchObject({ state, exitCode, cleanupConfirmed: true });
+});
+
 it('lists scripts without running them, runs one on request, attests its port and stops it', async () => {
   const s = await setup();
   const candidates = await s.service.taskCandidates('s1');
@@ -149,9 +167,14 @@ it('lists scripts without running them, runs one on request, attests its port an
     },
   ]);
   const socket = await connection(s.port);
-  expect(
-    await s.service.attestCommandConnection('s1', 'task_serve', s.port, socket.localPort ?? 0),
-  ).toBe(true);
+  await vi.waitFor(
+    async () => {
+      expect(
+        await s.service.attestCommandConnection('s1', 'task_serve', s.port, socket.localPort ?? 0),
+      ).toBe(true);
+    },
+    { timeout: 10_000 },
+  );
 
   // Another process's port is not this task's.
   const otherPort = await freePort();
@@ -197,7 +220,7 @@ it('a check runs from its snapshot while a task holds the copy', async () => {
       {
         id: 'ok',
         name: 'OK',
-        argv: [process.execPath, '-e', 'console.log("ok")'],
+        argv: [process.execPath, '--version'],
         timeoutMs: 10000,
       },
     ],

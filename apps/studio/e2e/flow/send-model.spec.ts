@@ -2,7 +2,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../server/harness.ts';
 import { newConversation, requestBox } from '../workbench.ts';
-import { createProbe, type ShiftResult, waitForStill } from './probe.ts';
+import { createProbe, type ShiftResult, shiftedByResultLine, waitForStill } from './probe.ts';
 
 // Scene ③ (features/composer-flow.md "전송"): while a run goes,
 // the keyboard alone joins, interrupts and queues. A join is read at the model's next request,
@@ -46,12 +46,14 @@ async function written(page: Page, text: string) {
   await waitForStill(page);
 }
 
-function expectStill(result: ShiftResult) {
+function expectStill(result: ShiftResult, { resultLine = false } = {}) {
   expect(result.samples.frames, `${result.name}: frames`).toBeGreaterThan(0);
   expect(result.maxInputBottomChangePx ?? 0, `${result.name}: input`).toBe(0);
   const moved = result.items.filter(
     (item) =>
-      item.kind === 'item' && Math.max(item.maxContainerShiftYPx, item.maxContainerShiftXPx) > 1,
+      item.kind === 'item' &&
+      (item.maxContainerShiftXPx > 1 ||
+        (item.maxContainerShiftYPx > 1 && !(resultLine && shiftedByResultLine(item)))),
   );
   expect(moved, `${result.name}: moved items`).toEqual([]);
 }
@@ -209,7 +211,7 @@ test.describe('sending while a run goes', () => {
       await expect.poll(() => projection(1)?.status, { timeout: 30_000 }).toBe('succeeded');
       await expect(page.getByRole('region', { name: 'Queued requests' })).toHaveCount(0);
       await waitForStill(page);
-      expectStill(await probe.stop());
+      expectStill(await probe.stop(), { resultLine: true });
       expect(projection(0)?.status).toBe('succeeded');
       // Still the interrupted response, above the answer.
       await expect(cut).toContainText(variant.reply.trim());

@@ -13,6 +13,58 @@ import {
 } from '../src/index.ts';
 
 const hash = (value: unknown) => bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
+
+it('names the source worker when a live request ended without a confirmed settlement', async () => {
+  const dependencies = {
+    store: new InMemoryRunStore(),
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    runtimeRecovery: { confirm: vi.fn(async () => {}) },
+    models: {
+      resolve: (profile: string) => ({
+        ok: true as const,
+        snapshot: { profile, provider: 'fixture', modelId: 'fixture', auth: 'api_key' as const },
+      }),
+    },
+    agents: {
+      start: async () => ({
+        cancel: async () => {},
+        waitForSettlement: async () => ({
+          outcome: 'failed' as const,
+          terminationMode: 'unconfirmed' as const,
+        }),
+      }),
+    },
+  };
+  const coordinator = new Coordinator(dependencies);
+  const { runId } = coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'original',
+    sessionId: 'source',
+    mode: 'live',
+    definition: linearCorral(['worker']),
+  });
+  await waitForProjection(
+    new InProcessTransport(coordinator),
+    runId!,
+    (p) => p.status === 'failed',
+  );
+  const point = { sourceRunId: runId!, requestStart: true as const };
+  const error = {
+    code: 'RUN_ALREADY_ACTIVE',
+    owner: { kind: 'run', id: runId, sessionId: 'source', state: 'uncertain' },
+  };
+  for (const host of [coordinator, new Coordinator(dependencies)]) {
+    expect(() => host.branchPreview(point)).toThrowError(expect.objectContaining(error));
+    const prepare = vi.fn(async () => ({ sessionId: 'child' }));
+    expect(
+      await host.branchRun({ ...point, commandId: 'again', expectedHash: '0'.repeat(64) }, prepare),
+    ).toMatchObject({ runId: null, receipt: { error } });
+    expect(prepare).not.toHaveBeenCalled();
+  }
+  expect(dependencies.runtimeRecovery.confirm).not.toHaveBeenCalled();
+});
+
 it('refuses retired message checkpoints while original-request reruns remain explicit and idempotent', async () => {
   const store = new InMemoryRunStore();
   const clock = new FakeClock(),

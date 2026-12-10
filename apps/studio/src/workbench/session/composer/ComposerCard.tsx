@@ -1,10 +1,22 @@
 import { Elevated, InputMessage, Tooltip, useShape } from '@corral/react/components';
-import { cloneElement, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import {
+  cloneElement,
+  type HTMLAttributes,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type { AppCommand } from '../../../commandRegistry.ts';
 import { sendKeyLabel } from '../../../shortcuts.ts';
 import { ComposerInput } from '../../ComposerInput.tsx';
 import type { SendKeyRole } from '../../composerIntent.ts';
-import type { MentionItem, MentionSearch, PinItem } from '../../composerMenu.ts';
+import type {
+  ComposerSkill,
+  ComposerSources,
+  MentionItem,
+  MentionSearch,
+  PinItem,
+} from '../../composerMenu.ts';
 import type { Preferences } from '../../preferences.ts';
 import { KeyHint, type KeyMeaning, type SendRow } from './SendControls.tsx';
 
@@ -39,6 +51,8 @@ export interface SendTarget {
 
 /** The input's `/` command and `@` reference menu, where the place offers them. */
 export interface ComposerMenus {
+  sources?: ComposerSources | undefined;
+  onSkill?: (item: ComposerSkill) => void;
   commands: AppCommand[];
   searchMentions: (query: string) => Promise<MentionSearch>;
   onMention: (item: MentionItem) => MentionItem;
@@ -64,6 +78,7 @@ export const stopsSendPlace = (stoppable: boolean, text: string) => stoppable &&
 export const sendPlaceStop = (stop: ComposerStop | null | undefined, text: string) =>
   stop && stopsSendPlace(true, text) ? stop : null;
 
+const DROP_EDGE = '0 0 0 1px var(--emphasis)';
 const noMentions = async (): Promise<MentionSearch> => ({ items: [], unread: [] });
 const same = (item: MentionItem) => item;
 
@@ -90,6 +105,8 @@ export function ComposerCard({
   above,
   stop,
   pending = false,
+  dropping = false,
+  dropHandlers,
 }: {
   /** The region's and the box's name. */
   label: string;
@@ -125,6 +142,11 @@ export function ComposerCard({
   /** Send's place while nothing is written: Stop, for as long as this is set. */
   stop?: ComposerStop | null;
   pending?: boolean;
+  dropping?: boolean;
+  dropHandlers?: Pick<
+    HTMLAttributes<HTMLElement>,
+    'onDragOver' | 'onDragLeave' | 'onDrop' | 'onKeyDown'
+  >;
 }) {
   const framed = activity !== undefined || above !== undefined;
   const stopping = sendPlaceStop(stop, text);
@@ -137,9 +159,14 @@ export function ComposerCard({
             className: '@container/composer gap-0 bg-transparent pt-0 shadow-none',
             style: { boxShadow: 'none' },
           }
-        : { className: '@container/composer' })}
+        : {
+            className: '@container/composer',
+            ...(dropping ? { style: { boxShadow: DROP_EDGE } } : {}),
+            ...dropHandlers,
+          })}
       role="region"
       aria-label={label}
+      data-focus-region="composer"
       inputRef={inputRef}
       value={text}
       onValueChange={onText}
@@ -198,6 +225,8 @@ export function ComposerCard({
           menus={menus !== null}
           commands={menus?.commands ?? []}
           searchMentions={menus?.searchMentions ?? noMentions}
+          sources={menus?.sources}
+          onSkill={menus?.onSkill}
           onMention={menus?.onMention ?? same}
           onPin={menus?.onPin}
         />
@@ -208,7 +237,7 @@ export function ComposerCard({
           {target.badge}
           {afterTarget}
           {/* The request's settings, then the keys, right before Send. */}
-          <span className="ml-auto flex min-w-0 items-center gap-1.5">
+          <span className="ml-auto flex min-w-0 items-center gap-1.5 max-sm:contents">
             {settings}
             <KeyHint
               keys={target.keys}
@@ -223,7 +252,7 @@ export function ComposerCard({
   );
   if (!framed) return input;
   return (
-    <ComposerFrame>
+    <ComposerFrame dropping={dropping} handlers={dropHandlers}>
       {activity}
       {above}
       {input}
@@ -232,13 +261,26 @@ export function ComposerCard({
 }
 
 /** The one raised surface the column's width around the activity bar, what waits and the input. */
-function ComposerFrame({ children }: { children: ReactNode }) {
+function ComposerFrame({
+  children,
+  dropping,
+  handlers,
+}: {
+  children: ReactNode;
+  dropping: boolean;
+  handlers?: Pick<
+    HTMLAttributes<HTMLElement>,
+    'onDragOver' | 'onDragLeave' | 'onDrop' | 'onKeyDown'
+  >;
+}) {
   const shape = useShape();
   return (
     <Elevated
       offset={2}
       data-slot="composer-card"
-      className={`${shape.container} flex min-w-0 flex-col transition-shadow has-[textarea:focus-visible]:ring-1 has-[textarea:focus-visible]:ring-focus-ring`}
+      data-dropping={dropping || undefined}
+      {...handlers}
+      className={`${shape.container} flex min-w-0 flex-col transition-shadow has-[textarea:focus-visible]:ring-1 has-[textarea:focus-visible]:ring-focus-ring data-[dropping]:ring-1 data-[dropping]:ring-emphasis`}
     >
       {children}
     </Elevated>

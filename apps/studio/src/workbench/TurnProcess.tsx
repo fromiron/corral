@@ -20,7 +20,6 @@ import {
 import {
   AdviceSummary,
   AdviceText,
-  Badge,
   Collapse,
   cn,
   DisclosureChevron,
@@ -32,12 +31,14 @@ import {
   ReasoningLevelLabel,
   ReasoningSummary,
   RollNumber,
+  RunPermission,
   ThinkingStep,
   ThinkingStepSource,
   ThinkingStepSources,
   ThinkingSteps,
   ThinkingStepsContent,
   useSize,
+  useToolBasis,
 } from '@corral/react/components';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -77,8 +78,10 @@ const PHASE_STATUS = {
   cancelled: 'cancelled',
 } as const;
 const NAMED_IN_TOGGLE = new Set(['role', 'status']);
-const TOGGLE_LINE =
-  'relative flex h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-sm hover:text-foreground has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-solid has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-[color:var(--focus-ring)]';
+const HEAD_LINE =
+  'relative flex h-full min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden';
+const TOGGLE_LINE = `${HEAD_LINE} rounded-sm hover:text-foreground has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-solid has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-[color:var(--focus-ring)]`;
+const HEAD_LEAD = 'flex h-full max-w-full min-w-0 items-center gap-1.5';
 const ENDED_SHORT = new Set<Presence['kind']>(['failed', 'cancelled']);
 const ENDED = new Set<Presence['kind']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
 function useElapsed(from: string | null, to: string | null, active: boolean) {
@@ -259,7 +262,7 @@ export function TurnProcess({
   role?: string | null;
   /** The run's state in words. */
   status?: ReactNode;
-  /** Failed and cancelled steps, counted at the end of the head's values. */
+  /** Failed and cancelled steps, counted right after the state: the last value to give way. */
   failed?: number;
   /** Whether the log can be opened here; without it the head keeps its line and its state. */
   toggle?: boolean;
@@ -275,14 +278,22 @@ export function TurnProcess({
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
   const tt = useTranslations('Transcript');
+  const basis = useToolBasis();
   // A bare status's presence; an execution's, when the status is one, knows whether it is an
   // advisor (its wait for a message is watching).
   const saidBeside = useWorkFlowShownBeside(projection.runId);
   const presenceOf = (status: string, executionId?: string) => {
     const parsed = ExecutionStatus.safeParse(status);
     if (!parsed.success) return statusPresence(status);
-    const advisor = executionId ? projection.executions[executionId]?.advisor : undefined;
-    return executionViewPresence({ status: parsed.data, ...(advisor ? { advisor } : {}) });
+    const execution = executionId ? projection.executions[executionId] : undefined;
+    return executionViewPresence(
+      {
+        status: parsed.data,
+        ...(execution?.advisor ? { advisor: execution.advisor } : {}),
+        ...(execution?.status === parsed.data ? { waitingOn: execution.waitingOn } : {}),
+      },
+      projection,
+    );
   };
   // A state's name with its detail beside it, never instead of it (presence.md).
   const words = (presence: Presence | null) =>
@@ -364,6 +375,12 @@ export function TurnProcess({
         }
       : null,
     status ? { key: 'status', node: <span className="shrink-0">{status}</span> } : null,
+    failed
+      ? {
+          key: 'failed',
+          node: <span className="shrink-0 text-danger">{t('failedCount', { count: failed })}</span>,
+        }
+      : null,
     seconds !== null
       ? {
           key: 'time',
@@ -377,13 +394,7 @@ export function TurnProcess({
     toggle && summary.steps
       ? {
           key: 'steps',
-          node: <span className="min-w-0 truncate">{t('steps', { count: summary.steps })}</span>,
-        }
-      : null,
-    failed
-      ? {
-          key: 'failed',
-          node: <span className="shrink-0 text-danger">{t('failedCount', { count: failed })}</span>,
+          node: <span className="shrink-0">{t('steps', { count: summary.steps })}</span>,
         }
       : null,
   ].filter((value) => value !== null);
@@ -393,7 +404,14 @@ export function TurnProcess({
     </span>
   );
   const inToggle = values.filter((value) => NAMED_IN_TOGGLE.has(value.key));
-  const beside = values.filter((value) => !NAMED_IN_TOGGLE.has(value.key));
+  const givesWay = values
+    .filter((value) => !NAMED_IN_TOGGLE.has(value.key))
+    .map(({ key, node }, index) => (
+      <span key={key} className="flex h-full shrink-0 items-center gap-1.5">
+        {index || inToggle.length ? <MetaDot /> : null}
+        {node}
+      </span>
+    ));
   const modelDescription = (row: Extract<ProcessRow, { kind: 'model' }>) => {
     const phase =
       row.phase === 'preparing'
@@ -453,24 +471,27 @@ export function TurnProcess({
               aria-expanded={shown}
               aria-controls={panel}
               onClick={() => onOpenChange(!shown)}
-              className="flex h-full min-w-0 cursor-pointer items-center gap-1.5 text-left outline-none after:absolute after:inset-0 after:z-[1]"
+              className={`${HEAD_LEAD} cursor-pointer text-left outline-none after:absolute after:inset-0 after:z-[1]`}
             >
               {chevron}
               <MetaLine values={inToggle} />
             </button>
-            {inToggle.length && beside.length ? <MetaDot /> : null}
-            <MetaLine values={beside} />
+            {givesWay}
           </span>
         ) : (
-          <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-            {chevron}
-            <MetaLine values={values} />
+          <span className={HEAD_LINE}>
+            <span className={HEAD_LEAD}>
+              {chevron}
+              <MetaLine values={inToggle} />
+            </span>
+            {givesWay}
           </span>
         )}
       </RunHead>
       {delegations}
       {canOpen ? (
         <ThinkingStepsContent id={panel} settledOnMount={returning}>
+          <RunPermission events={events} className="pb-1.5 pl-8 text-caption text-foreground" />
           {process.rows.map((row, index) => {
             const last = index === process.rows.length - 1;
             if (row.kind === 'advice') {
@@ -545,16 +566,21 @@ export function TurnProcess({
                       description={[
                         row.intent,
                         row.artifact ? t('artifactTarget', row.artifact) : row.target,
-                        tt(`tool.${row.status}`),
-                        row.allowedForRun ? t('allowedForRun') : null,
+                        basis.status(row, tt(`tool.${row.status}`)),
                       ]
                         .filter(Boolean)
                         .join(' · ')}
                     >
-                      <ExecutionToolGroup tools={[row]} activityState={activityState(row.active)} />
+                      <div className={cn(size.type.body, 'empty:hidden pb-1.5')}>
+                        {basis.detail(row)}
+                      </div>
+                      <ExecutionToolGroup
+                        tools={[row]}
+                        activityState={activityState(row.active)}
+                        ownBasis={false}
+                      />
                     </StepDetails>
                   )}
-                  {row.modeAuthorization ? <Badge color="gray">{t('allowedByMode')}</Badge> : null}
                   <Sources sources={row.sources} />
                 </ThinkingStep>
               );

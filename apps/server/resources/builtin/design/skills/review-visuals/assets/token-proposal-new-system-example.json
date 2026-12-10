@@ -11,6 +11,35 @@
     "Approved brand color supplied in the brief"
   ],
   "specimen_text": "Booked · Arrived · Cancelled · No-show",
+  "typeface_specimens": [
+    {
+      "id": "ui",
+      "family": "system-ui",
+      "category_label": "UI Sans",
+      "token_ref": "type-body",
+      "delivery": "system",
+      "weights": [
+        400,
+        700
+      ],
+      "license": {
+        "name": "Bundled with the operating system",
+        "evidence_state": "inferred",
+        "evidence": []
+      },
+      "poster_surface": {
+        "background": "action-primary",
+        "foreground": "surface-page",
+        "light_surface": "surface-page",
+        "light_text": "text-primary"
+      },
+      "headline_specimen": "Today · 14 booked · 3 arrived · 1 no-show",
+      "body_specimen": "김민지 (Kim Minji) arrived for the 10:30 session. Room 2 is free until 11:15.",
+      "evidence": [],
+      "basis": "hypothesis",
+      "rationale": "Same stack as type-body, checked on the brand surface with status labels and a Korean and English patient name from the brief. No dark pair: the brief leaves the dark theme undecided."
+    }
+  ],
   "naming": {
     "primitive": {
       "separator": "-",

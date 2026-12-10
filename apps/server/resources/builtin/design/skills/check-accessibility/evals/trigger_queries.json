@@ -70,5 +70,59 @@
     "language": "ja",
     "query": "このインターフェースの影と角丸のバリエーションを数えて統合してください。",
     "should_trigger": false
+  },
+  {
+    "id": "en-positive-3",
+    "language": "en",
+    "query": "Check only the contrast of the text and icons on this pricing card against its background.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-3",
+    "language": "ko",
+    "query": "이 요금제 카드의 글자랑 아이콘이 배경 대비 충분한지, 명도 대비만 봐 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-3",
+    "language": "ja",
+    "query": "この料金カードの文字とアイコンが背景に対して十分なコントラストか、そこだけ確認してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "en-positive-4",
+    "language": "en",
+    "query": "Tab through this checkout with the keyboard only and tell me where focus disappears or gets trapped.",
+    "should_trigger": true
+  },
+  {
+    "id": "ko-positive-4",
+    "language": "ko",
+    "query": "이 결제 화면을 키보드로만 Tab 이동해 보고 포커스가 안 보이거나 갇히는 곳을 찾아 줘.",
+    "should_trigger": true
+  },
+  {
+    "id": "ja-positive-4",
+    "language": "ja",
+    "query": "このチェックアウト画面をキーボードだけでTab移動して、フォーカスが見えなくなる所や抜け出せなくなる所を探してください。",
+    "should_trigger": true
+  },
+  {
+    "id": "en-negative-3",
+    "language": "en",
+    "query": "Verify that my redesign kept the task flow, growth, and provenance of the old version.",
+    "should_trigger": false
+  },
+  {
+    "id": "ko-negative-3",
+    "language": "ko",
+    "query": "리디자인 후에도 예전 버전의 작업 흐름이랑 확장성, 출처 표기가 그대로 유지됐는지 검증해 줘.",
+    "should_trigger": false
+  },
+  {
+    "id": "ja-negative-3",
+    "language": "ja",
+    "query": "再設計のあとも、元のタスクの流れ・拡張性・出典が保たれているか検証してください。",
+    "should_trigger": false
   }
 ]

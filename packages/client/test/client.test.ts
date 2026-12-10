@@ -1,7 +1,14 @@
 import { type CorralDefinition, DEFAULT_LIMITS, type RunEvent } from '@corral/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import researchTeam from '../../../examples/research-team.corral.json' with { type: 'json' };
-import { HttpSseTransport, MeetingsApi, openSession, RestCorralRepository } from '../src/index.ts';
+import { Gate } from '../../testkit/src/gate.ts';
+import {
+  Http,
+  HttpSseTransport,
+  MeetingsApi,
+  openSession,
+  RestCorralRepository,
+} from '../src/index.ts';
 
 const event = (runSeq: number): RunEvent => ({
   schemaVersion: '0.1',
@@ -21,6 +28,155 @@ const sse = (...events: RunEvent[]) =>
 afterEach(() => vi.useRealTimers());
 
 describe('HTTP boundaries and replay', () => {
+  it('shares concurrent navigation GETs only for identical queries and headers, with independent bodies', async () => {
+    const gate = new Gate();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+      await gate.wait();
+      return Response.json([{ title: 'Original' }]);
+    });
+    const options = { baseUrl: '', fetch };
+    const repo = new RestCorralRepository(options);
+    const other = new RestCorralRepository(options);
+    const http = new Http(options);
+    const reads = [
+      repo.listSessions('p'),
+      other.listSessions('p'),
+      repo.listSessions('q'),
+      http.json('/sessions?projectId=p', { headers: { 'accept-language': 'en' } }),
+      http.json('/sessions?projectId=p', { headers: { 'Accept-Language': 'ko' } }),
+      http.json('/sessions?projectId=p', { headers: { 'Accept-Language': 'en' } }),
+    ];
+    gate.open();
+    const [first, second] = await Promise.all(reads);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(first).toEqual(second);
+    expect(first).not.toBe(second);
+    await repo.listSessions('p');
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+  it('isolates pending navigation reads when clients replace the transport on the same options', async () => {
+    const gate = new Gate();
+    const transport = (session: string) =>
+      vi.fn<typeof globalThis.fetch>(async () => {
+        await gate.wait();
+        return Response.json([{ title: session }]);
+      });
+    const first = transport('First session');
+    const second = transport('Second session');
+    const options = { baseUrl: '', fetch: first };
+    const read = () => new RestCorralRepository(options).listSessions('p');
+    const original = read();
+    const sibling = read();
+    options.fetch = second;
+    const replacement = read();
+    const replacementSibling = read();
+    gate.open();
+    expect(await Promise.all([original, sibling, replacement, replacementSibling])).toEqual([
+      [{ title: 'First session' }],
+      [{ title: 'First session' }],
+      [{ title: 'Second session' }],
+      [{ title: 'Second session' }],
+    ]);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+  it('delivers independent HTTP errors and retries with a fresh read after settlement', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ error: { code: 'TARGET_NOT_FOUND', message: 'Missing' } }, { status: 404 }),
+    );
+    const repo = new RestCorralRepository({ baseUrl: '', fetch });
+    const [a, b] = await Promise.all([
+      repo.listProjects().catch((e) => e),
+      repo.listProjects().catch((e) => e),
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(a).toMatchObject({ code: 'TARGET_NOT_FOUND' });
+    expect(b).toMatchObject({ code: 'TARGET_NOT_FOUND' });
+    expect(a).not.toBe(b);
+    await expect(repo.listProjects()).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockRejectedValueOnce(new TypeError('Offline'));
+    const errors = await Promise.all([
+      repo.listProjects().catch((e) => e),
+      repo.listProjects().catch((e) => e),
+    ]);
+    expect(errors[0]).toBeInstanceOf(TypeError);
+    expect(errors[1]).toBeInstanceOf(TypeError);
+    expect(errors[0]).not.toBe(errors[1]);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+  it('cancels each navigation reader independently and aborts the transport when the last reader leaves', async () => {
+    const gate = new Gate();
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      init?.signal?.throwIfAborted();
+      await Promise.race([
+        gate.wait(),
+        new Promise<void>((_, reject) =>
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), {
+            once: true,
+          }),
+        ),
+      ]);
+      init?.signal?.throwIfAborted();
+      return Response.json([]);
+    });
+    const http = new Http({ baseUrl: '', fetch });
+    const read = (c: AbortController) => http.json('/projects', { signal: c.signal });
+    const a = new AbortController(),
+      b = new AbortController(),
+      c = new AbortController();
+    const first = read(a),
+      second = read(b);
+    a.abort();
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    b.abort();
+    const third = read(c);
+    await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    gate.open();
+    expect(await third).toEqual([]);
+    const cancelled = read(a);
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  }, 10000);
+  it('keeps writes and streaming reads separate and rereads across a mutation', async () => {
+    const gate = new Gate();
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (String(url).endsWith('/session')) return Response.json({ csrfToken: 'test' });
+      if (init?.method === 'POST') return Response.json({ ok: true });
+      await gate.wait();
+      return Response.json([]);
+    });
+    const http = new Http({ baseUrl: '', fetch });
+    const paths = ['/sessions/s/previews/events', '/sessions/s/images/i'];
+    const streams = paths.flatMap((path) =>
+      [1, 2].map(() =>
+        http.request(path, {
+          headers: { accept: path.endsWith('events') ? 'text/event-stream' : 'image/png' },
+        }),
+      ),
+    );
+    const previous = http.json('/projects');
+    await Promise.all([1, 2].map(() => http.json('/projects', { method: 'POST', body: '{}' })));
+    const next = http.json('/projects');
+    gate.open();
+    await Promise.all([...streams, previous, next]);
+    for (const path of paths)
+      expect(fetch.mock.calls.filter(([url]) => String(url).endsWith(path))).toHaveLength(2);
+    expect(
+      fetch.mock.calls.filter(
+        ([url, init]) => String(url).endsWith('/projects') && init?.method === 'POST',
+      ),
+    ).toHaveLength(2);
+    expect(
+      fetch.mock.calls.filter(
+        ([url, init]) => String(url).endsWith('/projects') && init?.method !== 'POST',
+      ),
+    ).toHaveLength(2);
+  });
+
   it('shares one immutable run response between definition and source reads, including inline runs', async () => {
     const source = { corralId: researchTeam.id, definitionRevision: 7 };
     const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
@@ -327,4 +483,22 @@ describe('a held meeting chain', () => {
       { ok: false, error: 'busy', message: 'A reply is starting.' },
     );
   });
+});
+
+it('parses explicit new goal text into the same read, clear and typed set intents for CLI and Studio', async () => {
+  const api = await import('../src/index.ts');
+  expect(api).toHaveProperty('parseGoalCommand', expect.any(Function));
+  const { parseGoalCommand } = api as typeof api & {
+    parseGoalCommand(
+      text: string,
+    ): { kind: 'show' | 'clear' } | { kind: 'set'; criteria: string[] } | null;
+  };
+  expect(parseGoalCommand(' /goal ')).toEqual({ kind: 'show' });
+  expect(parseGoalCommand('/goal clear')).toEqual({ kind: 'clear' });
+  expect(parseGoalCommand('/goal First criterion\n Second criterion ')).toEqual({
+    kind: 'set',
+    criteria: ['First criterion', 'Second criterion'],
+  });
+  expect(parseGoalCommand('/goals ordinary')).toBeNull();
+  expect(parseGoalCommand('> /goal quoted')).toBeNull();
 });

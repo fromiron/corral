@@ -7,7 +7,12 @@ import type { CompiledPlan } from './compiler/index.ts';
 import { carriedSources, forkSteps } from './fork.ts';
 import type { RunProjection } from './projection.ts';
 
-/** Shared reader/cache policy. Runtime storage keeps operational data until every owner settles. */
+export function defaultEvidenceIds(projection: RunProjection): string[] {
+  return Object.values(projection.workflowDefaults ?? {}).flatMap((d) =>
+    d.evidenceRefs.map((ref) => ref.id),
+  );
+}
+
 export function canReadArtifactBody(projection: RunProjection | null, id: string): boolean {
   if (!projection) return false;
   const artifact = projection.artifacts[id];
@@ -15,7 +20,8 @@ export function canReadArtifactBody(projection: RunProjection | null, id: string
   if (TERMINAL_RUN_STATUSES.has(projection.status))
     return (
       (!!artifact && !!projection.output?.artifactVersionIds.includes(id)) ||
-      stepResultIds(projection).includes(id)
+      stepResultIds(projection).includes(id) ||
+      defaultEvidenceIds(projection).includes(id)
     );
   if (!artifact) return true; // Caller validates operational refs (criteria, tool payloads, images).
   if (projection.output?.artifactVersionIds.includes(id)) return true;

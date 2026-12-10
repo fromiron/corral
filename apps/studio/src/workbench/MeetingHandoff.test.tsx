@@ -93,15 +93,38 @@ afterEach(async () => {
 
 it('clears a handoff read failure after reconnect without clearing a failed command', async () => {
   const f = await mount(true, { ...receipt, state: 'starting' });
-  f.api.list.mockRejectedValueOnce(new Error('Failed to fetch'));
+  f.api.list.mockRejectedValueOnce(new TypeError('Failed to fetch'));
   await act(async () => window.dispatchEvent(new Event('corral:meeting-handoffs-changed')));
-  expect(f.container.textContent).toContain('Failed to fetch');
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('unreachable');
   await act(async () => window.dispatchEvent(new Event('online')));
-  expect(f.container.textContent).not.toContain('Failed to fetch');
-  f.api.cancel.mockRejectedValueOnce(new Error('Cancellation was refused'));
+  expect(f.container.querySelector('[role="alert"]')).toBeNull();
+  f.api.cancel.mockRejectedValueOnce(
+    new ApiError(409, 'TARGET_TERMINAL', 'handoff h is already started'),
+  );
   await act(async () => f.button('cancel').click());
   await act(async () => window.dispatchEvent(new Event('focus')));
-  expect(f.container.textContent).toContain('Cancellation was refused');
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('ended');
+  expect(f.container.textContent).not.toMatch(/Failed to fetch|handoff h/);
+});
+
+it('leaves an expired connection to the one notice above, and repeats no code beside the history', async () => {
+  const f = await mount(true, { ...receipt, state: 'starting' });
+  f.api.list.mockRejectedValueOnce(new ApiError(401, 'SESSION_INVALID', 'SESSION_INVALID'));
+  await act(async () => window.dispatchEvent(new Event('corral:meeting-handoffs-changed')));
+  expect(f.container.querySelector('[role="alert"]')).toBeNull();
+  expect(f.container.textContent).not.toContain('SESSION_INVALID');
+});
+
+it('a handoff that started closes its form and keeps the way to the conversation it started', async () => {
+  const f = await mount();
+  f.api.send.mockResolvedValueOnce({ handoff: { ...receipt, action: 'start', state: 'started' } });
+  await act(async () => f.button('open').click());
+  await act(async () => f.button('start').click());
+  expect(f.button('open').getAttribute('aria-expanded')).toBe('false');
+  expect(f.button('start')).toBeUndefined();
+  expect(f.container.querySelector('[role="status"] a')?.getAttribute('href')).toBe(
+    '/sessions/$sessionId:work',
+  );
 });
 async function mount(links = false, savedReceipt = receipt, source = false, onClose?: () => void) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -275,9 +298,7 @@ it('a definite rejection with no receipt unlocks the handoff settings', async ()
   await act(async () => f.button('draft').click());
   expect(f.api.receipt).toHaveBeenCalledOnce();
   expect(f.button('draft')?.disabled).toBe(false);
-  expect(f.container.querySelector('[role="alert"]')?.textContent).toContain(
-    'Invalid handoff fields',
-  );
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('invalid');
 });
 
 it.each(['paused', 'awaiting_user'])(

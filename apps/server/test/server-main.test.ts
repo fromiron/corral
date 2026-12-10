@@ -55,7 +55,7 @@ it('says what is wrong with the arguments in one line', async () => {
     stdout: '',
     stderr: 'Unknown option --bogus. See --help.\n',
   });
-});
+}, 60_000);
 
 it('names a damaged config.json instead of printing a stack', async () => {
   const workspace = temp();

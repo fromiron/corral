@@ -1,6 +1,6 @@
 import { Button, fontWeights } from '@corral/react/components';
 import { RefreshCw } from '@corral/react/icons';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { SourceNavigationContext } from './context/SourceAttachments.tsx';
@@ -29,6 +29,7 @@ type Source = {
  */
 export function ProblemsPanel({ sessionId }: { sessionId: string }) {
   const t = useTranslations('Problems');
+  const titleId = useId();
   const { workspaces, mode } = useServices();
   const navigation = useContext(SourceNavigationContext);
   const [sources, setSources] = useState<Source[]>([]);
@@ -118,11 +119,18 @@ export function ProblemsPanel({ sessionId }: { sessionId: string }) {
   };
   return (
     <section
-      aria-label={t('title')}
+      aria-labelledby={titleId}
       data-testid="problems-panel"
       className="flex h-full min-h-0 min-w-0 flex-col"
     >
-      <div className="flex shrink-0 items-center justify-end border-b border-border px-2 py-1">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-2 py-1">
+        <h2
+          id={titleId}
+          className="m-0 px-1 text-caption"
+          style={{ fontVariationSettings: fontWeights.semibold }}
+        >
+          {t('title')}
+        </h2>
         <Button
           size="icon"
           variant="ghost"

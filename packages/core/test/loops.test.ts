@@ -287,7 +287,8 @@ describe('loop execution', () => {
         (e) =>
           e.type === 'tool.blocked' &&
           asks.has(e.payload.toolCallId) &&
-          e.payload.reason.startsWith('LIMIT_REACHED:'),
+          e.payload.reason === 'tool_refused' &&
+          e.payload.errorCode === 'LIMIT_REACHED',
       ),
     ).toBe(true);
     expect(final.status).toBe('succeeded');

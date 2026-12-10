@@ -15,7 +15,11 @@ import type { Page } from '@playwright/test';
 //   viewport — rect on screen (following, while scrolled up, pass ≤ 1px).
 //   maxContainerShiftPx / maxViewportShiftPx: the largest of both axes over all tracked
 //   elements; null when nothing was tracked.
-// - maxTailGapChangePx: max − min of (composer top − bottom of the current last item, looked up
+//   Each element also reports where it ended (finalContainerShiftYPx), how many separate
+//   vertical jumps of more than 1px it made (steps), and the height of the result lines (`resultSelector`) that
+//   first appeared in an item above it during the interval (resultLineAbovePx);
+//   shiftedByResultLine() tells the one move composer-flow.md "튐 없는 본문" 8 allows.
+// - maxTailGapChangePx: max − min of (composer top − the current last item's margin edge, looked up
 //   again every frame) (following, at the end, pass ≤ 1px). `tailSelector` may name the
 //   timeline's other blocks that can end it (a needed-now tray after the last item).
 // - maxInputBottomChangePx: max − min of the input box's bottom edge on screen (the input line,
@@ -52,6 +56,8 @@ export interface ProbeOptions {
    * element outside them is measured against its nearest scrolling ancestor.
    */
   containerSelector?: string;
+  /** A finished run's result line, inside its run's item. */
+  resultSelector?: string;
 }
 
 export type TrackedKind = 'item' | 'row' | 'part';
@@ -71,6 +77,14 @@ export interface ItemShift {
   frames: number;
   /** Of those, the frames in which it stood more than 1px from its first place in its container. */
   framesMoved: number;
+  /** Signed vertical distance from its first place in its container at the end. */
+  finalContainerShiftYPx: number;
+  /** Separate vertical jumps of more than 1px in its container. */
+  steps: number;
+  /** Items and parts only: the added height of result lines that first appeared above it. */
+  resultLineAbovePx: number;
+  /** How many such result lines there were. */
+  resultLinesAbove: number;
 }
 
 export interface ShiftResult {
@@ -112,6 +126,7 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
     tailSelector: options.tailSelector ?? options.itemSelector ?? '[data-chat-item]',
     inputSelector: options.inputSelector ?? DEFAULT_INPUT,
     containerSelector: options.containerSelector ?? '',
+    resultSelector: options.resultSelector ?? '[data-testid="run-result"]',
   };
   let current: string | null = null;
   return {
@@ -130,6 +145,9 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
           id: string;
           first: Place;
           max: Place;
+          last: Place;
+          step: Place;
+          steps: number;
           frames: number;
           framesMoved: number;
           present: boolean;
@@ -217,13 +235,27 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
             id: key.slice(key.indexOf(' ') + 1),
             first: at,
             max: { cy: 0, cx: 0, vy: 0, vx: 0 },
+            last: at,
+            step: at,
+            steps: 0,
             frames: 0,
             framesMoved: 0,
             present: true,
           });
         }
+        const resultItems = () =>
+          new Set(
+            [...document.querySelectorAll(config.resultSelector)].flatMap((line) => {
+              const item = line.closest(config.itemSelector);
+              return item ? [`item ${keyOf('item', item, 0)}`] : [];
+            }),
+          );
         const state = {
           tracks: [...tracks.values()],
+          config,
+          initialResults: resultItems(),
+          find,
+          keyOf,
           frames: 0,
           /** Every value shared by two or more elements in some frame. */
           duplicated: new Set(initial.duplicated),
@@ -241,7 +273,9 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
           if (last && composer)
             widen(
               state.tail,
-              composer.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
+              composer.getBoundingClientRect().top -
+                last.getBoundingClientRect().bottom -
+                Number.parseFloat(getComputedStyle(last).marginBottom),
             );
           const input = document.querySelector(config.inputSelector);
           if (input) widen(state.input, input.getBoundingClientRect().bottom);
@@ -257,6 +291,11 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
             if (!element) continue;
             const at = place(element);
             track.frames += 1;
+            track.last = at;
+            if (Math.abs(at.cy - track.step.cy) > 1) {
+              track.steps += 1;
+              track.step = at;
+            }
             if (Math.abs(at.cy - track.first.cy) > 1 || Math.abs(at.cx - track.first.cx) > 1)
               track.framesMoved += 1;
             for (const axis of ['cy', 'cx', 'vy', 'vx'] as const)
@@ -284,11 +323,20 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
               tracks: {
                 kind: 'item' | 'row' | 'part';
                 id: string;
+                first: { cy: number };
+                last: { cy: number };
                 max: { cy: number; cx: number; vy: number; vx: number };
+                steps: number;
                 frames: number;
                 framesMoved: number;
                 present: boolean;
+                resultLineAbovePx?: number;
+                resultLinesAbove?: number;
               }[];
+              config: { itemSelector: string; resultSelector: string };
+              initialResults: Set<string>;
+              find: () => { found: Map<string, Element> };
+              keyOf: (kind: 'item', element: Element, index: number) => string;
               frames: number;
               duplicated: Set<string>;
               startedAt: number;
@@ -304,6 +352,41 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
         cancelAnimationFrame(state.raf);
         state.sample();
         delete holder[key];
+        const added = [...document.querySelectorAll(state.config.resultSelector)].flatMap(
+          (line) => {
+            const item = line.closest(state.config.itemSelector);
+            if (!item || state.initialResults.has(`item ${state.keyOf('item', item, 0)}`))
+              return [];
+            const style = getComputedStyle(line);
+            const parent = line.parentElement;
+            const gap =
+              parent &&
+              line.previousElementSibling &&
+              /flex|grid/.test(getComputedStyle(parent).display)
+                ? Number.parseFloat(getComputedStyle(parent).rowGap) || 0
+                : 0;
+            const height =
+              line.getBoundingClientRect().height +
+              Number.parseFloat(style.marginTop) +
+              Number.parseFloat(style.marginBottom) +
+              gap;
+            return [{ line, height }];
+          },
+        );
+        const { found } = state.find();
+        for (const track of state.tracks) {
+          const element = found.get(`${track.kind} ${track.id}`);
+          const above =
+            element && track.kind !== 'row'
+              ? added.filter(
+                  ({ line }) =>
+                    (line.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !==
+                      0 && !line.contains(element),
+                )
+              : [];
+          track.resultLineAbovePx = above.reduce((sum, { height }) => sum + height, 0);
+          track.resultLinesAbove = above.length;
+        }
         const spread = (r: { min: number; max: number; n: number }) =>
           r.n >= 2 ? r.max - r.min : null;
         return {
@@ -327,6 +410,10 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
         maxViewportShiftXPx: round(track.max.vx),
         frames: track.frames,
         framesMoved: track.framesMoved,
+        finalContainerShiftYPx: round(track.last.cy - track.first.cy),
+        steps: track.steps,
+        resultLineAbovePx: round(track.resultLineAbovePx ?? 0),
+        resultLinesAbove: track.resultLinesAbove ?? 0,
       }));
       const largest = (values: number[]) => (values.length ? Math.max(...values) : null);
       const count = (kind: TrackedKind) => items.filter((item) => item.kind === kind).length;
@@ -356,6 +443,20 @@ export function createProbe(page: Page, options: ProbeOptions = {}): Probe {
       };
     },
   };
+}
+
+/**
+ * Whether an element's vertical move in its container is only the one a finished run's result
+ * line makes (composer-flow.md "튐 없는 본문" 8): it sits below a result line that first appeared
+ * in the interval and went down by that line's height in one jump. Sideways moves are not judged.
+ */
+export function shiftedByResultLine(item: ItemShift): boolean {
+  return (
+    item.resultLinesAbove > 0 &&
+    item.steps <= item.resultLinesAbove &&
+    Math.abs(item.finalContainerShiftYPx - item.resultLineAbovePx) <= 1 &&
+    item.maxContainerShiftYPx <= item.resultLineAbovePx + 1
+  );
 }
 
 export interface StillOptions {

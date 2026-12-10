@@ -12,10 +12,10 @@ import {
 import { expect, test } from './harness.ts';
 
 const picker = (page: Page) =>
-  page.getByRole('combobox', { name: 'Permissions for next request', exact: true });
+  page.getByRole('combobox', { name: 'Permissions in this conversation', exact: true });
 
-async function choose(page: Page, name: string) {
-  await picker(page).click();
+async function choose(page: Page, name: string, field = picker(page)) {
+  await field.click();
   await page
     .getByRole('option')
     .filter({ has: page.getByText(name, { exact: true }) })
@@ -31,7 +31,7 @@ async function readSession(page: Page): Promise<WorkSession> {
   return response.json();
 }
 
-test('the Auto composer restores a permission draft and starts with that policy', async ({
+test('the conversation keeps the permission chosen in the composer, starts with it, and goes back to the default', async ({
   page,
   corral,
 }) => {
@@ -52,11 +52,15 @@ test('the Auto composer restores a permission draft and starts with that policy'
   await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
   const runId = corral.server.coordinator.listRuns()[0]?.runId;
   if (!runId) throw new Error('Auto request did not start');
-  expect(corral.server.coordinator.getRunSnapshot(runId)?.permissionMode).toBe('accept_checks');
-  await expect
-    .poll(async () => (await readSession(page)).entries[0]?.permissionMode)
-    .toBe('accept_checks');
+  expect(corral.server.coordinator.getRunSnapshot(runId)).toMatchObject({
+    permissionMode: 'accept_checks',
+    permissionModeSource: 'conversation',
+  });
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
+  await expect(picker(page)).toContainText('Accept edits & checks');
+  await choose(page, 'Follow defaults');
+  await expect(picker(page)).toContainText('Default policy');
+  await page.reload();
   await expect(picker(page)).toContainText('Default policy');
 });
 
@@ -67,7 +71,11 @@ test('the editor starts the saved revision with its selected permission mode', a
   await corral.open('/');
   await saveTemplateCopy(page);
   const pane = await openTestRun(page);
-  await choose(page, 'Accept edits & checks');
+  await choose(
+    page,
+    'Accept edits & checks',
+    pane.getByRole('combobox', { name: 'Permissions for next request', exact: true }),
+  );
   await pane.getByRole('button', { name: 'Start mock test', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns().length).toBe(1);
   const run = corral.server.coordinator.listRuns()[0]!;

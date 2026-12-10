@@ -7,6 +7,7 @@ import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import type { Page } from '@playwright/test';
 import { expect, type Harness, test } from '../server/harness.ts';
 import {
+  askBeforeTools,
   closePanel,
   closeSettings,
   maximizePanel,
@@ -213,6 +214,7 @@ test('the tray takes an approval and a question at the end and folds them once a
     },
   ]);
   const { cleanup } = await conversationWithWorkingCopy(page, corral);
+  await askBeforeTools(page);
   try {
     await requestBox(page).fill('Check the folder, then ask me how to report it.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -311,6 +313,7 @@ test('a card arriving while the person reads above leaves their place; Respond g
     fauxAssistantMessage('Done.'),
   ]);
   const { sessionId, cleanup } = await conversationWithWorkingCopy(page, corral);
+  await askBeforeTools(page);
   try {
     await earlier(page, sessionId, 24);
     await page.reload();

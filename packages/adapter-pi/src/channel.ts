@@ -15,19 +15,25 @@ import { recordWorkerLease, recoverSdkWorkers } from './worker-leases.ts';
 // spawned when needed). The protocol does not depend on it, so tests use a memory pair and
 // the server uses a child process.
 
+export type ModelTransportStatus = 'started' | 'adapter_refused' | 'target_cancelled';
 export interface Channel {
+  onModelTransport?(
+    handler: (modelCallId: string, status: ModelTransportStatus) => Promise<void>,
+  ): void;
   send(frame: unknown): void;
   sendAsync?(frame: unknown): Promise<void>;
   onFrame(handler: (frame: unknown) => void): void;
   /** Called once when the worker is gone; `code` is null when it was killed by a signal. */
-  onExit(handler: (code: number | null, cleanupConfirmed?: boolean) => void): void;
-  kill(): void;
+  onExit(
+    handler: (code: number | null, cleanupConfirmed?: boolean, loss?: 'host_slot_lost') => void,
+  ): void;
+  kill(loss?: 'host_slot_lost'): void;
 }
 
 /** Two connected ends in one process: `host` for the adapter, `worker` for `runWorker`. */
 export function memoryChannelPair(): { host: Channel; worker: Channel } {
   const handlers = { host: [] as ((f: unknown) => void)[], worker: [] as ((f: unknown) => void)[] };
-  const exits: ((code: number | null) => void)[] = [];
+  const exits: ((code: number | null, confirmed?: boolean, loss?: 'host_slot_lost') => void)[] = [];
   let alive = true;
   // Frames cross as JSON, as they would over IPC, and asynchronously.
   const deliver = (to: 'host' | 'worker', frame: unknown) => {
@@ -37,11 +43,11 @@ export function memoryChannelPair(): { host: Channel; worker: Channel } {
       if (alive) for (const handler of handlers[to]) handler(copy);
     });
   };
-  const end = (code: number | null) => {
+  const end = (code: number | null, loss?: 'host_slot_lost') => {
     if (!alive) return;
     alive = false;
     void Promise.resolve().then(() => {
-      for (const exit of exits) exit(code);
+      for (const exit of exits) exit(code, true, loss);
     });
   };
   return {
@@ -49,7 +55,7 @@ export function memoryChannelPair(): { host: Channel; worker: Channel } {
       send: (frame) => deliver('worker', frame),
       onFrame: (handler) => void handlers.host.push(handler),
       onExit: (handler) => void exits.push(handler),
-      kill: () => end(null),
+      kill: (loss) => end(null, loss),
     },
     worker: {
       send: (frame) => deliver('host', frame),
@@ -103,7 +109,12 @@ export function processChannel(
   child.stderr?.on('data', () => {});
   let exited = false;
   let releaseLease: ReturnType<typeof recordWorkerLease> | undefined;
-  const exitHandlers: ((code: number | null, cleanupConfirmed?: boolean) => void)[] = [];
+  let loss: 'host_slot_lost' | undefined;
+  const exitHandlers: ((
+    code: number | null,
+    cleanupConfirmed?: boolean,
+    loss?: 'host_slot_lost',
+  ) => void)[] = [];
   const stopChildren = () => {
     if (process.platform !== 'win32' && child.pid) {
       try {
@@ -126,7 +137,10 @@ export function processChannel(
       } catch {
         /* Remaining records are rechecked at startup. */
       }
-      for (const handler of exitHandlers) handler(code, cleanupConfirmed);
+      for (const handler of exitHandlers) {
+        if (loss) handler(code, cleanupConfirmed, loss);
+        else handler(code, cleanupConfirmed);
+      }
     };
     void (async () => {
       if (releaseLease) await releaseLease.reap();
@@ -157,6 +171,7 @@ export function processChannel(
   child.on('error', () => {
     if (!child.pid) ended(null);
     else {
+      loss = 'host_slot_lost';
       stopChildren();
       child.kill('SIGKILL');
     }
@@ -187,8 +202,9 @@ export function processChannel(
         if (!isProcessCapacityFrame(frame)) handler(frame);
       }),
     onExit: (handler) => void exitHandlers.push(handler),
-    kill: () => {
+    kill: (reason) => {
       if (!exited) {
+        if (reason) loss = reason;
         stopChildren();
         child.kill('SIGKILL');
       }

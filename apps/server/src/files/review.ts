@@ -1,13 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import {
-  type AdviceSeverity,
-  type Clock,
-  RecipeStopReason,
-  type ReviewDecisionRequest,
-} from '@corral/contracts';
-import type { Db } from '@corral/storage-sqlite';
+import type { Clock, ReviewDecisionRequest } from '@corral/contracts';
+import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { effectiveReviewDecisions } from './effective-review-decisions.ts';
+import { observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
+import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
 // Review comments, decisions, applying to the linked folder and reverting. Comments and
@@ -53,43 +51,10 @@ export interface PlanFile {
 export interface IntegrationView {
   integrationId: string;
   decisionId: string;
-  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed';
+  state: 'applying' | 'applied' | 'partial' | 'conflict' | 'reverted' | 'failed' | 'uncertain';
   createdAt: string;
+  runId?: string | null;
   files: { path: string; action: string; outcome: string; detail: string | null }[];
-}
-
-export interface InboxItem {
-  kind:
-    | 'decision'
-    | 'queued'
-    | 'uncertain_write'
-    | 'uncertain_terminal'
-    | 'integration'
-    | 'check_failed'
-    | 'unreviewed'
-    | 'recipe_stopped'
-    | 'lsp_proposal'
-    | 'advice'
-    | 'pull_request';
-  sessionId: string;
-  sessionTitle: string;
-  runId: string | null;
-  detail: string | null;
-  /** Present only for an uncertain terminal's read-only recovery link. */
-  terminalId?: string;
-  /** `advice` only: the execution row the advice was for, which the item's button opens. */
-  executionId?: string;
-  /** `advice` only; `detail` is the advice's first line. */
-  severity?: AdviceSeverity;
-}
-
-/** An advice its target never read, or kept because the target had ended (features/inbox.md). */
-export interface UnreadAdviceItem {
-  /** Core `unreadAdvice` gives it; when it was left is read from the run's record by it. */
-  adviceId?: string;
-  targetExecutionId: string;
-  severity: AdviceSeverity;
-  text: string;
 }
 
 /** A session's latest recorded check, decision and applying, with no text, paths or output. */
@@ -114,7 +79,7 @@ export interface SessionEvidence {
 // and only the latest row of each is kept. A write counts when it was recorded strictly later.
 const SESSION_EVIDENCE = `
 WITH s AS (
-  SELECT id, pinned, updated_at FROM work_sessions WHERE project_id = ? AND archived_at IS NULL
+  SELECT id, pinned, updated_at FROM ${publishedWorkSessions} WHERE project_id = ? AND archived_at IS NULL
 ),
 v AS (
   SELECT session_id, started_at AS at, json_extract(command_json, '$.name') AS name,
@@ -125,10 +90,10 @@ v AS (
 d AS (
   SELECT session_id, created_at AS at, decision,
     ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS n
-  FROM review_decisions WHERE session_id IN (SELECT id FROM s)
+  FROM ${effectiveReviewDecisions} WHERE session_id IN (SELECT id FROM s)
 ),
 i AS (
-  SELECT session_id, state,
+  SELECT session_id, COALESCE((SELECT r.state FROM run_integrations r WHERE r.id=integrations.id),state) AS state,
     ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY created_at DESC, rowid DESC) AS n
   FROM integrations WHERE session_id IN (SELECT id FROM s)
 ),
@@ -193,11 +158,13 @@ export class ReviewService {
     this.db
       .prepare(
         `UPDATE integration_files SET outcome = 'uncertain',
-           detail = 'the server stopped while applying this file' WHERE outcome = 'planned'`,
+           detail = 'the server stopped while applying this file' WHERE outcome = 'planned' AND integration_id NOT IN (SELECT id FROM run_integrations)`,
       )
       .run();
     this.db
-      .prepare(`UPDATE integrations SET state = 'partial', updated_at = ? WHERE state = 'applying'`)
+      .prepare(
+        `UPDATE integrations SET state = 'partial', updated_at = ? WHERE state = 'applying' AND id NOT IN (SELECT id FROM run_integrations)`,
+      )
       .run(now(this.clock));
   }
 
@@ -336,7 +303,9 @@ export class ReviewService {
   async decisions(sessionId: string): Promise<DecisionView[]> {
     const latest = await this.files.latestTree(sessionId);
     const rows = this.db
-      .prepare('SELECT * FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC')
+      .prepare(
+        `SELECT * FROM ${effectiveReviewDecisions} WHERE session_id = ? ORDER BY created_at DESC, rowid DESC`,
+      )
       .all(sessionId) as Record<string, string>[];
     const generation = this.files.worktreeView(sessionId)?.copyGeneration;
     return rows.map((r) => ({
@@ -357,7 +326,7 @@ export class ReviewService {
   ): Promise<{ decision: DecisionView['decision']; stale: boolean } | null> {
     const row = this.db
       .prepare(
-        'SELECT decision, to_tree, review_copy_generation FROM review_decisions WHERE session_id = ? ORDER BY created_at DESC LIMIT 1',
+        `SELECT decision, to_tree, review_copy_generation FROM ${effectiveReviewDecisions} WHERE session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
       .get(sessionId) as
       | {
@@ -420,6 +389,10 @@ export class ReviewService {
       .prepare('SELECT * FROM review_decisions WHERE id = ? AND session_id = ?')
       .get(decisionId, sessionId) as Record<string, string> | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such decision');
+    if (
+      this.db.prepare('SELECT 1 FROM run_integration_decisions WHERE decision_id=?').get(decisionId)
+    )
+      throw new ResultRefusal('REVISION_CONFLICT', 'scope_mismatch');
     if (row.decision !== 'approved')
       throw new WorkspaceError('CAPABILITY_DENIED', 'only approved changes are applied');
     return row;
@@ -429,6 +402,7 @@ export class ReviewService {
 
   /** What applying would do, file by file, judged against the folder as it is now. */
   async plan(sessionId: string, decisionId: string): Promise<PlanFile[]> {
+    this.files.assertOriginalIntegration(sessionId);
     const copy = this.copy(sessionId);
     const decision = this.decision(sessionId, decisionId);
     // The whole session's change: from the copy's starting point to the approved tree.
@@ -472,7 +446,8 @@ export class ReviewService {
   }
 
   async integrate(sessionId: string, decisionId: string): Promise<IntegrationView> {
-    this.files.assertReviewWritable(sessionId);
+    this.files.assertOriginalIntegration(sessionId);
+    this.decision(sessionId, decisionId);
     return this.files.withOriginalCheckpoint(
       sessionId,
       'Before whole-file integration',
@@ -519,10 +494,8 @@ export class ReviewService {
             );
             continue;
           }
-          // Recorded before the folder is touched, so a stop leaves an uncertain file, not a lost one.
           record.run(id, file.path, file.action, expected, after, 'planned', null);
           try {
-            // The folder may have changed since the plan: check again right before writing.
             const state = await originalState(copy.root, file.path);
             const current =
               state.kind === 'file' ? state.hash : state.kind === 'absent' ? null : 'other';
@@ -533,7 +506,6 @@ export class ReviewService {
             const full = join(copy.root, file.path);
             if (file.action === 'delete') await unlink(full);
             else await writeAtomically(full, target as Buffer);
-            settle.run('applied', null, id, file.path);
           } catch (error) {
             settle.run(
               'failed',
@@ -541,7 +513,23 @@ export class ReviewService {
               id,
               file.path,
             );
+            continue;
           }
+          const { image } = await observeOriginal(copy.root, file.path);
+          this.db.transaction(() => {
+            settle.run('applied', null, id, file.path);
+            if (image.kind !== 'unsupported' && image.hash === after)
+              recordIntegrationBaseline(
+                this.db,
+                id,
+                sessionId,
+                copy.copyGeneration,
+                this.files.folderIdentity(copy.root),
+                file.path,
+                image,
+                'apply',
+              );
+          })();
         }
         const outcomes = this.integrationFiles(id).map((f) => f.outcome);
         const state = outcomes.every((o) => o === 'applied' || o === 'skipped')
@@ -579,15 +567,26 @@ export class ReviewService {
       | Record<string, string>
       | undefined;
     if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'no such integration');
+    const combined = this.db
+      .prepare<[string], { state: IntegrationView['state']; run_id: string | null }>(
+        'SELECT state, run_id FROM run_integrations WHERE id=?',
+      )
+      .get(id);
     return {
       integrationId: id,
       decisionId: String(row.decision_id),
-      state: row.state as IntegrationView['state'],
+      state: combined?.state ?? (row.state as IntegrationView['state']),
       createdAt: String(row.created_at),
+      ...(combined ? { runId: combined.run_id } : {}),
       files: this.integrationFiles(id).map(({ path, action, outcome, detail }) => ({
         path,
         action,
-        outcome,
+        outcome:
+          combined && outcome === 'planned'
+            ? combined.state === 'applying'
+              ? 'pending'
+              : 'unattempted'
+            : outcome,
         detail,
       })),
     };
@@ -630,7 +629,6 @@ export class ReviewService {
           const full = join(copy.root, file.path);
           if (base) await writeAtomically(full, base);
           else await unlink(full);
-          settle.run('reverted', null, integrationId, file.path);
         } catch (error) {
           settle.run(
             'failed',
@@ -638,7 +636,23 @@ export class ReviewService {
             integrationId,
             file.path,
           );
+          continue;
         }
+        const { image } = await observeOriginal(copy.root, file.path);
+        this.db.transaction(() => {
+          settle.run('reverted', null, integrationId, file.path);
+          if (image.kind !== 'unsupported' && image.hash === file.expected_hash)
+            recordIntegrationBaseline(
+              this.db,
+              integrationId,
+              sessionId,
+              copy.copyGeneration,
+              this.files.folderIdentity(copy.root),
+              file.path,
+              image,
+              'revert',
+            );
+        })();
       }
       const outcomes = this.integrationFiles(integrationId).map((f) => f.outcome);
       if (outcomes.some((o) => o === 'reverted'))
@@ -688,44 +702,6 @@ export class ReviewService {
     }));
   }
 
-  // ── what needs a person ─────────────────────────────────────────────────────
-
-  /** Unresolved current terminal writers only; no history, output or filesystem paths. */
-  terminalAttention(): InboxItem[] {
-    // The existing partial index contains held writers only, excluding released-owner history.
-    const terminals = this.db
-      .prepare(
-        `SELECT o.operation_id,s.id AS session_id,s.title
-         FROM workspace_access a INDEXED BY workspace_access_writer
-         JOIN workbench_operations o ON a.owner_kind='user' AND a.owner_id=o.operation_id
-         JOIN session_worktrees w ON w.session_id=a.session_id
-           AND w.copy_generation=a.copy_generation AND w.removed_at IS NULL
-         JOIN work_sessions s ON s.id=w.session_id AND s.archived_at IS NULL
-         JOIN projects p ON p.id=s.project_id AND p.archived_at IS NULL
-         JOIN workspace_bindings b ON b.id=w.binding_id AND b.project_id=s.project_id
-         WHERE o.kind='terminal' AND a.writer=1
-           AND a.state IN ('active','uncertain') AND a.state='uncertain'
-           AND json_extract(o.target_json,'$.sessionId')=a.session_id
-           AND json_extract(o.target_json,'$.copyGeneration')=a.copy_generation
-           AND json_extract(o.target_json,'$.bindingId')=w.binding_id
-           AND json_extract(o.target_json,'$.projectId')=s.project_id
-         ORDER BY o.created_at,o.operation_id`,
-      )
-      .all() as { operation_id: string; session_id: string; title: string }[];
-    return terminals.map((terminal) => ({
-      kind: 'uncertain_terminal',
-      sessionId: terminal.session_id,
-      sessionTitle: terminal.title,
-      runId: null,
-      terminalId: terminal.operation_id,
-      detail: null,
-    }));
-  }
-
-  /**
-   * The person opened an execution row: the advice left at it until now leaves the inbox. Opened
-   * again, the time is written anew (features/inbox.md; api-contract.md).
-   */
   markExecutionOpened(runId: string, executionId: string) {
     this.db
       .prepare(
@@ -733,187 +709,5 @@ export class ReviewService {
          ON CONFLICT (run_id, execution_id) DO UPDATE SET opened_at = excluded.opened_at`,
       )
       .run(runId, executionId, now(this.clock));
-  }
-
-  /** When the person last opened an execution row; null when never. */
-  private executionOpenedAt(runId: string, executionId: string): number | null {
-    const row = this.db
-      .prepare('SELECT opened_at FROM execution_views WHERE run_id = ? AND execution_id = ?')
-      .get(runId, executionId) as { opened_at: string } | undefined;
-    return row ? Date.parse(row.opened_at) : null;
-  }
-
-  /**
-   * When an advice was left: the time its admitted event was recorded in the run's record. Null
-   * when the record does not say, and it is then taken as left before any opening.
-   */
-  private adviceLeftAt(runId: string, adviceId: string): number | null {
-    const row = this.db
-      .prepare(
-        `SELECT json_extract(event_json, '$.recordedAt') AS at FROM run_events
-         WHERE run_id = ? AND type = 'advice.admitted'
-           AND json_extract(event_json, '$.payload.adviceId') = ?`,
-      )
-      .get(runId, adviceId) as { at: string | null } | undefined;
-    const at = row?.at ? Date.parse(row.at) : Number.NaN;
-    return Number.isNaN(at) ? null : at;
-  }
-
-  /**
-   * Runs that recorded any advice. Only their projections can hold an inbox advice item, so the
-   * inbox reads no other run's projection.
-   */
-  runsWithAdvice(): Set<string> {
-    const rows = this.db
-      .prepare("SELECT id FROM runs WHERE json_type(projection_json, '$.advice') = 'object'")
-      .all() as { id: string }[];
-    return new Set(rows.map((row) => row.id));
-  }
-
-  inbox(
-    sessions: { sessionId: string; title: string; entries: { state: string; text: string }[] }[],
-    runs: { runId: string; status: string; sessionId: string | null }[],
-    unreadAdvice: (runId: string) => readonly UnreadAdviceItem[] = () => [],
-  ): InboxItem[] {
-    const items: InboxItem[] = [];
-    const titleOf = new Map(sessions.map((s) => [s.sessionId, s.title]));
-    items.push(...this.terminalAttention().filter((item) => titleOf.has(item.sessionId)));
-    const seenSessions = new Set<string>();
-    for (const run of runs) {
-      const latest = run.sessionId !== null && !seenSessions.has(run.sessionId);
-      if (run.sessionId) seenSessions.add(run.sessionId);
-      if (run.sessionId && titleOf.has(run.sessionId))
-        for (const advice of unreadAdvice(run.runId)) {
-          // Opened, the row's advice leaves; an advice left after that opening is an item again.
-          // One left at the very time it was opened was seen with it.
-          const opened = this.executionOpenedAt(run.runId, advice.targetExecutionId);
-          if (opened !== null) {
-            const left = advice.adviceId ? this.adviceLeftAt(run.runId, advice.adviceId) : null;
-            if (left === null || left <= opened) continue;
-          }
-          items.push({
-            kind: 'advice',
-            sessionId: run.sessionId,
-            sessionTitle: titleOf.get(run.sessionId) ?? '',
-            runId: run.runId,
-            executionId: advice.targetExecutionId,
-            severity: advice.severity,
-            // Its first line that has text: a model's reply may open with blank lines.
-            detail:
-              advice.text
-                .split('\n')
-                .map((line) => line.trim())
-                .find((line) => line.length > 0)
-                ?.slice(0, 120) ?? null,
-          });
-        }
-      if (latest && run.status === 'failed' && run.sessionId && titleOf.has(run.sessionId)) {
-        const row = this.db
-          .prepare(
-            "SELECT json_extract(projection_json, '$.statusReason') AS reason FROM runs WHERE id = ?",
-          )
-          .get(run.runId) as { reason: string | null } | undefined;
-        const reason = row?.reason?.startsWith('review_recipe:')
-          ? RecipeStopReason.safeParse(row.reason.slice('review_recipe:'.length))
-          : null;
-        if (reason?.success)
-          items.push({
-            kind: 'recipe_stopped',
-            sessionId: run.sessionId,
-            sessionTitle: titleOf.get(run.sessionId) ?? '',
-            runId: run.runId,
-            detail: reason.data,
-          });
-      }
-      if (run.status === 'awaiting_user' && run.sessionId && titleOf.has(run.sessionId))
-        items.push({
-          kind: 'decision',
-          sessionId: run.sessionId,
-          sessionTitle: titleOf.get(run.sessionId) ?? '',
-          runId: run.runId,
-          detail: null,
-        });
-    }
-    for (const session of sessions) {
-      const title = session.title;
-      const id = session.sessionId;
-      for (const entry of session.entries.filter((e) => e.state === 'queued'))
-        items.push({
-          kind: 'queued',
-          sessionId: id,
-          sessionTitle: title,
-          runId: null,
-          detail: entry.text.slice(0, 120),
-        });
-      const proposals = this.db
-        .prepare("SELECT COUNT(*) AS n FROM lsp_proposals WHERE session_id=? AND state='pending'")
-        .get(id) as { n: number };
-      if (proposals.n > 0)
-        items.push({
-          kind: 'lsp_proposal',
-          sessionId: id,
-          sessionTitle: title,
-          runId: null,
-          detail: String(proposals.n),
-        });
-      const uncertain = this.db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM file_operations WHERE session_id = ? AND state = 'uncertain'`,
-        )
-        .get(id) as { n: number };
-      if (uncertain.n > 0)
-        items.push({
-          kind: 'uncertain_write',
-          sessionId: id,
-          sessionTitle: title,
-          runId: null,
-          detail: String(uncertain.n),
-        });
-      const integration = this.db
-        .prepare(
-          `SELECT state FROM integrations WHERE session_id = ? ORDER BY created_at DESC LIMIT 1`,
-        )
-        .get(id) as { state: string } | undefined;
-      if (integration && ['partial', 'conflict', 'failed'].includes(integration.state))
-        items.push({
-          kind: 'integration',
-          sessionId: id,
-          sessionTitle: title,
-          runId: null,
-          detail: integration.state,
-        });
-      const check = this.db
-        .prepare(
-          `SELECT state, name FROM (SELECT state, json_extract(command_json, '$.name') AS name,
-             started_at FROM verifications WHERE session_id = ? ORDER BY started_at DESC LIMIT 1)`,
-        )
-        .get(id) as { state: string; name: string } | undefined;
-      if (check && (check.state === 'failed' || check.state === 'error'))
-        items.push({
-          kind: 'check_failed',
-          sessionId: id,
-          sessionTitle: title,
-          runId: null,
-          detail: check.name,
-        });
-      const copy = this.files.copyOf(id);
-      if (copy) {
-        const since = this.db
-          .prepare(
-            `SELECT COUNT(*) AS n FROM file_operations WHERE session_id = ? AND state = 'applied'
-               AND (? IS NULL OR created_at > ?)`,
-          )
-          .get(id, copy.reviewedAt, copy.reviewedAt) as { n: number };
-        if (since.n > 0)
-          items.push({
-            kind: 'unreviewed',
-            sessionId: id,
-            sessionTitle: title,
-            runId: null,
-            detail: String(since.n),
-          });
-      }
-    }
-    return items;
   }
 }

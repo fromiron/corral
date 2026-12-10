@@ -1,4 +1,5 @@
 {
+  "status": "final",
   "primary_user": "Hiring manager",
   "primary_task": "Compare relevant project experience and find a contact path",
   "dominant_grammar": "portfolio-index",
@@ -22,7 +23,7 @@
     "Stack year, role, and scope below the name",
     "Place the artifact after its text alternative and caption"
   ],
-  "growth_test": "Fifty projects remain one filterable index using the same record schema.",
+  "growth_test": "Fifty projects stay one index with the same record schema, and the three anchor links still lead to Work, Experience, and Contact.",
   "rejected_patterns": [
     {
       "pattern": "chronological-ledger",

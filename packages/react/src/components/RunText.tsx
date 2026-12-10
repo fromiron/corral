@@ -1,5 +1,6 @@
-import type { ExecutionStatus, RunEvent } from '@corral/contracts';
+import { type ExecutionStatus, type RunEvent, TransientInterruption } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
+import { defaultPathSentence, isDefaultPathReason } from '../run/default-path.ts';
 import type { RunFlowLoop } from '../run/flow.ts';
 import { executionWatching } from '../run/presence.ts';
 
@@ -11,6 +12,15 @@ type Described = { key: string; values: Values } | null;
 
 const str = (value: unknown) => (typeof value === 'string' ? value : '');
 const num = (value: unknown) => (typeof value === 'number' ? value : 0);
+
+const AUTHORIZED = {
+  approval: 'toolAllowed',
+  run_grant: 'toolAuthorized',
+  conversation_grant: 'toolAllowedConversation',
+  rule: 'toolAllowedRule',
+  trust: 'toolAllowedTrust',
+  mode: 'allowedByMode',
+} as const;
 
 /** What the record knows beyond the event: who made a directive, which executions advise. */
 export interface EventContext {
@@ -67,8 +77,6 @@ export function describeEvent(
       return of('taskSubmitted', { node: actor });
     case 'task.completed':
       return of('taskCompleted');
-    case 'task.blocked':
-      return of('taskBlocked', { cause: str(p.cause) });
     case 'message.question_created':
       return of('questionCreated', {
         node: labelOf(str(p.senderExecutionId)),
@@ -90,6 +98,8 @@ export function describeEvent(
       return of('reviewRecorded', { verdict: str(p.verdict) });
     case 'review.stale':
       return of('reviewStale');
+    case 'workflow.default_selected':
+      return of(`defaultPath.${defaultPathSentence(str(p.reasonCode))}`);
     case 'loop.iteration_started':
       return of('roundStarted', { no: num(p.no), loop: nodeLabel(str(p.loopNodeId)) });
     case 'loop.iteration_finished':
@@ -139,7 +149,7 @@ export function describeEvent(
     case 'tool.allowed':
       return of('toolAllowed');
     case 'tool.authorized':
-      return 'mode' in p ? of('allowedByMode') : of('toolAuthorized');
+      return of(AUTHORIZED[event.payload.basis.kind]);
     case 'tool.blocked':
       return of('toolBlocked', { reason: str(p.reason) });
     case 'tool.started':
@@ -200,13 +210,16 @@ export function EventText({
   context?: EventContext;
 }) {
   const t = useTranslations('Events');
+  const why = useTranslations('Permission.reason');
   const described = describeEvent(event, labelOf, nodeLabel, context);
+  const reason = described?.key === 'toolBlocked' ? String(described.values.reason) : '';
   // Names a model or a person wrote are isolated, so their direction stays inside them.
   return (
     <>
       {described
         ? t.rich(described.key, {
             ...described.values,
+            ...(reason && why.has(reason) ? { reason: why(reason) } : {}),
             isolate: (chunks) => <bdi>{chunks}</bdi>,
           })
         : event.type}
@@ -226,9 +239,6 @@ const REASONS = new Set([
   'cancel_requested',
   'cancel_confirmed',
   'backend_restarted',
-  'required_task_cancelled',
-  'required_task_cancelling',
-  'task_restarted',
   'cancellation_cleanup_failed',
   'termination_unconfirmed',
   'execution_failed',
@@ -249,13 +259,18 @@ export function RunReason({
   nodeLabel: (id: string) => string;
 }) {
   const t = useTranslations('RunReasons');
+  const interruption = useTranslations('InterruptedWork.triggers');
   const recipe = useTranslations('Recipe');
+  const events = useTranslations('Events');
+  if (isDefaultPathReason(code)) return <>{events(`defaultPath.${defaultPathSentence(code)}`)}</>;
   // A run its review recipe stopped records `review_recipe:{reason}`; the recipe names it.
   const stop = /^review_recipe:([a-z_]+)$/.exec(code)?.[1];
   if (stop && recipe.has(`reasons.${stop}`)) return <>{recipe(`reasons.${stop}`)}</>;
   const at = code.indexOf(': ');
   const head = at < 0 ? code : code.slice(0, at);
   const rest = at < 0 ? '' : code.slice(at + 2);
+  const cut = TransientInterruption.safeParse(head);
+  if (cut.success) return <>{interruption(cut.data)}</>;
   if (!REASONS.has(head)) return <>{code}</>;
   // `{node} {why}`: an exhausted Loop also names why it ran out (`cap_reached`, `stalled`).
   const [first = '', second = ''] = rest.split(' ');

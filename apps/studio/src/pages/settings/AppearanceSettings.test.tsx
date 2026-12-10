@@ -785,8 +785,13 @@ describe('export and import', () => {
     expect(preferences.getState().palette).toBe('builtin:dracula');
     expect(tokens()).toEqual(before);
     expect(checked()).toEqual(['Dracula']);
-    // Focus is on the new card.
+    // Focus is on the new card, and one line beside Import says what was added.
     expect(document.activeElement).toBe(card('Harbor (2)'));
+    expect(
+      [...document.querySelectorAll('[data-personal-themes] [role="status"]')].map(
+        (line) => line.textContent,
+      ),
+    ).toEqual([T.imported.replace('{name}', 'Harbor (2)')]);
   });
 
   const file = (change: (theme: Record<string, unknown>) => void) => {
@@ -828,6 +833,7 @@ describe('export and import', () => {
       expect(cards()).toEqual([]);
       const shown = importReason();
       expect(shown).toBe(reason);
+      expect(document.querySelector('[data-personal-themes] [role="status"]')).toBeNull();
       for (const echoed of ['Evil', 'evil', 'url(', 'payload']) expect(shown).not.toContain(echoed);
     },
   );

@@ -28,6 +28,7 @@ import {
   activityBar,
   closePanel,
   closeSettings,
+  openChangesView,
   openConversationDetails,
   openFolderSettings,
   openLibraryTeams,
@@ -243,7 +244,9 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   await page.getByRole('button', { name: /Make a worktree from/ }).click();
   await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
   await closePanel(page);
-  await page.getByRole('combobox', { name: 'Permissions for next request', exact: true }).click();
+  await page
+    .getByRole('combobox', { name: 'Permissions in this conversation', exact: true })
+    .click();
   await page
     .getByRole('option')
     .filter({ has: page.getByText('Ask', { exact: true }) })
@@ -403,14 +406,16 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
     exitCode: 0,
     cleanupConfirmed: true,
   });
-  // The Changes view opens on its review (workbench.md: "변경 화면은 검토 보기로 열린다").
+  // With a worktree the Changes view opens on its brief (workbench.md: "변경 화면은 대화에
+  // Worktree가 있으면 브리프 보기로, 없으면 검토 보기로 열린다"); its review holds the files.
   await openPanelTab(page, 'Changes');
   await expect(
     page
       .getByRole('tablist', { name: 'Changes views', exact: true })
-      .getByRole('tab', { name: 'Review', exact: true }),
+      .getByRole('tab', { name: 'Brief', exact: true }),
   ).toHaveAttribute('aria-selected', 'true');
   await expect.poll(() => new URL(page.url()).searchParams.get('panel')).toBe('changes');
+  await openChangesView(page, 'Review');
   await (await showReviewFiles(page)).getByRole('button', { name: /command\.txt/ }).click();
   await expect(page.getByTestId('file-diff')).toContainText('created by run_command');
   await (await showReviewFiles(page)).getByRole('button', { name: /README\.md/ }).click();

@@ -45,4 +45,5 @@ export {
   onModelFinished,
   onReviewEnded,
 } from './service.ts';
+export { advisorRoleIds } from './tools.ts';
 export { type UnreadAdvice, unreadAdvice } from './unread.ts';

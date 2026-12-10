@@ -131,7 +131,7 @@ export function ExecutionSteering({
   // What the screen says comes from the presence rule (features/presence.md), never the bare
   // status: the execution's state is its own, and its Run's own state (not what the Run waits on
   // elsewhere) stands for its unfinished calls while the Run is not working.
-  const own = execution ? executionViewPresence(execution) : null;
+  const own = execution ? executionViewPresence(execution, projection) : null;
   const run = projection ? runPresence(projection, [], []) : null;
   const status = own ? (own.kind === 'paused' ? 'paused' : (own.glyph ?? 'queued')) : undefined;
   const timing = interval

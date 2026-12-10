@@ -9,7 +9,7 @@ import {
   VerificationOwner,
   VerificationReport,
 } from '@corral/contracts';
-import type { ToolCancellation } from '@corral/core';
+import { type ToolCancellation, ToolExecutionError, ToolRefusal } from '@corral/core';
 import { HostProcessCapacityError, spawnOwnedProcess } from '../processes/owned-process.ts';
 import { checkNamespaceGone, isolatedCheckLaunch } from './check-isolation.ts';
 import { CheckOutput } from './check-output.ts';
@@ -27,7 +27,10 @@ export interface VerificationInput {
   configRevision: number;
   fingerprint: string;
   command: RegisteredCheck;
-  /** Recheck launch identity/trust against the frozen copy immediately before spawning. */
+  authorizeDispatch?: () => void;
+  onSpawn?: (executable: string) => void;
+  beforeDispatch?: () => Promise<void>;
+  verifyContent?: () => void;
   beforeLaunch?: (directory: string) => Promise<string | undefined>;
 }
 
@@ -101,6 +104,8 @@ export class VerificationRunner {
     let sandboxNamespace: number | undefined;
     let sandboxExit: number | undefined;
     let copied = false;
+    let spawned = false;
+    let startError: ToolExecutionError | undefined;
     let processClosed = true;
     let groupGone = true;
     let executable = command.argv[0] as string;
@@ -128,6 +133,9 @@ export class VerificationRunner {
         const launch = input.isolation
           ? await isolatedCheckLaunch(directory, executable, command.argv.slice(1))
           : { executable, args: command.argv.slice(1) };
+        await input.beforeDispatch?.();
+        if (cancellation.aborted)
+          throw new ToolRefusal('TARGET_TERMINAL', 'Verification was cancelled.');
         report = { ...report, state: 'running' };
         update(report);
         const outcome = await new Promise<{
@@ -176,6 +184,8 @@ export class VerificationRunner {
             cancelCleanup = this.timers.after(8000, () => finish(null, null, false));
           };
           try {
+            if (input.verifyContent) input.verifyContent();
+            else input.authorizeDispatch?.();
             child = this.spawn(launch.executable, launch.args, {
               cwd: directory,
               shell: false,
@@ -195,6 +205,8 @@ export class VerificationRunner {
                 NPM_CONFIG_GLOBALCONFIG: join(home as string, 'global-npmrc'),
               },
             });
+            spawned = child.pid !== undefined;
+            if (spawned) input.onSpawn?.(executable);
             if (input.isolation) {
               let info = '';
               child.stdio[3]?.on('data', (chunk: Buffer) => {
@@ -241,8 +253,11 @@ export class VerificationRunner {
             if (cancellation.aborted) stop(false);
           } catch (error) {
             failed = true;
-            if (error instanceof HostProcessCapacityError)
+            if (error instanceof HostProcessCapacityError) {
+              startError = new ToolExecutionError('check_capacity', 'RESOURCE_CAPACITY');
               output.add('stderr', Buffer.from(error.message));
+            } else if (error instanceof ToolRefusal)
+              startError = new ToolExecutionError('check_not_started', error.code);
             finish(null, null, true);
           }
         });
@@ -322,6 +337,8 @@ export class VerificationRunner {
       output: output.finish(),
     };
     update(report);
+    if (input.authorizeDispatch && !spawned && report.state === 'error' && report.cleanupConfirmed)
+      throw startError ?? new ToolExecutionError('check_not_started');
     return report;
   }
 }

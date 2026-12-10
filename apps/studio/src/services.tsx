@@ -104,6 +104,8 @@ export interface StudioServices {
   /** A request in an auto session: the runtime picks the template and starts it. */
   startAuto: (request: AutoRunStart, signal?: AbortSignal) => Promise<AutoStartResult>;
   /** Server cancellation also reconciles a start whose HTTP response was lost. */
+  goalHistory?: HttpSseTransport['goalHistory'];
+  controlGoal?: HttpSseTransport['controlGoal'];
   cancelAuto?: (request: AutoCancelRequest) => Promise<AutoCancelResult>;
   /** Work folders and file changes; the browser demo has an in-memory one. */
   workspaces: WorkspacesClient | null;
@@ -234,6 +236,8 @@ export async function createStudioServices(): Promise<StudioServices> {
       live: health.live,
       previewUrl: (runId, artifactVersionId) => transport.previewUrl(runId, artifactVersionId),
       startAuto: (request, signal) => transport.startAuto(request, signal),
+      goalHistory: (sessionId, goalId) => transport.goalHistory(sessionId, goalId),
+      controlGoal: (sessionId, command) => transport.controlGoal(sessionId, command),
       cancelAuto: (request) => transport.cancelAuto(request),
       workspaces: new WorkspacesApi(http),
       automation: new ProjectAutomationApi(http),
@@ -258,7 +262,12 @@ export async function createStudioServices(): Promise<StudioServices> {
     // a saved Corral lends its roles to the conversation lead.
     corral: (corralId) => repository.get(corralId),
   });
-  const workspaces = createDemoWorkspaces(workspace, repository, transport);
+  const { workspaces, sessionReads } = createDemoWorkspaces(
+    workspace,
+    repository,
+    transport,
+    systemClock,
+  );
   const meetings = new MeetingService({
     random: Math.random,
     repository,
@@ -281,7 +290,7 @@ export async function createStudioServices(): Promise<StudioServices> {
     models: null,
     harnesses: null,
     live: false,
-    repository,
+    repository: { ...repository, ...sessionReads },
     promptStash: createBrowserPromptStash(persistent ? 'browser' : 'demo'),
     newCorralId,
     agents: createKeyValueAgentLibrary(store, {

@@ -5,6 +5,8 @@ import {
   agentName,
   buildTurnProcess,
   criteriaVersions,
+  type DefaultPath,
+  defaultPaths,
   executionViewPresence,
   type Presence,
   type PresenceKind,
@@ -21,7 +23,10 @@ import {
   AdviceText,
   ApprovalPanel,
   Button,
+  Collapse,
   CopyTextButton,
+  DefaultPathLines,
+  DefaultPathSummary,
   ExecutionTranscript,
   FailureNotice,
   fontWeights,
@@ -50,7 +55,6 @@ import { Link } from '@tanstack/react-router';
 import {
   type ReactNode,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -62,13 +66,15 @@ import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { markRunReviewed } from '../pages/GettingStarted.tsx';
 import { useRemembered } from '../pages/Workbench.tsx';
-import { AdviceArrival, type AdviceArrivalValue, bringAdviceIntoView } from './adviceArrival.ts';
 import { agentSummary } from './agentSummary.ts';
+import { BranchDraftAction } from './BranchDraftAction.tsx';
 import { holdPointer } from './ChatView.tsx';
+import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
 import { type ChatDensity, preferences } from './preferences.ts';
 import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
 import { ReplyBody } from './ReplySelection.tsx';
+import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { TurnProcess, useStepName } from './TurnProcess.tsx';
 import { useCorralRun } from './useCorralChat.ts';
@@ -154,6 +160,7 @@ export function RunMessage({
   endActions,
   listedPresence,
   readSkillBody,
+  changesBelow = false,
 }: {
   runId: string;
   sessionId: string | null;
@@ -170,6 +177,7 @@ export function RunMessage({
    */
   listedPresence?: Presence;
   readSkillBody?: ReadSkillBody;
+  changesBelow?: boolean;
 }) {
   const t = useTranslations('Desktop');
   const trun = useTranslations('Run');
@@ -178,6 +186,9 @@ export function RunMessage({
   const tm = useTranslations('MessageBody');
   const tp = useTranslations('Presence');
   const tturn = useTranslations('Turn');
+  const td = useTranslations('DefaultPath');
+  const [pathsOpen, setPathsOpen] = useState(false);
+  const pathsId = useId();
   const stepName = useStepName();
   const chatDensity = useStore(preferences, (state) => state.chatDensity);
   const [disclosure, setDisclosure] = useState<{
@@ -250,43 +261,9 @@ export function RunMessage({
     (nodeId: string) => agentName(state.definition, nodeId, advisorWord),
     [state.definition, advisorWord],
   );
-  // Advice no target read, on the row's tail: opened when the person comes here to read it,
-  // whether the row was drawn before or mounts for it (features/inbox.md `advice`).
-  const arrival = useContext(AdviceArrival);
   const [adviceOpen, setAdviceOpen] = useState(false);
   const adviceId = useId();
   const adviceSeen = useAdviceSeen();
-  const unreadCount = useMemo(
-    () => (state.projection ? unreadAdviceOf(state.projection).length : 0),
-    [state.projection],
-  );
-  const recordRead = Boolean(state.projection);
-  const taken = useRef<number | null>(null);
-  const [placing, setPlacing] = useState<AdviceArrivalValue | null>(null);
-  const settling = useRef<(() => void) | null>(null);
-  useEffect(() => () => settling.current?.(), []);
-  useEffect(() => {
-    if (!arrival || arrival.runId !== runId || !recordRead || taken.current === arrival.key) return;
-    taken.current = arrival.key;
-    if (unreadCount) {
-      setAdviceOpen(true);
-      setPlacing(arrival);
-    }
-    arrival.done();
-  }, [arrival, runId, recordRead, unreadCount]);
-  // Once open and laid out, the words are brought above the composer.
-  useEffect(() => {
-    if (!placing || !adviceOpen) return;
-    const frame = requestAnimationFrame(() => {
-      const words = document
-        .getElementById(adviceId)
-        ?.querySelector<HTMLElement>('[data-advice-text]');
-      settling.current?.();
-      settling.current = words ? bringAdviceIntoView(words, sessionId ?? null) : null;
-      setPlacing(null);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [placing, adviceOpen, adviceId, sessionId]);
   const results = useMemo(
     () => (state.projection ? runResults(state.projection) : null),
     [state.projection],
@@ -422,12 +399,18 @@ export function RunMessage({
   const summary = agentSummary(busy.map((execution) => execution.status));
   // Failures and cancellations stay in view. An ordinary success folds them.
   const exposed = executions.filter((execution) =>
-    ENDED_SHORT.has(executionViewPresence(execution).kind),
+    ENDED_SHORT.has(executionViewPresence(execution, projection).kind),
   );
   const name = (executionId: string) => {
     const execution = projection.executions[executionId];
     return execution
-      ? `${label(execution.nodeId)} · #${projection.executionOrder.indexOf(executionId) + 1}`
+      ? `${label(execution.nodeId)} · ${executionPlace(
+          projection,
+          executionId,
+          executions
+            .filter((other) => other.nodeId === execution.nodeId)
+            .map((other) => other.executionId),
+        )}`
       : executionId;
   };
   const toolCalls = Object.values(projection.toolCalls);
@@ -438,7 +421,12 @@ export function RunMessage({
       phase: call.phase ?? call.status,
       effect: call.effectId ? projection.effects[call.effectId]?.outcome : null,
     })),
-  ).filter((row) => row.tone !== 'ok' && row.tone !== 'running');
+  ).filter(
+    (row) =>
+      row.tone !== 'ok' &&
+      row.tone !== 'running' &&
+      !(row.tone === 'blocked' && projection.toolCalls[row.id]?.reason === 'approval_declined'),
+  );
   const textOf = (result: ResultItem) => {
     const text =
       result.artifactVersionId === preservedTurn?.artifactVersionId
@@ -582,7 +570,7 @@ export function RunMessage({
         {name(execution.executionId)}
       </Link>
       <PresenceBadge
-        presence={executionViewPresence(execution)}
+        presence={executionViewPresence(execution, projection)}
         target={sessionId ? `execution:${execution.executionId}` : undefined}
       />
       {execution.modelCallIds.at(-1) ? (
@@ -601,7 +589,7 @@ export function RunMessage({
       {execution.error ? (
         <FailureNotice
           message={execution.error}
-          cancelled={executionViewPresence(execution).kind === 'cancelled'}
+          cancelled={executionViewPresence(execution, projection).kind === 'cancelled'}
         />
       ) : null}
     </li>
@@ -676,7 +664,7 @@ export function RunMessage({
       exposed.filter(
         (execution) =>
           execution.executionId !== lead &&
-          (!cancelledRun || executionViewPresence(execution).kind === 'failed'),
+          executionViewPresence(execution, projection).kind === 'failed',
       ).length;
     const leadExecution = lead ? projection.executions[lead] : undefined;
     // The state's name alone is the run's label; its detail (a loop that ran out of rounds
@@ -780,7 +768,9 @@ export function RunMessage({
           ? adviserOf(unread[0])
           : '';
     const tailValues = [
-      changes ? { key: 'changes', node: tturn('changes', { count: changes }) } : null,
+      changes && !changesBelow
+        ? { key: 'changes', node: tturn('changes', { count: changes }) }
+        : null,
       blocks ? { key: 'results', node: tturn('results', { count: blocks }) } : null,
     ].filter((value) => value !== null);
     // The head names the answering role and the run's state: a reason saying only that this
@@ -792,6 +782,17 @@ export function RunMessage({
     const repeatsHead =
       reasonHead === 'cancel_confirmed' ||
       (reasonHead === 'execution_failed' && reasonRest.split(' ')[0] === leadExecution?.nodeId);
+    const paths = defaultPaths(projection);
+    const record = (path: DefaultPath) => (
+      <Link
+        to="/sessions/$sessionId"
+        params={{ sessionId }}
+        search={{ panel: 'run' as const, run: runId, event: path.eventId }}
+        className="shrink-0 whitespace-nowrap text-muted-foreground underline underline-offset-2 hover:text-foreground"
+      >
+        {td('openRecord')}
+      </Link>
+    );
     return (
       <RunRow
         {...held}
@@ -807,7 +808,23 @@ export function RunMessage({
             label={label}
             open={processOpen}
             onOpenChange={choose}
-            trailing={runLine}
+            trailing={
+              projection.recoveryOf || projection.scheduledOccurrence ? (
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+                  {projection.recoveryOf ? (
+                    <RecoveryOrigin
+                      sourceRunId={projection.recoveryOf.sourceRunId}
+                      sessionId={sessionId}
+                    />
+                  ) : projection.scheduledOccurrence ? (
+                    <ScheduledOrigin scheduleId={projection.scheduledOccurrence.scheduleId} />
+                  ) : null}
+                  {runLine}
+                </span>
+              ) : (
+                runLine
+              )
+            }
             role={leadExecution ? label(leadExecution.nodeId) : null}
             status={status}
             failed={failed}
@@ -819,6 +836,7 @@ export function RunMessage({
                 runId={runId}
                 sessionId={sessionId}
                 label={label}
+                session={store}
               />
             }
           >
@@ -843,7 +861,27 @@ export function RunMessage({
               ) : kept !== null ? (
                 <TurnActions>
                   <CopyTextButton text={kept} />
+                  {sessionId &&
+                  preservedTurn?.artifactVersionId &&
+                  preservedTurn.answer === kept ? (
+                    <BranchDraftAction
+                      sessionId={sessionId}
+                      anchor={{
+                        kind: 'answer',
+                        runId,
+                        artifactVersionId: preservedTurn.artifactVersionId,
+                      }}
+                    />
+                  ) : null}
                 </TurnActions>
+              ) : null}
+              {paths.said.length ? (
+                <DefaultPathSummary
+                  paths={paths.said}
+                  open={pathsOpen}
+                  controls={pathsId}
+                  onToggle={() => setPathsOpen((value) => !value)}
+                />
               ) : null}
               {unread.length ? (
                 // Written into the tail's own line, after what it held: an ended row keeps its
@@ -858,6 +896,16 @@ export function RunMessage({
                 />
               ) : null}
             </RunTail>
+            {paths.said.length ? (
+              <Collapse id={pathsId} open={pathsOpen} hideWhenClosed className="text-caption">
+                <DefaultPathLines
+                  paths={paths.said}
+                  nodeLabel={label}
+                  action={record}
+                  className="pt-1"
+                />
+              </Collapse>
+            ) : null}
             {unread.length ? (
               // Opened by the person, so the row may grow under its tail.
               <AdviceText
@@ -951,7 +999,10 @@ export function RunMessage({
           <TurnEnd
             reason={
               unfinished && code && !repeatsHead ? (
-                <RunReason code={code} nodeLabel={label} />
+                <>
+                  <RunReason code={code} nodeLabel={label} />
+                  {paths.ending ? <> {record(paths.ending)}</> : null}
+                </>
               ) : null
             }
             failure={
@@ -1038,22 +1089,22 @@ export function RunMessage({
                     label={name(id)}
                     status={
                       // Working on its own, not waiting on others (no detail).
-                      executionViewPresence(execution).kind === 'working' &&
-                      !executionViewPresence(execution).detail
+                      executionViewPresence(execution, projection).kind === 'working' &&
+                      !executionViewPresence(execution, projection).detail
                         ? 'active'
                         : 'complete'
                     }
                     icon={
-                      executionViewPresence(execution).kind === 'succeeded'
+                      executionViewPresence(execution, projection).kind === 'succeeded'
                         ? 'check'
-                        : ENDED_SHORT.has(executionViewPresence(execution).kind)
+                        : ENDED_SHORT.has(executionViewPresence(execution, projection).kind)
                           ? 'x'
                           : 'dot'
                     }
                     isLast={index === roles.length - 1}
                   >
                     <span className="flex flex-wrap items-center gap-2 text-caption">
-                      <PresenceBadge presence={executionViewPresence(execution)} />
+                      <PresenceBadge presence={executionViewPresence(execution, projection)} />
                       {call ? (
                         <ReasoningSummary
                           call={projection.modelCalls[call]!}
@@ -1191,6 +1242,18 @@ function ResultActions({
   return (
     <TurnActions>
       {text !== undefined ? <CopyTextButton text={text} /> : null}
+      {sessionId &&
+      TERMINAL_RUN_STATUSES.has(projection.status) &&
+      projection.output?.artifactVersionIds.includes(result.artifactVersionId) ? (
+        <BranchDraftAction
+          sessionId={sessionId}
+          anchor={{
+            kind: 'answer',
+            runId: projection.runId,
+            artifactVersionId: result.artifactVersionId,
+          }}
+        />
+      ) : null}
       {readable ? (
         <Tooltip content={tr('openResults')}>
           <Button

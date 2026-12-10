@@ -912,7 +912,17 @@ describe('advice', () => {
       },
     });
     await s.ended();
-    expect(results.map((o) => (o.ok ? null : o.error.code))).toEqual(['CAPABILITY_DENIED']);
+    expect(results[0]).toMatchObject({
+      ok: false,
+      error: { code: 'CAPABILITY_DENIED', message: expect.stringMatching(/review/i) },
+    });
+    expect(
+      s
+        .events()
+        .filter(
+          (e) => e.type === 'tool.finished' && e.payload.toolCallId === results[0]!.toolCallId,
+        ),
+    ).toMatchObject([{ payload: { error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' } }]);
     expect(s.events().some((e) => e.type.startsWith('advice.'))).toBe(false);
   });
 
@@ -1316,7 +1326,11 @@ describe('the advisor’s own record', () => {
     hold.open();
     await s.ended();
     expect(s.projection().status).toBe('succeeded');
-    expect(s.events().some((e) => e.type === 'task.blocked')).toBe(false);
+    expect(
+      s
+        .events()
+        .some((e) => e.type === 'workflow.default_selected' && e.payload.site === 'required_task'),
+    ).toBe(false);
   });
 
   it('an advisor that fails changes neither the run’s result nor its output, and reviews no more', async () => {
@@ -2293,6 +2307,9 @@ describe('the work style’s permission rules hold for an advisor', () => {
     );
     expect(s.projection().status).toBe('succeeded');
     expect(outcomes).toEqual(['CAPABILITY_DENIED', 'ok']);
+    expect(s.events().filter((e) => e.type === 'tool.blocked')).toMatchObject([
+      { payload: { reason: 'policy_denied', errorCode: 'CAPABILITY_DENIED' } },
+    ]);
     expect(executed).toEqual(['notes/a.txt']);
   });
 
@@ -2302,6 +2319,9 @@ describe('the work style’s permission rules hold for an advisor', () => {
       style([{ default: 'ask', rules: [] }]),
     );
     expect(outcomes).toEqual(['CAPABILITY_DENIED']);
+    expect(s.events().filter((e) => e.type === 'tool.blocked')).toMatchObject([
+      { payload: { reason: 'mode_restricted', errorCode: 'CAPABILITY_DENIED' } },
+    ]);
     expect(executed).toEqual([]);
     expect(s.events().some((e) => e.type === 'approval.requested')).toBe(false);
     expect(

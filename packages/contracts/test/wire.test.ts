@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import commandSchema from '../../../contracts/command.schema.json' with { type: 'json' };
 import envelopeSchema from '../../../contracts/event-envelope.schema.json' with { type: 'json' };
 import commands from '../../../examples/commands.json' with { type: 'json' };
-import { RunCommand, RunEvent } from '../src/index.ts';
+import { RunCommand, RunEvent, ToolAuthorized, ToolBlocked, ToolFinished } from '../src/index.ts';
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats.default(ajv);
@@ -31,6 +31,32 @@ describe('steer command parity with the seed command schema', () => {
     expect(seedCommand(command)).toBe(false);
     expect(RunCommand.safeParse(command).success).toBe(false);
   });
+});
+
+it('pins a queued steer to its item revision and attempt and takes content only from the queue', () => {
+  const command = {
+    schemaVersion: '0.1',
+    runId: 'run_one',
+    commandId: 'send_now',
+    type: 'steer_queued_entry',
+    payload: {
+      entryId: 'entry_one',
+      expectedEntryRevision: '1'.repeat(64),
+      targetExecutionId: 'writer',
+      attemptNo: 1,
+    },
+  };
+  for (const accepts of [seedCommand, (value: unknown) => RunCommand.safeParse(value).success]) {
+    expect(accepts(command)).toBe(true);
+    for (const fields of [
+      { attemptNo: 0 },
+      { expectedEntryRevision: 'bad' },
+      { text: 'replacement' },
+      { attachments: [] },
+      { permissionMode: 'auto' },
+    ])
+      expect(accepts({ ...command, payload: { ...command.payload, ...fields } })).toBe(false);
+  }
 });
 
 describe('RunEvent envelope', () => {
@@ -65,4 +91,82 @@ describe('RunEvent envelope', () => {
     expect(seedEnvelope(wrong)).toBe(true);
     expect(RunEvent.safeParse(wrong).success).toBe(false);
   });
+});
+
+it('M2 reads the origin of each reused grant and retains historical run-grant evidence', () => {
+  const common = {
+    executionId: 'writer_next',
+    attemptNo: 2,
+    toolCallId: 'call_next',
+    fingerprint: 'a'.repeat(64),
+    target: {
+      kind: 'project_folder',
+      tool: 'run_command',
+      id: 'folder',
+      argumentsHash: 'b'.repeat(64),
+    },
+  };
+  const accepts = (basis: object, approvalId?: string) =>
+    ToolAuthorized.shape.payload.safeParse({ ...common, basis, approvalId }).success;
+  const reuse = { kind: 'conversation_grant', originRunId: 'run_origin' };
+  expect({
+    historical: accepts({ kind: 'run_grant' }, 'approval_old'),
+    reused: accepts(reuse, 'approval_origin'),
+    missingRun: accepts({ kind: 'conversation_grant' }, 'approval_origin'),
+    missingApproval: accepts(reuse),
+  }).toEqual({ historical: true, reused: true, missingRun: false, missingApproval: false });
+});
+
+it('keeps content review evidence independent of each permission basis', () => {
+  const common = {
+    executionId: 'worker',
+    attemptNo: 1,
+    toolCallId: 'call',
+    fingerprint: 'a'.repeat(64),
+    target: { kind: 'project_tool', id: 'tool', tool: 'run_check', argumentsHash: 'b'.repeat(64) },
+  };
+  const evidence = { source: 'repository', digest: 'c'.repeat(64), reviewRef: 'decision_1' };
+  const policy = { mode: 'auto', source: 'builtin', policyVersion: 'role-allowlist@2' };
+  for (const permission of [
+    { approvalId: 'original', basis: { kind: 'approval' } },
+    { approvalId: 'original', basis: { kind: 'conversation_grant', originRunId: 'source_run' } },
+    { basis: { kind: 'rule', ...policy, matches: [{ policyIndex: 0, ruleIndex: 1 }] } },
+    {
+      basis: {
+        kind: 'rule',
+        ...policy,
+        matches: [{ policyIndex: 0, ruleIndex: 1, displayText: 'run_check' }],
+      },
+    },
+    { basis: { kind: 'trust', ...policy } },
+  ]) {
+    const payload = { ...common, ...permission, contentEvidence: evidence };
+    expect(ToolAuthorized.shape.payload.parse(payload)).toEqual(payload);
+  }
+  const parse = (source: string, digest: string, reviewRef?: string) =>
+    ToolAuthorized.shape.payload.safeParse({
+      ...common,
+      basis: { kind: 'mode', mode: 'auto', source: 'builtin', policyVersion: 'role-allowlist@2' },
+      contentEvidence: { source, digest, reviewRef },
+    }).success;
+  expect([
+    parse('repository', 'c'.repeat(64), 'review_1'),
+    parse('personal', 'd'.repeat(64), 'review_2'),
+    parse('builtin', 'c'.repeat(64), 'review_1'),
+    parse('repository', 'ccccccc', 'review_1'),
+    parse('repository', 'c'.repeat(64)),
+  ]).toEqual([true, true, false, false, false]);
+});
+
+it('decodes historical tool reasons verbatim and accepts the code on newly blocked calls', () => {
+  const base = { executionId: 'exec_one', toolCallId: 'tool_one' };
+  const oldBlocked = { ...base, reason: 'CAPABILITY_DENIED: historical role detail' };
+  const oldFinished = { ...base, resultRef: null, error: 'historical tool failure' };
+  expect(ToolBlocked.shape.payload.parse(oldBlocked)).toEqual(oldBlocked);
+  expect(ToolFinished.shape.payload.parse(oldFinished)).toEqual(oldFinished);
+  const current = { ...base, reason: 'invalid_arguments', errorCode: 'SCHEMA_INVALID' };
+  expect(ToolBlocked.shape.payload.parse(current)).toEqual(current);
+  expect(
+    ToolBlocked.shape.payload.safeParse({ ...current, errorCode: 'private/path' }).success,
+  ).toBe(false);
 });

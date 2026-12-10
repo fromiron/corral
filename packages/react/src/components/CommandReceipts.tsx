@@ -53,6 +53,17 @@ function losses(
 
 const isOpen = (receipt: Receipt) => !SETTLED.has(receipt.status) || receipt.error !== undefined;
 
+type CommandTypes = RunSessionState['commandTypes'];
+
+const cancelOfOne = (receipt: Receipt, types: CommandTypes) =>
+  (receipt.commandType === 'cancel' || types[receipt.commandId] === 'cancel') &&
+  !receipt.target.startsWith('run:');
+
+function listed(receipt: Receipt, target: string, types: CommandTypes, openOnly: boolean) {
+  if (cancelOfOne(receipt, types)) return receipt.error !== undefined && target.startsWith('run:');
+  return receipt.target === target && (!openOnly || isOpen(receipt));
+}
+
 /**
  * Whether `CommandReceipts` with `openOnly` has anything to show for `target`: a receipt still
  * waiting or gone wrong, a command whose answer was lost, or the connection's error.
@@ -63,7 +74,7 @@ export function useOpenReceipts(session: RunSessionStore, target: string): boole
     return (
       rows.length > 0 ||
       line ||
-      Object.values(s.receipts).some((receipt) => receipt.target === target && isOpen(receipt))
+      Object.values(s.receipts).some((receipt) => listed(receipt, target, s.commandTypes, true))
     );
   });
 }
@@ -118,17 +129,43 @@ export function CommandReceipts({
   const commandName = useCommandName();
   const receipts = useStore(session, (s) => s.receipts);
   const types = useStore(session, (s) => s.commandTypes);
+  const projection = useStore(session, (s) => s.projection);
+  const definition = useStore(session, (s) => s.definition);
+  const cancelName = (target: string) => {
+    const [kind, id = ''] = target.split(/:(.*)/s);
+    const execution =
+      kind === 'execution'
+        ? projection?.executions[id]
+        : Object.values(projection?.executions ?? {})
+            .filter((item) => item.taskId === id)
+            .at(-1);
+    const role = execution
+      ? (definition?.nodes.find((node) => node.id === execution.nodeId)?.label ?? execution.nodeId)
+      : null;
+    const task = projection?.tasks[kind === 'task' ? id : (execution?.taskId ?? '')]?.label;
+    const name = [role, task].filter(Boolean).join(' · ');
+    return name ? t('cancelExecutionNamed', { name }) : t('cancelExecution');
+  };
   const commandError = useStore(session, (s) => s.commandError);
   const unconfirmedCommands = useStore(session, (s) => s.unconfirmedCommands);
   const pending = useStore(session, (s) => s.pendingCommandIds);
   /** A lost command's name, from the command itself. */
-  const lostName = (command: RunCommand) =>
-    commandName(command.type, command.type !== 'cancel' || command.payload.scope.kind === 'run');
+  const lostName = (command: RunCommand) => {
+    const scope = command.type === 'cancel' ? command.payload.scope : null;
+    if (scope?.kind === 'execution') return [cancelName(`execution:${scope.executionId}`)];
+    if (scope?.kind === 'task') return [cancelName(`task:${scope.taskId}`)];
+    return commandName(command.type, true);
+  };
   /** A receipt's name, from what its command was; its target says whether a cancel was the run's. */
   const receiptName = (receipt: Receipt) =>
-    commandName(types[receipt.commandId], receipt.target.startsWith('run:'));
-  const matching = Object.values(receipts).filter(
-    (receipt) => receipt.target === target && (!openOnly || isOpen(receipt)),
+    cancelOfOne(receipt, types)
+      ? [cancelName(receipt.target)]
+      : commandName(
+          receipt.commandType ?? types[receipt.commandId],
+          receipt.target.startsWith('run:'),
+        );
+  const matching = Object.values(receipts).filter((receipt) =>
+    listed(receipt, target, types, openOnly),
   );
   // Said once, in the product's words: the browser's own words never reach the screen.
   const { rows: lost, line: errorLine } = losses({ commandError, unconfirmedCommands }, target);
@@ -193,7 +230,9 @@ export function CommandReceipts({
               const state = status.has(receipt.status) ? status(receipt.status) : receipt.status;
               const tail = receipt.error
                 ? reason(receipt.error)
-                : t(`boundary.${receipt.requestedBoundary}`);
+                : receipt.status === 'rejected'
+                  ? null
+                  : t(`boundary.${receipt.requestedBoundary}`);
               // Waiting, the boundary is the news and leads; gone wrong, the state does.
               const waiting = WAITING.has(receipt.status) && !receipt.error;
               return (
@@ -201,10 +240,13 @@ export function CommandReceipts({
                   key={receipt.commandId}
                   testId={`receipt-${receipt.commandId}`}
                   mark={<StatusDot status={receipt.status} />}
+                  wraps={Boolean(receipt.error)}
                   words={
-                    waiting
-                      ? [name, { text: tail }, { text: state, tone: 'muted' }]
-                      : [name, { text: state }, { text: tail, tone: 'muted' }]
+                    tail === null
+                      ? [name, { text: state }]
+                      : waiting
+                        ? [name, { text: tail }, { text: state, tone: 'muted' }]
+                        : [name, { text: state }, { text: tail, tone: 'muted' }]
                   }
                 />
               );
@@ -249,10 +291,11 @@ export function CommandReceipts({
             <span title={receipt.commandId}>{receiptName(receipt).join(' · ')}</span> ·{' '}
             <StatusBadge status={receipt.status} />
           </p>
-          <p className="text-muted-foreground">{t(`boundary.${receipt.requestedBoundary}`)}</p>
           {receipt.error ? (
             <FailureNotice code={receipt.error.code} message={receipt.error.message} />
-          ) : null}
+          ) : receipt.status === 'rejected' ? null : (
+            <p className="text-muted-foreground">{t(`boundary.${receipt.requestedBoundary}`)}</p>
+          )}
         </div>
       ))}
     </div>
@@ -271,19 +314,21 @@ interface LinePart {
 }
 
 /**
- * One receipt on one line: its mark, its words cut at the end, and its action. Cut, the words
- * show whole in the kit tooltip, on hover and on keyboard focus, so they take a tab stop.
+ * One receipt on one line (three, where it `wraps`): its mark, its words cut at the end, and its
+ * action. Cut, the words show whole in the kit tooltip, on hover and on keyboard focus.
  */
 function ReceiptLine({
   words,
   mark,
   action,
   testId,
+  wraps = false,
 }: {
   words: LinePart[];
   mark?: ReactNode;
   action?: ReactNode;
   testId?: string;
+  wraps?: boolean;
 }) {
   const text = words.map((part) => part.text).join(' · ');
   const box = useRef<HTMLSpanElement>(null);
@@ -291,16 +336,29 @@ function ReceiptLine({
   useLayoutEffect(() => {
     const element = box.current;
     if (!element || text === '') return;
-    const measure = () => setCut(element.scrollWidth > element.clientWidth + 1);
+    const measure = () =>
+      setCut(
+        wraps
+          ? element.scrollHeight > element.clientHeight + 1
+          : element.scrollWidth > element.clientWidth + 1,
+      );
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [text]);
+  }, [text, wraps]);
   return (
-    <div data-slot="receipt-line" data-testid={testId} className="flex min-w-0 items-center gap-2">
+    <div
+      data-slot="receipt-line"
+      data-testid={testId}
+      className={cn('flex min-w-0 gap-2', wraps ? 'items-start' : 'items-center')}
+    >
       {mark ? (
-        <span data-slot="receipt-mark" aria-hidden="true" className="flex shrink-0 items-center">
+        <span
+          data-slot="receipt-mark"
+          aria-hidden="true"
+          className={cn('flex shrink-0 items-center', wraps && 'h-[1lh]')}
+        >
           {mark}
         </span>
       ) : null}
@@ -311,7 +369,11 @@ function ReceiptLine({
           data-slot="receipt-line-text"
           // Cut short, the line takes a tab stop so the keyboard reaches its whole words.
           tabIndex={cut ? 0 : undefined}
-          className={cn('min-w-0 truncate', focusRing)}
+          className={cn(
+            'min-w-0',
+            wraps ? 'line-clamp-3 [overflow-wrap:anywhere]' : 'truncate',
+            focusRing,
+          )}
         >
           {words.map((part, index) => (
             <span key={part.text}>

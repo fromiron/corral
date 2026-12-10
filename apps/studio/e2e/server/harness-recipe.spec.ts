@@ -2,7 +2,7 @@ import researchTeam from '../../../../examples/research-team.corral.json' with {
 import { expectTeamSaved, openFlowGraph, panelTabNamed, teamNode } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
-test('pins a review recipe in the Loop editor and explains its stop in the Run and Inbox', async ({
+test('pins a review recipe in the Loop editor and explains its stop in the Run and at the end of its turn', async ({
   page,
   corral,
 }) => {
@@ -74,11 +74,6 @@ test('pins a review recipe in the Loop editor and explains its stop in the Run a
   await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-description', 'Failed');
   await expect(page.getByTestId('recipe-status')).toContainText('Generation attempt limit reached');
   await expect(page.getByTestId('recipe-status')).toContainText('Revise');
-  await page.goto(`${corral.server.url}/inbox`);
-  await expect(
-    page
-      .getByRole('list', { name: 'Waiting & stopped', exact: true })
-      .getByText('Review stopped: Generation attempt limit reached', { exact: false }),
-  ).toBeVisible();
+  await expect(page.getByTestId('turn-end')).toContainText('Generation attempt limit reached');
   expect(corral.errors).toEqual([]);
 });

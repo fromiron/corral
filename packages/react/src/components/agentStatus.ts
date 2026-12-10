@@ -1,5 +1,5 @@
 import type { ExecutionStatus, RunStatus } from '@corral/contracts';
-import { executionPresence, runPresence } from '../run/presence.ts';
+import { type ExecutionAwaits, executionPresence, runPresence } from '../run/presence.ts';
 import type { AgentStatus } from './agent/agent-primitives.tsx';
 
 // The kit's six agent states drive its glyphs and motion. The glyph a status takes is the one its
@@ -10,6 +10,9 @@ export function runAgentStatus(status: RunStatus): AgentStatus {
   return runPresence({ status }, [], []).glyph ?? 'queued';
 }
 
-export function executionAgentStatus(status: ExecutionStatus): AgentStatus {
-  return executionPresence({ status }).glyph ?? 'queued';
+export function executionAgentStatus(
+  status: ExecutionStatus,
+  awaits?: ExecutionAwaits,
+): AgentStatus {
+  return executionPresence({ status, ...(awaits ? { awaits } : {}) }).glyph ?? 'queued';
 }

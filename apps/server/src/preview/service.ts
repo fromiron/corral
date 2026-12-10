@@ -12,7 +12,7 @@ import type {
   PreviewControlObservation,
   WorkspaceRef,
 } from '@corral/contracts';
-import { ToolRefusal } from '@corral/core';
+import { ToolExecutionError, ToolRefusal } from '@corral/core';
 import { type DefaultTreeAdapterTypes, parse, serialize } from 'parse5';
 import { safeRelative } from '../files/service.ts';
 import type { PreviewCandidates } from './candidates.ts';
@@ -185,7 +185,10 @@ export class PreviewService {
     if (this.closed) throw new Error('preview service stopped');
     const pending = this.pendingStarts.get(sessionId) ?? 0;
     if (this.list(sessionId).filter((item) => item.state === 'ready').length + pending >= 8)
-      throw new Error('close an existing preview before opening another');
+      throw new ToolRefusal(
+        'RESOURCE_CAPACITY',
+        'close an existing preview before opening another',
+      );
     const pendingTotal = [...this.pendingStarts.values()].reduce((sum, count) => sum + count, 0);
     if (
       [...this.leases.values()].filter((lease) => !lease.pending && lease.view.state === 'ready')
@@ -193,7 +196,7 @@ export class PreviewService {
         pendingTotal >=
       64
     )
-      throw new Error('preview capacity reached');
+      throw new ToolRefusal('RESOURCE_CAPACITY', 'preview capacity reached');
     this.pendingStarts.set(sessionId, pending + 1);
     try {
       if ('candidateId' in input) {
@@ -208,11 +211,35 @@ export class PreviewService {
       return 'operationId' in input
         ? await this.startService(sessionId, input, owner)
         : await this.startFile(sessionId, input, owner);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.name === 'TimeoutError' ||
+          (error.cause instanceof DOMException && error.cause.name === 'TimeoutError'))
+      )
+        throw new ToolExecutionError(
+          'tool_timeout',
+          'TARGET_TERMINAL',
+          'preview startup timed out',
+        );
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR')
+        throw new ToolRefusal('TARGET_NOT_FOUND', 'preview asset unavailable');
+      throw error;
     } finally {
       const remaining = (this.pendingStarts.get(sessionId) ?? 1) - 1;
       if (remaining) this.pendingStarts.set(sessionId, remaining);
       else this.pendingStarts.delete(sessionId);
     }
+  }
+
+  private listen(server: Server, leaseId: string, owner?: PreviewRunOwner) {
+    if (this.closed) throw new Error('preview service stopped');
+    owner?.authorizeTarget?.(leaseId);
+    return new Promise<void>((done, reject) => {
+      server.once('error', reject);
+      server.listen(0, HOST, done);
+    });
   }
 
   private async startFile(
@@ -221,12 +248,14 @@ export class PreviewService {
     owner?: PreviewRunOwner,
   ): Promise<WorkspacePreview> {
     const path = safeAssetPath(input.path);
-    if (!ENTRY.has(extname(path).toLowerCase())) throw new Error('file has no supported preview');
+    if (!ENTRY.has(extname(path).toLowerCase()))
+      throw new ToolRefusal('CAPABILITY_DENIED', 'file has no supported preview');
     const root = await this.resolveRoot(sessionId, input.runId, owner?.workspaceRef);
     const read = async (path: string) => {
       const snapshot = input.runId ? await this.readSnapshot?.(sessionId, input.runId, path) : null;
       if (snapshot) {
-        if (snapshot.length > MAX_BYTES) throw new Error('preview asset exceeds size limit');
+        if (snapshot.length > MAX_BYTES)
+          throw new ToolRefusal('LIMIT_REACHED', 'preview asset exceeds size limit');
         return snapshot;
       }
       return readAsset(root, path);
@@ -321,10 +350,7 @@ export class PreviewService {
     server.on('upgrade', (_request, socket) => socket.destroy());
     server.requestTimeout = 5000;
     server.headersTimeout = 5000;
-    await new Promise<void>((done, reject) => {
-      server.once('error', reject);
-      server.listen(0, HOST, done);
-    });
+    await this.listen(server, view.leaseId, owner);
     const address = server.address();
     if (!address || typeof address === 'string') {
       server.close();
@@ -380,7 +406,8 @@ export class PreviewService {
     if (!Number.isSafeInteger(input.port) || input.port < 1024 || input.port > 65535)
       throw new Error('invalid service port');
     const runId = await operationRun(sessionId, input.operationId, candidate?.ownerKind);
-    if (owner && owner.runId !== runId) throw new Error('preview target is outside this run');
+    if (owner && owner.runId !== runId)
+      throw new ToolRefusal('CAPABILITY_DENIED', 'preview target is outside this run');
     const root = await this.resolveRoot(sessionId, runId);
     const requireCandidate = () => {
       if (candidate) this.requireCandidate(sessionId, candidate);
@@ -406,7 +433,7 @@ export class PreviewService {
         (await operationRun(sessionId, input.operationId, candidate?.ownerKind)) !== runId ||
         (await this.resolveRoot(sessionId, runId)) !== root
       )
-        throw new Error('preview lease no longer owns this service');
+        throw new ToolRefusal('REVISION_CONFLICT', 'preview lease no longer owns this service');
       requireCandidate();
       startup.throwIfAborted();
     };
@@ -434,7 +461,7 @@ export class PreviewService {
       path.includes('\\') ||
       /[\r\n]/.test(path)
     )
-      throw new Error('use a service-relative entry path');
+      throw new ToolRefusal('SCHEMA_INVALID', 'use a service-relative entry path');
     const secret = randomBytes(32).toString('base64url');
     const sockets = new Set<Duplex>();
     const view: WorkspacePreview & { port: number } = {
@@ -452,7 +479,6 @@ export class PreviewService {
       state: 'ready',
       createdAt: new Date().toISOString(),
     };
-    owner?.authorizeTarget?.(view.leaseId);
     const liveAttest = async (operationId: string, port: number, peerPort: number) =>
       view.state === 'ready' &&
       (await attest(operationId, port, peerPort)) &&
@@ -516,10 +542,7 @@ export class PreviewService {
           ),
         );
     });
-    await new Promise<void>((done, reject) => {
-      server.once('error', reject);
-      server.listen(0, HOST, done);
-    });
+    await this.listen(server, view.leaseId, owner);
     const address = server.address();
     if (!address || typeof address === 'string') {
       server.close();
@@ -738,18 +761,20 @@ function staticDocument(html: string, leaseBase: string, documentUrl: string): s
 function safeAssetPath(path: string): string {
   const rel = safeRelative(path);
   if (rel.includes(':') || rel.split('/').some((part) => part.startsWith('.')))
-    throw new Error('private paths are not preview assets');
-  if (!MIME[extname(rel).toLowerCase()]) throw new Error('unsupported preview asset');
+    throw new ToolRefusal('CAPABILITY_DENIED', 'private paths are not preview assets');
+  if (!MIME[extname(rel).toLowerCase()])
+    throw new ToolRefusal('CAPABILITY_DENIED', 'unsupported preview asset');
   return rel;
 }
 
 async function readAsset(root: string, path: string): Promise<Buffer> {
   if ((await realpath(root)) !== root || (await lstat(root)).isSymbolicLink())
-    throw new Error('worktree moved');
+    throw new ToolRefusal('REVISION_CONFLICT', 'worktree moved');
   let current = root;
   for (const part of path.split('/')) {
     current = join(current, part);
-    if ((await lstat(current)).isSymbolicLink()) throw new Error('symlink is not a preview asset');
+    if ((await lstat(current)).isSymbolicLink())
+      throw new ToolRefusal('CAPABILITY_DENIED', 'symlink is not a preview asset');
   }
   const handle = await open(current, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -762,7 +787,7 @@ async function readAsset(root: string, path: string): Promise<Buffer> {
       named.dev !== stat.dev ||
       (await realpath(current)) !== resolve(root, path)
     )
-      throw new Error('preview asset unavailable');
+      throw new ToolRefusal('CAPABILITY_DENIED', 'preview asset unavailable');
     const bytes = Buffer.alloc(Math.min(stat.size + 1, MAX_BYTES + 1));
     let size = 0;
     while (size < bytes.length) {
@@ -777,7 +802,7 @@ async function readAsset(root: string, path: string): Promise<Buffer> {
       after.mtimeMs !== stat.mtimeMs ||
       after.ctimeMs !== stat.ctimeMs
     )
-      throw new Error('preview asset changed while reading');
+      throw new ToolRefusal('REVISION_CONFLICT', 'preview asset changed while reading');
     return bytes.subarray(0, size);
   } finally {
     await handle.close();

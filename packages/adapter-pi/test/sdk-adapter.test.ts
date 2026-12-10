@@ -170,7 +170,11 @@ function runtime(
     ...overrides,
   });
   const credentials = vi.fn(async () => ACCESS_TOKEN);
+  const invokedHooks: { hash: string; entry: string; event: string }[] = [];
   const adapter = new PiAgentAdapter({
+    hookInvoked: (_input, hash, entry, event) => {
+      invokedHooks.push({ hash, entry, event });
+    },
     spawn: () => {
       throw new Error('SDK must not start the core worker');
     },
@@ -194,7 +198,9 @@ function runtime(
       return pair.host;
     },
     harness: async () => ({
-      extensions: [{ path, hash: resourceHash, source: 'extension:fixture@1.0.0' }],
+      extensions: [
+        { path, hash: resourceHash, source: 'extension:fixture@1.0.0', entry: 'fixture.ts' },
+      ],
       bundles: [{ root: directory, hash: resourceHash, files }],
       skills: skill
         ? [
@@ -216,6 +222,7 @@ function runtime(
     cancelGraceMs: 200,
   });
   return {
+    invokedHooks,
     adapter,
     host,
     calls,
@@ -1463,6 +1470,9 @@ describe('SDK worker through the product adapter (H2)', () => {
       outcome: 'failed',
     });
     expect(run.requests).toHaveLength(0);
+    expect(run.invokedHooks).toEqual([
+      { hash: run.input.harness!.resources[0]!.hash, entry: 'fixture.ts', event: 'session_start' },
+    ]);
     expect(run.reports).toContainEqual({
       ok: false,
       snapshotHash: hash,
@@ -1893,28 +1903,82 @@ describe('SDK worker through the product adapter (H2)', () => {
     expect(run.credentials).not.toHaveBeenCalled();
   });
 
-  it('cancellation between permit and dispatch never contacts the provider', async () => {
-    let dispatched = 0;
-    const run = runtime(
-      [
-        () => {
-          dispatched++;
-          return fauxAssistantMessage('Must not run');
+  it.each(['refused', 'cancelled', 'accepted', 'unknown'] as const)(
+    'waits for the SDK payload before reporting the transport outcome (%s)',
+    async (decision) => {
+      const entered = new Gate();
+      const release = new Gate();
+      const evidence: string[] = [];
+      const dispatches: string[] = [];
+      const run = runtime(
+        [],
+        '',
+        {
+          recordProviderPayload: async () => {
+            entered.open();
+            await release.wait();
+            if (decision === 'refused') throw new Error('fixture rejected payload');
+          },
+          modelRequestDispatched: async (id) => {
+            evidence.push(id);
+          },
+          modelRequestNotDispatched: async (id, reason) => {
+            evidence.push(`${id}/${reason}`);
+          },
         },
-      ],
-      '',
-      {
-        modelRequestDispatched: async () => {
-          throw new Error('scope cancelled');
+        undefined,
+        undefined,
+        [],
+        {},
+        () => async (model, context, options) => {
+          const stream = createAssistantMessageEventStream();
+          const answer = fauxAssistantMessage('Done.');
+          stream.push({ type: 'start', partial: answer });
+          void (async () => {
+            try {
+              await options?.onPayload?.(
+                {
+                  system: getCurrentSystemPrompt(context.messages),
+                  messages: context.messages,
+                },
+                model,
+              );
+              if (options?.signal?.aborted) throw new Error('fixture cancelled');
+              dispatches.push('local send');
+              if (decision === 'unknown') throw new Error('connection lost without a response');
+              await options?.onResponse?.({ status: 200, headers: {} }, model);
+              stream.push({ type: 'done', reason: 'stop', message: answer });
+            } catch {
+              const error = { ...answer, stopReason: 'error' as const };
+              stream.push({ type: 'error', reason: 'error', error });
+            }
+          })();
+          return stream;
         },
-      },
-    );
-    expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
-      outcome: 'failed',
-    });
-    expect(dispatched).toBe(0);
-    expect(run.calls.filter((c) => c.startsWith('observe'))).toEqual(['observe call_1']);
-  });
+      );
+      const handle = await run.adapter.start(run.input, run.host);
+      await entered.wait();
+      const whilePreparing = [...evidence];
+      if (decision === 'cancelled') void handle.cancel('cancel during payload validation');
+      release.open();
+      await handle.waitForSettlement();
+      expect(whilePreparing).toEqual([]);
+      expect(dispatches).toEqual(
+        decision === 'accepted' || decision === 'unknown' ? ['local send'] : [],
+      );
+      expect(evidence).toEqual(
+        decision === 'unknown'
+          ? []
+          : [
+              decision === 'accepted'
+                ? 'call_1'
+                : decision === 'cancelled'
+                  ? 'call_1/target_cancelled'
+                  : 'call_1/adapter_refused',
+            ],
+      );
+    },
+  );
 
   it('validates arguments again after extension hooks, before host authorization', async () => {
     const authorize = vi.fn(async () => ({ ok: true as const, toolCallId: 'tool_1' }));
@@ -2366,6 +2430,7 @@ it.each(['sdk', 'core'] as const)(
     const pinned = createTextAttachment('pinned.md', 'text/markdown', 'pinned body');
     const sent: unknown[] = [];
     let dispatches = 0;
+    const handoffs: number[] = [];
     let handle: AgentHandle | undefined;
     const faux = createFauxCore({});
     const model = faux.getModel();
@@ -2397,6 +2462,9 @@ it.each(['sdk', 'core'] as const)(
       return stream;
     };
     const run = runtime([], '', {
+      modelRequestDispatched: async () => {
+        handoffs.push(dispatches);
+      },
       recordProviderPayload: async () => {},
       recordSentAttachments: async (record) => {
         sent.push(record);
@@ -2461,6 +2529,7 @@ it.each(['sdk', 'core'] as const)(
     handle = await adapter.start(start, run.host);
     await handle.waitForSettlement();
     expect(dispatches).toBe(1);
+    expect(handoffs).toEqual([1]);
     expect(sent).toEqual([
       { modelCallId: 'call_1', attachments: [{ sha256: pinned.sha256, bytes: pinned.bytes }] },
     ]);

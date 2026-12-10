@@ -1,12 +1,9 @@
-import type { ContextPinRequest, RunReference } from '@corral/contracts';
-
-// what the composer's `/` and `@` menus read from the text, and what they put back.
-// The text keeps a readable token for each reference; the structured reference travels with
-// the request only while its token is still in the text.
+import type { ContextPinRequest, RoleSkillRef, RunReference } from '@corral/contracts';
 
 export type MentionKind = 'file' | 'folder' | 'result' | 'run' | 'role';
 
 export interface MentionItem {
+  inline?: false;
   id: string;
   kind: MentionKind;
   /** Human label: a path, a result name and scope, a run number, or a role name. */
@@ -25,8 +22,16 @@ export interface PinItem {
   kind: 'thread' | 'github_number';
   label: string;
   detail?: string;
+  githubKind?: 'issue' | 'pull_request';
   token: string;
   request: ContextPinRequest;
+}
+
+export type ComposerSkill = RoleSkillRef & { name: string; description?: string };
+
+export interface ComposerSources {
+  github: (query: string) => Promise<PinItem[]>;
+  skills?: () => Promise<ComposerSkill[]>;
 }
 
 export interface MentionSearch {
@@ -52,7 +57,7 @@ export function triggerAt(text: string, caret: number): Trigger | null {
     const start = mention.index + (mention[1]?.length ?? 0);
     return { kind: 'mention', query: (mention[2] ?? '').replace(/^"/, ''), start, end: caret };
   }
-  const number = /(^|\s)#([1-9]\d{0,8})$/.exec(before);
+  const number = /(^|\s)#([\p{L}\p{M}\p{N}_-]*)$/u.exec(before);
   if (number) {
     const start = number.index + (number[1]?.length ?? 0);
     return { kind: 'github_number', query: number[2] ?? '', start, end: caret };
@@ -261,6 +266,7 @@ export function removeMention(
   item: MentionItem,
   picked: readonly MentionItem[] = [],
 ): string {
+  if (item.inline === false) return text;
   const token = mentionToken(item);
   const pattern = mentionPattern(token);
   // Older drafts can share a label; keep a token for their remaining exact references.
@@ -279,7 +285,7 @@ export function pickedReferences(text: string, picked: readonly MentionItem[]): 
   const out: RunReference[] = [];
   const seen = new Set<string>();
   for (const item of picked) {
-    const found = mentionPattern(mentionToken(item)).test(text);
+    const found = item.inline === false || mentionPattern(mentionToken(item)).test(text);
     const key = JSON.stringify(item.reference);
     if (found && !seen.has(key)) {
       seen.add(key);

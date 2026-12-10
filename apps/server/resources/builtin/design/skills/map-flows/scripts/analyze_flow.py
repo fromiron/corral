@@ -12,7 +12,7 @@ import argparse
 import heapq
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -34,6 +34,15 @@ from validate_flow import (  # noqa: E402
 MAX_CONFIGURATIONS = 20000
 RECOVERY_ORDER = ("recoverable", "exit-only", "trapped")
 ACCESS_INPUTS = ("keyboard", "assistive-technology")
+FAILED = ("blocked", "diverged")
+# A step result holds only under the conditions its run was recorded in.
+# Scenario ids are scoped to a journey, so the journey is part of the key.
+RUN_CONDITIONS = ("journey", "scenario", "input", "viewport", "locale")
+# The conditions under which two input methods are compared with each other.
+SHARED_CONDITIONS = ("journey", "scenario", "viewport", "locale")
+# When one input method has different results under different conditions, its
+# per-input summary shows the failure, never the reach.
+SUMMARY_ORDER = ("diverged", "blocked", "reached")
 # Findings about something that does not work come before findings that ask for a decision.
 SIGNAL_ORDER = (
     "goal-unreachable",
@@ -154,7 +163,7 @@ def layer_transitions(
         return [item for item in flow["transitions"] if item["intent"] in ("approved", "proposed")]
     kept = []
     for item in flow["transitions"]:
-        results = set(overlay[item["id"]]["latest_by_input"].values())
+        results = {entry["result"] for entry in overlay[item["id"]]["latest_by_conditions"]}
         if "reached" in results or (not results and overlay[item["id"]]["static_evidence"] != "unknown"):
             kept.append(item)
     return kept
@@ -287,10 +296,33 @@ def judged_layer(scenario: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
+def condition_sort_key(entry: dict[str, Any]) -> tuple[Any, ...]:
+    """Order entries by their conditions; a locale that was not recorded sorts first."""
+    values = (entry[name] for name in RUN_CONDITIONS if name in entry)
+    return tuple((value is not None, value or "") for value in values)
+
+
+def varying_conditions(
+    transitions: Iterable[dict[str, Any]], names: tuple[str, ...] = ("viewport", "locale")
+) -> list[str]:
+    """Names of the conditions whose recorded values differ across the latest step results."""
+    seen: dict[str, set[Optional[str]]] = {name: set() for name in names}
+    for item in transitions:
+        for entry in item["latest_by_conditions"]:
+            for name in names:
+                seen[name].add(entry[name])
+    return [name for name in names if len(seen[name]) > 1]
+
+
 def transition_evidence(
     flow: dict[str, Any], runs: list[dict[str, Any]], revision: str | None
 ) -> dict[str, dict[str, Any]]:
-    """Overlay recorded runs on the static evidence of each transition."""
+    """Overlay recorded runs on the static evidence of each transition.
+
+    The latest result of each step is kept per journey, scenario, input method,
+    viewport, and locale, so a run under one set of conditions never replaces a
+    result recorded under another.
+    """
     ordered = sorted(runs, key=lambda run: (run.get("recorded_at", ""), run.get("run", "")))
     records: dict[str, list[dict[str, Any]]] = {item["id"]: [] for item in flow["transitions"]}
     for run in ordered:
@@ -300,8 +332,11 @@ def transition_evidence(
                     {
                         "run": run["run"],
                         "result": step["result"],
+                        "journey": run["journey"],
+                        "scenario": run.get("scenario", DEFAULT_SCENARIO),
                         "input": run["environment"]["input"],
                         "viewport": run["environment"]["viewport"],
+                        "locale": run["environment"].get("locale"),
                         "revision": run["revision"],
                         "recorded_at": run["recorded_at"],
                     }
@@ -309,9 +344,21 @@ def transition_evidence(
 
     overlay: dict[str, dict[str, Any]] = {}
     for transition in flow["transitions"]:
-        latest: dict[str, dict[str, Any]] = {}
+        latest: dict[tuple[Any, ...], dict[str, Any]] = {}
         for record in records[transition["id"]]:
-            latest[record["input"]] = record
+            latest[tuple(record[name] for name in RUN_CONDITIONS)] = record
+        by_conditions = sorted(
+            (
+                {**{name: record[name] for name in RUN_CONDITIONS}, "run": record["run"], "result": record["result"]}
+                for record in latest.values()
+            ),
+            key=condition_sort_key,
+        )
+        by_input: dict[str, str] = {}
+        for entry in by_conditions:
+            current = by_input.get(entry["input"])
+            if current is None or SUMMARY_ORDER.index(entry["result"]) < SUMMARY_ORDER.index(current):
+                by_input[entry["input"]] = entry["result"]
         results = {record["result"] for record in latest.values()}
         reached = [record for record in latest.values() if record["result"] == "reached"]
         static_state = transition["evidence"]["state"]
@@ -325,7 +372,7 @@ def transition_evidence(
 
         if transition["intent"] != "approved":
             parity = "not-evaluated"
-        elif results & {"blocked", "diverged"}:
+        elif results & set(FAILED):
             parity = "drift"
         elif reached:
             parity = "aligned"
@@ -340,7 +387,8 @@ def transition_evidence(
             "static_evidence": static_state,
             "stale": stale,
             "parity": parity,
-            "latest_by_input": {name: latest[name]["result"] for name in sorted(latest)},
+            "latest_by_conditions": by_conditions,
+            "latest_by_input": {name: by_input[name] for name in sorted(by_input)},
             "records": records[transition["id"]],
         }
     return overlay
@@ -434,26 +482,49 @@ def build_signals(
                         **where,
                     )
 
-    # One finding per combination of inputs, so the same sentence is not repeated per transition.
-    drift: dict[tuple[tuple[str, ...], tuple[str, ...]], list[str]] = {}
+    # Input methods are compared only under the same journey, scenario, viewport,
+    # and locale. One finding per combination of inputs, so the same sentence is
+    # not repeated per transition; `conditions` says where each combination held.
+    drift: dict[tuple[tuple[str, ...], tuple[str, ...]], dict[str, dict[Any, None]]] = {}
     for transition_id, item in overlay.items():
-        latest = item["latest_by_input"]
-        broken = tuple(sorted(name for name, result in latest.items() if result in ("blocked", "diverged")))
-        if broken:
-            working = tuple(sorted(name for name, result in latest.items() if result == "reached"))
-            drift.setdefault((working, broken), []).append(transition_id)
-    for (working, broken), subjects in drift.items():
+        groups: dict[tuple[Any, ...], dict[str, str]] = {}
+        for entry in item["latest_by_conditions"]:
+            groups.setdefault(tuple(entry[name] for name in SHARED_CONDITIONS), {})[entry["input"]] = entry["result"]
+        for where, results in groups.items():
+            broken = tuple(sorted(name for name, result in results.items() if result in FAILED))
+            if broken:
+                working = tuple(sorted(name for name, result in results.items() if result == "reached"))
+                bucket = drift.setdefault((working, broken), {"subjects": {}, "conditions": {}})
+                bucket["subjects"][transition_id] = None
+                bucket["conditions"][where] = None
+    # Name the viewport or locale only when the runs were recorded under more than one.
+    varying = varying_conditions(overlay.values())
+    for (working, broken), bucket in drift.items():
+        conditions = sorted(
+            (dict(zip(SHARED_CONDITIONS, where)) for where in bucket["conditions"]), key=condition_sort_key
+        )
+        where = "; ".join(
+            dict.fromkeys(
+                ", ".join(
+                    f"{name} {condition[name]}" if condition[name] is not None else f"no recorded {name}"
+                    for name in varying
+                )
+                for condition in conditions
+            )
+        )
+        qualifier = f" ({where})" if where else ""
         if working:
-            summary = f"Reached with {', '.join(working)} input but not with {', '.join(broken)}."
+            summary = f"Reached with {', '.join(working)} input but not with {', '.join(broken)}{qualifier}."
         else:
-            summary = f"The latest run with {', '.join(broken)} input did not reach the declared state."
+            summary = f"The latest run with {', '.join(broken)} input did not reach the declared state{qualifier}."
         add(
             "run-drift",
-            subjects,
+            list(bucket["subjects"]),
             summary,
             "check-accessibility" if any(name in ACCESS_INPUTS for name in broken) else None,
             working=list(working),
             broken=list(broken),
+            conditions=conditions,
         )
 
     for mismatch in guard_mismatches:
@@ -528,6 +599,7 @@ def analyze(
                         "outcome": run["outcome"],
                         "input": run["environment"]["input"],
                         "viewport": run["environment"]["viewport"],
+                        "locale": run["environment"].get("locale"),
                         "revision": run["revision"],
                         "recorded_at": run["recorded_at"],
                         "baseline": run["run"] == journey.get("baseline_run"),
@@ -568,28 +640,41 @@ def analyze(
         "limits": [
             "The intended layer shows what the design allows. The as-built layer uses only transitions with evidence, and it is only as strong as that evidence.",
             "A transition counts as measured only when a recorded run reached it.",
+            "Step results are kept per journey, scenario, input method, viewport, and locale; latest_by_input shows a failure under any of them.",
             "Counts of actions, inputs, and screens describe effort; a lower count is not automatically a better experience.",
         ],
     }
 
 
 def load_checked(
-    map_path: Path, runs_dir: Path | None, no_runs: bool, files: list[Path] | None = None
+    map_path: Path,
+    runs_dir: Path | None,
+    no_runs: bool,
+    files: list[Path] | None = None,
+    revision: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Load a map and its runs, refusing to analyze anything that fails validation."""
+    """Load a map and its runs, refusing to analyze anything that fails validation.
+
+    With a revision, only runs recorded at that revision are kept, and only
+    those are checked against the map: a store that keeps runs of several
+    revisions holds runs of earlier maps. A baseline may name a run recorded
+    at another revision, so baselines are looked up among every run in the
+    store.
+    """
     flow = load_object(map_path)
     result = validate_map(flow)
     if not result["valid"]:
         die(f"{map_path} is not a valid flow map: " + "; ".join(result["errors"]))
     resolved = resolve_runs_dir(map_path, runs_dir, no_runs)
     loaded = load_runs(flow, resolved, files)
-    problems = [f"{item['path'].name}: " + "; ".join(item["result"]["errors"]) for item in loaded if not item["result"]["valid"]]
+    kept = loaded if revision is None else [item for item in loaded if item["data"].get("revision") == revision]
+    problems = [f"{item['path'].name}: " + "; ".join(item["result"]["errors"]) for item in kept if not item["result"]["valid"]]
     if resolved is not None or files:
         check_baselines(flow, loaded, problems)
     if problems:
         die("recorded runs do not match the map: " + " | ".join(problems))
     runs = []
-    for item in loaded:
+    for item in kept:
         run = dict(item["data"])
         run["_guard_mismatches"] = item["result"]["guard_mismatches"]
         runs.append(run)

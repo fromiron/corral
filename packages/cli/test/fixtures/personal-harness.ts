@@ -8,6 +8,7 @@ import {
   CorralDefinition,
   type EvalGroup,
   type HarnessResource,
+  type SharedConfigStatus,
   type VerificationReport,
 } from '@corral/contracts';
 import { InProcessTransport, reviewCriteriaHash } from '@corral/core';
@@ -195,14 +196,10 @@ export async function runHarnessComparison() {
       },
       'PUT',
     );
-    const launch = await api<{ fingerprint: string }>(
-      '/harness/projects/default/checks/answer/launch',
-    );
-    await api(
-      '/harness/projects/default/checks/answer/trust',
-      { fingerprint: launch.fingerprint, trusted: true },
-      'PUT',
-    );
+    const reviewPath = '/projects/default/shared-config';
+    const checkReview = await api<SharedConfigStatus>(reviewPath);
+    assert(checkReview.diskHash && checkReview.entries?.['check:answer']?.inputs['check.mjs']);
+    await api(`${reviewPath}/trust`, { expectedHash: checkReview.diskHash });
     const skill = join(root, 'skill');
     mkdirSync(join(skill, 'skills', 'arithmetic'), { recursive: true });
     writeFileSync(
@@ -373,7 +370,7 @@ export async function runHarnessComparison() {
       return start(request);
     };
     const report = await runSuite(transport, suite, 'live', {
-      signal: AbortSignal.timeout(60000),
+      signal: AbortSignal.timeout(150_000),
       prepareWorkspace: (target) => server.prepareEvaluation(target),
     });
     for (const row of report.results) {

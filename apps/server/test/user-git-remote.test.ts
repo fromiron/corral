@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import type { GitWriteCommand, WorkspaceTarget } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import * as gitProcess from '../src/files/git.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import * as gitWrite from '../src/files/user-git-write.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
@@ -168,6 +169,149 @@ it('starts the copy on its own branch, makes another, switches, fetches, fast-fo
     state: 'succeeded',
   });
   expect(s.git(s.copy, 'rev-parse', 'HEAD')).toBe(s.git(s.remote, 'rev-parse', 'refs/heads/main'));
+});
+
+it('establishes the upstream on the first successful push and preserves an existing upstream', async () => {
+  const s = await setup();
+  const branch = s.git(s.copy, 'branch', '--show-current');
+  const push = { kind: 'push', remote: 'origin', branch, runHooks: true } as const;
+  expect((await s.status()).head.upstream).toBeNull();
+  await s.commitFile('publish.txt', 'ready\n');
+  const hook = join(s.original, '.git', 'hooks', 'pre-push');
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  expect(await s.run(push)).toMatchObject({ state: 'failed' });
+  expect((await s.status()).head.upstream).toBeNull();
+  rmSync(hook);
+  const command = {
+    ...push,
+    operationId: 'publish_with_upstream',
+    expect: await s.expectOf(),
+    target: s.target,
+  };
+  const receipt = await s.service.changeGit('s1', command);
+  expect(receipt).toMatchObject({ state: 'succeeded' });
+  expect(s.git(s.copy, 'rev-parse', '--symbolic-full-name', '@{upstream}')).toBe(
+    `refs/remotes/origin/${branch}`,
+  );
+  await s.restart();
+  const afterRestart = await s.status();
+  expect(afterRestart.head.upstream).toEqual({ name: `origin/${branch}`, ahead: 0, behind: 0 });
+  expect(afterRestart.pushRemotes).toEqual([
+    { remote: 'origin', defaultBranch: 'main', firstPushCommitCount: null },
+  ]);
+  s.git(s.copy, 'branch', '--set-upstream-to=origin/main', branch);
+  expect(await s.service.changeGit('s1', command)).toEqual(receipt);
+  expect(await s.run(push)).toMatchObject({ state: 'succeeded' });
+  expect((await s.status()).head.upstream).toMatchObject({
+    name: 'origin/main',
+    ahead: 1,
+    behind: 0,
+  });
+});
+
+it('counts a first push to a cached default branch even when another branch contains the commits', async () => {
+  const s = await setup();
+  s.git(s.original, 'switch', '-q', '-c', 'other-worktree');
+  s.git(s.copy, 'switch', '-q', 'main');
+  s.git(s.copy, 'branch', '--unset-upstream');
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'shared commit');
+  s.git(s.copy, 'push', '-q', 'origin', 'HEAD:refs/heads/other/topic');
+  const shared = await s.status();
+  expect(shared.head.upstream).toBeNull();
+  expect
+    .soft(shared.pushRemotes)
+    .toEqual([{ remote: 'origin', defaultBranch: 'main', firstPushCommitCount: 1 }]);
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'local commit');
+  expect((await s.status()).pushRemotes).toEqual([
+    { remote: 'origin', defaultBranch: 'main', firstPushCommitCount: 2 },
+  ]);
+});
+
+it('counts only local-side commits when a first-push destination is ahead or diverged', async () => {
+  const s = await setup();
+  const branch = s.git(s.copy, 'branch', '--show-current');
+  s.pushElsewhere('remote.txt');
+  s.git(s.remote, 'branch', branch, 'main');
+  s.git(s.copy, 'fetch', '-q', 'origin');
+  const behind = await s.status();
+  expect(behind.head.upstream).toBeNull();
+  expect(behind.pushRemotes?.[0]?.firstPushCommitCount).toBe(0);
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'diverged local commit');
+  s.git(s.copy, 'push', '-q', 'origin', 'HEAD:refs/heads/other/topic');
+  const diverged = await s.status();
+  expect(diverged.head.upstream).toBeNull();
+  expect(diverged.pushRemotes?.[0]?.firstPushCommitCount).toBe(1);
+  expect(await s.run({ kind: 'push', remote: 'origin', branch, runHooks: false })).toMatchObject({
+    state: 'failed',
+    result: { reason: 'non_fast_forward' },
+  });
+});
+
+it('counts first-push commits against all cached branches of each remote without contacting it', async () => {
+  const s = await setup();
+  s.git(s.copy, 'remote', 'add', 'fork', s.remote);
+  s.git(s.copy, 'fetch', '-q', 'fork', 'refs/heads/main:refs/remotes/fork/main');
+  s.git(s.copy, 'remote', 'add', 'unfetched', s.remote);
+  expect((await s.status()).pushRemotes).toContainEqual(
+    expect.objectContaining({ remote: 'origin', firstPushCommitCount: 0 }),
+  );
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'known on another origin branch');
+  s.git(s.copy, 'push', '-q', 'origin', 'HEAD:refs/heads/other/topic');
+  s.git(s.copy, 'commit', '--allow-empty', '-qm', 'local only');
+  const marker = join(s.root, 'contacted-remote');
+  writeFileSync(
+    join(s.root, 'git-remote-corralstatuscheck'),
+    `#!/bin/sh\ntouch "${marker}"\nexit 1\n`,
+    { mode: 0o755 },
+  );
+  vi.stubEnv('PATH', `${s.root}${delimiter}${process.env.PATH}`);
+  for (const remote of ['origin', 'fork', 'unfetched'])
+    s.git(s.copy, 'remote', 'set-url', remote, 'corralstatuscheck::offline');
+  const status = await s.status();
+  expect(status.pushRemotes).toEqual([
+    expect.objectContaining({ remote: 'fork', firstPushCommitCount: 2 }),
+    { remote: 'origin', firstPushCommitCount: 1, defaultBranch: 'main' },
+    { remote: 'unfetched', firstPushCommitCount: null, defaultBranch: null },
+  ]);
+  expect(existsSync(marker)).toBe(false);
+  s.git(s.copy, 'switch', '-q', '--detach');
+  expect((await s.status()).pushRemotes?.map((remote) => remote.firstPushCommitCount)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  s.git(s.copy, 'switch', '-q', '--orphan', 'unborn-push');
+  expect((await s.status()).pushRemotes?.map((remote) => remote.firstPushCommitCount)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+});
+
+it('reads a remote default by its local symbolic ref and distinguishes unknown and no remotes', async () => {
+  const s = await setup();
+  s.git(s.copy, 'push', '-q', 'origin', 'HEAD:refs/heads/release/stable');
+  s.git(s.remote, 'symbolic-ref', 'HEAD', 'refs/heads/release/stable');
+  s.git(s.copy, 'remote', 'set-head', 'origin', '--auto');
+  s.git(s.remote, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  expect((await s.status()).pushRemotes).toEqual([
+    { remote: 'origin', defaultBranch: 'release/stable', firstPushCommitCount: 0 },
+  ]);
+  s.git(s.copy, 'remote', 'set-head', 'origin', '--delete');
+  expect((await s.status()).pushRemotes).toEqual([
+    { remote: 'origin', defaultBranch: null, firstPushCommitCount: 0 },
+  ]);
+  s.git(s.copy, 'remote', 'remove', 'origin');
+  expect((await s.status()).pushRemotes).toEqual([]);
+  const run = gitProcess.git;
+  vi.spyOn(gitProcess, 'git').mockImplementation((root, args, options) =>
+    args.length === 1 && args[0] === 'remote'
+      ? Promise.reject(new gitProcess.GitError('remote listing unavailable', 128))
+      : run(root, args, options),
+  );
+  const partial = await s.status();
+  expect(partial.head.oid).toBe(s.git(s.copy, 'rev-parse', 'HEAD'));
+  expect(partial).not.toHaveProperty('pushRemotes');
 });
 
 it('refuses non-fast-forward, bad names, a branch checked out elsewhere, an unknown remote and a dirty switch', async () => {
@@ -645,9 +789,13 @@ it.runIf(process.platform === 'linux')(
       expect(receipt.state).toBe('uncertain');
       expect(receipt.result).not.toHaveProperty('destinationUrl');
       expect(ownerState()).toBe('uncertain');
-      expect(cleanup).toHaveBeenCalledWith(
-        expect.objectContaining({ owner: operationId }),
-        expect.anything(),
+      await vi.waitFor(
+        () =>
+          expect(cleanup).toHaveBeenCalledWith(
+            expect.objectContaining({ owner: operationId }),
+            expect.anything(),
+          ),
+        { timeout: 10000 },
       );
       cleanup.mockRestore();
       writeFileSync(hook + '.release', '');

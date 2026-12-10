@@ -40,7 +40,9 @@ export class SqliteAgentLibrary implements AgentLibrary {
         `${CURRENT} WHERE project_id = ? ORDER BY created_at, id`,
       ),
       get: db.prepare<[string, string], AgentRow>(`${CURRENT} WHERE project_id = ? AND id = ?`),
-      activeProject: db.prepare('SELECT 1 FROM projects WHERE id = ? AND archived_at IS NULL'),
+      activeProject: db.prepare(
+        'SELECT 1 FROM projects WHERE id = ? AND archived_at IS NULL AND deleted_at IS NULL',
+      ),
       // Only the creation role, project, ID and creation time belong to the original receipt.
       original: db.prepare<[string, string], AgentRow>(
         `SELECT id AS agentId, project_id AS projectId, 1 AS revision, creation_role_json AS role,

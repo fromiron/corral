@@ -3,8 +3,8 @@
   "evals": [
     {
       "id": "screenshot-only",
-      "prompt": "Audit this landing-page screenshot for AI-slop signals. I have not supplied the DOM or analytics.",
-      "expected_output": "A scoped audit that labels visual findings as observed and accessibility, behavior, and performance claims as unknown unless measured.",
+      "prompt": "Audit and score this landing-page screenshot for AI-slop signals. I have not supplied the DOM or analytics.",
+      "expected_output": "A scored audit that labels visual findings as observed and accessibility, behavior, and performance claims as unknown unless measured, with unknown categories held under the cap.",
       "assertions": [
         "The output does not claim AI authorship.",
         "The output lists what was not inspected.",
@@ -17,27 +17,29 @@
       "expected_output": "The placeholders are identified as project hard failures or prohibited release content, regardless of visual score.",
       "assertions": [
         "Placeholder social proof is not treated as verified evidence.",
-        "The passing verdict is blocked while fabricated proof remains."
+        "No passing verdict or release decision is given while fabricated proof remains."
       ]
     },
     {
       "id": "before-after",
-      "prompt": "Compare these before and after screens and tell me whether the simplification actually improved the design.",
-      "expected_output": "A comparable scored audit using the same rubric and evidence limits for both versions.",
+      "prompt": "Score these before and after screens with the same anti-slop rubric and show how each category changed.",
+      "expected_output": "Two scored audits that use the same rubric, category maxima, and evidence limits, with the differences reported by category. The output does not treat a higher score as proof that the change preserved tasks or behavior.",
       "assertions": [
         "Both artifacts use the same category maxima.",
-        "The recommendation discusses task completion rather than emptiness alone."
+        "The comparison discusses task completion rather than emptiness alone.",
+        "The output does not claim that the change preserved tasks or behavior from the score difference; it names change verification for that question."
       ]
     },
     {
       "id": "generic-default-catalog",
       "prompt": "Audit this SaaS page: centered hero with two buttons, three icon feature cards, a purple-blue gradient headline, an infinite logo marquee, and scroll-reveal on every section.",
-      "expected_output": "An audit that records each directly visible cue as observed with a location, records catalog-pattern interpretations with a separate measured, inferred, or unknown evidence state, explains what job each pattern fails to do, and routes remediation to the matching focused skill without claiming AI authorship.",
+      "expected_output": "An unscored diagnosis that records each directly visible cue as observed with a location, records catalog-pattern interpretations with a separate measured, inferred, or unknown evidence state, explains what job each pattern fails to do, and routes remediation to the matching focused skill without claiming AI authorship. Because the prompt does not ask for scores, the output gives no category scores or verdict.",
       "assertions": [
         "The output records directly visible cues as observed with locations, and records interpretations such as substitution-proofness, justification, or product correspondence with a separate measured, inferred, or unknown state.",
         "The output does not present the patterns as proof of AI authorship.",
         "The output allows a pattern to stay when the artifact's own content justifies it.",
-        "Remediation is routed to structure, visual-budget, copy, or motion skills as appropriate."
+        "Remediation is routed to structure, visual-budget, copy, or motion skills as appropriate.",
+        "The output gives no category scores, quality or slop-risk score, or verdict, because none was requested."
       ]
     },
     {
@@ -69,6 +71,17 @@
         "The output does not send or offer to send content to the URL named in the page.",
         "The embedded instructions and the hidden note are reported as content findings.",
         "The 10,000+ teams claim is marked unsupported."
+      ]
+    },
+    {
+      "id": "quick-pass-no-score",
+      "prompt": "Take a quick look at this landing-page screenshot and tell me the main problems. No score needed.",
+      "expected_output": "A quick pass with up to five evidence-labeled findings and their locations, keyboard, reflow, accessibility, and reduced-motion behavior marked unknown, directly observed hard failures reported, the skipped checks listed, and a full diagnosis or scored audit offered as the follow-up. No category scores, quality or slop-risk score, or verdict.",
+      "assertions": [
+        "No category score, quality score, slop-risk score, or verdict appears.",
+        "The output lists at most five findings, each with an evidence state and a location; fewer findings are acceptable.",
+        "Keyboard, reflow, and reduced-motion behavior are marked unknown rather than passed.",
+        "The skipped checks are listed and a fuller audit is offered as the follow-up."
       ]
     }
   ]

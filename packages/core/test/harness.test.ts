@@ -21,7 +21,9 @@ import {
   exportRunArchive,
   type FileTools,
   InMemoryRunStore,
+  InProcessTransport,
   openRunArchive,
+  ToolRefusal,
   ToolTerminationUnconfirmed,
 } from '../src/index.ts';
 
@@ -54,7 +56,7 @@ const record: ModelRequestRecord = {
   contextBytes: 250,
   sections: [],
 };
-function setup(
+function harnessFixture(
   resolve = true,
   selected = snapshot,
   options: {
@@ -65,6 +67,7 @@ function setup(
     isolation?: boolean;
     permissionMode?: PermissionMode;
     commandTools?: boolean;
+    previewTools?: ConstructorParameters<typeof Coordinator>[0]['previewTools'];
     sharedOutrider?: boolean;
     harness?: Partial<NonNullable<ConstructorParameters<typeof Coordinator>[0]['harnesses']>>;
   } = {},
@@ -97,6 +100,7 @@ function setup(
         }
       : {}),
     ...(options.files ? { files: options.files } : {}),
+    previewTools: options.previewTools,
     ...(resolve
       ? {
           harnesses: {
@@ -133,25 +137,32 @@ function setup(
   if (options.plans) definition.roles[0]!.allowedCollaborationTools.push('update_plan');
   if (options.fileTools) definition.roles[0]!.allowedWorkTools = ['read_file', 'write_file'];
   if (options.commandTools) definition.roles[0]!.allowedWorkTools.push('run_command');
-  const result = coordinator.startRun({
-    schemaVersion: '0.1',
+  if (options.previewTools) definition.roles[0]!.allowedWorkTools.push('preview_file');
+  const request = {
+    schemaVersion: '0.1' as const,
     commandId: 'start',
     definition,
-    mode: 'mock',
+    mode: 'mock' as const,
     ...(options.permissionMode ? { permissionMode: options.permissionMode } : {}),
-  });
+  };
   return {
     coordinator,
     clock,
     store,
-    result,
+    request,
     started,
     done,
     host: () => host,
     input: () => input,
-    events: () => store.readEvents(result.runId!, 0),
+    events: () => store.readEvents(coordinator.startResult(request.commandId)?.runId ?? '', 0),
   };
 }
+
+function setup(...args: Parameters<typeof harnessFixture>) {
+  const fixture = harnessFixture(...args);
+  return { ...fixture, result: fixture.coordinator.startRun(fixture.request) };
+}
+
 async function loaded() {
   const s = setup();
   await s.started.wait();
@@ -163,6 +174,111 @@ async function loaded() {
   });
   return s;
 }
+
+describe.each([
+  { name: 'run_command', args: { command: 'private request' } },
+  {
+    name: 'lsp_query',
+    args: { serverId: 'typescript', path: 'private/request.ts', operation: 'diagnostics' },
+  },
+  { name: 'preview_file', args: { path: 'private/request.html' } },
+  { name: 'write_file', args: { path: 'private/request.txt', text: 'private request' } },
+])('admitted $name events', (proposal) => {
+  it.each([
+    ['policy', 'tool_refused', 'CAPABILITY_DENIED'],
+    ['stale', 'tool_target_changed', 'REVISION_CONFLICT'],
+    ['capacity', 'tool_capacity', 'RESOURCE_CAPACITY'],
+    ['exception', 'tool_failed', 'CAPABILITY_DENIED'],
+    ['cancel', 'tool_cancelled', 'TARGET_TERMINAL'],
+    ['timeout', 'tool_timeout', 'TARGET_TERMINAL'],
+  ] as const)('records only the bounded %s reason', async (scenario, reason, code) => {
+    const entered = new Gate();
+    const detail = 'private request at /fixture/private/config and https://private.invalid/target';
+    const broker = async (
+      _input: unknown,
+      cancellation: { onCancel(fn: () => void): () => void },
+    ): Promise<never> => {
+      entered.open();
+      if (scenario === 'cancel' || scenario === 'timeout')
+        await new Promise<void>((resolve) => cancellation.onCancel(resolve));
+      if (scenario === 'exception') throw new Error(detail);
+      throw new ToolRefusal(code, detail);
+    };
+    const s = setup(
+      true,
+      {
+        ...snapshot,
+        resources: [],
+        allowedTools: [proposal.name],
+        projectTools: {
+          projectId: 'default',
+          revision: 1,
+          hash: 'c'.repeat(64),
+          checkIds: [],
+          lspServerIds: ['typescript'],
+        },
+      },
+      {
+        permissionMode: 'auto',
+        fileTools: true,
+        commandTools: true,
+        files: {
+          available: () => true,
+          ownedWorktree: () => 'copy',
+          execute: broker,
+          planCommand: broker,
+          planLsp: broker,
+          runCommand: async () => {
+            throw new Error('unexpected dispatch');
+          },
+          runLsp: async () => {
+            throw new Error('unexpected dispatch');
+          },
+        },
+        previewTools: { execute: broker, closeRun: async () => {}, closeExecution: async () => {} },
+      },
+    );
+    try {
+      await s.started.wait();
+      await s.host().reportHarness!({
+        ok: true,
+        snapshotHash: snapshot.snapshotHash,
+        diagnostics: [],
+        tools: [{ ...descriptor, source: 'corral', name: proposal.name, sideEffect: 'external' }],
+      });
+      const pending = s.host().invokeTool({ name: proposal.name, args: proposal.args });
+      await Promise.race([
+        entered.wait(),
+        pending.then((result) => {
+          if (!result.ok) throw new Error(result.error.message);
+        }),
+      ]);
+      if (scenario === 'cancel')
+        s.coordinator.submit({
+          schemaVersion: '0.1',
+          runId: s.input().runId,
+          commandId: 'cancel_call',
+          type: 'cancel',
+          payload: { scope: { kind: 'run' }, reason: 'private request' },
+        });
+      if (scenario === 'timeout') s.clock.advance(30000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      if (scenario === 'stale') expect(result).toMatchObject({ error: { message: detail } });
+      const errors = s
+        .events()
+        .flatMap((e) =>
+          e.type === 'tool.finished' && e.payload.toolCallId === result.toolCallId
+            ? [e.payload]
+            : [],
+        );
+      expect(errors).toMatchObject([{ error: reason, errorCode: code, resultRef: null }]);
+      expect(errors[0]?.error).not.toMatch(/private|https?:|fixture/);
+    } finally {
+      s.done.open();
+    }
+  });
+});
 
 describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
   const commandDescriptor: ToolDescriptor = {
@@ -192,23 +308,26 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     mode: PermissionMode,
     reviewOnly = false,
     strict = false,
-    service?: { stop: () => Promise<void>; denyResolved?: boolean },
+    service?: { stop: () => Promise<void>; denyResolved?: boolean; askResolved?: boolean },
   ) {
     const acquireRun = vi.fn<NonNullable<FileTools['acquireRun']>>(() => {});
-    const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async () => ({
-      operationId: plan.operationId,
-      state: service ? ('running' as const) : ('completed' as const),
-      exitCode: service ? null : 0,
-      signal: null,
-      timedOut: false,
-      cleanupConfirmed: !service,
-      output: { text: 'hello', bytes: 5, hash: 'a'.repeat(64), truncated: false },
-    }));
+    const runCommand = vi.fn<NonNullable<FileTools['runCommand']>>(async (...args) => {
+      args[5]?.();
+      return {
+        operationId: plan.operationId,
+        state: service ? ('running' as const) : ('completed' as const),
+        exitCode: service ? null : 0,
+        signal: null,
+        timedOut: false,
+        cleanupConfirmed: !service,
+        output: { text: 'hello', bytes: 5, hash: 'a'.repeat(64), truncated: false },
+      };
+    });
     const selected = {
       ...snapshot,
       policy: strict ? ('strict' as const) : ('trusted-native' as const),
       resources: [],
-      ...(service?.denyResolved
+      ...(service?.denyResolved || service?.askResolved
         ? {
             permissionPolicies: [
               {
@@ -219,7 +338,11 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
                     action: 'allow' as const,
                     descriptorHash: hash(commandDescriptor),
                   },
-                  { tool: 'run_command', arguments: { command: 'serve' }, action: 'deny' as const },
+                  {
+                    tool: 'run_command',
+                    arguments: { command: 'serve' },
+                    action: service.askResolved ? ('ask' as const) : ('deny' as const),
+                  },
                 ],
               },
             ],
@@ -227,7 +350,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         : {}),
       allowedTools: service ? ['run_command', 'write_artifact', 'submit_result'] : ['run_command'],
     };
-    const s = setup(true, selected, {
+    const fixture = harnessFixture(true, selected, {
       permissionMode: mode,
       commandTools: true,
       reviewOnly,
@@ -239,8 +362,8 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
           configRevision: 3,
           request: { command: 'serve', mode: 'service' },
         }),
-        runPreviewService: async (command, plan, _registration, approved, cancellation) =>
-          runCommand(command, plan, approved, cancellation),
+        runPreviewService: async (command, plan, _registration, approved, cancellation, dispatch) =>
+          runCommand(command, plan, approved, cancellation, undefined, dispatch),
         available: () => true,
         execute: async () => ({}),
         planCommand: async () => ({ ...plan, mode: service ? 'service' : 'foreground' }),
@@ -248,6 +371,8 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         ...(service ? { stopRunServices: service.stop } : {}),
       },
     });
+    const result = await new InProcessTransport(fixture.coordinator).startRun(fixture.request);
+    const s = { ...fixture, result };
     if (!s.result.runId) throw new Error(s.result.receipt.error?.message);
     await s.started.wait();
     await s.host().reportHarness!({
@@ -283,7 +408,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
           expect.objectContaining({
             type: 'tool.authorized',
             payload: expect.objectContaining({
-              mode: 'accept_checks',
+              basis: expect.objectContaining({ mode: 'accept_checks', source: 'request' }),
               configRevision: 3,
               targetLease: 'copy_one',
               fingerprint: plan.fingerprint,
@@ -416,6 +541,65 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       expect(s.coordinator.getSnapshot(s.input().runId).projection.status).toBe('succeeded'),
     );
   });
+  it.each(['ask', 'deny'] as const)(
+    'honors %s on the resolved command of a registered service under auto',
+    async (action) => {
+      const s = await commandSetup('auto', false, false, {
+        stop: async () => {},
+        askResolved: action === 'ask',
+        denyResolved: action === 'deny',
+      });
+      const pending = s
+        .host()
+        .invokeTool({ name: 'run_command', args: { previewServiceId: 'web' } });
+      if (action === 'ask') {
+        const approval = await vi.waitFor(() => {
+          const event = s.events().find((e) => e.type === 'approval.requested');
+          if (!event) throw new Error('Waiting for final-command approval');
+          return event.payload;
+        });
+        expect(s.runCommand).not.toHaveBeenCalled();
+        expect(
+          s.coordinator.submit({
+            schemaVersion: '0.1',
+            runId: s.input().runId,
+            commandId: 'reject_service',
+            type: 'resolve_approval',
+            expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
+              .controlRevision,
+            payload: {
+              approvalId: approval.approvalId,
+              decision: 'reject',
+              subjectVersionId: approval.subjectVersionIds[0]!,
+            },
+          }).status,
+        ).toBe('applied');
+      }
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(s.runCommand).not.toHaveBeenCalled();
+      expect(s.events().filter((e) => e.type === 'tool.authorized')).toEqual([]);
+      const terminal = s
+        .events()
+        .filter(
+          (e) =>
+            (e.type === 'tool.blocked' || e.type === 'tool.finished') &&
+            e.payload.toolCallId === result.toolCallId,
+        );
+      expect(terminal).toMatchObject([
+        action === 'ask'
+          ? {
+              type: 'tool.blocked',
+              payload: { reason: 'approval_declined', errorCode: 'CAPABILITY_DENIED' },
+            }
+          : {
+              type: 'tool.finished',
+              payload: { error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' },
+            },
+      ]);
+      s.done.open();
+    },
+  );
   it('asks once using resolved launch identity and duplicate execution cannot spawn twice', async () => {
     const s = await commandSetup('ask');
     const auth = await s
@@ -459,6 +643,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
       plan.fingerprint,
       { aborted: false, onCancel: expect.any(Function) },
       undefined,
+      expect.any(Function),
     ]);
     expect(s.coordinator.getRunSnapshot(s.input().runId)?.permissionMode).toBe('ask');
     s.done.open();
@@ -468,10 +653,98 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
     const auth = await s
       .host()
       .authorizeTool({ name: 'run_command', args: { command: 'echo hello' } });
+    const launch = s.runCommand.getMockImplementation()!;
+    s.runCommand.mockImplementationOnce((...args) => {
+      const dispatch = args[5];
+      args[5] = () => {
+        dispatch?.();
+        expect(
+          s
+            .events()
+            .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId)
+            .map((e) => e.payload),
+        ).toMatchObject([
+          { attemptNo: 1, basis: { kind: 'mode', mode: 'auto', source: 'request' } },
+        ]);
+      };
+      return launch(...args);
+    });
     expect((await s.host().executeTool(auth.toolCallId)).ok).toBe(true);
     expect(s.events().filter((e) => e.type === 'approval.requested')).toHaveLength(0);
     s.done.open();
   });
+  it('records an expired command approval as a timeout', async () => {
+    const s = await commandSetup('ask');
+    const pending = s
+      .host()
+      .invokeTool({ name: 'run_command', args: { command: 'private request' } });
+    await vi.waitFor(() =>
+      expect(s.events().some((e) => e.type === 'approval.requested')).toBe(true),
+    );
+    s.clock.advance(300000);
+    const outcome = await pending;
+    expect(
+      s
+        .events()
+        .find((e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId)
+        ?.payload,
+    ).toMatchObject({ error: 'tool_timeout', errorCode: 'CAPABILITY_DENIED' });
+    expect(s.runCommand).not.toHaveBeenCalled();
+    s.done.open();
+  });
+  it.each([
+    ['completed', 7, false, null],
+    ['failed', null, true, 'tool_timeout'],
+    ['cancelled', null, false, 'tool_cancelled'],
+  ] as const)(
+    'delivers a %s command report with its original output when the scope is live',
+    async (state, exitCode, timedOut, reason) => {
+      const s = await commandSetup('auto');
+      const report = {
+        operationId: plan.operationId,
+        state,
+        exitCode,
+        timedOut,
+        signal: null,
+        cleanupConfirmed: true,
+        output: {
+          text: 'private command output',
+          bytes: 22,
+          hash: 'a'.repeat(64),
+          truncated: false,
+        },
+      };
+      s.runCommand.mockResolvedValue(report);
+      const outcome = await s
+        .host()
+        .invokeTool({ name: 'run_command', args: { command: 'script' } });
+      expect(outcome).toEqual({ ok: true, toolCallId: outcome.toolCallId, result: report });
+      const events = s.events();
+      const finished = events.find(
+        (e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId,
+      );
+      const started = events.find(
+        (e) => e.type === 'tool.started' && e.payload.toolCallId === outcome.toolCallId,
+      );
+      if (
+        started?.type !== 'tool.started' ||
+        finished?.type !== 'tool.finished' ||
+        !finished.payload.resultRef
+      )
+        throw new Error('missing command result');
+      expect(finished.payload.error).toBe(reason);
+      expect(finished.payload.errorCode).toBe(reason ? 'TARGET_TERMINAL' : undefined);
+      expect(
+        JSON.parse(s.store.getArtifactText(s.input().runId, finished.payload.resultRef) ?? 'null'),
+      ).toEqual(report);
+      expect(
+        events.find(
+          (e) => e.type === 'effect.settled' && e.payload.effectId === started.payload.effectId,
+        )?.payload,
+      ).toMatchObject({ outcome: 'succeeded' });
+      s.done.open();
+    },
+  );
   it.each(['accept_edits', 'accept_checks'] as const)(
     'cancellation closes the pending %s launch and a late approval cannot execute it',
     async (mode) => {
@@ -493,13 +766,21 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         payload: { scope: { kind: 'run' }, reason: 'cancel launch' },
       });
       expect((await pending).ok).toBe(false);
+      expect(
+        s
+          .events()
+          .filter((e) => e.type === 'tool.authorized' && e.payload.toolCallId === auth.toolCallId),
+      ).toEqual([]);
       expect(s.runCommand).not.toHaveBeenCalled();
       const finished = s
         .events()
         .find(
           (event) => event.type === 'tool.finished' && event.payload.toolCallId === auth.toolCallId,
         );
-      expect(finished?.payload).toMatchObject({ error: null });
+      expect(finished?.payload).toMatchObject({
+        error: 'tool_cancelled',
+        errorCode: 'TARGET_TERMINAL',
+      });
       const started = s
         .events()
         .find(
@@ -584,15 +865,20 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
               event.payload.effectId === started.payload.effectId,
           )?.payload,
       ).toMatchObject({ outcome });
-      if (outcome === 'cancelled')
-        expect(
-          s
-            .events()
-            .find(
-              (event) =>
-                event.type === 'tool.finished' && event.payload.toolCallId === auth.toolCallId,
-            )?.payload,
-        ).toMatchObject({ error: null });
+      expect(
+        s
+          .events()
+          .find(
+            (event) =>
+              event.type === 'tool.finished' && event.payload.toolCallId === auth.toolCallId,
+          )?.payload,
+      ).toMatchObject({
+        error: {
+          cancelled: 'tool_cancelled',
+          failed: timedOut ? 'tool_timeout' : 'tool_failed',
+          unknown: 'termination_unconfirmed',
+        }[outcome],
+      });
       s.done.open();
     },
   );
@@ -639,7 +925,7 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         .find(
           (event) => event.type === 'tool.finished' && event.payload.toolCallId === auth.toolCallId,
         )?.payload,
-    ).toMatchObject({ error: 'tool timed out' });
+    ).toMatchObject({ error: 'tool_timeout', errorCode: 'TARGET_TERMINAL' });
     s.done.open();
   });
   it('changed registration invalidates a pending command grant', async () => {
@@ -671,7 +957,17 @@ describe('worktree command and preset Coordinator path (ABS-01/02)', () => {
         subjectVersionId: event.payload.subjectVersionIds[0]!,
       },
     });
-    expect((await pending).ok).toBe(false);
+    expect(await pending).toMatchObject({
+      ok: false,
+      error: {
+        code: 'CAPABILITY_DENIED',
+        message: 'command registration changed while awaiting approval',
+      },
+    });
+    expect(
+      s.events().find((e) => e.type === 'tool.finished' && e.payload.toolCallId === auth.toolCallId)
+        ?.payload,
+    ).toMatchObject({ error: 'tool_target_changed', errorCode: 'CAPABILITY_DENIED' });
     expect(s.runCommand).not.toHaveBeenCalled();
     s.done.open();
   });
@@ -885,8 +1181,23 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(call.ok).toBe(true);
     trusted = false;
     await expect(s.host().beginNativeTool!(call.toolCallId, hash({}))).rejects.toThrow('revoked');
+    expect(s.events().filter((e) => e.type === 'tool.authorized')).toEqual([]);
     trusted = true;
     await s.host().beginNativeTool!(call.toolCallId, hash({}));
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload),
+    ).toMatchObject([
+      {
+        toolCallId: call.toolCallId,
+        attemptNo: 1,
+        basis: { kind: 'trust', mode: 'legacy', source: 'builtin' },
+        target: { tool: 'mcp__docs__echo', kind: 'project_tool' },
+        configRevision: 1,
+      },
+    ]);
     await s.host().finishNativeTool!(call.toolCallId, 'succeeded');
     s.done.open();
   });
@@ -907,6 +1218,19 @@ describe('Coordinator harness boundary (H2)', () => {
     await expect(
       s.host().beginNativeTool!(calls[2]!.toolCallId, hash({ code: 'text(1)' })),
     ).rejects.toThrow(/capacity/i);
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.authorized')
+        .map((e) => e.payload),
+    ).toMatchObject(
+      calls.slice(0, 2).map((call) => ({
+        toolCallId: call.toolCallId,
+        attemptNo: 1,
+        basis: { kind: 'mode', mode: 'legacy', source: 'builtin' },
+        target: { kind: 'execution', tool: 'codemode' },
+      })),
+    );
     await s.host().finishNativeTool!(calls[0]!.toolCallId, 'succeeded');
     await expect(s.host().finishNativeTool!(calls[0]!.toolCallId, 'succeeded')).rejects.toThrow();
     await s.host().beginNativeTool!(calls[2]!.toolCallId, hash({ code: 'text(1)' }));
@@ -955,11 +1279,20 @@ describe('Coordinator harness boundary (H2)', () => {
   });
   it('nested calls require a live native parent and cannot execute after it closes', async () => {
     const s = await loaded();
+    const nested = await s
+      .host()
+      .authorizeTool({ name: 'echo', args: { text: 'child' }, parentToolCallId: 'unknown' });
+    expect(nested).toMatchObject({
+      ok: false,
+      error: { code: 'CAPABILITY_DENIED', message: 'nested tool parent is closed or unknown' },
+    });
     expect(
-      await s
-        .host()
-        .authorizeTool({ name: 'echo', args: { text: 'child' }, parentToolCallId: 'unknown' }),
-    ).toMatchObject({ ok: false });
+      s
+        .events()
+        .filter((e) => e.type === 'tool.blocked' && e.payload.toolCallId === nested.toolCallId),
+    ).toMatchObject([
+      { payload: { reason: 'tool_target_changed', errorCode: 'CAPABILITY_DENIED' } },
+    ]);
     const parent = await s.host().authorizeTool({ name: 'echo', args: { text: 'parent' } });
     await s.host().beginNativeTool!(parent.toolCallId, hash({ text: 'parent' }));
     const child = await s.host().authorizeTool({
@@ -1251,9 +1584,10 @@ describe('Coordinator harness boundary (H2)', () => {
       tree: 'f'.repeat(40),
       trusted: false,
     };
-    const runCheck = vi.fn(
-      async (input: import('@corral/contracts').CheckExecution) =>
-        ({
+    const runCheck = vi.fn<NonNullable<FileTools['runCheck']>>(
+      async (input, _plan, _approved, _cancel, dispatch) => {
+        dispatch?.();
+        return {
           verificationId: 'verify_one',
           owner: {
             kind: 'execution',
@@ -1280,7 +1614,8 @@ describe('Coordinator harness boundary (H2)', () => {
           retainUntil: '2026-10-25T00:00:00.000Z',
           output: { text: 'ok', bytes: 2, hash: 'b'.repeat(64), truncated: false },
           stale: false,
-        }) as VerificationReport & { stale: boolean },
+        } as VerificationReport & { stale: boolean };
+      },
     );
     const selected: EffectiveHarnessSnapshot = {
       ...snapshot,
@@ -1386,7 +1721,11 @@ describe('Coordinator harness boundary (H2)', () => {
         type: 'tool.authorized',
         payload: expect.objectContaining({
           toolCallId: trusted.toolCallId,
-          mode: 'accept_checks',
+          basis: expect.objectContaining({
+            kind: 'trust',
+            mode: 'accept_checks',
+            source: 'request',
+          }),
           fingerprint: plan.fingerprint,
           configRevision: 1,
         }),
@@ -1590,6 +1929,7 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(execute).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'edit', executionId: s.input().executionId }),
       expect.anything(),
+      expect.any(Function),
     );
     expect(
       await s.host().authorizeTool({
@@ -1800,8 +2140,9 @@ describe('Coordinator harness boundary (H2)', () => {
       .invokeTool({ name: 'read', args: { path: 'large.ts', offset: 550, limit: 10 } });
     expect(inside.ok).toBe(true);
     expect(execute).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'read', args: { path: 'large.ts' } }),
+      expect.objectContaining({ name: 'read', args: { path: 'large.ts', offset: 550, limit: 10 } }),
       expect.anything(),
+      expect.any(Function),
     );
     const beyond = await s
       .host()
@@ -2065,7 +2406,8 @@ it('core tools enforce path boundaries and role caps, then execute a granted cal
     fileTools: true,
     files: {
       available: () => true,
-      execute: async (value) => {
+      execute: async (value, _cancel, dispatch) => {
+        dispatch?.();
         paths.push(value.args.path);
         return { text: 'fixture' };
       },
@@ -2168,4 +2510,222 @@ it('review-only scope refuses native startup before an execution exists', () => 
   expect(s.result.runId).toBeNull();
   expect(s.result.receipt.error?.code).toBe('CAPABILITY_DENIED');
   expect(s.coordinator.listRuns()).toHaveLength(0);
+});
+
+it('records a failed native completion once and keeps the worker completion protocol', async () => {
+  const s = await loaded();
+  const call = await s
+    .host()
+    .authorizeTool({ name: 'echo', args: { text: 'private native request' } });
+  try {
+    await s.host().beginNativeTool!(call.toolCallId, hash({ text: 'private native request' }));
+    await expect(s.host().finishNativeTool!(call.toolCallId, 'failed')).resolves.toBeUndefined();
+    await expect(s.host().finishNativeTool!(call.toolCallId, 'failed')).rejects.toThrow(
+      'native call is closed',
+    );
+    expect(
+      s
+        .events()
+        .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === call.toolCallId),
+    ).toMatchObject([{ payload: { error: 'tool_failed', errorCode: 'CAPABILITY_DENIED' } }]);
+  } finally {
+    s.done.open();
+  }
+});
+
+it.each(['stale', 'cancel', 'timeout'] as const)(
+  'keeps the registered-check %s dispatch diagnostic out of its terminal reason',
+  async (scenario) => {
+    const plan: CheckPlan = {
+      commandId: 'types',
+      name: 'Types',
+      argv: ['node', 'private/check.mjs'],
+      timeoutMs: 10000,
+      configRevision: 1,
+      fingerprint: 'e'.repeat(64),
+      tree: 'f'.repeat(40),
+      trusted: true,
+    };
+    const entered = new Gate(),
+      release = new Gate();
+    const s = setup(
+      true,
+      {
+        ...snapshot,
+        allowedTools: ['run_check'],
+        projectTools: {
+          projectId: 'default',
+          revision: 1,
+          hash: 'a'.repeat(64),
+          checkIds: ['types'],
+          lspServerIds: [],
+        },
+      },
+      {
+        permissionMode: 'auto',
+        files: {
+          available: () => true,
+          execute: async () => ({}),
+          planCheck: async () => plan,
+          runCheck: async (input, _plan, _approved, _cancel, dispatch) => {
+            dispatch!();
+            entered.open();
+            await release.wait();
+            if (scenario === 'stale')
+              throw new ToolRefusal(
+                'REVISION_CONFLICT',
+                'check result moved from /private/check.mjs',
+              );
+            return {
+              verificationId: 'verify_one',
+              owner: {
+                kind: 'execution',
+                runId: input.runId,
+                executionId: input.executionId,
+                attemptNo: input.attemptNo,
+                effectId: input.effectId,
+              },
+              sessionId: 'session_one',
+              commandId: 'types',
+              configRevision: 1,
+              fingerprint: plan.fingerprint,
+              tree: plan.tree,
+              state: 'completed',
+              verdict: 'pass',
+              exitCode: 0,
+              signal: null,
+              timedOut: false,
+              cleanupConfirmed: true,
+              targetUnchanged: true,
+              durationMs: 1,
+              startedAt: '2026-10-18T00:00:00.000Z',
+              endedAt: '2026-10-18T00:00:01.000Z',
+              retainUntil: '2026-10-25T00:00:00.000Z',
+              output: { text: 'ok', bytes: 2, hash: 'b'.repeat(64), truncated: false },
+              stale: false,
+            };
+          },
+        },
+      },
+    );
+    try {
+      await s.started.wait();
+      await s.host().reportHarness!({
+        ok: true,
+        snapshotHash: snapshot.snapshotHash,
+        tools: [{ ...descriptor, name: 'run_check', source: 'corral', sideEffect: 'external' }],
+        diagnostics: [],
+      });
+      const pending = s.host().invokeTool({ name: 'run_check', args: { commandId: 'types' } });
+      await entered.wait();
+      if (scenario === 'cancel')
+        s.coordinator.submit({
+          schemaVersion: '0.1',
+          commandId: 'cancel_result',
+          runId: s.input().runId,
+          type: 'cancel',
+          payload: {
+            scope: { kind: 'execution', executionId: s.input().executionId },
+            reason: 'stop check',
+          },
+        });
+      if (scenario === 'timeout') s.clock.advance(plan.timeoutMs + 120001);
+      release.open();
+      const outcome = await pending;
+      const code = scenario === 'stale' ? 'REVISION_CONFLICT' : 'TARGET_TERMINAL';
+      expect(outcome).toMatchObject({
+        ok: false,
+        error: {
+          code,
+          message:
+            scenario === 'stale' ? 'check result moved from /private/check.mjs' : 'scope cancelled',
+        },
+      });
+      expect(
+        s
+          .events()
+          .filter((e) => e.type === 'tool.finished' && e.payload.toolCallId === outcome.toolCallId),
+      ).toMatchObject([
+        {
+          payload: {
+            error:
+              scenario === 'stale'
+                ? 'tool_target_changed'
+                : scenario === 'timeout'
+                  ? 'tool_timeout'
+                  : 'tool_cancelled',
+            errorCode: code,
+          },
+        },
+      ]);
+    } finally {
+      release.open();
+      s.done.open();
+    }
+  },
+);
+
+it('records one blocked native call when the person declines its named ask', async () => {
+  const s = setup(true, {
+    ...snapshot,
+    permissionPolicies: [{ default: 'ask', rules: [{ tool: 'echo', action: 'ask' }] }],
+  });
+  expect(s.result.runId).toBeTruthy();
+  await s.started.wait();
+  try {
+    await s.host().reportHarness!({
+      ok: true,
+      snapshotHash: snapshot.snapshotHash,
+      tools: [descriptor],
+      diagnostics: [],
+    });
+    const args = { text: 'private native input' };
+    const proposal = await s.host().authorizeTool({ name: 'echo', args });
+    expect(proposal.ok).toBe(true);
+    const starting = s.host().beginNativeTool!(proposal.toolCallId, hash(args));
+    const refused = expect(starting).rejects.toThrow('tool permission was not granted');
+    const card = await vi.waitFor(
+      () => {
+        const card = s.events().find((e) => e.type === 'approval.requested');
+        if (!card || card.type !== 'approval.requested')
+          throw new Error('waiting for native approval');
+        return card.payload;
+      },
+      { timeout: 10_000 },
+    );
+    expect(
+      s.coordinator.submit({
+        schemaVersion: '0.1',
+        runId: s.input().runId,
+        commandId: 'decline_native',
+        type: 'resolve_approval',
+        expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
+          .controlRevision,
+        payload: {
+          approvalId: card.approvalId,
+          subjectVersionId: card.subjectVersionIds[0]!,
+          decision: 'reject',
+        },
+      }).status,
+    ).toBe('applied');
+    await refused;
+
+    const facts = s
+      .events()
+      .filter((e) => 'toolCallId' in e.payload && e.payload.toolCallId === proposal.toolCallId);
+    expect(facts.filter((e) => e.type === 'tool.blocked').map((e) => e.payload)).toEqual([
+      {
+        executionId: s.input().executionId,
+        toolCallId: proposal.toolCallId,
+        reason: 'approval_declined',
+        errorCode: 'CAPABILITY_DENIED',
+      },
+    ]);
+    expect(facts.filter((e) => ['tool.started', 'tool.authorized'].includes(e.type))).toHaveLength(
+      0,
+    );
+    await expect(s.host().beginNativeTool!(proposal.toolCallId, hash(args))).rejects.toThrow();
+  } finally {
+    s.done.open();
+  }
 });
