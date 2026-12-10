@@ -46,6 +46,7 @@ export function SharedConfigReview({
   const [error, setError] = useState('');
   const hash = status.diskHash;
   const removed = removedItems(status);
+  const inputs = changedInputs(status);
   const trust = async () => {
     if (!hash) return;
     setBusy(true);
@@ -116,6 +117,41 @@ export function SharedConfigReview({
           </section>
         );
       })}
+      {inputs.length ? (
+        <section className="flex flex-col gap-1" aria-label={t('dialog.inputs')}>
+          <h4 className="text-body" style={semibold}>
+            {t('dialog.inputs')}
+          </h4>
+          <Accordion className="-mx-3 w-[calc(100%+1.5rem)]">
+            {inputs.map((input) => (
+              <AccordionItem key={input.key} value={input.key}>
+                <AccordionTrigger>
+                  <span className="break-all font-mono text-caption">{input.path}</span>
+                </AccordionTrigger>
+                <AccordionContent>
+                  {input.before !== undefined && input.after !== undefined ? (
+                    <Suspense fallback={null}>
+                      <FileDiff
+                        path={input.path}
+                        loadKey={`${hash}:${input.key}`}
+                        load={async () => ({
+                          before: { kind: 'text', text: input.before ?? '' },
+                          after: { kind: 'text', text: input.after ?? '' },
+                        })}
+                      />
+                    </Suspense>
+                  ) : (
+                    // biome-ignore lint/a11y/noNoninteractiveTabindex: a long file scrolls inside itself and must be reachable by keyboard
+                    <pre tabIndex={0} className={PRE}>
+                      {input.after}
+                    </pre>
+                  )}
+                </AccordionContent>
+              </AccordionItem>
+            ))}
+          </Accordion>
+        </section>
+      ) : null}
       <section className="flex flex-col gap-1" aria-label={t('dialog.commands')}>
         <h4 className="text-body" style={semibold}>
           {t('dialog.commands')}
@@ -137,6 +173,21 @@ export function SharedConfigReview({
       </section>
     </SettingsFormDialog>
   );
+}
+
+function changedInputs(status: SharedConfigStatus) {
+  return Object.entries(status.entries ?? {}).flatMap(([key, entry]) => {
+    const before = status.previousEntries?.[key];
+    if (before?.digest === entry.digest) return [];
+    return Object.entries(entry.inputs)
+      .filter(([path, input]) => before?.inputs[path]?.hash !== input.hash)
+      .map(([path, input]) => ({
+        key: `${key}:${path}`,
+        path,
+        before: before?.inputs[path]?.text,
+        after: input.text,
+      }));
+  });
 }
 
 function ItemTitle({

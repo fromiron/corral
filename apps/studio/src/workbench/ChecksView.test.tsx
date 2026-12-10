@@ -33,6 +33,8 @@ vi.mock('use-intl', () => ({
   useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     values?.name ? `${namespace}.${key}:${values.name}` : `${namespace}.${key}`,
 }));
+Element.prototype.getAnimations ??= () => [];
+
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -46,6 +48,7 @@ async function mount(
   folderFailed?: string,
   readFailureSaid = false,
   services: Record<string, unknown> = {},
+  folder: Partial<WorkspaceBindingView> = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fixture.services = {
@@ -66,7 +69,9 @@ async function mount(
       <Checks
         sessionId="session"
         projectId="project_a"
-        binding={folderFailed ? null : ({ verifyCommands: commands } as WorkspaceBindingView)}
+        binding={
+          folderFailed ? null : ({ verifyCommands: commands, ...folder } as WorkspaceBindingView)
+        }
         {...(folderFailed ? { folderFailed, readFailureSaid } : {})}
         changed={0}
         titled={false}
@@ -315,13 +320,89 @@ it('reviews the one launch a check is held for, then runs that check again under
   expect(buttonNamed('SharedConfig.launch.check.submit')).toBeUndefined();
 });
 
-it('says a refusal with no launch to review in one line of its own words, offering no review', async () => {
-  const verify = vi.fn<(...args: unknown[]) => Promise<object>>().mockRejectedValue(
-    new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Trust the repository first.', {
-      recovery: { kind: 'review_repository_trust' },
-    }),
+// docs/specs/features/repo-config.md: a changed reviewable entry is refused with
+// review_repository_trust, and the caller opens the conversation's content review.
+const contentRefusal = () =>
+  new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Review the repository execution content.', {
+    recovery: { kind: 'review_repository_trust' },
+  });
+const checkEntry = (text: string, hash: string) => ({
+  kind: 'check',
+  id: 'readme',
+  command: ['node', 'check.js'],
+  inputs: { 'check.js': { hash: hash.repeat(64), text } },
+  dynamic: false,
+  valid: true,
+  digest: hash.repeat(64),
+});
+
+it('opens the conversation content review for a check whose file changed, then runs it again', async () => {
+  const verify = vi
+    .fn<(...args: unknown[]) => Promise<object>>()
+    .mockRejectedValueOnce(contentRefusal())
+    .mockResolvedValue({});
+  const review = {
+    state: 'untrusted',
+    diskHash: 'c'.repeat(64),
+    versionHash: 'c'.repeat(64),
+    trustedHash: null,
+    items: [],
+    trustedItems: [],
+    commands: [],
+    invalid: [],
+    notLoaded: [],
+    diffAgainstTrusted: { added: [], modified: [], removed: [] },
+    entries: { 'check:readme': checkEntry('edited\n', 'b') },
+    previousEntries: { 'check:readme': checkEntry('first\n', 'a') },
+  };
+  const automation = {
+    reviewSharedConfig: vi.fn(async () => review),
+    trustReviewSharedConfig: vi.fn(async () => ({ ...review, state: 'trusted' })),
+  };
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
   );
-  const container = await mount([], readmeCheck, verify);
+  const container = await mount(
+    [],
+    readmeCheck,
+    verify,
+    undefined,
+    false,
+    { automation },
+    {
+      trusted: true,
+    },
+  );
+  await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+  expect(container.textContent).toContain('Checks.needsReview');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => buttonNamed('Checks.review')?.click());
+  await act(async () => {});
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('check.js');
+  await act(async () => buttonNamed('SharedConfig.dialog.trust')?.click());
+  await act(async () => {});
+  expect(automation.trustReviewSharedConfig).toHaveBeenCalledWith('session', 'c'.repeat(64));
+  expect(verify).toHaveBeenLastCalledWith('session', 'readme', undefined);
+  expect(verify).toHaveBeenCalledTimes(2);
+  expect(container.textContent).not.toContain('Checks.needsReview');
+});
+
+it('says a refusal on a folder that is not trusted in one line, offering no review', async () => {
+  const verify = vi
+    .fn<(...args: unknown[]) => Promise<object>>()
+    .mockRejectedValue(contentRefusal());
+  const container = await mount([], readmeCheck, verify, undefined, false, {}, { trusted: false });
   await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
   expect(container.querySelector('[role="alert"]')?.textContent).toBe('Errors.trust');
   expect(buttonNamed('Checks.review')).toBeUndefined();

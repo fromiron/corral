@@ -331,8 +331,16 @@ export function McpConnection({
               ) : null}
               {server.transport === 'http' &&
               server.auth.kind !== 'none' &&
-              (!recorded || authentication || status?.state === 'ready') ? (
+              (!recorded ||
+                authentication ||
+                status?.state === 'ready' ||
+                status?.state === 'missing') ? (
                 <>
+                  {recorded && !authentication && status?.state === 'missing' ? (
+                    <p role="status" className="text-caption text-warning">
+                      {t('mcpMissing')}
+                    </p>
+                  ) : null}
                   {server.auth.kind === 'bearer' ? (
                     <section className="settings-row">
                       <div>

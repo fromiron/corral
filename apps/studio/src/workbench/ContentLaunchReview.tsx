@@ -1,7 +1,8 @@
+import { ApiError } from '@corral/client';
 import type { PendingContentLaunch, SharedConfigStatus } from '@corral/contracts';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { SettingsFormDialog } from '../pages/settings/SettingsPage.tsx';
+import { SettingsFormDialog, SharedConfigReview } from '../pages/settings/SettingsPage.tsx';
 import { useServices } from '../services.tsx';
 import { commandLine } from './commandLine.ts';
 import { useConversationContentReview } from './conversationPermissions.ts';
@@ -88,5 +89,39 @@ export function ContentLaunchReview({
         </dl>
       ) : null}
     </SettingsFormDialog>
+  );
+}
+
+export function ConversationContentReview({
+  sessionId,
+  onClose,
+  onApproved,
+}: {
+  sessionId: string;
+  onClose(): void;
+  onApproved(): void;
+}) {
+  const { automation } = useServices();
+  const said = useTranslations('SharedConfig.launch');
+  const [version, setVersion] = useState(0);
+  const read = useConversationContentReview(sessionId, undefined, version);
+  if (!read.value) return null;
+  return (
+    <SharedConfigReview
+      status={read.value}
+      onClose={onClose}
+      onMoved={() => setVersion((v) => v + 1)}
+      onTrust={async (hash) => {
+        if (!automation) throw new Error(said('moved'));
+        try {
+          await automation.trustReviewSharedConfig(sessionId, hash);
+        } catch (failure) {
+          if (failure instanceof ApiError && failure.code === 'REVISION_CONFLICT') return 'moved';
+          throw failure;
+        }
+        onApproved();
+        return 'trusted';
+      }}
+    />
   );
 }

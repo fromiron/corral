@@ -10,6 +10,7 @@ import {
   duplicateLabels,
   measureChrome,
   type ShiftResult,
+  shiftedByResultLine,
   waitForStill,
 } from './probe.ts';
 
@@ -287,6 +288,11 @@ export interface MeasureOptions {
   tailExempt?: string;
   /** No shots before and after (a step whose screen a shot would change, such as a selection). */
   noShots?: boolean;
+  /**
+   * A run may end in the step: items below its row may go down once by its result line's height
+   * (composer-flow.md "튐 없는 본문" 8).
+   */
+  resultLine?: boolean;
 }
 
 export interface Measured {
@@ -296,9 +302,25 @@ export interface Measured {
 }
 
 /** Elements that moved past `limit` on `axes`, with how far and over how many frames. */
-function moved(result: ShiftResult, limit: number, axes: 'container' | 'viewport') {
+function moved(
+  result: ShiftResult,
+  limit: number,
+  axes: 'container' | 'viewport',
+  resultLine = false,
+) {
   return result.items
     .filter((item) => item.kind !== 'part')
+    .filter(
+      (item) =>
+        !(
+          resultLine &&
+          shiftedByResultLine(item) &&
+          (axes === 'container'
+            ? item.maxContainerShiftXPx <= limit
+            : item.maxViewportShiftXPx <= limit &&
+              item.maxViewportShiftYPx <= item.resultLineAbovePx + limit)
+        ),
+    )
     .map((item) => ({
       element: `${item.kind} ${item.id}`,
       px:
@@ -347,10 +369,19 @@ export async function measure(
   const viewport = kept.length
     ? Math.max(...kept.flatMap((item) => [item.maxViewportShiftYPx, item.maxViewportShiftXPx]))
     : null;
-  const movedInContainer = moved(result, MARKS.shiftPx, 'container');
-  const movedOnScreen = at === 'above' ? moved(result, MARKS.followPx, 'viewport') : [];
+  const movedInContainer = moved(result, MARKS.shiftPx, 'container', options.resultLine);
+  const movedOnScreen =
+    at === 'above' ? moved(result, MARKS.followPx, 'viewport', options.resultLine) : [];
   const parts = result.items
     .filter((item) => item.kind === 'part')
+    .filter(
+      (item) =>
+        !(
+          options.resultLine &&
+          shiftedByResultLine(item) &&
+          item.maxContainerShiftXPx <= MARKS.shiftPx
+        ),
+    )
     .map((item) => ({
       element: item.id,
       px: Math.max(item.maxContainerShiftYPx, item.maxContainerShiftXPx),
@@ -376,6 +407,18 @@ export async function measure(
       movedOnScreen,
       // Parts are recorded, not marked: the pass marks are on the items and rows.
       partsMoved: parts,
+      ...(options.resultLine
+        ? {
+            resultLineShifts: result.items
+              .filter(
+                (item) =>
+                  item.kind !== 'part' &&
+                  shiftedByResultLine(item) &&
+                  item.maxContainerShiftYPx > MARKS.shiftPx,
+              )
+              .map((item) => ({ element: `${item.kind} ${item.id}`, px: item.resultLineAbovePx })),
+          }
+        : {}),
       ...(options.inputExempt ? { inputExempt: options.inputExempt } : {}),
       ...(at === 'end' && tailExempt ? { tailExempt } : {}),
     };

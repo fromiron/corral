@@ -170,18 +170,11 @@ test('adds an MCP server from one field, completes local OAuth and pins its role
     await expect(
       details.getByRole('button', { name: 'Sign out of Local docs', exact: true }),
     ).toHaveCount(0);
-    // The added server's details keep the add receipt's state, so the stored sign-in is read here.
-    await expect
-      .poll(() =>
-        page.evaluate(async () => {
-          const config = await (await fetch('/api/v1/harness/projects/default/tools')).json();
-          const id = config.mcpServers[0].id;
-          return (
-            await (await fetch(`/api/v1/harness/projects/default/mcp-servers/${id}/auth`)).json()
-          ).state;
-        }),
-      )
-      .toBe('missing');
+    // Signed out, the details say so once and offer the sign-in again.
+    await expect(details.getByRole('status')).toHaveText('Sign-in required');
+    await expect(
+      details.getByRole('button', { name: 'Sign in to Local docs', exact: true }),
+    ).toBeEnabled();
     await details.getByRole('button', { name: 'Revoke launch trust', exact: true }).click();
     await expect(
       details.getByRole('button', { name: 'Revoke launch trust', exact: true }),

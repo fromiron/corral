@@ -57,7 +57,7 @@ beforeEach(async () => {
     },
   });
   const files = {
-    currentTree: async () => head,
+    treeAsItStands: async () => head,
     worktreeView: () => null,
     copyOf: () => ({ baseTree: base, worktree: root }),
     projectTools: { latest: () => ({ checks: [{ id: 'check', name: 'Build' }] }) },

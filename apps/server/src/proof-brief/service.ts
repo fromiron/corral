@@ -52,7 +52,7 @@ export class ProofBriefService {
     const { files } = this.deps;
     const copy = files.copyOf(sessionId);
     const worktree = files.worktreeView(sessionId);
-    const headTree = await files.currentTree(sessionId, 'linux-bwrap');
+    const headTree = await files.treeAsItStands(sessionId, 'linux-bwrap');
     if (!copy || !headTree)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
     let reviewComparison: ProofBriefView['reviewComparison'];

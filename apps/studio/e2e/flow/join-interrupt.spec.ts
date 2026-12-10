@@ -212,17 +212,23 @@ for (const variant of VARIANTS)
     });
 
     // The role ends first; the message starts a new request, drawn once, and its run ends.
-    await measure(page, SCENE, 'carried-start', async () => {
-      await expect(status('Also check the cache')).toHaveText(
-        starts(msg('Sessions.meta.carriedStarted')),
-        {
-          timeout: 60_000,
-        },
-      );
-      await expect.poll(() => runs().length, { timeout: 30_000 }).toBe(2);
-      await expect.poll(() => projection(1)?.status, { timeout: 30_000 }).toBe('succeeded');
-      await expect(page.getByTestId('live-text')).toHaveCount(0);
-    });
+    await measure(
+      page,
+      SCENE,
+      'carried-start',
+      async () => {
+        await expect(status('Also check the cache')).toHaveText(
+          starts(msg('Sessions.meta.carriedStarted')),
+          {
+            timeout: 60_000,
+          },
+        );
+        await expect.poll(() => runs().length, { timeout: 30_000 }).toBe(2);
+        await expect.poll(() => projection(1)?.status, { timeout: 30_000 }).toBe('succeeded');
+        await expect(page.getByTestId('live-text')).toHaveCount(0);
+      },
+      { resultLine: true },
+    );
     expect(projection(0)?.status).toBe('succeeded');
     expect(requests[3]).toContain('Also check the cache');
     await expect(page.getByText('Also check the cache', { exact: true })).toHaveCount(1);

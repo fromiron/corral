@@ -251,7 +251,7 @@ export class WholeCopyPlanner {
       ).catch(() => null)) === copy.common_tree
         ? copy.common_tree
         : null;
-    const copyTree = await this.files.currentTree(sessionId);
+    const copyTree = await this.files.treeAsItStands(sessionId);
     if (!copyTree) throw new ResultRefusal('REVISION_CONFLICT', 'copy_changed');
     const head = await treeFiles(ws.root, copyTree);
     const base = await treeFiles(ws.root, common ?? ws.baseTree).catch(() => null);

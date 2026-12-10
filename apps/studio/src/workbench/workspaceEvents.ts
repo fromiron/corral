@@ -5,8 +5,14 @@ export const WORKSPACE_CHANGED = 'corral:workspace-changed';
 
 export const CHECKS_CHANGED = 'corral:checks-changed';
 
+const SHARED_CONFIG_CHANGED = 'corral:shared-config-changed';
+
 export function readWorkspaceAgain() {
   window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+}
+
+export function readSharedConfigAgain() {
+  window.dispatchEvent(new Event(SHARED_CONFIG_CHANGED));
 }
 
 function eventVersion(name: string) {
@@ -31,3 +37,5 @@ function eventVersion(name: string) {
 export const useWorkspaceVersion = eventVersion(WORKSPACE_CHANGED);
 
 export const useChecksVersion = eventVersion(CHECKS_CHANGED);
+
+export const useSharedConfigVersion = eventVersion(SHARED_CONFIG_CHANGED);
