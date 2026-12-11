@@ -201,6 +201,36 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
   const second = helper.getByRole('button', { name: /Sources for part 2/ });
   await expect(first).toContainText(titles[0]);
   await expect(second).toContainText(titles[1]);
+  for (const [button, title] of [
+    [first, titles[0]],
+    [second, titles[1]],
+  ] as const) {
+    await expect
+      .poll(() =>
+        button.evaluate((control, title) => {
+          const node = [...control.querySelectorAll('span')]
+            .map((span) => span.firstChild)
+            .find((child): child is Text => child instanceof Text && child.data.includes(title));
+          if (!node) return false;
+          const start = node.data.indexOf(title);
+          const range = document.createRange();
+          for (let i = 0; i < title.length; i++) {
+            range.setStart(node, start + i);
+            range.setEnd(node, start + i + 1);
+            const rect = range.getBoundingClientRect();
+            if (
+              !rect.width ||
+              !control.contains(
+                document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+              )
+            )
+              return false;
+          }
+          return true;
+        }, title),
+      )
+      .toBe(true);
+  }
   await first.focus();
   await page.keyboard.press('Tab');
   await expect(second).toBeFocused();
