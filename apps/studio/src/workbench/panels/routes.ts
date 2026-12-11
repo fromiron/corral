@@ -35,6 +35,7 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   browser?: string | undefined;
   merge?: string | undefined;
   trace?: true | undefined;
+  followRun?: true | undefined;
   card?: string | undefined;
   item?: string | undefined;
 }
@@ -106,6 +107,14 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
     const value = text(search[key]);
     if (value) out[key] = value;
   }
+  if (
+    out.panel === 'run' &&
+    search.followRun === true &&
+    out.atSeq === undefined &&
+    !out.compare &&
+    !out.respond
+  )
+    out.followRun = true;
   if (out.panel === 'changes' && search.review === true) {
     out.review = true;
     Object.assign(out, validateReviewSearch(search));

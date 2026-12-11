@@ -302,7 +302,7 @@ export function composerCommands({
       group: tc('groupRequest'),
       slash: 'team',
       icon: Users,
-      keywords: [t('autoTeam'), ...corrals.map((c) => c.name)],
+      keywords: [tc('teamNone'), tc('teamAuto'), ...corrals.map((c) => c.name)],
       run: openTeam,
     },
     {

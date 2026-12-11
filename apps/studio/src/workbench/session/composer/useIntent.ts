@@ -27,7 +27,7 @@ export function useComposerIntent({
 }: {
   draft: Pick<
     ComposerDraftState,
-    'text' | 'setText' | 'lock' | 'setLock' | 'chosen' | 'setChosen' | 'skill'
+    'text' | 'setText' | 'lock' | 'setLock' | 'chosen' | 'setChosen' | 'skill' | 'setJoinRunId'
   >;
   targets: SteerTarget[];
   /** The execution writing the conversation's answer. */
@@ -67,19 +67,28 @@ export function useComposerIntent({
   /** Changes the text; with a picked target, the first character fixes it. */
   const write = (value: string | ((current: string) => string)) => {
     setText(value);
-    if (value === '') setLock(null);
-    else if (!lock && chosenTarget && resolved.target === chosenTarget)
+    if (value === '') {
+      setLock(null);
+      draft.setJoinRunId(null);
+    } else if (!lock && chosenTarget && resolved.target === chosenTarget) {
       setLock({ intent: 'steer', target: chosenTarget });
+    } else if (typeof value === 'string' && !text.trim()) {
+      draft.setJoinRunId(ready && value.trim() && intent === 'steer' ? runId : null);
+    }
   };
   /** A send picked for the next send only (`/next`, `/steer`, `/interrupt`). */
   const chooseIntent = (value: SendChoice) => {
     draft.setChosen(value);
     // Choosing to queue leaves a fixed instruction: the person sends this another way.
-    if (value === 'queue') setLock(null);
+    if (value === 'queue') {
+      setLock(null);
+      draft.setJoinRunId(null);
+    }
   };
   const chooseTarget = (value: string) => {
     if (!runId) return;
     setPicked({ runId, id: value });
+    draft.setJoinRunId(null);
     if (text) setLock({ intent: 'steer', target: value });
   };
   return {

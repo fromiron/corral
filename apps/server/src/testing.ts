@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { endpointProvider, memoryChannelPair, PiAgentAdapter, runWorker } from '@corral/adapter-pi';
 import type { LspQuery } from '@corral/contracts';
 import {
+  createAssistantMessageEventStream,
   createFauxCore,
   createModels,
   createProvider,
@@ -205,6 +206,23 @@ export function fakeOpenAI(
     }),
   );
 
+  type TextBarrier = (index: number) => Promise<void> | undefined;
+  const barriers: TextBarrier[] = [];
+  const workerStream: typeof faux.streamSimple = (...args) => {
+    const source = faux.streamSimple(...args);
+    const barrier = barriers.shift();
+    if (!barrier) return source;
+    const gated = createAssistantMessageEventStream();
+    void (async () => {
+      let index = 0;
+      for await (const event of source) {
+        if (event.type === 'text_delta') await barrier(index++);
+        gated.push(event);
+      }
+      gated.end(await source.result());
+    })();
+    return gated;
+  };
   const live: LiveModels = {
     models,
     credentials,
@@ -232,7 +250,7 @@ export function fakeOpenAI(
                 now: () => Date.now(),
                 streamFn: (model, context, streamOptions) => {
                   seen.tokens.push(streamOptions?.apiKey);
-                  return faux.streamSimple(model, context, streamOptions);
+                  return workerStream(model, context, streamOptions);
                 },
                 resolveModel: (provider, id) => models.getModel(provider, id),
               }),
@@ -250,7 +268,7 @@ export function fakeOpenAI(
                 return workerModels.streamSimple(model, context, streamOptions);
               }
               seen.tokens.push(streamOptions?.apiKey);
-              return faux.streamSimple(model, context, streamOptions);
+              return workerStream(model, context, streamOptions);
             },
             resolveModel: (provider, id, endpoint) => {
               if (!endpoint) return models.getModel(provider, id);
@@ -348,6 +366,7 @@ export function fakeOpenAI(
     configDir,
     seen,
     answerWith,
+    holdNextWorkerText: (barrier: TextBarrier) => barriers.push(barrier),
     replyText,
     setResponses: (steps: Parameters<typeof faux.setResponses>[0]) => faux.setResponses(steps),
   };

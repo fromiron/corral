@@ -16,11 +16,12 @@ import { composerCommands } from './workbench/session/composer/commands.ts';
 const fixture = vi.hoisted(() => ({
   navigate: vi.fn(async (_to: unknown) => {}),
   mode: 'server' as 'server' | 'browser',
+  location: { pathname: '/', search: {} as Record<string, unknown>, href: '/' },
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fixture.navigate,
   useRouterState: ({ select }: { select: (state: unknown) => unknown }) =>
-    select({ location: { pathname: '/', search: {}, href: '/' } }),
+    select({ location: fixture.location }),
 }));
 vi.mock('./desktop.tsx', () => ({ desktop: null }));
 // One services object per mode, as the app keeps one for its whole life.
@@ -85,6 +86,7 @@ const disposals: (() => Promise<void>)[] = [];
 beforeEach(() => {
   fixture.navigate.mockClear();
   fixture.mode = 'server';
+  fixture.location = { pathname: '/', search: {}, href: '/' };
   services.server.repository.save.mockClear();
   services.server.automation.prImages.mockClear();
   services.server.automation.prImages.mockImplementation(async () => ({
@@ -296,6 +298,27 @@ it('omits unsaved team actions for an archived project', async () => {
   expect(labels).not.toContain(messages.CommandPalette.newBlank);
   expect(labels).not.toContain(messages.CommandPalette.draftTeam);
   expect(labels.some((label) => label?.startsWith('New Crew from template:'))).toBe(false);
+});
+
+it('opens the filtered Library project’s draft from the global palette', async () => {
+  fixture.location = {
+    pathname: '/library/templates',
+    search: { project: 'beta' },
+    href: '/library/templates?project=beta',
+  };
+  const container = await mount({
+    initialQuery: messages.CommandPalette.draftTeam,
+    projectId: undefined,
+  });
+  const row = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.textContent === messages.CommandPalette.draftTeam,
+  );
+  expect(row).toBeTruthy();
+  await act(async () => row?.click());
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/corrals/new/edit',
+    search: { project: 'beta', assistant: 1 },
+  });
 });
 
 // glossary.md: the whole-run stop is named Stop the run / 실행 중지; the word it had before still

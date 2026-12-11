@@ -67,15 +67,6 @@ export function useSessionSettings({
     }
   };
 
-  const updateTeam = async (corralId: string) => {
-    const result = await repository.updateSession(session.sessionId, {
-      corralId: corralId || null,
-      expectedRevision: session.revision,
-    });
-    if (!result.ok) setError(failed(result.message));
-    else await router.invalidate();
-  };
-
   // Whether the server starts the next queued request when the run ends: a session setting
   // (features/composer-flow.md "대기 요청과 넘겨받기"), shown as saved once the save confirms.
   const [confirmedAutoStart, setConfirmedAutoStart] = useState<{
@@ -203,7 +194,6 @@ export function useSessionSettings({
   return {
     autoChoice,
     updateAuto,
-    updateTeam,
     autoStart,
     updateAutoStart,
     advisor,

@@ -17,7 +17,12 @@ import { ArrowLeft } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useReducer, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { projectName, useCurrentProject, useProjectsVersion } from '../../projects.ts';
+import {
+  libraryProject,
+  projectName,
+  useCurrentProject,
+  useProjectsVersion,
+} from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import { workHref } from '../../workbench/navigation.ts';
 import { LibraryAgents } from './LibraryAgents.tsx';
@@ -97,10 +102,7 @@ export function LibraryPage({ view = 'teams' }: { view?: LibraryView | undefined
   const projects = data.state === 'ready' ? data.projects : [];
   // Without a filter, the project opened last; a filter naming no project falls back to it.
   const requested = search.project ?? remembered;
-  const project =
-    projects.find((item) => item.projectId === requested) ??
-    projects.find((item) => item.projectId === remembered) ??
-    projects[0];
+  const project = libraryProject(projects, requested, remembered);
   const projectId = project?.projectId ?? requested;
   const kept = {
     ...(search.project ? { project: search.project } : {}),

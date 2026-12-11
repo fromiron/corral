@@ -3,6 +3,7 @@ import type { CorralSummary } from '@corral/core';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useRef, useState } from 'react';
 import { expect, fn, within } from 'storybook/test';
+import { savedCrew } from '../../../../apps/studio/src/workbench/crewSelection.ts';
 import { AdvisorControl } from '../../../../apps/studio/src/workbench/session/composer/AdvisorControl.tsx';
 import {
   ComposerCard,
@@ -92,15 +93,13 @@ function ToolLine({
               <TeamChoice
                 projectId="project"
                 team={corral}
-                teamMode="none"
+                selection={corral ? savedCrew(corral.corralId) : 'none'}
                 corrals={corral ? [corral] : []}
-                isAuto={false}
                 policyChosen={policy !== undefined}
                 disabled={false}
                 open={false}
                 onOpenChange={() => {}}
-                onTeamMode={() => {}}
-                onTeam={() => {}}
+                onSelect={() => {}}
               />
               <AdvisorControl
                 value={null}

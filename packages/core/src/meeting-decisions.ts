@@ -65,7 +65,10 @@ const failure = (error: Failure['error'], message: string): Failure => ({
   message,
 });
 function saveFailure(saved: Exclude<SessionResult, { ok: true }>): Failure {
-  return failure(saved.error === 'revision_conflict' ? 'conflict' : saved.error, saved.message);
+  return failure(
+    saved.error === 'revision_conflict' || saved.error === 'run_active' ? 'conflict' : saved.error,
+    saved.message,
+  );
 }
 
 /** Candidates never qualify: only a human-adopted version still in force can be handed off. */

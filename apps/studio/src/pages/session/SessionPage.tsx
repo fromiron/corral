@@ -319,6 +319,13 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     );
   }, [listed, runIdsKey, session.sessionId]);
   const runIds = latched?.sessionId === session.sessionId ? latched.ids : null;
+  const linkedRunIds = session.entries.flatMap((entry) => (entry.runId ? [entry.runId] : []));
+  const sessionRuns = runs.filter(
+    (run) => run.sessionId === session.sessionId || linkedRunIds.includes(run.runId),
+  );
+  const sessionRunIds = sessionRuns.map((run) => run.runId);
+  const { presentationRunId, liveRunId } = sessionRunViews(sessionRuns, linkedRunIds);
+  const currentRunId = liveRunId ?? sessionRuns.at(-1)?.runId;
   const newestRun = listed ? runs.at(-1) : undefined;
   const newestStore = newestRun ? services.runFor(newestRun.runId) : null;
   const subscribeNewest = useCallback(
@@ -388,6 +395,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     rememberedWidth,
     folder: Boolean(binding) || Boolean(folderFailed),
     runIds,
+    currentRunId,
     endedRun,
     readState: session.readState,
     markRead,
@@ -545,7 +553,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     place?: 'tree',
   ): boolean => {
     if (heldByConfirmation()) return false;
-    const { panel, run, terminal, corral, lease, trace, ...rest } = target;
+    const { panel, run, terminal, corral, lease, trace, followRun, ...rest } = target;
     // A 문서 tab is named by its file (and its source): they are its identity, not its state.
     const documentTarget =
       panel === 'document' && rest.file
@@ -566,12 +574,18 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       return false;
     }
     rememberOpener();
-    const tab = targetTab({ panel, run, terminal, corral, ...documentTarget }, ctx.runIds);
+    const tab = targetTab(
+      { panel, run, terminal, corral, followRun, ...documentTarget },
+      ctx.runIds,
+      ctx.currentRunId,
+    );
     const own = Object.values(inner).some((value) => value !== undefined)
       ? inner
-      : tab
-        ? frame.tabSearch(tabKey(tab))
-        : undefined;
+      : followRun
+        ? {}
+        : tab
+          ? frame.tabSearch(tabKey(tab))
+          : undefined;
     const before = panelNow.current;
     const { state: next } = frame.dispatch(
       {
@@ -580,6 +594,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           panel,
           ...(run ? { run } : {}),
           ...(trace && panel === 'run' ? { trace } : {}),
+          ...(followRun && panel === 'run' ? { followRun } : {}),
           ...(terminal ? { terminal } : {}),
           ...(corral ? { corral } : {}),
           ...(lease && panel === 'browser' ? { lease } : {}),
@@ -1068,18 +1083,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     }),
     [documents, session.sessionId],
   );
-  const linkedRunIds = session.entries.flatMap((entry) => (entry.runId ? [entry.runId] : []));
-  const sessionRuns = runs.filter(
-    (run) => run.sessionId === session.sessionId || linkedRunIds.includes(run.runId),
-  );
-  const sessionRunIds = sessionRuns.map((run) => run.runId);
-  // What the conversation presents never follows the address's run, which a run tab keeps.
-  const { presentationRunId, liveRunId } = sessionRunViews(sessionRuns, linkedRunIds);
   const selectedKind = state.tabs.find((tab) => tabKey(tab) === state.selected)?.kind ?? null;
+  const traceFollows = state.followRun || selectedKind !== 'run';
   const traceRunId =
-    (selectedKind === 'run' ? state.selected?.slice('run:'.length) : undefined) ??
-    liveRunId ??
-    sessionRuns.at(-1)?.runId;
+    (traceFollows ? undefined : state.selected?.slice('run:'.length)) ?? currentRunId;
   const changesFront =
     search.panel && PANEL_TAB_OF[search.panel] === 'changes' ? search.panel : undefined;
   const panelViews: Record<'files' | 'checks' | 'problems', (headEnd?: ReactNode) => ReactNode> = {
@@ -1327,17 +1334,17 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         selected={selected}
         carries={runControlPlace(state, runStatus).at === 'run-tab' && selected}
         operable={operable}
-        activeTabbed={Boolean(
-          active && state.tabs.some((open) => open.kind === 'run' && open.runId === active.runId),
-        )}
+        followRun={state.followRun === true}
         addressed={addressed}
         runs={runs}
         active={active}
         entries={session.entries}
         writeTab={frame.writeTab}
-        onOpenRun={(runId) => open({ panel: 'run', run: runId })}
+        onFollowRun={(runId) => open({ panel: 'run', run: runId, followRun: true })}
         trace={selected && state.presentation === 'maximized'}
-        onOpenTrace={() => open({ panel: 'run', run: tab.runId, trace: true })}
+        onOpenTrace={() =>
+          open({ panel: 'run', run: tab.runId, trace: true, followRun: state.followRun })
+        }
       />
     );
   };
@@ -1439,7 +1446,12 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                     if (!heldByConfirmation()) bringForward();
                   },
                   onTrace: () => {
-                    open({ panel: 'run', run: traceRunId, trace: true });
+                    open({
+                      panel: 'run',
+                      run: traceRunId,
+                      trace: true,
+                      ...(traceFollows ? { followRun: true } : {}),
+                    });
                   },
                 }
               : null
@@ -1453,6 +1465,27 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             return true;
           }}
         />
+        {state.noRun && runIds?.length === 0 ? (
+          <div className="flex flex-wrap items-center gap-x-2 px-4 py-1 text-caption">
+            <p role="status" className="m-0 text-muted-foreground">
+              {tpanel('noRuns')}
+            </p>
+            <Button
+              variant="tertiary"
+              size="compact"
+              onClick={() => {
+                bringForward();
+                requestAnimationFrame(() =>
+                  mainElement
+                    ?.querySelector<HTMLElement>('[data-testid="chat-composer"] textarea')
+                    ?.focus(),
+                );
+              }}
+            >
+              {tpanel('writeRequest')}
+            </Button>
+          </div>
+        ) : null}
         <ArchivedSessionNotice key={session.sessionId} session={session} />
         {!onScreen && candidateFailed?.sessionId === session.sessionId ? (
           <p role="alert" className="shrink-0 px-4 py-1.5 text-caption text-destructive">
@@ -1685,13 +1718,13 @@ function RunTab({
   selected,
   carries,
   operable,
-  activeTabbed,
+  followRun,
   addressed,
   runs,
   active,
   entries,
   writeTab,
-  onOpenRun,
+  onFollowRun,
   trace,
   onOpenTrace,
 }: {
@@ -1701,14 +1734,14 @@ function RunTab({
   onOpenTrace: () => void;
   carries: boolean;
   operable: boolean;
-  activeTabbed: boolean;
+  followRun: boolean;
   /** The address while it names this tab, else what the address last gave it; null if nothing. */
   addressed: SessionSearch | null;
   runs: RunSummary[];
   active: RunSummary | null;
   entries: WorkSession['entries'];
   writeTab: (patch: Partial<SessionSearch>, options?: { replace?: boolean }) => void;
-  onOpenRun: (runId: string) => void;
+  onFollowRun: (runId: string) => void;
 }) {
   const [own, setOwn] = useState<SessionSearch>({});
   const search = addressed ?? own;
@@ -1726,8 +1759,8 @@ function RunTab({
         }}
         operable={operable}
         selected={selected}
-        activeTabbed={activeTabbed}
-        onOpenRun={onOpenRun}
+        followRun={followRun}
+        onFollowRun={onFollowRun}
         trace={trace}
         onOpenTrace={onOpenTrace}
       />

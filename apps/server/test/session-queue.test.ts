@@ -277,6 +277,44 @@ it('starts the first queued request once when the run ends, and records its run'
   expect(s.runsOf(session.sessionId)).toHaveLength(3);
 });
 
+it('keeps queued work intact while archived and starts it once after restore', async () => {
+  const s = await setup();
+  const { sessionId, revision } = await s.session();
+  const path = `/sessions/${sessionId}`;
+  const off = await s.send('PATCH', path, { autoStart: false, expectedRevision: revision });
+  expect(off.status).toBe(200);
+  const queue = await s.queue(sessionId, 'Saved request.', { start: START });
+  const current = await s.repository.getSession(sessionId);
+  const archived = await s.send('PATCH', path, {
+    archived: true,
+    expectedRevision: current?.revision,
+  });
+  expect(archived.status).toBe(200);
+  const on = await s.send('PATCH', path, {
+    autoStart: true,
+    expectedRevision: archived.body.session.revision,
+  });
+  expect(on.status).toBe(200);
+  const another = await s.queue(sessionId, 'Another saved request.', { start: START });
+  expect(await s.settledEntry(sessionId, queue.entryId, 600)).toMatchObject({
+    state: 'queued',
+    text: queue.text,
+  });
+  expect(s.runsOf(sessionId)).toHaveLength(0);
+  const beforeRestore = await s.repository.getSession(sessionId);
+  const restored = await s.send('PATCH', path, {
+    archived: false,
+    expectedRevision: beforeRestore?.revision,
+  });
+  expect(restored.status).toBe(200);
+  const started = await s.settledEntry(sessionId, queue.entryId);
+  expect(started).toMatchObject({ state: 'started', text: queue.text });
+  await s.ended(started?.runId ?? null);
+  expect(await s.settledEntry(sessionId, another.entryId)).toMatchObject({ state: 'started' });
+  expect(s.runsOf(sessionId)).toHaveLength(2);
+  expect(await s.repository.getSession(sessionId)).toMatchObject({ archivedAt: null });
+});
+
 it('starts a previously queued per-request choice with provider default after reading it from SQLite', async () => {
   const s = await setup();
   const session = await s.session();

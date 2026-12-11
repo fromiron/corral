@@ -27,6 +27,7 @@ import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
 import { useRegenerateTitle } from '../conversationToolsData.ts';
+import { type CrewSelection, savedCrew, useCrewSelection } from '../crewSelection.ts';
 import { forgetDeletedTree } from '../fileTreeState.ts';
 import { type LivePreviews, shownCandidates, useCandidateOwner } from '../livePreviews.tsx';
 import { useSettingsNavigation } from '../navigation.ts';
@@ -36,6 +37,7 @@ import type { CopyIdentity } from '../panel/tabs.ts';
 import { PANE_CATALOG, type SessionPanel } from '../panels/registry.ts';
 import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../SessionDeletionDialog.tsx';
+import { useSessionArchive } from '../sessionArchive.ts';
 import { TopbarActions } from '../TopbarSlot.tsx';
 import { useModelProfiles } from '../useModels.ts';
 import { type CriteriaSave, SessionCriteriaDialog } from './SessionCriteriaDialog.tsx';
@@ -85,8 +87,7 @@ export function SessionActions({
   activeCopy?: CopyIdentity | null;
   corrals: CorralSummary[];
   team: CorralSummary | null;
-  /** Opens the saved team as a dock tab; false when it could not, so the route opens it. */
-  onEditTeam: (corralId: string) => boolean;
+  onEditTeam: (corralId: string) => void;
   changes: FileChangeView[] | null;
   panel: SessionPanel | undefined;
   onPanel: (panel: SessionPanel | undefined) => void;
@@ -114,6 +115,7 @@ export function SessionActions({
 }) {
   useShortcutBindings();
   const t = useTranslations('Sessions');
+  const tc = useTranslations('Composer');
   const tw = useTranslations('Workbench');
   const td = useTranslations('Desktop');
   const tTriage = useTranslations('SessionTriage');
@@ -122,6 +124,9 @@ export function SessionActions({
   const router = useRouter();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
+  const { selection, chooseCrew } = useCrewSelection(session);
+  const { archiving, setArchived } = useSessionArchive(setError);
+  const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
   const [renaming, setRenaming] = useState<string | null>(null);
   const regenerate = useRegenerateTitle(session.sessionId);
   const profiles = useModelProfiles();
@@ -204,12 +209,7 @@ export function SessionActions({
     criteriaBase.current = { lines, revision: session.revision };
     setCriteria(lines);
   };
-  const update = async (change: {
-    corralId?: string | null;
-    pinned?: boolean;
-    archived?: boolean;
-    title?: string;
-  }) => {
+  const update = async (change: { pinned?: boolean; title?: string }) => {
     const result = await repository.updateSession(session.sessionId, {
       ...change,
       expectedRevision: session.revision,
@@ -459,7 +459,8 @@ export function SessionActions({
       title: session.archivedAt ? tcmd('restore') : tcmd('archive'),
       group: sessionGroup,
       slash: session.archivedAt ? 'restore' : 'archive',
-      run: () => void update({ archived: !session.archivedAt }),
+      disabled: archiving !== null,
+      run: toggleArchive,
     },
     ...(sessionDeletion
       ? [
@@ -608,43 +609,53 @@ export function SessionActions({
                   ? `${team.name} · r${team.definitionRevision}`
                   : session.corralId
                     ? t('selectedTeamUnavailable')
-                    : t('autoTeam')}
+                    : tc(selection === 'auto' ? 'teamAuto' : 'teamNone')}
               </span>
             </MenuSubTrigger>
             <MenuSubPopup>
               <MenuRadioGroup
-                value={session.corralId ?? ''}
-                onValueChange={(value) => void update({ corralId: String(value) || null })}
+                value={selection}
+                onValueChange={(value) => {
+                  setError(null);
+                  void chooseCrew(value as CrewSelection).catch((failure: Error) =>
+                    setError(t('failed', { message: failure.message })),
+                  );
+                }}
               >
-                <MenuRadioItem value="" closeOnClick>
-                  {t('autoTeam')}
+                <MenuRadioItem value="none" closeOnClick>
+                  {tc('teamNone')}
+                </MenuRadioItem>
+                <MenuRadioItem value="auto" closeOnClick>
+                  {tc('teamAuto')}
                 </MenuRadioItem>
                 {session.corralId && !team ? (
-                  <MenuRadioItem value={session.corralId} disabled>
+                  <MenuRadioItem value={selection} disabled>
                     {t('selectedTeamUnavailable')}
                   </MenuRadioItem>
                 ) : null}
                 {corrals.map((c) => (
-                  <MenuRadioItem key={c.corralId} value={c.corralId} closeOnClick>
-                    {c.name}
+                  <MenuRadioItem key={c.corralId} value={savedCrew(c.corralId)} closeOnClick>
+                    {`${c.name} · r${c.definitionRevision}`}
                   </MenuRadioItem>
                 ))}
               </MenuRadioGroup>
             </MenuSubPopup>
           </MenuSub>
           {team ? (
-            <MenuItem
-              onClick={() => {
-                if (!onEditTeam(team.corralId))
+            <>
+              <MenuItem onClick={() => onEditTeam(team.corralId)}>{t('editTeam')}</MenuItem>
+              <MenuItem
+                onClick={() =>
                   void navigate({
                     to: '/corrals/$corralId/edit',
                     params: { corralId: team.corralId },
                     search: { fromSession: session.sessionId },
-                  });
-              }}
-            >
-              {t('editTeam')}
-            </MenuItem>
+                  })
+                }
+              >
+                {t('editFullTeam')}
+              </MenuItem>
+            </>
           ) : null}
           <MenuSeparator />
           <MenuItem
@@ -667,7 +678,7 @@ export function SessionActions({
               {tTriage(session.triage?.settled ? 'unsettle' : 'settle')}
             </MenuItem>
           ) : null}
-          <MenuItem onClick={() => void update({ archived: !session.archivedAt })}>
+          <MenuItem disabled={archiving !== null} onClick={() => void toggleArchive()}>
             {session.archivedAt ? t('restore') : t('archive')}
           </MenuItem>
           {sessionDeletion ? (

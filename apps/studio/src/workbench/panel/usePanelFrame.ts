@@ -76,6 +76,7 @@ export interface PanelFrameInput {
   folder: boolean;
   /** The conversation's runs, oldest first, once a listing after the entry answered. */
   runIds: readonly string[] | null;
+  currentRunId?: string | undefined;
   /** Server mode with a Paddock: the "+" list has 터미널. */
   paddock?: boolean;
   plan?: boolean;
@@ -134,6 +135,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     workArea,
     folder,
     runIds,
+    currentRunId,
     paddock = false,
     plan = false,
     terminalIds = null,
@@ -167,6 +169,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     room: room ?? false,
     folder,
     runIds,
+    currentRunId,
     paddock,
     plan,
     terminalIds,
@@ -398,7 +401,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const contextSeen = useRef<string | null>(null);
   const markRead = input.markRead;
   useEffect(() => {
-    const key = `${sessionId}|${room}|${folder}|${runKey}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
+    const key = `${sessionId}|${room}|${folder}|${runKey}|${currentRunId}|${paddock}|${plan}|${terminalKey}|${corralKey}|${leaseKey}|${browser}|${wide}`;
     if (!entered || room === null) {
       contextSeen.current = null;
       return;
@@ -418,6 +421,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     room,
     folder,
     runKey,
+    currentRunId,
     paddock,
     plan,
     terminalKey,
@@ -438,11 +442,12 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const writeTab = useCallback(
     (patch: Partial<SessionSearch>, options?: { replace?: boolean }) => {
       const current = latest.current.search;
+      if (patch.atSeq !== undefined) dispatch({ type: 'pinRun' });
       const next = patchSessionSearch(current, patch);
       if (!same(next, validateSessionSearch({ ...current })))
         write(next, options?.replace ? 'replace' : 'push');
     },
-    [write],
+    [dispatch, write],
   );
 
   return {
