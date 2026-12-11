@@ -9090,7 +9090,7 @@
     "recorded": "변경 있음",
     "applyReady": "원본에 반영 가능",
     "applied": "원본에 반영됨",
-    "head": "현재 작업 사본 HEAD · {commit}",
+    "head": "현재 워크트리 HEAD · {commit}",
     "recordedGuide": "리뷰 가이드가 기록된 커밋 · {commit}",
     "recordedCheck": "검사 기록 당시 소스 HEAD · {commit}",
     "recordedPr": "PR 근거가 기록된 커밋 · {commit}",

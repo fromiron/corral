@@ -9090,7 +9090,7 @@
     "recorded": "Changes recorded",
     "applyReady": "Ready to apply to original",
     "applied": "Applied to original",
-    "head": "Current working copy HEAD · {commit}",
+    "head": "Current worktree HEAD · {commit}",
     "recordedGuide": "Review guide recorded at · {commit}",
     "recordedCheck": "Check source HEAD when recorded · {commit}",
     "recordedPr": "PR evidence recorded at · {commit}",
