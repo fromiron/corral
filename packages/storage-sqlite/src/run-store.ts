@@ -13,6 +13,7 @@ import {
   type RunSummary,
   type StoredCommand,
   type StoredConversationGrant,
+  type StoredConversationSummary,
   type StoredConversationTurn,
   type StoredRun,
   TIER_B_BODY_PREFIXES,
@@ -41,6 +42,13 @@ export class SqliteRunStore implements RunStore {
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_public_proofs'")
       .get();
     this.sql = {
+      getSummary: db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_summaries'")
+        .get()
+        ? db.prepare(
+            'SELECT summary_json FROM conversation_summaries WHERE run_id=? AND scope_hash=?',
+          )
+        : null,
       publicProof: hasPublicProof
         ? db.prepare(
             'SELECT proof_json AS proof FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1',
@@ -295,6 +303,33 @@ export class SqliteRunStore implements RunStore {
           prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1),
         ]),
       ) as { id: string; bytes: number }[];
+  }
+
+  getConversationSummary(runId: string, scopeHash: string): StoredConversationSummary | null {
+    const row = this.sql.getSummary?.get(runId, scopeHash) as { summary_json: string } | undefined;
+    return row ? JSON.parse(row.summary_json) : null;
+  }
+
+  putConversationSummary(runId: string, scopeHash: string, value: StoredConversationSummary) {
+    this.db
+      .prepare(
+        'INSERT INTO conversation_summaries (run_id, scope_hash, summary_json) VALUES (?,?,?) ON CONFLICT DO NOTHING',
+      )
+      .run(runId, scopeHash, JSON.stringify(value));
+  }
+
+  getConversationFiles(runId: string): StoredConversationSummary['ledger']['files'] {
+    if (!this.sql.getSummary) return [];
+    const row = this.db
+      .prepare('SELECT files_json FROM conversation_files WHERE run_id=?')
+      .get(runId) as { files_json: string } | undefined;
+    return row ? JSON.parse(row.files_json) : [];
+  }
+
+  putConversationFiles(runId: string, files: StoredConversationSummary['ledger']['files']) {
+    this.db
+      .prepare('INSERT INTO conversation_files VALUES (?,?) ON CONFLICT DO NOTHING')
+      .run(runId, JSON.stringify(files));
   }
 
   putConversationTurn(runId: string, turn: StoredConversationTurn) {

@@ -37,7 +37,6 @@ import {
   CompactionReport,
   type ContextCheckpointV2,
   type ContinuedConversation,
-  type ConversationTurn,
   CorralDefinition,
   CreateRunRequest,
   currentAutoReasoning,
@@ -209,6 +208,12 @@ import {
   decodeContextCheckpoint,
   encodeContextCheckpoint,
 } from './context-checkpoint.ts';
+import {
+  boundedConversationCopy,
+  captureConversationFiles,
+  prepareSessionWindow,
+  saveWindowSummary,
+} from './context-window-plan.ts';
 import { ConversationGoals, type GoalStore, type GoalWork } from './conversation-goal.ts';
 import { ConversationGrants, grantDisplaySummary, sameGrantKey } from './conversation-grants.ts';
 import { definitionHash } from './definition-hash.ts';
@@ -2921,7 +2926,13 @@ export class Coordinator {
       through && sessionId && !handoffPacket
         ? this.sessionConversation(sessionId, through.runId, targetState)
         : initialDraft
-          ? this.boundedConversation(lastDraftTurn.runId, [...draftTurns!], 0)
+          ? this.boundedConversation(
+              lastDraftTurn.runId,
+              [...draftTurns!],
+              0,
+              undefined,
+              targetState?.model,
+            )
           : inheritedConversation;
     if (conversation && 'error' in conversation) return refuse(conversation.error);
     const images: ImageInput[] = [];
@@ -4132,7 +4143,7 @@ export class Coordinator {
     if (!TERMINAL_RUN_STATUSES.has(through.projection.status))
       return notFound(`run ${throughRunId} has not ended`);
     const { turns, omitted, handoff } = this.sessionTurns(sessionId, throughRunId, false, expected);
-    return this.boundedConversation(throughRunId, turns, omitted, handoff);
+    return this.boundedConversation(throughRunId, turns, omitted, handoff, expected?.model);
   }
 
   private boundedConversation(
@@ -4140,53 +4151,17 @@ export class Coordinator {
     turns: StoredConversationTurn[],
     omitted: number,
     handoff?: ContinuedConversation['handoff'],
+    model?: ModelProfileSnapshot,
   ) {
-    const packet = handoff ? this.continuedHandoff(handoff) : null;
-    if (handoff && (!packet || packet.metadata.byteCount > this.policy.maxArtifactBytes))
-      return {
-        error: {
-          code: 'CAPABILITY_DENIED' as const,
-          message: 'the conversation handoff is unavailable at this budget',
-        },
-      };
-    const bytes = (turn: ConversationTurn) =>
-      utf8ToBytes(turn.request).length + (turn.answer ? utf8ToBytes(turn.answer).length : 0);
-    const cap = this.policy.maxArtifactBytes - (packet?.metadata.byteCount ?? 0);
-    let total = turns.reduce((sum, turn) => sum + bytes(turn), 0);
-    let omittedTurns = omitted;
-    while (turns.length && total > cap) {
-      const oldest = turns[0]!;
-      if (
-        turns.length === 1 &&
-        oldest.answer !== null &&
-        utf8ToBytes(oldest.request).length <= cap
-      ) {
-        // The newest turn alone is too large: keep the request, name the missing answer.
-        total -= bytes(oldest);
-        oldest.answer = null;
-        oldest.answerOmitted = true;
-        oldest.artifactVersionId = null;
-        total += bytes(oldest);
-        continue;
-      }
-      total -= bytes(oldest);
-      turns.shift();
-      omittedTurns += 1;
-    }
-    const conversation: SessionConversation = {
-      turns: turns.map(({ artifactVersionId: _id, ...turn }) => turn),
-      omittedTurns,
-    };
-    return {
-      conversation,
-      provenance: {
-        throughRunId,
-        turns: turns.map(({ runId, artifactVersionId }) => ({ runId, artifactVersionId })),
-        omittedTurns,
-        contextHash: hashOf(conversation),
-        ...(handoff ? { handoff } : {}),
-      },
-    };
+    return boundedConversationCopy({
+      throughRunId,
+      turns,
+      omitted,
+      handoff,
+      model,
+      maxBytes: this.policy.maxArtifactBytes,
+      handoffBytes: handoff ? this.continuedHandoff(handoff)?.metadata.byteCount : undefined,
+    });
   }
 
   /**
@@ -6363,13 +6338,15 @@ export class Coordinator {
       );
     // Capture conversation and meeting answers before any source/final body is released.
     for (const run of candidates)
-      if (!this.store.getConversationTurn(run.runId))
+      if (!this.store.getConversationTurn(run.runId)) {
+        captureConversationFiles(this.store, run);
         this.store.putConversationTurn(
           run.runId,
           run.snapshot.meeting
             ? this.meetingConversationTurn(run)
             : this.primaryConversationTurn(run),
         );
+      }
     const changes: { runId: string; events: RunEvent[]; projection: RunProjection }[] = [];
     const meetingsBySession = new Map<StoredRun['sessionId'], StoredRun[]>();
     for (const run of candidates) {
@@ -8495,6 +8472,14 @@ export class Coordinator {
         ...perBinding.flat(),
       ],
     };
+    prepareSessionWindow(
+      this.store,
+      input,
+      run.snapshot,
+      input.sessionId ? this.goals?.view(input.sessionId).goal?.criteria : undefined,
+      (sessionId, through) => this.sessionTurns(sessionId, through),
+      this.draftConversation,
+    );
     if (run.continuationInputs && spec.assignment.kind === 'scheduled' && !advisor) {
       input.inputs.push(...run.continuationInputs);
       delete run.continuationInputs;
@@ -12994,7 +12979,7 @@ export class Coordinator {
         });
         return record;
       },
-      reportCompaction: async (raw) => {
+      reportCompaction: async (raw, summary) => {
         if (TERMINAL_RUN_STATUSES.has(run.projection.status)) return;
         const report = CompactionReport.parse(raw);
         const automatic = report.trigger === 'automatic';
@@ -13049,14 +13034,21 @@ export class Coordinator {
           )
             throw new Error('compaction has no owned settled model evidence');
         }
-        this.commit(run, [
-          {
-            type: 'context.compaction_changed',
-            ...(automatic ? {} : { commandId: report.commandId }),
-            executionId,
-            payload: { ...report, executionId, attemptNo: input.attemptNo },
-          },
-        ]);
+        if (summary) requireOwned();
+        this.commit(
+          run,
+          [
+            {
+              type: 'context.compaction_changed',
+              ...(automatic ? {} : { commandId: report.commandId }),
+              executionId,
+              payload: { ...report, executionId, attemptNo: input.attemptNo },
+            },
+          ],
+          summary
+            ? () => saveWindowSummary(this.store, input, summary, report.phase, automatic)
+            : undefined,
+        );
       },
       protectedContext: () => {
         issuedProtectedContext = protectedContext();
