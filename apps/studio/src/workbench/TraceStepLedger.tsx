@@ -1,7 +1,7 @@
 import type { CorralDefinition } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { type RunTrace, type TraceCall, useAgentName } from '@corral/react';
-import { Button, cn, focusRing } from '@corral/react/components';
+import { Button, cn, focusRing, fontWeights } from '@corral/react/components';
 import { ChevronRight, CircleAlert } from '@corral/react/icons';
 import { type CSSProperties, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -55,7 +55,12 @@ export function TraceStepLedger({
     <section aria-labelledby={heading} data-testid="trace-ledger" className="min-w-0">
       <h3 id={heading} className="trace-section-heading">
         {verdict('runSteps')}{' '}
-        <span className="font-normal tabular-nums text-muted-foreground">{trace.steps.length}</span>
+        <span
+          className="tabular-nums text-muted-foreground"
+          style={{ fontVariationSettings: fontWeights.normal }}
+        >
+          {trace.steps.length}
+        </span>
       </h3>
       <ul>
         {trace.steps.map((step) => {
@@ -86,7 +91,11 @@ export function TraceStepLedger({
                   aria-pressed={chosen}
                 >
                   <span className="trace-role-sign" aria-hidden="true" />
-                  <span className="min-w-0 truncate font-medium" title={step.label || name}>
+                  <span
+                    className="min-w-0 truncate"
+                    style={{ fontVariationSettings: fontWeights.semibold }}
+                    title={step.label || name}
+                  >
                     {step.label || name}
                   </span>
                   <span

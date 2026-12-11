@@ -870,7 +870,12 @@ it.each(['copy_changed', 'original_changed', 'generation'] as const)(
     if (changed === 'copy_changed') writeFileSync(join(s.copy, 'base.txt'), 'later');
     else if (changed === 'original_changed') writeFileSync(join(s.original, 'base.txt'), 'outside');
     else {
-      await s.ws.removeWorktree(s.sessionId, command.target.copyGeneration);
+      const plan = await s.ws.removalPlan(s.sessionId);
+      await s.ws.removeWorktree(
+        s.sessionId,
+        command.target.copyGeneration,
+        plan.lossConfirmation ?? undefined,
+      );
       const replacement = await s.ws.createWorktree(s.sessionId);
       expect(replacement.copyGeneration).toBeGreaterThan(command.target.copyGeneration);
       writeFileSync(join(s.copy, 'base.txt'), 'result');
@@ -1503,7 +1508,12 @@ it('keeps a replaced copy out of a historical result even when all bytes match',
   const s = await setup();
   const run = await s.finishRun({ 'old.txt': 'result' });
   const cmd = await s.command(run);
-  await s.ws.removeWorktree(s.sessionId, cmd.target.copyGeneration);
+  const plan = await s.ws.removalPlan(s.sessionId);
+  await s.ws.removeWorktree(
+    s.sessionId,
+    cmd.target.copyGeneration,
+    plan.lossConfirmation ?? undefined,
+  );
   await s.ws.createWorktree(s.sessionId);
   writeFileSync(join(s.copy, 'old.txt'), 'result');
   const res = await s.bundle(run);

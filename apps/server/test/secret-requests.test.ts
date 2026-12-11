@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -39,6 +39,8 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
   });
 
   const nextTurn = new Gate();
+  const errors = vi.spyOn(console, 'error');
+  let closeStream: (() => void) | undefined;
   try {
     const login = await fetch(`${server.url}/api/v1/session`, {
       method: 'POST',
@@ -161,7 +163,14 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
       },
       { timeout: 5000 },
     );
-    const value = randomUUID();
+    const value = 'TEST_ONLY_SYNTHETIC_SECRET_VALUE';
+    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
+    const stream: unknown[] = [];
+    closeStream = transport.subscribe(runId, 0, {
+      onEvent: (event) => stream.push(event),
+      onFrame: (frame) => stream.push(frame),
+    });
+    await vi.waitFor(() => expect(stream.length).toBeGreaterThan(0));
     const submission = {
       commandId: 'provide_once',
       requestId: request.requestId,
@@ -279,6 +288,9 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
       (p) => ['succeeded', 'failed', 'cancelled'].includes(p.status),
     );
     expect(done.status).toBe('succeeded');
+    await vi.waitFor(() =>
+      expect(stream).toContainEqual(expect.objectContaining({ type: 'secret.injected' })),
+    );
     const report = await json(operation);
     expect(report).toEqual({
       operationId: request.operationId,
@@ -326,6 +338,9 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
         JSON.stringify(db.prepare('SELECT * FROM commands').all()),
         JSON.stringify(await json(`/runs/${runId}/export`)),
         JSON.stringify(fake.seen),
+        JSON.stringify(await transport.getSnapshot(runId)),
+        JSON.stringify(stream),
+        JSON.stringify(errors.mock.calls),
       ]) {
         expect(data).not.toContain(value);
         expect(data).not.toContain(
@@ -342,8 +357,10 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
         expect(readFileSync(join(entry.parentPath, entry.name), 'utf8')).not.toContain(value);
     }
   } finally {
+    closeStream?.();
+    errors.mockRestore();
     nextTurn.open();
     await server.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 }, 30000);

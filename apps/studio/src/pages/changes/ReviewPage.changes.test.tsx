@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ApiError, type ReviewCommentView } from '@corral/client';
+import { ApiError, type ReviewCommentView, type WorkspaceBindingView } from '@corral/client';
 import type { GitComparisonInput, GitComparisonView, TextAttachment } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { forgetKeptInputs } from '@corral/react';
@@ -1511,6 +1511,24 @@ it('keeps pulled-in files out of the run groups of the whole conversation', asyn
 });
 
 it('reads the changes of a conversation that works in the source folder, without a worktree', async () => {
+  fixture.folder = {
+    binding: {
+      bindingId: 'source-link',
+      projectId: session.projectId,
+      path: '/workspace/source',
+      isGit: true,
+      verifyCommands: [],
+      setupCommand: null,
+      setupRevision: 0,
+      lastSetupMs: null,
+      status: null,
+      missing: false,
+    } satisfies WorkspaceBindingView,
+    failed: null,
+  };
+  cleanups.push(async () => {
+    fixture.folder = { binding: null };
+  });
   const view = await mount({ search: { scope: 'session' }, files: ['made.txt'], noCopy: true });
   expect(view.changes.changes).toHaveBeenLastCalledWith(
     'session_changes',

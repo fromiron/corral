@@ -380,6 +380,38 @@ async function fixture(
   };
 }
 
+it.each(['legacy', 'auto'])(
+  'keeps a managed credential-file write at the one-use approval in %s mode',
+  async (permissionMode) => {
+    const s = await fixture();
+    const run = await s.start(s.sessionId, { permissionMode });
+    const dispatch = vi
+      .spyOn(WorkspaceService.prototype, 'execute')
+      .mockRejectedValue(new Error('unapproved dispatch'));
+    const { card, result } = await s.begin(
+      run,
+      { path: '.env.example', text: 'fixture' },
+      'write_file',
+    );
+    expect(card?.tool?.allowScopes).toEqual(['once']);
+    if (!card) throw new Error('expected protected file approval');
+    await s.resolve(run, card, 'once', 'reject');
+    expect(await result).toMatchObject({ ok: false });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(s.events(run).filter((event) => event.type === 'tool.authorized')).toEqual([]);
+    dispatch.mockRestore();
+    const confirmed = await s.begin(run, { path: '.env.example', text: 'fixture' }, 'write_file');
+    if (!confirmed.card) throw new Error('expected a new single-use approval');
+    await s.resolve(run, confirmed.card, 'once');
+    expect(await confirmed.result).toMatchObject({ ok: true });
+    const copy = await s.workspaces.worktree(s.sessionId);
+    if (!copy) throw new Error('expected the active copy');
+    expect(
+      readFileSync(join(s.root, 'copies', copy.bindingId, s.sessionId, '.env.example'), 'utf8'),
+    ).toBe('fixture');
+  },
+);
+
 it('M2 reuses the originating approval in the next Run after a mode change', async () => {
   const s = await fixture();
   const source = await s.start();
@@ -531,7 +563,12 @@ it.each(['final arguments', 'folder generation', 'policy revision'] as const)(
     await s.allow(source);
     await s.finish(source);
     if (change === 'folder generation') {
-      await s.workspaces.removeWorktree(s.sessionId);
+      const plan = await s.workspaces.removalPlan(s.sessionId);
+      await s.workspaces.removeWorktree(
+        s.sessionId,
+        plan.copyGeneration,
+        plan.lossConfirmation ?? undefined,
+      );
       await s.workspaces.createWorktree(s.sessionId);
     }
     if (change === 'policy revision') await s.setPolicy({ default: 'ask', rules: [] });

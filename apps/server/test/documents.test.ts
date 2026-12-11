@@ -115,7 +115,8 @@ it('reads full bytes and saves exact format/mode with an idempotent receipt', as
   expect(JSON.stringify(s.db.prepare('SELECT * FROM workbench_operations').all())).not.toContain(
     'two',
   );
-  await s.service.removeWorktree('s1');
+  const plan = await s.service.removalPlan('s1');
+  await s.service.removeWorktree('s1', plan.copyGeneration, plan.lossConfirmation ?? undefined);
   expect(await s.service.changeDocument('s1', command)).toEqual(result);
 });
 

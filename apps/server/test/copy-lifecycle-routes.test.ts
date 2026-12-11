@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -73,6 +74,31 @@ async function setup() {
   const copy = await workspaces.createWorktree(sessionId);
   return { root, original, server, call, repository, workspaces, created, sessionId, copy };
 }
+
+it('requires a new removal preview after the same dirty file changes again', async () => {
+  const { root, copy, workspaces, sessionId } = await setup();
+  const file = join(root, 'copies', copy.bindingId, sessionId, 'notes.txt');
+  writeFileSync(file, 'first');
+  const first = await workspaces.removalPlan(sessionId);
+  writeFileSync(file, 'other');
+  const second = await workspaces.removalPlan(sessionId);
+  expect(first.git).toEqual(second.git);
+  expect(first.lossConfirmation).toBeTypeOf('string');
+  expect(second.lossConfirmation).not.toEqual(first.lossConfirmation);
+  await expect(
+    workspaces.removeWorktree(sessionId, copy.copyGeneration, first.lossConfirmation!),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(readFileSync(file, 'utf8')).toBe('other');
+});
+
+it('keeps a replacement repository outside the reviewed removal scope', async () => {
+  const { root, copy, workspaces, sessionId } = await setup();
+  const path = join(root, 'copies', copy.bindingId, sessionId);
+  renameSync(path, join(root, 'displaced-copy'));
+  initRepository(path, 'separate repository\n');
+  expect((await workspaces.removalPlan(sessionId)).lossConfirmation).toBeNull();
+  expect(readFileSync(join(path, 'a.txt'), 'utf8')).toBe('separate repository\n');
+});
 
 it('archiving keeps the copy, and a removal for an old generation is refused over HTTP', async () => {
   const { root, repository, workspaces, created, sessionId } = await setup();

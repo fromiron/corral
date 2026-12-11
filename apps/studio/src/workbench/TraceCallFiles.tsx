@@ -1,3 +1,4 @@
+import { fontWeights } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 import type { WorkspacesClient } from '../demo/workspaces-client.ts';
 import { useReading } from './reading.ts';
@@ -21,7 +22,12 @@ export function TraceCallFiles({
   const paths = read.state === 'ready' ? attributedPaths(read.value) : [];
   return paths.length ? (
     <div className="grid min-w-0 gap-1" data-trace-confirmed-files>
-      <h3 className="text-caption font-medium text-muted-foreground">{t('confirmedFiles')}</h3>
+      <h3
+        className="text-caption text-muted-foreground"
+        style={{ fontVariationSettings: fontWeights.semibold }}
+      >
+        {t('confirmedFiles')}
+      </h3>
       <ul className="grid min-w-0 gap-0.5">
         {paths.map((path) => (
           <li key={path} className="wrap-anywhere font-mono text-caption">

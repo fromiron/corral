@@ -89,6 +89,7 @@ import {
   withRequiredImages,
 } from './request-record.ts';
 import { managedRetryStream, streamedText } from './request-retry.ts';
+import { SessionHistory } from './session-history.ts';
 import { brokerParameters, describeTool } from './static-tools.ts';
 import {
   type AnswerAttachmentContent,
@@ -266,6 +267,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
     let finalReplyModelCallId: string | undefined;
     let claimReplyModelCallId: string | undefined;
     let compactionCalls: string[] | null = null;
+    const sessionHistory = new SessionHistory(start.conversation);
     let notifications = Promise.resolve();
     let reported = false;
     let requiredExtensionFailed = false;
@@ -503,6 +505,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     })),
                   ],
                 };
+              sessionHistory.assertFits(requestContext);
               measuredContext = inspectContext(requestContext, {
                 mcpToolNames: [...descriptors.values()]
                   .filter((tool) => tool.source === 'extension:pi-mcp@1.3.0')
@@ -603,7 +606,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               throw new Error('cancelled before dispatch');
             }
             const chosen = reasoningRequest(model, options, permit.reasoning);
-            const outputCap = requestOutputCap(chosen.model, permit.maxOutputTokens);
+            const outputCap = requestOutputCap(
+              chosen.model,
+              Math.min(permit.maxOutputTokens, sessionHistory.summaryOutputLimit ?? Infinity),
+            );
             let recordUnfencedSent: (() => Promise<void>) | null = null;
             const flushUnfencedSent = async () => {
               if (!unfencedSent) {
@@ -1380,12 +1386,14 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         settingsManager: settings,
       }));
       compactSessionContext = async (context, signal, force = false) => {
-        context = pruneToolResults(context);
+        context = pruneToolResults(sessionHistory.restore(context));
         const budget = contextBudgetLimitsFor(model);
         const hardLimit =
           model.contextWindow - (start.compaction?.reserveTokens ?? budget.requestHeadroom);
         const tokens = meter.measure(context, model).tokens;
-        if (!force && tokens <= automaticCompactionThresholdFor({ hardLimit })) return context;
+        const historyPlan = sessionHistory.plan(context, hardLimit);
+        if (!force && !historyPlan && tokens <= automaticCompactionThresholdFor({ hardLimit }))
+          return context;
         // An automatic compaction carries no command: its id is the execution and its order.
         const owner = {
           commandId: `compaction.${++automaticCompactions}.${start.executionId}`,
@@ -1400,9 +1408,42 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         const calls: string[] = [];
         compactionCalls = calls;
         try {
-          const compacted = await compactRegion(context, signal, force, tokens);
-          await call({
+          let compacted: Context;
+          let checkpoint: import('@corral/contracts').ConversationSummary | undefined;
+          if (historyPlan) {
+            const before = await call({ type: 'get_protected_context' });
+            const previous = purpose;
+            purpose = 'compaction';
+            try {
+              const withState =
+                before.type === 'protected_context' && before.value
+                  ? withProtectedContext(context, before.value).context
+                  : context;
+              const result = await sessionHistory.compact(
+                withState,
+                historyPlan,
+                (request) =>
+                  runtime
+                    .streamSimple(proxyModel, request, { signal, maxTokens: model.maxTokens })
+                    .result(),
+                deps.now,
+              );
+              const after = await call({ type: 'get_protected_context' });
+              if (
+                before.type !== 'protected_context' ||
+                after.type !== 'protected_context' ||
+                before.value?.hash !== after.value?.hash
+              )
+                throw new Error('compaction source revision changed');
+              compacted = result.context;
+              checkpoint = result.summary;
+            } finally {
+              purpose = previous;
+            }
+          } else compacted = await compactRegion(context, signal, force, tokens);
+          const confirmation = await call({
             type: 'compaction_report',
+            ...(checkpoint ? { summary: checkpoint } : {}),
             report: {
               ...owner,
               phase: 'completed',
@@ -1411,6 +1452,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               modelCallIds: calls,
             },
           });
+          if (confirmation.type !== 'ack') throw new Error('compaction report refused');
+          if (checkpoint) sessionHistory.accept(checkpoint);
           return compacted;
         } catch (error) {
           if (!cancelled)
@@ -1424,7 +1467,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 modelCallIds: calls,
               },
             });
-          throw error;
+          throw historyPlan && !cancelled ? sessionHistory.refuse() : error;
         } finally {
           compactionCalls = outer;
         }
@@ -1768,6 +1811,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       send({
         type: 'settled',
         outcome,
+        ...(outcome === 'failed' && sessionHistory.failed
+          ? { contextPreparationFailed: true }
+          : {}),
         ...(outcome === 'succeeded' && finalReplyModelCallId
           ? { finalTextModelCallId: finalReplyModelCallId }
           : {}),
@@ -1792,6 +1838,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       send({
         type: 'settled',
         outcome: cancelled ? 'cancelled' : 'failed',
+        ...(!cancelled && sessionHistory.failed ? { contextPreparationFailed: true } : {}),
         error: 'harness execution failed',
       });
     } finally {

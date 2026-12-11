@@ -540,7 +540,12 @@ function RunWorkspace({
         void navigate({
           to: '/sessions/$sessionId',
           params: { sessionId },
-          search: reviewSessionSearch({ scope: 'call', runId, toolCallId }),
+          search: reviewSessionSearch({
+            scope: 'call',
+            runId,
+            toolCallId,
+            compare: search.compare,
+          }),
           ...(trigger ? { state: inspectionLinkState } : {}),
         });
       }
@@ -925,7 +930,11 @@ function RunWorkspace({
       {notice}
       {trace && tabSelected && sessionId ? (
         <div className="empty:hidden px-3 pt-1">
-          <InspectionReturn target={inspectionTarget('trace', sessionId, runId)} to="comparison" />
+          <InspectionReturn
+            target={inspectionTarget('trace', sessionId, runId)}
+            to="comparison"
+            compare={search.compare}
+          />
         </div>
       ) : null}
       <RunHeader
@@ -955,6 +964,7 @@ function RunWorkspace({
       ) : null}
       {projection?.forkedFrom ? (
         <RunForkOrigin
+          sessionId={sessionId}
           runId={projection.runId}
           originRunId={projection.forkedFrom.runId}
           step={nameOf(projection.forkedFrom.nodeId)}
@@ -963,6 +973,7 @@ function RunWorkspace({
         />
       ) : projection?.branchedFrom?.artifactVersionId === null ? (
         <RunForkOrigin
+          sessionId={sessionId}
           runId={projection.runId}
           originRunId={projection.branchedFrom.runId}
           step={null}

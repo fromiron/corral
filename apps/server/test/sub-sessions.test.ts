@@ -856,7 +856,12 @@ it('reads what a merge into the parent would take', async () => {
   git(c, 'add', 'e.txt');
   git(c, 'commit', '-qm', 'sub commit');
   expect(await (await s.parentMerge(sessionId)).json()).toMatchObject({ commits: 1 });
-  await s.workspaces.removeWorktree(s.parent);
+  const removal = await s.workspaces.removalPlan(s.parent);
+  await s.workspaces.removeWorktree(
+    s.parent,
+    removal.copyGeneration,
+    removal.lossConfirmation ?? undefined,
+  );
   expect(await (await s.parentMerge(sessionId)).json()).toMatchObject({
     commits: null,
     parentPaddock: false,
@@ -1365,11 +1370,12 @@ describe('fork with the files from then', () => {
     const body = () => s.server.coordinator.getArtifactText(origin.runId, answer ?? '');
     await s.runIn(s.parent, 'later_1');
     expect(typeof body()).toBe('string');
-    const session2 = await s.repository.getSession(sessionId);
     const removal = await s.repository.deletionPreview(sessionId);
+    assert(removal.workingCopy?.lossConfirmation);
     await s.repository.deleteSession(sessionId, {
-      expectedRevision: session2?.revision ?? 0,
-      ...(removal.workingCopy ? { copyGeneration: removal.workingCopy.copyGeneration } : {}),
+      expectedRevision: removal.revision,
+      copyGeneration: removal.workingCopy.copyGeneration,
+      lossConfirmation: removal.workingCopy.lossConfirmation,
     });
     await s.runIn(s.parent, 'later_2');
     expect(typeof body()).toBe('string');
@@ -1573,11 +1579,12 @@ describe('fork with the files from then', () => {
     await s.runIn(s.parent, 'later_1');
     expect(bodies().every((text) => typeof text === 'string' && text.length > 0)).toBe(true);
 
-    const session = await s.repository.getSession(sessionId);
     const preview = await s.repository.deletionPreview(sessionId);
+    assert(preview.workingCopy?.lossConfirmation);
     await s.repository.deleteSession(sessionId, {
-      expectedRevision: session?.revision ?? 0,
-      ...(preview.workingCopy ? { copyGeneration: preview.workingCopy.copyGeneration } : {}),
+      expectedRevision: preview.revision,
+      copyGeneration: preview.workingCopy.copyGeneration,
+      lossConfirmation: preview.workingCopy.lossConfirmation,
     });
     expect(await s.repository.getSession(sessionId)).toBeNull();
     expect(bodies().every((text) => typeof text === 'string')).toBe(true);
@@ -2331,7 +2338,23 @@ describe('conversation branch drafts', () => {
       interrupted.mockRestore();
     }
     await s.restart();
+    const separateFile = join(s.copy(child), 'separate.txt');
+    writeFileSync(separateFile, 'files saved outside draft preparation');
+    expect((await s.draft(s.parent, 'interrupted_copy', anchor)).status).toBe(409);
+    expect(readFileSync(separateFile, 'utf8')).toBe('files saved outside draft preparation');
+    renameSync(separateFile, join(s.root, 'separate.txt'));
     writeFileSync(join(s.original, 'a.txt'), 'parent edited after opening');
+    const db = openDatabase(join(s.root, 'workspace', '.corral', 'corral.db'));
+    try {
+      db.exec(`CREATE TRIGGER stop_before_publication BEFORE UPDATE OF ready ON conversation_branch_drafts
+        WHEN NEW.ready=1 BEGIN SELECT RAISE(ABORT, 'interrupted publication'); END`);
+      expect((await s.draft(s.parent, 'interrupted_copy', anchor)).ok).toBe(false);
+      expect(readFileSync(join(s.copy(child), 'a.txt'), 'utf8')).toBe('frozen before interruption');
+      expect((await s.get('/sessions/' + child)).status).toBe(404);
+      db.exec('DROP TRIGGER stop_before_publication');
+    } finally {
+      db.close();
+    }
     const [one, two] = await Promise.all([
       s.draft(s.parent, 'interrupted_copy', anchor),
       s.draft(s.parent, 'interrupted_copy', anchor),
@@ -2344,12 +2367,14 @@ describe('conversation branch drafts', () => {
     expect((await s.draft(s.parent, 'interrupted_copy', anchor)).status).toBe(200);
     expect(readFileSync(join(s.copy(child), 'a.txt'), 'utf8')).toBe('after publication');
     const deletion = await s.get('/sessions/' + child + '/deletion');
+    expect(deletion.body.workingCopy.lossConfirmation).toEqual(expect.any(String));
     const deleted = await s.call(s.server.url + '/api/v1/sessions/' + child, {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         expectedRevision: deletion.body.revision,
         copyGeneration: deletion.body.workingCopy.copyGeneration,
+        lossConfirmation: deletion.body.workingCopy.lossConfirmation,
       }),
     });
     expect(deleted.status).toBe(204);

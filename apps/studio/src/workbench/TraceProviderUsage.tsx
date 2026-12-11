@@ -6,6 +6,7 @@ import {
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
+  fontWeights,
 } from '@corral/react/components';
 import { useId, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -73,7 +74,10 @@ export function TraceProviderUsage({
         return (
           <div key={row.provider ?? ''} className="grid min-w-0 gap-1.5">
             <div className="flex items-baseline justify-between gap-2">
-              <h5 className="min-w-0 break-words font-medium">
+              <h5
+                className="min-w-0 break-words"
+                style={{ fontVariationSettings: fontWeights.semibold }}
+              >
                 {row.provider ?? t('providerUnknown')}
               </h5>
               <span className="text-muted-foreground">

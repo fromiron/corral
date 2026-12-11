@@ -315,7 +315,10 @@ export interface AgentHost {
     bytes?: number,
   ): Promise<RuntimeCheckpointRecord | null>;
   protectedContext?(): ProtectedContext;
-  reportCompaction?(report: CompactionReport): Promise<void>;
+  reportCompaction?(
+    report: CompactionReport,
+    summary?: import('./session-continuity.ts').ConversationSummary,
+  ): Promise<void>;
   prepareModelRequest(
     record?: ModelRequestRecord,
     preparation?: RequestPreparation,

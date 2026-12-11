@@ -3210,6 +3210,47 @@ describe('change review evidence', () => {
 });
 
 describe('working copy lifecycle', () => {
+  it.runIf(process.platform === 'win32')(
+    'opens the same working copy when an older stored path uses another Windows spelling',
+    async () => {
+      const { db, service } = await setup();
+      try {
+        const row = db
+          .prepare('SELECT worktree_path AS path FROM session_worktrees WHERE session_id=?')
+          .get('session_1') as { path: string };
+        const stored = row.path.slice(0, -'session_1'.length) + 'SESSION_1';
+        expect(existsSync(stored)).toBe(true);
+        db.prepare('UPDATE session_worktrees SET worktree_path=? WHERE session_id=?').run(
+          stored,
+          'session_1',
+        );
+        const status = await service.gitStatus({ kind: 'session', id: 'session_1' });
+        expect(status.target).toMatchObject({
+          kind: 'session',
+          sessionId: 'session_1',
+          copyGeneration: 1,
+        });
+        expect(
+          (await service.listFiles({ kind: 'session', id: 'session_1' })).files,
+        ).toContainEqual(expect.objectContaining({ path: 'a.txt' }));
+        const binding = db
+          .prepare('SELECT root_path AS path FROM workspace_bindings WHERE project_id=?')
+          .get('default') as { path: string };
+        const previousSpelling = binding.path.toUpperCase();
+        expect(existsSync(previousSpelling)).toBe(true);
+        db.prepare('UPDATE workspace_bindings SET root_path=? WHERE project_id=?').run(
+          previousSpelling,
+          'default',
+        );
+        expect((await service.listFiles({ kind: 'project', id: 'default' })).files).toContainEqual(
+          expect.objectContaining({ path: 'a.txt' }),
+        );
+      } finally {
+        await service.dispose();
+      }
+    },
+  );
+
   it('lists what removing the copy would lose before anything is removed', async () => {
     const { db, service, call, clock } = await setup();
     try {
@@ -3489,7 +3530,12 @@ describe('changes grouped by run', () => {
     try {
       await span(s, 'run_1', () => writeFileSync(join(copy(s), 'a.txt'), 'two\n'));
       s.clock.advance(1000);
-      await s.service.removeWorktree('session_1');
+      const plan = await s.service.removalPlan('session_1');
+      await s.service.removeWorktree(
+        'session_1',
+        plan.copyGeneration,
+        plan.lossConfirmation ?? undefined,
+      );
       await s.service.createWorktree('session_1', 'default');
       writeFileSync(join(copy(s), 'a.txt'), 'three\n');
       expect(await grouped(s, ['run_1'])).toEqual({ 'a.txt': [[], true] });

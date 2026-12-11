@@ -2825,6 +2825,7 @@
     "removalGit": "Not committed: {staged} staged · {unstaged} unstaged · {untracked} untracked",
     "removalUnmerged": "{count} with conflicts",
     "removalGitUnknown": "The worktree's Git changes could not be read.",
+    "removalUnavailable": "Corral could not verify all changes. Inspect the worktree before reopening this dialog.",
     "removalComments": "{count, plural, one {# review comment not sent} other {# review comments not sent}}",
     "removalUncertain": "{count, plural, one {# file write with unknown outcome} other {# file writes with unknown outcome}}",
     "removalRuns": "{count, plural, one {# run not finished} other {# runs not finished}}",
@@ -7192,6 +7193,7 @@
       "CANCELLED": "The model request was cancelled."
     },
     "worker": {
+      "CONVERSATION_SUMMARY": "Conversation history could not be prepared for this model. The original turns are saved.",
       "STOPPED": "The process running this step stopped before it finished.",
       "UNSTARTED": "The process for this step could not start."
     },
@@ -7206,6 +7208,7 @@
       "NO_ANSWER": "Check the endpoint address and model in Settings → Models, then retry.",
       "NO_RESPONSE": "Check that the model server is running and not stuck, then retry.",
       "WORKER_STOPPED": "Retry. If it stops again, restart Corral.",
+      "WORKER_CONVERSATION_SUMMARY": "Reduce the attachments or pins, or carry the essential state into a new conversation.",
       "WORKER_UNSTARTED": "Resolve the cause shown under Diagnostics, then retry.",
       "CANCELLED": "Send the message again when you are ready."
     }
@@ -8607,7 +8610,7 @@
     },
     "registryInstall": "Install",
     "registryInstalled": "ACP Registry · {version}",
-    "unobserved": "Corral does not see this agent's model requests, provider cost or per-call permits.",
+    "unobserved": "This agent runs under the Corral server’s operating system account and can access files outside the worktree. Corral cannot observe the agent’s own model requests, provider costs or per-call permissions.",
     "usedBy": "Used by {roles}",
     "directory": "External agent · ACP",
     "kind": "External agent",
@@ -8939,6 +8942,13 @@
     "released": "Released at the storage limit · {date}"
   },
   "Attempts": {
+    "ordinal": "#{number, number}",
+    "baselineA": "Baseline A",
+    "comparisonB": "Comparison B",
+    "replaceA": "Replace baseline A",
+    "replaceB": "Replace comparison B",
+    "hiddenSelection": "Selected outside this filter · {names}",
+    "backToConversation": "Back to the starting conversation",
     "launch": "Compare models",
     "heading": "{count, plural, one {# attempt} other {# attempts}}",
     "open": "Open comparison",

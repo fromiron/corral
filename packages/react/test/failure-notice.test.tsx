@@ -5,6 +5,19 @@ import { FailureNotice } from '../src/components/FailureNotice.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
+it.each([en, ko])(
+  'shows the saved history and the manual action when session summarization fails',
+  (messages) => {
+    render(
+      <IntlProvider locale={messages === en ? 'en' : 'ko'} messages={messages}>
+        <FailureNotice message="the conversation summary could not be prepared" />
+      </IntlProvider>,
+    );
+    expect(screen.getByText(messages.Failure.worker.CONVERSATION_SUMMARY)).toBeVisible();
+    expect(screen.getByText(messages.Failure.recovery.WORKER_CONVERSATION_SUMMARY)).toBeVisible();
+  },
+);
+
 it.each(['en', 'ko'] as const)(
   'explains cancellation before collapsed diagnostics (%s)',
   (locale) => {

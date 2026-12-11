@@ -344,7 +344,12 @@ it('a running setup holds the copy: it cannot be removed until the setup is stop
   await expect(s.service.removeWorktree('s1')).rejects.toBeTruthy();
   const running = s.service.worktreeView('s1')?.setup;
   await s.service.stopSetup('s1', running?.operationId ?? '', target);
-  await s.service.removeWorktree('s1');
+  const reviewed = await s.service.removalPlan('s1');
+  await s.service.removeWorktree(
+    's1',
+    reviewed.copyGeneration,
+    reviewed.lossConfirmation ?? undefined,
+  );
   expect(s.service.worktreeView('s1')).toBeNull();
 });
 
@@ -406,7 +411,8 @@ it('after a restart a setup whose process cannot be identified ends as failed an
     reason: 'interrupted_unconfirmed',
   });
   await new Promise((resolve) => setTimeout(resolve, 2500));
-  await s.service.removeWorktree('s1');
+  const plan = await s.service.removalPlan('s1');
+  await s.service.removeWorktree('s1', plan.copyGeneration, plan.lossConfirmation ?? undefined);
   expect(s.service.worktreeView('s1')).toBeNull();
 });
 

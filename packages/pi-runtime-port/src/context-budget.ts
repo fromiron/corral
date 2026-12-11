@@ -9,6 +9,37 @@ export interface ContextBudgetLimits {
   requestHeadroom: number;
   keepRecentTokens: number;
 }
+export interface WindowInputs {
+  fixed: number;
+  ledger: number;
+  repository: number;
+}
+
+export function allocateContextWindow(
+  hardLimit: number,
+  requestHeadroom: number,
+  inputs: WindowInputs,
+) {
+  const required = inputs.fixed + inputs.ledger + inputs.repository;
+  return {
+    hardLimit,
+    requestHeadroom,
+    ...inputs,
+    fits: required <= hardLimit,
+    history: Math.max(0, hardLimit - required),
+    historyHigh: Math.max(0, Math.floor(hardLimit * 0.85) - required),
+    historyLow: Math.max(0, Math.floor(hardLimit * 0.55) - required),
+  };
+}
+
+export function contextTextTokens(text: string): number {
+  let estimate = text.length / 4;
+  for (const char of text) {
+    const cp = char.codePointAt(0)!;
+    if (cp > 127) estimate += (cp > 0xffff ? 4 : cp >= 0x800 ? 3 : 2) / 2 - char.length / 4;
+  }
+  return Math.ceil(estimate);
+}
 export function automaticCompactionThresholdFor(budget: Pick<ContextBudgetLimits, 'hardLimit'>) {
   return Math.max(1, Math.floor(budget.hardLimit * 0.9));
 }

@@ -162,10 +162,42 @@ export const ConversationTurn = z.strictObject({
   answerOmitted: z.literal(true).optional(),
 });
 export type ConversationTurn = z.infer<typeof ConversationTurn>;
+export const ConversationLedger = z.strictObject({
+  goal: z.array(z.string()),
+  initialRequest: z
+    .strictObject({ runId: Identifier, text: z.string(), truncated: z.boolean() })
+    .optional(),
+  pins: z.array(z.strictObject({ name: z.string(), sha256: ContentHash })),
+  files: z.array(
+    z.strictObject({
+      path: z.string(),
+      lines: z.strictObject({ start: z.number(), end: z.number() }).optional(),
+      revision: z.string().optional(),
+      anchors: z.array(z.string()).optional(),
+    }),
+  ),
+});
+export type ConversationLedger = z.infer<typeof ConversationLedger>;
+export const ConversationSummary = z.strictObject({
+  throughRunId: Identifier,
+  text: z.string().min(1),
+});
+export type ConversationSummary = z.infer<typeof ConversationSummary>;
+export const ConversationWindow = z.strictObject({
+  scopeHash: ContentHash,
+  hardLimit: z.int().positive(),
+  requestHeadroom: z.int().nonnegative(),
+  repositoryTokens: z.int().nonnegative(),
+  requiredTooLarge: z.literal(true).optional(),
+  ledger: ConversationLedger,
+  summary: ConversationSummary.optional(),
+});
+export type ConversationWindow = z.infer<typeof ConversationWindow>;
 export const SessionConversation = z.strictObject({
   turns: z.array(ConversationTurn),
   /** Older turns left out to stay within the artifact cap. */
   omittedTurns: z.int().min(0),
+  window: ConversationWindow.optional(),
 });
 export type SessionConversation = z.infer<typeof SessionConversation>;
 /** Where a run's copied conversation came from; its text is the run's own record. */
@@ -174,6 +206,7 @@ export const ContinuedConversation = z.strictObject({
   turns: z.array(z.strictObject({ runId: Identifier, artifactVersionId: Identifier.nullable() })),
   omittedTurns: z.int().min(0),
   contextHash: ContentHash,
+  windowSourceHash: ContentHash.optional(),
   handoff: z.strictObject({ runId: Identifier, textHash: ContentHash }).optional(),
 });
 export type ContinuedConversation = z.infer<typeof ContinuedConversation>;

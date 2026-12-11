@@ -3,7 +3,7 @@ import type {
   ComparisonSearchMatch,
   ComparisonSearchResult,
 } from '@corral/contracts';
-import { redactCredentialsMap } from '@corral/core';
+import { isSecretName, redactCredentialsMap } from '@corral/core';
 import { git } from './git.ts';
 
 export const COMPARISON_SEARCH_LIMITS = {
@@ -16,8 +16,8 @@ export const COMPARISON_SEARCH_LIMITS = {
 
 const REGULAR = new Set(['100644', '100755']);
 const ABSENT = /^0+$/;
-const SECRET_NAME =
-  /(?:^|\/)(?:\.env(?:\..*)?|\.envrc|\.npmrc|\.pypirc|\.netrc|\.pgpass|\.htpasswd|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|credentials(?:\.json)?|secrets?\.(?:json|ya?ml|toml)|[^/]*\.(?:pem|key|p12|pfx|jks|keystore|crt|cer|der|gpg|asc|kdbx))$/i;
+
+export { isSecretName };
 
 interface Side {
   side: 'base' | 'head';
@@ -28,10 +28,6 @@ interface Side {
 interface Changed {
   path: string;
   sides: Side[];
-}
-
-export function isSecretName(path: string) {
-  return SECRET_NAME.test(path);
 }
 
 function changedFiles(raw: Buffer): Changed[] {
