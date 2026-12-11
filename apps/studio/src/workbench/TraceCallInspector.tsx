@@ -1,0 +1,257 @@
+import type { CorralDefinition, RunEvent } from '@corral/contracts';
+import type { RunProjection } from '@corral/core';
+import { runTrace, type TraceCall, useAgentName } from '@corral/react';
+import { Button, cn } from '@corral/react/components';
+import { Ban, Check, CircleAlert } from '@corral/react/icons';
+import { type ReactNode, useMemo } from 'react';
+import { useFormatter, useTranslations } from 'use-intl';
+import { clockText, useSpanText } from './trace-clock.ts';
+import { traceRoleTones } from './trace-role.ts';
+
+interface EvidenceAction {
+  name: string;
+  open: () => void;
+}
+interface CallOutput {
+  readable: boolean;
+  text?: string;
+  open: () => void;
+}
+
+export function traceCallVisibleAt(call: TraceCall, events: readonly RunEvent[]) {
+  return events.some(
+    (event) =>
+      (call.kind === 'model' &&
+        event.type === 'model.finished' &&
+        event.payload.modelCallId === call.callId &&
+        event.payload.executionId === call.executionId) ||
+      (call.kind === 'tool' &&
+        event.type === 'tool.finished' &&
+        event.payload.toolCallId === call.callId &&
+        event.payload.executionId === call.executionId),
+  );
+}
+
+export function traceOutputRef(projection: RunProjection | null, call: TraceCall | null) {
+  if (!projection || !call) return null;
+  if (call.kind === 'tool') {
+    const tool = projection.toolCalls[call.callId];
+    return tool?.executionId === call.executionId ? (tool.resultRef ?? null) : null;
+  }
+  const model = projection.modelCalls[call.callId];
+  return model?.executionId === call.executionId ? (model.responseRef ?? null) : null;
+}
+
+const recordedText = (value: unknown) =>
+  typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+
+function positionTime(ms: number) {
+  const elapsed = Math.max(0, Math.round(ms));
+  const fraction = elapsed % 1000;
+  const whole = clockText(elapsed);
+  return fraction ? `${whole}.${String(fraction).padStart(3, '0')}` : whole;
+}
+
+function Excerpt({ text }: { text: string }) {
+  const limit = 600;
+  return (
+    <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-muted px-3 py-2 font-mono text-caption text-foreground">
+      {text.length > limit ? `${text.slice(0, limit)}…` : text}
+    </pre>
+  );
+}
+
+function Fact({ name, value }: { name: string; value: ReactNode }) {
+  return (
+    <div className="grid min-w-0 gap-1">
+      <dt className="text-caption text-muted-foreground">{name}</dt>
+      <dd className="wrap-anywhere text-body font-medium tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
+export function TraceCallInspector({
+  call,
+  projection,
+  events,
+  definition,
+  onOpenExecution,
+  onOpenRecord,
+  failure,
+  output,
+  changes,
+}: {
+  call: TraceCall;
+  projection: RunProjection;
+  events: readonly RunEvent[];
+  definition: CorralDefinition;
+  onOpenExecution: () => void;
+  onOpenRecord: (() => void) | undefined;
+  failure?: ReactNode;
+  output: CallOutput | null;
+  changes: EvidenceAction | null;
+}) {
+  const t = useTranslations('RunSummary');
+  const artifact = useTranslations('Artifact');
+  const outputLink = useTranslations('Composer.workPlace');
+  const tools = useTranslations('Transcript.tools');
+  const presence = useTranslations('Presence.state');
+  const nameOf = useAgentName(definition);
+  const spanText = useSpanText();
+  const format = useFormatter();
+  const execution = projection.executions[call.executionId];
+  const colorOf = useMemo(() => traceRoleTones(definition), [definition]);
+  const color = execution ? colorOf(execution.nodeId) : undefined;
+  const trace = useMemo(() => runTrace(projection, events), [projection, events]);
+  const nodeName = execution ? nameOf(execution.nodeId) : null;
+  const task = execution ? projection.tasks[execution.taskId]?.label : null;
+  const args =
+    call.kind === 'tool'
+      ? events.find(
+          (event): event is Extract<RunEvent, { type: 'tool.requested' }> =>
+            event.type === 'tool.requested' &&
+            event.payload.toolCallId === call.callId &&
+            event.payload.executionId === call.executionId,
+        )?.payload.validatedArgs
+      : undefined;
+  const model = call.kind === 'model' ? projection.modelCalls[call.callId] : undefined;
+  const tool = call.kind === 'tool' ? projection.toolCalls[call.callId] : undefined;
+  const reported =
+    model?.executionId === call.executionId && model.certainty === 'reported' ? model.usage : null;
+  const showTokens = (value: number | null | undefined) =>
+    value == null ? t('notReported') : format.number(value);
+  const end = trace?.endMs ?? 0;
+  const started = positionTime(call.startMs);
+  const finished = positionTime(call.endMs);
+  const status =
+    tool?.executionId === call.executionId &&
+    tool.effectId &&
+    projection.effects[tool.effectId]?.outcome === 'cancelled'
+      ? 'cancelled'
+      : model?.executionId === call.executionId && model.interrupted
+        ? 'interrupted'
+        : call.failed
+          ? 'failed'
+          : 'succeeded';
+  const StatusIcon = status === 'failed' ? CircleAlert : status === 'succeeded' ? Check : Ban;
+  return (
+    <section
+      data-testid="trace-call"
+      data-trace-call-detail={call.callId}
+      className="grid min-w-0 gap-4"
+    >
+      <div className="grid min-w-0 gap-1">
+        <div className="flex items-start justify-between gap-2 text-caption">
+          <span className="inline-flex min-w-0 items-center gap-2 text-muted-foreground">
+            <span
+              aria-hidden="true"
+              className="size-2 shrink-0 rounded-sm"
+              style={{ backgroundColor: color }}
+            />
+            <span className="break-words">{nodeName}</span>
+          </span>
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1',
+              status === 'failed' ? 'text-danger' : 'text-muted-foreground',
+            )}
+          >
+            <StatusIcon className="size-3" aria-hidden="true" />
+            {presence(status)}
+          </span>
+        </div>
+        {task && task !== nodeName ? (
+          <p className="pl-4 text-caption text-muted-foreground">{task}</p>
+        ) : null}
+      </div>
+      {failure}
+      <dl className="grid grid-cols-2 gap-3">
+        <Fact name={t('call.duration')} value={spanText(call.durationMs)} />
+        <Fact name={t('call.started')} value={started} />
+      </dl>
+      {trace && end > 0 && trace.steps.some((step) => step.executionId === call.executionId) ? (
+        <figure data-trace-position className="grid gap-2">
+          <figcaption className="flex justify-between gap-2 text-caption text-muted-foreground">
+            <span>{t('axis')}</span>
+            <span className="tabular-nums">
+              {started === finished ? started : `${started} – ${finished}`}
+            </span>
+          </figcaption>
+          <div aria-hidden="true" className="max-h-36 space-y-1.5 overflow-y-auto px-px py-1">
+            {trace.steps.map((step) => (
+              <div key={step.executionId} className="flex h-2 items-center gap-2">
+                <span
+                  className="size-1.5 shrink-0 rounded-sm"
+                  style={{ backgroundColor: colorOf(step.nodeId) }}
+                />
+                <div className="relative h-1 min-w-0 flex-1 rounded-sm bg-muted">
+                  {step.calls.map((item) => {
+                    const selected =
+                      item.callId === call.callId &&
+                      item.kind === call.kind &&
+                      step.executionId === call.executionId;
+                    return (
+                      <span
+                        key={`${item.kind}:${item.callId}`}
+                        className={cn(
+                          'absolute top-1/2 min-w-px -translate-y-1/2 rounded-sm',
+                          selected ? 'z-1 h-2 ring-1 ring-foreground' : 'h-1 opacity-40',
+                        )}
+                        style={{
+                          left: `${100 * Math.min(1, Math.max(0, item.startMs / end))}%`,
+                          width: `${100 * Math.min(1, Math.max(0, item.endMs - item.startMs) / end)}%`,
+                          backgroundColor: colorOf(step.nodeId),
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </figure>
+      ) : null}
+      {call.kind === 'model' ? (
+        <dl data-trace-tokens className="grid grid-cols-3 gap-2">
+          <Fact name={t('input')} value={showTokens(reported?.inputTokens)} />
+          <Fact name={t('cached')} value={showTokens(reported?.cachedInputTokens)} />
+          <Fact name={t('output')} value={showTokens(reported?.outputTokens)} />
+        </dl>
+      ) : null}
+      {args && Object.keys(args).length ? (
+        <section data-trace-input className="grid min-w-0 gap-1.5">
+          <h3 className="text-caption font-medium text-muted-foreground">{tools('arguments')}</h3>
+          <Excerpt text={recordedText(args)} />
+        </section>
+      ) : null}
+      {changes ? (
+        <Button variant="secondary" className="justify-self-start" onClick={changes.open}>
+          {changes.name}
+        </Button>
+      ) : null}
+      {output ? (
+        <section data-trace-output className="grid min-w-0 gap-1.5">
+          <h3 className="text-caption font-medium text-muted-foreground">{tools('result')}</h3>
+          {output.readable && output.text !== undefined ? <Excerpt text={output.text} /> : null}
+          {output.readable ? (
+            <Button variant="tertiary" className="justify-self-start" onClick={output.open}>
+              {outputLink('openOutput')}
+            </Button>
+          ) : (
+            <p className="text-caption text-muted-foreground">{artifact('unavailable')}</p>
+          )}
+        </section>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onClick={onOpenExecution}>
+          {t('call.openExecution')}
+        </Button>
+        {onOpenRecord ? (
+          <Button variant="tertiary" onClick={onOpenRecord}>
+            {t('call.openRecord')}
+          </Button>
+        ) : null}
+      </div>
+    </section>
+  );
+}

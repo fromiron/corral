@@ -52,6 +52,7 @@ export interface RunTrace {
   originMs: number;
   endMs: number;
   steps: TraceStep[];
+  failures: { count: number; first: TraceCall } | null;
 }
 
 type TraceProjection = Pick<RunProjection, 'executions' | 'tasks' | 'toolCalls' | 'effects'>;
@@ -113,10 +114,10 @@ export function runTrace(
   if (!first || !last) return null;
   const originMs = Date.parse(first.recordedAt);
   const offset = (at: string) => Date.parse(at) - originMs;
-  const ended = new Map<string, string>();
+  const ended = new Map<string, RunEvent>();
   for (const event of events) {
-    if (event.type === 'tool.finished') ended.set(event.payload.toolCallId, event.eventId);
-    else if (event.type === 'model.finished') ended.set(event.payload.modelCallId, event.eventId);
+    if (event.type === 'tool.finished') ended.set(event.payload.toolCallId, event);
+    else if (event.type === 'model.finished') ended.set(event.payload.modelCallId, event);
   }
   const failedTool = (callId: string) => {
     const call = projection.toolCalls[callId];
@@ -136,6 +137,9 @@ export function runTrace(
     children.set(parent, [...(children.get(parent) ?? []), row]);
   }
   const steps: TraceStep[] = [];
+  let firstFailed: TraceCall | null = null;
+  let firstFailureSeq = Infinity;
+  let failedCount = 0;
   const visit = (parent: string | null, depth: number) => {
     for (const row of children.get(parent) ?? []) {
       const spans: TraceSpan[] = [];
@@ -157,10 +161,19 @@ export function runTrace(
             endMs: offset(call.endedAt),
             durationMs: call.durationMs,
             failed: call.kind === 'tool' && failedTool(call.callId),
-            eventId: ended.get(call.callId) ?? null,
+            eventId: ended.get(call.callId)?.eventId ?? null,
           }),
         )
         .sort((a, b) => a.startMs - b.startMs);
+      const failures = calls.filter((call) => call.failed);
+      failedCount += failures.length;
+      for (const call of failures) {
+        const seq = ended.get(call.callId)?.runSeq;
+        if (seq !== undefined && seq < firstFailureSeq) {
+          firstFailureSeq = seq;
+          firstFailed = call;
+        }
+      }
       steps.push({
         executionId: row.executionId,
         nodeId: row.nodeId,
@@ -175,7 +188,7 @@ export function runTrace(
         endMs: offset(row.endedAt),
         spans,
         calls,
-        failedCalls: calls.filter((call) => call.failed).length,
+        failedCalls: failures.length,
         error: projection.executions[row.executionId]?.error ?? null,
         waits: closedWaits(row),
         repeatedWaitRequests: repeats.get(row.executionId) ?? 0,
@@ -184,7 +197,12 @@ export function runTrace(
     }
   };
   visit(null, 0);
-  return { originMs, endMs: offset(last.recordedAt), steps };
+  return {
+    originMs,
+    endMs: offset(last.recordedAt),
+    steps,
+    failures: firstFailed ? { count: failedCount, first: firstFailed } : null,
+  };
 }
 
 export interface AgentContext {

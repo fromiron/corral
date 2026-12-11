@@ -57,6 +57,7 @@ function trace(calls: TraceCall[]): RunTrace {
   return {
     originMs: ORIGIN,
     endMs: 5000,
+    failures: null,
     steps: [
       {
         executionId: 'first',

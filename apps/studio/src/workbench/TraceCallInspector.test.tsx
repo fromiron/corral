@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+import type { RunEvent } from '@corral/contracts';
+import { emptyProjection, type RunProjection } from '@corral/core';
+import type { TraceCall } from '@corral/react';
+import { linearCorral } from '@corral/testkit';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { TraceCallInspector, traceCallVisibleAt } from './TraceCallInspector.tsx';
+
+const call: TraceCall = {
+  callId: 'a',
+  executionId: 'e',
+  kind: 'tool',
+  name: 'read_file',
+  failed: false,
+  startMs: 1000,
+  endMs: 1250,
+  durationMs: 250,
+  eventId: 'end',
+};
+const event = (seq: number, executionId: string, filepath: string): RunEvent =>
+  ({
+    runId: 'run',
+    runSeq: seq,
+    eventId: `evt${seq}`,
+    type: 'tool.requested',
+    recordedAt: new Date(1000 + seq).toISOString(),
+    payload: { executionId, toolCallId: 'a', name: 'read_file', validatedArgs: { path: filepath } },
+  }) as unknown as RunEvent;
+const proj = (props: object = {}) => ({ ...emptyProjection('run'), ...props }) as RunProjection;
+const tools = proj({
+  toolCalls: {
+    a: {
+      toolCallId: 'a',
+      executionId: 'e',
+      name: 'read_file',
+      phase: 'finished',
+      resultRef: 'result_a',
+    },
+  },
+});
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const fn of cleanup.splice(0)) fn();
+});
+function show(
+  data: {
+    projection?: RunProjection;
+    call?: TraceCall;
+    events?: RunEvent[];
+    output?: { readable: boolean; text?: string; open: () => void };
+  } = {},
+) {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  act(() =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <TraceCallInspector
+          call={data.call ?? call}
+          projection={data.projection ?? tools}
+          definition={linearCorral(['lead'])}
+          events={data.events ?? []}
+          output={data.output ?? null}
+          onOpenExecution={() => {}}
+          onOpenRecord={() => {}}
+          changes={null}
+        />
+      </IntlProvider>,
+    ),
+  );
+  cleanup.push(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+  return container;
+}
+it('shows only the matched recorded arguments and the retained result of this call', () => {
+  const open = vi.fn();
+  const el = show({
+    events: [event(1, 'not-selected', 'wrong.txt'), event(2, 'e', 'src/selected.ts')],
+    output: { readable: true, text: 'matched output', open },
+  });
+  expect(el.querySelector('[data-trace-input]')?.textContent).toContain('src/selected.ts');
+  expect(el.textContent).not.toContain('wrong.txt');
+  expect(el.querySelector('[data-trace-output]')?.textContent).toContain('matched output');
+  act(() => el.querySelector<HTMLButtonElement>('[data-trace-output] button')?.click());
+  expect(open).toHaveBeenCalledOnce();
+});
+it('does not reveal cached text when the result is no longer readable', () => {
+  const el = show({ output: { readable: false, text: 'old retained bytes', open: vi.fn() } });
+  expect(el.textContent).not.toContain('old retained bytes');
+  expect(el.querySelector('[data-trace-output] button')).toBeNull();
+});
+it('does not turn estimated model token counts into reported numbers', () => {
+  const model = proj({
+    modelCalls: {
+      a: {
+        modelCallId: 'a',
+        executionId: 'e',
+        certainty: 'estimated',
+        usage: { inputTokens: 19823, outputTokens: 65, cachedInputTokens: 0 },
+        inputArtifactVersionIds: [],
+      },
+    },
+  });
+  const el = show({ projection: model, call: { ...call, kind: 'model', name: null } });
+  expect(el.querySelector('[data-trace-tokens]')?.textContent).not.toContain('19,823');
+  expect(el.querySelector('[data-trace-tokens]')?.textContent).toContain('Not reported');
+});
+it('reports a measured token zero distinctly from an unreported model field', () => {
+  const model = proj({
+    modelCalls: {
+      a: {
+        modelCallId: 'a',
+        executionId: 'e',
+        certainty: 'reported',
+        usage: { inputTokens: 9, outputTokens: 0 },
+        inputArtifactVersionIds: [],
+      },
+    },
+  });
+  const el = show({ projection: model, call: { ...call, kind: 'model', name: null } });
+  expect(el.querySelector('[data-trace-tokens]')?.textContent).toMatch(
+    /Input9CachedNot reportedOutput0/,
+  );
+});
+
+it('does not carry the selected call into Replay before its own recorded finish', () => {
+  const earlier = event(1, 'e', 'src/selected.ts');
+  const finish = {
+    ...earlier,
+    type: 'tool.finished',
+    eventId: 'end',
+    payload: { executionId: 'e', toolCallId: 'a', resultRef: null, error: null },
+  } as RunEvent;
+  expect(traceCallVisibleAt(call, [earlier])).toBe(false);
+  expect(
+    traceCallVisibleAt(call, [
+      earlier,
+      { ...finish, payload: { ...finish.payload, executionId: 'other' } } as RunEvent,
+    ]),
+  ).toBe(false);
+  expect(traceCallVisibleAt(call, [earlier, finish])).toBe(true);
+});
+
+it('shows both actual boundaries of a ten millisecond call across the next second', () => {
+  const record = (type: string, payload: object, ms: number) =>
+    ({
+      eventId: `evt_${ms}`,
+      runId: 'run',
+      runSeq: ms + 1,
+      recordedAt: new Date(ms).toISOString(),
+      type,
+      payload,
+    }) as unknown as RunEvent;
+  const el = show({
+    call: { ...call, startMs: 5995, endMs: 6005, durationMs: 10 },
+    events: [
+      record(
+        'execution.created',
+        { executionId: 'e', nodeId: 'lead', taskId: 'task_e', attemptNo: 1, iterationId: null },
+        0,
+      ),
+      record('tool.started', { executionId: 'e', toolCallId: 'a' }, 5995),
+      record('tool.finished', { executionId: 'e', toolCallId: 'a' }, 6005),
+      record('execution.settled', { executionId: 'e', outcome: 'succeeded' }, 7000),
+    ],
+  });
+  expect(el.querySelector('dl')?.textContent).toContain('Started0:05.995');
+  expect(el.querySelector('[data-trace-position] figcaption')?.textContent).toContain(
+    '0:05.995 – 0:06.005',
+  );
+});
+
+it('does not label a tool cancelled with its execution as completed', () => {
+  const cancelled = proj({
+    toolCalls: { a: { ...tools.toolCalls.a, phase: 'failed', effectId: 'effect_a' } },
+    effects: { effect_a: { outcome: 'cancelled' } },
+  });
+  const el = show({ projection: cancelled });
+  expect(el.textContent).toContain('Cancelled');
+  expect(el.textContent).not.toContain('Completed');
+});
+
+it('does not label an interrupted model response as completed', () => {
+  const interrupted = proj({
+    modelCalls: { a: { modelCallId: 'a', executionId: 'e', interrupted: true } },
+  });
+  const el = show({ projection: interrupted, call: { ...call, kind: 'model' } });
+  expect(el.textContent).toContain('Interrupted');
+  expect(el.textContent).not.toContain('Completed');
+});

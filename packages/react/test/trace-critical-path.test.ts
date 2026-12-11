@@ -1,6 +1,6 @@
 import type { EventPayload, ExecutionStatus, RunEvent, WaitingOn } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
-import { criticalPath } from '../src/run/critical-path.ts';
+import { criticalPath, traceTiming } from '../src/run/critical-path.ts';
 
 const origin = Date.parse('2026-01-01T00:00:00.000Z');
 const at = (ms: number) => new Date(origin + ms).toISOString();
@@ -129,6 +129,112 @@ describe('observed critical path', () => {
       executionIds: ['parent', 'slow', 'parent'],
       durationMs: 110,
     });
+  });
+
+  it('shows only observed forks and confirms joins at resumption, not at a sibling’s finish', () => {
+    const { events, create, start, state, end } = history();
+    create('parent', 0);
+    start('parent', 0);
+    create('a', 10, { parentExecutionId: 'parent' });
+    create('b', 20, { parentExecutionId: 'parent' });
+    create('unrelated', 20);
+    state('parent', 'active', 'waiting_children', 30, {
+      kind: 'children',
+      targetIds: ['a', 'task_b', 'a'],
+      since: at(30),
+      deadline: null,
+      reasonCode: 'awaiting_delegated_tasks',
+      required: true,
+    });
+    end('unrelated', 45);
+    end('a', 50);
+    end('b', 65);
+    const forks = [
+      { kind: 'fork', from: 'parent', to: 'a', fromAt: origin + 10, toAt: origin + 10 },
+      { kind: 'fork', from: 'parent', to: 'b', fromAt: origin + 20, toAt: origin + 20 },
+    ];
+    expect(traceTiming(events).edges).toEqual(forks);
+    state('parent', 'waiting_children', 'active', 70);
+    expect(traceTiming(events).edges).toEqual([
+      ...forks,
+      {
+        kind: 'join',
+        from: 'a',
+        to: 'parent',
+        fromAt: origin + 50,
+        toAt: origin + 70,
+        resumeSeq: events.at(-1)?.runSeq,
+      },
+      {
+        kind: 'join',
+        from: 'b',
+        to: 'parent',
+        fromAt: origin + 65,
+        toAt: origin + 70,
+        resumeSeq: events.at(-1)?.runSeq,
+      },
+    ]);
+  });
+
+  it('joins three named results at resume even when the last execution settles afterwards', () => {
+    const { events, create, start, state, end, record } = history();
+    create('parent', 0);
+    start('parent', 0);
+    for (const id of ['a', 'b', 'c']) create(id, 10, { parentExecutionId: 'parent' });
+    state('parent', 'active', 'waiting_children', 20, {
+      kind: 'children',
+      targetIds: ['a', 'b', 'c'],
+      since: at(20),
+      deadline: null,
+      reasonCode: 'awaiting_delegated_tasks',
+      required: true,
+    });
+    end('a', 30);
+    end('b', 40);
+    record('task.submitted', 50, { taskId: 'task_c', artifactVersionIds: ['result_c'] });
+    const premature = [...events];
+    record('task.completed', 51, { taskId: 'task_c', completionEvidence: 'output accepted' });
+    state('parent', 'waiting_children', 'active', 52);
+    const resume = events.at(-1) as RunEvent;
+    expect(
+      traceTiming([...premature, resume]).edges.filter((edge) => edge.kind === 'join'),
+    ).toEqual([]);
+    const links = traceTiming(events).edges.filter((edge) => edge.kind === 'join');
+    expect(links.map((edge) => [edge.from, edge.fromAt, edge.toAt])).toEqual([
+      ['a', origin + 30, origin + 52],
+      ['b', origin + 40, origin + 52],
+      ['c', origin + 51, origin + 52],
+    ]);
+    end('c', 55);
+    expect(traceTiming(events).edges.filter((edge) => edge.kind === 'join')).toEqual(links);
+  });
+
+  it('does not claim a join for a missing, foreign, still-running or optional target', () => {
+    for (const [targets, required] of [
+      [['a', 'missing'], true],
+      [['a', 'foreign'], true],
+      [['a', 'open'], true],
+      [['a'], false],
+    ] as const) {
+      const { events, create, start, state, end } = history();
+      create('parent', 0);
+      start('parent', 0);
+      create('a', 10, { parentExecutionId: 'parent' });
+      create('open', 10, { parentExecutionId: 'parent' });
+      create('foreign', 10);
+      state('parent', 'active', 'waiting_children', 15, {
+        kind: 'children',
+        targetIds: [...targets],
+        since: at(15),
+        deadline: null,
+        reasonCode: 'awaiting_delegated_tasks',
+        required,
+      });
+      end('a', 20);
+      end('foreign', 20);
+      state('parent', 'waiting_children', 'active', 25);
+      expect(traceTiming(events).edges.filter((edge) => edge.kind === 'join')).toEqual([]);
+    }
   });
 
   it('omits the path when the prefix contains no timed dependency evidence', () => {

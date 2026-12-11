@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { emptyProjection, type RunProjection } from '@corral/core';
+import { linearCorral } from '@corral/testkit';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { IntlProvider } from 'use-intl';
+import { expect, it } from 'vitest';
+import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { TraceContext, TraceUsage } from './TraceTelemetry.tsx';
+
+const definition = linearCorral(['lead', 'writer']);
+function render(content: ReactNode) {
+  const host = document.createElement('div');
+  host.innerHTML = renderToStaticMarkup(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      {content}
+    </IntlProvider>,
+  );
+  return host;
+}
+const call = (output: number | null) =>
+  ({
+    modelCallId: 'request',
+    executionId: 'outside',
+    contextSnapshotId: 'snapshot',
+    profile: 'test',
+    configRevision: 0,
+    directiveIds: [],
+    inputArtifactVersionIds: [],
+    finished: true,
+    usage:
+      output === null
+        ? null
+        : { inputTokens: 0, cachedInputTokens: 0, outputTokens: output, reasoningTokens: null },
+    rawUsage: null,
+    certainty: output === null ? 'unknown' : 'reported',
+  }) satisfies RunProjection['modelCalls'][string];
+function usage(projection: RunProjection) {
+  return render(
+    <TraceUsage
+      projection={projection}
+      definition={definition}
+      trace={null}
+      onOpenUsage={() => {}}
+    />,
+  );
+}
+
+it('names roles but says missing context once instead of drawing repeated empty meters', () => {
+  const host = render(
+    <TraceContext
+      definition={definition}
+      rows={['lead', 'writer'].map((nodeId) => ({
+        nodeId,
+        tokens: null,
+        measured: false,
+        window: 200000,
+      }))}
+    />,
+  );
+  expect(host.querySelectorAll('[data-trace-context]')).toHaveLength(2);
+  expect(host.textContent?.match(/Not recorded/g)).toHaveLength(1);
+  expect(host.querySelector('[role=progressbar]')).toBeNull();
+});
+
+it('uses measured and estimated context only with the recorded per-role window', () => {
+  const host = render(
+    <TraceContext
+      definition={definition}
+      rows={[
+        { nodeId: 'lead', tokens: 100, measured: false, window: 1000 },
+        { nodeId: 'writer', tokens: 0, measured: true, window: null },
+      ]}
+    />,
+  );
+  expect(
+    host
+      .querySelector('[data-trace-context="lead"] [role=progressbar]')
+      ?.getAttribute('aria-valuenow'),
+  ).toBe('10');
+  expect(host.querySelector('[data-trace-context="lead"]')?.textContent).toContain('~100');
+  expect(host.querySelector('[data-trace-context="writer"] [role=progressbar]')).toBeNull();
+  expect(host.querySelector('[data-trace-context="writer"]')?.textContent).toContain('0 tokens');
+});
+
+it('preserves missing output reports versus a genuine reported zero', () => {
+  const projection = emptyProjection('run');
+  const unknown = usage({ ...projection, modelCalls: { request: call(null) } });
+  const zero = usage({ ...projection, modelCalls: { request: call(0) } });
+  expect(unknown.querySelector('[data-trace-usage="output"] dd')?.textContent).toBe('Not reported');
+  expect(zero.querySelector('[data-trace-usage="output"] dd')?.textContent).toBe('0');
+  expect(unknown.querySelector('[data-trace-usage-agent]')?.textContent).not.toMatch(/\b0\b/);
+});
+
+it('marks simulation without representing unobserved provider metrics as numeric readouts', () => {
+  const projection = emptyProjection('run');
+  const host = usage({ ...projection, mode: 'mock', modelCalls: { request: call(0) } });
+  expect(host.querySelector('[data-testid="trace-provider-metrics"]')?.textContent).toContain(
+    messages.TraceProviderUsage.simulation,
+  );
+  expect(host.querySelector('[data-testid="trace-provider-metrics"] dl')).toBeNull();
+});

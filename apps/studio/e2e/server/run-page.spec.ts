@@ -127,6 +127,53 @@ async function showGraph(page: import('@playwright/test').Page) {
   await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
 }
 
+test('delegated work keeps its recorded title in both narrow timeline views', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { runId } = await startRun(page, corral);
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+    .toBe('succeeded');
+  await corral.open(`/runs/${runId}`);
+  await page
+    .getByRole('group', { name: 'Workspace' })
+    .getByRole('button', { name: 'Trace', exact: true })
+    .click();
+  const views = page.getByRole('tablist', { name: 'Run views', exact: true });
+  const titles = ['Sources for part 1', 'Sources for part 2'] as const;
+  for (const title of titles) {
+    await expect(
+      page.getByRole('button', { name: new RegExp(`Research Helper ${title}`) }),
+    ).toBeVisible();
+  }
+  await views.getByRole('tab', { name: 'Timeline', exact: true }).click();
+  const helper = page.getByRole('list', { name: 'Research Helper', exact: true });
+  const first = helper.getByRole('button', { name: /Sources for part 1/ });
+  const second = helper.getByRole('button', { name: /Sources for part 2/ });
+  await expect(first).toContainText(titles[0]);
+  await expect(second).toContainText(titles[1]);
+  await first.focus();
+  await page.keyboard.press('Tab');
+  await expect(second).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(first).toBeFocused();
+  await page.getByRole('tab', { name: 'By task', exact: true }).click();
+  const board = page.getByRole('list', { name: 'Time per task', exact: true });
+  for (const title of titles) {
+    const row = board.getByRole('listitem').filter({ hasText: title });
+    await expect(row).toBeVisible();
+    const button = row.getByRole('button', { name: new RegExp(title) });
+    await button.focus();
+    await expect(button).toBeFocused();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  expect(corral.errors).toEqual([]);
+});
+
 test.describe('observed preview control', () => {
   test.use({ replyDelayMs: 10_000, reducedMotion: 'reduce' });
 
@@ -747,6 +794,36 @@ test('a long multiline request keeps graph, events and run information reachable
   expect(corral.errors).toEqual([]);
 });
 
+test('Trace replay keeps the keyboard on playback and returns it to its launcher', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await finishedRun(page, corral);
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+  const monitor = page.getByTestId('run-monitor');
+  const replay = monitor.getByRole('button', { name: 'Replay run', exact: true });
+  const controls = monitor.getByTestId('run-time-point');
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await replay.focus();
+    await page.keyboard.press('Enter');
+    await expect(monitor.getByTestId('run-time-point-at')).toContainText('Event 0 of');
+    await expect(controls.getByRole('button', { name: 'Play replay' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(controls.getByRole('button', { name: 'Next step' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(controls.getByRole('button', { name: 'Back to live' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(controls).toHaveCount(0);
+    await expect(replay).toBeFocused();
+  }
+  expect(corral.errors).toEqual([]);
+});
+
 test('a view-point link opens the run as it stood then, selects no missing execution, and goes back to live', async ({
   page,
   corral,
@@ -756,6 +833,7 @@ test('a view-point link opens the run as it stood then, selects no missing execu
   const timePoint = page.getByTestId('run-time-point');
   await expect(timePoint).toBeVisible();
   await expect(page.getByTestId('run-time-point-at')).toContainText('Event 1 of');
+  await expect(timePoint.getByRole('button', { name: 'Play replay' })).not.toBeFocused();
   await expect(page).toHaveURL(/[?&]atSeq=1/);
   await expect(page).toHaveURL(/execution=exec_9999/);
   // Over the conversation the record says its state: the current one, not the view point's.

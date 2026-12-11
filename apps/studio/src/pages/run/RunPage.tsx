@@ -11,6 +11,7 @@ import {
   compileDefinition,
   forkResultsKept,
   forkSteps,
+  isTierBBody,
   pendingInteractions,
   type RunProjection,
 } from '@corral/core';
@@ -120,7 +121,7 @@ import { useRecoveryRecord } from '../../workbench/RunRecoveryRecord.tsx';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
-import { RunSummary, TraceCallDetail } from '../../workbench/RunSummary.tsx';
+import { RunSummary } from '../../workbench/RunSummary.tsx';
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
 import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
@@ -128,6 +129,11 @@ import { holderKind } from '../../workbench/refusal.ts';
 import { useRunEvidence } from '../../workbench/runEvidence.ts';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
+import {
+  TraceCallInspector,
+  traceCallVisibleAt,
+  traceOutputRef,
+} from '../../workbench/TraceCallInspector.tsx';
 import { TraceCompare } from '../../workbench/TraceCompare.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
@@ -428,7 +434,15 @@ function RunWorkspace({
   const [panel, setPanel] = useState<'closed' | 'selection' | 'approval' | 'run' | 'call'>(
     execution ? 'selection' : 'closed',
   );
-  const [call, setCall] = useState<TraceCall | null>(null);
+  const [pickedCall, setCall] = useState<TraceCall | null>(null);
+  const call =
+    pickedCall && (!past || traceCallVisibleAt(pickedCall, shownEvents)) ? pickedCall : null;
+  const outputRef = traceOutputRef(shown, call);
+  const readableOutput = (id: string) =>
+    !(releasedAt && isTierBBody(id)) && canReadArtifactBody(projection, id, events);
+  const outputText = useStore(session, (state) =>
+    outputRef ? state.artifactTexts[outputRef] : undefined,
+  );
   const [steeringId, setSteeringId] = useState<string | null>(null);
   const [steeringOpen, setSteeringOpen] = useState(false);
   if (search.event !== addressedEvent) {
@@ -455,6 +469,10 @@ function RunWorkspace({
           search: { scope: 'call', runId, toolCallId },
         })
     : undefined;
+  const changeCount =
+    call?.kind === 'tool' && openCall && !past
+      ? callChanges(shown?.toolCalls[call.callId], evidence)
+      : 0;
   const openRecord = (eventId: string) =>
     setSearch({
       event: eventId,
@@ -472,6 +490,7 @@ function RunWorkspace({
   const [infoOpen, setInfoOpen] = useState<string[]>([]);
   const observation = useTranslations('Observation');
   const trigger = useRef<HTMLElement | null>(null);
+  const replayFocus = useRef<'entering' | 'inside' | 'returning' | null>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const response = useRef<HTMLDivElement>(null);
   const detailPane = useRef<HTMLElement>(null);
@@ -533,6 +552,7 @@ function RunWorkspace({
     !documentOpen &&
     !steeringOpen &&
     panel !== 'closed' &&
+    (panel !== 'call' || call !== null) &&
     (panel !== 'approval' || (responding && !operable));
   // The response area beside the run is on screen: it is the one way to respond there, so the
   // header's state names the wait without a second Respond.
@@ -695,6 +715,12 @@ function RunWorkspace({
     rememberTrigger(origin);
     setSteeringOpen(false);
     setCall(chosen);
+    const resultRef = traceOutputRef(shown, chosen);
+    if (resultRef && readableOutput(resultRef) && !shown?.artifacts[resultRef]?.media)
+      void session
+        .getState()
+        .loadArtifact(resultRef)
+        .catch(() => undefined);
     setPanel('call');
     requestAnimationFrame(() => detailPane.current?.focus({ preventScroll: true }));
   };
@@ -865,7 +891,16 @@ function RunWorkspace({
           history={past.history}
           active={tabSelected}
           onMove={(atSeq) => setSearch({ atSeq }, { replace: true })}
-          onLive={() => setSearch({ atSeq: undefined })}
+          playRef={(button) => {
+            if (button && replayFocus.current === 'entering') {
+              replayFocus.current = 'inside';
+              button.focus();
+            }
+          }}
+          onLive={() => {
+            replayFocus.current = trace && replayFocus.current === 'inside' ? 'returning' : null;
+            setSearch({ atSeq: undefined });
+          }}
         />
       ) : null}
       <div ref={body} className="flex min-h-0 flex-1">
@@ -948,6 +983,7 @@ function RunWorkspace({
                             prices={prices}
                             selectedExecution={execution}
                             onSelectExecution={chooseExecution}
+                            onSelectCall={chooseCall}
                             onOpenUsage={() => openInfo('usage')}
                           >
                             <RunResultVersions
@@ -976,7 +1012,15 @@ function RunWorkspace({
                         <Button
                           variant="tertiary"
                           leadingIcon={Play}
-                          onClick={() => setSearch({ atSeq: 0, event: undefined })}
+                          ref={(button) => {
+                            if (!button || replayFocus.current === 'entering') return;
+                            if (replayFocus.current === 'returning') button.focus();
+                            replayFocus.current = null;
+                          }}
+                          onClick={() => {
+                            replayFocus.current = 'entering';
+                            setSearch({ atSeq: 0, event: undefined });
+                          }}
                         >
                           {m('timePoint.replay')}
                         </Button>
@@ -1472,10 +1516,30 @@ function RunWorkspace({
                   </Tabs>
                 ) : null}
                 {panel === 'call' && call && shown ? (
-                  <TraceCallDetail
+                  <TraceCallInspector
                     call={call}
                     projection={shown}
+                    events={shownEvents}
                     definition={definition}
+                    output={
+                      outputRef
+                        ? {
+                            readable: readableOutput(outputRef),
+                            ...(outputText === undefined || shown.artifacts[outputRef]?.media
+                              ? {}
+                              : { text: outputText }),
+                            open: () => openArtifact(outputRef),
+                          }
+                        : null
+                    }
+                    changes={
+                      changeCount && openCall
+                        ? {
+                            name: observation('changed', { count: changeCount }),
+                            open: () => openCall(call.callId),
+                          }
+                        : null
+                    }
                     onOpenExecution={() => chooseExecution(call.executionId)}
                     onOpenRecord={
                       call.eventId ? () => openRecord(call.eventId as string) : undefined

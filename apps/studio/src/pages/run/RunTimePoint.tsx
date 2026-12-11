@@ -1,7 +1,7 @@
 import { historyStops, type RunHistory, type RunSessionStore } from '@corral/react';
 import { Button, formatClock } from '@corral/react/components';
 import { ChevronLeft, ChevronRight, History, Pause, Play } from '@corral/react/icons';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { type Ref, useEffect, useEffectEvent, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
@@ -13,6 +13,7 @@ export function RunTimePoint({
   atSeq,
   history,
   active,
+  playRef,
   onMove,
   onLive,
 }: {
@@ -20,6 +21,7 @@ export function RunTimePoint({
   atSeq: number;
   history: RunHistory;
   active: boolean;
+  playRef: Ref<HTMLButtonElement>;
   onMove: (seq: number) => void;
   onLive: () => void;
 }) {
@@ -93,6 +95,7 @@ export function RunTimePoint({
         <Button
           variant="ghost"
           size="icon-compact"
+          ref={playRef}
           aria-label={t(playback ? 'timePoint.pause' : 'timePoint.play')}
           title={t(playback ? 'timePoint.pause' : 'timePoint.play')}
           disabled={!playback && !canPlay}

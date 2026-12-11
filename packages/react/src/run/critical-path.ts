@@ -6,6 +6,20 @@ export interface CriticalPath {
   durationMs: number;
 }
 
+export interface TraceEdge {
+  kind: 'fork' | 'join';
+  resumeSeq?: number;
+  from: string;
+  to: string;
+  fromAt: number;
+  toAt: number;
+}
+
+export interface TraceTiming {
+  critical: CriticalPath | null;
+  edges: TraceEdge[];
+}
+
 interface Trail {
   executionId: string;
   previous: Trail | null;
@@ -28,6 +42,7 @@ interface Lane {
   status: ExecutionStatus;
   point: Point;
   settled?: Point | undefined;
+  resultAt?: number;
   children: readonly string[];
 }
 
@@ -74,7 +89,8 @@ function dependOn(lane: Lane, from: Point | undefined): void {
   };
 }
 
-export function criticalPath(events: readonly RunEvent[]): CriticalPath | null {
+export function traceTiming(events: readonly RunEvent[]): TraceTiming {
+  const edges: TraceEdge[] = [];
   const lanes = new Map<string, Lane>();
   const taskLanes = new Map<string, Lane>();
   const taskDependencies = new Map<string, string[]>();
@@ -106,7 +122,10 @@ export function criticalPath(events: readonly RunEvent[]): CriticalPath | null {
         const lane = taskLanes.get(taskId);
         if (!lane) break;
         const point = recordedPoint(lane, time);
-        if (point) completedTasks.set(taskId, point);
+        if (point) {
+          completedTasks.set(taskId, point);
+          if (!event.executionId || event.executionId === lane.executionId) lane.resultAt ??= time;
+        }
         longest = consider(point);
         break;
       }
@@ -126,7 +145,18 @@ export function criticalPath(events: readonly RunEvent[]): CriticalPath | null {
           children: [],
         };
         const parent = parentExecutionId ? lanes.get(parentExecutionId) : undefined;
-        if (parent) dependOn(lane, recordedPoint(parent, time));
+        if (parent) {
+          const point = recordedPoint(parent, time);
+          dependOn(lane, point);
+          if (point && !TERMINAL_EXECUTION_STATUSES.has(parent.status))
+            edges.push({
+              kind: 'fork',
+              from: parent.executionId,
+              to: executionId,
+              fromAt: time,
+              toAt: time,
+            });
+        }
         const previous = previousExecutionId ? lanes.get(previousExecutionId) : undefined;
         dependOn(lane, previous?.settled);
         for (const task of taskDependencies.get(taskId) ?? [])
@@ -144,7 +174,9 @@ export function criticalPath(events: readonly RunEvent[]): CriticalPath | null {
         if (!lane || TERMINAL_EXECUTION_STATUSES.has(lane.status)) break;
         const point = recordedPoint(lane, time);
         if (point && to === 'active' && lane.status === 'waiting_children') {
-          const targets = lane.children.map((id) => lanes.get(id) ?? taskLanes.get(id));
+          const targets = [
+            ...new Set(lane.children.map((id) => lanes.get(id) ?? taskLanes.get(id))),
+          ];
           if (
             targets.every(
               (target) =>
@@ -152,6 +184,22 @@ export function criticalPath(events: readonly RunEvent[]): CriticalPath | null {
             )
           ) {
             for (const target of targets) dependOn(lane, target?.settled);
+          }
+          const landed = targets.flatMap((target) => {
+            const at = target?.resultAt ?? target?.settled?.time;
+            return target?.parentId === executionId && at !== undefined && at <= time
+              ? [{ from: target.executionId, fromAt: at }]
+              : [];
+          });
+          if (landed.length === targets.length) {
+            for (const source of landed)
+              edges.push({
+                kind: 'join',
+                ...source,
+                to: executionId,
+                toAt: time,
+                resumeSeq: event.runSeq,
+              });
           }
         }
         lane.status = to;
@@ -216,9 +264,16 @@ export function criticalPath(events: readonly RunEvent[]): CriticalPath | null {
     }
   }
 
-  if (!longest || longest.durationMs === 0) return null;
+  if (!longest || longest.durationMs === 0) return { critical: null, edges };
   const executionIds: string[] = [];
   for (let trail: Trail | null = longest.trail; trail; trail = trail.previous)
     executionIds.push(trail.executionId);
-  return { executionIds: executionIds.reverse(), durationMs: longest.durationMs };
+  return {
+    critical: { executionIds: executionIds.reverse(), durationMs: longest.durationMs },
+    edges,
+  };
+}
+
+export function criticalPath(events: readonly RunEvent[]): CriticalPath | null {
+  return traceTiming(events).critical;
 }
