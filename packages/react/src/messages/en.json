@@ -206,7 +206,8 @@
     "stateSimulated": "Simulated",
     "stateNoModel": "No model",
     "openModelSettings": "No model: open model settings",
-    "leaveDemo": "Demo: back to the workspace"
+    "leaveDemo": "Demo: back to the workspace",
+    "chooseConversationProject": "Choose a project for a new conversation"
   },
   "Canvas": {
     "ports": {
@@ -2230,6 +2231,8 @@
     "outputs": "Outputs",
     "showDiff": "Show differences",
     "sideBySide": "Side by side",
+    "evidenceReadFailed": "Couldn’t read the run evidence.",
+    "pendingResult": "Available when the run finishes",
     "noOutput": "No output.",
     "notFound": "Run {runId} could not be found.",
     "choose": "Compare {count} runs",
@@ -2285,7 +2288,9 @@
       "inconclusive": "Inconclusive",
       "none": "Not checked"
     },
-    "checkLink": "{check}: {verdict}, open checks"
+    "checkLink": "{check}: {verdict}, open checks",
+    "chooseProject": "Choose a project",
+    "groupNotFound": "This attempt group could not be found."
   },
   "Results": {
     "submittedBy": "Submitted result · {author}",
@@ -8978,7 +8983,9 @@
       "start": "Start files",
       "definition": "Definition",
       "inputs": "Inputs"
-    }
+    },
+    "noFileDiff": "No file diff",
+    "noChecksRan": "No checks ran"
   },
   "CheckQueue": {
     "waiting": "Waiting",

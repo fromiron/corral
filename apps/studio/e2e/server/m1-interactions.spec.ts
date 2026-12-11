@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type {
   CompareLaunchRequest,
@@ -8,6 +9,7 @@ import type {
   RunEvidence,
   RunResultBundle,
 } from '@corral/contracts';
+import { ToolRefusal } from '@corral/core';
 import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { collaborationCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
@@ -469,7 +471,12 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
   const group = page.getByTestId('attempt-group');
   await expect(group.getByText('Model requests not observed', { exact: true })).toBeVisible();
   await group.getByRole('link', { name: 'Open comparison', exact: true }).click();
-  await expect(page).toHaveURL(comparisonAddress(ids));
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === '/compare' &&
+      url.searchParams.has('group') &&
+      url.searchParams.has('session'),
+  );
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(
     page.getByText(`Start files ${tree.slice(0, 7)} · Inputs`, { exact: true }),
@@ -493,6 +500,98 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
       .getByRole('region', { name: 'Outputs' })
       .getByText('ACP comparison answer.', { exact: true }),
   ).toBeVisible();
+});
+
+test('a saved comparison keeps the refused attempt and routes project actions by its runs', async ({
+  page,
+  corral,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await corral.open('/projects');
+  const createProject = async (name: string) =>
+    (await api<{ project: { projectId: string } }>(page, '/projects', 'POST', { name })).project
+      .projectId;
+  const createSession = async (projectId: string, title: string) =>
+    (await api<{ session: { sessionId: string } }>(page, '/sessions', 'POST', { projectId, title }))
+      .session.sessionId;
+  const a = await createProject('Inventory review');
+  const b = await createProject('Release planning');
+  const parent = await createSession(a, 'Review the inventory changes');
+  const reason = 'Workspace setup was refused.';
+  const refusal = mock.method(
+    corral.server.coordinator,
+    'startRun',
+    () => {
+      throw new ToolRefusal('CAPABILITY_DENIED', reason);
+    },
+    { times: 1 },
+  );
+  const launch = await api<CompareLaunchResult>(
+    page,
+    `/sessions/${parent}/compare-launch`,
+    'POST',
+    {
+      commandId: 'inventory_comparison',
+      prompt: 'Review the inventory changes.',
+      modelProfiles: ['model-a', 'model-a', 'model-b'],
+      mode: 'mock',
+    },
+  );
+  refusal.mock.restore();
+  const ids = comparisonRunIds(launch);
+  expect(launch.sides.filter((side) => !side.runId).map((side) => side.error?.message)).toEqual([
+    reason,
+  ]);
+  for (const id of ids)
+    await expect
+      .poll(() => corral.server.coordinator.getSnapshot(id).projection.status)
+      .toBe('succeeded');
+
+  await corral.open(`/sessions/${parent}`);
+  const group = page.getByTestId('attempt-group');
+  await expect(group.getByText(reason)).toBeVisible();
+  await group.getByRole('link', { name: 'Open comparison' }).click();
+  const pageMain = page.getByRole('main');
+  const table = pageMain.getByRole('table', { name: /attempts/ }).first();
+  await expect(table.getByRole('rowheader').first()).toBeVisible();
+  await info.attach('attempt table', { body: await table.screenshot(), contentType: 'image/png' });
+  await expect(table.getByRole('rowheader')).toHaveCount(3);
+  const denied = table.getByRole('row').filter({ hasText: reason });
+  await expect(denied).toContainText('No file diff');
+  await expect(denied).toContainText('No checks ran');
+  await expect(denied.getByRole('link')).toHaveCount(0);
+  const saved = page.url();
+  await corral.open(`/projects/${b}`);
+  await page.goto(saved);
+  await expect(denied).toBeVisible();
+  await pageMain.getByRole('link', { name: 'Back to project home' }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/${a}$`));
+  await corral.open(`/projects/${b}`);
+  await corral.open(`/compare?runs=${ids.join(',')}`);
+  await expect(table.getByRole('rowheader')).toHaveCount(2);
+  const sidebar = page.getByTestId('app-sidebar');
+  await sidebar.getByRole('link', { name: 'New conversation', exact: true }).click();
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+  const session = await api<{ projectId: string }>(page, new URL(page.url()).pathname);
+  expect(session.projectId).toBe(a);
+
+  const otherSession = await createSession(b, 'A different review');
+  const other = corral.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'other_project',
+    sessionId: otherSession,
+    mode: 'mock',
+    definition: collaborationCorral(),
+  });
+  if (!other.runId) throw new Error('The other project run did not start');
+  await corral.open(`/compare?runs=${ids[0]},${other.runId}`);
+  await expect(
+    pageMain.getByRole('link', { name: 'Choose a project', exact: true }),
+  ).toHaveAttribute('href', '/projects');
+  await sidebar
+    .getByRole('link', { name: 'Choose a project for a new conversation', exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/projects$/);
 });
 
 test('reloading after a lost compare response recovers both original starts', async ({

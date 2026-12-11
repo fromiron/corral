@@ -219,7 +219,7 @@ export function WorkTab({
   };
   const groupItem = (reading: (typeof groups)[number]) => ({
     id: `attempts:${reading.group.groupId}`,
-    content: <AttemptGroupRow reading={reading} />,
+    content: <AttemptGroupRow sessionId={session.sessionId} reading={reading} />,
   });
   // A carried request drawn as nothing is reached through the message it came from.
   const messageId = returning

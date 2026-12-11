@@ -206,7 +206,8 @@
     "stateSimulated": "시뮬레이션",
     "stateNoModel": "모델 없음",
     "openModelSettings": "모델 없음: 모델 설정 열기",
-    "leaveDemo": "데모: 작업공간으로 돌아가기"
+    "leaveDemo": "데모: 작업공간으로 돌아가기",
+    "chooseConversationProject": "새 대화의 프로젝트 선택"
   },
   "Canvas": {
     "ports": {
@@ -2230,6 +2231,8 @@
     "outputs": "출력",
     "showDiff": "차이 보기",
     "sideBySide": "나란히 보기",
+    "evidenceReadFailed": "실행 근거를 읽지 못했습니다.",
+    "pendingResult": "실행이 끝나면 표시됩니다.",
     "noOutput": "출력 없음.",
     "notFound": "실행 {runId}을 찾을 수 없습니다.",
     "choose": "실행 {count}개 비교",
@@ -2285,7 +2288,9 @@
       "inconclusive": "판정 불가",
       "none": "검사 안 함"
     },
-    "checkLink": "{check}: {verdict}, 검사 열기"
+    "checkLink": "{check}: {verdict}, 검사 열기",
+    "chooseProject": "프로젝트 선택",
+    "groupNotFound": "이 시도 묶음을 찾을 수 없습니다."
   },
   "Results": {
     "submittedBy": "제출된 결과 · {author}",
@@ -8978,7 +8983,9 @@
       "start": "시작 파일",
       "definition": "정의",
       "inputs": "입력"
-    }
+    },
+    "noFileDiff": "파일 차이 없음",
+    "noChecksRan": "검사 실행 안 됨"
   },
   "CheckQueue": {
     "waiting": "대기",

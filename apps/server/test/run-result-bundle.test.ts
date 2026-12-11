@@ -250,7 +250,13 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
 
 type Fixture = Awaited<ReturnType<typeof setup>>;
 
-function seedCheck(s: Fixture, id: string, tree: string, owner: VerificationOwner) {
+function seedCheck(
+  s: Fixture,
+  id: string,
+  tree: string,
+  owner: VerificationOwner,
+  endedAt: string | null = stamp,
+) {
   const report = VerificationReport.parse({
     verificationId: id,
     owner,
@@ -259,15 +265,15 @@ function seedCheck(s: Fixture, id: string, tree: string, owner: VerificationOwne
     configRevision: 1,
     fingerprint: hash('unit'),
     tree,
-    state: 'completed',
-    verdict: 'pass',
-    exitCode: 0,
+    state: endedAt ? 'completed' : 'running',
+    verdict: endedAt ? 'pass' : 'not_evaluated',
+    exitCode: endedAt ? 0 : null,
     signal: null,
     timedOut: false,
     cleanupConfirmed: true,
     durationMs: 12,
     startedAt: stamp,
-    endedAt: stamp,
+    endedAt,
     output: {
       text: 'private check output',
       bytes: 20,
@@ -277,14 +283,16 @@ function seedCheck(s: Fixture, id: string, tree: string, owner: VerificationOwne
   });
   s.db
     .prepare(`INSERT INTO verifications (id,session_id,command_id,command_json,tree,exit_code,timed_out,duration_ms,output_tail,state,started_at,ended_at,report_json)
-    VALUES (?,?, 'unit',?,?,0,0,12,'','passed',?,?,?)`)
+    VALUES (?,?, 'unit',?,?,?,0,12,'',?,?,?,?)`)
     .run(
       id,
       s.sessionId,
       JSON.stringify({ id: 'unit', name: 'Unit', argv: ['true'] }),
       tree,
+      report.exitCode,
+      endedAt ? 'passed' : 'running',
       stamp,
-      stamp,
+      endedAt,
       JSON.stringify(report),
     );
 }
@@ -423,6 +431,8 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   seedCheck(s, 'check_first', scope.from, execution(first));
   seedCheck(s, 'check_later_same_bytes', scope.to, execution(second));
   seedCheck(s, 'check_later_tree', later.to, manual);
+  seedCheck(s, 'check_still_running', scope.to, manual, null);
+  seedCheck(s, 'check_finished_last', scope.to, manual, '2026-12-01T00:00:01.000Z');
   seedCheck(s, 'check_manual', scope.to, manual);
   const pair = seedPair(s, 'captured_first', scope.from, scope.to);
   expect((await s.get(`/proof-brief/captures/${pair.base.captureId}/image`)).status).toBe(200);
@@ -471,9 +481,11 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
     },
   });
   const checks = result.checks as { verificationId: string; match: string }[];
-  expect(checks.map((c) => [c.verificationId, c.match]).sort()).toEqual([
+  expect(checks.map((c) => [c.verificationId, c.match])).toEqual([
     ['check_first', 'run'],
     ['check_manual', 'end_tree'],
+    ['check_finished_last', 'end_tree'],
+    ['check_still_running', 'end_tree'],
   ]);
   expect(JSON.stringify(result)).not.toContain('private check output');
   expect(JSON.stringify(result)).not.toContain(s.root);

@@ -150,17 +150,20 @@ function RootFrame() {
     (run) => location.pathname === `/runs/${encodeURIComponent(run.runId)}`,
   );
   const outside = outsidePage(location.pathname);
-  const projectId = outside
-    ? undefined
-    : (data?.project?.projectId ??
-      data?.session?.projectId ??
-      data?.projectId ??
-      (selectedRun
-        ? (selectedRun.projectId ??
-          sidebar.sessions.find((session) => session.sessionId === selectedRun.sessionId)
-            ?.projectId ??
-          sidebar.corrals.find((team) => team.corralId === selectedRun.corralId)?.projectId)
-        : undefined));
+  const projectId =
+    location.pathname === '/compare'
+      ? (data?.projectId ?? undefined)
+      : outside
+        ? undefined
+        : (data?.project?.projectId ??
+          data?.session?.projectId ??
+          data?.projectId ??
+          (selectedRun
+            ? (selectedRun.projectId ??
+              sidebar.sessions.find((session) => session.sessionId === selectedRun.sessionId)
+                ?.projectId ??
+              sidebar.corrals.find((team) => team.corralId === selectedRun.corralId)?.projectId)
+            : undefined));
   const project = sidebar.projects.find((item) => item.projectId === projectId) ?? data?.project;
   useSessionJump(sidebar.sessions, projectId);
   useSessionStep(sidebar.projects, sidebar.sessions, location.pathname);
