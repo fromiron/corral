@@ -386,6 +386,41 @@ it('renders the recorded guide while the independent original-apply plan is stil
   }
 });
 
+it('shows the saved guide while rereading the Brief and uses the newer comparison when it arrives', async () => {
+  let finishReread: ((brief: ProofBriefView) => void) | undefined;
+  const proofBrief = vi
+    .fn(
+      () =>
+        new Promise<ProofBriefView>((resolve) => {
+          finishReread = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(briefView());
+  services({ proofBrief, generateReviewGuide: async () => reviewGuide });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const section = () => container.querySelector('[data-testid="brief-review-guide"]');
+  const generate = [...container.querySelectorAll('button')].find(
+    (button) => textOf(button) === 'Generate review guide',
+  );
+  await click(generate);
+  try {
+    expect(finishReread).toBeDefined();
+    expect(textOf(section())).toContain('2 of 5 changed files covered');
+    expect(section()?.querySelector('ol button')).not.toBeNull();
+  } finally {
+    await act(async () =>
+      finishReread?.(
+        briefView({
+          headTree: OLDER,
+          reviewGuide: { ...reviewGuide, status: 'stale', staleReason: 'head_changed' },
+        }),
+      ),
+    );
+  }
+  expect(textOf(section())).toContain('Stale');
+  expect(section()?.querySelector('ol button')).toBeNull();
+});
+
 it('generates on demand and labels the ordered guide as an agent summary with exact file coverage', async () => {
   const guide = { ...reviewGuide, diagram: { ...diagram, provenance: reviewGuide.provenance } };
   const proofBrief = vi.fn(async () => briefView());

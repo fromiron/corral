@@ -2,6 +2,7 @@ import { ApiError, type FileChangeView, type VerificationResultView } from '@cor
 import {
   type MeetingHandoffReceipt,
   type ProofBriefView,
+  type ReviewGuideView,
   TERMINAL_RUN_STATUSES,
   type VisualScenarioConfig,
 } from '@corral/contracts';
@@ -405,6 +406,11 @@ export function ProofBriefPanel({
   const harnessShown = useHarnessActionsShown();
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const [tick, setTick] = useState(0);
+  const [generatedGuide, setGeneratedGuide] = useState<{
+    tick: number;
+    copyChanged: string | undefined;
+    guide: ReviewGuideView;
+  } | null>(null);
   const [seen, setSeen] = useState(shown);
   if (seen !== shown) {
     if (shown) setTick((value) => value + 1);
@@ -465,6 +471,21 @@ export function ProofBriefPanel({
         {t('reading')}
       </p>
     );
+  const receipt =
+    read.state === 'loading' &&
+    generatedGuide?.tick === tick &&
+    generatedGuide.copyChanged === copyChanged
+      ? generatedGuide.guide
+      : null;
+  const copyGeneration = brief.reviewComparison?.copyGeneration;
+  const displayedBrief =
+    receipt &&
+    receipt.comparison.sessionId === session.sessionId &&
+    receipt.comparison.baseTree === brief.baseTree &&
+    receipt.comparison.headTree === brief.headTree &&
+    (copyGeneration === undefined || receipt.comparison.copyGeneration === copyGeneration)
+      ? { ...brief, reviewGuide: receipt }
+      : brief;
   const desk = frame === 'panel';
   const unchanged = brief.baseTree === brief.headTree;
   return (
@@ -482,7 +503,7 @@ export function ProofBriefPanel({
           </div>
         ) : null}
         <ProofBrief
-          brief={brief}
+          brief={displayedBrief}
           {...(loaded
             ? { reports: loaded.reports, meetings: loaded.meetings, scenarios: loaded.scenarios }
             : {})}
@@ -517,7 +538,8 @@ export function ProofBriefPanel({
             services.mode === 'server'
               ? async () => {
                   try {
-                    await workspaces.generateReviewGuide(session.sessionId);
+                    const guide = await workspaces.generateReviewGuide(session.sessionId);
+                    setGeneratedGuide({ tick: tick + 1, copyChanged, guide });
                   } finally {
                     again();
                   }
