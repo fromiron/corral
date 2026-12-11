@@ -193,6 +193,9 @@ test('a session works in its own copy, and its changes are reviewed and checked'
       .locator('[data-line-type="change-addition"]')
       .first();
     await expect(addedLine).toBeVisible();
+    await page.getByRole('combobox', { name: 'Compare', exact: true }).click();
+    await page.getByRole('option', { name: 'Whole conversation', exact: true }).click();
+    await expect(page).toHaveURL((url) => url.searchParams.get('scope') === 'session');
     const file = (await showReviewFiles(page)).getByRole('button', {
       name: /notes\/team_writer_role\.md/,
     });

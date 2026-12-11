@@ -411,13 +411,18 @@ test('a newer result leaves the earlier result open and preserves the draft', as
   corral.fake?.answerWith('Earlier result.');
   await send(page, 'Write the earlier result.');
   const earlierAnswer = page.getByTestId('chat-result').filter({ hasText: 'Earlier result.' });
-  const earlierLink = earlierAnswer.getByRole('link', { name: 'Open in Results', exact: true });
   await expect(earlierAnswer).toBeVisible();
   await expect.poll(() => current(corral).projection.status).toBe('succeeded');
   const earlier = current(corral);
   const earlierRunId = earlier.runId;
   const earlierResultId = earlier.projection.output?.artifactVersionIds[0];
   if (!earlierResultId) throw new Error('The first completed run must have a final result');
+  const earlierLink = page
+    .getByTestId('chat-timeline')
+    .getByRole('link', { name: 'Open in Results', exact: true })
+    .and(page.locator(`[href*="result=${encodeURIComponent(earlierResultId)}"]`));
+  const earlierBody = corral.server.coordinator.getArtifactText(earlierRunId, earlierResultId);
+  expect(earlierBody).toContain('Earlier result.');
   const earlierAuthor = earlier.projection.artifacts[earlierResultId]?.authorExecutionId;
   expect(earlierAuthor).toBeTruthy();
   const next = gate();
@@ -466,7 +471,7 @@ test('a newer result leaves the earlier result open and preserves the draft', as
       corral.server.coordinator.getSnapshot(earlierRunId).projection.artifacts[earlierResultId];
     expect(retained?.authorExecutionId).toBe(earlierAuthor);
     expect(corral.server.coordinator.getArtifactText(earlierRunId, earlierResultId)).toBe(
-      'Earlier result.',
+      earlierBody,
     );
     expect(corral.server.coordinator.getConversationTurn(earlierRunId)?.answer).toContain(
       'Earlier result.',
