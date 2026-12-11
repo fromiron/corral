@@ -80,6 +80,8 @@ ACP 세션을 열거나 되살릴 때 그 실행에서 사용하도록 선택된
 
 외부 에이전트의 물리 모델 요청 본문·공급자 비용·호출별 permit은 미관측이다. 요청 및 Proof Brief에서 “External agent unobserved area”로 구분한다.
 
+`EvidenceAuthority`는 호스트가 확인한 근거(`host_verified`), 에이전트의 보고(`driver_reported`), 시뮬레이션(`simulated`), 미관측(`unobserved`)을 구분한다. `AcpToolOutcome`에서 작업 자체의 실패(`tool_failed`)와 명시적 권한 거절(`capability_denied`)은 별개다. 성공(`succeeded`), 시간 초과(`timed_out`), 프로세스 종료 미확인(`process_exited_unconfirmed`)도 각각 구분한다. 미관측은 확인한 횟수 0으로 환산하지 않는다.
+
 - 관측 수준: 모델 요청·맥락·추론은 `unobserved`, 도구·도구 인자·명령·읽은 파일은 에이전트 보고(`driver_reported`), 파일 쓰기는 끝 스냅숏의 diff로 `observed`다.
 - Corral이 실행한 클라이언트 터미널은 동일 실행의 명령 기록(`command_operations`)에서 확인할 수 있다.
 - 에이전트가 보고한 도구 호출은 `tool.requested`(공개 인자는 `{ kind }`뿐), `tool.started`(`management: driver_reported`), `tool.finished`로 남는다. 실행 화면은 이 행에 "에이전트 보고"를 달고, 끝 스냅숏의 diff와 나란히 보인다. `rawInput`은 비공개 도구 인자 표에만 남는다.

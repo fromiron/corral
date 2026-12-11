@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "string",
+  "enum": [
+    "succeeded",
+    "tool_failed",
+    "capability_denied",
+    "timed_out",
+    "process_exited_unconfirmed"
+  ],
+  "$id": "urn:corral:acp-tool-outcome:1",
+  "title": "AcpToolOutcome"
+}

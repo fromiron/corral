@@ -1,0 +1,12 @@
+# Corral 통합 개선 작업 계획
+
+기준은 `fromiron/corral`의 `develop` 커밋 `125815c0434cb0f48bf2e960a7a31047b2972bac`이다. 각 묶음에 착수할 때 원격 기준과 관련 코드 위치를 다시 확인한다.
+
+| 묶음 | 작업 | 상태 | 검증 및 다음 단계 |
+| --- | --- | --- | --- |
+| 0 | C0 공유 [API 계약](../specs/api-contract.md)과 [ACP 분류](../specs/features/acp-adapter.md) | 5개 계약 구현, 반례 5개 실패 후 통과 | 계약 패키지 159개 테스트와 생성물 확인. 저장소 전체 타입 검사·린트와 단독 병합 뒤 묶음 1 착수 |
+| 1 | R0 [보호 경계](../specs/execution-and-safety.md), R1 [입력 예산](../specs/llm-runtime.md), A1 [비교 왕복](../specs/features/compare.md), B1 [판정과 근거](../specs/features/proof-brief.md) | 대기 | 보호 경계와 삭제 확인, 입력 예산, 새로고침 왕복, 검사 분모 확인 |
+| 2 | R2 [중단 복구](../specs/features/interrupted-work.md), R3 [시도 묶음](../specs/features/compare.md), A2A4 [세션](../specs/features/session-panel.md)·[작성](../specs/features/composer-flow.md), A3A5A6 [워크벤치와 적용](../specs/workbench.md) | 대기 | R2 병합 뒤 R3 착수. 재구독·재시도, 초안 보존, 적용·복원 결과 확인 |
+| 3 | R4 [회의 예산](../specs/features/meeting-whiteboard-plan.md), R5 [ACP 수명](../specs/features/acp-adapter.md), B2 [실행 근거](../specs/features/execution-monitor.md), PRC [회의 기록](../specs/features/meeting-whiteboard-plan.md)과 [용어](../specs/glossary.md) | 대기 | R5 병합 뒤 B2 착수. 전체 테스트와 브라우저·데스크톱 회귀 확인 |
+
+증빙에는 기준 커밋, 시작 위치, 조작, 서버·SQLite·디스크에서 확인한 효과, 복귀한 위치와 남은 선택을 기록한다. 화면 변경은 한국어와 영어, 너비 1440·1080·390 및 키보드 이동으로 확인한다. 실사용 공급자와 기기의 검증 범위는 각각 기록한다.
