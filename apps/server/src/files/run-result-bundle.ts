@@ -1,6 +1,7 @@
 import {
   type BundleLineage,
   type ErrorCode,
+  ModelAttempt,
   RecipeStopReason,
   type RunEvidence,
   type RunResultBundle,
@@ -9,7 +10,7 @@ import {
   VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
-import type { RunStore } from '@corral/core';
+import { type RunStore, runChecks, runVerdict } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupOf, usageOf } from '../attempt-groups/read.ts';
 import { readCheckQueue } from '../background-checks/queue-read.ts';
@@ -159,6 +160,27 @@ export class ResultBundles {
       ),
     }));
     const { projection, snapshot } = run;
+    const configured =
+      Boolean(snapshot.checks?.checkIds.length) ||
+      Object.values(snapshot.harnesses ?? {}).some(
+        (harness) => harness.projectTools?.checkIds.length,
+      ) ||
+      Boolean(
+        row &&
+          this.db
+            .prepare<[string, string], { count: number }>(
+              `SELECT json_array_length(config_json,'$.checks') AS count FROM project_tool_revisions
+         WHERE project_id=? AND json_extract(config_json,'$.createdAt')<=?
+         ORDER BY revision DESC LIMIT 1`,
+            )
+            .get(row.project_id, snapshot.startedAt)?.count,
+      );
+    const attempts = this.db
+      .prepare<[string], { record: string }>(
+        `SELECT record_json AS record FROM model_attempts WHERE json_extract(record_json,'$.intent.owner.runId')=?`,
+      )
+      .all(runId)
+      .map(({ record }) => ModelAttempt.parse(JSON.parse(record)));
     const candidates = new Set(
       (projection.output?.artifactVersionIds ?? []).map(
         (id) => projection.reviews[id]?.targetVersionId ?? id,
@@ -305,6 +327,24 @@ export class ResultBundles {
       sessionId,
       runId,
       status: projection.status as RunResultBundle['status'],
+      verdict: runVerdict(projection, {
+        checks: runChecks(checks, checkQueue, configured),
+        changedFilesCount:
+          changes.kind === 'snapshot'
+            ? new Set([
+                ...changes.files.map((file) => file.path),
+                ...(changes.partial ?? []).map((file) => file.path),
+              ]).size
+            : null,
+        attempts,
+        evidenceAuthority: attempts.length
+          ? 'host_verified'
+          : evidence.levels.tools.level === 'driver_reported'
+            ? 'driver_reported'
+            : changes.kind === 'snapshot'
+              ? 'host_verified'
+              : 'unobserved',
+      }),
       source,
       target: row?.target_json ? (JSON.parse(row.target_json) as RunResultBundle['target']) : null,
       lineage: row ? (JSON.parse(row.lineage_json) as BundleLineage[]) : [],

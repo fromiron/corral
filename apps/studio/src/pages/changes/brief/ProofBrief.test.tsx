@@ -107,7 +107,7 @@ it('heads the brief with the compared trees, the latest verdict once and the ove
   expect(container.querySelector('header button[aria-label="Copy code"]')).not.toBeNull();
 });
 
-it('keeps the verdict first in a header that stays on top and says stale evidence in words', async () => {
+it('leads with the file changes in a sticky header and explains stale evidence', async () => {
   const { container } = await render(
     <ProofBrief brief={briefView({ overallProvenance: stale(OLDER, HEAD) })} imageUrl={imageUrl} />,
   );
@@ -120,7 +120,9 @@ it('keeps the verdict first in a header that stays on top and says stale evidenc
       item.querySelector('[data-testid]')?.getAttribute('data-testid') ??
       item.getAttribute('data-provenance'),
   );
-  expect(order.slice(0, 3)).toEqual(['brief-verdict', 'brief-range', 'stale']);
+  expect(order[0]).toBe('brief-change-summary');
+  expect(textOf(header?.firstElementChild)).toContain('Changes recorded');
+  expect(order).toEqual(expect.arrayContaining(['brief-verdict', 'brief-range', 'stale']));
   expect(textOf(header?.querySelector('[data-testid="brief-stale-detail"]'))).toBe(
     `Stale evidence. Recorded on ${short(OLDER)}; the target is now ${short(HEAD)}`,
   );
@@ -129,6 +131,35 @@ it('keeps the verdict first in a header that stays on top and says stale evidenc
 it('gives no stale line to a brief whose evidence is current', async () => {
   const { container } = await render(<ProofBrief brief={briefView()} imageUrl={imageUrl} />);
   expect(container.querySelector('[data-testid="brief-stale-detail"]')).toBeNull();
+});
+
+it('identifies the source HEAD of the matching check without guessing from the file tree', async () => {
+  const reports = new Map([
+    [
+      'verification_head',
+      {
+        verificationId: 'verification_head',
+        report: { sourceHead: BASE },
+      } as import('@corral/client').VerificationResultView,
+    ],
+  ]);
+  const { container } = await render(
+    <ProofBrief brief={briefView()} reports={reports} workingHead={OLDER} imageUrl={imageUrl} />,
+  );
+  const header = container.querySelector('[data-testid="proof-brief"] > header');
+  expect(textOf(header)).toContain(`Check source HEAD when recorded · ${short(BASE)}`);
+  expect(header?.querySelector('details')?.open).toBe(true);
+});
+
+it('shows a changed worktree HEAD alongside the distinct commit recorded by the guide', async () => {
+  const { container } = await render(
+    <ProofBrief brief={briefView({ reviewGuide })} workingHead={OLDER} imageUrl={imageUrl} />,
+  );
+  const header = container.querySelector('[data-testid="proof-brief"] > header');
+  expect(textOf(header)).toContain(`Current working copy HEAD · ${short(OLDER)}`);
+  expect(textOf(header)).toContain(
+    `Review guide recorded at · ${short(reviewGuide.comparison.headSha)}`,
+  );
 });
 
 type Extra = ProofBriefView['extraBlocks'][number];
@@ -320,6 +351,74 @@ it('reads the brief for the session with its check reports and the decision bar'
   expect(textOf(container.querySelector('[data-testid="brief-checks"]'))).toContain('4.2s');
   expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
   expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
+});
+
+it('renders the recorded guide while the independent original-apply plan is still pending', async () => {
+  const proofBrief = vi.fn(async () => briefView());
+  let generated = false;
+  let resolvePlan: (() => void) | undefined;
+  services({
+    proofBrief,
+    generateReviewGuide: async () => {
+      generated = true;
+      proofBrief.mockResolvedValue(briefView({ reviewGuide }));
+      return reviewGuide;
+    },
+    wholeCopyPlan: async () =>
+      generated
+        ? new Promise<null>((resolve) => {
+            resolvePlan = () => resolve(null);
+          })
+        : null,
+  });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const button = [...container.querySelectorAll('button')].find(
+    (el) => textOf(el) === 'Generate review guide',
+  );
+  await click(button);
+  try {
+    expect(resolvePlan).toBeDefined();
+    expect(textOf(container.querySelector('[data-testid="brief-review-guide"]'))).toContain(
+      '2 of 5 changed files covered',
+    );
+  } finally {
+    await act(async () => resolvePlan?.());
+  }
+});
+
+it('shows the saved guide while rereading the Brief and uses the newer comparison when it arrives', async () => {
+  let finishReread: ((brief: ProofBriefView) => void) | undefined;
+  const proofBrief = vi
+    .fn(
+      () =>
+        new Promise<ProofBriefView>((resolve) => {
+          finishReread = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(briefView());
+  services({ proofBrief, generateReviewGuide: async () => reviewGuide });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const section = () => container.querySelector('[data-testid="brief-review-guide"]');
+  const generate = [...container.querySelectorAll('button')].find(
+    (button) => textOf(button) === 'Generate review guide',
+  );
+  await click(generate);
+  try {
+    expect(finishReread).toBeDefined();
+    expect(textOf(section())).toContain('2 of 5 changed files covered');
+    expect(section()?.querySelector('ol button')).not.toBeNull();
+  } finally {
+    await act(async () =>
+      finishReread?.(
+        briefView({
+          headTree: OLDER,
+          reviewGuide: { ...reviewGuide, status: 'stale', staleReason: 'head_changed' },
+        }),
+      ),
+    );
+  }
+  expect(textOf(section())).toContain('Stale');
+  expect(section()?.querySelector('ol button')).toBeNull();
 });
 
 it('generates on demand and labels the ordered guide as an agent summary with exact file coverage', async () => {
@@ -514,6 +613,55 @@ it('draws no file block when nothing changed or the changes cannot be read', asy
   const { container } = await render(<ProofBriefPanel session={session} />);
   expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
   expect(container.querySelector('[data-testid="brief-files"]')).toBeNull();
+});
+
+it('consolidates unconfigured proof and keeps an actionable setup link', async () => {
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({
+        latestVerdict: null,
+        criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
+        checksCompare: checksBlock({ provenance: unavailable('not_run') }),
+        visualCompare: {
+          kind: 'visual_compare',
+          pairs: [],
+          provenance: unavailable('scenario_not_configured'),
+        },
+      })}
+      setupAction={<a href="/project/checks">Open project tools</a>}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(textOf(container)).toContain('Not configured · Criteria · Checks · Visual comparison');
+  expect(container.querySelector('a')?.getAttribute('href')).toBe('/project/checks');
+  expect(container.querySelector('[data-testid="unavailable-visual"]')).toBeNull();
+});
+
+it('advertises the current application plan and only an unreverted receipt for its exact copy', async () => {
+  const files = [{ path: 'app.ts', outcome: 'apply' }];
+  const plan = {
+    copyTree: HEAD,
+    sourceIdentity: 'copy',
+    original: { identity: 'original' },
+    files,
+  };
+  const receipt = { state: 'applied', approval: plan, files };
+  let reverted = false;
+  services({
+    wholeCopyPlan: async () => plan,
+    integrations: async () => [{ integrationId: 'apply_one', state: 'applied' }],
+    runIntegration: async () => receipt,
+    runIntegrationRevert: async () => (reverted ? { state: 'reverted' } : null),
+  });
+  const { container, rerender } = await render(<ProofBriefPanel session={session} />);
+  const changeLine = () => textOf(container.querySelector('[data-testid="brief-change-summary"]'));
+  expect(changeLine()).toContain('Ready to apply to original');
+  files[0]!.outcome = 'skip';
+  await rerender(<ProofBriefPanel session={session} copyChanged="applied" />);
+  expect(changeLine()).toContain('Applied to original');
+  reverted = true;
+  await rerender(<ProofBriefPanel session={session} copyChanged="reverted" />);
+  expect(changeLine()).not.toContain('Applied to original');
 });
 
 it('opens at the criterion a result row named, and at the top again when opened without one', async () => {

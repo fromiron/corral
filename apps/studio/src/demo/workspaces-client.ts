@@ -222,7 +222,7 @@ export function createDemoWorkspaces(
     verifications: (sessionId) => as(call('verifications', sessionId)),
     verify: () => as(call('verify')),
     cancelVerification: () => as(call('verify')),
-    fileOperations: (sessionId) => as(call('fileOperations', sessionId)),
+    fileOperations: (sessionId, filter) => as(call('fileOperations', sessionId, filter)),
     runSnapshots: (sessionId) => as(call('runSnapshots', sessionId)),
     comments: (sessionId) => as(call('listComments', sessionId)),
     addComment: (sessionId, comment) => as(call('addComment', sessionId, comment)),

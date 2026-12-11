@@ -121,6 +121,7 @@ export { reviewCriteriaHash } from './review-recipe.ts';
 export * from './role-prompt.ts';
 export * from './run-plan.ts';
 export * from './run-stats.ts';
+export * from './run-verdict.ts';
 export * from './runner.ts';
 export * from './session-runs.ts';
 export { type SharedOutriderTarget, sharedOutriderTargets } from './shared-outrider.ts';

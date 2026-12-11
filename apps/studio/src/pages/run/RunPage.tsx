@@ -132,6 +132,7 @@ import { RunViews } from '../../workbench/RunViews.tsx';
 import { holderKind } from '../../workbench/refusal.ts';
 import { useRunEvidence } from '../../workbench/runEvidence.ts';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
+import { useRunResultBundle } from '../../workbench/runResultData.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
 import { TraceCallFiles } from '../../workbench/TraceCallFiles.tsx';
 import {
@@ -362,6 +363,17 @@ function RunWorkspace({
   const past = useRunPast(session, search.atSeq);
   const evidenceRead = useRunEvidence(session, runId);
   const evidence = evidenceRead?.state === 'ready' ? evidenceRead.evidence : null;
+  const verdictRead = useRunResultBundle(
+    tabSelected &&
+      search.atSeq === undefined &&
+      projection &&
+      TERMINAL_RUN_STATUSES.has(projection.status)
+      ? sessionId
+      : null,
+    runId,
+    projection?.status,
+  );
+  const resultBundle = search.atSeq === undefined ? verdictRead.value : null;
   const sharedState = evidence ? sharedObservation(evidence) : null;
   const releasedAt =
     evidence?.retention.tierB === 'released' ? evidence.retention.releasedAt : null;
@@ -509,6 +521,18 @@ function RunWorkspace({
     setSearch({ atSeq, event: undefined }, past ? { replace: true } : undefined);
   };
   const navigate = useNavigate();
+  const reviewChanges = sessionId
+    ? () =>
+        void navigate({
+          to: '/sessions/$sessionId',
+          params: { sessionId },
+          search: reviewSessionSearch({
+            scope: 'run',
+            runId,
+            ...('compare' in search ? { compare: search.compare } : {}),
+          }),
+        })
+    : undefined;
   const openCall = sessionId
     ? (toolCallId: string, trigger?: HTMLButtonElement) => {
         const target = inspectionTarget('call', sessionId, runId, toolCallId);
@@ -1061,6 +1085,8 @@ function RunWorkspace({
                         ),
                         body: (
                           <RunSummary
+                            bundle={resultBundle}
+                            onReviewChanges={reviewChanges}
                             compact
                             trace={readTrace()}
                             projection={projection}
@@ -1178,6 +1204,8 @@ function RunWorkspace({
                     testId: 'run-summary-tab',
                     render: () => (
                       <RunSummary
+                        bundle={resultBundle}
+                        onReviewChanges={reviewChanges}
                         trace={readTrace()}
                         projection={shown}
                         events={shownEvents}
