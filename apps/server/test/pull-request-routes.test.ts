@@ -518,7 +518,12 @@ it('drafts a sub-session PR from where its copy forked from the parent, and forg
     mergeBase: forkCommit,
     inheritedFromParent: { commits: 0, forkCommit },
   });
-  await workspaces.removeWorktree(sessionId);
+  const removal = await workspaces.removalPlan(sessionId);
+  await workspaces.removeWorktree(
+    sessionId,
+    removal.copyGeneration,
+    removal.lossConfirmation ?? undefined,
+  );
   await workspaces.createWorktree(sessionId);
   writeFileSync(join(copyOf(sessionId), 'd.txt'), 'again\n');
   git(copyOf(sessionId), 'add', 'd.txt');
@@ -586,7 +591,12 @@ it('forgets the parent for a copy made again on the very tree the sub-session st
   const first = await workspaces.pullRequestDraft(sessionId, { operationId: 'pr_draft_first' });
   expect(first.inheritedFromParent).toMatchObject({ commits: 0, parentTitle: 'Login rework' });
   const baseTree = (await workspaces.proofBrief(sessionId)).baseTree;
-  await workspaces.removeWorktree(sessionId);
+  const removal = await workspaces.removalPlan(sessionId);
+  await workspaces.removeWorktree(
+    sessionId,
+    removal.copyGeneration,
+    removal.lossConfirmation ?? undefined,
+  );
   await workspaces.createWorktree(sessionId);
   expect((await workspaces.proofBrief(sessionId)).baseTree).toBe(baseTree);
   commit('d.txt');

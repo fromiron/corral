@@ -1121,6 +1121,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                     toolCallId: search.toolCallId,
                     otherRunId: search.otherRunId,
                     file: search.file,
+                    compare: search.compare,
                   }
                 : undefined
             }
@@ -1142,6 +1143,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 toolCallId: review?.toolCallId,
                 otherRunId: review?.otherRunId,
                 file: review?.file,
+                compare: review?.compare,
               })
             }
             onViewChange={(next) => {

@@ -2,6 +2,7 @@
 // compaction-tool-result-pruner/index.ts and token-meter/index.ts. MIT; see LICENSE and NOTICE.md.
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '@corral/contracts';
+import { contextTextTokens } from '@corral/pi-runtime-port/budget';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import {
   type AssistantMessage,
@@ -45,13 +46,7 @@ export function messageTokens(message: AgentMessage): number {
     text += Object.values(value.sections ?? {})
       .filter(Boolean)
       .join('');
-  const wide = [...text].reduce(
-    (sum, char) =>
-      sum +
-      (char.charCodeAt(0) > 127 ? Math.max(0, Buffer.byteLength(char) / 2 - char.length / 4) : 0),
-    0,
-  );
-  return Math.ceil(text.length / 4 + wide + overhead);
+  return contextTextTokens(text) + overhead;
 }
 export function measureContext(context: { messages: AgentMessage[]; tools?: unknown[] }) {
   return (
@@ -197,16 +192,14 @@ export function selectCompactableRange(
     return { start: first, end: first };
   return keep > first ? { start: first, end: keep - 1 } : null;
 }
-export async function summarizeRegion(
+export function summaryRequest(
   context: Context,
   region: { start: number; end: number },
-  complete: (context: Context) => Promise<AssistantMessage>,
   now: () => number,
-) {
+): Context {
   const original = context.messages.slice(region.start, region.end + 1);
-  const before = digest(original);
   const prefix = context.messages[0]?.role === 'system' ? [context.messages[0]] : [];
-  const result = await complete({
+  return {
     ...context,
     messages: [
       ...prefix,
@@ -226,7 +219,17 @@ export async function summarizeRegion(
       },
       { role: 'user', content: SUMMARY_INSTRUCTION, timestamp: now() },
     ],
-  });
+  };
+}
+export async function summarizeRegion(
+  context: Context,
+  region: { start: number; end: number },
+  complete: (context: Context) => Promise<AssistantMessage>,
+  now: () => number,
+) {
+  const original = context.messages.slice(region.start, region.end + 1);
+  const before = digest(original);
+  const result = await complete(summaryRequest(context, region, now));
   if (result.stopReason !== 'stop') throw new Error('compaction summary did not finish');
   const summary = result.content
     .filter((part) => part.type === 'text')

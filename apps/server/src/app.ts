@@ -497,6 +497,10 @@ const CreateSession = z.strictObject({
 const DeleteSession = z.strictObject({
   expectedRevision: z.int().min(1),
   copyGeneration: z.int().min(1).optional(),
+  lossConfirmation: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
 const UpdateSession = z.strictObject({
   title: z.string().optional(),
@@ -3708,13 +3712,17 @@ async function createCorralServer(
   });
   app.delete<SessionParams>('/api/v1/sessions/:sessionId/worktree', async (request, reply) => {
     const query = z
-      .strictObject({ generation: z.coerce.number().int().min(1).optional() })
+      .strictObject({
+        generation: z.coerce.number().int().min(1),
+        lossConfirmation: DeleteSession.shape.lossConfirmation,
+      })
       .safeParse(request.query);
     if (!query.success)
       return fail(reply, 'SCHEMA_INVALID', 'generation must be a copy generation');
     if (!(await sessionOr404(reply, request.params.sessionId))) return reply;
     try {
-      await files.removeWorktree(request.params.sessionId, query.data.generation);
+      const { generation, lossConfirmation } = query.data;
+      await files.removeWorktree(request.params.sessionId, generation, lossConfirmation);
       return reply.code(204).send();
     } catch (error) {
       return workspaceFail(reply, error);
@@ -5432,7 +5440,7 @@ async function createCorralServer(
               'REVISION_CONFLICT',
               'the working copy generation is not the one that was confirmed',
             );
-          await files.removeWorktree(sessionId, body.copyGeneration);
+          await files.removeWorktree(sessionId, body.copyGeneration, body.lossConfirmation);
         }
       } catch (error) {
         return workspaceFail(reply, error);

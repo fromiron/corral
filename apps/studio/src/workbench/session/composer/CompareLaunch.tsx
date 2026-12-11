@@ -334,7 +334,9 @@ export function CompareLaunch({
           {allStarted ? (
             <Button
               variant="primary"
-              render={<Link to="/compare" search={{ runs: started.join(',') }} />}
+              render={
+                <Link to="/compare" search={{ session: sessionId, runs: started.join(',') }} />
+              }
             >
               {t('launchOpen')}
             </Button>

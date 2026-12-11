@@ -20,7 +20,10 @@ export function TraceCompare({ sessionId, runId }: { sessionId: string; runId: s
         </MenuGroup>
       )}
       onChoose={(otherRunId) =>
-        void navigate({ to: '/compare', search: { runs: `${runId},${otherRunId}` } })
+        void navigate({
+          to: '/compare',
+          search: { session: sessionId, runs: `${runId},${otherRunId}` },
+        })
       }
     >
       {t('heading')}

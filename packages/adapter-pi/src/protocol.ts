@@ -2,6 +2,7 @@ import {
   AdviceSeverity,
   CompactionReport,
   ContentHash,
+  ConversationSummary,
   DirectiveOrigin,
   EffectiveHarnessSnapshot,
   ExtensionUiNotice,
@@ -80,6 +81,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     ...head,
     requestId: RequestId,
     report: CompactionReport,
+    summary: ConversationSummary.optional(),
   }),
   z.strictObject({ type: z.literal('ready'), protocolVersion: z.literal(LEGACY_PROTOCOL_VERSION) }),
   z.strictObject({ type: z.literal('get_protected_context'), ...head, requestId: RequestId }),
@@ -157,6 +159,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('settled'),
     ...head,
+    contextPreparationFailed: z.literal(true).optional(),
     finalTextModelCallId: Identifier.optional(),
     outcome: z.enum(['succeeded', 'failed', 'cancelled']),
     error: z.string().max(500).optional(),

@@ -24,7 +24,7 @@ const missing = (error: unknown) =>
     (error as NodeJS.ErrnoException).code ?? '',
   );
 
-async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
+export async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await handle.stat();

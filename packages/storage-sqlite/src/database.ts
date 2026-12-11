@@ -1471,6 +1471,17 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       '$.lastCheckedAt',NULL,'$.diagnostics',NULL)
     WHERE json_extract(agent_json,'$.preset') IS 'agy-acp';`,
   },
+  {
+    name: '0096_conversation_summaries',
+    sql: `CREATE TABLE IF NOT EXISTS conversation_summaries (
+      run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+      scope_hash TEXT NOT NULL, summary_json TEXT NOT NULL,
+      PRIMARY KEY (run_id, scope_hash)
+    );
+    CREATE TABLE IF NOT EXISTS conversation_files (
+      run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, files_json TEXT NOT NULL
+    );`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

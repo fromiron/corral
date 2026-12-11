@@ -339,7 +339,7 @@ export class WorktreeCleanup {
     let rule: WorktreeCleanupRule | null = input === 'sweep' ? null : input;
     let receipt: WorktreeCleanupReceipt | undefined;
     let selected: WorktreeCleanupRules | undefined;
-    await files.removeWorktree(copy.sessionId, copy.copyGeneration, {
+    await files.removeWorktree(copy.sessionId, copy.copyGeneration, undefined, {
       decide: async (path, original) => {
         if (input === 'candidate') return [];
         const { rules } = this.settings();

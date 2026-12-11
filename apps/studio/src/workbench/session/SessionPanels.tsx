@@ -100,6 +100,7 @@ export function RunPanel({
           embedded
           search={{
             atSeq: search.atSeq,
+            compare: search.compare,
             event: search.event,
             execution: search.execution,
             artifact: search.artifact,

@@ -3574,6 +3574,10 @@
                   "type": "string",
                   "pattern": "^[a-f0-9]{64}$"
                 },
+                "windowSourceHash": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
                 "handoff": {
                   "type": "object",
                   "properties": {

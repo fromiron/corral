@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { HttpSseTransport } from '@corral/client';
+import { HttpSseTransport, WorkspacesApi } from '@corral/client';
 import { waitForProjection } from '@corral/core';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { expect, it } from 'vitest';
@@ -168,12 +168,12 @@ it.each(['edit', 'create', 'remove'] as const)(
       expect(server.coordinator.listRuns()).toHaveLength(0);
       const resend = json('/runs/auto', request);
       if (change === 'edit') writeFileSync(join(copy, 'a.txt'), 'Human edit before the run.\n');
-      else
-        await json(
-          `/sessions/${session.sessionId}/worktree`,
-          {},
-          change === 'create' ? 'POST' : 'DELETE',
-        );
+      else if (change === 'create') await json(`/sessions/${session.sessionId}/worktree`, {});
+      else {
+        const workspaces = new WorkspacesApi({ baseUrl: server.url, fetch: call });
+        const plan = await workspaces.removalPlan(session.sessionId);
+        await workspaces.removeWorktree(session.sessionId, plan.copyGeneration);
+      }
       release();
       const [started, repeated] = await Promise.all([pending, resend]);
       expect(repeated.runId).toBe(started.runId);

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
 // Lets a test make the final record delete refuse, as a run that started after the checks would.
@@ -76,6 +77,26 @@ async function signedIn(prefix: string) {
   };
 }
 
+it('requires a generation before dispatching manual copy removal', async () => {
+  const { server, call, repository } = await signedIn('manual-generation');
+  const created = await repository.createSession({ projectId: 'default', title: 'Review removal' });
+  assert(created.ok);
+  const remove = vi
+    .spyOn(WorkspaceService.prototype, 'removeWorktree')
+    .mockResolvedValue(undefined);
+  try {
+    const res = await call(
+      server.url + '/api/v1/sessions/' + created.session.sessionId + '/worktree',
+      { method: 'DELETE' },
+    );
+    expect(res.status).toBe(400);
+    expect(remove).not.toHaveBeenCalled();
+    expect((await repository.getSession(created.session.sessionId))?.title).toBe('Review removal');
+  } finally {
+    remove.mockRestore();
+  }
+});
+
 it('deletes a session only after the confirmed copy generation, and a repeat is done', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-session-delete-'));
   const original = join(root, 'original');
@@ -128,11 +149,16 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   const body = (await preview.json()) as {
     revision: number;
     runs: number;
-    workingCopy: { copyGeneration: number; git: { untracked: number } | null } | null;
+    workingCopy: {
+      copyGeneration: number;
+      lossConfirmation: string;
+      git: { untracked: number } | null;
+    } | null;
   };
   expect(body.revision).toBe(created.session.revision);
   expect(body.workingCopy?.copyGeneration).toBe(1);
   expect(body.workingCopy?.git?.untracked).toBeGreaterThan(0);
+  expect(body.workingCopy?.lossConfirmation).toMatch(/^[0-9a-f]{64}$/);
   const remove = (payload: unknown) =>
     call(`${server.url}/api/v1/sessions/${sessionId}`, {
       method: 'DELETE',
@@ -162,7 +188,11 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   const release = new Database(join(root, 'workspace', '.corral', 'corral.db'));
   release.prepare("DELETE FROM workspace_access WHERE owner_id='op_hold'").run();
   release.close();
-  const removed = await remove({ expectedRevision: body.revision, copyGeneration: 1 });
+  const removed = await remove({
+    expectedRevision: body.revision,
+    copyGeneration: 1,
+    lossConfirmation: body.workingCopy?.lossConfirmation,
+  });
   expect(removed.status, await removed.text()).toBe(204);
   expect(existsSync(copy)).toBe(false);
   expect(await repository.getSession(sessionId)).toBeNull();

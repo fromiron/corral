@@ -20,6 +20,7 @@ import {
 } from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { isSecretName } from './credential-file.ts';
 import type { ConversationGrantKey } from './store/run-store.ts';
 
 const managedEdits = new Set([
@@ -101,11 +102,35 @@ export function toolPermission(
       });
     }
   }
+  if (
+    managedEdits.has(proposal.name) &&
+    (!descriptor || descriptor.source === 'corral') &&
+    protectedFileMutation(proposal)
+  )
+    return { action: 'ask', namedAsk: true, matches: [] };
   return {
     action: action === 'ask' ? action : modePermission(proposal, mode, descriptor, target),
     ...(namedAsk ? { namedAsk: true as const } : {}),
     matches,
   };
+}
+
+function protectedFileMutation({ name, args }: ToolProposal): boolean {
+  const paths =
+    name === 'move_file'
+      ? [args.from, args.to]
+      : name === 'edit_hashline'
+        ? hashlineEffectPaths(args)
+        : [args.path];
+  if (!paths) return true;
+  return paths.some((path) => {
+    if (typeof path !== 'string') return false;
+    const name = path
+      .split('/')
+      .filter((part) => part && part !== '.')
+      .at(-1);
+    return !!name && (name.toLowerCase().startsWith('.env') || isSecretName(name));
+  });
 }
 
 function modePermission(

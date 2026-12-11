@@ -50,6 +50,7 @@ export {
   ToolRefusal,
   ToolTerminationUnconfirmed,
 } from './coordinator.ts';
+export { isSecretName } from './credential-file.ts';
 export { definitionHash, sha256Hex } from './definition-hash.ts';
 export * from './directive-carry.ts';
 export * from './evaluation.ts';
