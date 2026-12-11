@@ -9063,6 +9063,7 @@
     }
   },
   "RunVerdict": {
+    "noCheckRecord": "검사 기록 없음",
     "unconfigured": "검사 미설정",
     "notRun": "검사 미실행",
     "unconfiguredSiblings": "미설정 {count}개",

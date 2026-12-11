@@ -1,15 +1,14 @@
-import type { RunVerdictSummary } from '@corral/contracts';
+import type { RunResultBundle, RunVerdictSummary } from '@corral/contracts';
+import { attemptChecks } from '@corral/react';
 import { usePresenceWord } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 
 export function RunVerdictLine({
   verdict,
-  showChecks = true,
-  providerUnobserved = false,
+  bundle,
 }: {
   verdict: RunVerdictSummary;
-  showChecks?: boolean | undefined;
-  providerUnobserved?: boolean | undefined;
+  bundle?: RunResultBundle | null | undefined;
 }) {
   const word = usePresenceWord();
   const t = useTranslations('RunVerdict');
@@ -20,8 +19,9 @@ export function RunVerdictLine({
   if (verdict.changedFilesCount !== null)
     parts.push(t('changed', { count: verdict.changedFilesCount }));
   const checks = verdict.checks;
-  if (showChecks) {
-    if (checks.kind === 'evaluated')
+  if (bundle) {
+    if (attemptChecks(bundle, false).kind === 'no_record') parts.push(t('noCheckRecord'));
+    else if (checks.kind === 'evaluated')
       parts.push(
         checks.passed === checks.evaluatedTotal
           ? t('passed')
@@ -34,6 +34,6 @@ export function RunVerdictLine({
   if (verdict.usageCompleteness === 'aggregating') parts.push(t('aggregating'));
   if (verdict.usageCompleteness === 'partial_unreported') parts.push(t('partial'));
   if (verdict.usageCompleteness === 'simulated') parts.push(t('simulated'));
-  if (providerUnobserved) parts.push(t('unobserved'));
+  if (bundle?.observation.modelRequests.level === 'unobserved') parts.push(t('unobserved'));
   return <span>{parts.join(' · ')}</span>;
 }

@@ -1074,10 +1074,7 @@ function RunWorkspace({
                         ),
                         body: (
                           <RunSummary
-                            verdict={resultBundle?.verdict}
-                            providerUnobserved={
-                              resultBundle?.observation.modelRequests.level === 'unobserved'
-                            }
+                            bundle={resultBundle}
                             onReviewChanges={reviewChanges}
                             compact
                             trace={readTrace()}
@@ -1196,10 +1193,7 @@ function RunWorkspace({
                     testId: 'run-summary-tab',
                     render: () => (
                       <RunSummary
-                        verdict={resultBundle?.verdict}
-                        providerUnobserved={
-                          resultBundle?.observation.modelRequests.level === 'unobserved'
-                        }
+                        bundle={resultBundle}
                         onReviewChanges={reviewChanges}
                         trace={readTrace()}
                         projection={shown}

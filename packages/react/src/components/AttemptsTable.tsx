@@ -357,8 +357,9 @@ export function AttemptsTable({
     const groupId = attempts.find((item) => item.modelKey === key)?.id ?? key;
     const expanded = open.includes(groupId);
     const results = members.map((item): ChecksRollup | null => {
-      if (item.bundle?.verdict) return item.bundle.verdict.checks;
       const check = attemptChecks(item.bundle, live(item));
+      if (item.readFailed || check.kind === 'no_record') return null;
+      if (item.bundle?.verdict) return item.bundle.verdict.checks;
       if (check.kind === 'counts')
         return {
           kind: 'evaluated',

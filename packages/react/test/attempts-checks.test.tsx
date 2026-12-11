@@ -5,7 +5,10 @@ import { expect, it } from 'vitest';
 import { AttemptsTable } from '../src/components/AttemptsTable.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 
-function folded(checks: ChecksRollup[]) {
+function folded(
+  checks: (ChecksRollup | null)[],
+  changes: RunResultBundle['changes'] = { kind: 'snapshot', from: 'a', to: 'b', files: [] },
+) {
   const attempts = checks.map((check, index) => ({
     id: String(index),
     runId: String(index),
@@ -17,12 +20,14 @@ function folded(checks: ChecksRollup[]) {
     usage: null,
     cost: null,
     elapsedMs: null,
-    bundle: {
-      changes: { kind: 'snapshot', files: [] },
-      checks: [],
-      checkQueue: [],
-      verdict: { checks: check },
-    } as unknown as RunResultBundle,
+    bundle: check
+      ? ({
+          changes,
+          checks: [],
+          checkQueue: [],
+          verdict: { checks: check },
+        } as unknown as RunResultBundle)
+      : null,
   }));
   const { container } = render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
@@ -48,4 +53,17 @@ it('counts evaluated candidates once and identifies unconfigured siblings separa
   expect(folded([evaluated, { ...evaluated, passed: 0 }, { kind: 'unconfigured' }])).toBe(
     '1/2 passed · 1 unconfigured',
   );
+});
+
+it('keeps missing bundles and missing final snapshots out of the unconfigured count', () => {
+  expect(folded([null, null, null])).toBe('No record');
+  expect(
+    folded(
+      Array.from({ length: 3 }, () => ({ kind: 'unconfigured' })),
+      {
+        kind: 'unavailable',
+        reason: 'snapshot_missing',
+      },
+    ),
+  ).toBe('No record');
 });

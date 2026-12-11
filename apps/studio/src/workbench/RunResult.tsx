@@ -147,10 +147,7 @@ export function RunResult({
           )}
         >
           {bundle.verdict ? (
-            <RunVerdictLine
-              verdict={bundle.verdict}
-              providerUnobserved={bundle.observation.modelRequests.level === 'unobserved'}
-            />
+            <RunVerdictLine verdict={bundle.verdict} bundle={bundle} />
           ) : (
             <Summary bundle={bundle} />
           )}

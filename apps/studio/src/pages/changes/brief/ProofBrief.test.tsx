@@ -353,6 +353,39 @@ it('reads the brief for the session with its check reports and the decision bar'
   expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
 });
 
+it('renders the recorded guide while the independent original-apply plan is still pending', async () => {
+  const proofBrief = vi.fn(async () => briefView());
+  let generated = false;
+  let resolvePlan: (() => void) | undefined;
+  services({
+    proofBrief,
+    generateReviewGuide: async () => {
+      generated = true;
+      proofBrief.mockResolvedValue(briefView({ reviewGuide }));
+      return reviewGuide;
+    },
+    wholeCopyPlan: async () =>
+      generated
+        ? new Promise<null>((resolve) => {
+            resolvePlan = () => resolve(null);
+          })
+        : null,
+  });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  const button = [...container.querySelectorAll('button')].find(
+    (el) => textOf(el) === 'Generate review guide',
+  );
+  await click(button);
+  try {
+    expect(resolvePlan).toBeDefined();
+    expect(textOf(container.querySelector('[data-testid="brief-review-guide"]'))).toContain(
+      '2 of 5 changed files covered',
+    );
+  } finally {
+    await act(async () => resolvePlan?.());
+  }
+});
+
 it('generates on demand and labels the ordered guide as an agent summary with exact file coverage', async () => {
   const guide = { ...reviewGuide, diagram: { ...diagram, provenance: reviewGuide.provenance } };
   const proofBrief = vi.fn(async () => briefView());

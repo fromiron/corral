@@ -300,28 +300,25 @@ export function ProofBrief({
 }
 
 interface Loaded {
-  brief: ProofBriefView;
   reports: ReadonlyMap<string, VerificationResultView>;
   meetings: MeetingHandoffReceipt[];
   scenarios: VisualScenarioConfig[];
   files: FileChangeView[] | null;
   workingHead: string | null;
-  application: 'applyReady' | 'applied' | null;
   active: boolean;
   order: string[];
   latest: string | undefined;
 }
 
-async function loadBrief(
+async function loadBriefDetails(
   services: StudioServices,
   session: WorkSession,
-  readOnly: boolean,
+  brief: ProofBriefView,
 ): Promise<Loaded> {
   const { workspaces, harnesses, meetingHandoffs, transport } = services;
   const { sessionId, projectId } = session;
   if (!workspaces) throw new Error('No workspace service');
-  const [brief, changes, reports, tools, runs, git] = await Promise.all([
-    workspaces.proofBrief(sessionId),
+  const [changes, reports, tools, runs, git] = await Promise.all([
     (async () => workspaces.changes(sessionId, { kind: 'session' }))().catch(() => null),
     workspaces.verifications(sessionId).catch(() => []),
     harnesses ? harnesses.projectTools(projectId).catch(() => null) : null,
@@ -339,47 +336,7 @@ async function loadBrief(
         )
       : [];
   const active = !runs || mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
-  let application: Loaded['application'] = null;
-  if (
-    !readOnly &&
-    !session.archivedAt &&
-    !active &&
-    !brief.reviewComparison &&
-    brief.headTree !== brief.baseTree
-  ) {
-    const plan = await workspaces.wholeCopyPlan?.(sessionId).catch(() => null);
-    if (plan?.copyTree === brief.headTree && plan.files.length) {
-      if (
-        plan.files.every((file) => file.outcome !== 'conflict') &&
-        plan.files.some((file) => file.outcome === 'apply')
-      )
-        application = 'applyReady';
-      else if (plan.files.every((file) => file.outcome === 'skip')) {
-        const latest = (await workspaces.integrations?.(sessionId).catch(() => null))?.[0];
-        if (latest?.state === 'applied') {
-          const [receipt, revert] = await Promise.all([
-            workspaces.runIntegration?.(sessionId, latest.integrationId).catch(() => null),
-            workspaces
-              .runIntegrationRevert?.(sessionId, latest.integrationId)
-              .catch(() => undefined),
-          ]);
-          const matches =
-            receipt?.state === 'applied' &&
-            revert === null &&
-            receipt.approval.copyTree === plan.copyTree &&
-            receipt.approval.sourceIdentity === plan.sourceIdentity &&
-            receipt.approval.original.identity === plan.original.identity;
-          if (
-            matches &&
-            receipt.files.every((file) => plan.files.some((current) => current.path === file.path))
-          )
-            application = 'applied';
-        }
-      }
-    }
-  }
   return {
-    brief,
     reports: new Map(reports.map((report) => [report.verificationId, report])),
     meetings,
     scenarios: tools?.visualScenarios ?? [],
@@ -391,11 +348,40 @@ async function loadBrief(
         ? changes.files
         : null,
     active,
-    application,
     workingHead: git?.head.oid ?? null,
     order: mine.map((run) => run.runId),
     latest: mine.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
   };
+}
+
+async function currentApplication(
+  workspaces: NonNullable<StudioServices['workspaces']>,
+  brief: ProofBriefView,
+): Promise<'applyReady' | 'applied' | null> {
+  const { sessionId, headTree } = brief;
+  const plan = await workspaces.wholeCopyPlan?.(sessionId);
+  if (
+    !plan ||
+    plan.copyTree !== headTree ||
+    !plan.files.length ||
+    plan.files.some((file) => file.outcome === 'conflict')
+  )
+    return null;
+  if (plan.files.some((file) => file.outcome === 'apply')) return 'applyReady';
+  const latest = (await workspaces.integrations?.(sessionId))?.[0];
+  if (latest?.state !== 'applied') return null;
+  const [receipt, revert] = await Promise.all([
+    workspaces.runIntegration?.(sessionId, latest.integrationId),
+    workspaces.runIntegrationRevert?.(sessionId, latest.integrationId),
+  ]);
+  return receipt?.state === 'applied' &&
+    revert === null &&
+    receipt.approval.copyTree === plan.copyTree &&
+    receipt.approval.sourceIdentity === plan.sourceIdentity &&
+    receipt.approval.original.identity === plan.original.identity &&
+    receipt.files.every((file) => plan.files.some((current) => current.path === file.path))
+    ? 'applied'
+    : null;
 }
 
 export function ProofBriefPanel({
@@ -424,15 +410,42 @@ export function ProofBriefPanel({
     if (shown) setTick((value) => value + 1);
     setSeen(shown);
   }
-  const read = useReading(session.sessionId, `${copyChanged ?? ''}\n${tick}`, () =>
-    loadBrief(services, session, readOnly),
+  const workspaces = services.workspaces;
+  const version = `${copyChanged ?? ''}\n${tick}`;
+  const read = useReading(session.sessionId, version, async () => {
+    if (!workspaces) throw new Error('No workspace service');
+    return workspaces.proofBrief(session.sessionId);
+  });
+  const brief = read.value;
+  const current = read.state === 'ready' ? read.value : null;
+  const basis = JSON.stringify([
+    session.sessionId,
+    current?.baseTree,
+    current?.headTree,
+    current?.reviewComparison?.copyGeneration,
+  ]);
+  const details = useReading(basis, version, () =>
+    current ? loadBriefDetails(services, session, current) : Promise.resolve(null),
+  );
+  const loaded = details.value;
+  const eligible = Boolean(
+    current &&
+      loaded &&
+      !readOnly &&
+      !session.archivedAt &&
+      !loaded.active &&
+      !current.reviewComparison &&
+      current.headTree !== current.baseTree,
+  );
+  const application = useReading(basis, `${version}:${eligible}`, () =>
+    eligible && workspaces && current
+      ? currentApplication(workspaces, current)
+      : Promise.resolve(null),
   );
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const anchor = useBriefAnchor(session.sessionId);
-  const loaded = 'value' in read ? read.value : undefined;
-  const workspaces = services.workspaces;
   const again = () => setTick((value) => value + 1);
-  if (!loaded)
+  if (!brief)
     return read.state === 'failed' &&
       read.error instanceof ApiError &&
       read.error.code === 'TARGET_NOT_FOUND' ? (
@@ -452,7 +465,6 @@ export function ProofBriefPanel({
         {t('reading')}
       </p>
     );
-  const { brief } = loaded;
   const desk = frame === 'panel';
   const unchanged = brief.baseTree === brief.headTree;
   return (
@@ -471,12 +483,12 @@ export function ProofBriefPanel({
         ) : null}
         <ProofBrief
           brief={brief}
-          reports={loaded.reports}
-          meetings={loaded.meetings}
-          scenarios={loaded.scenarios}
-          files={loaded.files}
-          workingHead={loaded.workingHead}
-          application={loaded.application}
+          {...(loaded
+            ? { reports: loaded.reports, meetings: loaded.meetings, scenarios: loaded.scenarios }
+            : {})}
+          files={loaded?.files}
+          workingHead={loaded?.workingHead}
+          application={application.state === 'ready' ? application.value : null}
           fileLink={(path) => (
             <Link
               to="/sessions/$sessionId"
@@ -556,9 +568,9 @@ export function ProofBriefPanel({
               linked={Boolean(binding)}
               review={Boolean(session.reviewPrOrigin)}
               folderFailed={folderFailed}
-              active={loaded.active}
-              runId={loaded.latest}
-              runNumber={(runId) => loaded.order.indexOf(runId) + 1 || undefined}
+              active={loaded?.active ?? true}
+              runId={loaded?.latest}
+              runNumber={(runId) => (loaded?.order.indexOf(runId) ?? -1) + 1 || undefined}
               primary={brief.overallProvenance.kind !== 'stale'}
               judged={!unchanged}
               barSlot={barSlot}

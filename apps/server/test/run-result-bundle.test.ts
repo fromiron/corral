@@ -735,6 +735,10 @@ it('on a local host a run beside an unconfirmed terminal starts and writes, its 
 it('shows missing end evidence as unavailable and never substitutes the live tree or fabricates a capture', async () => {
   const s = await setup();
   const run = await s.finishRun({ 'one.txt': 'done' });
+  expect(await (await s.bundle(run)).json()).toMatchObject({
+    changes: { kind: 'snapshot' },
+    verdict: { checks: { kind: 'unconfigured' } },
+  });
   const points = (await s.ws.checkpoints(s.sessionId)).checkpoints;
   const end = points.find((p) => p.runId === run && p.kind === 'after_run');
   assert(end);

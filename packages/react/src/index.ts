@@ -39,6 +39,7 @@ export {
   useCancelConfirmation,
 } from './run/cancel-confirmation.ts';
 export {
+  attemptChecks,
   attemptCost,
   type CompareRow,
   checkLinesOf,

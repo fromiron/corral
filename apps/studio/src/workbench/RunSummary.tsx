@@ -1,7 +1,7 @@
 import {
   type CorralDefinition,
   type RunEvent,
-  type RunVerdictSummary,
+  type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import { type RunProjection, runVerdict } from '@corral/core';
@@ -52,8 +52,7 @@ export interface RunSummaryProps {
   onSelectExecution: (executionId: string) => void;
   onSelectCall?: (call: TraceCall) => void;
   onOpenUsage: () => void;
-  verdict?: RunVerdictSummary | undefined;
-  providerUnobserved?: boolean | undefined;
+  bundle?: RunResultBundle | null | undefined;
   onReviewChanges?: (() => void) | undefined;
   actions?: ReactNode;
   children?: ReactNode;
@@ -72,8 +71,7 @@ export function RunSummary({
   onSelectExecution,
   onSelectCall,
   onOpenUsage,
-  verdict,
-  providerUnobserved,
+  bundle,
   onReviewChanges,
   actions,
   children,
@@ -87,7 +85,7 @@ export function RunSummary({
   const timing = useMemo(() => (compact ? null : traceTiming(events)), [compact, events]);
   if (!projection) return null;
   const failures = trace?.failures;
-  const result = verdict ?? runVerdict(projection, { checks: { kind: 'not_run' } });
+  const result = bundle?.verdict ?? runVerdict(projection, { checks: { kind: 'not_run' } });
   const notice = (
     <div
       data-trace-failures={failures ? '' : undefined}
@@ -100,11 +98,7 @@ export function RunSummary({
       }
     >
       <p>
-        <RunVerdictLine
-          verdict={result}
-          showChecks={Boolean(verdict)}
-          providerUnobserved={providerUnobserved}
-        />
+        <RunVerdictLine verdict={result} bundle={bundle?.verdict ? bundle : undefined} />
       </p>
       {onSelectCall && failures && result.nextAction === 'inspect_failure' ? (
         <Button
