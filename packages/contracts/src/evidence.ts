@@ -1,3 +1,4 @@
+import type { EvidenceAuthority } from './acp-outcomes.ts';
 import type { RuntimeCheckpointState } from './runtime-checkpoints.ts';
 
 export const OBSERVATION_KEYS = [
@@ -101,7 +102,18 @@ export interface EvidenceRead {
 export interface RunEvidence {
   runId: string;
   levels: RunObservationLevels;
-  counts: { readsAtLeast: number; commands: number; failed: number };
+  counts: {
+    authority?: Extract<EvidenceAuthority, 'host_verified'>;
+    readsAtLeast: number | null;
+    commands: number | null;
+    failed: number | null;
+  };
+  reported?: {
+    authority: Extract<EvidenceAuthority, 'driver_reported'>;
+    reads: number | null;
+    writes: number | null;
+    commands: number | null;
+  };
   reads: EvidenceRead[];
   commands: EvidenceCommand[];
   retention: { tierB: 'kept' | 'released'; releasedAt: string | null };

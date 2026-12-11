@@ -843,6 +843,7 @@ async function createCorralServer(
     acpSessionStore(db, now),
     killProcessGroup,
     makeAcpMcpTools(mcp, workerLeaseDirectory),
+    options.timers ?? systemTimers,
   );
   resources.defer(() => external.close());
   const harnesses = new HarnessService({
@@ -1489,7 +1490,7 @@ async function createCorralServer(
     if (!row) throw missing('No such project');
     return row.root_path;
   });
-  registerExternalAgents(app, externalAgents);
+  registerExternalAgents(app, externalAgents, external.retireAgent);
   registerHarnessDiff(
     app,
     new HarnessProposals({

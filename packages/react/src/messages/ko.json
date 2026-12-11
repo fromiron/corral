@@ -7192,6 +7192,13 @@
     "summary": "요약"
   },
   "Failure": {
+    "external": {
+      "startTimeout": "외부 에이전트가 제시간에 시작되지 않았습니다.",
+      "promptTimeout": "요청을 처리하던 외부 에이전트가 응답하지 않습니다.",
+      "workerLost": "외부 에이전트가 예기치 않게 종료되었습니다.",
+      "failed": "외부 에이전트가 요청을 완료하지 못했습니다.",
+      "unconfirmed": "프로세스가 종료됐는지 확인하지 못했습니다."
+    },
     "cancelled": "이 단계는 취소되었습니다.",
     "diagnostics": "진단 정보",
     "recorded": "기록된 이유",
@@ -8926,6 +8933,11 @@
     "saveFailed": "기본값을 저장하지 못했습니다."
   },
   "Observation": {
+    "reportedFiles": "에이전트 보고: 읽기 {reads, number}회 · 쓰기 {writes, number}회",
+    "reportedReads": "에이전트 보고: 읽기 {count, number}회",
+    "reportedWrites": "에이전트 보고: 쓰기 {count, number}회",
+    "reportedCommands": "에이전트 보고: 명령 {count, number}회",
+    "hostVerified": "Corral이 확인한 기록",
     "label": "이 실행이 한 일",
     "reads": "읽음",
     "commands": "명령",
@@ -8951,6 +8963,7 @@
       "shell_commands": "셸 명령"
     },
     "sections": {
+      "fileActivity": "파일 활동",
       "reads": "읽은 파일",
       "commands": "명령"
     },

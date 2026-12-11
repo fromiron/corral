@@ -273,6 +273,10 @@ const handlers = {
       };
     }
     log({ event: 'initialize', clientCapabilities: params.clientCapabilities });
+    if (caps.includes('silent-start')) {
+      if (caps.includes('ignore-eof')) setTimeout(() => process.exit(0), 10000);
+      return new Promise(() => {});
+    }
     return {
       protocolVersion: 1,
       agentInfo: { name: 'fixture', version: '1.0.0' },

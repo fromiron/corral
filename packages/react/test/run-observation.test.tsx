@@ -63,6 +63,57 @@ function sections(value: RunEvidence) {
 }
 
 describe('ObservationCounts', () => {
+  it('labels agent reports without claiming that Corral saw no reads or commands', () => {
+    const driver = { level: 'driver_reported' } as const;
+    const value = evidence({
+      levels: levels({
+        fileReads: driver,
+        commands: driver,
+        modelRequests: { level: 'unobserved' },
+      }),
+      counts: { readsAtLeast: null, commands: null, failed: null },
+      reported: { authority: 'driver_reported', reads: 2, writes: 1, commands: 1 },
+    });
+    const { group } = counts(value);
+    expect(group).toHaveTextContent('Agent reported 2 reads');
+    expect(group).toHaveTextContent('Agent reported 1 command');
+    const { reads, commands } = sections(value);
+    expect(reads).toHaveTextContent('Agent reported 2 reads');
+    expect(reads).toHaveTextContent('Agent reported 2 reads · 1 write');
+    expect(commands).toHaveTextContent('Agent reported 1 command');
+    cleanup();
+    const legacy = evidence({ levels: value.levels });
+    expect(counts(legacy).group).not.toHaveTextContent(/none/i);
+    expect(sections(legacy).commands).toHaveTextContent('Not observed');
+  });
+
+  it('keeps the host command ledger distinct from driver reports', () => {
+    const driver = { level: 'driver_reported' } as const;
+    const value = evidence({
+      levels: levels({ fileReads: driver, commands: driver }),
+      counts: { authority: 'host_verified', readsAtLeast: null, commands: 1, failed: 0 },
+      reported: { authority: 'driver_reported', reads: null, writes: 1, commands: 2 },
+      commands: [
+        {
+          operationId: 'cmd_1',
+          program: 'check',
+          exitCode: 0,
+          durationMs: 1,
+          changedFiles: 0,
+          executionId: null,
+          effectId: null,
+        },
+      ],
+    });
+    const { reads, commands } = sections(value);
+    expect(reads).toHaveTextContent('Agent reported 1 write');
+    expect(reads).not.toHaveTextContent('None');
+    expect(commands).toHaveTextContent('Agent reported 2 commands');
+    expect(commands).toHaveTextContent('Verified by Corral');
+    expect(commands).toHaveTextContent('check');
+    expect(commands).not.toHaveTextContent('3 commands');
+  });
+
   it('tells a run that recorded nothing from one never observed and one whose record failed', () => {
     const empty = counts(evidence()).group;
     expect(empty).toHaveTextContent('Read none');

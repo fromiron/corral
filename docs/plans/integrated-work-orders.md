@@ -9,6 +9,10 @@
 | 2 | R2 [중단 복구](../specs/features/interrupted-work.md), R3 [시도 묶음](../specs/features/compare.md), A2A4 [세션](../specs/features/session-panel.md)·[작성](../specs/features/composer-flow.md), A3A5A6 [워크벤치와 적용](../specs/workbench.md) | [R2 #419](https://github.com/fromiron/corral/pull/419), [A2A4 #420](https://github.com/fromiron/corral/pull/420), [A3A5A6 #418](https://github.com/fromiron/corral/pull/418) develop 병합. [R3 #422](https://github.com/fromiron/corral/pull/422) 검토 중 | R3: 부분 거절과 이어진 실행의 원본 증거를 실제 서버 재시작 및 Chromium으로 확인했다. R2 병합 당시의 미검증 14개는 [#419](https://github.com/fromiron/corral/pull/419)에 별도로 남아 있다. |
 | 3 | R4 [회의 예산](../specs/features/meeting-whiteboard-plan.md), R5 [ACP 수명](../specs/features/acp-adapter.md), B2 [실행 근거](../specs/features/execution-monitor.md), PRC [회의 기록](../specs/features/meeting-whiteboard-plan.md)과 [용어](../specs/glossary.md) | 4개 모두 미착수 | 묶음 2의 스트림 복원·부작용 재실행 방지·적용 트리 검증 후 진행. B2는 R5의 원격 병합 이후 착수 |
 
+## R5 ACP 수명과 관측
+
+[#422](https://github.com/fromiron/corral/pull/422) 병합본 `0d1610081`을 기준으로 15분 유휴 회수, 등록 해제 시 활성 요청 보존, 대화 삭제와 서버 종료 정리, 시작 지연·중단·취소·도구 실패·권한 거절의 구별을 [ACP 명세](../specs/features/acp-adapter.md)에 반영했다. 로컬 에이전트와 SQLite로 회수 후 세션 재개 및 저장된 보고 횟수를 확인했다. 호스트가 직접 확인한 기록과 에이전트가 보고한 호출은 합산하지 않는다. B2의 호출 상세와 선택 동작은 이 변경의 병합 이후에 진행한다.
+
 ## R1 입력 예산 추가 검증
 
 `develop` `910e2ee`에 남아 있던 SDK 입력 예산 회귀를 별도 브랜치 `codex/wo-r1-context-follow-up`에서 수정했다. 같은 16K 프로필·256개 파일·실제 서버와 모의 모델에서 첫 턴은 8,000 입력 한도 안에 들어갔고(5,862 추정), 3턴의 체크포인트는 재시작 후 재요약 없이 쓰였다. 저장 승인이 없는 체크포인트와 단순 실행 내부 재시도는 분리했다. 이 후속 작업은 R2 중단 복구와 분리한 [PR #421](https://github.com/fromiron/corral/pull/421)이며, #418을 포함한 develop `7162837` 위에서 검증한다. 기존 재현 수치와 최종 통합 검사 결과는 PR 본문에 구분해서 남긴다.

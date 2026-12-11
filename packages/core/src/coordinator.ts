@@ -381,6 +381,7 @@ type EventDraft = {
         : T extends 'tool.finished'
           ?
               | { error: ToolFinishedReason; errorCode: CommandError['code'] }
+              | { error: 'tool_failed'; errorCode?: never }
               | { error: null; errorCode?: never }
           : unknown);
     actor?: Actor;

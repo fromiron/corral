@@ -5,6 +5,62 @@ import { FailureNotice } from '../src/components/FailureNotice.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
 
+it.each([
+  [
+    'acp_start_timeout',
+    'The external agent did not start in time.',
+    '외부 에이전트가 제시간에 시작되지 않았습니다.',
+  ],
+  [
+    'acp_prompt_timeout',
+    'The external agent stopped responding during the request.',
+    '요청을 처리하던 외부 에이전트가 응답하지 않습니다.',
+  ],
+  [
+    'acp_worker_lost',
+    'The external agent stopped unexpectedly.',
+    '외부 에이전트가 예기치 않게 종료되었습니다.',
+  ],
+  [
+    'acp_turn_failed',
+    'The external agent could not finish this request.',
+    '외부 에이전트가 요청을 완료하지 못했습니다.',
+  ],
+  [
+    'termination_unconfirmed',
+    'Corral could not confirm that the process stopped.',
+    '프로세스가 종료됐는지 확인하지 못했습니다.',
+  ],
+])('localizes %s before diagnostics', (message, english, korean) => {
+  const view = (locale: 'en' | 'ko') => (
+    <IntlProvider locale={locale} messages={locale === 'en' ? en : ko}>
+      <FailureNotice message={message} />
+    </IntlProvider>
+  );
+  const rendered = render(view('en'));
+  expect(screen.getByText(english)).toBeVisible();
+  rendered.rerender(view('ko'));
+  expect(screen.getByText(korean)).toBeVisible();
+  expect(rendered.container.querySelector('details')).not.toHaveAttribute('open');
+});
+
+it.each([en, ko])('keeps recorded denials distinct from a cancelled legacy turn', (messages) => {
+  const locale = messages === en ? 'en' : 'ko';
+  const { rerender } = render(
+    <IntlProvider locale={locale} messages={messages}>
+      <FailureNotice code="CAPABILITY_DENIED" message="request refused" />
+    </IntlProvider>,
+  );
+  expect(screen.getByText(messages.Failure.code.CAPABILITY_DENIED)).toBeVisible();
+  rerender(
+    <IntlProvider locale={locale} messages={messages}>
+      <FailureNotice cancelled message="ACP turn did not complete" />
+    </IntlProvider>,
+  );
+  expect(screen.getByText(messages.Failure.cancelled)).toBeVisible();
+  expect(screen.queryByText(messages.Failure.external.failed)).toBeNull();
+});
+
 it.each([en, ko])(
   'shows the saved history and the manual action when session summarization fails',
   (messages) => {

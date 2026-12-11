@@ -793,6 +793,8 @@ export function RunMessage({
     const reasonRest = code && at >= 0 ? code.slice(at + 2) : '';
     const repeatsHead =
       reasonHead === 'cancel_confirmed' ||
+      (reasonHead === 'adapter_worker_lost' &&
+        (endFailure?.error === 'acp_worker_lost' || endFailure?.error === 'acp_prompt_timeout')) ||
       (reasonHead === 'execution_failed' && reasonRest.split(' ')[0] === leadExecution?.nodeId);
     const paths = defaultPaths(projection);
     const record = (path: DefaultPath) => (

@@ -179,6 +179,7 @@ it.each(['@deaf', '@tool-open pending\n@deaf', '@tool-open in_progress\n@deaf', 
       ]);
       expect(result).toMatchObject({
         outcome: 'failed',
+        error: 'acp_prompt_timeout',
         interruption: { kind: 'adapter_worker_lost' },
       });
       if (script.includes('tool-open'))
