@@ -394,7 +394,9 @@ class WorkerExecution {
         ...(this.input.resumeContext && !advisor
           ? { resumeContext: this.input.resumeContext }
           : {}),
-        ...(this.input.conversation && !advisor ? { conversation: this.input.conversation } : {}),
+        ...(this.input.conversation && !this.input.resumeContext && !advisor
+          ? { conversation: this.input.conversation }
+          : {}),
         ...(this.input.taskBrief ? { taskBrief: this.input.taskBrief } : {}),
         ...(this.input.images?.length && !advisor ? { images: this.input.images } : {}),
         ...(this.input.teamPlanOwner ? { teamPlanOwner: true } : {}),
