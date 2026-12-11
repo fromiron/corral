@@ -9,6 +9,7 @@ import {
   Button,
   cn,
   FailureNotice,
+  fontWeights,
 } from '@corral/react/components';
 import { Ban, Check, CircleAlert, CircleHelp, Clock3 } from '@corral/react/icons';
 import { type ReactNode, useMemo } from 'react';
@@ -16,6 +17,8 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import { traceRoleTones } from './trace-role.ts';
+
+const semibold = { fontVariationSettings: fontWeights.semibold };
 
 interface EvidenceAction {
   name: string;
@@ -68,7 +71,9 @@ function Fact({ name, value }: { name: string; value: ReactNode }) {
   return (
     <div className="grid min-w-0 gap-1">
       <dt className="text-caption text-muted-foreground">{name}</dt>
-      <dd className="wrap-anywhere text-body font-medium tabular-nums">{value}</dd>
+      <dd className="wrap-anywhere text-body tabular-nums" style={semibold}>
+        {value}
+      </dd>
     </div>
   );
 }
@@ -245,7 +250,9 @@ export function TraceCallInspector({
       ) : null}
       {args && Object.keys(args).length ? (
         <section data-trace-input className="grid min-w-0 gap-1.5">
-          <h3 className="text-caption font-medium text-muted-foreground">{tools('arguments')}</h3>
+          <h3 className="text-caption text-muted-foreground" style={semibold}>
+            {tools('arguments')}
+          </h3>
           <Excerpt text={recordedText(args)} />
         </section>
       ) : null}
@@ -278,7 +285,9 @@ export function TraceCallInspector({
       ) : null}
       {output ? (
         <section data-trace-output className="grid min-w-0 gap-1.5">
-          <h3 className="text-caption font-medium text-muted-foreground">{tools('result')}</h3>
+          <h3 className="text-caption text-muted-foreground" style={semibold}>
+            {tools('result')}
+          </h3>
           {output.readable && output.text !== undefined ? <Excerpt text={output.text} /> : null}
           {output.readable ? (
             <Button variant="tertiary" className="justify-self-start" onClick={output.open}>

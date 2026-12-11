@@ -153,7 +153,7 @@ const W = {
   composerPause: messages.Activity.pause,
   cancelRunExplain: messages.Reins.cancelRunExplain,
   settings: messages.Desktop.settings,
-  timeline: messages.RunMonitor.time,
+  byAgent: messages.RunMonitor.byAgent,
   toggle: messages.SessionPanel.toggle,
   maximize: messages.SessionPanel.maximize,
   add: messages.SessionPanel.add,
@@ -1711,9 +1711,10 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   const { world } = await quietRun();
   await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
-  await until(() => Boolean(runHeader()));
-  // The run screen's own view tabs: a screen state the closed tab does not keep.
-  const timeline = () => buttons(W.timeline, side())[0];
+  const openTrace = () => side()?.querySelector<HTMLElement>('[data-testid="open-trace"]');
+  const timeline = () => buttons(W.byAgent, side()).find(operable);
+  await until(() => Boolean(openTrace()));
+  await press(openTrace());
   await until(() => Boolean(timeline()));
   await press(timeline());
   expect(timeline()?.getAttribute('aria-selected')).toBe('true');
@@ -1722,9 +1723,14 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   expect(tabNames()).toEqual([]);
   await press(answerRunLink(1));
   await until(() => selectedName() === W.runNumber(1));
+  await until(() => Boolean(openTrace()));
+  await press(openTrace());
   await until(() => Boolean(timeline()));
 
   expect(timeline()?.getAttribute('aria-selected')).toBe('false');
+  expect(
+    side()?.querySelector('[data-testid="run-summary-tab"]')?.getAttribute('aria-selected'),
+  ).toBe('true');
 });
 
 it('실행 #1 탭이 선택돼 있고 실행 #2가 진행 중이다 → 실행 #2가 끝나고 실행 #3이 시작한다 → 탭이 열리거나 닫히지 않고 선택도 패널의 상태도 바뀌지 않는다', async () => {
