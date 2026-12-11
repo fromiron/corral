@@ -1531,3 +1531,204 @@ test.describe('cancel recovery', () => {
     expect(corral.errors).toEqual([]);
   });
 });
+
+for (const locale of ['en', 'ko'] as const) {
+  test(`completed record offers one keyboard Replay from each entry, including standalone (${locale})`, async ({
+    page,
+    corral,
+  }, testInfo) => {
+    test.setTimeout(100_000);
+    const started = await startRun(page, corral);
+    const base = corral.server.url;
+    const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
+    await expect.poll(() => status(started.runId)).toBe('succeeded');
+    const { csrfToken } = await (await page.request.get(`${base}/api/v1/session`)).json();
+    const loose = await page.request.post(`${base}/api/v1/runs`, {
+      headers: { origin: base, 'x-corral-csrf': csrfToken },
+      data: {
+        schemaVersion: '0.1',
+        commandId: 'standalone-playback',
+        corralId: started.corralId,
+        definitionRevision: started.definitionRevision,
+        mode: 'mock',
+      },
+    });
+    expect(loose.ok()).toBe(true);
+    const standalone = (await loose.json()).runId as string;
+    await expect.poll(() => status(standalone)).toBe('succeeded');
+    await page.addInitScript((value) => localStorage.setItem('corral:locale', value), locale);
+    const l =
+      locale === 'ko'
+        ? {
+            replay: '실행 재생',
+            play: '재생 시작',
+            next: '다음 단계',
+            live: '지금으로',
+            read: '읽기 전용',
+            trace: '트레이스',
+            workflow: '워크플로우·그래프',
+            graph: '그래프',
+          }
+        : {
+            replay: 'Replay run',
+            play: 'Play replay',
+            next: 'Next step',
+            live: 'Back to live',
+            read: 'Read-only',
+            trace: 'Trace',
+            workflow: 'Workflow & graph',
+            graph: 'Graph',
+          };
+    const session = `${base}/sessions/${started.sessionId}`;
+    const monitor = page.getByTestId('run-monitor').filter({ visible: true });
+    for (const [entry, width, height] of [
+      ['child', 390, 844],
+      ['graph', 390, 844],
+      ['trace', 1440, 900],
+      ['standalone', 1080, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto(
+        entry === 'standalone'
+          ? `${base}/runs/${standalone}`
+          : entry === 'graph'
+            ? `${session}?panel=run&run=${started.runId}&trace=true`
+            : `${session}?compose=true`,
+      );
+      if (entry === 'child') {
+        const child = page.getByRole('link', { name: /Sources for part 1/ }).first();
+        await expect(child).toBeVisible();
+        await child.press('Enter');
+        await expect(page).toHaveURL(/execution=exec_/);
+      }
+      if (entry === 'standalone') await expect(page).toHaveURL(`${base}/runs/${standalone}`);
+      if (entry === 'trace')
+        await page.getByRole('banner').getByRole('button', { name: l.trace, exact: true }).click();
+      if (entry === 'graph') {
+        await monitor.getByRole('tab', { name: l.workflow, exact: true }).click();
+        await monitor.getByRole('tab', { name: l.graph, exact: true }).click();
+        await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+      }
+      const original = new URL(page.url()).searchParams;
+      const launcher = monitor.getByRole('button', { name: l.replay, exact: true });
+      await expect(launcher).toHaveCount(1);
+      await expect(launcher).toBeInViewport();
+      if (entry === 'child')
+        await page.screenshot({
+          path: testInfo.outputPath(`child-replay-after-${locale}-390.png`),
+        });
+      await launcher.focus();
+      await page.keyboard.press('Enter');
+      const controls = monitor.getByTestId('run-time-point');
+      await expect(controls).toContainText(l.read);
+      await expect(controls.getByRole('button', { name: l.play, exact: true })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(controls.getByRole('button', { name: l.next, exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect
+        .poll(() => Number(new URL(page.url()).searchParams.get('atSeq')))
+        .toBeGreaterThan(0);
+      if (
+        (width === 390 && entry === 'graph') ||
+        (width === 1440 && entry === 'trace') ||
+        (width === 1080 && entry === 'standalone')
+      ) {
+        await page.screenshot({
+          path: testInfo.outputPath(`replay-${entry}-${locale}-${width}.png`),
+        });
+      }
+      await page.keyboard.press('Tab');
+      await expect(controls.getByRole('button', { name: l.live, exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(controls).toHaveCount(0);
+      await expect(launcher).toBeFocused();
+      const returned = new URL(page.url()).searchParams;
+      expect(returned.get('execution')).toBe(original.get('execution'));
+      if (entry === 'graph')
+        await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+    }
+    expect(corral.errors).toEqual([]);
+  });
+}
+
+test.describe('current and explicitly selected runs', () => {
+  let pending: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+  test.use({
+    agentReply: {
+      reply: () => 'Scripted reply',
+      beforeReply: () => pending?.promise ?? Promise.resolve(),
+    },
+  });
+  test.afterEach(() => {
+    pending?.resolve();
+    pending = null;
+  });
+  test('automatic Trace follows new runs; choosing history pins it across later runs and reload', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    const first = await startRun(page, corral, { definition: linearCorral(['writer']) });
+    const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
+    await expect.poll(() => status(first.runId)).toBe('succeeded');
+    await page.goto(`${corral.server.url}/sessions/${first.sessionId}`);
+    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    const which = () => new URL(page.url()).searchParams.get('run');
+    await expect.poll(which).toBe(first.runId);
+    const second = await startAnotherRun(page, first, 'auto-follow-second');
+    await expect.poll(which, { timeout: 15_000 }).toBe(second);
+    await expect.poll(() => status(second)).toBe('succeeded');
+    await openPanelTab(page, 'Runs', { run: 1 });
+    await expect.poll(which).toBe(first.runId);
+    pending = Promise.withResolvers<void>();
+    const third = await startAnotherRun(page, first, 'explicit-pin-third');
+    await expect.poll(() => status(third)).toBe('running');
+    await page.reload();
+    await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'true');
+    expect(which()).toBe(first.runId);
+    const pin = page.getByTestId('run-active-elsewhere');
+    await expect(
+      pin.getByRole('button', { name: 'View current run #3', exact: true }),
+    ).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath('history-pin-and-follow.png') });
+    await pin.getByRole('button').press('Enter');
+    await expect.poll(which).toBe(third);
+    pending?.resolve();
+    pending = null;
+    await expect.poll(() => status(third)).toBe('succeeded');
+    const fourth = await startAnotherRun(page, first, 'follow-again');
+    await expect.poll(which, { timeout: 15_000 }).toBe(fourth);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+for (const locale of ['en', 'ko'] as const) {
+  test(`empty run address and palette explain the same next step (${locale})`, async ({
+    page,
+    corral,
+  }) => {
+    await page.addInitScript((value) => localStorage.setItem('corral:locale', value), locale);
+    await corral.open('/run');
+    const empty = page.getByTestId('no-runs');
+    const next = empty.getByRole('link', {
+      name: locale === 'ko' ? '새 대화' : 'New conversation',
+      exact: true,
+    });
+    await expect(next).toBeVisible();
+    const home = `${corral.server.url}/projects/default`;
+    await page.goto(home);
+    await page.getByRole('banner').waitFor();
+    await page.keyboard.press('Control+k');
+    const box = page.getByRole('dialog').getByRole('combobox');
+    await box.fill(locale === 'ko' ? '실행 열기' : 'Open Run');
+    const item = page
+      .getByRole('option', { name: locale === 'ko' ? /실행 열기/ : /Open Run/i })
+      .first();
+    await expect(item).toBeVisible();
+    await item.click();
+    await expect(page).toHaveURL(/\/run$/);
+    await expect(next).toBeVisible();
+    await next.press('Enter');
+    await expect(page).toHaveURL(/\/sessions\/session_/);
+    expect(corral.errors).toEqual([]);
+  });
+}

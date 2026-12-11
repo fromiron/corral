@@ -272,7 +272,7 @@ it.each([true, false])(
       events: history,
     });
     const summary = container.querySelector('[data-trace-failures]');
-    expect(summary?.textContent).toContain('Completed · 2 failed calls');
+    expect(summary?.textContent).toContain('Completed · 2 unresolved tool failures');
     act(() => summary?.querySelector('button')?.click());
     expect(onSelectCall).toHaveBeenCalledWith(
       expect.objectContaining({

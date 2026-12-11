@@ -122,6 +122,12 @@ export class VerificationRunner {
     try {
       if (!cancellation.aborted) {
         if (input.isolation) checkEnv = await checkGitEnvironment(input.sourceDirectory);
+        const sourceHead = await gitText(
+          input.sourceDirectory,
+          ['rev-parse', '--verify', 'HEAD^{commit}'],
+          checkEnv,
+        ).catch(() => null);
+        if (sourceHead) report = { ...report, sourceHead };
         await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
         const commit = await disposableTreeCommit(
           input.sourceDirectory,

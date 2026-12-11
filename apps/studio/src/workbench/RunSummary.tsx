@@ -1,5 +1,10 @@
-import { type CorralDefinition, type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import type { RunProjection } from '@corral/core';
+import {
+  type CorralDefinition,
+  type RunEvent,
+  type RunResultBundle,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
+import { type RunProjection, runVerdict } from '@corral/core';
 import {
   contextByAgent,
   executionViewPresence,
@@ -25,6 +30,7 @@ import {
 import { ChevronRight } from '@corral/react/icons';
 import { type CSSProperties, type ReactNode, useId, useMemo } from 'react';
 import { useTranslations } from 'use-intl';
+import { RunVerdictLine } from './RunVerdictLine.tsx';
 import { useTraceReducedMotion } from './TraceFlow.tsx';
 import { TraceStepLedger } from './TraceStepLedger.tsx';
 import { TraceContext, TraceUsage } from './TraceTelemetry.tsx';
@@ -46,6 +52,8 @@ export interface RunSummaryProps {
   onSelectExecution: (executionId: string) => void;
   onSelectCall?: (call: TraceCall) => void;
   onOpenUsage: () => void;
+  bundle?: RunResultBundle | null | undefined;
+  onReviewChanges?: (() => void) | undefined;
   actions?: ReactNode;
   children?: ReactNode;
 }
@@ -63,11 +71,13 @@ export function RunSummary({
   onSelectExecution,
   onSelectCall,
   onOpenUsage,
+  bundle,
+  onReviewChanges,
   actions,
   children,
 }: RunSummaryProps) {
   const t = useTranslations('RunSummary');
-  const presence = useTranslations('Presence.state');
+  const tv = useTranslations('RunVerdict');
   const context = useMemo(
     () => (!compact && projection ? contextByAgent(projection, events) : []),
     [compact, projection, events],
@@ -75,20 +85,22 @@ export function RunSummary({
   const timing = useMemo(() => (compact ? null : traceTiming(events)), [compact, events]);
   if (!projection) return null;
   const failures = trace?.failures;
-  const notice = failures ? (
+  const result = bundle?.verdict ?? runVerdict(projection, { checks: { kind: 'not_run' } });
+  const notice = (
     <div
-      data-trace-failures=""
+      data-trace-failures={failures ? '' : undefined}
       className={
         compact
           ? 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 text-body'
-          : 'trace-failure-notice'
+          : failures
+            ? 'trace-failure-notice'
+            : 'flex flex-wrap items-center justify-between gap-2 text-body'
       }
     >
       <p>
-        {projection.status === 'succeeded' ? `${presence('succeeded')} · ` : null}
-        <span className="text-danger">{t('failedCalls', { count: failures.count })}</span>
+        <RunVerdictLine verdict={result} bundle={bundle?.verdict ? bundle : undefined} />
       </p>
-      {onSelectCall ? (
+      {onSelectCall && failures && result.nextAction === 'inspect_failure' ? (
         <Button
           variant="tertiary"
           trailingIcon={ChevronRight}
@@ -96,9 +108,13 @@ export function RunSummary({
         >
           {t('openFirstFailure')}
         </Button>
+      ) : onReviewChanges && result.nextAction === 'review_changes' ? (
+        <Button variant="tertiary" trailingIcon={ChevronRight} onClick={onReviewChanges}>
+          {tv('review')}
+        </Button>
       ) : null}
     </div>
-  ) : null;
+  );
   return (
     <div
       data-testid="run-summary"
@@ -140,6 +156,7 @@ export function RunSummary({
         ) : null
       ) : (
         <div className="grid gap-2">
+          {!compact && notice}
           {actions ? <div className="flex justify-end">{actions}</div> : null}
           <EmptyView title={t('noSteps')} />
         </div>

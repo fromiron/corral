@@ -967,7 +967,7 @@
     "copyRunId": "Copy run ID",
     "runIdCopied": "Run ID copied",
     "stats": {
-      "tasks": "{done}/{total} tasks",
+      "tasks": "{done}/{total} tasks in this view",
       "toolCalls": "{count, plural, one {# tool call} other {# tool calls}}",
       "modelRequests": "{count, plural, one {# model request} other {# model requests}}"
     },
@@ -6194,6 +6194,7 @@
     "agentDetail": "Written by an agent, not observed",
     "unobserved": "Unobserved",
     "unobservedDetail": "{agent} did this turn. Corral did not see its model requests, cost or per-call permits.",
+    "unobservedScope": "Corral does not see this agent's model requests, provider cost or per-call permits.",
     "unobservedArea": "External agent unobserved area",
     "agentReported": "Reported by agent · {version} · {time}",
     "agentReportedAt": "Reported by agent · {time}",
@@ -6202,6 +6203,8 @@
     "runConfirmedDetail": "The agent confirmed this setting when a Corral run asked for it."
   },
   "ProofBrief": {
+    "gitEvidence": "Git commits",
+    "targetPending": "Review target not yet available",
     "tab": "Brief",
     "range": "Base {base} → Head {head}",
     "readFailed": "The brief could not be read: {message}",
@@ -9078,7 +9081,38 @@
       "not_confirmed": "cleanup not confirmed"
     }
   },
+  "RunVerdict": {
+    "noCheckRecord": "No check record",
+    "unconfigured": "Checks not configured",
+    "notRun": "Checks not run",
+    "unconfiguredSiblings": "{count} unconfigured",
+    "passed": "Checks passed",
+    "evaluated": "{passed}/{total} checks passed",
+    "running": "Checks in progress · {completed}/{total} completed",
+    "recovered": "Succeeded after retry",
+    "unresolved": "{count, plural, one {# unresolved tool failure} other {# unresolved tool failures}}",
+    "aggregating": "Aggregating steps",
+    "partial": "Some usage unreported",
+    "simulated": "Simulated activity",
+    "unobserved": "No provider call observed",
+    "changed": "{count, plural, =0 {No files changed} one {# file changed} other {# files changed}}",
+    "recorded": "Changes recorded",
+    "applyReady": "Ready to apply to original",
+    "applied": "Applied to original",
+    "head": "Current worktree HEAD · {commit}",
+    "recordedGuide": "Review guide recorded at · {commit}",
+    "recordedCheck": "Check source HEAD when recorded · {commit}",
+    "recordedPr": "PR evidence recorded at · {commit}",
+    "recordedTreeOnly": "Evidence commit not recorded",
+    "unconfiguredGroups": "Not configured · {groups}",
+    "criteria": "Criteria",
+    "checks": "Checks",
+    "visual": "Visual comparison",
+    "review": "Review changes",
+    "runSteps": "Total steps"
+  },
   "RunSummary": {
+    "inspectFailure": "Inspect failure",
     "includedCached": "of which cached",
     "activity": "Run activity",
     "followLive": "Follow live",

@@ -394,6 +394,7 @@ export function RunCard({
           }}
           onOpenPanel={(panel) => onPanel(panel)}
           onOpenChanges={(review) => onPanel('changes', { review: true, ...review })}
+          onInspect={() => onPanel('run', { run: run.runId, trace: true })}
         />
       ) : null}
     </section>

@@ -72,6 +72,21 @@ function cancellation() {
 }
 
 describe('owned verification runner', { timeout: 25000 }, () => {
+  it('keeps the source HEAD observed at verification time when the working copy later advances', async () => {
+    const f = fixture('console.log("ok");');
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: f.root })
+        .toString()
+        .trim();
+    const before = git('rev-parse', 'HEAD');
+    const report = await new VerificationRunner({ clock: f.clock, timers: systemTimers }).run(
+      f.input,
+      cancellation().signal,
+    );
+    git('commit', '-q', '--allow-empty', '-m', 'next');
+    expect(git('rev-parse', 'HEAD')).not.toBe(before);
+    expect(report).toMatchObject({ tree: f.input.tree, sourceHead: before });
+  });
   it.skipIf(process.platform !== 'linux').each([false, true])(
     'namespace cleanup owns detached descendants (cancel=%s)',
     async (cancelled) => {

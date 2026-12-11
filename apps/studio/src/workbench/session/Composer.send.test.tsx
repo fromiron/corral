@@ -745,12 +745,22 @@ describe('the target', () => {
     expect(steerPayload(f.sendCommand)).toMatchObject({ targetExecutionId: 'exec_writer' });
   });
 
-  it('a draft without a chosen target is a new request when the run ends', async () => {
+  it('requires an explicit new request when the run list says the draft’s Join run ended', async () => {
     const g = await mount({ active: running });
     await g.type('Next part');
     await g.render(ended);
     await g.press();
+    expect(g.startAuto).not.toHaveBeenCalled();
+    expect(g.sendCommand).not.toHaveBeenCalled();
+    expect(g.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(g.box().value).toBe('Next part');
+    const sendAsNew = [...g.container.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === messages.Composer.sendJoinAsNew,
+    );
+    expect(sendAsNew).toBeDefined();
+    await act(async () => sendAsNew?.click());
     expect(g.startAuto).toHaveBeenCalledTimes(1);
+    expect(lastEntry(g.repository)).toMatchObject({ intent: 'next', text: 'Next part' });
   });
 });
 

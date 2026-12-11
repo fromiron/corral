@@ -134,6 +134,7 @@ import { RunViews } from '../../workbench/RunViews.tsx';
 import { holderKind } from '../../workbench/refusal.ts';
 import { useRunEvidence } from '../../workbench/runEvidence.ts';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
+import { useRunResultBundle } from '../../workbench/runResultData.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
 import { TraceCallFiles } from '../../workbench/TraceCallFiles.tsx';
 import {
@@ -380,6 +381,17 @@ function RunWorkspace({
   const past = useRunPast(session, search.atSeq);
   const evidenceRead = useRunEvidence(session, runId);
   const evidence = evidenceRead?.state === 'ready' ? evidenceRead.evidence : null;
+  const verdictRead = useRunResultBundle(
+    tabSelected &&
+      search.atSeq === undefined &&
+      projection &&
+      TERMINAL_RUN_STATUSES.has(projection.status)
+      ? sessionId
+      : null,
+    runId,
+    projection?.status,
+  );
+  const resultBundle = search.atSeq === undefined ? verdictRead.value : null;
   const sharedState = evidence ? sharedObservation(evidence) : null;
   const releasedAt =
     evidence?.retention.tierB === 'released' ? evidence.retention.releasedAt : null;
@@ -527,6 +539,18 @@ function RunWorkspace({
     setSearch({ atSeq, event: undefined }, past ? { replace: true } : undefined);
   };
   const navigate = useNavigate();
+  const reviewChanges = sessionId
+    ? () =>
+        void navigate({
+          to: '/sessions/$sessionId',
+          params: { sessionId },
+          search: reviewSessionSearch({
+            scope: 'run',
+            runId,
+            ...('compare' in search ? { compare: search.compare } : {}),
+          }),
+        })
+    : undefined;
   const openCall = sessionId
     ? (toolCallId: string, trigger?: HTMLButtonElement) => {
         const target = inspectionTarget('call', sessionId, runId, toolCallId);
@@ -571,6 +595,11 @@ function RunWorkspace({
   const review = useTranslations('ReviewScope');
   const trigger = useRef<HTMLElement | null>(null);
   const replayFocus = useRef<'entering' | 'inside' | 'returning' | null>(null);
+  const replayOrigin = useRef<{
+    runId: string;
+    search: RunDetailSearch;
+    panel: typeof panel;
+  } | null>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const response = useRef<HTMLDivElement>(null);
   const detailPane = useRef<HTMLElement>(null);
@@ -932,6 +961,7 @@ function RunWorkspace({
         }}
         onClick={() => {
           replayFocus.current = 'entering';
+          replayOrigin.current = { runId, search, panel };
           setPanel('closed');
           setSteeringOpen(false);
           setSearch({
@@ -1018,7 +1048,12 @@ function RunWorkspace({
           }}
           onLive={() => {
             replayFocus.current = replayFocus.current === 'inside' ? 'returning' : null;
-            setSearch({ atSeq: undefined });
+            const origin = replayOrigin.current;
+            replayOrigin.current = null;
+            if (origin?.runId === runId) {
+              setPanel(origin.panel);
+              setSearch({ ...origin.search, atSeq: undefined });
+            } else setSearch({ atSeq: undefined });
           }}
         />
       ) : null}
@@ -1103,11 +1138,13 @@ function RunWorkspace({
                                 {summary('openTrace')}
                               </Button>
                             ) : null}
-                            {replay}
+                            {wide || !sideShown ? replay : null}
                           </>
                         ),
                         body: (
                           <RunSummary
+                            bundle={resultBundle}
+                            onReviewChanges={reviewChanges}
                             compact
                             trace={readTrace()}
                             projection={projection}
@@ -1143,7 +1180,7 @@ function RunWorkspace({
                         onOpen={openInfo}
                         failedOnly={panel === 'run' && sideShown}
                       />
-                      {replay}
+                      {wide || !sideShown ? replay : null}
                       {runInfo}
                     </span>
                   )
@@ -1209,6 +1246,8 @@ function RunWorkspace({
                     testId: 'run-summary-tab',
                     render: () => (
                       <RunSummary
+                        bundle={resultBundle}
+                        onReviewChanges={reviewChanges}
                         trace={readTrace()}
                         projection={shown}
                         events={shownEvents}
@@ -1478,7 +1517,10 @@ function RunWorkspace({
                     </div>
                   ) : null}
                 </div>
-                {closeDetails}
+                <div className="flex shrink-0 items-center gap-1">
+                  {!wide && sideShown ? replay : null}
+                  {closeDetails}
+                </div>
               </div>
             )}
             <div hidden={panel !== 'approval'}>

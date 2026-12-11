@@ -370,7 +370,7 @@ function useGlobalCommands(showHelp: () => void, projectId?: string) {
           {
             id: 'go:run',
             title: t('openPanel', { panel: panels('run') }),
-            group: t('groups.runs'),
+            group: go,
             run: () => navigate({ to: '/run' }),
           } satisfies AppCommand,
         ]),
