@@ -20,7 +20,9 @@ export class RunContinuations implements RestartContinuations {
     this.db = db;
     this.session = session;
     this.protectedRuns = protectedRuns;
-    this.dispatch = dispatch;
+    this.dispatch = (job) => {
+      if (this.pending(job.sourceRunId)[0]?.automaticReason !== undefined) dispatch(job);
+    };
   }
 
   settings() {

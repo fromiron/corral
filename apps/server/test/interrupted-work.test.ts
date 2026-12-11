@@ -368,6 +368,31 @@ it.each(['provider_stream_cut', 'adapter_worker_lost', 'host_slot_lost'] as cons
   },
 );
 
+it('leaves an older pending interruption without an eligibility decision available only for explicit resume', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const first = await reboot(before);
+  first.db
+    .prepare(
+      "UPDATE run_interruptions SET details_json=json_remove(details_json,'$.automaticReason') WHERE source_run_id=?",
+    )
+    .run(sourceId);
+  const next = await reboot(first);
+  await next.drain();
+  expect(next.runs(sessionId)).toHaveLength(1);
+  expect(next.attempts).toHaveLength(0);
+  expect((await next.send('GET', `/runs/${sourceId}/recovery`)).body.recovery.status).toBe(
+    'pending',
+  );
+  const explicit = await next.send('POST', `/runs/${sourceId}/resume-runtime`, {
+    commandId: 'confirm_old_interruption',
+    expectedSourceSeq: next.store.getRun(sourceId)!.projection.lastSeq,
+  });
+  expect(explicit.body.runId).toBeTruthy();
+  await next.drain();
+  expect(next.runs(sessionId)).toHaveLength(2);
+  await decision(next, sourceId, { status: 'continued', successorRunId: explicit.body.runId });
+});
+
 it('two boots before dispatch consume the same reservation just once', async () => {
   const { before, sessionId, sourceId } = await source();
   const first = await reboot(before);
