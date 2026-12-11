@@ -56,7 +56,7 @@ export function TraceProviderUsage({
             {rows.map((row) => (
               <li key={row.provider ?? ''} className="grid gap-2 pb-3 last:pb-0">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <h4 className="min-w-0 break-words text-subtitle font-medium">
+                  <h4 className="min-w-0 break-words text-subtitle">
                     {row.provider ?? t('providerUnknown')}
                   </h4>
                   <span className="text-caption text-muted-foreground">
