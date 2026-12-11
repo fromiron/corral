@@ -263,6 +263,7 @@
     ) {
     transition:
       left var(--duration-slow) linear,
+      right var(--duration-slow) linear,
       width var(--duration-slow) linear;
   }
   [data-trace-motion="true"] .trace-connector {
@@ -342,6 +343,13 @@
 }
 .trace-call-block[data-call-kind="tool"] {
   z-index: 3;
+  background: var(--card);
+}
+.trace-call-block:is([data-call-status="cancelled"], [data-call-status="interrupted"]) {
+  border-style: dashed;
+}
+.trace-call-block[data-call-status="unknown"] {
+  border-style: dotted;
 }
 @container trace-piece (width < 4.125rem) {
   .trace-work span,

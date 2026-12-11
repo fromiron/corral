@@ -1,6 +1,7 @@
 import type { ExecutionStatus, RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { type ExecutionInterval, executionIntervals } from './history.ts';
+import { observedCallStatus, observedCalls, type TraceCallStatus } from './observed-calls.ts';
 
 export interface TraceSpan {
   startMs: number;
@@ -12,7 +13,8 @@ export interface TraceCall extends TraceSpan {
   callId: string;
   executionId: string;
   name: string | null;
-  durationMs: number;
+  durationMs: number | null;
+  status: TraceCallStatus;
   failed: boolean;
   eventId: string | null;
 }
@@ -114,17 +116,40 @@ export function runTrace(
   if (!first || !last) return null;
   const originMs = Date.parse(first.recordedAt);
   const offset = (at: string) => Date.parse(at) - originMs;
-  const ended = new Map<string, RunEvent>();
-  for (const event of events) {
-    if (event.type === 'tool.finished') ended.set(event.payload.toolCallId, event);
-    else if (event.type === 'model.finished') ended.set(event.payload.modelCallId, event);
+  const observed = observedCalls(events);
+  const rows = executionIntervals(events, observed);
+  const byExecution = new Map<string, TraceCall[]>();
+  const order = new Map<string, number>();
+  for (const fact of observed) {
+    const status = observedCallStatus(fact);
+    const terminal = fact.finish ?? fact.settlement;
+    const startMs = offset(fact.start.recordedAt);
+    if (!Number.isFinite(startMs)) continue;
+    const endMs = terminal
+      ? offset(terminal.recordedAt)
+      : status === 'running'
+        ? offset(last.recordedAt)
+        : startMs;
+    if (!Number.isFinite(endMs) || endMs < startMs) continue;
+    const tool = fact.kind === 'tool' ? projection.toolCalls[fact.callId] : undefined;
+    const evidence = fact.finish ?? fact.settlement ?? fact.start;
+    const call: TraceCall = {
+      kind: fact.kind,
+      callId: fact.callId,
+      executionId: fact.executionId,
+      name: tool?.executionId === fact.executionId ? tool.name : null,
+      startMs,
+      endMs,
+      durationMs: fact.finish ? endMs - startMs : null,
+      status,
+      failed: status === 'failed',
+      eventId: evidence.eventId,
+    };
+    const siblings = byExecution.get(fact.executionId) ?? [];
+    siblings.push(call);
+    byExecution.set(fact.executionId, siblings);
+    order.set(evidence.eventId, evidence.runSeq);
   }
-  const failedTool = (callId: string) => {
-    const call = projection.toolCalls[callId];
-    if (call?.phase !== 'failed') return false;
-    return !call.effectId || projection.effects[call.effectId]?.outcome !== 'cancelled';
-  };
-  const rows = executionIntervals(events);
   const repeats = repeatedWaitRequests(events);
   const known = new Set(rows.map((row) => row.executionId));
   const parentOf = (executionId: string) => {
@@ -150,25 +175,11 @@ export function runTrace(
         if (before && before.endMs === span.startMs) before.endMs = span.endMs;
         else spans.push(span);
       }
-      const calls = row.calls
-        .map(
-          (call): TraceCall => ({
-            kind: call.kind,
-            callId: call.callId,
-            executionId: row.executionId,
-            name: call.kind === 'tool' ? (projection.toolCalls[call.callId]?.name ?? null) : null,
-            startMs: offset(call.startedAt),
-            endMs: offset(call.endedAt),
-            durationMs: call.durationMs,
-            failed: call.kind === 'tool' && failedTool(call.callId),
-            eventId: ended.get(call.callId)?.eventId ?? null,
-          }),
-        )
-        .sort((a, b) => a.startMs - b.startMs);
+      const calls = (byExecution.get(row.executionId) ?? []).sort((a, b) => a.startMs - b.startMs);
       const failures = calls.filter((call) => call.failed);
       failedCount += failures.length;
       for (const call of failures) {
-        const seq = ended.get(call.callId)?.runSeq;
+        const seq = call.eventId ? order.get(call.eventId) : undefined;
         if (seq !== undefined && seq < firstFailureSeq) {
           firstFailureSeq = seq;
           firstFailed = call;

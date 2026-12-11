@@ -5,7 +5,6 @@ import {
   executionViewPresence,
   type ModelPrices,
   type RunTrace,
-  runTrace,
   type TraceCall,
   traceTiming,
   useAgentName,
@@ -32,6 +31,7 @@ import { TraceWaterfall } from './TraceWaterfall.tsx';
 import { clockText, useSpanText } from './trace-clock.ts';
 
 export interface RunSummaryProps {
+  trace: RunTrace | null;
   projection: RunProjection | null;
   events: readonly RunEvent[];
   definition: CorralDefinition;
@@ -39,7 +39,7 @@ export interface RunSummaryProps {
   compact?: boolean;
   replayAt?: number | undefined;
   selectedExecution?: string | undefined;
-  selectedCall?: string | null;
+  selectedCall?: TraceCall | null;
   onSelectExecution: (executionId: string) => void;
   onSelectCall?: (call: TraceCall) => void;
   onOpenUsage: () => void;
@@ -48,6 +48,7 @@ export interface RunSummaryProps {
 }
 
 export function RunSummary({
+  trace,
   projection,
   events,
   definition,
@@ -64,10 +65,6 @@ export function RunSummary({
 }: RunSummaryProps) {
   const t = useTranslations('RunSummary');
   const presence = useTranslations('Presence.state');
-  const trace = useMemo(
-    () => (projection ? runTrace(projection, events) : null),
-    [projection, events],
-  );
   const context = useMemo(
     () => (!compact && projection ? contextByAgent(projection, events) : []),
     [compact, projection, events],

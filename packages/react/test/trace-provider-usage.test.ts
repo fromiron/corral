@@ -48,6 +48,7 @@ function span(callId: string, startMs: number, endMs: number): TraceCall {
     startMs,
     endMs,
     durationMs: endMs - startMs,
+    status: 'succeeded',
     failed: false,
     eventId: `ended_${callId}`,
   };

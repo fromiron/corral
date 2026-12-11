@@ -1082,6 +1082,8 @@ export const ModelFinished = event(
     outputTiming: z.strictObject({ firstTextAt: IsoTime, lastTextAt: IsoTime }).optional(),
     /** The response was cut by an interrupt; the execution went on with the next request. */
     interrupted: z.literal(true).optional(),
+    /** The model adapter explicitly reported this call failed. */
+    failed: z.literal(true).optional(),
   }),
 );
 export const ModelUsageReconciled = event(
@@ -1090,6 +1092,7 @@ export const ModelUsageReconciled = event(
     responseRef: true,
     progressRef: true,
     interrupted: true,
+    failed: true,
     outputTiming: true,
   }),
 );

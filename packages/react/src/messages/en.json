@@ -7062,6 +7062,8 @@
     "partialKind": "{count, plural, one {Partial result} other {Partial results}}"
   },
   "RunMonitor": {
+    "traceView": "Trace",
+    "structureView": "Structure",
     "backToWork": "Back to work",
     "runInfo": "Run info",
     "steer": "Give instruction",
@@ -9023,6 +9025,10 @@
     }
   },
   "ReviewScope": {
+    "backToTrace": "Back to Trace",
+    "backToComparison": "Back to comparison",
+    "confirmedFiles": "Confirmed file changes",
+    "reviewCallChanges": "Review call changes",
     "conversation": "Conversation",
     "call": "Call",
     "git": "Git",
@@ -9092,6 +9098,8 @@
     "usageDetails": "View in Run info",
     "openTrace": "Open trace",
     "call": {
+      "position": "In this run",
+      "outcomeUnknown": "Outcome unknown",
       "progressMessages": "Progress messages",
       "started": "Started",
       "duration": "Duration",

@@ -13493,6 +13493,7 @@ export class Coordinator {
               ...(progressRef ? { progressRef } : {}),
               ...(outputTiming ? { outputTiming } : {}),
               ...(observation.interrupted ? { interrupted: true as const } : {}),
+              ...(observation.failed ? { failed: true as const } : {}),
             },
           });
         if (effectId && run.projection.effects[effectId]?.status === 'admitted')

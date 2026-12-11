@@ -430,7 +430,7 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 | `tool.started` | effectId,toolCallId |
 | `tool.finished` | resultRef,error,errorCode? |
 | `model.request_prepared` | modelCallId,contextSnapshotId,profile,configRevision,reasoning(선택: 그 요청의 추론 기록. 요청한 선택(`requested`), 적용한 수준(`resolved`, provider default면 null), 출처(`fixed`·`provider-default`). 규칙은 [모델·추론](models-and-resources.md)이 정한다),claimReportOffered(선택: 이 요청이 `report_claims`를 받았으면 `true`) |
-| `model.finished` | responseRef(완료된 확정 응답일 때만. 끼어들기로 끊겼거나 오류로 끝난 호출은 null이고 받은 글은 [부분 출력](#부분-모델-출력-읽기)으로만 읽는다),rawUsage,normalizedUsage,certainty,interrupted(끼어들기로 끊긴 호출일 때만 true),outputTiming(선택. `firstTextAt`과 `lastTextAt`은 [트레이스의 Corral 도착 관측](features/execution-monitor.md#트레이스와-요약)이다) |
+| `model.finished` | responseRef(완료된 확정 응답일 때만. 끼어들기로 끊겼거나 오류로 끝난 호출은 null이고 받은 글은 [부분 출력](#부분-모델-출력-읽기)으로만 읽는다),rawUsage,normalizedUsage,certainty,interrupted(끼어들기로 끊긴 호출일 때만 true),failed(어댑터가 호출 실패를 관측했을 때만 true. 오래된 기록에서 응답 참조만 없다는 이유로 실패를 추정하지 않는다),outputTiming(선택. `firstTextAt`과 `lastTextAt`은 [트레이스의 Corral 도착 관측](features/execution-monitor.md#트레이스와-요약)이다) |
 | `model.usage_reconciled` | executionId,modelCallId,rawUsage,normalizedUsage,certainty. 종료 후 새로 확인된 사용량만 보충하며 응답 본문·실행 상태는 바꾸지 않음 |
 | `usage.recorded` | usageId,kind(`auto_route`·`image`),profileId,inputTokens,outputTokens,costMicros. Run의 모델 호출 밖에서 쓴 사용량(팀 선택 호출, 이미지 생성)을 호출마다 기록한다. 모르는 값은 null이며 0으로 두지 않는다. 나중에 확인된 값은 같은 usageId로 null이던 값만 채운다. 시작하지 않은 이미지 호출은 기록하지 않는다 |
 | `limit.reached` | limitKind,used,max |

@@ -272,13 +272,13 @@ it('opens the Trace replay at the beginning and advances only while playing', as
     expect(screen.navigations).toEqual([
       { patch: { atSeq: 0, event: undefined }, options: undefined },
     ]);
-    expect(screen.tab('Summary')?.getAttribute('aria-selected')).toBe('true');
+    expect(screen.tab('Trace')?.getAttribute('aria-selected')).toBe('true');
     await act(async () => vi.advanceTimersByTimeAsync(500));
     expect(screen.navigations).toHaveLength(1);
 
     await screen.press('Play replay');
     expect(screen.point()?.querySelector('[aria-label="Pause replay"]')).not.toBeNull();
-    const summary = screen.tab('Summary');
+    const summary = screen.tab('Trace');
     summary?.focus();
     await act(async () => vi.advanceTimersByTimeAsync(500));
     expect(document.activeElement).toBe(summary);

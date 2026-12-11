@@ -1,6 +1,7 @@
 import type { ExecutionActivity, ExecutionStatus, RunEvent } from '@corral/contracts';
 import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { applyEvent, emptyProjection, ProjectionGapError, type RunProjection } from '@corral/core';
+import { observedCalls } from './observed-calls.ts';
 import type { StreamText } from './session.ts';
 
 export interface RunHistory {
@@ -134,14 +135,12 @@ export interface ExecutionInterval {
   calls: ObservedCallDuration[];
 }
 
-type CallStart = { executionId: string; startedAt: string };
-
 /** Time spans from a contiguous event prefix, never wall time or predicted completion. */
-export function executionIntervals(events: readonly RunEvent[]): ExecutionInterval[] {
+export function executionIntervals(
+  events: readonly RunEvent[],
+  calls = observedCalls(events),
+): ExecutionInterval[] {
   const rows = new Map<string, ExecutionInterval>();
-  const modelEffects = new Map<string, { callId: string; executionId: string }>();
-  const modelStarts = new Map<string, CallStart>();
-  const toolStarts = new Map<string, CallStart>();
   const close = (row: ExecutionInterval, event: RunEvent) => {
     row.endedAt = event.recordedAt;
     row.endSeq = event.runSeq;
@@ -150,20 +149,6 @@ export function executionIntervals(events: readonly RunEvent[]): ExecutionInterv
       segment.endedAt = event.recordedAt;
       segment.endSeq = event.runSeq;
     }
-  };
-  const finishCall = (
-    kind: 'model' | 'tool',
-    callId: string,
-    executionId: string,
-    start: CallStart | undefined,
-    endedAt: string,
-  ) => {
-    if (!start || start.executionId !== executionId) return;
-    const durationMs = Date.parse(endedAt) - Date.parse(start.startedAt);
-    if (!Number.isFinite(durationMs) || durationMs < 0) return;
-    rows
-      .get(executionId)
-      ?.calls.push({ kind, callId, startedAt: start.startedAt, endedAt, durationMs });
   };
   for (const event of events) {
     switch (event.type) {
@@ -217,46 +202,15 @@ export function executionIntervals(events: readonly RunEvent[]): ExecutionInterv
         row.finished = true;
         break;
       }
-      case 'effect.admitted': {
-        const p = event.payload;
-        if (p.kind === 'model_request' && p.modelCallId)
-          modelEffects.set(p.effectId, { callId: p.modelCallId, executionId: p.scope });
-        break;
-      }
-      case 'effect.dispatch_observed': {
-        const model = modelEffects.get(event.payload.effectId);
-        if (model)
-          modelStarts.set(model.callId, {
-            executionId: model.executionId,
-            startedAt: event.recordedAt,
-          });
-        break;
-      }
-      case 'model.finished': {
-        const { modelCallId, executionId } = event.payload;
-        finishCall(
-          'model',
-          modelCallId,
-          executionId,
-          modelStarts.get(modelCallId),
-          event.recordedAt,
-        );
-        modelStarts.delete(modelCallId);
-        break;
-      }
-      case 'tool.started':
-        toolStarts.set(event.payload.toolCallId, {
-          executionId: event.payload.executionId,
-          startedAt: event.recordedAt,
-        });
-        break;
-      case 'tool.finished': {
-        const { toolCallId, executionId } = event.payload;
-        finishCall('tool', toolCallId, executionId, toolStarts.get(toolCallId), event.recordedAt);
-        toolStarts.delete(toolCallId);
-        break;
-      }
     }
+  }
+  for (const { kind, executionId, callId, start, finish } of calls) {
+    if (!finish) continue;
+    const startedAt = start.recordedAt,
+      endedAt = finish.recordedAt;
+    const durationMs = Date.parse(endedAt) - Date.parse(startedAt);
+    if (Number.isFinite(durationMs) && durationMs >= 0)
+      rows.get(executionId)?.calls.push({ kind, callId, startedAt, endedAt, durationMs });
   }
   const horizon = events.at(-1);
   if (horizon) for (const row of rows.values()) if (!row.finished) close(row, horizon);

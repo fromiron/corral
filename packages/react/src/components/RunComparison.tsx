@@ -24,7 +24,7 @@ import {
 } from '../run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
 import { requestOpen } from '../run/transcript.ts';
-import { type Attempt, AttemptsTable } from './AttemptsTable.tsx';
+import { type Attempt, AttemptsTable, type AttemptsView } from './AttemptsTable.tsx';
 import { type ChangedFile, FileChangeRow } from './FileChangeRow.tsx';
 import {
   Accordion,
@@ -138,16 +138,25 @@ function foreignEnvironments(runs: readonly ComparedRun[]): Set<string> {
   return foreign;
 }
 
+export type ComparisonView = { picked: readonly string[]; diff: boolean; table?: AttemptsView };
+
 export function RunComparison({
   runs,
   members,
+  view,
+  onViewChange,
   ...slots
 }: Slots & {
   runs: readonly ComparedRun[];
+  view?: ComparisonView;
+  onViewChange?: (view: ComparisonView) => void;
   members?: readonly Pick<Attempt, 'id' | 'runId' | 'model' | 'modelKey' | 'error'>[] | undefined;
 }) {
   const ta = useTranslations('Attempts');
-  const [picked, setPicked] = useState<readonly string[]>([]);
+  const [local, setLocal] = useState<ComparisonView>({ picked: [], diff: false });
+  const current = view ?? local;
+  const { picked, diff } = current;
+  const changeView = onViewChange ?? setLocal;
   const chosen = runs.filter((run) => picked.includes(run.projection.runId));
   const [first, second] = runs.length === 2 ? runs : chosen.length === 2 ? chosen : [];
   const paired = (run: ComparedRun) => !!first && !!second && (run === first || run === second);
@@ -234,16 +243,20 @@ export function RunComparison({
         ) : null}
         <AttemptsTable
           attempts={attempts}
+          view={current.table}
+          onViewChange={(table) => changeView({ ...current, table })}
           label={ta('heading', { count: attempts.length })}
           {...(runs.length > 2
             ? {
                 selected: picked,
                 onSelect: (id: string) =>
-                  setPicked(
-                    picked.includes(id)
+                  changeView({
+                    ...current,
+                    picked: picked.includes(id)
                       ? picked.filter((item) => item !== id)
                       : [...picked, id].slice(-2),
-                  ),
+                    diff: false,
+                  }),
               }
             : {})}
           nameAs={(attempt, name) => {
@@ -258,6 +271,8 @@ export function RunComparison({
           a={named(first)}
           b={named(second)}
           requestShown={!!request}
+          showDiff={diff}
+          setShowDiff={(diff) => changeView({ ...current, diff })}
           prices={slots.prices}
           nameAs={(run, name) => slots.nameAs?.(original(run), name) ?? name}
           changesAction={(run) => slots.changesAction?.(original(run))}
@@ -276,13 +291,21 @@ function RunPair({
   a,
   b,
   requestShown,
+  showDiff,
+  setShowDiff,
   prices,
   nameAs = (_run, name) => name,
   changesAction,
   fileLink,
   checkAs = (_run, verdict) => verdict,
   filesAction,
-}: Slots & { a: ComparedRun; b: ComparedRun; requestShown: boolean }) {
+}: Slots & {
+  a: ComparedRun;
+  b: ComparedRun;
+  requestShown: boolean;
+  showDiff: boolean;
+  setShowDiff: (value: boolean) => void;
+}) {
   const t = useTranslations('Compare');
   const tq = useTranslations('CheckQueue');
   const tr = useTranslations('Reasoning');
@@ -293,7 +316,6 @@ function RunPair({
   const tableId = useId();
   const outputsId = useId();
   const evidenceId = useId();
-  const [showDiff, setShowDiff] = useState(false);
 
   const rerunOf = (run: ComparedRun) =>
     run.projection.branchedFrom?.artifactVersionId === null ? run.projection.branchedFrom : null;

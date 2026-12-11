@@ -1,20 +1,21 @@
 // @vitest-environment jsdom
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
-import type { TraceCall } from '@corral/react';
+import { runTrace, type TraceCall } from '@corral/react';
 import { linearCorral } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { TraceCallInspector, traceCallVisibleAt, traceProgressRef } from './TraceCallInspector.tsx';
+import { TraceCallInspector, traceProgressRef } from './TraceCallInspector.tsx';
 
 const call: TraceCall = {
   callId: 'a',
   executionId: 'e',
   kind: 'tool',
   name: 'read_file',
+  status: 'succeeded',
   failed: false,
   startMs: 1000,
   endMs: 1250,
@@ -75,6 +76,7 @@ function show(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <TraceCallInspector
           call={data.call ?? call}
+          trace={runTrace(data.projection ?? tools, data.events ?? [])}
           projection={data.projection ?? tools}
           definition={linearCorral(['lead'])}
           events={data.events ?? []}
@@ -170,24 +172,6 @@ it('reports a measured token zero distinctly from an unreported model field', ()
   );
 });
 
-it('does not carry the selected call into Replay before its own recorded finish', () => {
-  const earlier = event(1, 'e', 'src/selected.ts');
-  const finish = {
-    ...earlier,
-    type: 'tool.finished',
-    eventId: 'end',
-    payload: { executionId: 'e', toolCallId: 'a', resultRef: null, error: null },
-  } as RunEvent;
-  expect(traceCallVisibleAt(call, [earlier])).toBe(false);
-  expect(
-    traceCallVisibleAt(call, [
-      earlier,
-      { ...finish, payload: { ...finish.payload, executionId: 'other' } } as RunEvent,
-    ]),
-  ).toBe(false);
-  expect(traceCallVisibleAt(call, [earlier, finish])).toBe(true);
-});
-
 it('shows both actual boundaries of a ten millisecond call across the next second', () => {
   const record = (type: string, payload: object, ms: number) =>
     ({
@@ -222,7 +206,7 @@ it('does not label a tool cancelled with its execution as completed', () => {
     toolCalls: { a: { ...tools.toolCalls.a, phase: 'failed', effectId: 'effect_a' } },
     effects: { effect_a: { outcome: 'cancelled' } },
   });
-  const el = show({ projection: cancelled });
+  const el = show({ projection: cancelled, call: { ...call, status: 'cancelled' } });
   expect(el.textContent).toContain('Cancelled');
   expect(el.textContent).not.toContain('Completed');
 });
@@ -231,7 +215,10 @@ it('does not label an interrupted model response as completed', () => {
   const interrupted = proj({
     modelCalls: { a: { modelCallId: 'a', executionId: 'e', interrupted: true } },
   });
-  const el = show({ projection: interrupted, call: { ...call, kind: 'model' } });
+  const el = show({
+    projection: interrupted,
+    call: { ...call, kind: 'model', status: 'interrupted' },
+  });
   expect(el.textContent).toContain('Interrupted');
   expect(el.textContent).not.toContain('Completed');
 });
