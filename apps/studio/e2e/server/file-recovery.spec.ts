@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunIntegrationReceipt, WholeCopyPlan } from '@corral/contracts';
@@ -43,6 +44,7 @@ for (const locale of ['en', 'ko'] as const) {
           { cwd: original },
         );
       git('init', '-q');
+      git('config', 'core.autocrlf', 'false');
       for (const name of ['a.txt', 'b.txt']) writeFileSync(join(original, name), 'before\n');
       git('add', '.');
       git('commit', '-qm', 'fixture');
@@ -113,8 +115,25 @@ for (const locale of ['en', 'ko'] as const) {
       const currentCard = readPlan(latestRun);
       await results.last().press('Enter');
       const currentPlan = await currentCard;
+      const openReview = async () => {
+        await expect(
+          page.getByRole('button', { name: m.SessionPanel.toggle, exact: true }),
+        ).toBeVisible();
+        await page.keyboard.press('Control+k');
+        const palette = page.getByRole('dialog', { name: m.CommandPalette.label });
+        const openChanges = m.Commands.openPanel.replace('{panel}', m.Docking.changes);
+        await palette.getByRole('combobox').fill(openChanges);
+        await palette
+          .getByRole('option')
+          .filter({ has: page.getByText(openChanges, { exact: true }) })
+          .click();
+        await page
+          .getByRole('tablist', { name: m.Review.changesViews })
+          .getByRole('tab', { name: m.Review.tabReview, exact: true })
+          .click();
+      };
       const latest = readPlan(latestRun);
-      await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
+      await openReview();
       const reviewPlan = await latest;
       expect(reviewPlan).toEqual(currentPlan);
       expect(reviewPlan).toMatchObject({
@@ -128,7 +147,9 @@ for (const locale of ['en', 'ko'] as const) {
       const changes = (plan: WholeCopyPlan) =>
         plan.files.map(({ origins: _origins, ...file }) => file);
       expect(changes(reviewPlan)).toEqual(changes(historyPlan));
-      const applying = page.getByTestId('run-apply');
+      const applying = page
+        .getByRole('complementary', { name: m.Review.decisionArea })
+        .getByTestId('run-apply');
       await expect(applying).toContainText(m.RunResult.wholeWorktree);
       const plan = applying.getByTestId('apply-plan');
       await expect(plan).toContainText('a.txt');
@@ -151,7 +172,16 @@ for (const locale of ['en', 'ko'] as const) {
       const approved: RunIntegrationReceipt = await sent.json();
       expect(approved.approval.planDigest).toBe((fromChat ? historyPlan : reviewPlan).planDigest);
       expect(approved.operationId).toBe(sent.request().postDataJSON().operationId);
-      await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
+      for (const file of approved.approval.files.filter((file) => file.outcome === 'apply')) {
+        const path = join(original, file.path);
+        if (file.after.kind === 'file')
+          expect(createHash('sha256').update(readFileSync(path)).digest('hex')).toBe(
+            file.after.hash,
+          );
+        else expect(existsSync(path)).toBe(false);
+      }
+      await page.reload();
+      await openReview();
       const receipt = applying.getByTestId('apply-receipt').first();
       await expect(receipt).toHaveAttribute('data-state', 'applied');
       if (fromChat) await expect(receipt).toContainText('Run #1');
@@ -178,7 +208,6 @@ for (const locale of ['en', 'ko'] as const) {
           label,
         });
       }
-      await page.goto(`${corral.server.url}/sessions/${sessionId}?panel=changes`);
       await page.getByRole('tab', { name: m.Checkpoints.tab, exact: true }).click();
       const checkpoints = page.getByRole('region', { name: m.Checkpoints.heading, exact: true });
       const second = checkpoints
