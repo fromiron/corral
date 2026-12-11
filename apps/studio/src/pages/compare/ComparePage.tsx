@@ -27,6 +27,7 @@ import { useModelPrices } from '../../prices.ts';
 import { compareRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { attemptMemberModel } from '../../workbench/attemptMemberModel.ts';
+import { ComparedContinuation } from '../../workbench/ComparedContinuation.tsx';
 import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
 import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
 import { type ReviewSearch, reviewSessionSearch } from '../../workbench/panels/routes.ts';
@@ -423,6 +424,17 @@ export function ComparePage() {
             })}
             runs={read.runs.map((run) => ({ ...run, model: modelsOf(run, profiles) || null }))}
             prices={prices}
+            continuationAs={(id) => {
+              const run = read.runs.find((item) => item.projection.runId === id);
+              return run?.sessionId ? (
+                <ComparedContinuation
+                  sessionId={run.sessionId}
+                  sourceRunId={id}
+                  projection={run.projection}
+                  compare={compare}
+                />
+              ) : null;
+            }}
             filesAction={fileCompare}
             fileLink={(run, file) => {
               const sessionId = sessionOf(run);

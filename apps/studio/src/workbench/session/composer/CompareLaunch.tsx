@@ -154,9 +154,16 @@ export function CompareLaunch({
   const selection = selectionOf(selected);
   const key = digestFor(selection);
   const result = receipt?.key === key ? receipt.result : null;
-  const started = result?.sides.flatMap((side) => side.runId ?? []) ?? [];
-  const allStarted = !!result && started.length === result.sides.length;
+  const unstarted = result?.sides.filter((side) => !side.runId).length;
+  const allStarted = unstarted === 0;
   const incompleteEntry = result?.sides.some((side) => side.entryError);
+  const action = busy
+    ? t('launchStarting')
+    : !result
+      ? t('launchStart', { count: selected.length })
+      : incompleteEntry
+        ? t(allStarted ? 'launchRetryEntries' : 'launchRetryIncomplete')
+        : t('launchRetryUnstarted', { count: unstarted ?? 0 });
   const problem =
     sendable.length < references.length
       ? t('launchRoleReference')
@@ -331,28 +338,22 @@ export function CompareLaunch({
           ) : null}
         </DialogPanel>
         <DialogFooter>
-          {allStarted ? (
+          {result?.groupId ? (
             <Button
               variant="primary"
-              render={
-                <Link to="/compare" search={{ session: sessionId, runs: started.join(',') }} />
-              }
+              render={<Link to="/compare" search={{ session: sessionId, group: result.groupId }} />}
             >
               {t('launchOpen')}
             </Button>
           ) : null}
           {!allStarted || incompleteEntry ? (
             <Button
-              variant={allStarted ? 'secondary' : 'primary'}
+              variant={result ? 'secondary' : 'primary'}
               disabled={!ready || busy}
               loading={busy}
               onClick={() => void launch()}
             >
-              {incompleteEntry && allStarted
-                ? t('launchRetryEntries')
-                : busy
-                  ? t('launchStarting')
-                  : t('launchStart', { count: selected.length })}
+              {action}
             </Button>
           ) : null}
         </DialogFooter>

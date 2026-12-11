@@ -30,6 +30,7 @@ import {
   CreateRunRequest,
   CreateSessionWorktree,
   canonicalJson,
+  comparisonGroupId,
   currentAutoReasoning,
   type DecisionCancellation,
   DefineProjectTask,
@@ -5191,7 +5192,9 @@ async function createCorralServer(
       };
       const sides = await Promise.all(comparison.sides.map(start));
       recordComparisonMembers(db, body.commandId, sides);
-      return reply.code(comparison.created ? 201 : 200).send({ sides });
+      return reply
+        .code(comparison.created ? 201 : 200)
+        .send({ groupId: comparisonGroupId(body.commandId), sides });
     } catch (error) {
       return workspaceFail(reply, error);
     }

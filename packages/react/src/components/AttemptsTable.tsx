@@ -89,6 +89,7 @@ export function AttemptsTable({
   view,
   onViewChange,
   nameAs = (_attempt, name) => name,
+  continuationAs,
 }: {
   attempts: readonly Attempt[];
   labels?: ReadonlyMap<string, string>;
@@ -99,6 +100,7 @@ export function AttemptsTable({
   onViewChange?: (view: AttemptsView) => void;
   onSelect?: (id: string, slot?: 0 | 1) => void;
   nameAs?: (attempt: Attempt, name: ReactNode) => ReactNode;
+  continuationAs?: ((id: string) => ReactNode) | undefined;
 }) {
   const t = useTranslations('Attempts');
   const tc = useTranslations('Compare');
@@ -191,6 +193,7 @@ export function AttemptsTable({
           >
             {word(item.status)}
           </Badge>
+          {item.status === 'interrupted' && item.runId ? continuationAs?.(item.runId) : null}
           {item.ownerUnconfirmed ? (
             <Badge variant="dot" color="amber">
               {t('endUnconfirmed')}

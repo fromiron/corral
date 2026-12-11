@@ -2191,6 +2191,13 @@
     }
   },
   "Compare": {
+    "evidenceRange": "Evidence: {from} → {to}",
+    "evidenceNoTree": "Evidence: snapshot unavailable",
+    "evidenceFromRun": "Files and checks from",
+    "evidenceStart": "Starting tree",
+    "evidenceEnd": "Final tree for checks",
+    "continuedStatus": "Continued run: {status}",
+    "continuationUnread": "Could not confirm the continued run.",
     "launchDescription": "Send the same draft to each model in its own sub-session.",
     "launchModel": "Model {index, number}",
     "launchAdd": "Add a model",
@@ -2201,6 +2208,8 @@
     "launchStarting": "Starting runs…",
     "launchStarted": "{model} started.",
     "launchEntryError": "{model} started. The session entry could not be saved.",
+    "launchRetryUnstarted": "Retry {count, plural, one {# unstarted run} other {# unstarted runs}}",
+    "launchRetryIncomplete": "Retry missing starts and records",
     "launchRetryEntries": "Retry saving entries",
     "launchRecoveryUnavailable": "The comparison ID could not be saved. Check browser storage and try again.",
     "launchRefused": "{model} could not start. {message}",

@@ -38,7 +38,7 @@ export interface Harness {
   /** Opens a Studio path with a fresh session (the bootstrap link). */
   open(path?: string): Promise<void>;
   /** Stops the server like a crash or Ctrl-C, then starts a new one on the same workspace. */
-  restart(): Promise<void>;
+  restart(afterClose?: () => void): Promise<void>;
   /** Console errors and page errors seen so far. */
   errors: string[];
   /** The fake OpenAI behind live runs, when the test asked for live models. */
@@ -267,9 +267,10 @@ export const test = base.extend<{
           page.getByRole('banner').or(page.locator('[data-settings-dialog]')).first(),
         ).toBeVisible();
       },
-      async restart() {
+      async restart(afterClose) {
         const port = Number(new URL(server.url).port);
         await server.close();
+        afterClose?.();
         server = await serve(
           workspace,
           replyDelayMs,
