@@ -17,6 +17,7 @@ import {
   type AgentStartInput,
   type CommandError,
   PROVIDER_HANDOFF_CHARACTERS,
+  type Scheduler,
   type SessionConversation,
 } from '@corral/contracts';
 import { redactPortableText } from '@corral/core';
@@ -24,6 +25,7 @@ import type { Db } from '@corral/storage-sqlite';
 import type { WorkspaceService } from '../files/service.ts';
 import { ownedWindowsProcessGone, prepareOwnedWindowsProcess } from '../processes/owned-process.ts';
 import { FeatureError } from '../repo-config/routes.ts';
+import { systemTimers } from '../runtime.ts';
 import type { AgentRegistry } from './service.ts';
 
 const windowsProcessGroup = { prepare: prepareOwnedWindowsProcess, gone: ownedWindowsProcessGone };
@@ -39,7 +41,12 @@ interface StoredSession {
   protocolVersion: AcpProtocolVersion;
 }
 
+const IDLE_TTL_MS = 15 * 60_000;
+
 interface Slot {
+  leases: number;
+  retired: boolean;
+  cancelIdle?: (() => void) | undefined;
   conversation: AcpConversation;
   signature: string;
   earlier: SessionConversation | undefined;
@@ -129,8 +136,11 @@ export function externalAgentBinder(
   sessions: ReturnType<typeof acpSessionStore>,
   killGroup?: (child: ChildProcess) => void,
   mcp?: AcpConversationOptions['mcp'],
+  timers: Scheduler = systemTimers,
 ) {
   const slots = new Map<string, Slot>();
+  const closing = new Map<string, Promise<void>>();
+  let shutdown = false;
 
   function admit(
     roles: readonly AgentRole[],
@@ -159,10 +169,41 @@ export function externalAgentBinder(
     return copy ?? files.runWorkspaceRoots(input.runId)[0] ?? tmpdir();
   }
 
-  async function close(key: string) {
+  function close(key: string) {
     const slot = slots.get(key);
+    if (!slot) return closing.get(key);
     slots.delete(key);
-    await slot?.conversation.close();
+    slot.cancelIdle?.();
+    const done = slot.conversation
+      .close()
+      .then(() => {})
+      .finally(() => closing.delete(key));
+    closing.set(key, done);
+    return done;
+  }
+
+  function retire(matches: (key: string) => boolean) {
+    const done = [...closing].filter(([key]) => matches(key)).map(([, promise]) => promise);
+    for (const [key, slot] of slots) {
+      if (!matches(key)) continue;
+      slot.retired = true;
+      if (slot.leases === 0) {
+        const pending = close(key);
+        if (pending) done.push(pending);
+      }
+    }
+    return Promise.all(done).then(() => {});
+  }
+
+  function release(key: string, slot: Slot) {
+    slot.leases -= 1;
+    if (slot.leases || slots.get(key) !== slot) return;
+    if (slot.retired) return close(key);
+    const cancel = timers.after(IDLE_TTL_MS, () => {
+      if (slots.get(key) === slot && !slot.leases && slot.cancelIdle === cancel)
+        void close(key)?.catch(() => {});
+    });
+    slot.cancelIdle = cancel;
   }
 
   const adapter: AgentAdapter = {
@@ -185,14 +226,19 @@ export function externalAgentBinder(
       const protocolPreference = agent.protocolPreference ?? 'v1';
       const signature = JSON.stringify([processKey, config ?? null, protocolPreference]);
       const previous = input.conversation?.turns.at(-1)?.runId ?? null;
+      if (closing.has(key)) await closing.get(key);
       let slot = slots.get(key);
       const stored = sessionId ? sessions.read(sessionId) : null;
       const lastRunId = slot ? slot.lastRunId : (stored?.lastRunId ?? null);
       const continues = !input.conversation || lastRunId === null || lastRunId === previous;
       if (slot && (slot.signature !== signature || !continues)) {
+        if (slot.leases) throw denied('An ACP turn is still using this conversation');
         await close(key);
-        slot = undefined;
+        slot = slots.get(key);
+        if (slot) throw denied('The ACP conversation changed during startup');
       }
+      if (shutdown || slot?.retired) throw denied('The ACP conversation is closing');
+      registry.get(agent.agentId);
       if (!slot) {
         const catalogKey = registry.catalogKey(
           executable,
@@ -201,6 +247,8 @@ export function externalAgentBinder(
           protocolPreference,
         );
         const opened: Slot = {
+          leases: 0,
+          retired: !sessionId,
           signature,
           earlier: input.conversation,
           lastRunId,
@@ -258,12 +306,21 @@ export function externalAgentBinder(
       }
       slot.earlier = input.conversation;
       const serving = slot;
-      const handle = await serving.conversation.adapter.start(input, host);
+      serving.leases += 1;
+      serving.cancelIdle?.();
+      serving.cancelIdle = undefined;
+      const handle = await serving.conversation.adapter.start(input, host).catch(async (error) => {
+        await release(key, serving);
+        throw error;
+      });
       const settlement = handle.waitForSettlement().finally(async () => {
-        if (!sessionId) return close(key);
-        serving.lastRunId = input.runId;
-        const acpSessionId = serving.conversation.sessionId;
-        if (acpSessionId) sessions.served(sessionId, acpSessionId, input.runId);
+        try {
+          serving.lastRunId = input.runId;
+          const acpSessionId = serving.conversation.sessionId;
+          if (sessionId && acpSessionId) sessions.served(sessionId, acpSessionId, input.runId);
+        } finally {
+          await release(key, serving);
+        }
       });
       return { ...handle, waitForSettlement: () => settlement };
     },
@@ -272,13 +329,11 @@ export function externalAgentBinder(
   return {
     admit,
     adapter,
-    closeSession: async (sessionId: string) => {
-      await Promise.all(
-        [...slots.keys()].filter((key) => key.startsWith(`${sessionId}\0`)).map(close),
-      );
-    },
+    closeSession: (sessionId: string) => retire((key) => key.startsWith(`${sessionId}\0`)),
+    retireAgent: (agentId: string) => retire((key) => key.endsWith(`\0${agentId}`)),
     close: async () => {
-      await Promise.all([...slots.keys()].map(close));
+      shutdown = true;
+      await Promise.all([...closing.values(), ...[...slots.keys()].map(close)]);
     },
   };
 }

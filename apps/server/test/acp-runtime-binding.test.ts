@@ -17,6 +17,7 @@ import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/app.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
+import { systemTimers } from '../src/runtime.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
 
 vi.setConfig({ testTimeout: 45_000, hookTimeout: 45_000 });
@@ -54,7 +55,19 @@ async function fixture() {
     configDir: join(root, 'accounts'),
   });
   const token = 'local-acp-binding-fixture-token';
+  const idle: Array<{ expire: () => void; cancelled: boolean }> = [];
   const optionsForServer = {
+    timers: {
+      ...systemTimers,
+      after(ms: number, expire: () => void) {
+        if (ms !== 15 * 60_000) return systemTimers.after(ms, expire);
+        const timer = { expire, cancelled: false };
+        idle.push(timer);
+        return () => {
+          timer.cancelled = true;
+        };
+      },
+    },
     workspace,
     bootstrapToken: token,
     worktreeRoot: join(root, 'copies'),
@@ -149,6 +162,7 @@ async function fixture() {
     api().registerExternalAgent({ preset: 'custom', command });
   return {
     root,
+    idle,
     api,
     files,
     setPiResponses: fake.setResponses,
@@ -402,6 +416,97 @@ it('recovers the same single-writer copy after a deaf ACP worker is confirmed st
       payload: expect.objectContaining({ forced: true }),
     }),
   );
+});
+
+it('retires only idle ACP groups, ignores stale timers and loads the stored session afterwards', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
+  const agent = await f.registerFixture();
+  const run = async () => {
+    const started = await f.transport().startAuto({
+      commandId: `cmd_${crypto.randomUUID()}`,
+      sessionId: f.sessionId,
+      brief: '@say done',
+      choice: { modelProfile: 'model-a', externalAgent: { agentId: agent.agentId } },
+      mode: 'live',
+    });
+    const p = await f.finish(started);
+    expect(p.status, JSON.stringify(p.executions)).toBe('succeeded');
+  };
+  await run();
+  const pid = Number(f.log().find((entry) => entry.event === 'spawn')?.pid);
+  const first = f.idle.at(-1);
+  expect(first).toBeDefined();
+  await run();
+  expect(first?.cancelled).toBe(true);
+  expect(f.idle.at(-1)).not.toBe(first);
+  first?.expire();
+  expect(() => process.kill(pid, 0)).not.toThrow();
+  f.idle.at(-1)?.expire();
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), wait);
+  await run();
+  expect(f.log().filter((entry) => entry.event === 'spawn')).toHaveLength(2);
+  expect(f.log().filter((entry) => entry.event === 'load')).toHaveLength(1);
+  const next = Number(
+    f
+      .log()
+      .filter((entry) => entry.event === 'spawn')
+      .at(-1)?.pid,
+  );
+  await f.api().removeExternalAgent(agent.agentId);
+  expect(() => process.kill(next, 0)).toThrow();
+});
+
+it('closes a deleted conversation immediately without reclaiming an unrelated one', async () => {
+  const agent = await f.registerFixture();
+  const sessionId = await f.session(false);
+  for (const id of [sessionId, f.sessionId]) {
+    const run = await f.start(f.team(agent.agentId, '@say finished'), 'live', id);
+    expect((await f.finish(run)).status).toBe('succeeded');
+  }
+  const [removed, kept] = f
+    .log()
+    .filter((entry) => entry.event === 'spawn')
+    .map((entry) => Number(entry.pid));
+  if (!removed || !kept) throw new Error('Expected both local ACP workers');
+  const preview = await (await f.request(`/sessions/${sessionId}/deletion`)).json();
+  const result = await f.request(`/sessions/${sessionId}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ expectedRevision: preview.revision }),
+  });
+  expect(result.status).toBe(204);
+  expect(() => process.kill(removed, 0)).toThrow();
+  expect(() => process.kill(kept, 0)).not.toThrow();
+  expect(
+    f.db.prepare('SELECT 1 FROM acp_sessions WHERE session_id=?').get(sessionId),
+  ).toBeUndefined();
+  await f.restart();
+  expect(() => process.kill(kept, 0)).toThrow();
+});
+
+it('counts ACP reports separately from host observations without exposing arguments', async () => {
+  const agent = await f.registerFixture();
+  const p = await f.finish(
+    await f.start(
+      f.team(
+        agent.agentId,
+        ['@tool read fails', '@tool execute run', '@tool edit work', '@say done'].join('\n'),
+      ),
+    ),
+  );
+  expect(p.status).toBe('succeeded');
+  const read = async () => (await f.request(`/runs/${p.runId}/evidence`)).json();
+  const evidence = await read();
+  expect(evidence.counts).toMatchObject({ readsAtLeast: null, commands: null, failed: null });
+  expect(evidence.counts.authority).toBe('host_verified');
+  expect(evidence.reported).toEqual({
+    authority: 'driver_reported',
+    reads: 1,
+    writes: 1,
+    commands: 1,
+  });
+  expect(JSON.stringify(evidence)).not.toContain('/home/u/private');
+  await f.restart();
+  expect((await read()).reported).toEqual(evidence.reported);
 });
 
 it('sends the next request of a conversation to the same process and ACP session, and loads the stored session after a restart', async () => {
@@ -683,8 +788,17 @@ it('publishes a Codex ACP run’s frozen driver and permission counts in its PR 
   if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
   const runId = started.runId;
   const approval = await pendingPermission(runId);
+  const evidence = await (await f.request(`/runs/${runId}/evidence`)).json();
+  expect(evidence.reported).toEqual({
+    authority: 'driver_reported',
+    reads: null,
+    writes: null,
+    commands: 1,
+  });
   writeFileSync(join(copy, 'observed.txt'), 'Observed in the end snapshot');
+  const pid = Number(f.log().find((entry) => entry.event === 'spawn')?.pid);
   await f.api().removeExternalAgent(agent.agentId);
+  expect(() => process.kill(pid, 0)).not.toThrow();
   const receipt = await f.transport().sendCommand({
     schemaVersion: '0.1',
     commandId: 'acp_pr_evidence_approve',
@@ -694,6 +808,7 @@ it('publishes a Codex ACP run’s frozen driver and permission counts in its PR 
   });
   expect(receipt.error).toBeUndefined();
   expect((await f.finish(started)).status).toBe('succeeded');
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 2500 });
   await commitPrHead(sessionId, runId, copy);
   const draft = await f.files().pullRequestDraft(sessionId, {
     operationId: 'acp_pr_evidence_draft',

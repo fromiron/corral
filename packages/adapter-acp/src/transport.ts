@@ -257,11 +257,15 @@ export function launch(agent: AgentLaunch, peer: AgentPeer = {}) {
     if (forcing) return forcing;
     closing ??= (async (): Promise<TerminationMode> => {
       if (!child.stdin.writableEnded) child.stdin.end();
-      if (await waitClosed(500)) return 'normal';
-      kill();
-      if (await waitClosed(2000)) return 'forced';
-      fail();
-      return 'unconfirmed';
+      if (await waitClosed(500)) {
+        if (
+          !child.pid ||
+          (!agent.processGroup && process.platform === 'win32') ||
+          (await groupGone(child.pid))
+        )
+          return 'normal';
+      }
+      return forceClose();
     })();
     return closing;
   };

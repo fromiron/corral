@@ -56,6 +56,7 @@ import {
 import {
   type AcpProcessGroup,
   AcpRefusal,
+  AcpTimeout,
   AcpWorkerLost,
   type AgentConnection,
   launch,
@@ -143,6 +144,8 @@ function requestText(input: AgentStartInput, instruct: boolean): string {
 }
 
 interface Turn {
+  starting?: AgentConnection | undefined;
+  startupTermination?: TerminationMode | undefined;
   readonly host: AgentHost;
   readonly permissionMode: PermissionMode | undefined;
   cancellation: DecisionCancellation & { cancel(): void };
@@ -724,10 +727,10 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     v2ToolCalls = new Map();
     backgroundToolCalls = new Set();
     unread = makeAcpUnreadToolCalls();
-    let launching: AgentConnection | undefined;
     try {
       const connected = await negotiateAcpAgent(
         () => {
+          if (closed || active.cancellation.aborted) throw new Error('ACP startup cancelled');
           const peer = launch(
             {
               binary,
@@ -747,7 +750,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
               },
             },
           );
-          launching = peer;
+          active.starting = peer;
           return peer;
         },
         {
@@ -812,8 +815,10 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     } catch (error) {
       connection = undefined;
       sessionId = undefined;
-      await launching?.close();
+      active.startupTermination = await active.starting?.close();
       throw error;
+    } finally {
+      active.starting = undefined;
     }
   };
 
@@ -850,6 +855,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     let terminationMode: TerminationMode = 'normal';
     try {
       for (let first = true; !state.cancelled; first = false) {
+        if (!first) active.cancellation = decisionCancellation();
         const queued = host.pendingDirectives ? host.pendingDirectives() : state.pushed.splice(0);
         if (!first && !state.interrupted && queued.length === 0) break;
         state.interrupted = false;
@@ -859,12 +865,22 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         if (!peer || !id) throw new AcpWorkerLost('ACP connection failed');
         if (version === 2 && foreground !== 'idle')
           throw new Error('ACP session is already active');
-        await enterMode(
-          peer,
-          id,
-          !input.role.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
-          active.permissionMode,
-        );
+        active.starting = peer;
+        try {
+          await enterMode(
+            peer,
+            id,
+            !input.role.allowedWorkTools.some((name) => WRITE_TOOLS.includes(name)),
+            active.permissionMode,
+          );
+        } catch (error) {
+          active.startupTermination = await peer.close();
+          connection = undefined;
+          sessionId = undefined;
+          throw error;
+        } finally {
+          active.starting = undefined;
+        }
         if (state.cancelled) break;
         const handoff = handoffDue ? await options.handoff?.() : undefined;
         handoffDue = false;
@@ -1000,24 +1016,38 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         if (terminationMode === 'unconfirmed') {
           return { outcome: 'failed', error: 'termination_unconfirmed', terminationMode };
         }
+        if (timedOut && !state.cancelled)
+          return {
+            outcome: 'failed',
+            error: 'acp_prompt_timeout',
+            interruption: { kind: 'adapter_worker_lost' },
+            terminationMode,
+          };
         if ('error' in outcome) {
           if (lost) throw outcome.error;
-        } else if (timedOut) {
-          throw new AcpWorkerLost('Antigravity prompt timed out');
         } else if (v2Stop === 'error') {
           throw new Error('ACP foreground work failed');
         } else if (!cut && !state.cancelled) finalTextModelCallId = permit.modelCallId;
       }
     } catch (error) {
+      terminationMode = active.startupTermination ?? terminationMode;
+      if (terminationMode === 'unconfirmed')
+        return {
+          outcome: 'failed',
+          error: 'termination_unconfirmed',
+          terminationMode: 'unconfirmed',
+        };
+      if (state.cancelled) return { outcome: 'cancelled', terminationMode };
+      const lost = error instanceof AcpWorkerLost;
       return {
-        outcome: state.cancelled && terminationMode !== 'unconfirmed' ? 'cancelled' : 'failed',
+        outcome: 'failed',
         error:
-          terminationMode === 'unconfirmed'
-            ? 'termination_unconfirmed'
-            : 'ACP turn did not complete',
-        ...(!state.cancelled && error instanceof AcpWorkerLost
-          ? { interruption: { kind: 'adapter_worker_lost' as const } }
-          : {}),
+          error instanceof AcpTimeout
+            ? 'acp_start_timeout'
+            : lost
+              ? 'acp_worker_lost'
+              : 'acp_turn_failed',
+        ...(lost ? { interruption: { kind: 'adapter_worker_lost' as const } } : {}),
         terminationMode,
       };
     }
@@ -1071,6 +1101,8 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       return {
         cancel: async () => {
           state.cancelled = true;
+          active.cancellation.cancel();
+          if (active.starting) await active.starting.close();
           state.cancelPrompt?.();
           await settlement.catch(() => {});
         },
@@ -1096,7 +1128,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     stderr: () => connection?.stderrTail(homedir()) ?? '',
     close: async () => {
       closed = true;
-      const peer = connection;
+      const peer = connection ?? turn?.starting;
       connection = undefined;
       await bridge?.close();
       return peer ? closeSession(peer) : 'normal';

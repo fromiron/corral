@@ -12,7 +12,7 @@ const NARROW_HIDDEN = '@max-[52rem]/run-views:hidden';
 function shown(
   t: Text,
   observation: Observation | undefined,
-  count: number,
+  count: number | null,
 ): { value: string; unobserved: boolean; atLeast: boolean } {
   const level = observation?.level ?? 'observed';
   if (level === 'unobserved') return { value: t('unobserved'), unobserved: true, atLeast: false };
@@ -22,12 +22,16 @@ function shown(
       unobserved: false,
       atLeast: false,
     };
+  if (count === null || (level === 'driver_reported' && count === 0))
+    return { value: t('unobserved'), unobserved: true, atLeast: false };
   if (level === 'partial')
     return { value: t('atLeast', { count }), unobserved: false, atLeast: true };
   return { value: count === 0 ? t('none') : String(count), unobserved: false, atLeast: false };
 }
 
 export function sharedObservation(evidence: RunEvidence): Observation | null {
+  if (evidence.reported?.reads || evidence.reported?.writes || evidence.reported?.commands)
+    return null;
   const reads = evidence.levels.fileReads;
   const commands = evidence.levels.commands;
   if (reads.level === 'unobserved' && commands.level === 'unobserved') return reads;
@@ -55,17 +59,23 @@ export function ObservationCounts({
     label: string,
     section: ObservationSection,
     observation: Observation | undefined,
-    count: number,
+    count: number | null,
+    report?: number | null,
   ) => {
     const { value, unobserved, atLeast } = shown(t, observation, count);
-    const text = `${label} ${value}`;
+    const text = report
+      ? t(section === 'reads' ? 'reportedReads' : 'reportedCommands', { count: report })
+      : `${label} ${value}`;
     return {
       key,
       text,
       section,
-      unobserved,
+      unobserved: !report && unobserved,
       warning: false,
-      name: atLeast && key === 'reads' ? `${text}, ${t('readsAtLeastName', { count })}` : null,
+      name:
+        !report && atLeast && count !== null && key === 'reads'
+          ? `${text}, ${t('readsAtLeastName', { count })}`
+          : null,
     };
   };
   const reads = evidence?.levels.fileReads;
@@ -73,7 +83,7 @@ export function ObservationCounts({
   const shared = evidence ? sharedObservation(evidence) : null;
   const modelLevel = evidence?.levels.modelRequests;
   const failed =
-    evidence && evidence.counts.failed > 0
+    evidence && (evidence.counts.failed ?? 0) > 0
       ? [
           {
             key: 'failed',
@@ -100,8 +110,22 @@ export function ObservationCounts({
         ]
       : evidence
         ? [
-            item('reads', t('reads'), 'reads', reads, evidence.counts.readsAtLeast),
-            item('commands', t('commands'), 'commands', commands, evidence.counts.commands),
+            item(
+              'reads',
+              t('reads'),
+              'reads',
+              reads,
+              evidence.counts.readsAtLeast,
+              evidence.reported?.reads,
+            ),
+            item(
+              'commands',
+              t('commands'),
+              'commands',
+              commands,
+              evidence.counts.commands,
+              evidence.reported?.commands,
+            ),
           ]
         : []),
     ...failed,
@@ -181,7 +205,8 @@ export function ObservationLine({
 }
 
 function stateLine(t: Text, observation: Observation, empty: boolean) {
-  if (observation.level === 'unobserved') return t('unobservedLine');
+  if (observation.level === 'unobserved' || (observation.level === 'driver_reported' && empty))
+    return t('unobservedLine');
   if (observation.level === 'unavailable')
     return t('unavailableLine', {
       reason: t(`reason.${(observation.reason ?? 'not_recorded') satisfies ObservationReason}`),
@@ -192,9 +217,26 @@ function stateLine(t: Text, observation: Observation, empty: boolean) {
 export function ObservedReads({ evidence }: { evidence: RunEvidence }) {
   const t = useTranslations('Observation');
   const level = evidence.levels.fileReads;
-  const line = stateLine(t, level, evidence.reads.length === 0);
+  const reported = evidence.reported;
+  const line = stateLine(
+    t,
+    level,
+    evidence.reads.length === 0 && !reported?.reads && !reported?.writes,
+  );
+  const summary =
+    reported?.reads && reported.writes
+      ? t('reportedFiles', { reads: reported.reads, writes: reported.writes })
+      : reported?.reads
+        ? t('reportedReads', { count: reported.reads })
+        : reported?.writes
+          ? t('reportedWrites', { count: reported.writes })
+          : null;
   return (
     <div className="flex flex-col gap-2 text-caption">
+      {summary ? <p>{summary}</p> : null}
+      {reported && evidence.reads.length ? (
+        <p className="text-muted-foreground">{t('hostVerified')}</p>
+      ) : null}
       {line ? <p className="text-muted-foreground">{line}</p> : null}
       {line === null && evidence.reads.length ? (
         <ul className="flex flex-col gap-1">
@@ -216,7 +258,9 @@ export function ObservedReads({ evidence }: { evidence: RunEvidence }) {
           ))}
         </ul>
       ) : null}
-      {level.level === 'partial' && level.reason === 'shell_commands' ? (
+      {level.level === 'partial' &&
+      level.reason === 'shell_commands' &&
+      evidence.counts.commands !== null ? (
         <p className="text-muted-foreground">
           {t('unrecordedReads', { count: evidence.counts.commands })}
         </p>
@@ -236,11 +280,20 @@ export function ObservedCommands({
 }) {
   const t = useTranslations('Observation');
   const format = useFormatter();
-  const line = stateLine(t, evidence.levels.commands, evidence.commands.length === 0);
+  const reported = evidence.reported;
+  const line = stateLine(
+    t,
+    evidence.levels.commands,
+    evidence.commands.length === 0 && !reported?.commands,
+  );
   return (
     <div className="flex flex-col gap-2 text-caption">
+      {reported?.commands ? <p>{t('reportedCommands', { count: reported.commands })}</p> : null}
+      {reported && evidence.commands.length ? (
+        <p className="text-muted-foreground">{t('hostVerified')}</p>
+      ) : null}
       {line ? <p className="text-muted-foreground">{line}</p> : null}
-      {line === null ? (
+      {line === null && evidence.commands.length > 0 ? (
         <ul className="flex flex-col gap-1">
           {evidence.commands.map((command) => {
             const changed = command.changedFiles

@@ -753,6 +753,9 @@ describe('external agent driver host', () => {
     expect(
       s.events().flatMap((event) => (event.type === 'tool.blocked' ? [event.payload.reason] : [])),
     ).toEqual(['tool_timeout']);
+    expect(s.events().find((event) => event.type === 'tool.blocked')?.payload).toMatchObject({
+      errorCode: 'TARGET_TERMINAL',
+    });
     s.settle({ outcome: 'cancelled' });
   });
 
@@ -1032,6 +1035,22 @@ describe('external agent driver host', () => {
     });
     s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
     expect((await s.ended()).status).toBe('succeeded');
+  });
+
+  it('does not turn a failed ACP tool into a permission decision', async () => {
+    const s = await external();
+    await s.host.reportExternalTool?.({
+      toolCallId: 'ext_failed',
+      phase: 'finished',
+      kind: 'read',
+      outcome: 'failed',
+    });
+    const finished = s.events().find((event) => event.type === 'tool.finished');
+    expect(finished?.payload).toMatchObject({ error: 'tool_failed' });
+    expect(finished?.payload).not.toHaveProperty('errorCode');
+    expect(s.events().some((event) => event.type === 'tool.blocked')).toBe(false);
+    s.settle({ outcome: 'failed' });
+    await s.ended();
   });
 
   it('records agent-reported tools without their raw input, and an evidence failure changes nothing', async () => {

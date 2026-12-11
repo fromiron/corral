@@ -266,7 +266,7 @@ describe('acpConversation', () => {
   it('fails ACP v2 turns on a foreground error and on disconnect after prompt acknowledgement', async () => {
     const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
     const error = await ask(conversation, '@v2-error');
-    expect(error.settlement.outcome).toBe('failed');
+    expect(error.settlement).toMatchObject({ outcome: 'failed', error: 'acp_turn_failed' });
     expect(error.observed).toMatchObject([{ failed: true, text: 'final answer' }]);
     const lost = await ask(conversation, '@v2-die');
     expect(lost.settlement).toMatchObject({
@@ -681,11 +681,63 @@ describe('acpConversation', () => {
     },
   );
 
+  it.each([
+    ['silent-start', 'normal'],
+    ['silent-start,ignore-eof', 'forced'],
+  ] as const)(
+    'cancels a silent ACP startup (%s) without reporting an execution error',
+    async (caps, mode) => {
+      const { conversation, logFile } = open({ caps, startupTimeoutMs: 5000 });
+      const handle = await conversation.adapter.start(
+        startInput('@say not reached'),
+        fakeHost().host,
+      );
+      await vi.waitFor(() => expect(events(logFile)).toContain('initialize'), WAIT);
+      const start = performance.now();
+      await handle.cancel('person');
+      const result = await handle.waitForSettlement();
+      expect(result.outcome).toBe('cancelled');
+      expect(result.error).toBeUndefined();
+      expect(result.terminationMode).toBe(mode);
+      expect(performance.now() - start).toBeLessThan(3000);
+      expect(events(logFile)).not.toContain('prompt');
+    },
+  );
+
+  it('reclaims a surviving owned group even after the leader exits cleanly', async () => {
+    const killGroup = vi.fn();
+    const { conversation } = open({
+      killGroup,
+      processGroup: {
+        prepare: (command, args) => ({ command, args, register() {}, async dispose() {} }),
+        gone: async () => killGroup.mock.calls.length > 0,
+      },
+    });
+    await ask(conversation, '@say done');
+    expect(await conversation.close()).toBe('forced');
+    expect(killGroup).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes an ACP start timeout from losing a running worker', async () => {
+    const { conversation } = open({
+      agent: {
+        id: 'still-starting',
+        command: process.execPath,
+        args: ['-e', 'process.stdin.resume()'],
+      },
+      startupTimeoutMs: 200,
+    });
+    const { settlement } = await ask(conversation, '@say not reached');
+    expect(settlement).toMatchObject({ outcome: 'failed', error: 'acp_start_timeout' });
+    expect(settlement.interruption).toBeUndefined();
+  });
+
   it('fails the run as a lost worker when the agent dies during a turn', async () => {
     const { conversation } = open();
     const result = await ask(conversation, '@say partial\n@die');
     expect(result.settlement).toMatchObject({
       outcome: 'failed',
+      error: 'acp_worker_lost',
       interruption: { kind: 'adapter_worker_lost' },
     });
     expect(result.observed[0]).toMatchObject({ failed: true });

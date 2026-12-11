@@ -173,10 +173,7 @@ export type ExternalDraft =
   | Draft<
       'tool.finished',
       EventPayload<'tool.finished'> &
-        (
-          | { error: 'tool_failed'; errorCode: CommandError['code'] }
-          | { error: null; errorCode?: never }
-        )
+        ({ error: 'tool_failed'; errorCode?: never } | { error: null; errorCode?: never })
     >
   | Draft<
       'tool.blocked',
@@ -302,9 +299,7 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
             executionId,
             toolCallId,
             resultRef: null,
-            ...(failed
-              ? { error: 'tool_failed' as const, errorCode: 'CAPABILITY_DENIED' as const }
-              : { error: null }),
+            ...(failed ? { error: 'tool_failed' as const } : { error: null }),
           },
         },
         {
@@ -489,7 +484,7 @@ export function externalHost(port: ExternalHostPort): ExternalHost {
                     executionId,
                     toolCallId: call.toolCallId,
                     reason: decision.unanswered,
-                    errorCode: 'CAPABILITY_DENIED' as const,
+                    errorCode: 'TARGET_TERMINAL' as const,
                   },
                 },
               ]

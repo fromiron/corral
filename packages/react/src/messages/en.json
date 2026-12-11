@@ -7192,6 +7192,13 @@
     "summary": "Summary"
   },
   "Failure": {
+    "external": {
+      "startTimeout": "The external agent did not start in time.",
+      "promptTimeout": "The external agent stopped responding during the request.",
+      "workerLost": "The external agent stopped unexpectedly.",
+      "failed": "The external agent could not finish this request.",
+      "unconfirmed": "Corral could not confirm that the process stopped."
+    },
     "cancelled": "This step was cancelled.",
     "diagnostics": "Diagnostics",
     "recorded": "Recorded reason",
@@ -8926,6 +8933,11 @@
     "saveFailed": "Could not save the default."
   },
   "Observation": {
+    "reportedFiles": "Agent reported {reads, plural, one {# read} other {# reads}} · {writes, plural, one {# write} other {# writes}}",
+    "reportedReads": "Agent reported {count, plural, one {# read} other {# reads}}",
+    "reportedWrites": "Agent reported {count, plural, one {# write} other {# writes}}",
+    "reportedCommands": "Agent reported {count, plural, one {# command} other {# commands}}",
+    "hostVerified": "Verified by Corral",
     "label": "What this run did",
     "reads": "Read",
     "commands": "Commands",
@@ -8951,6 +8963,7 @@
       "shell_commands": "shell commands"
     },
     "sections": {
+      "fileActivity": "File activity",
       "reads": "Files read",
       "commands": "Commands"
     },

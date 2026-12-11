@@ -1629,7 +1629,13 @@ function RunWorkspace({
                         {past || !evidence || sharedState ? null : (
                           <>
                             <AccordionItem value="reads" data-run-info="reads">
-                              <AccordionTrigger>{observation('sections.reads')}</AccordionTrigger>
+                              <AccordionTrigger>
+                                {observation(
+                                  evidence.reported?.writes
+                                    ? 'sections.fileActivity'
+                                    : 'sections.reads',
+                                )}
+                              </AccordionTrigger>
                               <AccordionContent>
                                 <ObservedReads evidence={evidence} />
                               </AccordionContent>

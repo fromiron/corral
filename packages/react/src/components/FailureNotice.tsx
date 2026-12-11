@@ -1,6 +1,15 @@
 import type { ErrorCode } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 
+const acpReasons = new Map([
+  ['acp_start_timeout', 'startTimeout'],
+  ['acp_prompt_timeout', 'promptTimeout'],
+  ['acp_worker_lost', 'workerLost'],
+  ['acp_turn_failed', 'failed'],
+  ['ACP turn did not complete', 'failed'],
+  ['termination_unconfirmed', 'unconfirmed'],
+]);
+
 /**
  * Recorded diagnostics remain available without becoming the primary user explanation. `open`
  * leads with the recorded reason instead: its sentence with the recorded text shown beneath it,
@@ -39,15 +48,18 @@ export function FailureNotice({
             ? 'UNSTARTED'
             : null;
   // A failure of unknown cause adds no sentence: its Diagnostics hold the recorded reason.
+  const acp = acpReasons.get(message);
   const known = cancelled
     ? 'cancelled'
-    : provider
-      ? `provider.${provider}`
-      : worker
-        ? `worker.${worker}`
-        : reasonCode && t.has(`code.${reasonCode}`)
-          ? `code.${reasonCode}`
-          : null;
+    : acp
+      ? `external.${acp}`
+      : provider
+        ? `provider.${provider}`
+        : worker
+          ? `worker.${worker}`
+          : reasonCode && t.has(`code.${reasonCode}`)
+            ? `code.${reasonCode}`
+            : null;
   const recovery = provider ?? (worker ? `WORKER_${worker}` : null);
   if (open && !known)
     return (

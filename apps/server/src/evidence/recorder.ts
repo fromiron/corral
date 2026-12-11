@@ -229,11 +229,17 @@ export class EvidenceRecorder implements EvidenceSink {
       runId,
       levels,
       counts: {
-        readsAtLeast: new Set(reads.map((read) => read.path)).size,
-        commands: commands.length,
-        failed: commands.filter((command) => command.exitCode !== null && command.exitCode !== 0)
-          .length,
+        ...(facts.external ? { authority: 'host_verified' as const } : {}),
+        readsAtLeast:
+          facts.external && !reads.length ? null : new Set(reads.map((read) => read.path)).size,
+        commands: facts.external && !commands.length ? null : commands.length,
+        failed:
+          facts.external && !commands.length
+            ? null
+            : commands.filter((command) => command.exitCode !== null && command.exitCode !== 0)
+                .length,
       },
+      ...(facts.external ? { reported: this.store.reportedTools(runId) } : {}),
       reads,
       commands,
       retention: { tierB: releasedAt ? 'released' : 'kept', releasedAt },
@@ -423,7 +429,8 @@ export class EvidenceRecorder implements EvidenceSink {
       if (facts?.checkpointSkipped)
         levels.context = { level: 'partial', reason: 'checkpoint_skipped' };
     }
-    if (facts?.commands) levels.fileReads = { level: 'partial', reason: 'shell_commands' };
+    if (facts?.commands && !facts.external)
+      levels.fileReads = { level: 'partial', reason: 'shell_commands' };
     for (const [key, reason] of marks ?? []) levels[key] = unavailable(reason);
     return levels;
   }

@@ -1,5 +1,6 @@
 import {
   type EvidenceRead,
+  type RunEvidence,
   type RunObservationLevels,
   TIER_B_BODY_PREFIXES,
 } from '@corral/contracts';
@@ -68,6 +69,29 @@ export class SqliteEvidenceStore {
           args.run(row.runId, row.toolCallId, row.argsJson, Number(row.truncated));
         else read.run(row.runId, row.toolCallId, row.path, row.contentHash);
     })();
+  }
+
+  reportedTools(runId: string): NonNullable<RunEvidence['reported']> {
+    const counts = this.db
+      .prepare<
+        [string, string],
+        Omit<NonNullable<RunEvidence['reported']>, 'authority'>
+      >(`WITH calls AS (
+        SELECT json_extract(event_json, '$.payload.name') AS name FROM run_events
+        WHERE run_id=? AND type='tool.requested' AND json_extract(event_json, '$.payload.toolCallId') IN (
+          SELECT json_extract(event_json, '$.payload.toolCallId') FROM run_events
+          WHERE run_id=? AND type='tool.started' AND json_extract(event_json, '$.payload.management')='driver_reported'
+        )
+      )
+      SELECT nullif(count(*) FILTER (WHERE name='external_read'),0) AS reads,
+        nullif(count(*) FILTER (WHERE name IN ('external_edit','external_delete','external_move')),0) AS writes,
+        nullif(count(*) FILTER (WHERE name='external_execute'),0) AS commands
+      FROM calls`)
+      .get(runId, runId);
+    return {
+      authority: 'driver_reported',
+      ...(counts ?? { reads: null, writes: null, commands: null }),
+    };
   }
 
   facts(runId: string): RunEvidenceFacts | null {
