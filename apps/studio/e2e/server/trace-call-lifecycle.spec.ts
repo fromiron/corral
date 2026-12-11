@@ -58,6 +58,20 @@ test('a dispatched call is selectable before completion and its Replay position 
       .toBe(true);
     const cursor = coordinator.getSnapshot(runId).seq;
     await corral.open(`/runs/${runId}`);
+    const snapshot = page.locator('[data-run-snapshot]');
+    const runningMark = snapshot.locator('[data-call-kind="model"][data-call-status="running"]');
+    await expect(runningMark).toBeVisible();
+    await expect
+      .poll(() =>
+        runningMark.evaluate((mark) => {
+          const track = mark.closest('[data-snapshot-track]');
+          return track
+            ? Math.abs(mark.getBoundingClientRect().right - track.getBoundingClientRect().right)
+            : Infinity;
+        }),
+      )
+      .toBeLessThan(4);
+    await snapshot.screenshot({ path: info.outputPath('snapshot-running.png') });
     await page.getByRole('button', { name: 'Open trace', exact: true }).click();
     const board = page.getByTestId('trace-steps');
     const live = board.locator('button[data-call-kind="model"][data-call-status="running"]');

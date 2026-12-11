@@ -123,7 +123,6 @@ export class ResultBundles {
               kind: 'unavailable',
               reason: source === 'none' || !source ? 'no_workspace' : 'snapshot_missing',
             };
-    // Read pending work and finished reports in the same turn, after queue registration.
     await this.waitForCheckQueue(runId);
     const checkQueue = readCheckQueue(this.db, sessionId, runId, interval?.to ?? null);
     const reports = this.db

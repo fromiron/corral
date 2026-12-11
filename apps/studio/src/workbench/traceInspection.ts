@@ -3,17 +3,8 @@ import type { ComparisonView } from '@corral/react/components';
 import { forgetOnReset } from './viewMemory.ts';
 
 export function attributedPaths(changes: ChangeSetView): string[] {
-  if (changes.unavailable) return [];
-  return [
-    ...new Set([
-      ...changes.files
-        .filter((file) => file.provenance === 'managed_agent')
-        .map((file) => file.path),
-      ...(changes.hashOnly ?? [])
-        .filter((file) => file.beforeHash !== file.afterHash)
-        .map((file) => file.path),
-    ]),
-  ];
+  if (changes.unavailable || changes.callEvidence?.kind !== 'file_operation') return [];
+  return changes.callEvidence.paths;
 }
 
 type RouterEntry = import('@tanstack/react-router').ParsedLocation['state'];

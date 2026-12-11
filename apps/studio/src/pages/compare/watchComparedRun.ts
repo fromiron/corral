@@ -1,12 +1,15 @@
+import { ApiError } from '@corral/client';
 import { type RunResultBundle, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RuntimeSnapshot, RuntimeTransport } from '@corral/core';
 import { CHECK_TURN_MS, checksOpen } from '../../workbench/backgroundChecks.ts';
 import { watchRefresh } from '../../workbench/refresh.ts';
 import { CHECKS_CHANGED, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 
-export type ComparedRead<T> = { run: T } | { missing: string } | { failed: true };
+export type ComparedRead<T> = { run: T; stale?: true } | { missing: string } | { failed: true };
 
-/** Subscribe after the snapshot cursor so a run ending during the initial read isn't missed. */
+export const compareAccessDenied = (error: unknown) =>
+  error instanceof ApiError && (error.status === 401 || error.status === 403);
+
 export function watchComparedRun<
   T extends {
     bundle?: RunResultBundle | null | undefined;
@@ -19,37 +22,60 @@ export function watchComparedRun<
   refreshEvidence: (run: T) => Promise<T>,
   show: (read: ComparedRead<T>) => void,
 ) {
-  let settled: T | undefined;
+  let lastRead: T | undefined;
+  let terminal = false;
+  let requestSnapshot = false;
   let stopStream: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let disconnects = 0;
+  let accessRevision = 0;
   const wakeAfter = (ms: number) => {
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (document.visibilityState !== 'hidden' && navigator.onLine !== false) watcher.refresh();
     }, ms);
   };
-  // A disconnected host gets a bounded retry, not an endless stream of requests. Focus,
-  // reconnection and explicit retry still work after the automatic attempts are exhausted.
   const retry = () => {
     if (++failures <= 3) wakeAfter(CHECK_TURN_MS * 2 ** (failures - 1));
+  };
+  const discard = (read: { missing: string } | { failed: true }) => {
+    accessRevision++;
+    lastRead = undefined;
+    terminal = false;
+    stopStream?.();
+    stopStream = undefined;
+    show(read);
+  };
+  const deny = () => {
+    discard({ failed: true });
+    retry();
   };
   const watcher = watchRefresh(
     async (current) => {
       clearTimeout(timer);
+      const revision = accessRevision;
+      const readable = () => current() && revision === accessRevision;
+      const readSnapshot = !terminal || requestSnapshot;
+      requestSnapshot = false;
       let snapshot: RuntimeSnapshot | undefined;
       try {
         let run: T;
-        if (settled) run = await refreshEvidence(settled);
+        if (!readSnapshot && lastRead) run = await refreshEvidence(lastRead);
         else {
           snapshot = await transport.getSnapshot(runId);
-          if (!current()) return;
+          if (!readable()) return;
           run = await load(snapshot);
         }
-        if (!current()) return;
-        if (settled || (snapshot && TERMINAL_RUN_STATUSES.has(snapshot.projection.status))) {
-          settled = run;
+        if (!readable()) return;
+        if (run.evidence?.readFailed && terminal && lastRead && !lastRead.evidence?.readFailed) {
+          show({ run: lastRead, stale: true });
+          return retry();
+        }
+        lastRead = run;
+        show({ run });
+        terminal = snapshot ? TERMINAL_RUN_STATUSES.has(snapshot.projection.status) : terminal;
+        if (terminal) {
           stopStream?.();
           stopStream = undefined;
         } else if (snapshot && !stopStream) {
@@ -59,37 +85,48 @@ export function watchComparedRun<
               if (event.type === 'run.state_changed' || event.type === 'run.interrupted')
                 watcher.refresh();
             },
-            onError() {
-              if (!current()) return;
+            onError(error) {
+              if (!readable() || terminal || !lastRead) return;
               stopStream = undefined;
-              show({ failed: true });
+              if (compareAccessDenied(error)) return deny();
+              show({ run: lastRead, stale: true });
               if (++disconnects <= 3) wakeAfter(CHECK_TURN_MS * 2 ** (disconnects - 1));
             },
           });
         }
-        show({ run });
         if (run.evidence?.readFailed) return retry();
         failures = 0;
-        // Verification results aren't run events. Re-read only this bundle, and only while its
-        // queue has work; the server waits for automatic checks to be enqueued before responding.
         if (checksOpen(run.bundle ?? null)) wakeAfter(CHECK_TURN_MS);
-      } catch {
-        if (!current()) return;
-        const missing =
-          !snapshot &&
-          !settled &&
-          (await transport.getRunDefinition(runId).catch(() => undefined)) === null;
-        if (!current()) return;
-        show(missing ? { missing: runId } : { failed: true });
-        if (!missing) retry();
+      } catch (error) {
+        if (!readable()) return;
+        if (compareAccessDenied(error)) return deny();
+        if (readSnapshot && !snapshot) {
+          if (error instanceof ApiError && error.status === 404) return discard({ missing: runId });
+          const definition = await transport
+            .getRunDefinition(runId)
+            .catch((failure: unknown) => (compareAccessDenied(failure) ? 'denied' : undefined));
+          if (!readable()) return;
+          if (definition === 'denied') return deny();
+          if (definition === null) return discard({ missing: runId });
+        }
+        show(lastRead ? { run: lastRead, stale: true } : { failed: true });
+        retry();
       }
     },
     null,
     [WORKSPACE_CHANGED, CHECKS_CHANGED],
   );
-  return () => {
-    watcher.dispose();
-    clearTimeout(timer);
-    stopStream?.();
+  return {
+    retry() {
+      failures = 0;
+      disconnects = 0;
+      requestSnapshot = true;
+      watcher.refresh();
+    },
+    dispose() {
+      watcher.dispose();
+      clearTimeout(timer);
+      stopStream?.();
+    },
   };
 }

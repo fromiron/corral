@@ -14,6 +14,7 @@ it('reports only verified paths of an applied writer, never raw arguments or ove
     afterBlob: 'b',
   });
   const changes = {
+    callEvidence: { kind: 'file_operation' as const, paths: ['owned', 'moved'] },
     from: 'before',
     to: 'after',
     unavailable: null,
@@ -28,6 +29,11 @@ it('reports only verified paths of an applied writer, never raw arguments or ove
     ],
   };
   expect(attributedPaths(changes)).toEqual(['owned', 'moved']);
+  expect(attributedPaths({ ...changes, callEvidence: { kind: 'command_window' } })).toEqual([]);
+  const { callEvidence: _evidence, ...legacy } = changes;
+  expect(attributedPaths(legacy)).toEqual([]);
   expect(attributedPaths({ ...changes, unavailable: 'not_confirmed' })).toEqual([]);
-  expect(attributedPaths({ ...changes, files: [], hashOnly: [] })).toEqual([]);
+  expect(
+    attributedPaths({ ...changes, callEvidence: { kind: 'file_operation', paths: [] } }),
+  ).toEqual([]);
 });

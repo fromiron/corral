@@ -9,7 +9,7 @@ export function TraceCallFiles({
   runId,
   toolCallId,
 }: {
-  workspaces: WorkspacesClient;
+  workspaces: Pick<WorkspacesClient, 'changes'>;
   sessionId: string;
   runId: string;
   toolCallId: string;
@@ -30,5 +30,15 @@ export function TraceCallFiles({
         ))}
       </ul>
     </div>
-  ) : null;
+  ) : (
+    <p className="text-caption text-muted-foreground">
+      {read.state === 'loading'
+        ? t('checkingFiles')
+        : read.state === 'failed' || read.value.unavailable
+          ? t('fileEvidenceUnavailable')
+          : read.value.callEvidence?.kind === 'command_window'
+            ? t('commandWindow')
+            : t('noConfirmedFiles')}
+    </p>
+  );
 }

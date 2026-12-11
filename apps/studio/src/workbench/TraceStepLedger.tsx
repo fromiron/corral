@@ -171,7 +171,6 @@ export function TraceStepLedger({
                   aria-label={t('expandCalls', { count: step.calls.length, name })}
                   className="trace-call-list"
                   onFocusCapture={() => {
-                    // A completion must not collapse a call while its row owns keyboard focus.
                     setExpanded((current) =>
                       current[step.executionId] === true
                         ? current

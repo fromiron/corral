@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
 import type { RunEvent } from '@corral/contracts';
 import type { TransportHandlers } from '@corral/core';
 import { linearCorral } from '@corral/testkit';
@@ -108,15 +109,17 @@ function service() {
       checks: id === 'second' && phase === 'checked' ? [bundleCheck('unit', 'pass')] : [],
     });
   });
+  const getSession = vi.fn(async (_id: string): Promise<null> => null);
+  const getDefinition = vi.fn(async () => linearCorral(['writer']));
   fixture.services = {
     transport: {
       getSnapshot,
       subscribe,
       listRuns: async () => ['first', 'second'].map(summary),
-      getRunDefinition: async () => linearCorral(['writer']),
+      getRunDefinition: getDefinition,
       getArtifactText: async (id: string) => (id === 'first' ? 'Earlier answer' : 'New answer'),
     },
-    repository: { getSession: async () => null },
+    repository: { getSession },
     workspaces: {
       runResultBundle: bundle,
       binding: async () => ({ verifyCommands: [{ id: 'command_unit', name: 'unit' }] }),
@@ -124,11 +127,16 @@ function service() {
   };
   return {
     bundle,
+    getSession,
     getSnapshot,
+    getDefinition,
     subscribe,
     close,
     set(value: Phase) {
       phase = value;
+    },
+    async disconnect(error = new Error('Disconnected')) {
+      await act(async () => handlers?.onError?.(error));
     },
     async finish() {
       await act(async () => handlers?.onEvent({ type: 'run.state_changed' } as RunEvent));
@@ -199,4 +207,128 @@ it('distinguishes a failed evidence read from a completed empty answer and offer
   );
   expect(page.querySelector('[role="alert"]')).toBeNull();
   expect(page.textContent).toContain(messages.Compare.noOutput);
+});
+
+it('keeps the last row and focus on a disconnect and failed snapshot retry; resumes from a new snapshot', async () => {
+  const s = service();
+  const page = await render();
+  const table = page.querySelector('table');
+  const link = page.querySelector<HTMLAnchorElement>('main a');
+  link?.focus();
+  await s.disconnect();
+  s.getSnapshot.mockRejectedValueOnce(new Error('Host unavailable'));
+  await advance(CHECK_TURN_MS);
+  expect(page.querySelector('table')).toBe(table);
+  expect(page.querySelector('[data-attempt="second"]')?.textContent).toContain(
+    messages.Attempts.running,
+  );
+  expect(page.querySelector('[role="status"]')?.textContent).toContain('Showing the last reading');
+  expect(page.querySelector('[role="alert"]')).toBeNull();
+  expect(document.activeElement).toBe(link);
+  s.set('checked');
+  await advance(CHECK_TURN_MS);
+  expect(page.querySelector('table')).toBe(table);
+  expect(page.querySelector('[data-part="check"][data-run="second"]')?.textContent).toContain(
+    messages.Compare.verdict.pass,
+  );
+  expect(page.textContent).not.toContain('Showing the last reading');
+  expect(page.textContent).toContain('New answer');
+});
+
+it('keeps a known file and verdict through a failed evidence refresh and retries only the stale member', async () => {
+  const s = service();
+  const page = await render();
+  s.set('waiting');
+  await s.finish();
+  const diff = [...page.querySelectorAll('button')].find(
+    (b) => b.textContent === messages.Compare.showDiff,
+  );
+  await act(async () => diff?.click());
+  const table = page.querySelector('table');
+  s.set('failed');
+  await advance(CHECK_TURN_MS);
+  expect(page.querySelector('[role="status"]')?.textContent).toContain('Showing the last reading');
+  expect(page.querySelector('[data-part="changes"][data-run="second"]')?.textContent).toContain(
+    'summary.md',
+  );
+  expect(page.querySelector('[data-part="check"][data-run="second"]')?.textContent).toContain(
+    messages.CheckQueue.waiting,
+  );
+  expect(page.querySelector('[data-diff="added"]')?.textContent).toContain('New answer');
+  s.set('checked');
+  s.getSnapshot.mockClear();
+  await act(async () =>
+    [...page.querySelectorAll('button')]
+      .find((b) => b.textContent === messages.Compare.retry)
+      ?.click(),
+  );
+  expect(s.getSnapshot.mock.calls.map(([id]) => id)).toEqual(['second']);
+  expect(page.querySelector('table')).toBe(table);
+  expect(page.querySelector('[data-part="check"][data-run="second"]')?.textContent).toContain(
+    messages.Compare.verdict.pass,
+  );
+  expect(page.querySelector('[data-diff="added"]')?.textContent).toContain('New answer');
+  expect(page.textContent).not.toContain('Showing the last reading');
+});
+
+it('does not label a confirmed missing snapshot as stale, even with a cached definition', async () => {
+  const s = service();
+  const page = await render();
+  await s.disconnect();
+  s.getSnapshot.mockRejectedValueOnce(new ApiError(404, 'TARGET_NOT_FOUND', 'no such run'));
+  await advance(CHECK_TURN_MS);
+  expect(page.querySelector('[role="alert"]')?.textContent).toContain(
+    messages.Compare.notFound.replace('{runId}', 'second'),
+  );
+  expect(page.textContent).not.toContain('Showing the last reading');
+  expect(page.querySelector('[data-attempt="second"]')).toBeNull();
+});
+
+it('does not discard the existing row if the snapshot succeeds but its session read fails', async () => {
+  const s = service();
+  const page = await render();
+  const row = page.querySelector('[data-attempt="second"]');
+  s.set('checked');
+  s.getSession.mockRejectedValueOnce(new Error('Session service temporarily unavailable'));
+  await s.finish();
+  expect(page.querySelector('[data-attempt="second"]')).toBe(row);
+  expect(row?.textContent).toContain(messages.Attempts.running);
+  expect(page.querySelector('[role="status"]')?.textContent).toContain('Showing the last reading');
+  await advance(CHECK_TURN_MS);
+  expect(page.textContent).toContain('New answer');
+  expect(page.textContent).not.toContain('Showing the last reading');
+});
+
+it('clears the existing comparison if the stream explicitly denies access', async () => {
+  const s = service();
+  const page = await render();
+  expect(page.textContent).toContain('Earlier answer');
+  await s.disconnect(new ApiError(401, 'UNKNOWN', 'Pairing expired'));
+  expect(page.querySelector('[data-attempt="second"]')).toBeNull();
+  expect(page.textContent).not.toContain('Earlier answer');
+  expect(page.textContent).not.toContain('Showing the last reading');
+});
+
+it('does not retain a known proof bundle after an explicit evidence access denial', async () => {
+  const s = service();
+  const page = await render();
+  s.set('waiting');
+  await s.finish();
+  expect(page.textContent).toContain('summary.md');
+  s.bundle.mockRejectedValueOnce(new ApiError(403, 'UNKNOWN', 'Access denied'));
+  await advance(CHECK_TURN_MS);
+  expect(page.querySelector('[data-attempt="second"]')).toBeNull();
+  expect(page.textContent).not.toContain('summary.md');
+  expect(page.textContent).not.toContain('Showing the last reading');
+});
+
+it('honors explicit access denial while checking a failed snapshot for absence', async () => {
+  const s = service();
+  const page = await render();
+  await s.disconnect();
+  s.getSnapshot.mockRejectedValueOnce(new Error('Snapshot service unavailable'));
+  s.getDefinition.mockRejectedValueOnce(new ApiError(403, 'UNKNOWN', 'Access denied'));
+  await advance(CHECK_TURN_MS);
+  expect(page.querySelector('[data-attempt="second"]')).toBeNull();
+  expect(page.textContent).not.toContain('Showing the last reading');
 });

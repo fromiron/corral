@@ -222,3 +222,32 @@ it('does not label an interrupted model response as completed', () => {
   expect(el.textContent).toContain('Interrupted');
   expect(el.textContent).not.toContain('Completed');
 });
+
+it('a model failure explains the missing reason without attributing a later execution or same-ID tool error', () => {
+  const projection = proj({
+    executions: {
+      e: { executionId: 'e', nodeId: 'lead', taskId: 't', error: 'later execution failure' },
+    },
+    toolCalls: { a: { executionId: 'e', reason: 'other tool failure' } },
+    modelCalls: { a: { executionId: 'e', failed: true } },
+  });
+  const selected = { ...call, kind: 'model' as const, status: 'failed' as const, failed: true };
+  const failed = show({ projection, call: selected }).textContent;
+  expect(failed).toContain('No failure reason was recorded for this call.');
+  expect(failed).not.toMatch(/other tool failure|later execution failure/);
+  const replay = show({
+    projection: proj(),
+    call: { ...selected, status: 'running', failed: false },
+  });
+  expect(replay.textContent).not.toMatch(/failure reason|later execution failure/);
+});
+it('only shows the recorded tool diagnostic on the exact failed call', () => {
+  const selected = { ...call, status: 'failed' as const, failed: true };
+  const projection = proj({
+    toolCalls: { a: { executionId: 'e', reason: 'recorded diagnostic' } },
+  });
+  expect(show({ projection, call: selected }).textContent).toContain('recorded diagnostic');
+  const other = show({ projection, call: { ...selected, executionId: 'other' } }).textContent;
+  expect(other).not.toContain('recorded diagnostic');
+  expect(other).toContain('No failure reason was recorded for this call.');
+});

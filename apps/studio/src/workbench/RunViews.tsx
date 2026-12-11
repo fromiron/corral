@@ -87,15 +87,8 @@ export function RunViews({
     group.children[0]?.id ??
     '';
   const selectedGroupId = selectedGroup?.id;
-  const rememberGroupId = selectedGroup?.grouped ? selectedGroupId : undefined;
-  useLayoutEffect(() => {
-    if (rememberGroupId)
-      setLastInGroup((previous) =>
-        previous[rememberGroupId] === selected
-          ? previous
-          : { ...previous, [rememberGroupId]: selected },
-      );
-  }, [rememberGroupId, selected]);
+  if (selectedGroup?.grouped && lastInGroup[selectedGroup.id] !== selected)
+    setLastInGroup({ ...lastInGroup, [selectedGroup.id]: selected });
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const viewport = useRef<HTMLDivElement>(null);
   const readingView = reading?.view ?? null;

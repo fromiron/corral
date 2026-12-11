@@ -343,7 +343,7 @@ async function readCommandReport(page: Page, capability: CapabilityFixture, sess
 test('Ask approves a real command and a read-bound Hashline edit in the managed copy', async ({
   page,
   capability,
-}) => {
+}, info) => {
   test.setTimeout(120000);
   let step = 0;
   const answer = 'The managed copy contains both requested changes.';
@@ -417,6 +417,29 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
   await expect(page.getByTestId('file-diff')).toContainText('created by run_command');
   await (await showReviewFiles(page)).getByRole('button', { name: /README\.md/ }).click();
   await expect(page.getByTestId('file-diff')).toContainText('updated by Hashline');
+  const { projection } = current(capability);
+  const ran = Object.values(projection.toolCalls).find(
+    (call) => call.name === 'run_command' && call.phase === 'finished',
+  );
+  if (!ran) throw new Error('Expected an observed command call');
+  await page
+    .getByRole('group', { name: 'Workspace' })
+    .getByRole('button', { name: 'Trace', exact: true })
+    .click();
+  const entry = page.locator(`[data-step-entry="${ran.executionId}"]`);
+  const expand = entry.locator('button[aria-expanded]');
+  if ((await expand.getAttribute('aria-expanded')) !== 'true') await expand.click();
+  await entry.locator(`[data-trace-call="${ran.toolCallId}"] button`).click();
+  const inspector = page.getByTestId('trace-call');
+  await expect(inspector).toContainText('before and after the command');
+  await expect(inspector.locator('[data-trace-confirmed-files]')).toHaveCount(0);
+  const capture = info.outputPath('trace-command-window.png');
+  await page.screenshot({ path: capture });
+  await info.attach('command-window', { path: capture, contentType: 'image/png' });
+  await inspector.getByRole('button', { name: 'Review changes', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`toolCallId=${ran.toolCallId}`));
+  await expect(page.getByTestId('file-diff')).toContainText('created by run_command');
+  await expect(page.getByTestId('file-diff')).not.toContainText('updated by Hashline');
   expect(capability.errors).toEqual([]);
 });
 
