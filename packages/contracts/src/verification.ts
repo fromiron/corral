@@ -60,6 +60,10 @@ export const VerificationReport = z.strictObject({
   configRevision: z.int().min(1),
   fingerprint: ContentHash,
   tree: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  sourceHead: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .optional(),
   state: z.enum(['queued', 'running', 'completed', 'error', 'cancelled']),
   verdict: z.enum(['pass', 'fail', 'inconclusive', 'not_evaluated']),
   exitCode: z.int().nullable(),

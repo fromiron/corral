@@ -8,6 +8,7 @@ import { Identifier } from './ids.ts';
 import type { LspProposalSummary } from './lsp.ts';
 import type { CriteriaMatrixBlock, VisualCapturePair } from './proof-brief.ts';
 import type { RecipeStopReason } from './review-recipe.ts';
+import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
 import { WorkspaceTarget } from './workbench.ts';
 
@@ -168,6 +169,7 @@ export interface SessionResultReview {
   } | null;
 }
 export interface RunResultBundle {
+  verdict?: RunVerdictSummary;
   sessionId: string;
   runId: string;
   status: 'succeeded' | 'failed' | 'cancelled' | 'interrupted';

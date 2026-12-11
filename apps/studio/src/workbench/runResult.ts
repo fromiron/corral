@@ -103,6 +103,12 @@ export function resultSummary(bundle: RunResultBundle): ResultSummary {
 
 export function hasResult(bundle: RunResultBundle): boolean {
   return (
+    Boolean(
+      bundle.verdict &&
+        (bundle.verdict.unresolvedToolFailures ||
+          bundle.verdict.retriedBeforeSuccess ||
+          bundle.verdict.usageCompleteness === 'partial_unreported'),
+    ) ||
     bundle.changes.kind !== 'unavailable' ||
     (bundle.changes.reason !== 'no_workspace' && bundle.changes.reason !== 'no_command') ||
     bundle.checks.length > 0 ||
