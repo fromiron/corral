@@ -10,6 +10,7 @@ import {
   maximizePanel,
   openFolderSettings,
   openPanelTab,
+  openSettings,
   panelContent,
   panelTabNamed,
   panelToggle,
@@ -325,6 +326,47 @@ test.describe('viewed and active execution', () => {
       // Choosing it changed neither the draft nor where the composer sends.
       await closePanel(page);
       await expect(page.getByTestId('composer-destination')).toContainText('Send to: Run #2');
+      expect(corral.errors).toEqual([]);
+    } finally {
+      releaseReply();
+    }
+  });
+  test('the replacement request action respects interface density', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    holdReply();
+    try {
+      await corral.open('/');
+      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      const box = requestBox(page);
+      await box.fill('Initial local request');
+      await box.press('Enter');
+      await expect(page.getByTestId('composer-destination')).toContainText('Run #1');
+      await box.fill('Only for the first run');
+      releaseReply();
+      const action = page.getByRole('button', { name: 'Send as new request', exact: true });
+      await expect(action).toBeVisible();
+      const snapshot = async (density: string) => {
+        const measured = await action.evaluate((button) => ({
+          size: button.dataset.size,
+          height: button.getBoundingClientRect().height,
+        }));
+        await page.getByTestId('chat-composer').screenshot({
+          path: testInfo.outputPath(`join-action-${density}.png`),
+          animations: 'disabled',
+        });
+        return measured;
+      };
+      const ordinary = await snapshot('default');
+      const dialog = await openSettings(page, 'General');
+      await dialog.getByRole('combobox', { name: 'Interface density', exact: true }).click();
+      await page.getByRole('option', { name: 'Compact', exact: true }).click();
+      await closeSettings(page);
+      const compact = await snapshot('compact');
+      expect(ordinary).toEqual({ size: 'default', height: 36 });
+      expect(compact).toEqual({ size: 'compact', height: 28 });
+      await expect(box).toHaveValue('Only for the first run');
       expect(corral.errors).toEqual([]);
     } finally {
       releaseReply();
