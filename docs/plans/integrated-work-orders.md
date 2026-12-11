@@ -9,6 +9,10 @@
 | 2 | R2 [중단 복구](../specs/features/interrupted-work.md), R3 [시도 묶음](../specs/features/compare.md), A2A4 [세션](../specs/features/session-panel.md)·[작성](../specs/features/composer-flow.md), A3A5A6 [워크벤치와 적용](../specs/workbench.md) | [R2 #419](https://github.com/fromiron/corral/pull/419), [A2A4 #420](https://github.com/fromiron/corral/pull/420), [A3A5A6 #418](https://github.com/fromiron/corral/pull/418) 초안 | 다음 순서는 R2 검증과 병합, R3 착수다. 두 UI 초안은 독립 검증 가능 |
 | 3 | R4 [회의 예산](../specs/features/meeting-whiteboard-plan.md), R5 [ACP 수명](../specs/features/acp-adapter.md), B2 [실행 근거](../specs/features/execution-monitor.md), PRC [회의 기록](../specs/features/meeting-whiteboard-plan.md)과 [용어](../specs/glossary.md) | 4개 모두 미착수 | 묶음 2의 스트림 복원·부작용 재실행 방지·적용 트리 검증 후 진행. B2는 R5의 원격 병합 이후 착수 |
 
+## R1 입력 예산 추가 검증
+
+`develop` `910e2ee`에 남아 있던 SDK 입력 예산 회귀를 별도 브랜치 `codex/wo-r1-context-follow-up`에서 수정했다. 같은 16K 프로필·256개 파일·실제 서버와 모의 모델에서 첫 턴은 8,000 입력 한도 안에 들어갔고(5,862 추정), 3턴의 체크포인트는 재시작 후 재요약 없이 쓰였다. 저장 승인이 없는 체크포인트와 단순 실행 내부 재시도는 분리했다. 이 후속 작업은 R2 중단 복구 PR과 별도로 검토한다.
+
 ## 다음 회차 시작점
 
 | PR과 브랜치 | 확인한 동작 | 이어서 할 일 |

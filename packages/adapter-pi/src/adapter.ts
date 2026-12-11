@@ -484,8 +484,12 @@ class WorkerExecution {
     switch (frame.type) {
       case 'compaction_report': {
         try {
-          if (!this.host.reportCompaction) throw new Error('compaction unavailable');
-          await this.host.reportCompaction(frame.report, frame.summary);
+          if (
+            !this.host.reportCompaction &&
+            (frame.summary || frame.report.trigger !== 'automatic')
+          )
+            throw new Error('compaction unavailable');
+          await this.host.reportCompaction?.(frame.report, frame.summary);
           this.send({ type: 'ack', requestId: frame.requestId });
         } catch {
           this.send({
@@ -832,13 +836,16 @@ class WorkerExecution {
             : {}),
           ...(frame.error || frame.contextPreparationFailed
             ? {
-                error: frame.contextPreparationFailed
-                  ? 'the conversation summary could not be prepared'
-                  : this.signInFailed
-                    ? 'the model request failed: AUTH'
-                    : cause
-                      ? `the model request failed: ${cause}`
-                      : 'the model worker reported a request failure',
+                error:
+                  frame.contextPreparationFailed === 'input_limit'
+                    ? 'required input exceeds the model input limit'
+                    : frame.contextPreparationFailed
+                      ? 'the conversation summary could not be prepared'
+                      : this.signInFailed
+                        ? 'the model request failed: AUTH'
+                        : cause
+                          ? `the model request failed: ${cause}`
+                          : 'the model worker reported a request failure',
               }
             : {}),
         };

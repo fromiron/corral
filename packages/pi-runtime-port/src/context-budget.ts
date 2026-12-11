@@ -32,6 +32,36 @@ export function allocateContextWindow(
   };
 }
 
+type DiscoveryEntry = {
+  kind: string;
+  library?: boolean;
+  required: boolean;
+  selectedByRole?: boolean;
+  skillMode?: string;
+  skillName?: string;
+  entry?: string;
+};
+export const isLibraryDiscoveryEntry = (r: DiscoveryEntry) =>
+  r.kind === 'skill' &&
+  r.library === true &&
+  !r.required &&
+  !r.selectedByRole &&
+  (r.skillMode ?? 'auto') === 'auto' &&
+  !!r.skillName &&
+  !!r.entry;
+
+/** Keep full bound manifests. Optional discovery entries have a separate SDK index. */
+export function sessionBoundResources<T extends DiscoveryEntry>(
+  limit: number | undefined,
+  resources: T[],
+): T[] | undefined {
+  if (!limit) return undefined;
+  const library = resources.filter(isLibraryDiscoveryEntry);
+  if (!library.length || contextTextTokens(JSON.stringify(library)) <= limit * 0.15)
+    return undefined;
+  return resources.filter((r) => !isLibraryDiscoveryEntry(r));
+}
+
 export function contextTextTokens(text: string): number {
   let estimate = text.length / 4;
   for (const char of text) {

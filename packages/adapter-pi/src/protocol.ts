@@ -159,7 +159,7 @@ export const WorkerFrame = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('settled'),
     ...head,
-    contextPreparationFailed: z.literal(true).optional(),
+    contextPreparationFailed: z.union([z.literal(true), z.literal('input_limit')]).optional(),
     finalTextModelCallId: Identifier.optional(),
     outcome: z.enum(['succeeded', 'failed', 'cancelled']),
     error: z.string().max(500).optional(),
