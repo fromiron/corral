@@ -36,6 +36,7 @@ import {
   type FileTools,
   type RunStore,
   rankFuzzy,
+  runVerdict,
   type ToolCancellation,
   ToolRefusal,
   usageTotals,
@@ -504,9 +505,18 @@ export class DemoWorkspace implements FileTools {
     throw new Error('checks run commands on a computer; they need the local server');
   }
 
-  fileOperations(sessionId: string): FileOperationView[] {
+  fileOperations(
+    sessionId: string,
+    filter?: { runId: string; toolCallId?: string },
+  ): FileOperationView[] {
     return this.ops
-      .filter((o) => o.sessionId === sessionId)
+      .filter(
+        (o) =>
+          o.sessionId === sessionId &&
+          (!filter ||
+            (o.run_id === filter.runId &&
+              (!filter.toolCallId || o.tool_call_id === filter.toolCallId))),
+      )
       .map(({ sessionId: _s, ...o }) => o)
       .reverse();
   }
@@ -554,6 +564,7 @@ export class DemoWorkspace implements FileTools {
         id: this.id('fileop'),
         sessionId,
         run_id: input.runId,
+        tool_call_id: input.toolCallId,
         kind,
         path,
         to_path: toPath,
@@ -881,6 +892,15 @@ export class DemoWorkspace implements FileTools {
         ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
         : null;
     const usage = usageTotals(projection);
+    const changes: RunResultBundle['changes'] =
+      entry?.start && entry.end
+        ? {
+            kind: 'snapshot',
+            from: entry.start,
+            to: entry.end,
+            files: this.compare(entry.start, entry.end, this.managed(sessionId, runId)),
+          }
+        : { kind: 'unavailable', reason: entry ? 'snapshot_missing' : 'no_workspace' };
     return {
       sessionId,
       runId,
@@ -890,15 +910,12 @@ export class DemoWorkspace implements FileTools {
       lineage: [],
       reviewComparison: null,
       ownerUnconfirmed: false,
-      changes:
-        entry?.start && entry.end
-          ? {
-              kind: 'snapshot',
-              from: entry.start,
-              to: entry.end,
-              files: this.compare(entry.start, entry.end, this.managed(sessionId, runId)),
-            }
-          : { kind: 'unavailable', reason: entry ? 'snapshot_missing' : 'no_workspace' },
+      changes,
+      verdict: runVerdict(projection, {
+        checks: { kind: 'unconfigured' },
+        changedFilesCount: changes.kind === 'snapshot' ? changes.files.length : null,
+        evidenceAuthority: 'simulated',
+      }),
       checks: [],
       criteria: { versionId: null, candidateVersionId: null, rows: [], latestVerdict: null },
       captures: [],

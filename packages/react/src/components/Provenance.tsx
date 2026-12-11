@@ -125,11 +125,10 @@ function UnobservedMark({
   className?: string | undefined;
 }) {
   const t = useTranslations('Provenance');
-  const external = useTranslations('ExternalAgents');
   const label = t(provenance.area ? 'unobservedArea' : 'unobserved');
   const detail = provenance.agent
     ? t('unobservedDetail', { agent: provenance.agent })
-    : external('unobserved');
+    : t('unobservedScope');
   return (
     <Tooltip content={detail}>
       <Badge

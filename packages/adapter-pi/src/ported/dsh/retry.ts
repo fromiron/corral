@@ -1,6 +1,7 @@
 // Adapted from deepseek-harness 22ddee3, llm/retry-policy.ts and llm-retry/src/index.ts (MIT).
-import { type AssistantMessage, isContextOverflow } from '@earendil-works/pi-ai';
+
 import { retryClass } from '@corral/contracts';
+import { type AssistantMessage, isContextOverflow } from '@earendil-works/pi-ai';
 export interface ProviderFailure {
   code:
     | 'AUTH'

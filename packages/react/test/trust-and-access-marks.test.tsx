@@ -6,10 +6,11 @@ import { Provenance } from '../src/components/Provenance.tsx';
 import { TrustMark } from '../src/components/TrustMark.tsx';
 import { Badge } from '../src/components/ui/badge.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
+import ko from '../src/messages/ko.json' with { type: 'json' };
 
-const wrap = (node: ReactNode, messages: typeof en = en) =>
+const wrap = (node: ReactNode, messages: typeof en = en, locale = 'en') =>
   render(
-    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+    <IntlProvider locale={locale} messages={messages} timeZone="UTC">
       {node}
     </IntlProvider>,
   ).container;
@@ -73,10 +74,24 @@ describe('Provenance unobserved', () => {
     expect(mark?.querySelector('svg.lucide-eye-off')).not.toBeNull();
   });
 
-  it('falls back to the unobserved area sentence when the agent is not named', () => {
-    const mark = wrap(<Provenance provenance={{ kind: 'unobserved' }} />);
-    expect(text(mark.querySelector('.sr-only'))).toBe(
-      "Unobserved. Corral does not see this agent's model requests, provider cost or per-call permits.",
-    );
-  });
+  it.each([
+    {
+      locale: 'en',
+      messages: en,
+      expected:
+        "Unobserved. Corral does not see this agent's model requests, provider cost or per-call permits.",
+    },
+    {
+      locale: 'ko',
+      messages: ko,
+      expected:
+        '관측하지 못함. Corral은 이 에이전트의 모델 요청, 공급자 비용, 호출별 허가를 보지 못합니다.',
+    },
+  ])(
+    'reads the unobserved scope when the agent is unnamed ($locale)',
+    ({ locale, messages, expected }) => {
+      const mark = wrap(<Provenance provenance={{ kind: 'unobserved' }} />, messages, locale);
+      expect(text(mark.querySelector('.sr-only'))).toBe(expected);
+    },
+  );
 });

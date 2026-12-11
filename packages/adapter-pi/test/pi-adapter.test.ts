@@ -867,29 +867,43 @@ describe('worker lifecycle and protocol checks', () => {
     },
   );
 
-  it('reports a cut stream after the model transport dispatched and the worker exited', async () => {
-    const { adapter, worker } = scriptedWorker();
-    const handle = await adapter.start(startInput(), recordingHost().host);
-    worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
-    await tick();
-    worker.send({
-      type: 'request_dispatched',
-      protocolVersion: PROTOCOL_VERSION,
-      executionId: 'exec_1',
-      modelCallId: 'call_1',
-    });
-    worker.send({
-      type: 'settled',
-      protocolVersion: PROTOCOL_VERSION,
-      executionId: 'exec_1',
-      outcome: 'failed',
-      error: 'Stream ended without finish_reason',
-      failure: { code: 'UNKNOWN', status: 200, resetAt: null, cause: 'no_answer' },
-    });
-    await tick();
-    worker.kill();
-    expect((await handle.waitForSettlement()).interruption?.kind).toBe('provider_stream_cut');
-  });
+  it.each([true, false])(
+    'only treats an unfinished HTTP 200 response as a cut stream after a public chunk (chunk=%s)',
+    async (chunk) => {
+      const { adapter, worker } = scriptedWorker();
+      const handle = await adapter.start(startInput(), recordingHost().host);
+      worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
+      await tick();
+      worker.send({
+        type: 'request_dispatched',
+        protocolVersion: PROTOCOL_VERSION,
+        executionId: 'exec_1',
+        modelCallId: 'call_1',
+      });
+      if (chunk)
+        worker.send({
+          type: 'stream',
+          protocolVersion: PROTOCOL_VERSION,
+          executionId: 'exec_1',
+          modelCallId: 'call_1',
+          chunkIndex: 0,
+          text: 'Public first words',
+        });
+      worker.send({
+        type: 'settled',
+        protocolVersion: PROTOCOL_VERSION,
+        executionId: 'exec_1',
+        outcome: 'failed',
+        error: 'Stream ended without finish_reason',
+        failure: { code: 'UNKNOWN', status: 200, resetAt: null, cause: 'no_answer' },
+      });
+      await tick();
+      worker.kill();
+      const settled = await handle.waitForSettlement();
+      expect(settled.interruption?.kind).toBe(chunk ? 'provider_stream_cut' : undefined);
+      expect(settled.automaticRetry).toBe(false);
+    },
+  );
 
   it('fails, not cut, when the connection was refused before any response', async () => {
     const { adapter, worker } = scriptedWorker();

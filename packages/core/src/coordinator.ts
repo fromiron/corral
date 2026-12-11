@@ -1,4 +1,3 @@
-import { hasStartedSideEffects } from './retry-eligibility.ts';
 import type {
   EvidenceRef,
   EvidenceSink,
@@ -7,7 +6,6 @@ import type {
   RecoveryDecision,
   RecoveryOf,
   RecoveryReason,
-  RecoveryTrigger,
   RuntimeCheckpointContext,
   StepStart,
   TransientInterruption,
@@ -271,6 +269,7 @@ import {
   interruptedWork,
   type RestartContinuations,
 } from './restart-continuation.ts';
+import * as retry from './retry-eligibility.ts';
 import { recipeAttempts } from './review-recipe.ts';
 import { planRun, type RunPlan } from './run-plan.ts';
 import { type RunStats, runStats } from './run-stats.ts';
@@ -1829,7 +1828,7 @@ export class Coordinator {
         return refuse('REVISION_CONFLICT');
     }
     if (decision.status === 'pending') {
-      this.continueInterruptedRun(sourceRunId, request.checkpointId, true);
+      this.continueInterruptedRun(sourceRunId, request.checkpointId);
       decision = this.continuations!.read(sourceRunId);
     }
     if (decision?.status !== 'continued') return refuse('CAPABILITY_DENIED');
@@ -6802,7 +6801,7 @@ export class Coordinator {
     run: LiveRun,
     reason: string,
     defaultEventId?: string,
-    interruption?: { kind: TransientInterruption; executionId: string },
+    interruption?: retry.InterruptedExecution,
   ) {
     const status = run.projection.status;
     if (TERMINAL_RUN_STATUSES.has(status)) return;
@@ -6881,7 +6880,7 @@ export class Coordinator {
           runState(status, 'interrupted', interruption.kind),
         );
         const finish = this.finishRun(run, drafts, () =>
-          this.captureInterruption(source, interruption.kind, interruption.executionId),
+          this.captureInterruption(source, interruption),
         );
         const resume = () => {
           if (!this.drainingRuns.has(run)) this.scheduleContinuation(run.runId);
@@ -6899,15 +6898,9 @@ export class Coordinator {
     }
   }
 
-  private captureInterruption(source: StoredRun, trigger: RecoveryTrigger, executionId?: string) {
+  private captureInterruption(source: StoredRun, trigger: retry.RecoveryOrigin) {
     this.continuations!.capture(
-      interruptedWork(
-        source,
-        this.store.readEvents(source.runId, 0),
-        trigger,
-        this.clock.nowIso(),
-        executionId,
-      ),
+      interruptedWork(source, this.store.readEvents(source.runId, 0), trigger, this.clock.nowIso()),
       source,
     );
   }
@@ -6929,7 +6922,7 @@ export class Coordinator {
   private scheduleContinuation(sourceRunId: string) {
     this.continuations?.dispatch({
       sourceRunId,
-      run: async () => this.continueInterruptedRun(sourceRunId),
+      run: async () => this.continueInterruptedRun(sourceRunId, undefined, true),
     });
   }
 
@@ -6955,14 +6948,13 @@ export class Coordinator {
     );
   }
 
-  private continueInterruptedRun(sourceRunId: string, checkpointId?: string, manual = false) {
+  private continueInterruptedRun(sourceRunId: string, checkpointId?: string, auto = false) {
     const continuations = this.continuations;
     if (!continuations) return;
     const source = this.store.getRun(sourceRunId);
     const work = continuations.pending(sourceRunId)[0];
     if (!source || !work) return;
-    let reason =
-      this.continuationRefusal(source, work) ?? (manual ? null : (work.automaticReason ?? null));
+    let reason = this.continuationRefusal(source, work) ?? retry.automaticRefusal(work, auto);
     if (!reason) {
       const record = checkpointId
         ? source.projection.runtimeCheckpoints?.[checkpointId]
@@ -7145,9 +7137,9 @@ export class Coordinator {
         return;
       case 'failed': {
         const executionId = run.projection.nodeExecutions[result.nodeId]?.at(-1);
-        const lost = executionId && run.interruptions?.get(executionId);
-        if (this.continuations && lost && executionId) {
-          this.failRun(run, lost, undefined, { kind: lost, executionId });
+        const lost = retry.interruptedExecution(run.interruptions, executionId);
+        if (this.continuations && lost) {
+          this.failRun(run, lost.kind, undefined, lost);
           return;
         }
         this.failRun(run, `execution_failed: ${result.nodeId}`);
@@ -8178,15 +8170,8 @@ export class Coordinator {
       if (cancelled) throw cancelled;
       const ended = run.projection.executions[input.executionId];
       // Only a failure is retried: never a cancellation, an unconfirmed stop or a run that ended.
-      if (
-        outcome.ok ||
-        outcome.automaticRetry === false ||
-        input.attemptNo > retries ||
-        ended?.status !== 'failed'
-      )
-        return outcome;
-      if (hasStartedSideEffects(this.store.readEvents(run.runId, 0), input.executionId))
-        return outcome;
+      if (outcome.ok || input.attemptNo > retries || ended?.status !== 'failed') return outcome;
+      if (retry.blocksStep(this.store, input, outcome)) return outcome;
       if (!WORKING.has(run.projection.status) && !this.pausedOrWaiting(run)) return outcome;
       await this.boundary(run);
       if (!WORKING.has(run.projection.status)) return outcome;
@@ -9168,11 +9153,7 @@ export class Coordinator {
     if (drained && run.projection.status === 'interrupted') this.scheduleContinuation(run.runId);
     return outcome === 'succeeded' || submitted
       ? { ok: true }
-      : {
-          ok: false,
-          reason: error ?? `execution ${outcome}`,
-          automaticRetry: settlement.automaticRetry,
-        };
+      : retry.failedStep(error ?? `execution ${outcome}`, settlement);
   }
 
   // ── model slots ───────────────────────────────────────────────────────────
@@ -11591,7 +11572,6 @@ export class Coordinator {
     const { executionId, harness } = input;
     const agent: Actor = { kind: 'agent', id: executionId };
     type CallBoundary = {
-      privateRequest?: boolean;
       modelCallId: string;
       contextSnapshotId: string;
       effectId: string;
@@ -11604,7 +11584,7 @@ export class Coordinator {
       };
     };
     let lastCall: CallBoundary | null = null;
-    let turnStartSeq = 0;
+    const turn = new retry.ModelTurn(this.store, input);
     let claimReplyCall: CallBoundary | null = null;
     let publishingReplyFrom: CallBoundary | null = null;
     let partialWriter: PartialOutputWriter | undefined;
@@ -13093,7 +13073,6 @@ export class Coordinator {
           if (harnessState === 'simulated' && rawRecord)
             throw new Error('simulation cannot report an SDK request');
           const record = rawRecord ? ModelRequestRecord.parse(rawRecord) : undefined;
-
           if (record && !harness && (record.runtime !== 'pi-core' || input.mode !== 'live'))
             throw new Error('unexpected worker request record');
           if (harness && record?.runtime === 'pi-core') throw new Error('worker runtime changed');
@@ -13191,11 +13170,7 @@ export class Coordinator {
                 protectedContext().hash
             )
               throw new Error('CONTEXT_STALE');
-            if (
-              record?.purpose === 'retry' &&
-              hasStartedSideEffects(this.store.readEvents(run.runId, 0), executionId, turnStartSeq)
-            )
-              throw new Error('retry after a tool effect');
+            turn.admit(record);
           } catch (error) {
             this.releaseSlot(run);
             throw error;
@@ -13287,14 +13262,13 @@ export class Coordinator {
             if (record?.purpose === 'compaction') pendingObservation ??= observation;
           }
           lastCall = {
-            privateRequest: record?.purpose === 'compaction' || record?.purpose === 'extension',
             modelCallId,
             contextSnapshotId,
             effectId,
             preparedSeq: preparedEvents.at(-1)!.runSeq,
             ...(claimReportOffered && external ? { externalClaims: true } : {}),
           };
-          if (!record || record.purpose === 'turn') turnStartSeq = lastCall.preparedSeq;
+          turn.opened(record, lastCall.preparedSeq);
           this.modelTransports.set(modelCallId, { run, input, observe: host.observe, queueWaitMs });
           return {
             modelCallId,
@@ -13634,13 +13608,8 @@ export class Coordinator {
       streamText: (delta) => {
         // Only the open request of this execution streams; anything else is dropped.
         const call = run.projection.modelCalls[delta.modelCallId];
-        if (
-          lastCall?.privateRequest ||
-          lastCall?.modelCallId !== delta.modelCallId ||
-          !call ||
-          call.finished
-        )
-          return;
+        if (!turn.publicOutput) return;
+        if (lastCall?.modelCallId !== delta.modelCallId || !call || call.finished) return;
         if (run.projection.executions[executionId]?.status !== 'active') return;
         if (
           run.cancelRequested.has(executionId) ||

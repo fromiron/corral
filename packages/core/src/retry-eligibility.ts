@@ -1,12 +1,17 @@
 import {
-  retryClass,
-  TERMINAL_EXECUTION_STATUSES,
+  type AgentSettlement,
+  type AgentStartInput,
+  type ModelRequestRecord,
   type RecoveryReason,
   type RecoveryTrigger,
   type RunEvent,
+  retryClass,
+  TERMINAL_EXECUTION_STATUSES,
   type ToolDescriptor,
+  type TransientInterruption,
 } from '@corral/contracts';
-import type { StoredRun } from './store/run-store.ts';
+import type { StepOutcome } from './runner.ts';
+import type { RunStore, StoredRun } from './store/run-store.ts';
 
 const observations = new Set([
   'read',
@@ -83,4 +88,62 @@ export function automaticRecoveryReason(
   return retryClass({ connectionKnown: started }) === 'transient_retryable'
     ? null
     : 'unsupported_interruption';
+}
+
+export type InterruptedExecution = { kind: TransientInterruption; executionId: string };
+export type RecoveryOrigin = RecoveryTrigger | InterruptedExecution;
+
+export function interruptedExecution(
+  pending: ReadonlyMap<string, TransientInterruption> | undefined,
+  executionId: string | undefined,
+): InterruptedExecution | null {
+  const kind = executionId && pending?.get(executionId);
+  return kind && executionId ? { kind, executionId } : null;
+}
+
+export function automaticRefusal(work: { automaticReason?: RecoveryReason | null }, auto: boolean) {
+  return auto ? (work.automaticReason ?? null) : null;
+}
+
+export function blocksStep(
+  store: RunStore,
+  input: AgentStartInput,
+  outcome: Extract<StepOutcome, { ok: false }>,
+) {
+  return (
+    outcome.automaticRetry === false ||
+    hasStartedSideEffects(store.readEvents(input.runId, 0), input.executionId)
+  );
+}
+
+export function failedStep(reason: string, settlement: AgentSettlement): StepOutcome {
+  return { ok: false, reason, automaticRetry: settlement.automaticRetry };
+}
+
+export class ModelTurn {
+  private startSeq = 0;
+  publicOutput = false;
+  private readonly store: RunStore;
+  private readonly input: AgentStartInput;
+  constructor(store: RunStore, input: AgentStartInput) {
+    this.store = store;
+    this.input = input;
+  }
+
+  admit(record?: ModelRequestRecord) {
+    if (
+      record?.purpose === 'retry' &&
+      hasStartedSideEffects(
+        this.store.readEvents(this.input.runId, 0),
+        this.input.executionId,
+        this.startSeq,
+      )
+    )
+      throw new Error('retry after a tool effect');
+  }
+
+  opened(record: ModelRequestRecord | undefined, seq: number) {
+    if (!record || record.purpose === 'turn') this.startSeq = seq;
+    this.publicOutput = record?.purpose !== 'compaction' && record?.purpose !== 'extension';
+  }
 }

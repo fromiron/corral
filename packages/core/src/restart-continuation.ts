@@ -7,8 +7,8 @@ import type {
   RunRecovery,
 } from '@corral/contracts';
 import { retryClass, TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
+import { automaticRecoveryReason, type RecoveryOrigin } from './retry-eligibility.ts';
 import type { RunStore, StoredRun } from './store/run-store.ts';
-import { automaticRecoveryReason } from './retry-eligibility.ts';
 
 const CONTINUE_PROMPT =
   'Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.';
@@ -36,10 +36,11 @@ export interface RestartContinuations {
 export function interruptedWork(
   source: StoredRun,
   events: RunEvent[],
-  trigger: RecoveryTrigger,
+  origin: RecoveryOrigin,
   interruptedAt: string,
-  executionId?: string,
 ): InterruptedWork {
+  const trigger = typeof origin === 'string' ? origin : origin.kind;
+  const executionId = typeof origin === 'string' ? undefined : origin.executionId;
   const { projection: p } = source;
   const waits = new Set<string>();
   for (const event of events) {

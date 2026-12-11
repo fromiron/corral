@@ -12143,16 +12143,18 @@ export class WorkspaceService implements FileTools {
     return tree;
   }
 
-  fileOperations(sessionId: string) {
+  fileOperations(sessionId: string, runId?: string, toolCallId?: string) {
     return this.db
       .prepare(
-        `SELECT id, run_id, execution_id, kind, path, to_path, state, detail, created_at
-         FROM file_operations WHERE session_id = ? ORDER BY created_at DESC LIMIT 500`,
+        `SELECT id, run_id, execution_id, tool_call_id, kind, path, to_path, state, detail, created_at
+         FROM file_operations WHERE session_id = @sessionId AND (@runId IS NULL OR run_id = @runId)
+         AND (@toolCallId IS NULL OR tool_call_id = @toolCallId) ORDER BY created_at DESC, rowid DESC LIMIT 500`,
       )
-      .all(sessionId) as {
+      .all({ sessionId, runId: runId ?? null, toolCallId: toolCallId ?? null }) as {
       id: string;
       run_id: string;
       execution_id: string;
+      tool_call_id: string | null;
       kind: string;
       path: string;
       to_path: string | null;

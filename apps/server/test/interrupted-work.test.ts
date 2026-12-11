@@ -1,10 +1,9 @@
-import { HttpSseTransport } from '@corral/client';
-import { createRunSession } from '../../../packages/react/src/run/session.ts';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HttpSseTransport } from '@corral/client';
 import {
   type AgentAdapter,
   type AgentHost,
@@ -23,6 +22,7 @@ import {
 } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
+import { createRunSession } from '../../../packages/react/src/run/session.ts';
 import { EvidenceRecorder } from '../src/evidence/recorder.ts';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
@@ -1410,15 +1410,32 @@ it('starts no automatic successor for a worker lost before its first provider se
   expect(before.records(original.input.runId, 'effect.dispatch_observed')).toEqual([]);
 });
 
-it('restores intervening public chunks on first SSE registration and automatic reconnect', async () => {
+it('restores two concurrent public calls independently on first SSE registration and automatic reconnect', async () => {
   const before = await boot(workspace());
   const id = await before.session();
-  const original = await before.start(id);
+  const original = await before.start(id, collaborationCorral());
   const runId = original.input.runId;
-  const { modelCallId } = await original.host.prepareModelRequest();
-  await original.host.modelRequestDispatched!(modelCallId);
-  const add = (chunkIndex: number, text: string) =>
-    original.host.streamText({ modelCallId, chunkIndex, text });
+  const child = await original.host.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ targetNodeId: 'helper', brief: 'Gather evidence.' }] },
+  });
+  if (!child.ok) throw new Error(child.error.message);
+  const helper = await vi.waitFor(() => {
+    const found = before.attempts.find((a) => a.input.assignment.kind === 'delegated');
+    expect(found).toBeDefined();
+    return found!;
+  }, wait);
+  const call = async (attempt: Attempt) => {
+    const { modelCallId } = await attempt.host.prepareModelRequest();
+    await attempt.host.modelRequestDispatched!(modelCallId);
+    return {
+      id: modelCallId,
+      add: (chunkIndex: number, text: string) =>
+        attempt.host.streamText({ modelCallId, chunkIndex, text }),
+    };
+  };
+  const [lead, worker] = await Promise.all([call(original), call(helper)]);
+  expect(lead.id).not.toBe(worker.id);
   const gates = [new Gate(), new Gate()];
   const connected = [new Gate(), new Gate()];
   const disconnect = new AbortController();
@@ -1441,42 +1458,68 @@ it('restores intervening public chunks on first SSE registration and automatic r
   });
   const ui = createRunSession(transport);
   try {
-    add(0, 'A');
+    lead.add(0, 'A');
+    worker.add(0, 'first ');
+    worker.add(1, 'second ');
     await ui.getState().open(runId);
-    expect(ui.getState().streams[modelCallId]?.text).toBe('A');
-    add(1, 'B');
+    expect(ui.getState().streams[lead.id]?.text).toBe('A');
+    expect(ui.getState().streams[worker.id]?.text).toBe('first second ');
+    worker.add(2, 'third ');
+    lead.add(1, 'B');
     gates[0]!.open();
     await connected[0]!.wait();
-    add(2, 'C');
+    lead.add(2, 'C');
+    worker.add(3, 'fourth ');
     await vi.waitFor(() =>
-      expect(ui.getState().streams[modelCallId]).toMatchObject({
+      expect(ui.getState().streams[lead.id]).toMatchObject({
         text: 'ABC',
         next: 3,
         broken: false,
       }),
     );
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[worker.id]).toMatchObject({
+        text: 'first second third fourth ',
+        next: 4,
+        broken: false,
+      }),
+    );
     disconnect.abort();
     await vi.waitFor(() => expect(subscriptions).toBe(2));
-    add(3, 'D');
+    worker.add(4, 'fifth ');
+    lead.add(3, 'D');
     gates[1]!.open();
     await connected[1]!.wait();
-    add(4, 'E');
+    worker.add(5, 'sixth');
+    lead.add(4, 'E');
     await vi.waitFor(() =>
-      expect(ui.getState().streams[modelCallId]).toMatchObject({
+      expect(ui.getState().streams[lead.id]).toMatchObject({
         text: 'ABCDE',
         next: 5,
         broken: false,
       }),
     );
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[worker.id]).toMatchObject({
+        text: 'first second third fourth fifth sixth',
+        next: 6,
+        broken: false,
+      }),
+    );
     const snapshot = await before.send('GET', `/runs/${runId}/snapshot`);
-    expect(snapshot.body.partialOutputs[modelCallId]).toEqual({
+    expect(snapshot.body.partialOutputs[worker.id]).toEqual({
+      text: 'first second third fourth fifth sixth',
+      next: 6,
+      truncated: false,
+    });
+    expect(snapshot.body.partialOutputs[lead.id]).toEqual({
       text: 'ABCDE',
       next: 5,
       truncated: false,
     });
   } finally {
     ui.getState().dispose();
-    gates.forEach((gate) => gate.open());
+    for (const gate of gates) gate.open();
   }
 });
 
