@@ -245,6 +245,8 @@ export function ReviewContent({
     setSeen({ shown, copyChanged });
   }
   const { binding, failed: folderFailed } = useBinding(session.projectId);
+  const folderPending = binding === undefined && folderFailed === null;
+  const hasNoFolder = binding === null;
   const [loadedComments, setComments] = useState<{
     sessionId: string;
     comments: ReviewCommentView[];
@@ -300,10 +302,20 @@ export function ReviewContent({
     const git = gitBasis(chosen);
     const sessionId = session.sessionId;
     void (async () => {
-      const copy = await workspaces.worktree(sessionId).catch(() => null);
+      const copy = await workspaces.worktree(sessionId).catch(() => undefined);
+      if (!live) return;
       const hasCopy = Boolean(copy && !copy.missing);
-      if (live) setCopyRead({ sessionId, read: Boolean(copy?.reviewed), copy: hasCopy });
+      setCopyRead({ sessionId, read: Boolean(copy?.reviewed), copy: hasCopy });
       if (!chosen) return;
+      if (copy === null && (chosen.kind === 'session' || chosen.kind === 'review')) {
+        if (folderPending) return;
+        if (hasNoFolder) {
+          setChanges(null);
+          setError(null);
+          setNoCopy(true);
+          return;
+        }
+      }
       try {
         if (git) {
           const result = await serverResult(
@@ -371,7 +383,17 @@ export function ReviewContent({
     return () => {
       live = false;
     };
-  }, [workspaces, session.sessionId, scopeKey, version, mode, ignoreWhitespace, page]);
+  }, [
+    workspaces,
+    session.sessionId,
+    scopeKey,
+    version,
+    mode,
+    ignoreWhitespace,
+    page,
+    folderPending,
+    hasNoFolder,
+  ]);
   const refreshGit = () => {
     setChanges(null);
     setGitPage(null);

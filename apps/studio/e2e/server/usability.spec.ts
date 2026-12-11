@@ -13,8 +13,8 @@ import {
   panelContent,
   requestBox,
   runControls,
+  selectPanelTab,
   selectSessionTeam,
-  showResults,
   teamFromTemplate,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -280,14 +280,17 @@ test.describe('long multi-agent output', () => {
     expect(listed.length).toBeGreaterThan(0);
     await partial.first().click();
     const monitor = page.getByTestId('run-monitor');
-    // Product gap: the list opens a partial result in the final-result reader, which says it
-    // cannot be loaded (partial results open as the artifact they are). Soft, so the run's own
-    // list of every version below is still checked.
-    await expect.soft(monitor.getByText('This result could not be loaded.')).toHaveCount(0);
-    // The run's Results view lists every version with the execution that made it. Chosen in
-    // the view row while the result is read, it leaves the reading for the list.
-    const versions = await showResults(page);
-    await expect(monitor.getByTestId('run-document')).toBeHidden();
+    const partialReader = monitor.getByTestId('run-document');
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('result'))
+      .toBe(listed[0]?.artifactVersionId);
+    await expect(partialReader.getByTestId('result-body')).toBeVisible();
+    await partialReader.getByRole('button', { name: 'Back to work', exact: true }).click();
+    await expect(partialReader).toBeHidden();
+    const versions = monitor
+      .getByTestId('run-summary')
+      .getByRole('table', { name: 'Results', exact: true });
+    await expect(versions).toBeVisible();
     const definition = corral.server.coordinator.getRunSnapshot(runId)?.definition;
     for (const artifact of Object.values(projection.artifacts)) {
       const execution = projection.executions[artifact.authorExecutionId];
@@ -304,10 +307,7 @@ test.describe('long multi-agent output', () => {
       const open = versions
         .locator(`[data-result-version="${artifact.artifactVersionId}"]`)
         .getByRole('button', { name: `${artifact.name} v${artifact.version}`, exact: true });
-      // Product gap: the session list also offers a partial result whose text the run no
-      // longer keeps (only each step's last submission is kept, api-contract.md 산출물 본문 수명).
-      await expect.soft(open).toHaveCount(1);
-      if (!(await open.count())) continue;
+      await expect(open).toHaveCount(1);
       await open.click();
       await expect
         .poll(() => new URL(page.url()).searchParams.get('artifact'))
@@ -318,7 +318,11 @@ test.describe('long multi-agent output', () => {
           exact: true,
         }),
       ).toBeVisible();
-      await showResults(page);
+      await monitor
+        .getByTestId('artifact-viewer')
+        .getByRole('button', { name: 'Close', exact: true })
+        .click();
+      await expect(versions).toBeVisible();
     }
 
     // A failed reload must not claim that completed work has no artifacts.
@@ -337,7 +341,7 @@ test.describe('long multi-agent output', () => {
 test('UX-015-04 older results remain reachable after ten runs', async ({ page, corral }) => {
   test.setTimeout(60000);
   await session(page, corral);
-  let firstRun = '';
+  let firstResult: { runId: string; versionId: string; body: string } | undefined;
   for (let index = 0; index < 11; index++) {
     const previous = new Set(corral.server.coordinator.listRuns().map((run) => run.runId));
     await request(page).fill(`Result ${index + 1}`);
@@ -350,7 +354,14 @@ test('UX-015-04 older results remain reachable after ten runs', async ({ page, c
       .toBe(index + 1);
     const completed = corral.server.coordinator.listRuns().find((run) => !previous.has(run.runId));
     if (!completed) throw new Error('Expected the newly completed run');
-    if (index === 0) firstRun = completed.runId;
+    if (index === 0) {
+      const { projection } = corral.server.coordinator.getSnapshot(completed.runId);
+      const versionId = projection.output?.artifactVersionIds[0];
+      if (!versionId) throw new Error('Expected the first run to have a final result');
+      const body = corral.server.coordinator.getArtifactText(completed.runId, versionId);
+      if (!body) throw new Error('Expected the first run to have a final result body');
+      firstResult = { runId: completed.runId, versionId, body };
+    }
     // Wait for this run in the UI before composing again; a backend completion alone can
     // still leave the composer observing the previous active run and queue the request.
     // Run cards are named by their number in the session; a new run is said only in the
@@ -366,12 +377,28 @@ test('UX-015-04 older results remain reachable after ten runs', async ({ page, c
   const first = panel.getByRole('region', { name: 'Run #1', exact: true });
   await expect(first).toHaveCount(0);
   await panel.getByRole('button', { name: 'Show 1 earlier runs' }).click();
-  // Later runs released Run #1's text (api-contract.md 산출물 본문 수명): its rows open nothing, and
-  // the group's heading is the way to the run (features/session-panel.md).
-  await expect(first).toContainText('Text no longer kept');
-  await expect(first.getByRole('listitem').getByRole('button')).toHaveCount(0);
+  if (!firstResult) throw new Error('Expected the first run result to be recorded');
   await first.getByRole('button', { name: 'Run #1', exact: true }).click();
-  await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(firstRun);
+  await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(firstResult.runId);
+
+  await selectPanelTab(page, 'Results');
+  await first
+    .getByRole('button', {
+      name: 'Final results draft v1 · Run #1 · Assistant · execution 1',
+      exact: true,
+    })
+    .click();
+  await expect
+    .poll(() => {
+      const { searchParams } = new URL(page.url());
+      return { run: searchParams.get('run'), result: searchParams.get('result') };
+    })
+    .toEqual({ run: firstResult.runId, result: firstResult.versionId });
+  const reader = panelContent(page, 'Run #1').getByTestId('run-document');
+  await reader.getByRole('tab', { name: 'Source', exact: true }).click();
+  await expect
+    .poll(() => reader.getByTestId('result-body').locator('pre').textContent())
+    .toBe(firstResult.body);
 });
 
 test('UX-015-07 approvals name exact versions and keep review inside the session', async ({
@@ -403,7 +430,7 @@ test('UX-015-07 approvals name exact versions and keep review inside the session
   await expect(
     observer.getByRole('region', { name: 'draft · Version 2', exact: true }),
   ).toBeVisible();
-  // Versions other than final results are listed in the run's Results view behind it.
+  // The snapshot behind the document lists the review beside the conversation.
   await observer
     .getByTestId('artifact-viewer')
     .getByRole('button', { name: 'Close', exact: true })
@@ -412,7 +439,11 @@ test('UX-015-07 approvals name exact versions and keep review inside the session
   await expect(
     observer.getByRole('button', { name: 'Continue with this version', includeHidden: true }),
   ).toHaveCount(0);
-  await (await showResults(page)).getByRole('button', { name: 'review v2', exact: true }).click();
+  await observer
+    .getByTestId('run-summary')
+    .getByRole('table', { name: 'Results', exact: true })
+    .getByRole('button', { name: 'review v2', exact: true })
+    .click();
   await expect(
     observer.getByRole('region', { name: 'review · Version 2', exact: true }),
   ).toBeVisible();

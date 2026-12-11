@@ -1597,6 +1597,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 active={active}
                                 liveRunId={liveRunId}
                                 canOpenDelegation={Boolean(copyNow.copy)}
+                                canOfferBranches={binding === null || binding?.isGit === true}
                                 conversationInoperable={!operable}
                                 onChange={refresh}
                                 sessionReads={sessionReads}

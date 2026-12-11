@@ -157,10 +157,10 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await expect(result).toContainText(/1 changed file\s*\+\d+ −0/);
     await expect(result).toHaveAttribute('aria-expanded', 'false');
     await result.click();
-    await expect(card.getByTestId('run-result-files').getByRole('link')).toHaveAttribute(
-      'href',
-      /scope=run/,
-    );
+    const changedFile = card.getByTestId('run-result-files').getByRole('button', {
+      name: /^notes\/team_writer_role\.md · Added/,
+    });
+    await expect(changedFile).toBeVisible();
 
     // With a worktree the Changes view opens on the Brief (workbench.md: "변경 화면은 대화에
     // Worktree가 있으면 브리프 보기로"), and the review is one tab away.
@@ -172,21 +172,34 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     );
     await expect(page.getByTestId('proof-brief')).toBeVisible();
     await expect(page).toHaveURL(new URL(`${sessionPath}?panel=changes`, corral.server.url).href);
-    await views.getByRole('tab', { name: 'Review', exact: true }).click();
+    const runId = corral.server.coordinator.listRuns()[0]?.runId;
+    if (!runId) throw new Error('The completed run must have an ID');
+    await changedFile.click();
     await expect(views.getByRole('tab', { name: 'Review', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    await expect(page).toHaveURL(/[?&]review=true(?:&|$)/);
+    await expect(page).toHaveURL(
+      ({ pathname, searchParams }) =>
+        pathname === sessionPath &&
+        searchParams.get('panel') === 'changes' &&
+        searchParams.get('review') === 'true' &&
+        searchParams.get('scope') === 'run' &&
+        searchParams.get('runId') === runId &&
+        searchParams.get('file') === 'notes/team_writer_role.md',
+    );
+    const addedLine = page
+      .getByTestId('file-diff')
+      .locator('[data-line-type="change-addition"]')
+      .first();
+    await expect(addedLine).toBeVisible();
     const file = (await showReviewFiles(page)).getByRole('button', {
       name: /notes\/team_writer_role\.md/,
     });
     await expect(file).toContainText('Added');
     await expect(file).toContainText('Corral');
     await file.click();
-    await expect(
-      page.getByTestId('file-diff').locator('[data-line-type="change-addition"]').first(),
-    ).toBeVisible();
+    await expect(addedLine).toBeVisible();
     // Checks are a Changes view of their own beside the review (workbench.md: "보조 보기로
     // Git·체크포인트·**검사**를 둔다").
     await views.getByRole('tab', { name: 'Checks', exact: true }).click();
@@ -212,9 +225,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     // The linked folder itself was never written by the run.
     expect(existsSync(join(original, 'notes'))).toBe(false);
     await views.getByRole('tab', { name: 'Review', exact: true }).click();
-    await expect(
-      page.getByTestId('file-diff').locator('[data-line-type="change-addition"]').first(),
-    ).toBeVisible();
+    await expect(addedLine).toBeVisible();
 
     // a comment on a line goes out as a request for changes, as a new run.
     const decisionArea = page.getByRole('complementary', {

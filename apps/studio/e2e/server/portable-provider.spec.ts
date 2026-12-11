@@ -61,8 +61,10 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
   expect(linked).toBe(201);
   await page.reload();
   const scans: string[] = [];
+  let branchPointRequests = 0;
   page.on('request', (request) => {
     if (request.url().endsWith('/cli-sessions/scan')) scans.push(request.url());
+    if (new URL(request.url()).pathname.includes('/branch-points/')) branchPointRequests += 1;
   });
   await page
     .getByRole('main')
@@ -104,6 +106,7 @@ test('imports a transcript and opens its handoff and source on a narrow screen',
   await expect(page.getByRole('region', { name: 'Provider Handoff' })).toContainText(
     '2 messages included',
   );
+  expect(branchPointRequests).toBe(0);
   expect(corral.errors).toEqual([]);
 });
 
