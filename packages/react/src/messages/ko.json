@@ -6197,6 +6197,7 @@
     "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다",
     "unobserved": "관측하지 못함",
     "unobservedDetail": "이 차례는 {agent}이(가) 했습니다. Corral은 그 모델 요청, 비용, 호출별 허가를 보지 못했습니다.",
+    "unobservedScope": "Corral은 이 에이전트의 모델 요청, 공급자 비용, 호출별 허가를 보지 못합니다.",
     "unobservedArea": "외부 에이전트 미관측 영역",
     "agentReported": "에이전트 보고 · {version} · {time}",
     "agentReportedAt": "에이전트 보고 · {time}",
