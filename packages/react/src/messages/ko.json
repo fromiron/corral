@@ -8940,6 +8940,13 @@
     "released": "보관 한도로 해제됨 · {date}"
   },
   "Attempts": {
+    "ordinal": "#{number, number}",
+    "baselineA": "기준 A",
+    "comparisonB": "비교 B",
+    "replaceA": "기준 A 교체",
+    "replaceB": "비교 B 교체",
+    "hiddenSelection": "검색에 가려진 선택 · {names}",
+    "backToConversation": "출발 대화로 돌아가기",
     "launch": "모델 비교",
     "heading": "시도 {count, number}",
     "open": "비교 열기",

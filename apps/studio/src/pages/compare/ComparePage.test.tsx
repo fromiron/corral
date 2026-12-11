@@ -20,36 +20,44 @@ const fixture = vi.hoisted(() => ({
   services: {},
 }));
 vi.mock('../../router.tsx', () => ({
-  compareRoute: { useSearch: () => fixture.search, useLoaderData: () => fixture.entry },
+  compareRoute: {
+    useSearch: () => fixture.search,
+    useLoaderData: () => fixture.entry,
+    useNavigate: () => vi.fn(),
+  },
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../prices.ts', () => ({ useModelPrices: () => undefined }));
 vi.mock('../../projects.ts', () => ({ currentProject: () => 'project_current' }));
 vi.mock('../changes/ReviewPage.tsx', () => ({ FileDiff: () => null }));
-vi.mock('@tanstack/react-router', () => ({
-  Link: ({
-    children,
-    to,
-    params,
-    hash,
-    search,
-  }: {
-    children: ReactNode;
-    to: string;
-    params?: Record<string, string>;
-    hash?: string;
-    search?: Record<string, string>;
-  }) => (
-    <a
-      href={`${Object.entries(params ?? {}).reduce(
-        (path, [key, value]) => path.replace(`$${key}`, value),
-        to,
-      )}${search ? `?${new URLSearchParams(search)}` : ''}${hash ? `#${hash}` : ''}`}
-    >
-      {children}
-    </a>
-  ),
-}));
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const { defaultStringifySearch } =
+    await importOriginal<typeof import('@tanstack/react-router')>();
+  return {
+    Link: ({
+      children,
+      to,
+      params,
+      hash,
+      search,
+    }: {
+      children: ReactNode;
+      to: string;
+      params?: Record<string, string>;
+      hash?: string;
+      search?: Record<string, string>;
+    }) => (
+      <a
+        href={`${Object.entries(params ?? {}).reduce(
+          (path, [key, value]) => path.replace(`$${key}`, value),
+          to,
+        )}${defaultStringifySearch(search ?? {})}${hash ? `#${hash}` : ''}`}
+      >
+        {children}
+      </a>
+    ),
+  };
+});
 const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose();
@@ -191,8 +199,8 @@ it('names each side by its model when two sibling runs share a conversation name
   await settle();
   const heads = [...container.querySelectorAll('[data-part="run"] h4')].map((h) => h.textContent);
   expect(heads).toEqual([
-    'Same request · Run #1 · gpt-test-a',
-    'Same request · Run #1 · gpt-test-b',
+    'Baseline A · #1 · gpt-test-a · Same request · Run #1',
+    'Comparison B · #2 · gpt-test-b · Same request · Run #1',
   ]);
   const columns = [...figures(container).querySelectorAll('th[scope="col"]')].map(
     (cell) => cell.firstElementChild?.textContent,
@@ -341,11 +349,25 @@ it('lists three runs as attempts with the failed one first, keeps it through a s
       cell.getAttribute('data-run'),
     ),
   ).toEqual(['run_one', 'run_two']);
-  expect(
-    [...container.querySelectorAll('a')]
-      .find((link) => link.textContent === messages.Attempts.compareFiles)
-      ?.getAttribute('href'),
-  ).toBe('/sessions/session_run_one/review?scope=runs&runId=run_one&otherRunId=run_two');
+  const fileComparison = [...container.querySelectorAll('a')].find(
+    (link) => link.textContent === messages.Attempts.compareFiles,
+  );
+  expect(inspectionLink(fileComparison)).toEqual({
+    path: '/sessions/session_run_one',
+    search: {
+      panel: 'changes',
+      review: 'true',
+      scope: 'runs',
+      runId: 'run_one',
+      otherRunId: 'run_two',
+    },
+    compare: {
+      sourceRunIds: ['run_one', 'run_bad', 'run_two'],
+      pickedRunIds: ['run_one', 'run_two'],
+      filterQuery: '',
+      diffMode: false,
+    },
+  });
   expect(container.textContent).not.toMatch(/winner|score/i);
 });
 
@@ -354,6 +376,13 @@ const chooseLink = (container: HTMLElement) =>
 const named = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((button) => button.textContent === name);
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+function inspectionLink(link: HTMLAnchorElement | undefined) {
+  if (!link) throw new Error('Expected an inspection link');
+  const url = new URL(link.href);
+  const { compare, ...search } = Object.fromEntries(url.searchParams);
+  return { path: url.pathname, search, compare: compare ? JSON.parse(compare) : null };
+}
 
 it('shows ACP model observation and exact-tree checks without merging different registrations', async () => {
   const ids = ['run_acp_a', 'run_acp_b', 'run_pi'];
@@ -610,18 +639,32 @@ it('shows a released result as its conversation turn’s answer; a run in a conv
   expect(container.textContent).toContain('Fork result');
   expect(container.textContent).not.toContain(messages.Compare.noOutput);
   expect(named(container, messages.Compare.showDiff)).toBeDefined();
-  const links = [...container.querySelectorAll('a')].map(
-    (link) => `${link.textContent} -> ${link.getAttribute('href')}`,
-  );
+  const links = [...container.querySelectorAll('a')];
   // A known conversation opens its Trace; an unowned run keeps its standalone record.
-  expect(links.filter((link) => link.endsWith('/runs/run_origin'))).toHaveLength(1);
+  expect(links.filter((link) => link.pathname === '/runs/run_origin')).toHaveLength(1);
+  const compare = {
+    sourceRunIds: ['run_origin', 'run_fork'],
+    pickedRunIds: ['run_origin', 'run_fork'],
+    filterQuery: '',
+    diffMode: false,
+  };
   expect(
-    links.filter((link) =>
-      link.endsWith('/sessions/session_branch?panel=run&run=run_fork&trace=true'),
-    ),
-  ).toHaveLength(1);
-  expect(links.filter((link) => link.startsWith(messages.Compare.viewChanges))).toEqual([
-    `${messages.Compare.viewChanges} -> /sessions/session_branch/review?scope=run&runId=run_fork`,
+    links.filter((link) => new URL(link.href).searchParams.get('trace')).map(inspectionLink),
+  ).toEqual([
+    {
+      path: '/sessions/session_branch',
+      search: { panel: 'run', run: 'run_fork', trace: 'true' },
+      compare,
+    },
+  ]);
+  expect(
+    links.filter((link) => link.textContent === messages.Compare.viewChanges).map(inspectionLink),
+  ).toEqual([
+    {
+      path: '/sessions/session_branch',
+      search: { panel: 'changes', review: 'true', scope: 'run', runId: 'run_fork' },
+      compare,
+    },
   ]);
 });
 
@@ -784,21 +827,35 @@ it('shows where a fork split, what its definition changed, and what each run lef
   expect(cell('check', 'run_fork')?.querySelector('a')?.getAttribute('href')).toBe(
     '/sessions/session_branch?panel=checks',
   );
+  const compare = {
+    sourceRunIds: ['run_origin', 'run_fork'],
+    pickedRunIds: ['run_origin', 'run_fork'],
+    filterQuery: '',
+    diffMode: false,
+  };
   expect(
-    [...(cell('changes', 'run_origin')?.querySelectorAll('a') ?? [])]
-      .find((link) => link.textContent === messages.Compare.viewChanges)
-      ?.getAttribute('href'),
-  ).toBe('/sessions/session_main/review?scope=run&runId=run_origin');
+    inspectionLink(
+      [...(cell('changes', 'run_origin')?.querySelectorAll('a') ?? [])].find(
+        (link) => link.textContent === messages.Compare.viewChanges,
+      ),
+    ),
+  ).toEqual({
+    path: '/sessions/session_main',
+    search: { panel: 'changes', review: 'true', scope: 'run', runId: 'run_origin' },
+    compare,
+  });
   for (const [runId, sessionId] of [
     ['run_origin', 'session_main'],
     ['run_fork', 'session_branch'],
   ] as const) {
-    const href = [...(cell('changes', runId)?.querySelectorAll('a') ?? [])]
-      .find((link) => link.textContent?.includes('notes/shared #1.md'))
-      ?.getAttribute('href');
-    expect(href).toBe(
-      `/sessions/${sessionId}/review?scope=run&runId=${runId}&file=notes%2Fshared+%231.md`,
+    const link = [...(cell('changes', runId)?.querySelectorAll('a') ?? [])].find((link) =>
+      link.textContent?.includes('notes/shared #1.md'),
     );
+    expect(inspectionLink(link)).toEqual({
+      path: `/sessions/${sessionId}`,
+      search: { panel: 'changes', review: 'true', scope: 'run', runId, file: 'notes/shared #1.md' },
+      compare,
+    });
   }
   expect(figures(container).closest('[hidden]')).not.toBeNull();
   await act(async () =>

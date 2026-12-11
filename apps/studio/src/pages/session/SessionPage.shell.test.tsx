@@ -153,7 +153,7 @@ const W = {
   composerPause: messages.Activity.pause,
   cancelRunExplain: messages.Reins.cancelRunExplain,
   settings: messages.Desktop.settings,
-  timeline: messages.RunMonitor.time,
+  byAgent: messages.RunMonitor.byAgent,
   toggle: messages.SessionPanel.toggle,
   maximize: messages.SessionPanel.maximize,
   add: messages.SessionPanel.add,
@@ -1441,6 +1441,43 @@ async function openRunHistory() {
   await until(() => runRows().length > 0);
 }
 
+it('keeps a Compare return on its own Trace when the operator switches run tabs', async () => {
+  const { world, ids } = await threeRuns();
+  const [first, second] = ids;
+  if (!first || !second) throw new Error('Two runs required');
+  remember(
+    world.sessionId,
+    [
+      { kind: 'run', runId: first },
+      { kind: 'run', runId: second },
+    ],
+    `run:${first}`,
+  );
+  const compare = {
+    sourceRunIds: ids,
+    pickedRunIds: [first, second],
+    diffMode: true,
+    filterQuery: 'writer',
+  };
+  const params = new URLSearchParams({
+    panel: 'run',
+    run: first,
+    trace: 'true',
+    compare: JSON.stringify(compare),
+  });
+  const shell = await open(world, `/sessions/${world.sessionId}?${params}`);
+  await until(() => selectedName() === W.runNumber(1));
+  expect(search(shell).compare).toEqual(compare);
+  await press(tabNamed(W.runNumber(2)));
+  await until(() => selectedName() === W.runNumber(2));
+  expect(search(shell).run).toBe(second);
+  expect(search(shell).compare).toBeUndefined();
+  await press(tabNamed(W.runNumber(1)));
+  await until(() => selectedName() === W.runNumber(1));
+  expect(search(shell).run).toBe(first);
+  expect(search(shell).compare).toEqual(compare);
+});
+
 it('실행이 셋인 대화에서 패널이 옆이고 실행 #1 탭이 선택돼 있다 → "+"를 누르고 실행 기록의 하위 목록을 연다 → 실행 #3 · 실행 #2 · 실행 #1이 이 순서로 각자의 상태 표시와 함께 있고, 상단 경로는 대화 이름에서 끝난다', async () => {
   const { world, ids } = await threeRuns();
   remember(world.sessionId, [{ kind: 'run', runId: ids[0] as string }], `run:${ids[0]}`);
@@ -1674,9 +1711,10 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   const { world } = await quietRun();
   await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
-  await until(() => Boolean(runHeader()));
-  // The run screen's own view tabs: a screen state the closed tab does not keep.
-  const timeline = () => buttons(W.timeline, side())[0];
+  const openTrace = () => side()?.querySelector<HTMLElement>('[data-testid="open-trace"]');
+  const timeline = () => buttons(W.byAgent, side()).find(operable);
+  await until(() => Boolean(openTrace()));
+  await press(openTrace());
   await until(() => Boolean(timeline()));
   await press(timeline());
   expect(timeline()?.getAttribute('aria-selected')).toBe('true');
@@ -1685,9 +1723,14 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   expect(tabNames()).toEqual([]);
   await press(answerRunLink(1));
   await until(() => selectedName() === W.runNumber(1));
+  await until(() => Boolean(openTrace()));
+  await press(openTrace());
   await until(() => Boolean(timeline()));
 
   expect(timeline()?.getAttribute('aria-selected')).toBe('false');
+  expect(
+    side()?.querySelector('[data-testid="run-summary-tab"]')?.getAttribute('aria-selected'),
+  ).toBe('true');
 });
 
 it('실행 #1 탭이 선택돼 있고 실행 #2가 진행 중이다 → 실행 #2가 끝나고 실행 #3이 시작한다 → 탭이 열리거나 닫히지 않고 선택도 패널의 상태도 바뀌지 않는다', async () => {

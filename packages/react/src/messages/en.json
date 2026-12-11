@@ -8940,6 +8940,13 @@
     "released": "Released at the storage limit · {date}"
   },
   "Attempts": {
+    "ordinal": "#{number, number}",
+    "baselineA": "Baseline A",
+    "comparisonB": "Comparison B",
+    "replaceA": "Replace baseline A",
+    "replaceB": "Replace comparison B",
+    "hiddenSelection": "Selected outside this filter · {names}",
+    "backToConversation": "Back to the starting conversation",
     "launch": "Compare models",
     "heading": "{count, plural, one {# attempt} other {# attempts}}",
     "open": "Open comparison",

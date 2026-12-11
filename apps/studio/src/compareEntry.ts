@@ -1,21 +1,31 @@
 import { ApiError } from '@corral/client';
-import type { AttemptGroup } from '@corral/contracts';
+import type { AttemptGroup, CompareReturnEnvelope } from '@corral/contracts';
 import { currentProject } from './projects.ts';
 import type { StudioServices } from './services.tsx';
+import { comparisonReturn } from './workbench/traceInspection.ts';
 
 export interface CompareSearch {
   session?: string;
   group?: string;
   runs?: string;
+  compare?: CompareReturnEnvelope;
 }
 
 export function compareSearch(search: Record<string, unknown>): CompareSearch {
-  if (typeof search.group === 'string' || typeof search.session === 'string')
-    return {
-      ...(typeof search.session === 'string' ? { session: search.session } : {}),
-      ...(typeof search.group === 'string' ? { group: search.group } : {}),
-    };
-  return typeof search.runs === 'string' ? { runs: search.runs } : {};
+  const source: CompareSearch = {
+    ...(typeof search.session === 'string' ? { session: search.session } : {}),
+    ...(typeof search.group === 'string'
+      ? { group: search.group }
+      : typeof search.runs === 'string'
+        ? { runs: search.runs }
+        : {}),
+  };
+  const { compare } = comparisonReturn(search.compare);
+  if (!compare || source.session !== compare.originSessionId || source.group !== compare.groupId)
+    return source;
+  if (!source.group && comparisonRunIds(source.runs).join(',') !== compare.sourceRunIds?.join(','))
+    return source;
+  return { ...source, compare };
 }
 
 export const comparisonRunIds = (runs?: string) => [
@@ -30,7 +40,7 @@ export async function loadCompareEntry(
   }: Pick<StudioServices, 'repository' | 'transport' | 'workspaces'>,
   search: CompareSearch,
 ): Promise<{ group: AttemptGroup | null; projectId: string | null }> {
-  if (search.group !== undefined || search.session !== undefined) {
+  if (search.group !== undefined || (search.session !== undefined && !search.runs)) {
     const { session, group: id } = search;
     const group =
       session && id

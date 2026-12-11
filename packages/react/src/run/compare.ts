@@ -10,6 +10,21 @@ import type {
 import { type RunProjection, usageTotals } from '@corral/core';
 import { estimateRunCost, type ModelPrices } from './cost.ts';
 
+export function comparisonSlots<T extends { projection: RunProjection }>(
+  runs: readonly T[],
+  picked: readonly string[],
+): T[] {
+  const [a, b] = runs;
+  if (runs.length === 2 && a && b) {
+    const { forkedFrom, branchedFrom } = a.projection;
+    const origin =
+      forkedFrom?.runId ??
+      (branchedFrom?.artifactVersionId === null ? branchedFrom.runId : undefined);
+    return origin === b.projection.runId ? [b, a] : [a, b];
+  }
+  return picked.flatMap((id) => runs.find((run) => run.projection.runId === id) ?? []);
+}
+
 // Roadmap 16: two runs side by side on the figures `corral eval` reports. Unknown stays unknown:
 // an unfinished run has no elapsed time.
 

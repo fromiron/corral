@@ -1,7 +1,10 @@
+import type { CompareReturnEnvelope } from '@corral/contracts';
 import { BROWSER_ID, relativePath } from '../panel/tabs.ts';
+import { comparisonReturn } from '../traceInspection.ts';
 import { type PanelDescriptor, SESSION_PANELS, type SessionPanel } from './registry.ts';
 
 export interface RunDetailSearch {
+  compare?: CompareReturnEnvelope | undefined;
   atSeq?: number | undefined;
   execution?: string | undefined;
   artifact?: string | undefined;
@@ -36,6 +39,7 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   item?: string | undefined;
 }
 export interface ReviewSearch {
+  compare?: CompareReturnEnvelope | undefined;
   scope?: 'session' | 'review' | 'run' | 'call' | 'runs' | 'git';
   runId?: string;
   toolCallId?: string;
@@ -80,7 +84,10 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
   )
     out.browser = search.browser;
   if (out.panel === 'run' && search.respond === true) out.respond = true;
-  if (out.panel === 'run' && search.trace === true) out.trace = true;
+  if (out.panel === 'run' && search.trace === true) {
+    out.trace = true;
+    Object.assign(out, comparisonReturn(search.compare));
+  }
   if (text(search.delegationRun) && text(search.delegationTask)) {
     out.delegationRun = text(search.delegationRun);
     out.delegationTask = text(search.delegationTask);
@@ -123,6 +130,7 @@ export function validateRunSearch(search: Record<string, unknown>): RunDetailSea
 
 export function validateReviewSearch(search: Record<string, unknown>): ReviewSearch {
   return {
+    ...comparisonReturn(search.compare),
     ...(search.scope === 'session' ||
     search.scope === 'review' ||
     search.scope === 'run' ||

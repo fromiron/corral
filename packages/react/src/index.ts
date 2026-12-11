@@ -43,6 +43,7 @@ export {
   type CompareRow,
   checkLinesOf,
   compareRuns,
+  comparisonSlots,
   externalAttemptModel,
   externalAttemptUsage,
   runCheckLines,

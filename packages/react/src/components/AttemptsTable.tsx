@@ -17,6 +17,7 @@ import {
 } from '../run/compare.ts';
 import {
   Badge,
+  Button,
   Checkbox,
   DisclosureChevron,
   Input,
@@ -75,6 +76,7 @@ export type AttemptsView = { query: string; open: readonly string[] };
 
 export function AttemptsTable({
   attempts,
+  labels,
   label,
   variant = 'full',
   selected,
@@ -84,12 +86,13 @@ export function AttemptsTable({
   nameAs = (_attempt, name) => name,
 }: {
   attempts: readonly Attempt[];
+  labels?: ReadonlyMap<string, string>;
   label: string;
   variant?: 'full' | 'group';
   selected?: readonly string[];
   view?: AttemptsView | undefined;
   onViewChange?: (view: AttemptsView) => void;
-  onSelect?: (id: string) => void;
+  onSelect?: (id: string, slot?: 0 | 1) => void;
   nameAs?: (attempt: Attempt, name: ReactNode) => ReactNode;
 }) {
   const t = useTranslations('Attempts');
@@ -100,6 +103,7 @@ export function AttemptsTable({
   const word = usePresenceWord();
   const format = useFormatter();
   const [local, setLocal] = useState<AttemptsView>({ query: '', open: [] });
+  const [replacing, setReplacing] = useState<string | null>(null);
   const { query, open } = view ?? local;
   const changeView = onViewChange ?? setLocal;
   const columns = COLUMNS[variant];
@@ -110,10 +114,13 @@ export function AttemptsTable({
   const placed: Placed[] = attempts.map((item, index) => ({
     ...item,
     repeat: repeats[index] ?? null,
-    text: [item.name, item.model].filter(Boolean).join(' '),
+    text: labels?.get(item.id) ?? [item.name, item.model].filter(Boolean).join(' '),
     ownerUnconfirmed: !!item.bundle?.ownerUnconfirmed,
   }));
   const shown = foundAttempts(attemptOrder(placed), query);
+  const hidden = selected
+    ?.filter((id) => !shown.some((item) => item.id === id))
+    .flatMap((id) => labels?.get(id) ?? []);
   const calm = shown.filter((item) => !needsAttention(item));
   const folds = new Map<string, Placed[]>();
   if (full && attempts.length > 2)
@@ -280,8 +287,10 @@ export function AttemptsTable({
   };
 
   const head = (item: Placed) => {
-    const called = item.name ?? item.model ?? tc('unnamedRun');
-    const under = [item.name ? item.model : null, repeatWord(item)].filter(Boolean).join(' · ');
+    const called = labels?.get(item.id) ?? item.name ?? item.model ?? tc('unnamedRun');
+    const under = [!labels && item.name ? item.model : null, repeatWord(item)]
+      .filter(Boolean)
+      .join(' · ');
     return (
       <span className="flex min-w-0 flex-col gap-0.5">
         <span
@@ -313,9 +322,18 @@ export function AttemptsTable({
         <TableCell className="w-10 align-top max-md:float-right max-md:w-auto max-md:p-0">
           <Checkbox
             iconOnly
-            label={t('select', { name: item.name ?? item.model ?? item.id })}
+            label={t('select', {
+              name: labels?.get(item.id) ?? item.name ?? item.model ?? tc('unnamedRun'),
+            })}
             checked={!!selected?.includes(item.id)}
-            onToggle={() => onSelect(item.id)}
+            onToggle={() => {
+              if (selected?.length === 2 && !selected.includes(item.id)) {
+                setReplacing(replacing === item.id ? null : item.id);
+              } else {
+                setReplacing(null);
+                onSelect(item.id);
+              }
+            }}
             disabled={!item.runId}
           />
         </TableCell>
@@ -328,6 +346,30 @@ export function AttemptsTable({
         )}
       >
         {head(item)}
+        {onSelect &&
+        replacing === item.id &&
+        selected?.length === 2 &&
+        !selected.includes(item.id) ? (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {([0, 1] as const).map((slot) => (
+              <Button
+                key={slot}
+                variant="tertiary"
+                size="compact"
+                onClick={(event) => {
+                  event.currentTarget
+                    .closest('tr')
+                    ?.querySelector<HTMLElement>('[role="checkbox"]')
+                    ?.focus();
+                  setReplacing(null);
+                  onSelect(item.id, slot);
+                }}
+              >
+                {t(slot === 0 ? 'replaceA' : 'replaceB')}
+              </Button>
+            ))}
+          </div>
+        ) : null}
       </TableHead>
       {columns.map((column) => (
         <TableCell
@@ -419,9 +461,17 @@ export function AttemptsTable({
           aria-label={t('find')}
           placeholder={t('find')}
           value={query}
-          onChange={(event) => changeView({ query: event.currentTarget.value, open })}
+          onChange={(event) => {
+            setReplacing(null);
+            changeView({ query: event.currentTarget.value, open });
+          }}
           className="md:max-w-64"
         />
+      ) : null}
+      {hidden?.length ? (
+        <p role="status" className="break-words text-caption text-muted-foreground">
+          {t('hiddenSelection', { names: hidden.join(' / ') })}
+        </p>
       ) : null}
       <Table aria-label={label} className="max-md:block">
         <TableHeader className="max-md:sr-only">
