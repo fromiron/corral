@@ -9041,6 +9041,14 @@
     }
   },
   "RunSummary": {
+    "latestEvent": "Last event",
+    "motionPaused": "Paused",
+    "now": "Now",
+    "motionPause": "Pause timeline motion",
+    "motionResume": "Resume timeline motion",
+    "delegatedBy": "From {name}",
+    "joinedFrom": "Rejoined after {names}",
+    "liveCount": "{count, plural, one {# agent working} other {# agents working}}",
     "steps": "Steps",
     "criticalPath": "Observed critical path · {duration}",
     "onCriticalPath": "On critical path",

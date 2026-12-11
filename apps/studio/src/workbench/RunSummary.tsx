@@ -2,9 +2,7 @@ import { type CorralDefinition, type RunEvent, TERMINAL_RUN_STATUSES } from '@co
 import { type RunProjection, usageTotals } from '@corral/core';
 import {
   type AgentContext,
-  type CriticalPath,
   contextByAgent,
-  criticalPath,
   executionViewPresence,
   type ModelPrices,
   type RunTrace,
@@ -13,6 +11,8 @@ import {
   type TraceCall,
   type TraceSpan,
   type TraceStep,
+  type TraceTiming,
+  traceTiming,
   usageByAgent,
   useAgentName,
   useRunCostText,
@@ -28,12 +28,14 @@ import {
   fontWeights,
   Meter,
   PresenceLabel,
+  toneColor,
   useNow,
   useSize,
 } from '@corral/react/components';
-import { ChevronRight } from '@corral/react/icons';
+import { ChevronRight, Pause, Play } from '@corral/react/icons';
 import { type CSSProperties, type ReactNode, useId, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
 import { TraceProviderUsage } from './TraceProviderUsage.tsx';
 
 const mix = (color: string, share: number) =>
@@ -123,20 +125,9 @@ export function RunSummary({
     () => (!compact && projection ? contextByAgent(projection, events) : []),
     [compact, projection, events],
   );
-  const critical = useMemo(() => (compact ? null : criticalPath(events)), [compact, events]);
-  const live = projection ? !TERMINAL_RUN_STATUSES.has(projection.status) : false;
-  const held = projection?.status === 'awaiting_user' || projection?.status === 'paused';
-  const growing = replayAt === undefined && live && !held;
-  const now = useNow(1000, growing);
+  const timing = useMemo(() => (compact ? null : traceTiming(events)), [compact, events]);
   if (!projection) return null;
   const failures = trace?.failures;
-  const horizon = trace
-    ? Math.max(
-        trace.endMs,
-        replayAt !== undefined ? replayAt - trace.originMs : 0,
-        growing ? now - trace.originMs : 0,
-      )
-    : 0;
   return (
     <div
       data-testid="run-summary"
@@ -167,8 +158,8 @@ export function RunSummary({
       ) : null}
       <TraceSteps
         trace={trace}
-        critical={critical}
-        horizon={horizon}
+        timing={timing}
+        replayAt={replayAt}
         projection={projection}
         definition={definition}
         compact={compact}
@@ -207,8 +198,8 @@ const CHOSEN: CSSProperties = { boxShadow: 'inset 2px 0 0 var(--emphasis)' };
 
 function TraceSteps({
   trace,
-  critical,
-  horizon,
+  timing,
+  replayAt,
   projection,
   definition,
   compact,
@@ -219,8 +210,8 @@ function TraceSteps({
   actions,
 }: {
   trace: RunTrace | null;
-  critical: CriticalPath | null;
-  horizon: number;
+  timing: TraceTiming | null;
+  replayAt: number | undefined;
   projection: RunProjection;
   definition: CorralDefinition;
   compact: boolean;
@@ -237,6 +228,47 @@ function TraceSteps({
   const { control, controlHeight } = useSize();
   const headingId = useId();
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const reduced = useTraceReducedMotion();
+  const [pausedAt, setPausedAt] = useState<number | null>(null);
+  const following =
+    replayAt === undefined &&
+    !TERMINAL_RUN_STATUSES.has(projection.status) &&
+    projection.status !== 'paused' &&
+    projection.status !== 'awaiting_user';
+  const moving = following && !reduced && pausedAt === null;
+  const now = useNow(compact ? 1000 : 240, moving && !!trace?.steps.length);
+  const [openedAt] = useState(() => trace?.endMs ?? -1);
+  const critical = timing?.critical;
+  const colors = useMemo(() => {
+    const tones = ['blue', 'purple', 'green', 'amber', 'gray'] as const;
+    const ids = [
+      ...new Set([
+        ...definition.nodes.filter((node) => node.type === 'agent').map((node) => node.id),
+        ...(trace?.steps.map((step) => step.nodeId) ?? []),
+      ]),
+    ];
+    const roles = new Map(
+      ids.map((id, index) => [id, toneColor(tones[index % tones.length] ?? 'blue')]),
+    );
+    return new Map(
+      trace?.steps.map((step) => [step.executionId, roles.get(step.nodeId) ?? 'var(--emphasis)']),
+    );
+  }, [definition.nodes, trace]);
+  const relations = useMemo(() => {
+    const perRow = new Map<string, { parent?: string; joined: Set<string> }>();
+    const names = new Map(
+      trace?.steps.map((step) => [step.executionId, step.label || nameOf(step.nodeId)]),
+    );
+    for (const edge of timing?.edges ?? []) {
+      const source = names.get(edge.from);
+      if (!source) continue;
+      const row = perRow.get(edge.to) ?? { joined: new Set<string>() };
+      if (edge.kind === 'fork') row.parent = source;
+      else row.joined.add(source);
+      perRow.set(edge.to, row);
+    }
+    return perRow;
+  }, [timing, trace, nameOf]);
   if (!trace || trace.steps.length === 0)
     return (
       <div className="grid gap-2">
@@ -244,9 +276,23 @@ function TraceSteps({
         <EmptyView title={t('noSteps')} />
       </div>
     );
-  const total = Math.max(horizon, 1);
+  const horizon = Math.max(
+    trace.endMs,
+    (replayAt ?? (moving ? now : following && !reduced ? pausedAt : null) ?? trace.originMs) -
+      trace.originMs,
+  );
+  const total = !compact && following ? Math.max(6000, horizon + 2000) : Math.max(horizon, 1);
+  const percentNow = `${(horizon / total) * 100}%`;
+  const activeCount = new Set(
+    trace.steps
+      .filter((step) => step.status === 'active' && !step.finished)
+      .map((step) => step.nodeId),
+  ).size;
   const tick = tickOf(total);
-  const ticks = Array.from({ length: Math.floor(total / tick) + 1 }, (_, index) => index * tick);
+  const ticks = Array.from(
+    { length: Math.max(1, Math.ceil(total / tick)) },
+    (_, index) => index * tick,
+  );
   const grid: CSSProperties = {
     backgroundImage: 'linear-gradient(to right, var(--border) 1px, transparent 1px)',
     backgroundSize: `${(tick / total) * 100}% 100%`,
@@ -254,7 +300,12 @@ function TraceSteps({
   const expandable = !compact && onSelectCall !== undefined;
   const criticalIds = new Set(critical?.executionIds);
   return (
-    <Card role="region" aria-labelledby={headingId} data-testid="trace-steps">
+    <Card
+      role="region"
+      aria-labelledby={headingId}
+      data-testid="trace-steps"
+      data-trace-motion={moving && !compact}
+    >
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 id={headingId}>
@@ -266,6 +317,28 @@ function TraceSteps({
             </p>
           ) : null}
         </div>
+        {!compact && following ? (
+          <div className="flex items-center gap-2 text-caption text-muted-foreground">
+            {activeCount > 0 ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-emphasis" />
+                {t('liveCount', { count: activeCount })}
+              </span>
+            ) : null}
+            {!reduced ? (
+              <Button
+                variant="ghost"
+                size="icon-compact"
+                aria-label={t(pausedAt === null ? 'motionPause' : 'motionResume')}
+                title={t(pausedAt === null ? 'motionPause' : 'motionResume')}
+                data-trace-motion-control=""
+                onClick={() => setPausedAt(pausedAt === null ? now : null)}
+              >
+                {pausedAt === null ? <Pause /> : <Play />}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         {expandable ? (
           <ul className="flex items-center gap-3 text-caption text-muted-foreground">
             {(['model', 'tool'] as const).map((kind) => (
@@ -288,221 +361,306 @@ function TraceSteps({
       >
         <div className={cn(ROW, 'hidden @min-[32rem]/summary:grid')} aria-hidden="true">
           <span />
-          <div className="relative h-5 text-caption text-muted-foreground tabular-nums">
-            {ticks.map((at) => (
+          <div
+            className={cn(
+              'relative text-caption text-muted-foreground tabular-nums',
+              following && !compact ? 'h-9' : 'h-5',
+            )}
+          >
+            {ticks
+              .filter((at) => at <= horizon)
+              .map((at) => (
+                <span
+                  key={at}
+                  className="absolute top-0 pl-1"
+                  style={{ left: `${(at / total) * 100}%` }}
+                >
+                  {clockText(at)}
+                </span>
+              ))}
+            {following && !compact ? (
               <span
-                key={at}
-                className="absolute top-0 pl-1"
-                style={{ left: `${(at / total) * 100}%` }}
+                data-trace-now={moving ? '' : undefined}
+                data-trace-cursor={moving ? 'now' : pausedAt !== null ? 'paused' : 'record'}
+                className="trace-now-label absolute bottom-0 -translate-x-1/2 whitespace-nowrap rounded-sm bg-muted px-1.5 text-emphasis"
+                style={{ left: percentNow }}
               >
-                {clockText(at)}
+                {t(moving ? 'now' : pausedAt !== null ? 'motionPaused' : 'latestEvent')}
               </span>
-            ))}
+            ) : null}
           </div>
           <span />
         </div>
-        <ul aria-label={t('steps')} className="grid gap-0.5">
-          {trace.steps.map((step) => {
-            const execution = projection.executions[step.executionId];
-            const name = nameOf(step.nodeId);
-            const open = expandable && (toggled[step.executionId] ?? step.failedCalls > 0);
-            const end = step.finished ? step.endMs : total;
-            const selected = selectedExecution === step.executionId;
-            const failed = step.status === 'failed';
-            const round = step.iterationId
-              ? projection.iterations[step.iterationId]?.no
-              : undefined;
-            return (
-              <li key={step.executionId} data-trace-step={step.executionId}>
-                <div
-                  className={cn(
-                    ROW,
-                    'relative rounded-lg py-1.5 transition-colors duration-(--duration-moderate) ease-(--ease-out-soft) hover:bg-muted/60 motion-reduce:transition-none',
-                    selected && 'bg-muted',
-                  )}
-                  style={selected ? CHOSEN : undefined}
+        <div data-trace-board="" className="relative">
+          <ul aria-label={t('steps')} className="grid gap-0.5">
+            {trace.steps.map((step) => {
+              const execution = projection.executions[step.executionId];
+              const name = nameOf(step.nodeId);
+              const open = expandable && (toggled[step.executionId] ?? step.failedCalls > 0);
+              const end = step.finished ? step.endMs : horizon;
+              const active = moving && !step.finished && step.status === 'active';
+              const relation = relations.get(step.executionId);
+              const selected = selectedExecution === step.executionId;
+              const failed = step.status === 'failed';
+              const round = step.iterationId
+                ? projection.iterations[step.iterationId]?.no
+                : undefined;
+              return (
+                <li
+                  key={step.executionId}
+                  data-trace-step={step.executionId}
+                  data-trace-arrival={
+                    step.startMs > openedAt && !step.finished && step.status !== 'waiting_approval'
+                      ? ''
+                      : undefined
+                  }
+                  style={{ '--trace-ink': colors.get(step.executionId) } as CSSProperties}
                 >
                   <div
-                    className="flex min-w-0 items-start gap-1"
-                    style={{ paddingLeft: `${step.depth * 1.25}rem` }}
+                    className={cn(
+                      ROW,
+                      'relative rounded-lg py-1.5 transition-colors duration-(--duration-moderate) ease-(--ease-out-soft) hover:bg-muted/60 motion-reduce:transition-none',
+                      selected && 'bg-muted',
+                    )}
+                    style={selected ? CHOSEN : undefined}
                   >
-                    {expandable ? (
-                      step.calls.length > 0 ? (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="relative z-10 shrink-0"
-                          aria-expanded={open}
-                          aria-label={t('expandCalls', { count: step.calls.length, name })}
-                          onClick={() =>
-                            setToggled((current) => ({ ...current, [step.executionId]: !open }))
-                          }
-                        >
-                          <ChevronRight
+                    <div
+                      className="flex min-w-0 items-start gap-1"
+                      style={{ paddingLeft: `min(${step.depth * 0.75}rem, 18%)` }}
+                    >
+                      {expandable ? (
+                        step.calls.length > 0 ? (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="relative z-10 shrink-0"
+                            aria-expanded={open}
+                            aria-label={t('expandCalls', { count: step.calls.length, name })}
+                            onClick={() =>
+                              setToggled((current) => ({ ...current, [step.executionId]: !open }))
+                            }
+                          >
+                            <ChevronRight
+                              aria-hidden="true"
+                              className={cn(
+                                'transition-transform duration-(--duration-moderate) ease-(--ease-out-soft) motion-reduce:transition-none',
+                                open && 'rotate-90',
+                              )}
+                            />
+                          </Button>
+                        ) : (
+                          <span
                             aria-hidden="true"
-                            className={cn(
-                              'transition-transform duration-(--duration-moderate) ease-(--ease-out-soft) motion-reduce:transition-none',
-                              open && 'rotate-90',
-                            )}
+                            className={cn(control, 'shrink-0')}
+                            style={{ width: controlHeight }}
                           />
-                        </Button>
-                      ) : (
-                        <span
-                          aria-hidden="true"
-                          className={cn(control, 'shrink-0')}
-                          style={{ width: controlHeight }}
-                        />
-                      )
-                    ) : null}
-                    <div className="grid min-w-0 gap-0.5">
-                      <button
-                        type="button"
-                        aria-pressed={selected}
-                        className="flex min-w-0 items-baseline gap-1.5 text-left outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus-ring"
-                        onClick={() => onSelectExecution(step.executionId)}
-                      >
-                        <span
-                          className="min-w-0 truncate text-body leading-5"
-                          style={{ fontVariationSettings: fontWeights.semibold }}
+                        )
+                      ) : null}
+                      <div className="grid min-w-0 gap-0.5">
+                        <button
+                          type="button"
+                          aria-pressed={selected}
+                          className="flex min-w-0 items-baseline gap-1.5 text-left outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus-ring"
+                          onClick={() => onSelectExecution(step.executionId)}
                         >
-                          {name}
-                        </span>
-                        {step.label ? (
-                          <span className="min-w-0 shrink-[99] truncate text-caption text-muted-foreground">
-                            {step.label}
+                          {!compact ? (
+                            <span
+                              aria-hidden="true"
+                              className="size-2 shrink-0 self-center rounded-sm"
+                              style={{ background: 'var(--trace-ink)' }}
+                            />
+                          ) : null}
+                          <span
+                            title={name}
+                            className="min-w-0 truncate text-body leading-5"
+                            style={{ fontVariationSettings: fontWeights.semibold }}
+                          >
+                            {name}
+                          </span>
+                          {step.label ? (
+                            <span
+                              title={step.label}
+                              className="min-w-0 shrink-[99] truncate text-caption text-muted-foreground"
+                            >
+                              {step.label}
+                            </span>
+                          ) : null}
+                        </button>
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-caption text-muted-foreground">
+                          {execution ? (
+                            <PresenceLabel
+                              presence={executionViewPresence(execution, projection)}
+                            />
+                          ) : null}
+                          {round ? <span>· {run('round', { no: round })}</span> : null}
+                          {step.attemptNo > 1 ? (
+                            <span>· {run('attempt', { no: step.attemptNo })}</span>
+                          ) : null}
+                          {step.failedCalls > 0 ? (
+                            <span className="text-danger">
+                              · {t('failedCalls', { count: step.failedCalls })}
+                            </span>
+                          ) : null}
+                          {criticalIds.has(step.executionId) ? (
+                            <span className="text-emphasis">{t('onCriticalPath')}</span>
+                          ) : null}
+                        </div>
+                        {relation ? (
+                          <span className="text-caption text-muted-foreground @min-[32rem]/summary:sr-only">
+                            {[
+                              relation.parent ? t('delegatedBy', { name: relation.parent }) : null,
+                              relation.joined.size
+                                ? t('joinedFrom', { names: [...relation.joined].join(', ') })
+                                : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
                           </span>
                         ) : null}
-                      </button>
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-caption text-muted-foreground">
-                        {execution ? (
-                          <PresenceLabel presence={executionViewPresence(execution, projection)} />
+                        {!compact && (step.waits.length > 0 || step.repeatedWaitRequests > 0) ? (
+                          <ul
+                            data-trace-waits
+                            className="flex flex-wrap gap-x-2 text-caption text-muted-foreground"
+                          >
+                            {step.waits.map(({ status, durationMs }) => (
+                              <li key={status}>
+                                {t('waitDuration', {
+                                  reason: t(WAITS[status]),
+                                  duration: spanText(durationMs),
+                                })}
+                              </li>
+                            ))}
+                            {step.repeatedWaitRequests > 0 ? (
+                              <li>{t('repeatedWaits', { count: step.repeatedWaitRequests })}</li>
+                            ) : null}
+                          </ul>
                         ) : null}
-                        {round ? <span>· {run('round', { no: round })}</span> : null}
-                        {step.attemptNo > 1 ? (
-                          <span>· {run('attempt', { no: step.attemptNo })}</span>
-                        ) : null}
-                        {step.failedCalls > 0 ? (
-                          <span className="text-danger">
-                            · {t('failedCalls', { count: step.failedCalls })}
-                          </span>
-                        ) : null}
-                        {criticalIds.has(step.executionId) ? (
-                          <span className="text-emphasis">{t('onCriticalPath')}</span>
+                        {failed && step.error ? (
+                          <p className="truncate text-caption text-danger" title={step.error}>
+                            {step.error}
+                          </p>
                         ) : null}
                       </div>
-                      {!compact && (step.waits.length > 0 || step.repeatedWaitRequests > 0) ? (
-                        <ul
-                          data-trace-waits
-                          className="flex flex-wrap gap-x-2 text-caption text-muted-foreground"
-                        >
-                          {step.waits.map(({ status, durationMs }) => (
-                            <li key={status}>
-                              {t('waitDuration', {
-                                reason: t(WAITS[status]),
-                                duration: spanText(durationMs),
-                              })}
-                            </li>
-                          ))}
-                          {step.repeatedWaitRequests > 0 ? (
-                            <li>{t('repeatedWaits', { count: step.repeatedWaitRequests })}</li>
-                          ) : null}
-                        </ul>
-                      ) : null}
-                      {failed && step.error ? (
-                        <p className="truncate text-caption text-danger" title={step.error}>
-                          {step.error}
-                        </p>
-                      ) : null}
                     </div>
+                    <div
+                      data-trace-anchor={step.executionId}
+                      className={cn(TRACK, 'relative h-6')}
+                      style={grid}
+                      aria-hidden="true"
+                    >
+                      <Bars
+                        total={total}
+                        spans={openSpans(step, horizon)}
+                        fill={failed ? FILL.failed : step.finished ? FILL.span : FILL.live}
+                        lifeline={{ startMs: step.startMs, endMs: end }}
+                        live={active}
+                        lane={!compact}
+                        label={step.label || name}
+                        failed={failed}
+                      />
+                      <Bars
+                        total={total}
+                        inner
+                        spans={step.calls.filter((call) => call.kind === 'model')}
+                        fill={FILL.model}
+                      />
+                      <Bars
+                        total={total}
+                        inner
+                        spans={step.calls.filter((call) => call.kind === 'tool' && !call.failed)}
+                        fill={FILL.tool}
+                      />
+                      <Bars
+                        total={total}
+                        inner
+                        spans={step.calls.filter((call) => call.failed)}
+                        fill={FILL.failedCall}
+                      />
+                    </div>
+                    <span className={DURATION}>{spanText(end - step.startMs)}</span>
                   </div>
-                  <div className={cn(TRACK, 'relative h-5')} style={grid} aria-hidden="true">
-                    <Bars
-                      total={total}
-                      spans={openSpans(step, total)}
-                      fill={failed ? FILL.failed : step.finished ? FILL.span : FILL.live}
-                      lifeline={{ startMs: step.startMs, endMs: end }}
-                      live={!step.finished}
-                    />
-                    <Bars
-                      total={total}
-                      inner
-                      spans={step.calls.filter((call) => call.kind === 'model')}
-                      fill={FILL.model}
-                    />
-                    <Bars
-                      total={total}
-                      inner
-                      spans={step.calls.filter((call) => call.kind === 'tool' && !call.failed)}
-                      fill={FILL.tool}
-                    />
-                    <Bars
-                      total={total}
-                      inner
-                      spans={step.calls.filter((call) => call.failed)}
-                      fill={FILL.failedCall}
-                    />
-                  </div>
-                  <span className={DURATION}>{spanText(end - step.startMs)}</span>
-                </div>
-                {open ? (
-                  <ul
-                    className="grid gap-0.5"
-                    aria-label={t('expandCalls', { count: step.calls.length, name })}
-                  >
-                    {step.calls.map((call) => {
-                      const callName =
-                        call.kind === 'model' ? t('modelRequest') : (call.name ?? t('toolCall'));
-                      const chosen = selectedCall === call.callId;
-                      return (
-                        <li key={call.callId} data-trace-call={call.callId}>
-                          <button
-                            type="button"
-                            aria-pressed={chosen}
-                            className={cn(
-                              ROW,
-                              'w-full rounded-lg py-1 text-left transition-colors duration-(--duration-moderate) ease-(--ease-out-soft) hover:bg-muted/60 focus-visible:-outline-offset-2 motion-reduce:transition-none',
-                              chosen && 'bg-muted',
-                            )}
-                            style={chosen ? CHOSEN : undefined}
-                            onClick={() => onSelectCall?.(call)}
-                          >
-                            <span
-                              className="flex min-w-0 items-center gap-1.5 text-caption leading-5"
-                              style={{ paddingLeft: `${1.5 + step.depth * 1.25}rem` }}
+                  {open ? (
+                    <ul
+                      className="grid gap-0.5"
+                      aria-label={t('expandCalls', { count: step.calls.length, name })}
+                    >
+                      {step.calls.map((call) => {
+                        const callName =
+                          call.kind === 'model' ? t('modelRequest') : (call.name ?? t('toolCall'));
+                        const chosen = selectedCall === call.callId;
+                        return (
+                          <li key={call.callId} data-trace-call={call.callId}>
+                            <button
+                              type="button"
+                              aria-pressed={chosen}
+                              className={cn(
+                                ROW,
+                                'w-full rounded-lg py-1 text-left transition-colors duration-(--duration-moderate) ease-(--ease-out-soft) hover:bg-muted/60 focus-visible:-outline-offset-2 motion-reduce:transition-none',
+                                chosen && 'bg-muted',
+                              )}
+                              style={chosen ? CHOSEN : undefined}
+                              onClick={() => onSelectCall?.(call)}
                             >
                               <span
-                                aria-hidden="true"
-                                className="size-2 shrink-0 rounded-sm"
-                                style={{
-                                  background: call.failed ? FILL.failedCall : FILL[call.kind],
-                                }}
-                              />
-                              <span className={cn('truncate', call.failed && 'text-danger')}>
-                                {callName}
+                                className="flex min-w-0 items-center gap-1.5 text-caption leading-5"
+                                style={{ paddingLeft: `${1.5 + step.depth * 1.25}rem` }}
+                              >
+                                <span
+                                  aria-hidden="true"
+                                  className="size-2 shrink-0 rounded-sm"
+                                  style={{
+                                    background: call.failed ? FILL.failedCall : FILL[call.kind],
+                                  }}
+                                />
+                                <span className={cn('truncate', call.failed && 'text-danger')}>
+                                  {callName}
+                                </span>
                               </span>
-                            </span>
-                            <span
-                              className={cn(TRACK, 'relative h-5')}
-                              style={grid}
-                              aria-hidden="true"
-                            >
-                              <Bars
-                                total={total}
-                                spans={[call]}
-                                fill={call.failed ? FILL.failedCall : FILL[call.kind]}
-                              />
-                            </span>
-                            <span className={DURATION}>{spanText(call.durationMs)}</span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+                              <span
+                                className={cn(TRACK, 'relative h-5')}
+                                style={grid}
+                                aria-hidden="true"
+                              >
+                                <Bars
+                                  total={total}
+                                  spans={[call]}
+                                  fill={call.failed ? FILL.failedCall : FILL[call.kind]}
+                                />
+                              </span>
+                              <span className={DURATION}>{spanText(call.durationMs)}</span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {!compact && timing && timing.edges.length > 0 ? (
+            <TraceFlow
+              edges={timing.edges}
+              rowIds={trace.steps.map((step) => step.executionId).join('\0')}
+              colors={colors}
+              origin={trace.originMs}
+              extent={total}
+            />
+          ) : null}
+          {!compact && following ? (
+            <div
+              aria-hidden="true"
+              className={cn(
+                ROW,
+                'pointer-events-none absolute inset-0 hidden @min-[32rem]/summary:grid',
+              )}
+            >
+              <div className="relative col-start-2 h-full">
+                <span className="trace-now-rule absolute inset-y-0" style={{ left: percentNow }} />
+              </div>
+            </div>
+          ) : null}
+        </div>
       </CardContent>
     </Card>
   );
@@ -521,6 +679,9 @@ function Bars({
   lifeline,
   live = false,
   inner = false,
+  lane = false,
+  label,
+  failed = false,
 }: {
   total: number;
   spans: readonly TraceSpan[];
@@ -528,29 +689,56 @@ function Bars({
   lifeline?: TraceSpan;
   live?: boolean;
   inner?: boolean;
+  lane?: boolean;
+  label?: string;
+  failed?: boolean;
 }) {
   const left = (ms: number) => `${(Math.min(Math.max(ms, 0), total) / total) * 100}%`;
   const width = (span: TraceSpan) =>
     `${(Math.max(Math.min(span.endMs, total) - Math.max(span.startMs, 0), 0) / total) * 100}%`;
-  const distinctSpans = new Map(spans.map((span) => [`${span.startMs}:${span.endMs}`, span]));
+  const distinctSpans = new Map(
+    spans.map((span) => [lifeline ? `${span.startMs}` : `${span.startMs}:${span.endMs}`, span]),
+  );
   return (
     <>
       {lifeline ? (
         <span
-          className="absolute top-1/2 h-px -translate-y-1/2"
-          style={{ left: left(lifeline.startMs), width: width(lifeline), background: fill }}
+          className="trace-lifeline absolute top-1/2 h-px -translate-y-1/2"
+          style={{
+            left: left(lifeline.startMs),
+            width: width(lifeline),
+            borderTop: lane
+              ? '1px dashed color-mix(in srgb, var(--trace-ink) 48%, transparent)'
+              : undefined,
+            background: lane ? undefined : fill,
+          }}
         />
       ) : null}
       {[...distinctSpans].map(([key, span]) => (
         <span
           key={key}
+          data-trace-span=""
+          data-trace-active={live && span === spans.at(-1) ? '' : undefined}
           className={cn(
-            'absolute top-1/2 min-w-0.5 -translate-y-1/2 rounded-sm',
-            inner ? 'h-2' : 'h-4',
-            live && span === spans.at(-1) && 'pulse-soft',
+            'absolute min-w-0.5 rounded-sm',
+            inner ? 'bottom-1 h-1' : 'top-1/2 -translate-y-1/2',
+            !inner && (lane ? 'trace-block @container/piece h-5 overflow-hidden' : 'h-4'),
           )}
-          style={{ left: left(span.startMs), width: width(span), background: fill }}
-        />
+          style={
+            {
+              left: left(span.startMs),
+              width: width(span),
+              background: lane ? undefined : fill,
+              ...(failed ? { '--trace-ink': 'var(--destructive)' } : {}),
+            } as CSSProperties
+          }
+        >
+          {lane && label ? (
+            <span className="hidden truncate px-1.5 text-caption leading-4 @min-[4.5rem]/piece:block">
+              {label}
+            </span>
+          ) : null}
+        </span>
       ))}
     </>
   );

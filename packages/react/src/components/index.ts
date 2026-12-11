@@ -81,6 +81,7 @@ export {
   SizeScope,
   Sparkline,
   ToolStack,
+  toneColor,
 } from './agent/agent-primitives.tsx';
 export {
   AgentSteering,

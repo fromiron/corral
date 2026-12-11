@@ -1,0 +1,68 @@
+.trace-connector {
+  opacity: 0.8;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+}
+.trace-block {
+  border: 1px solid color-mix(in srgb, var(--trace-ink) 54%, transparent);
+  background: color-mix(in srgb, var(--trace-ink) 16%, var(--card));
+}
+.trace-block[data-trace-active] {
+  background: color-mix(in srgb, var(--trace-ink) 24%, var(--card));
+}
+.trace-block[data-trace-active]::after {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 2px;
+  border-radius: inherit;
+  background: var(--trace-ink);
+  content: "";
+}
+.trace-now-rule {
+  border-inline-start: 1px solid color-mix(in srgb, var(--emphasis) 48%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-trace-motion="true"] :is(.trace-block, .trace-lifeline, .trace-now-rule, .trace-now-label) {
+    transition:
+      width var(--duration-slow) linear,
+      left var(--duration-slow) linear;
+  }
+  [data-trace-motion="true"] .trace-connector {
+    transition: stroke-dashoffset var(--duration-slow) var(--ease-out-soft);
+  }
+  [data-trace-motion="true"] [data-trace-arrival] .trace-block {
+    clip-path: inset(0);
+    transition:
+      width var(--duration-slow) linear,
+      left var(--duration-slow) linear,
+      clip-path var(--duration-slow) var(--ease-out-soft);
+  }
+  @starting-style {
+    [data-trace-motion="true"] [data-trace-arrival] .trace-block {
+      clip-path: inset(0 100% 0 0);
+    }
+    [data-trace-motion="true"] .trace-connector {
+      stroke-dashoffset: 1;
+    }
+  }
+}
+@container summary (width < 32rem) {
+  .trace-flow {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  .trace-connector,
+  .trace-flow circle {
+    stroke: CanvasText;
+  }
+  .trace-block {
+    border-color: CanvasText;
+  }
+  .trace-block[data-trace-active]::after {
+    background: Highlight;
+  }
+  .trace-now-rule {
+    border-color: Highlight;
+  }
+}

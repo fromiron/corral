@@ -140,7 +140,14 @@ afterEach(() => {
   for (const unmount of roots.splice(0)) act(unmount);
 });
 
-function show(over: { compact?: boolean; projection?: RunProjection; events?: RunEvent[] } = {}) {
+function show(
+  over: {
+    compact?: boolean;
+    replayAt?: number;
+    projection?: RunProjection;
+    events?: RunEvent[];
+  } = {},
+) {
   const onSelectExecution = vi.fn();
   const onSelectCall = vi.fn();
   const container = document.createElement('div');
@@ -154,6 +161,7 @@ function show(over: { compact?: boolean; projection?: RunProjection; events?: Ru
           events={over.events ?? events}
           definition={linearCorral(['lead', 'writer'])}
           compact={over.compact ?? false}
+          replayAt={over.replayAt}
           onSelectExecution={onSelectExecution}
           onSelectCall={onSelectCall}
           onOpenUsage={() => {}}
@@ -391,3 +399,42 @@ it('says a run without steps or model requests in one title each', () => {
     messages.RunSummary.noUsage,
   );
 });
+
+it('grows the actual active span without remounting it; pausing motion keeps the selected row usable', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(START + 1800);
+    const history = events.slice(0, 6);
+    const { step, container, onSelectExecution } = show({
+      events: history,
+      projection: projection({ status: 'running' }),
+    });
+    const bar = step('lead')?.querySelector<HTMLElement>('[data-trace-active]');
+    expect(bar).toBeTruthy();
+    const before = bar?.style.width;
+    act(() => vi.advanceTimersByTime(1000));
+    expect(step('lead')?.querySelector('[data-trace-active]')).toBe(bar);
+    expect(bar?.style.width).not.toBe(before);
+    act(() => container.querySelector<HTMLButtonElement>('[data-trace-motion-control]')?.click());
+    const frozen = bar?.style.width;
+    act(() => vi.advanceTimersByTime(2500));
+    expect(bar?.style.width).toBe(frozen);
+    act(() => step('lead')?.querySelector<HTMLElement>('button[aria-pressed]')?.click());
+    expect(onSelectExecution).toHaveBeenCalledWith('lead');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['paused', 'awaiting_user', 'succeeded', 'replay'])(
+  'never marks a %s timeline live',
+  (status) => {
+    const { container } = show({
+      events: events.slice(0, 6),
+      projection: projection({ status: status === 'replay' ? 'running' : status }),
+      ...(status === 'replay' ? { replayAt: START + 1100 } : {}),
+    });
+    expect(container.querySelector('[data-trace-now], [data-trace-active]')).toBeNull();
+    expect(container.querySelector('[data-trace-span]')).not.toBeNull();
+  },
+);

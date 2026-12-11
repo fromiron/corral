@@ -60,7 +60,13 @@ export {
   criteriaBoard,
   criteriaVersions,
 } from './run/criteria.ts';
-export { type CriticalPath, criticalPath } from './run/critical-path.ts';
+export {
+  type CriticalPath,
+  criticalPath,
+  type TraceEdge,
+  type TraceTiming,
+  traceTiming,
+} from './run/critical-path.ts';
 export { type DefaultPath, defaultPaths } from './run/default-path.ts';
 export { type RunDelegation, runDelegations } from './run/delegations.ts';
 export {

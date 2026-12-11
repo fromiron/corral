@@ -9041,6 +9041,14 @@
     }
   },
   "RunSummary": {
+    "latestEvent": "마지막 기록",
+    "motionPaused": "멈춤",
+    "now": "지금",
+    "motionPause": "시간축 움직임 멈추기",
+    "motionResume": "시간축 움직임 다시 보기",
+    "delegatedBy": "{name}에서 위임",
+    "joinedFrom": "{names} 대기 후 재개",
+    "liveCount": "에이전트 {count}개 작업 중",
     "steps": "단계",
     "criticalPath": "관측된 임계 경로 · {duration}",
     "onCriticalPath": "임계 경로에 포함",
