@@ -975,7 +975,6 @@ function RunWorkspace({
                       {trace && events.length > 0 ? (
                         <Button
                           variant="tertiary"
-                          size="compact"
                           leadingIcon={Play}
                           onClick={() => setSearch({ atSeq: 0, event: undefined })}
                         >
