@@ -5,7 +5,7 @@ import {
   type RunSummary,
   type WorkSession,
 } from '@corral/core';
-import { Button, cn, fontWeights, useSize } from '@corral/react/components';
+import { type AnswerAsRequest, Button, cn, fontWeights, useSize } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
@@ -26,6 +26,7 @@ import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { ReplySelection, runRow } from '../ReplySelection.tsx';
 import { useFolderAccess } from '../WorkFolderNotice.tsx';
+import { AttemptGroupRow, sentFrom, useAttemptGroups } from './AttemptGroups.tsx';
 import { Composer } from './Composer.tsx';
 import { ConversationFind } from './ConversationFind.tsx';
 import { unseenAnswerRun } from './entryLanding.ts';
@@ -114,6 +115,8 @@ export function WorkTab({
 }) {
   const t = useTranslations('Sessions');
   const turn = useTranslations('Turn');
+  const tRefusal = useTranslations('Refusal');
+  const answers = useRef<AnswerAsRequest>(null);
   const { runFor, sessionFor, retainRun, workspaces, workspaceId } = useServices();
   const { binding } = useBinding(session.projectId);
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
@@ -162,8 +165,17 @@ export function WorkTab({
   const artifactMetadataVersion = runs.findLast((run) => run.status === 'succeeded')?.runId ?? '';
   const td = useTranslations('Desktop');
   const size = useSize();
+  const groups = useAttemptGroups(
+    session.sessionId,
+    `${session.revision}:${runs.map((run) => `${run.runId}:${run.status}`).join(',')}`,
+  ).filter((reading) => sentFrom(session.sessionId, reading));
   // Nothing asked and nothing run: the conversation is the kit home composition.
-  const home = !branch && !session.imported && session.entries.length === 0 && loose.length === 0;
+  const home =
+    !branch &&
+    !session.imported &&
+    session.entries.length === 0 &&
+    loose.length === 0 &&
+    groups.length === 0;
   const [sent, setSent] = useState(0);
   const [goalOpen, setGoalOpen] = useState(false);
   const folder = useFolderAccess(
@@ -172,8 +184,7 @@ export function WorkTab({
     runs.map((run) => `${run.runId}:${run.status}`).join(','),
   );
   const folderAccess = folder.access;
-  const folderAction =
-    folderAccess === 'unlinked' || folderAccess === 'untrusted' || folderAccess === 'missing';
+  const folderAction = folderAccess === 'unlinked' || folderAccess === 'missing';
   const rowOf = (runId: string) => runRow(session.entries, loose, runId);
   const [landing, setLanding] = useState<string | null | undefined>(undefined);
   if (landing === undefined && runsListed && seenAtEntry !== undefined) {
@@ -206,6 +217,10 @@ export function WorkTab({
     const held = seen && sessionReads.read <= seen.at ? { heldAs: seen.before } : {};
     return { record, ...held };
   };
+  const groupItem = (reading: (typeof groups)[number]) => ({
+    id: `attempts:${reading.group.groupId}`,
+    content: <AttemptGroupRow reading={reading} />,
+  });
   // A carried request drawn as nothing is reached through the message it came from.
   const messageId = returning
     ? rowOf(returning.runId)
@@ -311,27 +326,36 @@ export function WorkTab({
                   },
                 ]
               : []),
-            ...session.entries.filter(inConversation).map((entry) => ({
-              id: entry.entryId,
-              content: (
-                <EntryCard
-                  sessionId={session.sessionId}
-                  entry={entry}
-                  runs={runs}
-                  artifactMetadataVersion={artifactMetadataVersion}
-                  onPanel={onPanel}
-                  {...(entry.intent === 'steer' ? steerProps(entry) : {})}
-                  carried={placement.carriedOf.get(entry.entryId)}
-                  carriedHere={placement.carriesActions.has(entry.entryId)}
-                  runOnly={placement.runOnly.has(entry.entryId)}
-                  sourceShown={placement.sourced.has(entry.entryId)}
-                  resendDropped={placement.resendDropped.get(entry.entryId)}
-                  runsListed={runsListed}
-                  arriving={Boolean(entry.runId && arriving.has(entry.runId))}
-                  superseded={placement.superseded.has(entry.entryId)}
-                />
-              ),
-            })),
+            ...session.entries.filter(inConversation).flatMap((entry, index, entries) => [
+              ...groups
+                .filter(
+                  ({ group }) =>
+                    group.createdAt < entry.createdAt &&
+                    group.createdAt >= (entries[index - 1]?.createdAt ?? ''),
+                )
+                .map(groupItem),
+              {
+                id: entry.entryId,
+                content: (
+                  <EntryCard
+                    sessionId={session.sessionId}
+                    entry={entry}
+                    runs={runs}
+                    artifactMetadataVersion={artifactMetadataVersion}
+                    onPanel={onPanel}
+                    {...(entry.intent === 'steer' ? steerProps(entry) : {})}
+                    carried={placement.carriedOf.get(entry.entryId)}
+                    carriedHere={placement.carriesActions.has(entry.entryId)}
+                    runOnly={placement.runOnly.has(entry.entryId)}
+                    sourceShown={placement.sourced.has(entry.entryId)}
+                    resendDropped={placement.resendDropped.get(entry.entryId)}
+                    runsListed={runsListed}
+                    arriving={Boolean(entry.runId && arriving.has(entry.runId))}
+                    superseded={placement.superseded.has(entry.entryId)}
+                  />
+                ),
+              },
+            ]),
             ...loose.map((run) => ({
               id: run.runId,
               content: (
@@ -344,12 +368,24 @@ export function WorkTab({
                 />
               ),
             })),
+            ...groups
+              .filter(
+                ({ group }) =>
+                  group.createdAt >=
+                  (session.entries.filter(inConversation).at(-1)?.createdAt ?? ''),
+              )
+              .map(groupItem),
           ]}
           tray={
             <PendingTray
               sessionId={session.sessionId}
               runs={runs}
               entries={session.entries}
+              answerAsRequest={(requestId, text) =>
+                answers.current
+                  ? answers.current(requestId, text)
+                  : Promise.resolve(tRefusal('other'))
+              }
               // A decision's subject opens as a document over the run record, as on the run page.
               onOpenArtifact={(run, artifact) =>
                 onPanel('run', { run, view: 'run', artifact, result: undefined })
@@ -359,6 +395,7 @@ export function WorkTab({
           composer={
             <Composer
               key={session.sessionId}
+              answerRef={answers}
               {...(branch ? { branchDraft: branch } : {})}
               conversationInoperable={conversationInoperable}
               session={session}

@@ -1,12 +1,13 @@
-import { runCheckLines } from '@corral/react';
+import type { ComparisonExternalAgent, CorralDefinition, RunResultBundle } from '@corral/contracts';
+import { checkLinesOf, externalAttemptModel } from '@corral/react';
 import {
   Button,
   type ComparedRun,
+  type ComparedRunEvidence,
   EmptyState,
   focusRing,
   fontWeights,
   RunComparison,
-  type RunEvidence,
   ThinkingIndicator,
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
@@ -22,13 +23,26 @@ import { changedInstructions, parentRunOf } from '../../workbench/harnessProposa
 import { runIdentity } from '../../workbench/runIdentity.ts';
 import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
 
-type Compared = ComparedRun & { sessionId: string | null };
+type Compared = ComparedRun & { sessionId: string | null; projectId: string | null };
 type Read =
   | { state: 'loading' }
-  | { state: 'ready'; runs: [Compared, Compared] }
+  | { state: 'ready'; runs: Compared[] }
   | { state: 'refused'; missing: string[]; failed: boolean };
 
+function evidenceOf(
+  bundle: RunResultBundle | null,
+  registered: readonly { id: string; name: string }[],
+): ComparedRunEvidence {
+  if (!bundle) return { changes: null, checks: null };
+  const { changes } = bundle;
+  return {
+    changes: changes.kind === 'snapshot' ? changes.files : null,
+    checks: checkLinesOf(registered, bundle),
+  };
+}
+
 function modelsOf(run: Compared, profiles: ProfileInfo[] | null): string {
+  if (run.externalModel) return run.externalModel.name;
   const names = Object.values(run.projection.modelProfiles ?? {}).map(
     (model) =>
       profiles?.find(
@@ -40,13 +54,21 @@ function modelsOf(run: Compared, profiles: ProfileInfo[] | null): string {
   return [...new Set(names)].sort().join(', ');
 }
 
-function withModels(runs: [Compared, Compared], profiles: ProfileInfo[] | null) {
-  const models = runs.map((run) => modelsOf(run, profiles));
-  if (!models[0] || !models[1] || models[0] === models[1]) return runs;
-  return runs.map((run, index) => ({
-    ...run,
-    name: [run.name, models[index]].filter(Boolean).join(' · '),
-  })) as [Compared, Compared];
+function externalModelOf(
+  definition: CorralDefinition | null,
+  selected: ComparisonExternalAgent | undefined,
+) {
+  const models = definition?.roles.map(({ externalAgentId: agentId, externalAgentConfig }) =>
+    agentId
+      ? {
+          ...(selected?.agentId === agentId ? selected : {}),
+          agentId,
+          modelId: externalAgentConfig?.model.value ?? null,
+        }
+      : null,
+  );
+  if (models?.length && models.every((choice) => choice !== null))
+    return externalAttemptModel(models);
 }
 
 function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
@@ -70,17 +92,21 @@ function CompareProposals({ runs }: { runs: readonly [Compared, Compared] }) {
   );
 }
 
-/** `/compare?a=&b=`: two runs side by side. Reads only; nothing is started. */
+/** `/compare?runs=`: runs side by side. Reads only; nothing is started. */
 export function ComparePage() {
   const t = useTranslations('Compare');
   const identityText = useTranslations('RunIdentity');
-  const { a, b } = compareRoute.useSearch();
+  const { runs: listed } = compareRoute.useSearch();
+  const ids = [...new Set((listed ?? '').split(',').flatMap((id) => id.trim() || []))];
+  const asked = ids.join(',');
+  const ts = useTranslations('ReviewScope');
+  const ta = useTranslations('Attempts');
   const { transport, repository, workspaces } = useServices();
   const prices = useModelPrices();
   const profiles = useModelProfiles();
   const [read, setRead] = useState<Read>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  const incomplete = !a?.trim() || !b?.trim();
+  const incomplete = ids.length < 2;
   const projectId = currentProject();
 
   useEffect(() => {
@@ -92,29 +118,27 @@ export function ComparePage() {
       sessionId: string,
       runId: string,
       project: string | null,
-    ): Promise<RunEvidence | undefined> => {
-      if (!workspaces) return undefined;
-      const [changes, snapshots, records, binding] = await Promise.all([
-        workspaces.changes(sessionId, { kind: 'run', runId }).catch(() => null),
-        workspaces.runSnapshots(sessionId).catch(() => null),
-        workspaces.verifications(sessionId).catch(() => null),
+    ): Promise<Pick<Compared, 'bundle' | 'evidence'>> => {
+      if (!workspaces?.runResultBundle) return {};
+      const [bundle, binding] = await Promise.all([
+        workspaces.runResultBundle(sessionId, runId).catch(() => null),
         project ? workspaces.binding(project).catch(() => null) : null,
       ]);
-      const end = snapshots?.find((item) => item.runId === runId && item.phase === 'end')?.tree;
-      return {
-        changes:
-          changes && !changes.unavailable
-            ? changes.files.map(({ path, status }) => ({ path, status }))
-            : null,
-        checks: end && records ? runCheckLines(binding?.verifyCommands ?? [], records, end) : null,
-      };
+      return { bundle, evidence: evidenceOf(bundle, binding?.verifyCommands ?? []) };
     };
     const load = async (runId: string): Promise<Compared> => {
       const { projection } = await transport.getSnapshot(runId);
       const outputId = projection.output?.artifactVersionIds[0];
       const released = !!outputId && projection.artifacts[outputId]?.bodyAvailable === false;
       const [output, definition, all] = await Promise.all([
-        outputId && !released ? transport.getArtifactText(runId, outputId) : Promise.resolve(null),
+        outputId && !released
+          ? transport.getArtifactText(runId, outputId)
+          : released && transport.getConversationTurn
+            ? transport.getConversationTurn(runId).then(
+                (turn) => turn?.answer ?? null,
+                () => null,
+              )
+            : Promise.resolve(null),
         transport.getRunDefinition(runId).catch(() => null),
         summaries,
       ]);
@@ -128,17 +152,19 @@ export function ComparePage() {
       };
       const [session, left] = await Promise.all([
         summary.sessionId ? repository.getSession(summary.sessionId).catch(() => null) : null,
-        summary.sessionId ? evidence(summary.sessionId, runId, summary.projectId) : undefined,
+        summary.sessionId ? evidence(summary.sessionId, runId, summary.projectId) : {},
       ]);
       const identity = runIdentity(summary, all, session ? [session] : [], definition);
       const inConversation = identity.sessionName !== null;
       return {
         projection,
         output,
-        released,
+        released: released && output === null,
         definition,
-        evidence: left,
+        externalModel: externalModelOf(definition, session?.comparisonOrigin?.externalAgent),
+        ...left,
         sessionId: summary.sessionId,
+        projectId: summary.projectId ?? null,
         request: inConversation
           ? session?.entries
               .find((entry) => entry.runId === runId && entry.intent !== 'steer')
@@ -167,26 +193,50 @@ export function ComparePage() {
         },
       );
     setRead({ state: 'loading' });
-    void Promise.all([outcome(a ?? ''), outcome(b ?? '')]).then(([first, second]) => {
+    void Promise.all(asked.split(',').map(outcome)).then((outcomes) => {
       if (!active) return;
-      if ('run' in first && 'run' in second)
-        return setRead({ state: 'ready', runs: [first.run, second.run] });
+      const runs = outcomes.flatMap((item) => ('run' in item ? [item.run] : []));
+      if (runs.length === outcomes.length) return setRead({ state: 'ready', runs });
       setRead({
         state: 'refused',
-        missing: [first, second].flatMap((item) => ('missing' in item ? [item.missing] : [])),
-        failed: [first, second].some((item) => 'failed' in item),
+        missing: outcomes.flatMap((item) => ('missing' in item ? [item.missing] : [])),
+        failed: outcomes.some((item) => 'failed' in item),
       });
     });
     return () => {
       active = false;
     };
-  }, [a, b, incomplete, transport, repository, workspaces, identityText, attempt]);
-  const sessionOf = (run: ComparedRun) =>
+  }, [asked, incomplete, transport, repository, workspaces, identityText, attempt]);
+  const readOf = (run: ComparedRun) =>
     read.state === 'ready'
-      ? (read.runs.find((item) => item.projection.runId === run.projection.runId)?.sessionId ??
-        null)
+      ? (read.runs.find((item) => item.projection.runId === run.projection.runId) ?? null)
       : null;
-  const shown = read.state === 'ready' ? withModels(read.runs, profiles) : null;
+  const sessionOf = (run: ComparedRun) => readOf(run)?.sessionId ?? null;
+  const fileCompare = (first: ComparedRun, second: ComparedRun) => {
+    const [a, b] = [readOf(first), readOf(second)];
+    if (!a?.sessionId || !b?.sessionId) return null;
+    const reason =
+      a.projectId !== b.projectId
+        ? 'other_project'
+        : a.bundle?.changes.kind !== 'snapshot' || b.bundle?.changes.kind !== 'snapshot'
+          ? 'no_end_snapshot'
+          : null;
+    return reason ? (
+      <span className="text-caption text-muted-foreground">
+        {ts('noFileCompare', { reason: ts(`reason.${reason}`) })}
+      </span>
+    ) : (
+      <Link
+        to="/sessions/$sessionId/review"
+        params={{ sessionId: a.sessionId }}
+        search={{ scope: 'runs', runId: a.projection.runId, otherRunId: b.projection.runId }}
+        className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+      >
+        {ta('compareFiles')}
+        <ChevronRight aria-hidden="true" className="size-3.5" />
+      </Link>
+    );
+  };
   const chooseRuns = (
     <Link to="/projects/$projectId" params={{ projectId }} hash="runs" className="underline">
       {t('chooseRuns')}
@@ -234,9 +284,19 @@ export function ComparePage() {
       ) : read.state === 'ready' ? (
         <>
           <RunComparison
-            a={shown?.[0] ?? read.runs[0]}
-            b={shown?.[1] ?? read.runs[1]}
+            runs={read.runs.map((run) => ({ ...run, model: modelsOf(run, profiles) || null }))}
             prices={prices}
+            filesAction={fileCompare}
+            fileLink={(run, file) => {
+              const sessionId = sessionOf(run);
+              return sessionId ? (
+                <Link
+                  to="/sessions/$sessionId/review"
+                  params={{ sessionId }}
+                  search={{ scope: 'run', runId: run.projection.runId, file }}
+                />
+              ) : undefined;
+            }}
             nameAs={(run, name) => (
               <Link
                 to="/runs/$runId"
@@ -278,7 +338,9 @@ export function ComparePage() {
               );
             }}
           />
-          <CompareProposals runs={read.runs} />
+          {read.runs[0] && read.runs[1] && read.runs.length === 2 ? (
+            <CompareProposals runs={[read.runs[0], read.runs[1]]} />
+          ) : null}
         </>
       ) : (
         <ThinkingIndicator labels={{ status: t('loading'), words: [t('loading')] }} />

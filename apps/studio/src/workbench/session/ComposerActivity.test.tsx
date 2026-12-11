@@ -15,7 +15,6 @@ import type { ChatWidgetModel } from '../widgets/useChatWidgets.tsx';
 import { ChangesTabShownContext, ComposerActivity } from './ComposerActivity.tsx';
 import { createPendingTrayStore, PendingTrayContext } from './pendingTrayState.ts';
 import { SessionConnectionContext } from './SessionConnection.tsx';
-import { useActiveExecutionCount } from './useActivity.ts';
 import { stubViewport } from './viewport.testing.ts';
 
 // The composer's activity bar (features/composer-flow.md "활동 바", chat-widgets-contract
@@ -1985,49 +1984,4 @@ it('lists no advisor row for a run that has ended', async () => {
   const view = await mount(model());
   expect(view.bar()?.querySelector('[data-activity-role]')).toBeNull();
   expect(visibleText(view.bar())).not.toContain('Reviewer');
-});
-
-/** How many executions Stop counts, read as the composer reads it. */
-async function stopCount(projection: RunProjection) {
-  fixture.store = sessionStore({ runId: 'run_plan', projection });
-  let count: number | null | undefined;
-  function Probe() {
-    count = useActiveExecutionCount('run_plan');
-    return null;
-  }
-  const container = document.createElement('div');
-  const root = createRoot(container);
-  await act(async () => root.render(<Probe />));
-  act(() => root.unmount());
-  return count;
-}
-
-it('leaves the advisor out of what Stop counts before it asks', async () => {
-  const one = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  // One role and its advisor: Stop asks nothing.
-  expect(await stopCount(one.projection)).toBe(1);
-  const two = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'active' },
-      exec_writer: { node: 'writer', status: 'active' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  expect(await stopCount(two.projection)).toBe(2);
-  // The advisor's last review alone: Stop stops the run at once.
-  const last = advisedRun(
-    {
-      exec_lead: { node: 'lead', status: 'succeeded' },
-      exec_adv: { node: 'reviewer', status: 'active', advisor: true },
-    },
-    reviewer,
-  );
-  expect(await stopCount(last.projection)).toBe(0);
 });

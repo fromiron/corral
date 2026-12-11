@@ -52,10 +52,7 @@ test('adds an MCP server from one field, completes local OAuth and pins its role
     await expect(page).toHaveURL(/settings=mcp&settingsProject=default/);
     await page.evaluate(async (source) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
-      for (const [method, body] of [
-        ['PUT', { path: source }],
-        ['PATCH', { trusted: true }],
-      ] as const) {
+      for (const [method, body] of [['PUT', { path: source }]] as const) {
         const response = await fetch('/api/v1/projects/default/workspace', {
           method,
           headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
@@ -212,7 +209,6 @@ test('the Applied Harness shows only the MCP tool and connection saved for the s
     const projectId = project.projectId;
     const workspace = `/projects/${projectId}/workspace`;
     await api(workspace, 'PUT', { path: source });
-    await api(workspace, 'PATCH', { trusted: true });
     const tools = `/harness/projects/${projectId}`;
     const servers = [
       { id: 'docs', name: 'Project docs' },

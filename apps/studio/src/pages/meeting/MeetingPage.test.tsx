@@ -2124,7 +2124,7 @@ it('a blind round is one deck: sealed until all settle, then every answer side b
   expect(deck()?.dataset.layout).toBe('stack');
 });
 
-it('an answer lists the files it read; paths open only from a trusted folder', async () => {
+it('an answer lists the files it read; paths open only from a linked folder', async () => {
   const reading = view({
     rounds: [
       {
@@ -2147,7 +2147,7 @@ it('an answer lists the files it read; paths open only from a trusted folder', a
       extra: {
         mode: 'server',
         workspaces: {
-          binding: vi.fn(async () => ({ trusted: true, missing: false, isGit: true })),
+          binding: vi.fn(async () => ({ missing: false, isGit: true })),
           worktree: vi.fn(async () => null),
         },
       },

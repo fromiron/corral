@@ -34,8 +34,14 @@ export function estimateRunCost(projection: RunProjection, prices: ModelPrices):
   };
   for (const call of Object.values(projection.modelCalls)) {
     const model = projection.modelProfiles?.[call.profile];
-    if (!model || model.auth === 'mock' || !model.provider || !model.modelId) {
-      estimate.simulated = true;
+    if (!model || model.auth === 'mock') {
+      if (projection.mode === 'mock' || (model && projection.mode === null))
+        estimate.simulated = true;
+      else estimate.unknownCalls += 1;
+      continue;
+    }
+    if (!model.provider || !model.modelId) {
+      estimate.unknownCalls += 1;
       continue;
     }
     if (model.auth === 'oauth') {

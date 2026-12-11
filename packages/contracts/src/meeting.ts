@@ -152,8 +152,7 @@ const MeetingRoundFields = z.strictObject({
   answers: z.array(MeetingAnswer).max(6),
   /** How the recipients were chosen. Absent in records saved before it was kept. */
   selection: MeetingSelection.optional(),
-  /** A person chose to continue a held mention chain with this round; the chain count restarts. */
-  continued: z.literal(true).optional(),
+  chainLimit: z.strictObject({ participantId: Identifier }).optional(),
   createdAt: z.string(),
   stoppedAt: z.string().nullable(),
 });
@@ -407,22 +406,9 @@ export type MeetingAdoptDecisionRequest = z.infer<typeof MeetingAdoptDecisionReq
 export const MeetingWithdrawDecisionRequest = MeetingDecisionWithdrawal.omit({ createdAt: true });
 export type MeetingWithdrawDecisionRequest = z.infer<typeof MeetingWithdrawDecisionRequest>;
 
-/** Set when participant mentions have chained eight rounds with no message from the person. */
-export const MeetingHold = z.strictObject({
-  kind: z.literal('chain'),
-  /** The round whose answer's mentions were not followed yet. */
-  after: Identifier,
-});
-export type MeetingHold = z.infer<typeof MeetingHold>;
-
-/** Continues a held mention chain. */
-export const MeetingContinueRequest = z.strictObject({ commandId: Identifier });
-export type MeetingContinueRequest = z.infer<typeof MeetingContinueRequest>;
-
 export const MeetingState = z.strictObject({
   config: MeetingConfig,
   rounds: z.array(MeetingRound),
-  hold: MeetingHold.optional(),
   /** Legacy unsent draft, retained for older clients. New human messages post immediately. */
   queued: QueuedMeetingMessage.nullable(),
   minutes: z.array(MeetingMinutes).optional(),
@@ -516,7 +502,6 @@ export const MeetingView = z.strictObject({
       }),
   ),
   queued: QueuedMeetingMessage.nullable(),
-  hold: MeetingHold.optional(),
   minutes: z.array(MeetingMinutes).optional(),
   decisions: z.array(MeetingDecisionVersion).optional(),
   board: MeetingBoardState.optional(),

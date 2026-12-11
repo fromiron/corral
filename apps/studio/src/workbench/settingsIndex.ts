@@ -137,7 +137,7 @@ export function findSettings(query: string, available: Availability): SettingRow
           ),
           row(
             'pr-images',
-            'workspace',
+            'pull-requests',
             (m) => m.PullRequestImages.title,
             'github screenshots 캡처 이미지',
           ),

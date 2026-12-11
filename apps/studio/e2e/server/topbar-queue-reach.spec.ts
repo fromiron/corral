@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   closePanel,
-  confirmStop,
   openActivity,
   openPanelTab,
   panelContent,
@@ -86,16 +85,10 @@ test.describe('a held run', () => {
     expect(overflow).toEqual({ page: 0, bar: 0, outside: 0 });
     // The controls say what they do in words at this width too.
     await expect(pause).toHaveText('Pause');
-    // The scripted assistant works with its two helpers, so Stop asks first; keeping the run
-    // leaves it running.
+    // The scripted assistant works with its two helpers: one conversation turn, which Stop stops
+    // without asking.
     await stop.click();
-    const ask = stopConfirmation(page);
-    await expect(ask).toBeVisible();
-    await ask.getByRole('button', { name: 'Keep running' }).click();
-    await expect(ask).toHaveCount(0);
-    expect(corral.server.coordinator.listRuns()[0]?.status).toBe('running');
-    await stop.click();
-    await confirmStop(page);
+    await expect(stopConfirmation(page)).toHaveCount(0);
     await expect
       .poll(() => corral.server.coordinator.listRuns()[0]?.status)
       .toMatch(/^(cancelling|cancelled)$/);

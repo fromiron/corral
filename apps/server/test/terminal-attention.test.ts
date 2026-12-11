@@ -14,8 +14,8 @@ function fixture() {
     (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
     VALUES ('session','default',NULL,'Terminal only','',0,1,'now','now',NULL,'[]')`).run();
   db.prepare(`INSERT INTO workspace_bindings
-    (id,project_id,root_path,is_git,trusted,verify_json,created_at,updated_at)
-    VALUES ('binding','default','/fixture-source',1,1,'[]','now','now')`).run();
+    (id,project_id,root_path,is_git,verify_json,created_at,updated_at)
+    VALUES ('binding','default','/fixture-source',1,'[]','now','now')`).run();
   db.prepare(`INSERT INTO session_worktrees
     (session_id,binding_id,worktree_path,base_commit,base_tree,created_at,copy_generation)
     VALUES ('session','binding','/fixture-copy','commit','tree','now',1)`).run();
@@ -71,8 +71,8 @@ it('lists unresolved terminal attention across projects while each project inbox
     (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,archived_at,entries_json)
     VALUES ('other_session','other',NULL,'Other terminal','',0,1,'now','now',NULL,'[]')`).run();
   db.prepare(`INSERT INTO workspace_bindings
-    (id,project_id,root_path,is_git,trusted,verify_json,created_at,updated_at)
-    VALUES ('other_binding','other','/other-source',1,1,'[]','now','now')`).run();
+    (id,project_id,root_path,is_git,verify_json,created_at,updated_at)
+    VALUES ('other_binding','other','/other-source',1,'[]','now','now')`).run();
   db.prepare(`INSERT INTO session_worktrees
     (session_id,binding_id,worktree_path,base_commit,base_tree,created_at,copy_generation)
     VALUES ('other_session','other_binding','/other-copy','commit','tree','now',1)`).run();

@@ -164,7 +164,7 @@ describe('the run tab head losing the controls (cancellation boundary)', () => {
     [
       'Back or Forward keeping the same tab selected',
       at('maximized'),
-      { type: 'history', search: { panel: 'run', run: 'run_1' } },
+      { type: 'history', search: { panel: 'run', run: 'run_1', trace: true } },
       ctx(),
     ],
     ['losing room while 넓힘', at('maximized'), context, narrow()],

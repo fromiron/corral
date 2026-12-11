@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { RunEvent } from '@corral/contracts';
+import type { EvidenceCommand, RunEvent } from '@corral/contracts';
 import {
   type ExecutionView,
   emptyProjection,
@@ -8,7 +8,7 @@ import {
 } from '@corral/core';
 import type { RunSessionStore } from '@corral/react';
 import { linearCorral } from '@corral/testkit';
-import { act, type ReactNode, useState } from 'react';
+import { act, type ComponentProps, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ import { sessionStore } from '../../../../packages/react/src/stories/fixtures.ts
 import { DelegationNavigation } from './DelegationLines.tsx';
 import { SettingsNavigationContext } from './navigation.ts';
 import { changePreferences, parsePreferences, preferences } from './preferences.ts';
+import { chooseProcess } from './processChoices.ts';
 import { RunMessage } from './RunMessage.tsx';
 
 // The run row in a conversation keeps one fixed set of parts from its start to its end
@@ -29,7 +30,21 @@ const fixture = vi.hoisted(() => ({
   // The conversation turn's record, read once the row is no longer live.
   turn: null as StoredConversationTurn | null,
   settled: true,
+  commands: [] as EvidenceCommand[],
 }));
+const services = vi.hoisted(() => ({
+  workspaces: {
+    runEvidence: async (runId: string) => ({
+      runId,
+      levels: {},
+      counts: { readsAtLeast: 0, commands: fixture.commands.length, failed: 0 },
+      reads: [],
+      commands: fixture.commands,
+      retention: { tierB: 'kept', releasedAt: null },
+    }),
+  },
+}));
+vi.mock('../services.tsx', () => ({ useServices: () => services }));
 vi.mock('./useCorralChat.ts', () => ({
   useCorralRun: () => ({
     store: fixture.store,
@@ -90,6 +105,7 @@ afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
   fixture.turn = null;
   fixture.settled = true;
+  fixture.commands = [];
   preferences.setState(parsePreferences(null));
   vi.unstubAllGlobals();
 });
@@ -178,6 +194,7 @@ async function show(
   endActions?: ReactNode,
   sessionId: string | null = 'session_row',
   wrap: (row: ReactNode) => ReactNode = (row) => row,
+  props: Partial<ComponentProps<typeof RunMessage>> = {},
 ) {
   fixture.store = sessionStore({
     runId: RUN,
@@ -204,6 +221,7 @@ async function show(
               onOpenArtifact={vi.fn()}
               endActions={endActions}
               runLine={<button type="button">Run #1</button>}
+              {...props}
             />,
           )}
         </IntlProvider>,
@@ -1702,4 +1720,153 @@ it('marks a run a schedule started with one word that opens its schedule, beside
   );
   expect(view.container.textContent?.match(/Scheduled/g)).toHaveLength(1);
   expect(head?.textContent).not.toContain('occurrence_one');
+});
+
+function worked(): RunProjection {
+  const projection = answered(running());
+  projection.executions.lead = execution('lead', {
+    status: 'succeeded',
+    modelCallIds: ['call_model'],
+  });
+  projection.modelCalls = {
+    call_model: { modelCallId: 'call_model', executionId: 'lead', finished: true },
+  } as unknown as RunProjection['modelCalls'];
+  const call = (toolCallId: string, name: string, effectId?: string) => ({
+    toolCallId,
+    executionId: 'lead',
+    name,
+    status: 'requested' as const,
+    phase: 'finished' as const,
+    reason: null,
+    resultRef: `result_${toolCallId}`,
+    ...(effectId ? { effectId } : {}),
+  });
+  projection.toolCalls = {
+    edit_notes: call('edit_notes', 'write_file'),
+    run_tests: call('run_tests', 'run_command', 'effect_tests'),
+    look: call('look', 'list_files'),
+  };
+  return projection;
+}
+
+const workActor = { kind: 'agent', id: 'lead' };
+const workTool = (runSeq: number, toolCallId: string, name: string, validatedArgs: object) => [
+  {
+    type: 'tool.requested',
+    runSeq,
+    actor: workActor,
+    payload: { executionId: 'lead', toolCallId, name, validatedArgs },
+  },
+  {
+    type: 'tool.finished',
+    runSeq: runSeq + 1,
+    actor: workActor,
+    payload: { executionId: 'lead', toolCallId, resultRef: `result_${toolCallId}`, error: null },
+  },
+];
+const workEvents = [
+  {
+    type: 'model.request_prepared',
+    runSeq: 7,
+    actor: workActor,
+    payload: {
+      executionId: 'lead',
+      modelCallId: 'call_model',
+      directiveIds: [],
+      inputArtifactVersionIds: [],
+    },
+  },
+  ...workTool(8, 'edit_notes', 'write_file', { path: 'notes.md' }),
+  ...workTool(10, 'run_tests', 'run_command', { command: 'pnpm test' }),
+  ...workTool(12, 'look', 'list_files', { path: '.' }),
+] as unknown as RunEvent[];
+
+async function showWork(props: Partial<ComponentProps<typeof RunMessage>> = {}) {
+  chooseProcess(RUN, 'basic', false);
+  const f = await show(worked(), undefined, 'session_row', (row) => row, props);
+  await act(async () => fixture.store?.setState({ events: workEvents }));
+  await f.draw(false);
+  return f;
+}
+
+const rowButtons = (container: HTMLElement, text: RegExp) =>
+  [...container.querySelectorAll<HTMLButtonElement>('.turn-process-row button')].filter((button) =>
+    text.test(button.textContent ?? ''),
+  );
+
+async function until(ready: () => boolean) {
+  for (let turn = 0; turn < 200 && !ready(); turn++)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+}
+
+it('a request row of the work log opens the run at that request’s time point, two clicks from the closed log', async () => {
+  const onPanel = vi.fn();
+  const f = await showWork({ onPanel });
+  expect(toggle(f.container)?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => toggle(f.container)?.click());
+  const points = rowButtons(f.container, /^This point$/);
+  await act(async () => points[0]?.click());
+  expect(onPanel.mock.calls).toEqual([['run', { run: RUN, view: 'run', atSeq: 7 }]]);
+  expect(points).toHaveLength(1);
+});
+
+it('a tool row that changed files opens that call’s changes, two clicks from the closed log', async () => {
+  const onPanel = vi.fn();
+  fixture.commands = [
+    {
+      operationId: 'op_tests',
+      program: 'pnpm',
+      exitCode: 0,
+      durationMs: 900,
+      changedFiles: 3,
+      executionId: 'lead',
+      effectId: 'effect_tests',
+    },
+  ];
+  const f = await showWork({ onPanel });
+  await act(async () => toggle(f.container)?.click());
+  const links = () => rowButtons(f.container, /files? changed$/);
+  await until(() => links().length === 2);
+  expect(links().map((button) => button.textContent)).toEqual([
+    '1 file changed',
+    '3 files changed',
+  ]);
+  await act(async () => links()[1]?.click());
+  expect(onPanel.mock.calls).toEqual([
+    ['changes', { review: true, scope: 'call', runId: RUN, toolCallId: 'run_tests' }],
+  ]);
+  await act(async () => links()[0]?.click());
+  expect(onPanel).toHaveBeenLastCalledWith('changes', {
+    review: true,
+    scope: 'call',
+    runId: RUN,
+    toolCallId: 'edit_notes',
+  });
+});
+
+it('a tool row shows its kept output where it is, two clicks from the closed log', async () => {
+  const f = await showWork();
+  const load = vi.fn(async (id: string) => {
+    fixture.store?.setState((state) => ({
+      artifactTexts: {
+        ...state.artifactTexts,
+        [id]: JSON.stringify({ path: 'notes.md', bytes: 12 }),
+      },
+    }));
+  });
+  await act(async () => fixture.store?.setState({ loadArtifact: load }));
+  await act(async () => toggle(f.container)?.click());
+  expect(load).not.toHaveBeenCalled();
+  const step = f.container.querySelector<HTMLButtonElement>(
+    `button[aria-label^="${messages.Turn.stepDetails.replace('{step}', messages.Turn.tool.write_file)}"]`,
+  );
+  expect(step?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => step?.click());
+  expect(load.mock.calls).toEqual([['result_edit_notes']]);
+  const row = step?.closest('.turn-process-row');
+  expect(row?.querySelector('[data-status]')?.hasAttribute('data-open')).toBe(true);
+  expect(row?.textContent).toContain('"bytes": 12');
+  expect(row?.textContent).not.toContain('result_edit_notes');
 });

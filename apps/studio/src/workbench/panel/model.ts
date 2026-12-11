@@ -62,10 +62,10 @@ export interface Awaiting {
   readonly addressRun: string | null;
   /**
    * The entry asked for the newest run (`panel=run` without `run`) before the list was known:
-   * the column its tab opens with (`opening` for an in-app link, `address` otherwise). Dropped
+   * its presentation (`trace`, `opening` for an in-app link, `address` otherwise). Dropped
    * as soon as the user touches the panel.
    */
-  readonly newest: 'opening' | 'address' | null;
+  readonly newest: 'opening' | 'address' | 'trace' | null;
   /** Terminal tabs restored from memory, left for the terminal list's first answer. */
   readonly terminals: readonly string[];
   /** 팀 그래프 tabs restored from memory, left for the project's team list. */
@@ -349,6 +349,9 @@ function byRoom(presentation: Presentation, room: boolean): Presentation {
   return presentation === 'drawer' || presentation === 'withdrawn' ? 'beside' : presentation;
 }
 
+const traced = (target: PanelTarget, tab: PanelTab | null): boolean =>
+  target.trace === true && tab?.kind === 'run';
+
 // "대화를 앞으로 가져오기": 넓힘 is released, 서랍 closes, the rest stays.
 function byBringingForward(presentation: Presentation, room: boolean): Presentation {
   if (presentation === 'maximized') return byAddress(room);
@@ -548,12 +551,16 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
       next = opened(
         base,
         tab,
-        column === 'opening' ? byOpening('closed', ctx.room) : byAddress(ctx.room),
+        traced(address.target, tab)
+          ? 'maximized'
+          : column === 'opening'
+            ? byOpening('closed', ctx.room)
+            : byAddress(ctx.room),
       );
       if (tab.kind === 'run' && address.target.run) addressRun = tab.runId;
     } else if (address.target.panel === 'run' && ctx.runIds === null) {
       // The newest run is not known yet: stay closed and open it when the list answers.
-      newest = column;
+      newest = address.target.trace ? 'trace' : column;
     }
   }
   if (address.bringForward) next = presented(next, byBringingForward(next.presentation, ctx.room));
@@ -582,8 +589,11 @@ function followed(
   if (address.kind === 'compose') next = presented(state, 'closed');
   else if (address.kind === 'panel') {
     const tab = addressTab(state, address.target, ctx);
-    const presentation =
-      event.source === 'in-app' ? byOpening(state.presentation, ctx.room) : byAddress(ctx.room);
+    const presentation = traced(address.target, tab)
+      ? 'maximized'
+      : event.source === 'in-app'
+        ? byOpening(state.presentation, ctx.room)
+        : byAddress(ctx.room);
     // A run tab that cannot be named (no run, or the list not known) leaves the panel as it is.
     if (tab) next = opened(state, tab, presentation);
   }
@@ -599,7 +609,10 @@ function travelled(state: PanelState, search: SessionSearch, ctx: PanelContext):
   if (address.kind === 'neither') return state;
   const tab = addressTab(state, address.target, ctx);
   if (!tab) return state;
-  const presentation = state.presentation === 'closed' ? byAddress(ctx.room) : state.presentation;
+  if (traced(address.target, tab)) return opened(state, tab, 'maximized');
+  const released = tab.kind === 'run' && state.presentation === 'maximized';
+  const presentation =
+    released || state.presentation === 'closed' ? byAddress(ctx.room) : state.presentation;
   return opened(state, tab, presentation);
 }
 
@@ -637,11 +650,13 @@ function answered(state: PanelState, runIds: readonly string[], ctx: PanelContex
   }
   if (awaiting.newest && newestRun) {
     const presentation =
-      awaiting.newest === 'opening'
-        ? byOpening(next.presentation, ctx.room)
-        : next.presentation === 'closed'
-          ? byAddress(ctx.room)
-          : next.presentation;
+      awaiting.newest === 'trace'
+        ? 'maximized'
+        : awaiting.newest === 'opening'
+          ? byOpening(next.presentation, ctx.room)
+          : next.presentation === 'closed'
+            ? byAddress(ctx.room)
+            : next.presentation;
     next = opened(next, { kind: 'run', runId: newestRun }, presentation);
   }
   return next;
@@ -783,7 +798,12 @@ function step(state: PanelState, event: PanelEvent, ctx: PanelContext): PanelSta
         PANEL_TAB_OF[event.target.panel] === 'browser'
           ? browserTab(state, event.target, ctx)
           : targetTab(event.target, ctx.runIds);
-      return tab ? opened(state, tab, byOpening(state.presentation, ctx.room)) : state;
+      if (!tab) return state;
+      return opened(
+        state,
+        tab,
+        traced(event.target, tab) ? 'maximized' : byOpening(state.presentation, ctx.room),
+      );
     }
     case 'delegated':
       return selfOpen(state, event.runId, event.declined, ctx.room);

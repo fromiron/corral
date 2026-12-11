@@ -95,6 +95,14 @@ it('existing graph, run and review validators preserve accepted values and rejec
   ).toEqual({ scope: 'run', runId: 'run_a', file: 'src/a.ts' });
   expect(validateReviewSearch({ scope: 'unknown', runId: false, file: [] })).toEqual({});
   expect(
+    validateReviewSearch({ scope: 'call', runId: 'run_a', toolCallId: 'call_1', file: 'a.ts' }),
+  ).toEqual({ scope: 'call', runId: 'run_a', toolCallId: 'call_1', file: 'a.ts' });
+  expect(validateReviewSearch({ scope: 'runs', runId: 'run_a', otherRunId: 'run_b' })).toEqual({
+    scope: 'runs',
+    runId: 'run_a',
+    otherRunId: 'run_b',
+  });
+  expect(
     validateEditorSearch({ fromRun: 'run_a', fromVersion: 'v1', fromSession: 'session_a' }),
   ).toEqual({ fromRun: 'run_a', fromVersion: 'v1', fromSession: 'session_a' });
   expect(validateEditorSearch({ fromRun: 'run_a', fromSession: '/sessions/session_a' })).toEqual(

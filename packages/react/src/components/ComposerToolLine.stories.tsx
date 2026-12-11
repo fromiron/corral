@@ -122,6 +122,7 @@ function ToolLine({
               intent="next"
               showModel
               browserMode={false}
+              externalAgents={false}
               autoChoice={choice}
               profiles={profiles}
               busy={false}

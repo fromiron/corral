@@ -42,6 +42,10 @@ vi.mock('../../services.tsx', async () => {
       return open(runId);
     },
   });
+  const retainRun = (runId: string) => {
+    fixture.retained.push(runId);
+    return () => {};
+  };
   return {
     useServices: () => ({
       mode: fixture.mode,
@@ -49,10 +53,7 @@ vi.mock('../../services.tsx', async () => {
       transport: { listRuns: async () => fixture.sourceRuns },
       runFor: () => store,
       sessionFor: () => store,
-      retainRun: (runId: string) => {
-        fixture.retained.push(runId);
-        return () => {};
-      },
+      retainRun,
       workspaces: fixture.workspaces,
     }),
   };

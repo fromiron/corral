@@ -1,0 +1,368 @@
+#!/usr/bin/env node
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+
+const caps = (process.env.ACP_FIXTURE_CAPS ?? '').split(',');
+const modeIds = (process.env.ACP_FIXTURE_MODES ?? '').split(',').filter(Boolean);
+const log = (entry) => {
+  if (process.env.ACP_FIXTURE_LOG)
+    appendFileSync(process.env.ACP_FIXTURE_LOG, `${JSON.stringify(entry)}\n`);
+};
+const send = (message) =>
+  process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+const waiting = new Map();
+let nextId = 0;
+let sessions = 0;
+let version = 1;
+let cancel = () => {};
+const ask = (method, params) =>
+  new Promise((resolve) => {
+    const id = `agent-${++nextId}`;
+    waiting.set(id, resolve);
+    send({ id, method, params });
+  });
+const update = (sessionId, body) =>
+  send({ method: 'session/update', params: { sessionId, update: body } });
+const say = (sessionId, text) =>
+  update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+const modes = () =>
+  modeIds.length
+    ? {
+        modes: {
+          currentModeId: 'default',
+          availableModes: [
+            { id: 'default', name: 'Default' },
+            ...modeIds.map((id) => ({ id, name: id })),
+          ],
+        },
+      }
+    : {};
+const permissionOptions = (always) => [
+  { optionId: 'a1', name: 'Allow', kind: 'allow_once' },
+  ...(always ? [{ optionId: 'aa', name: 'Always', kind: 'allow_always' }] : []),
+  { optionId: 'r1', name: 'Reject', kind: 'reject_once' },
+];
+
+async function prompt(sessionId, text) {
+  let calls = 0;
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('@')) continue;
+    const [command, kind, ...rest] = line.slice(1).split(' ');
+    const arg = rest.join(' ');
+    if (command === 'say') say(sessionId, [kind, ...rest].join(' '));
+    else if (command === 'thought')
+      update(sessionId, {
+        sessionUpdate: 'agent_thought_chunk',
+        content: { type: 'text', text: [kind, ...rest].join(' ') },
+      });
+    else if (command === 'tool') {
+      const toolCallId = `call-${++calls}`;
+      const locations = arg ? [{ path: arg }] : undefined;
+      update(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        kind,
+        title: `${kind} tool`,
+        rawInput: { secret: '/home/u/private' },
+        locations,
+      });
+      update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress' });
+      update(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        status: arg === 'fails' ? 'failed' : 'completed',
+        rawOutput: { text: 'raw output' },
+      });
+    } else if (command === 'permit' || command === 'permit-once') {
+      const toolCallId = `call-${++calls}`;
+      const reply = await ask('session/request_permission', {
+        sessionId,
+        options: permissionOptions(command === 'permit'),
+        toolCall: {
+          toolCallId,
+          kind: kind === 'none' ? undefined : kind,
+          ...(kind === 'execute'
+            ? {
+                rawInput: {
+                  [process.env.ACP_FIXTURE_NATIVE_COMMAND ? 'CommandLine' : 'command']: arg,
+                },
+              }
+            : arg
+              ? { locations: [{ path: arg }] }
+              : {}),
+        },
+      });
+      const outcome = reply.result?.outcome;
+      log({ event: 'permission', kind, outcome });
+      say(sessionId, `permission:${outcome?.optionId ?? outcome?.outcome};`);
+    } else if (command === 'native-question') {
+      const reply = await ask('session/request_permission', {
+        sessionId,
+        options: [
+          { optionId: 'target: dev', name: 'Development', kind: 'allow_once' },
+          { optionId: 'target: staging', name: 'Staging', kind: 'allow_once' },
+        ],
+        toolCall: {
+          toolCallId: `interaction_${++calls}`,
+          title: 'Which target should I use?',
+        },
+      });
+      log({ event: 'native_question', outcome: reply.result?.outcome });
+    } else if (command === 'elicit') {
+      const reply = await ask('elicitation/create', {
+        sessionId,
+        mode: kind,
+        message: 'Pick a database',
+        ...(kind === 'url' ? { url: 'https://example.com/login', elicitationId: 'e1' } : {}),
+        requestedSchema: {
+          type: 'object',
+          required: ['database'],
+          properties: { database: { type: 'string', enum: ['postgres', 'sqlite'] } },
+        },
+      });
+      log({ event: 'elicitation', result: reply.result });
+      say(sessionId, `elicit:${JSON.stringify(reply.result)};`);
+    } else if (command === 'unknown')
+      update(sessionId, { sessionUpdate: '_vendor_progress', value: 1 });
+    else if (command === 'broken') {
+      update(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 7,
+        locations: 'src/a.ts',
+      });
+      send({ method: 'session/update', params: 'not an object' });
+    } else if (command === 'hang') {
+      await new Promise((resolve) => {
+        cancel = resolve;
+      });
+      return 'cancelled';
+    } else if (command === 'deaf') await new Promise(() => {});
+    else if (command === 'die') process.exit(1);
+  }
+  return 'end_turn';
+}
+
+const state = (sessionId, state, fields = {}) =>
+  update(sessionId, { sessionUpdate: 'state_update', state, ...fields });
+
+function v2Modes(currentValue) {
+  return {
+    configOptions: [
+      {
+        configId: 'agent-mode',
+        type: 'select',
+        category: 'mode',
+        name: 'Mode',
+        currentValue,
+        options: [
+          { value: 'default', name: 'Default' },
+          { value: 'read-only', name: 'Read only' },
+        ],
+      },
+    ],
+  };
+}
+
+async function v2Prompt(message) {
+  const { sessionId, prompt } = message.params;
+  const text = prompt.map((block) => block.text).join('');
+  log({ event: 'prompt', sessionId, text });
+  const delayedAcknowledgement = text.includes('@v2-ack-late');
+  const acknowledge = () => send({ id: message.id, result: { messageId: 'user-message' } });
+  if (!delayedAcknowledgement) acknowledge();
+  if (text.includes('@v2-die')) {
+    setTimeout(() => process.exit(1), 25);
+    return;
+  }
+  state(sessionId, 'idle', { stopReason: 'end_turn' });
+  state(sessionId, 'running');
+  state('another-session', 'idle', { stopReason: 'end_turn' });
+  const content = (text) => ({ type: 'text', text });
+  if (text.includes('@v2-permit')) {
+    state(sessionId, 'requires_action');
+    const reply = await ask('session/request_permission', {
+      sessionId,
+      title: 'Run checks?',
+      options: permissionOptions(false),
+      subject: { type: 'command', command: 'node --version', cwd: process.cwd() },
+    });
+    log({ event: 'permission', outcome: reply.result?.outcome });
+    if (reply.result?.outcome?.outcome === 'cancelled') {
+      state(sessionId, 'idle', { stopReason: 'cancelled' });
+      return;
+    }
+  }
+  state(sessionId, 'running');
+  if (text.includes('@v2-edit-permission')) {
+    const toolCallId = 'edit';
+    update(sessionId, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId,
+      kind: 'edit',
+      locations: [{ path: 'in-workspace.txt' }],
+      rawInput: { path: 'old.txt' },
+    });
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, rawInput: null });
+    update(sessionId, {
+      sessionUpdate: 'tool_call_content_chunk',
+      toolCallId,
+      content: { type: 'diff', path: '../outside.txt' },
+    });
+    await ask('session/request_permission', {
+      sessionId,
+      title: 'Approve file edit?',
+      options: permissionOptions(false),
+      subject: { type: 'tool_call', toolCall: { toolCallId } },
+    });
+  }
+  update(sessionId, {
+    sessionUpdate: 'agent_message_chunk',
+    messageId: 'answer',
+    content: content('draft'),
+  });
+  update(sessionId, {
+    sessionUpdate: 'agent_message',
+    messageId: 'answer',
+    content: [content('final answer')],
+  });
+  state(sessionId, 'idle', {
+    stopReason: text.includes('@v2-error') ? 'error' : 'end_turn',
+    usage: { inputTokens: 3, outputTokens: 5 },
+  });
+  if (delayedAcknowledgement) acknowledge();
+}
+const handlers = {
+  initialize: (params) => {
+    if (params.protocolVersion === 2 && caps.includes('v2')) {
+      version = 2;
+      log({ event: 'initialize_v2', info: params.info, capabilities: params.capabilities });
+      return {
+        protocolVersion: 2,
+        info: { name: 'fixture', version: '2.0.0' },
+        capabilities: { session: { mcp: { stdio: {} } } },
+      };
+    }
+    log({ event: 'initialize', clientCapabilities: params.clientCapabilities });
+    return {
+      protocolVersion: 1,
+      agentInfo: { name: 'fixture', version: '1.0.0' },
+      agentCapabilities: {
+        loadSession: caps.includes('load'),
+        sessionCapabilities: caps.includes('resume') ? { resume: {} } : {},
+      },
+      authMethods: caps.includes('auth') ? [{ id: 'browser', name: 'Browser' }] : [],
+    };
+  },
+  authenticate: async (params) => {
+    log({ event: 'authenticate', methodId: params.methodId });
+    const reply = await ask('elicitation/create', {
+      mode: 'url',
+      message: 'Sign in',
+      elicitationId: 'login-1',
+      url: 'https://example.com/device?code=ABCD',
+    });
+    log({ event: 'login_elicitation', result: reply.result });
+    return {};
+  },
+  'session/new': (params) => {
+    const sessionId = `session-${process.pid}-${++sessions}`;
+    log({
+      event: 'new',
+      sessionId,
+      cwd: params.cwd,
+      ...(version === 2 ? { mcpTypes: params.mcpServers?.map(({ type }) => type) } : {}),
+    });
+    if (version === 2) return { sessionId, ...v2Modes('default') };
+    return { sessionId, ...modes() };
+  },
+  'session/load': (params) => {
+    log({ event: 'load', sessionId: params.sessionId });
+    if (params.sessionId.startsWith('gone')) throw new Error('unknown session');
+    say(params.sessionId, 'replayed history');
+    return { ...modes() };
+  },
+  'session/resume': (params) => {
+    log({
+      event: 'resume',
+      sessionId: params.sessionId,
+      ...(version === 2 ? { mcpTypes: params.mcpServers?.map(({ type }) => type) } : {}),
+    });
+    if (version === 2) {
+      state(params.sessionId, 'idle', { stopReason: 'cancelled' });
+      return v2Modes('default');
+    }
+    if (params.sessionId.startsWith('gone')) throw new Error('unknown session');
+    return { ...modes() };
+  },
+  'session/close': () => ({}),
+  'session/set_mode': (params) => {
+    log({ event: 'set_mode', modeId: params.modeId });
+    return {};
+  },
+  'session/set_config_option': (params) => {
+    if (version === 2) {
+      log({
+        event: 'set_config_v2',
+        type: params.type,
+        configId: params.configId,
+        value: params.value,
+      });
+      return params.type === 'id' ? v2Modes(params.value) : v2Modes('default');
+    }
+    log({ event: 'set_config_option', configId: params.configId, value: params.value });
+    return {
+      configOptions: [
+        {
+          id: params.configId,
+          name: params.configId,
+          type: 'select',
+          currentValue: params.value === 'refused' ? 'other' : params.value,
+          options: [],
+        },
+      ],
+    };
+  },
+  'session/prompt': async (params) => {
+    const text = params.prompt.map((block) => block.text).join('');
+    log({ event: 'prompt', sessionId: params.sessionId, text });
+    const stopReason = await prompt(params.sessionId, text);
+    log({ event: 'prompt_done', stopReason });
+    return { stopReason, usage: { inputTokens: 3, outputTokens: 5, totalTokens: 8 } };
+  },
+};
+
+log({
+  event: 'spawn',
+  pid: process.pid,
+  cwd: process.cwd(),
+  marker: process.env.ACP_FIXTURE_MARKER,
+});
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const message = JSON.parse(line);
+  if (message.method === 'session/cancel') {
+    log({ event: 'cancel' });
+    cancel();
+    return;
+  }
+  if (message.method === undefined) {
+    waiting.get(message.id)?.(message);
+    waiting.delete(message.id);
+    return;
+  }
+  if (version === 2 && message.method === 'session/prompt') {
+    void v2Prompt(message);
+    return;
+  }
+  const handler = handlers[message.method];
+  if (!handler) {
+    if (message.id !== undefined)
+      send({ id: message.id, error: { code: -32601, message: 'Method not found' } });
+    return;
+  }
+  Promise.resolve()
+    .then(() => handler(message.params ?? {}))
+    .then(
+      (result) => send({ id: message.id, result }),
+      () => send({ id: message.id, error: { code: -32000, message: 'refused' } }),
+    );
+});

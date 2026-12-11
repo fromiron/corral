@@ -39,8 +39,6 @@ export function prReviewFailure(
       return t('prReviewFork');
     if (code === 'CAPABILITY_DENIED' && message.includes('GitHub origin'))
       return t('prReviewNotGithub', { remote: 'origin' });
-    if (code === 'CAPABILITY_DENIED' && message.includes('Trust the project'))
-      return t('prReviewUntrusted');
     if (code === 'TARGET_NOT_FOUND')
       return message.includes('project folder')
         ? t('prReviewNoFolder')

@@ -24,12 +24,7 @@ it('resolves each scope at admission, protects stored choices and serves the sam
     const created = await storage.createSession({ projectId: 'default', title: 'Work' });
     if (!created.ok) throw new Error(created.message);
     const sessionId = created.session.sessionId;
-    let workspace: 'copy' | 'direct' | 'none' = 'copy';
-    const settings = new PermissionSettings(db, {
-      sessionFiles: () =>
-        workspace === 'none' ? { mode: 'none', reason: 'untrusted' } : { mode: workspace },
-      sessionTrusted: () => workspace !== 'none',
-    });
+    const settings = new PermissionSettings(db);
     const coordinator = new Coordinator({
       ids,
       clock,
@@ -47,13 +42,8 @@ it('resolves each scope at admission, protects stored choices and serves the sam
     const effective = async (mode: PermissionMode, source: string) =>
       expect((await get(session)).effective).toEqual({ mode, source });
     await effective('auto', 'builtin');
-    workspace = 'direct';
-    await effective('auto', 'builtin');
-    workspace = 'none';
-    await effective('legacy', 'builtin');
-    workspace = 'copy';
     db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id=?").run(sessionId);
-    await effective('legacy', 'builtin');
+    await effective('auto', 'builtin');
     db.prepare('UPDATE work_sessions SET review_pr_origin_json=NULL WHERE id=?').run(sessionId);
     expect(await get(personal)).toEqual({
       revision: 0,
@@ -69,14 +59,9 @@ it('resolves each scope at admission, protects stored choices and serves the sam
     expect((await post(project, 'accept_edits', 0)).statusCode).toBe(200);
     await effective('accept_edits', 'project');
     expect(await get(project)).toMatchObject({ inherited: { mode: 'ask', source: 'personal' } });
-    workspace = 'direct';
-    await effective('accept_edits', 'project');
-    workspace = 'none';
-    await effective('legacy', 'builtin');
-    workspace = 'copy';
-    expect(coordinator.resolvePermissionMode()).toEqual({ mode: 'legacy', source: 'builtin' });
+    expect(coordinator.resolvePermissionMode()).toEqual({ mode: 'ask', source: 'personal' });
     db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id=?").run(sessionId);
-    await effective('legacy', 'builtin');
+    await effective('accept_edits', 'project');
     db.prepare('UPDATE work_sessions SET review_pr_origin_json=NULL WHERE id=?').run(sessionId);
 
     expect((await post(session, 'legacy', 0)).json()).toEqual({
@@ -102,9 +87,6 @@ it('resolves each scope at admission, protects stored choices and serves the sam
     });
     await effective('legacy', 'conversation');
     expect((await get(session)).default).toEqual({ mode: 'accept_edits', source: 'project' });
-    workspace = 'none';
-    expect((await get(session)).default).toEqual({ mode: 'legacy', source: 'builtin' });
-    workspace = 'copy';
     expect((await post(session, null, 1)).statusCode).toBe(200);
     await effective('accept_edits', 'project');
     expect((await post(session, 'auto', 1)).statusCode).toBe(409);
@@ -143,7 +125,7 @@ it('resolves each scope at admission, protects stored choices and serves the sam
   }
 });
 
-it('M2 resolves trusted direct, untrusted, review, review-copy and sessionless defaults before send', async () => {
+it('resolves a conversation, a PR review, its review copy and a sessionless run through one chain that ends in auto', async () => {
   const db = openDatabase(':memory:');
   const app = Fastify();
   try {
@@ -156,11 +138,7 @@ it('M2 resolves trusted direct, untrusted, review, review-copy and sessionless d
     const session = await storage.createSession({ projectId: 'default', title: 'Direct' });
     if (!session.ok) throw new Error(session.message);
     const id = session.session.sessionId;
-    let trusted = true;
-    const settings = new PermissionSettings(db, {
-      sessionTrusted: () => trusted,
-      sessionFiles: () => ({ mode: 'direct' }),
-    });
+    const settings = new PermissionSettings(db);
     const coordinator = new Coordinator({
       clock,
       timers: clock,
@@ -174,37 +152,35 @@ it('M2 resolves trusted direct, untrusted, review, review-copy and sessionless d
       expect(response.statusCode).toBe(200);
       return response.json().effective;
     };
-    const direct = await read();
+    const kinds = async () => {
+      const direct = await read();
+      db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id=?").run(id);
+      const review = await read();
+      db.prepare(
+        'UPDATE work_sessions SET review_pr_origin_json=NULL, permission_review_copy=1 WHERE id=?',
+      ).run(id);
+      const reviewCopy = await read();
+      db.prepare('UPDATE work_sessions SET permission_review_copy=0 WHERE id=?').run(id);
+      return {
+        direct,
+        review,
+        reviewCopy,
+        sessionless: coordinator.resolvePermissionMode(),
+      };
+    };
+    const every = (value: { mode: string; source: string }) => ({
+      direct: value,
+      review: value,
+      reviewCopy: value,
+      sessionless: value,
+    });
+    expect(await kinds()).toEqual(every({ mode: 'auto', source: 'builtin' }));
     settings.save('personal', 1, { permissionMode: 'ask', expectedRevision: 0 });
-    const personal = await read();
+    expect(await kinds()).toEqual(every({ mode: 'ask', source: 'personal' }));
     settings.save('project', 'default', { permissionMode: 'accept_checks', expectedRevision: 0 });
-    const project = await read();
-    trusted = false;
-    const untrusted = await read();
-    trusted = true;
-    db.prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id=?").run(id);
-    const review = await read();
-    db.prepare(
-      'UPDATE work_sessions SET review_pr_origin_json=NULL, permission_review_copy=1 WHERE id=?',
-    ).run(id);
-    const reviewCopy = await read();
-    const legacy = { mode: 'legacy', source: 'builtin' };
-    expect({
-      direct,
-      personal,
-      project,
-      untrusted,
-      review,
-      reviewCopy,
-      sessionless: coordinator.resolvePermissionMode(),
-    }).toEqual({
-      direct: { mode: 'auto', source: 'builtin' },
-      personal: { mode: 'ask', source: 'personal' },
-      project: { mode: 'accept_checks', source: 'project' },
-      untrusted: legacy,
-      review: legacy,
-      reviewCopy: legacy,
-      sessionless: legacy,
+    expect(await kinds()).toEqual({
+      ...every({ mode: 'accept_checks', source: 'project' }),
+      sessionless: { mode: 'ask', source: 'personal' },
     });
   } finally {
     await app.close();

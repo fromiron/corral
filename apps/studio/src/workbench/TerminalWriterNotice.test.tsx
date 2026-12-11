@@ -117,7 +117,7 @@ it('says nothing about a running terminal on a host that shares the copy', async
   expect(await sharedNotice('running')).toBe('');
 });
 
-// An owner whose end is unconfirmed still holds new effects there, so its warning stays.
-it('still warns about a terminal whose end is unconfirmed on a host that shares the copy', async () => {
-  expect(await sharedNotice('uncertain')).toContain(messages.Terminals.writerUncertainNotice);
+// A terminal whose end is unconfirmed holds nothing there either; the run's owner_unconfirmed says it.
+it('says nothing about a terminal whose end is unconfirmed on a host that shares the copy', async () => {
+  expect(await sharedNotice('uncertain')).toBe('');
 });

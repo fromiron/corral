@@ -182,7 +182,6 @@ export async function runHarnessComparison() {
       return response.json() as Promise<T>;
     }
     await api('/projects/default/workspace', { path: repository }, 'PUT');
-    await api('/projects/default/workspace', { trusted: true }, 'PATCH');
     await api(
       '/harness/projects/default/tools',
       {

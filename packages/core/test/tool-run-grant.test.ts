@@ -11,6 +11,7 @@ import {
   type LspReport,
   type RunEvent,
   type Scheduler,
+  type SecretRequest,
   TERMINAL_EXECUTION_STATUSES,
   type ToolDescriptor,
   type ToolOutcome,
@@ -729,68 +730,6 @@ describe('allow for this conversation', () => {
     a.settle({ outcome: 'cancelled' });
   });
 
-  it('a language server launch approval cannot be allowed for the conversation and still asks each time', async () => {
-    const query = {
-      serverId: 'typescript',
-      path: 'source.ts',
-      operation: 'definition' as const,
-      position: { line: 0, character: 2 },
-    };
-    const plan: CheckPlan = {
-      purpose: 'lsp',
-      query,
-      commandId: query.serverId,
-      name: 'TypeScript server',
-      argv: ['typescript-language-server', '--stdio'],
-      timeoutMs: 10000,
-      configRevision: 1,
-      fingerprint: 'e'.repeat(64),
-      tree: 'f'.repeat(40),
-      trusted: false,
-    };
-    const runLsp = vi.fn(
-      async (): Promise<LspReport> => ({
-        serverId: query.serverId,
-        operation: query.operation,
-        configRevision: 1,
-        fingerprint: plan.fingerprint,
-        tree: plan.tree,
-        source: { path: query.path, sha256: 'b'.repeat(64), version: 1 },
-        result: { kind: 'locations' as const, locations: [] },
-        durationMs: 1,
-        truncated: false,
-      }),
-    );
-    const s = setup({ files: { planLsp: async () => plan, runLsp } });
-    const runId = s.start();
-    const writer = await s.next(0);
-    for (const round of [1, 2]) {
-      const auth = await writer.host.authorizeTool({ name: 'lsp_query', args: query });
-      if (!auth.ok) throw new Error(auth.error.message);
-      const pending = writer.host.executeTool(auth.toolCallId);
-      await vi.waitFor(() => expect(s.approvals(runId)).toHaveLength(round));
-      const approval = s.approvals(runId).at(-1)!.payload;
-      expect(approval.tool?.purpose).toBe('lsp');
-      if (round === 1)
-        expect(s.resolve(runId, approval.approvalId, 'approve', 'conversation').error?.code).toBe(
-          'SCHEMA_INVALID',
-        );
-      expect(s.resolve(runId, approval.approvalId, 'approve').status).toBe('applied');
-      expect((await pending).ok).toBe(true);
-    }
-    expect(runLsp).toHaveBeenCalledTimes(2);
-    const declined = await s.call(runId, writer, { name: 'lsp_query', args: query }, 'reject');
-    expect(
-      s
-        .events(runId)
-        .find(
-          (e) => e.type === 'tool.finished' && e.payload.toolCallId === declined.outcome.toolCallId,
-        )?.payload,
-    ).toMatchObject({ error: 'tool_refused', errorCode: 'CAPABILITY_DENIED' });
-    expect(s.reusedGrants(runId)).toHaveLength(0);
-    writer.settle({ outcome: 'cancelled' });
-  });
-
   it("a tool call waiting in another branch closes, named by its execution, when the person's rejection ends the Run", async () => {
     const s = setup({ definition: gated });
     const runId = s.start();
@@ -1122,6 +1061,18 @@ describe('allow for this conversation on a command', () => {
         error: { code: 'SCHEMA_INVALID' },
       });
     }
+    for (const slots of [
+      { renewSecretEnvVars: ['API_TOKEN'] },
+      { requiredSecretEnvVars: ['API_TOKEN'], renewSecretEnvVars: ['DEPLOY_KEY'] },
+    ])
+      expect(await writer.host.authorizeTool(command(slots))).toMatchObject({
+        ok: false,
+        error: {
+          code: 'SCHEMA_INVALID',
+          message:
+            'renewSecretEnvVars may only name variables also listed in requiredSecretEnvVars',
+        },
+      });
     expect(s.approvals(runId)).toEqual([]);
     expect(s.runCommand).not.toHaveBeenCalled();
     writer.settle({ outcome: 'cancelled' });
@@ -1170,7 +1121,7 @@ describe('allow for this conversation on a command', () => {
     writer.settle({ outcome: 'cancelled' });
   });
   it.each(['cancel', 'restart'] as const)(
-    'discards accepted but unconsumed values on %s',
+    'refuses an accepted value at spawn after %s, and only a restart forgets it',
     async (change) => {
       const s = commandSetup();
       const gate = new Gate();
@@ -1200,7 +1151,7 @@ describe('allow for this conversation on a command', () => {
       await vi.waitFor(() => expect(gate.waiting).toBe(1));
       if (change === 'cancel') s.cancel(runId, writer.input.executionId);
       else s.coordinator.closeSecretRequests();
-      expect(s.coordinator['secretValues'].size).toBe(0);
+      expect(s.coordinator['secretValues'].size).toBe(change === 'cancel' ? 1 : 0);
       gate.open();
       expect(await outcome).toMatchObject({ ok: false, error: { code: 'REVISION_CONFLICT' } });
       expect(s.events(runId).some((e) => e.type === 'secret.injected')).toBe(false);
@@ -1230,6 +1181,237 @@ describe('allow for this conversation on a command', () => {
       }
     },
   );
+
+  describe('a secret value received in the conversation', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const secretReport = {
+      operationId: 'secret_command',
+      state: 'completed' as const,
+      exitCode: 0,
+      cleanupConfirmed: true,
+    };
+    function secretSetup(
+      options: Parameters<typeof commandSetup>[0] = {
+        permissionMode: 'auto',
+        resolve: () => ({ ...harness(), permissionPolicies: [] }),
+      },
+    ) {
+      const s = commandSetup(options);
+      const taken: Record<string, string>[] = [];
+      s.runCommand.mockImplementation(async (...args) => {
+        args[5]?.();
+        const environment = args[4];
+        if (environment) {
+          taken.push(environment.take());
+          environment.injected();
+        }
+        return secretReport;
+      });
+      return { ...s, taken };
+    }
+    type SecretSetup = ReturnType<typeof secretSetup>;
+    const answer = (
+      s: SecretSetup,
+      runId: string,
+      request: SecretRequest,
+      values?: Record<string, string>,
+    ) =>
+      s.coordinator.submitSecretResponse(runId, {
+        commandId: `answer_${request.requestId}`,
+        requestId: request.requestId,
+        expectedRevision: request.revision,
+        ...(values ? { decision: 'provide' as const, values } : { decision: 'decline' as const }),
+      });
+    const injected = (s: SecretSetup, runId: string) =>
+      s.events(runId).flatMap((event) => (event.type === 'secret.injected' ? [event.payload] : []));
+    const finished = async (s: SecretSetup, runId: string, execution: Started) => {
+      await s.finish(execution);
+      await vi.waitFor(() =>
+        expect(s.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+      );
+    };
+    const provided = async (s: SecretSetup, runId: string, execution: Started) => {
+      const asked = await s.ask(
+        runId,
+        execution,
+        command({ requiredSecretEnvVars: ['API_TOKEN'] }),
+      );
+      const request = asked.approval.secretRequest!;
+      expect((await answer(s, runId, request, { API_TOKEN: 'kept-value' })).status).toBe(
+        'accepted',
+      );
+      expect((await asked.outcome).ok).toBe(true);
+      return request;
+    };
+
+    it.each(['run', 'conversation'] as const)(
+      'passes it to the next command of the same %s without a card',
+      async (where) => {
+        const s = secretSetup();
+        const runId = s.start();
+        const writer = await s.next(0);
+        const request = await provided(s, runId, writer);
+        let target = runId;
+        let execution = writer;
+        if (where === 'conversation') {
+          await finished(s, runId, writer);
+          target = s.start('start_two');
+          execution = await s.next(1);
+        }
+        s.clock.advance(300001);
+        const second = await s.call(
+          target,
+          execution,
+          command({ command: 'npm run deploy', requiredSecretEnvVars: ['API_TOKEN'] }),
+        );
+        expect(second.outcome.ok).toBe(true);
+        expect(s.taken).toEqual([{ API_TOKEN: 'kept-value' }, { API_TOKEN: 'kept-value' }]);
+        expect(injected(s, target).at(-1)).toEqual({
+          envSlots: ['API_TOKEN'],
+          outcome: 'provided',
+          injected: true,
+        });
+        expect(
+          s.coordinator.getSnapshot(runId).projection.approvals[request.requestId]?.secretResponse,
+        ).toEqual({
+          requestId: request.requestId,
+          envSlots: ['API_TOKEN'],
+          outcome: 'provided',
+          injected: true,
+        });
+        execution.settle({ outcome: 'cancelled' });
+      },
+    );
+
+    it('asks only for the variables the conversation has not received', async () => {
+      const s = secretSetup();
+      const runId = s.start();
+      const writer = await s.next(0);
+      await provided(s, runId, writer);
+      const both = await s.ask(
+        runId,
+        writer,
+        command({ command: 'npm run deploy', requiredSecretEnvVars: ['API_TOKEN', 'DEPLOY_KEY'] }),
+      );
+      const request = both.approval.secretRequest!;
+      expect(request.envSlots).toEqual(['DEPLOY_KEY']);
+      expect((await answer(s, runId, request, { DEPLOY_KEY: 'new-value' })).status).toBe(
+        'accepted',
+      );
+      expect((await both.outcome).ok).toBe(true);
+      expect(s.taken.at(-1)).toEqual({ API_TOKEN: 'kept-value', DEPLOY_KEY: 'new-value' });
+      expect(injected(s, runId).at(-1)).toEqual({
+        requestId: request.requestId,
+        envSlots: ['API_TOKEN', 'DEPLOY_KEY'],
+        outcome: 'provided',
+        injected: true,
+      });
+      expect(
+        s.coordinator.getSnapshot(runId).projection.approvals[request.requestId]?.secretResponse,
+      ).toEqual({
+        requestId: request.requestId,
+        envSlots: ['DEPLOY_KEY'],
+        outcome: 'provided',
+        injected: true,
+      });
+      writer.settle({ outcome: 'cancelled' });
+    });
+
+    it('asks again for a kept variable the agent renews, and the new value replaces it', async () => {
+      const s = secretSetup();
+      const runId = s.start();
+      const writer = await s.next(0);
+      const slots = ['API_TOKEN', 'DEPLOY_KEY'];
+      const first = await s.ask(runId, writer, command({ requiredSecretEnvVars: slots }));
+      expect(
+        (
+          await answer(s, runId, first.approval.secretRequest!, {
+            API_TOKEN: 'mistyped-value',
+            DEPLOY_KEY: 'deploy-value',
+          })
+        ).status,
+      ).toBe('accepted');
+      expect((await first.outcome).ok).toBe(true);
+      s.clock.advance(DAY - 1000);
+      const renewed = await s.ask(
+        runId,
+        writer,
+        command({ requiredSecretEnvVars: slots, renewSecretEnvVars: ['API_TOKEN'] }),
+      );
+      const request = renewed.approval.secretRequest!;
+      expect(request.envSlots).toEqual(['API_TOKEN']);
+      expect((await answer(s, runId, request, { API_TOKEN: 'right-value' })).status).toBe(
+        'accepted',
+      );
+      expect((await renewed.outcome).ok).toBe(true);
+      s.clock.advance(1000);
+      const later = await s.call(
+        runId,
+        writer,
+        command({ command: 'npm run deploy', requiredSecretEnvVars: ['API_TOKEN'] }),
+      );
+      expect(later.newApprovals).toBe(0);
+      expect(later.outcome.ok).toBe(true);
+      expect(s.taken).toEqual([
+        { API_TOKEN: 'mistyped-value', DEPLOY_KEY: 'deploy-value' },
+        { API_TOKEN: 'right-value', DEPLOY_KEY: 'deploy-value' },
+        { API_TOKEN: 'right-value' },
+      ]);
+      const expired = await s.ask(runId, writer, command({ requiredSecretEnvVars: slots }));
+      expect(expired.approval.secretRequest!.envSlots).toEqual(['DEPLOY_KEY']);
+      writer.settle({ outcome: 'cancelled' });
+    });
+
+    it("still follows the person's ask rule for a command whose values are kept", async () => {
+      const s = secretSetup({});
+      const runId = s.start();
+      const writer = await s.next(0);
+      await provided(s, runId, writer);
+      const second = await s.call(
+        runId,
+        writer,
+        command({ command: 'npm run deploy', requiredSecretEnvVars: ['API_TOKEN'] }),
+        'once',
+      );
+      expect(second.newApprovals).toBe(1);
+      const approval = s.approvals(runId).at(-1)!.payload;
+      expect(approval.tool?.purpose).toBe('tool');
+      expect(approval.secretRequest).toBeUndefined();
+      expect(second.outcome.ok).toBe(true);
+      expect(s.taken.at(-1)).toEqual({ API_TOKEN: 'kept-value' });
+      writer.settle({ outcome: 'cancelled' });
+    });
+
+    it('keeps it for 24 hours and only in its own conversation', async () => {
+      const s = secretSetup();
+      const first = s.start('first');
+      const writer = await s.next(0);
+      await provided(s, first, writer);
+      await finished(s, first, writer);
+      const other = s.start('other', 'session_two');
+      const elsewhere = await s.next(1);
+      const there = await s.ask(
+        other,
+        elsewhere,
+        command({ requiredSecretEnvVars: ['API_TOKEN'] }),
+      );
+      expect(there.approval.secretRequest!.envSlots).toEqual(['API_TOKEN']);
+      await answer(s, other, there.approval.secretRequest!);
+      expect((await there.outcome).ok).toBe(false);
+      await finished(s, other, elsewhere);
+      s.clock.advance(DAY - 1);
+      const later = s.start('later');
+      const next = await s.next(2);
+      expect(
+        (await s.call(later, next, command({ requiredSecretEnvVars: ['API_TOKEN'] }))).outcome.ok,
+      ).toBe(true);
+      s.clock.advance(1);
+      const expired = await s.ask(later, next, command({ requiredSecretEnvVars: ['API_TOKEN'] }));
+      expect(expired.approval.secretRequest!.envSlots).toEqual(['API_TOKEN']);
+      expect(s.taken).toEqual([{ API_TOKEN: 'kept-value' }, { API_TOKEN: 'kept-value' }]);
+      next.settle({ outcome: 'cancelled' });
+    });
+  });
 
   it('the same command after the Run edited files passes on the grant, launched on its own exact plan', async () => {
     const s = commandSetup();

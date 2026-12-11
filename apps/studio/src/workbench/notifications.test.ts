@@ -39,9 +39,6 @@ it('a live notification opens its exact run or review, never the latest run', as
   const writes = { ...decision, kind: 'uncertain_write' as const, runId: null, detail: '2' };
   source.inbox.mockResolvedValue([writes]);
   expect(await notificationDestination(writes, source)).toBe('/sessions/session_a/review');
-  const queued = { ...decision, kind: 'queued' as const, runId: null, detail: null };
-  source.inbox.mockResolvedValue([queued]);
-  expect(await notificationDestination(queued, source)).toBe('/sessions/session_a');
 });
 
 it('deleted, archived, resolved or mismatched notification targets cannot navigate', async () => {

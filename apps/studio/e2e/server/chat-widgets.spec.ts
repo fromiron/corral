@@ -183,8 +183,10 @@ test('live plans, context, manual collapse and an answer use the primary session
     await expect(bar.getByRole('link')).toHaveCount(0);
     // The run's record opens from its turn, not from the top bar.
     await page.getByTestId('turn-run').last().click();
-    await expect(page).toHaveURL(new RegExp(`run=${current(corral).runId}`));
-    await expect(page.getByTestId('run-work-flow')).toBeVisible();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get('run'))
+      .toBe(current(corral).runId);
+    await expect(page.getByTestId('run-summary')).toBeVisible();
     await closePanel(page);
     // A new plan is one line: its count and current step. The person expands it.
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -401,18 +403,28 @@ test.describe('serialized provider context', () => {
   });
 });
 
-test('inspecting the current result preserves the draft while a newer result replaces only its body', async ({
+test('a newer result leaves the earlier result open and preserves the draft', async ({
   page,
   corral,
 }) => {
   await session(page, corral);
   corral.fake?.answerWith('Earlier result.');
   await send(page, 'Write the earlier result.');
-  await expect(page.getByTestId('chat-result')).toContainText('Earlier result.');
+  const earlierAnswer = page.getByTestId('chat-result').filter({ hasText: 'Earlier result.' });
+  await expect(earlierAnswer).toBeVisible();
   await expect.poll(() => current(corral).projection.status).toBe('succeeded');
-  const earlierRunId = current(corral).runId;
-  const earlierResultId = current(corral).projection.output?.artifactVersionIds[0];
+  const earlier = current(corral);
+  const earlierRunId = earlier.runId;
+  const earlierResultId = earlier.projection.output?.artifactVersionIds[0];
   if (!earlierResultId) throw new Error('The first completed run must have a final result');
+  const earlierLink = page
+    .getByTestId('chat-timeline')
+    .getByRole('link', { name: 'Open in Results', exact: true })
+    .and(page.locator(`[href*="result=${encodeURIComponent(earlierResultId)}"]`));
+  const earlierBody = corral.server.coordinator.getArtifactText(earlierRunId, earlierResultId);
+  expect(earlierBody).toContain('Earlier result.');
+  const earlierAuthor = earlier.projection.artifacts[earlierResultId]?.authorExecutionId;
+  expect(earlierAuthor).toBeTruthy();
   const next = gate();
   corral.fake?.setResponses([
     () => updatePlan(corral, 0),
@@ -429,12 +441,9 @@ test('inspecting the current result preserves the draft while a newer result rep
     expect(activeRunId).not.toBe(earlierRunId);
     await requestBox(page).fill('Do not replace this draft.');
 
-    await page
-      .getByTestId('chat-timeline')
-      .getByRole('link', { name: 'Open in Results', exact: true })
-      .first()
-      .click();
+    await earlierLink.click();
     await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
+    await expect(page).toHaveURL(new RegExp(`result=${earlierResultId}`));
     await expect(page.getByTestId('result-body')).toContainText('Earlier result.');
     // The run record shows the earlier run; the conversation's bar keeps the active run's plan
     // (chat-widgets-contract.md 3.1).
@@ -444,46 +453,41 @@ test('inspecting the current result preserves the draft while a newer result rep
     await expect(toggle).toHaveText('Plan 0/7');
     await expect(requestBox(page)).toHaveValue('Do not replace this draft.');
     expect(current(corral).runId).toBe(activeRunId);
-    await page
-      .getByTestId('chat-timeline')
-      .getByRole('link', { name: 'Open in Results', exact: true })
-      .first()
-      .click();
+    await earlierLink.click();
     await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
+    await expect(page).toHaveURL(new RegExp(`result=${earlierResultId}`));
     await expect(page.getByTestId('result-body')).toContainText('Earlier result.');
 
     next.release();
     await expect.poll(() => current(corral).projection.status).toBe('succeeded');
     // Ended, the run that was active is the last run, and the bar still reads its plan.
     await expect(toggle).toHaveText(/^Plan \d+\/7$/);
-    // A new successful result replaces the old artifact body, not its relation metadata or chat answer.
-    await expect
-      .poll(
-        () =>
-          corral.server.coordinator.getSnapshot(earlierRunId).projection.artifacts[earlierResultId]
-            ?.bodyAvailable,
-      )
-      .toBe(false);
-    expect(corral.server.coordinator.getArtifactText(earlierRunId, earlierResultId)).toBeNull();
-    expect(
-      corral.server.coordinator.getSnapshot(earlierRunId).projection.artifacts[earlierResultId]
-        ?.authorExecutionId,
-    ).toBeTruthy();
-    await expect(page.getByTestId('result-body')).toHaveCount(0);
-    await expect(page.getByTestId('run-results').getByRole('alert')).toContainText(
-      'This result could not be loaded.',
+    const laterAnswer = page
+      .getByTestId('chat-result')
+      .filter({ hasText: 'The next version is available.' });
+    await expect(laterAnswer).toBeVisible();
+
+    const retained =
+      corral.server.coordinator.getSnapshot(earlierRunId).projection.artifacts[earlierResultId];
+    expect(retained?.authorExecutionId).toBe(earlierAuthor);
+    expect(corral.server.coordinator.getArtifactText(earlierRunId, earlierResultId)).toBe(
+      earlierBody,
     );
-    await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
-    expect(current(corral).runId).toBe(activeRunId);
     expect(corral.server.coordinator.getConversationTurn(earlierRunId)?.answer).toContain(
       'Earlier result.',
     );
+    expect(current(corral).runId).toBe(activeRunId);
+    await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
+    await expect(page).toHaveURL(new RegExp(`result=${earlierResultId}`));
+    await expect(page.getByTestId('result-body')).toHaveText('Earlier result.');
     await closePanel(page);
-    const earlierAnswer = page.getByTestId('chat-result').filter({ hasText: 'Earlier result.' });
     await expect(earlierAnswer).toBeVisible();
-    await expect(
-      earlierAnswer.getByRole('link', { name: 'Open in Results', exact: true }),
-    ).toHaveCount(0);
+    await expect(requestBox(page)).toHaveValue('Do not replace this draft.');
+
+    await earlierLink.click();
+    await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(earlierRunId);
+    await expect(page).toHaveURL(new RegExp(`result=${earlierResultId}`));
+    await expect(page.getByTestId('result-body')).toHaveText('Earlier result.');
     await expect(requestBox(page)).toHaveValue('Do not replace this draft.');
     expect(corral.errors).toEqual([]);
   } finally {

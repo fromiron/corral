@@ -15,7 +15,6 @@ const plan: CheckPlan = {
   configRevision: 2,
   fingerprint: 'a'.repeat(64),
   tree: 'b'.repeat(40),
-  trusted: false,
 };
 function setup(text: string | null, purpose?: 'check' | 'lsp') {
   const resolveApproval = vi.fn(async () => ({ status: 'applied' }) as Receipt);

@@ -55,7 +55,6 @@ test('a completed run explains failed file steps and opens their reasons', async
   git('add', '.');
   git('commit', '-qm', 'Fixture');
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({
     projectId: 'default',
     title: 'Failure context',
@@ -92,6 +91,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(step.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // The run record keeps the same reasons on the execution that failed.
   await openPanelTab(page, 'Runs');
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   await page
     .getByTestId('run-monitor')
     .getByRole('tablist', { name: 'Run views', exact: true })
@@ -217,8 +217,8 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   await expect(results.getByRole('option').first()).toContainText('Run #2');
   const names = await results.getByRole('option').allTextContents();
   expect(new Set(names).size).toBe(names.length);
-  // Only the current result body is offered; older relation metadata is retained
-  // for history without presenting a reference whose body has been released.
+  // A finished run keeps its final and step results until its session is deleted
+  // (api-contract.md, 산출물 본문 수명): both runs' results are offered, each once.
   const latest = corral.server.coordinator.listRuns()[0];
   assert(latest);
   const current = corral.server.coordinator.getSnapshot(latest.runId).projection;
@@ -229,27 +229,32 @@ test('a past run’s usage reads in its Run info while the conversation keeps th
   const result = current.artifacts[latestId];
   assert(result);
   expect(current.executionOrder).toContain(result.authorExecutionId);
-  // A finished run keeps its final and step results (api-contract.md, 산출물 본문 수명): the
-  // conversation's final reply and its helper's notes are both offered, each once.
-  const kept = Object.values(current.artifacts).filter(
-    (artifact) => artifact.bodyAvailable !== false,
+  const kept = (
+    [
+      ['Run #2', current],
+      ['Run #1', projection],
+    ] as const
+  ).flatMap(([run, record]) =>
+    Object.values(record.artifacts)
+      .filter((artifact) => artifact.bodyAvailable !== false)
+      .map((artifact) => ({ run, artifact })),
   );
-  expect(kept.length).toBeGreaterThan(0);
+  expect(kept.filter((item) => item.run === 'Run #1').length).toBeGreaterThan(0);
   await expect(results.getByRole('option')).toHaveCount(kept.length);
-  for (const artifact of kept)
+  for (const { run, artifact } of kept)
     await expect(
-      results.getByRole('option').filter({ hasText: `${artifact.name} v${artifact.version} · ` }),
+      results
+        .getByRole('option')
+        .filter({ hasText: `${artifact.name} v${artifact.version} · ${run} · ` }),
     ).toHaveCount(1);
   const option = results
     .getByRole('option')
-    .filter({ hasText: `${result.name} v${result.version} · ` });
-  await expect(option).toContainText('Run #2');
+    .filter({ hasText: `${result.name} v${result.version} · Run #2 · ` });
   await expect(option).toContainText(
     `execution ${current.executionOrder.indexOf(result.authorExecutionId) + 1}`,
   );
-  expect(projection.artifacts[previousId]?.bodyAvailable).toBe(false);
+  expect(projection.artifacts[previousId]?.bodyAvailable).not.toBe(false);
   expect(projection.artifacts[previousId]?.authorExecutionId).toBeTruthy();
-  await expect(results.getByRole('option').filter({ hasText: 'Run #1' })).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
 
@@ -294,7 +299,7 @@ async function finishedRun(page: Page, corral: { open(path?: string): Promise<vo
   await corral.open(`/runs/${runId}`);
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('run-work-flow')).toBeVisible();
+  await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   await openResult(page);
 }
 

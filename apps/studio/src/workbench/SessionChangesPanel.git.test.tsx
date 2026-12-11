@@ -162,7 +162,7 @@ it.each(['tab', 'panel'] as const)(
       workspaceId: 'host',
       workspaces: {
         worktree: async () => ({ missing: false, copyGeneration: 1 }),
-        binding: async () => ({ trusted: true }),
+        binding: async () => ({ missing: false }),
         gitStatus: async () => status,
         gitChange,
         proposeCommitMessage: proposal,

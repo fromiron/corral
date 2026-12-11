@@ -70,7 +70,6 @@ it('reviews package declarations, registers MCP disabled and preserves provenanc
       return result;
     };
     await call('/projects/default/workspace', { path: repository }, 'PUT');
-    await call('/projects/default/workspace', { trusted: true }, 'PATCH');
     const review = await call('/harness/packages/review', { kind: 'local', source });
     expect(review.manifest.requestedCapabilities).toEqual(['read_document']);
     const resource = await call('/harness/resources', { reviewId: review.reviewId });

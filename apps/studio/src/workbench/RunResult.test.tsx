@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
 import type { RunIntegrationRevert, RunResultBundle } from '@corral/contracts';
+import type { RunSummary, WorkSession } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
 import { CHECKS_CHANGED } from './workspaceEvents.ts';
@@ -49,10 +51,12 @@ function server(bundle: () => Promise<RunResultBundle>) {
 function Ended({
   onOpenBrief,
   onOpenPanel,
+  onOpenChanges,
   held,
 }: {
-  onOpenBrief: () => void;
+  onOpenBrief: (criterion?: number) => void;
   onOpenPanel: (panel: 'checks' | 'changes') => void;
+  onOpenChanges: (review: ReviewSearch) => void;
   held: boolean;
 }) {
   const result = useRunResult('session', 'run_2', 'succeeded');
@@ -66,6 +70,7 @@ function Ended({
         runNumber={() => 2}
         onOpenBrief={onOpenBrief}
         onOpenPanel={onOpenPanel}
+        onOpenChanges={onOpenChanges}
       />
     </div>
   );
@@ -74,10 +79,15 @@ function Ended({
 async function mount(
   workspaces: ReturnType<typeof server>,
   onOpenBrief = vi.fn(),
-  { held = false, onOpenPanel = vi.fn() } = {},
+  {
+    held = false,
+    onOpenPanel = vi.fn(),
+    onOpenChanges = vi.fn(),
+    services = {} as Record<string, unknown>,
+  } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  fixture.services = { workspaces };
+  fixture.services = { workspaces, ...services };
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -86,10 +96,17 @@ async function mount(
     container.remove();
   });
   await act(async () =>
-    root.render(<Ended onOpenBrief={onOpenBrief} onOpenPanel={onOpenPanel} held={held} />),
+    root.render(
+      <Ended
+        onOpenBrief={onOpenBrief}
+        onOpenPanel={onOpenPanel}
+        onOpenChanges={onOpenChanges}
+        held={held}
+      />,
+    ),
   );
   await act(async () => {});
-  return { container, onOpenBrief, onOpenPanel };
+  return { container, onOpenBrief, onOpenPanel, onOpenChanges };
 }
 
 const countsFiles = (view: HTMLElement) =>
@@ -100,6 +117,9 @@ const open = async (view: HTMLElement) => {
   await act(async () => line(view)?.click());
   await act(async () => {});
 };
+const fileRows = (view: HTMLElement) => [
+  ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
+];
 
 it('says a finished run’s result in one line and reads no plan until the person opens it', async () => {
   const workspaces = server(async () =>
@@ -129,7 +149,7 @@ it('says a finished run’s result in one line and reads no plan until the perso
       },
     }),
   );
-  const { container, onOpenBrief } = await mount(workspaces);
+  const { container, onOpenBrief, onOpenChanges } = await mount(workspaces);
   expect(line(container)?.textContent).toBe(
     'Workbench.changeCount{"count":2}+42 −7·RunResult.checks.fail{"count":1}·Criteria.last{"verdict":"Artifact.verdict.revise"}',
   );
@@ -140,11 +160,19 @@ it('says a finished run’s result in one line and reads no plan until the perso
 
   await open(container);
   expect(line(container)?.getAttribute('aria-expanded')).toBe('true');
-  const files = [...container.querySelectorAll('[data-testid="run-result-files"] a')];
-  expect(files.map((file) => file.getAttribute('href'))).toEqual([
-    '/sessions/$sessionId/review?scope=run&runId=run_2&file=src%2Fnotes%2Fsummary.md',
-    '/sessions/$sessionId/review?scope=run&runId=run_2&file=src%2Fapp.ts',
+  expect(fileRows(container).map((file) => file.dataset.reviewFile)).toEqual([
+    'src/notes/summary.md',
+    'src/app.ts',
   ]);
+  expect(fileRows(container)[1]?.textContent).toContain(
+    'src/app.ts · Files.status.modified · +30 −7 · Files.provenance.managed_agent',
+  );
+  await act(async () => fileRows(container)[1]?.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith({
+    scope: 'run',
+    runId: 'run_2',
+    file: 'src/app.ts',
+  });
   expect(
     [...container.querySelectorAll('[data-testid="run-result-checks"] li')].map(
       (check) => check.textContent,
@@ -159,7 +187,22 @@ it('says a finished run’s result in one line and reads no plan until the perso
   await act(async () =>
     container.querySelector<HTMLElement>('[data-testid="run-result-brief"]')?.click(),
   );
-  expect(onOpenBrief).toHaveBeenCalledOnce();
+  expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith();
+  await act(async () =>
+    container
+      .querySelector<HTMLElement>('[data-testid="run-result-criteria"] button[data-criterion="1"]')
+      ?.click(),
+  );
+  expect(onOpenBrief).toHaveBeenLastCalledWith(1);
+});
+
+it('says on the result line that the run wrote beside an owner or write whose end is unconfirmed', async () => {
+  const { container } = await mount(server(async () => resultBundle({ ownerUnconfirmed: true })));
+  expect(line(container)?.textContent).toBe(
+    'Workbench.changeCount{"count":2}+42 −7·RunResult.ownerUnconfirmed·Sessions.notChecked',
+  );
+  const settled = await mount(server(async () => resultBundle()));
+  expect(line(settled.container)?.textContent).not.toContain('RunResult.ownerUnconfirmed');
 });
 
 it('draws nothing for a run that had no folder and left no record', async () => {
@@ -189,37 +232,57 @@ it('says a failed read once and reads again on Try again', async () => {
   expect(line(container)).not.toBeNull();
 });
 
-it('lists what a direct-folder run’s commands were seen to change, and offers no apply', async () => {
+it('reads a direct-folder run from its commands’ snapshots like any run, sets writes outside them apart, and offers no apply', async () => {
   const workspaces = server(async () =>
     resultBundle({
       source: 'direct',
       changes: {
-        kind: 'direct_commands',
-        files: [
-          { path: 'made.txt', before: null, after: { mode: '100644', oid: 'a'.repeat(40) } },
-          {
-            path: 'gone.txt',
-            before: { mode: '100644', oid: 'b'.repeat(40) },
-            after: null,
-          },
-        ],
-        incomplete: true,
+        ...(resultBundle().changes as Extract<RunResultBundle['changes'], { kind: 'snapshot' }>),
+        partial: [{ path: 'notes/late.md', at: 'after_last_command', hash: 'c'.repeat(40) }],
       },
     }),
   );
-  const { container } = await mount(workspaces);
-  expect(line(container)?.textContent).toBe('Workbench.changeCount{"count":2}·Sessions.notChecked');
-  expect(countsFiles(container)).toBe('false');
+  const { container, onOpenChanges } = await mount(workspaces);
+  expect(line(container)?.textContent).toBe(
+    'Workbench.changeCount{"count":2}+42 −7·Sessions.notChecked',
+  );
+  expect(countsFiles(container)).toBe('true');
   await open(container);
-  expect(
-    [...container.querySelectorAll('[data-testid="run-result-files"] li')].map(
-      (file) => file.textContent,
-    ),
-  ).toEqual(['AFiles.status.addedmade.txt', 'DFiles.status.deletedgone.txt']);
-  expect(container.querySelector('[data-testid="run-result-files"] a')).toBeNull();
-  expect(container.textContent).toContain('RunResult.direct RunResult.incomplete');
+  expect(fileRows(container).map((file) => file.dataset.reviewFile)).toEqual([
+    'src/notes/summary.md',
+    'src/app.ts',
+  ]);
+  await act(async () => fileRows(container)[0]?.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith({
+    scope: 'run',
+    runId: 'run_2',
+    file: 'src/notes/summary.md',
+  });
+  expect(container.querySelector('[data-testid="run-result-partial"]')?.textContent).toBe(
+    'DirectSnapshot.outsidenotes/late.md',
+  );
+  expect(container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-apply"]')).toBeNull();
   expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it('says in one line why a direct-folder run has no snapshot', async () => {
+  const workspaces = server(async () =>
+    resultBundle({ source: 'direct', changes: { kind: 'unavailable', reason: 'capture_limit' } }),
+  );
+  const { container } = await mount(workspaces);
+  expect(line(container)?.textContent).toBe('RunResult.unread·Sessions.notChecked');
+  await open(container);
+  expect(container.textContent).toContain(
+    'DirectSnapshot.noSnapshot{"reason":"DirectSnapshot.reason.capture_limit"}',
+  );
+  expect(container.querySelector('[data-testid="run-result-files"]')).toBeNull();
+  const noCommand = await mount(
+    server(async () =>
+      resultBundle({ source: 'direct', changes: { kind: 'unavailable', reason: 'no_command' } }),
+    ),
+  );
+  expect(noCommand.container.textContent).toBe('');
 });
 
 it('offers no apply to the original from a PR review worktree, and says so', async () => {
@@ -291,7 +354,7 @@ it('keeps a long list of files to the first eight until asked for the rest', asy
     ),
   );
   await open(container);
-  const rows = () => container.querySelectorAll('[data-testid="run-result-files"] li').length;
+  const rows = () => fileRows(container).length;
   expect(rows()).toBe(8);
   const more = [...container.querySelectorAll('button')].find((button) =>
     button.textContent?.includes('RunResult.more{"count":3}'),
@@ -491,4 +554,122 @@ it('draws a line for a run without a folder when the conversation’s review nee
   expect(
     waiting.container.querySelector('[data-testid="run-result-conversation"]')?.textContent,
   ).toBe('RunResult.pullRequest.review{"number":3}');
+});
+
+const ended = (runId: string, sessionId: string, startedAt: string, more = {}): RunSummary => ({
+  runId,
+  status: 'succeeded',
+  corralId: 'team',
+  projectId: 'project',
+  sessionId,
+  startedAt,
+  ...more,
+});
+const conversation = (sessionId: string, title: string, requests: [string, string][]) =>
+  ({
+    sessionId,
+    projectId: 'project',
+    title,
+    entries: requests.map(([runId, text]) => ({ runId, text, intent: 'request' })),
+  }) as unknown as WorkSession;
+
+it('compares with another run of the project from a menu grouped by conversation, without leaving the conversation', async () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const listSessions = vi.fn(async () => [
+    conversation('session', 'Notes', [
+      ['run_1', 'Draft the notes'],
+      ['run_2', 'Shorten them'],
+    ]),
+    conversation('session_b', 'Second try', [['run_9', 'Draft the notes again']]),
+  ]);
+  const listRuns = vi.fn(async () => [
+    ended('run_live', 'session', '2026-11-10T04:00:00Z', { status: 'running' }),
+    ended('run_2', 'session', '2026-11-10T02:00:00Z'),
+    ended('run_1', 'session', '2026-11-10T01:00:00Z'),
+    ended('run_9', 'session_b', '2026-11-10T03:00:00Z'),
+    ended('run_far', 'session_far', '2026-11-10T03:30:00Z', { projectId: 'elsewhere' }),
+  ]);
+  const { container, onOpenChanges } = await mount(
+    server(async () => resultBundle()),
+    vi.fn(),
+    {
+      services: {
+        transport: { listRuns },
+        repository: { listSessions, getSession: async () => conversation('session', 'Notes', []) },
+      },
+    },
+  );
+  const compare = () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="run-result-compare"]');
+  expect(compare()).toBeNull();
+  await open(container);
+  expect(compare()?.textContent).toBe('ReviewScope.compareOther');
+  expect(listRuns).not.toHaveBeenCalled();
+  await act(async () => compare()?.click());
+  await act(async () => {});
+  expect(listSessions).toHaveBeenCalledExactlyOnceWith('project');
+  const groups = [...document.querySelectorAll('[role="menu"] [data-slot="menu-group"]')].map(
+    (group) => [
+      group.querySelector('[data-slot="menu-label"]')?.textContent,
+      [...group.querySelectorAll('[role="menuitem"]')].map((item) =>
+        item.getAttribute('aria-label'),
+      ),
+    ],
+  );
+  expect(groups).toEqual([
+    ['Notes', ['Sessions.runNumber{"number":1} · Draft the notes']],
+    ['Second try', ['Sessions.runNumber{"number":1} · Draft the notes again']],
+  ]);
+  const other = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    item.textContent?.includes('Draft the notes again'),
+  );
+  await act(async () => other?.click());
+  expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith({
+    scope: 'runs',
+    runId: 'run_2',
+    otherRunId: 'run_9',
+  });
+});
+
+it('lists the automatic checks still waiting or left out beside the ones with a verdict', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [bundleCheck('lint', 'pass')],
+        checkQueue: [
+          { commandId: 'command_lint', name: 'lint', state: 'waiting', reason: null, attempts: 1 },
+          {
+            commandId: 'command_unit',
+            name: 'unit',
+            state: 'waiting',
+            reason: 'run_live',
+            attempts: 0,
+          },
+          { commandId: 'command_e2e', name: 'e2e', state: 'running', reason: null, attempts: 1 },
+          {
+            commandId: 'command_types',
+            name: 'types',
+            state: 'skipped',
+            reason: 'untrusted_content',
+            attempts: 0,
+          },
+        ],
+      }),
+    ),
+  );
+  await open(container);
+  expect(
+    [...container.querySelectorAll('[data-testid="run-result-checks"] li')].map(
+      (check) => check.textContent,
+    ),
+  ).toEqual([
+    'lintRunResult.tone.pass',
+    'unitRunResult.tone.waiting',
+    'e2eRunResult.tone.running',
+    'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',
+  ]);
 });

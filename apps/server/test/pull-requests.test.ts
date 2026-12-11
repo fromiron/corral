@@ -1,15 +1,22 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  DEFAULT_PR_BODY_SETTINGS,
+  PR_BLOCK_END,
+  PR_BLOCK_START,
+  type PrBlockInput,
+} from '@corral/contracts';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type RecordedChecks, recordedTesting } from '../src/pull-requests/evidence.ts';
 import { type GhResult, parseGitHubRemote } from '../src/pull-requests/gh.ts';
 import {
   type PullRequestDeps,
   type PullRequestDraftInput,
-  type PullRequestEvidence,
   PullRequestService,
 } from '../src/pull-requests/service.ts';
 import { PullRequestWatcher, readWatchedPullRequest } from '../src/pull-requests/watch.ts';
@@ -52,6 +59,11 @@ function fixture(
     left?: PullRequestDeps['left'];
     ancestorsOf?: PullRequestDeps['ancestorsOf'];
     watched?: PullRequestDeps['watched'];
+    blockInput?: PullRequestDeps['blockInput'];
+    bodySettings?: PullRequestDeps['bodySettings'];
+    recordOpened?: PullRequestDeps['recordOpened'];
+    projectOf?: PullRequestDeps['projectOf'];
+    remoteHead?: boolean;
   } = {},
 ) {
   const root = temp();
@@ -105,6 +117,8 @@ function fixture(
     }
     if (args[0] === 'repo' && args[1] === 'view')
       return { code: 0, stdout: JSON.stringify({ defaultBranchRef: { name: 'main' } }) };
+    if (options.remoteHead && args[0] === 'api' && args.at(-1) === '.sha')
+      return { code: 0, stdout: `${git(copy, 'rev-parse', 'HEAD')}\n` };
     return { code: 1, stdout: '' };
   };
   const dataDir = temp();
@@ -112,7 +126,7 @@ function fixture(
     async (
       _input: PullRequestDraftInput,
       _context: { signal: AbortSignal; operationId: string; sessionId: string },
-    ) => null as { title: string; body: string } | null,
+    ) => null as { title: string; body: string; model?: string } | null,
   );
   const deps: PullRequestDeps = {
     copyOf: (sessionId) => {
@@ -126,6 +140,10 @@ function fixture(
     ...(options.parentOf ? { parentOf: options.parentOf } : {}),
     ...(options.left ? { left: options.left } : {}),
     ...(options.watched ? { watched: options.watched } : {}),
+    ...(options.blockInput ? { blockInput: options.blockInput } : {}),
+    ...(options.bodySettings ? { bodySettings: options.bodySettings } : {}),
+    ...(options.recordOpened ? { recordOpened: options.recordOpened } : {}),
+    ...(options.projectOf ? { projectOf: options.projectOf } : {}),
     now: () => OBSERVED_AT,
     gh: async (args) => {
       const bodyFile = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : null;
@@ -160,6 +178,27 @@ function fixture(
 }
 
 const BRANCH = 'corral/login-fix-abc123';
+
+const pendingBlock = (head: string) =>
+  [PR_BLOCK_START, `Corral evidence pending · head ${head.slice(0, 7)}`, PR_BLOCK_END].join('\n');
+const digestOf = (text: string) => createHash('sha256').update(text).digest('hex');
+const blockIn = (body: string) =>
+  body.slice(body.indexOf(PR_BLOCK_START), body.indexOf(PR_BLOCK_END) + PR_BLOCK_END.length);
+const storedInput = (tree: string, over: Partial<PrBlockInput> = {}): PrBlockInput => ({
+  v: 1,
+  asOf: '2026-12-07T09:00:00.000Z',
+  testing: {
+    state: 'ready',
+    value: { tree, checks: [{ label: 'typecheck', verdict: 'passed', elsewhere: null }] },
+  },
+  proofBrief: { state: 'missing', reason: 'not_recorded' },
+  attempt: { state: 'missing', reason: 'no_group' },
+  files: { state: 'missing', reason: 'not_recorded' },
+  claims: { state: 'missing', reason: 'not_reported' },
+  howItRan: { state: 'missing', reason: 'not_recorded' },
+  summaryOrigin: null,
+  ...over,
+});
 const PARENT = 'corral/parent-def456';
 
 /** An open PR as the repository-wide list names it: same repository unless a fork owner is given. */
@@ -822,7 +861,9 @@ describe('the base of a sub-session PR', () => {
       head: { branch: BRANCH, commit: own },
       inheritedFromParent: { commits: 0, forkCommit: fork.forkCommit },
     });
-    expect(intoParent.body).toBe('## Summary\n\n- Sub-session own\n\n## Testing\n\nNot run');
+    expect(intoParent.body).toBe(
+      `## Summary\n\n- Sub-session own\n\n${pendingBlock(intoParent.head.commit)}`,
+    );
     const input = f.drafter.mock.calls.at(-1)?.[0];
     expect(input?.base).toBe(PARENT);
     expect(input?.diff).toContain('own.txt');
@@ -951,7 +992,7 @@ describe('the base of a sub-session PR', () => {
       inheritedFromParent: { commits: null },
     });
     expect(unpinned.body).toBe(
-      `## Summary\n\nThe comparison with ${PARENT} is not available in this copy, so no commits or changes are listed.\n\n## Testing\n\nNot run`,
+      `## Summary\n\nThe comparison with ${PARENT} is not available in this copy, so no commits or changes are listed.\n\n${pendingBlock(unpinned.head.commit)}`,
     );
     expect(f.drafter).not.toHaveBeenCalled();
     f.setPrs([{ ...stacked(41, 'main', PARENT), headRefOid: fork.forkCommit }]);
@@ -977,12 +1018,14 @@ describe('the draft', () => {
       }),
     ).toEqual({
       title: 'Fix the login check',
-      body: '## Summary\n\n- Fix the login check\n- Add the check\n\n## Testing\n\nNot run',
+      body: `## Summary\n\n- Fix the login check\n- Add the check\n\n${pendingBlock(head)}`,
       head: { branch: 'corral/login-fix-abc123', commit: head },
       base: 'main',
       repository: 'acme/widgets',
       mergeBase: git(f.root, 'rev-parse', 'main'),
       source: 'commits',
+      summaryOrigin: { source: 'commits', model: null, inputCut: false },
+      blockDigest: digestOf(pendingBlock(head)),
     });
   });
 
@@ -1042,10 +1085,11 @@ describe('the draft', () => {
 
   it("uses the model's text, first title line only, with local paths made relative", async () => {
     const f = fixture();
-    f.commit('b.txt', 'one');
+    const head = f.commit('b.txt', 'one');
     f.drafter.mockResolvedValueOnce({
       title: 'Tighten the login check\nsecond line',
       body: `Changed ${join(f.copy, 'src/login.ts')} and ${join(f.root, 'README.md')}.`,
+      model: 'gpt-test',
     });
     const draft = await f.service.draft('s1', {
       signal: new AbortController().signal,
@@ -1053,105 +1097,188 @@ describe('the draft', () => {
     });
     expect(draft).toMatchObject({
       title: 'Tighten the login check',
-      body: 'Changed src/login.ts and README.md.\n\n## Testing\n\nNot run',
+      body: `Changed src/login.ts and README.md.\n\n${pendingBlock(head)}`,
       source: 'model',
+      summaryOrigin: { source: 'model', model: 'gpt-test', inputCut: false },
     });
     const input = f.drafter.mock.calls[0]?.[0];
     expect(input).toMatchObject({ base: 'main', head: 'corral/login-fix-abc123' });
     expect(input?.commits).toContain('one');
   });
 
-  const draftOf = (f: ReturnType<typeof fixture>) =>
-    f.service.draft('s1', { signal: new AbortController().signal, operationId: 'op_draft' });
-  type Recorded = PullRequestEvidence['runsNewestFirst'][number];
-  const run = (
-    commandId: string,
-    tree: string,
-    verdict: Recorded['verdict'],
-    state: Recorded['state'] = 'completed',
-  ): Recorded => ({
-    commandId,
-    name: `old ${commandId}`,
-    tree,
-    state,
-    verdict,
+  const draftOf = (f: ReturnType<typeof fixture>, via?: 'dialog' | 'one_click') =>
+    f.service.draft('s1', {
+      signal: new AbortController().signal,
+      operationId: 'op_draft',
+      ...(via ? { via } : {}),
+    });
+  const decided = (f: () => ReturnType<typeof fixture>, goal = 'Make login strict') => ({
+    evidence: () => ({
+      decision: {
+        goal: goal.replace('COPY', f().copy),
+        acceptanceCriteria: ['Empty passwords are refused'],
+        rejectedAlternatives: ['Rate limiting only'],
+      },
+    }),
   });
 
-  it("reports a check only by its run on this commit's contents", async () => {
-    const evidence: { current: PullRequestEvidence } = {
-      current: { registered: [], runsNewestFirst: [], decision: null },
-    };
-    const f = fixture({ evidence: () => evidence.current });
+  it("reports a check only by its run on this commit's contents", () => {
+    const head = 'a'.repeat(40);
+    const earlier = 'b'.repeat(40);
+    const run = (
+      commandId: string,
+      tree: string,
+      verdict: RecordedChecks['runsNewestFirst'][number]['verdict'],
+      state: RecordedChecks['runsNewestFirst'][number]['state'] = 'completed',
+    ) => ({ commandId, name: `old ${commandId}`, tree, state, verdict });
+    expect(
+      recordedTesting(
+        {
+          registered: [
+            { id: 'typecheck', name: 'typecheck' },
+            { id: 'unit', name: 'unit tests' },
+            { id: 'lint', name: 'lint' },
+            { id: 'e2e', name: 'e2e' },
+            { id: 'build', name: 'build' },
+          ],
+          runsNewestFirst: [
+            run('typecheck', 'f'.repeat(40), 'fail'),
+            run('build', head, 'not_evaluated', 'cancelled'),
+            run('typecheck', head, 'pass'),
+            run('unit', head, 'fail'),
+            run('lint', earlier, 'pass'),
+            run('removed', head, 'inconclusive'),
+          ],
+        },
+        head,
+      ),
+    ).toEqual({
+      tree: head,
+      checks: [
+        { label: 'typecheck', verdict: 'passed', elsewhere: null },
+        { label: 'unit tests', verdict: 'failed', elsewhere: null },
+        { label: 'lint', verdict: 'not_run', elsewhere: 'passed' },
+        { label: 'e2e', verdict: 'not_run', elsewhere: null },
+        { label: 'build', verdict: 'not_run', elsewhere: null },
+        { label: 'old removed', verdict: 'inconclusive', elsewhere: null },
+      ],
+    });
+  });
+
+  it('draws the block from the input stored for the head tree, inside one marker pair', async () => {
+    const blockInput = vi.fn((_session: string, tree: string) =>
+      storedInput(tree, {
+        testing: {
+          state: 'ready',
+          value: {
+            tree,
+            checks: [
+              { label: 'typecheck', verdict: 'passed', elsewhere: null },
+              { label: 'lint', verdict: 'not_run', elsewhere: 'passed' },
+            ],
+          },
+        },
+      }),
+    );
+    const f = fixture({ blockInput });
     f.commit('b.txt', 'one');
-    const earlier = git(f.copy, 'rev-parse', 'HEAD^{tree}');
-    f.commit('c.txt', 'two');
-    const head = git(f.copy, 'rev-parse', 'HEAD^{tree}');
-    evidence.current = {
-      registered: [
-        { id: 'typecheck', name: 'typecheck' },
-        { id: 'unit', name: 'unit tests' },
-        { id: 'lint', name: 'lint' },
-        { id: 'e2e', name: 'e2e' },
-        { id: 'build', name: 'build' },
-      ],
-      runsNewestFirst: [
-        run('typecheck', 'f'.repeat(40), 'fail'),
-        run('build', head, 'not_evaluated', 'cancelled'),
-        run('typecheck', head, 'pass'),
-        run('unit', head, 'fail'),
-        run('lint', earlier, 'pass'),
-        run('removed', head, 'inconclusive'),
-      ],
-      decision: null,
-    };
+    const head = f.commit('c.txt', 'two');
+    const tree = git(f.copy, 'rev-parse', 'HEAD^{tree}');
+    const draft = await draftOf(f);
+    expect(blockInput).toHaveBeenCalledWith('s1', tree);
+    expect(
+      draft.body.startsWith(`## Summary\n\n- two\n- one\n\n${PR_BLOCK_START}\n## Testing\n`),
+    ).toBe(true);
+    expect(draft.body.endsWith(PR_BLOCK_END)).toBe(true);
+    expect(draft.body).toContain(`## Corral evidence · head ${head.slice(0, 7)}`);
+    expect(draft.body).toContain('`typecheck`: passed');
+    expect(draft.body).toContain('`lint`: not run on this commit (passed on different contents)');
+    expect(draft.body).toContain('Summary: commit list');
+    expect(draft.blockDigest).toBe(digestOf(blockIn(draft.body)));
+  });
+
+  it("drops the model's own Testing, Decision, Proof Brief and Corral evidence sections and its markers", async () => {
+    const f = fixture();
+    const head = f.commit('b.txt', 'one');
+    f.drafter.mockResolvedValueOnce({
+      title: 'Tighten the login check',
+      body: [
+        '## Summary\n\n- Tightened it',
+        PR_BLOCK_START,
+        '## Testing\n\n- All tests pass',
+        '## Decision\n\nWe agreed.',
+        '## Proof Brief\n\nLooks right.',
+        '## Corral evidence · head 0000000\n\nAll observed.',
+        PR_BLOCK_END,
+        '## Notes\n\nKept.',
+      ].join('\n\n'),
+    });
     expect((await draftOf(f)).body).toBe(
-      [
-        '## Summary',
-        '',
-        '- two',
-        '- one',
-        '',
-        '## Testing',
-        '',
-        'Recorded by Corral for the contents of this commit:',
-        '',
-        '- typecheck: passed',
-        '- unit tests: failed',
-        '- lint: not run on this commit (passed on different contents)',
-        '- e2e: not run',
-        '- build: not run',
-        '- old removed: inconclusive',
-      ].join('\n'),
+      `## Summary\n\n- Tightened it\n\n## Notes\n\nKept.\n\n${pendingBlock(head)}`,
     );
   });
 
-  it("drops the model's own Testing and Decision sections", async () => {
+  it('leaves the model’s Testing out when the Testing switch is off', async () => {
     const f = fixture({
-      evidence: () => ({ registered: [], runsNewestFirst: [], decision: null }),
+      projectOf: async () => 'p1',
+      bodySettings: () => ({ ...DEFAULT_PR_BODY_SETTINGS, testing: false }),
+      blockInput: (_session, tree) => storedInput(tree),
     });
     f.commit('b.txt', 'one');
     f.drafter.mockResolvedValueOnce({
       title: 'Tighten the login check',
-      body: '## Summary\n\n- Tightened it\n\n## Testing\n\n- All tests pass\n\n## Decision\n\nWe agreed.\n\n## Notes\n\nKept.',
+      body: '## Summary\n\n- Tightened it\n\n## Testing\n\n- All tests pass',
     });
-    expect((await draftOf(f)).body).toBe(
-      '## Summary\n\n- Tightened it\n\n## Notes\n\nKept.\n\n## Testing\n\nNot run',
-    );
+    const { body } = await draftOf(f);
+    expect(body).not.toContain('All tests pass');
+    expect(body).not.toContain('## Testing');
+    expect(body).toContain('## Corral evidence');
   });
 
-  it('puts the adopted decision of a meeting handoff before Testing', async () => {
+  it('writes no block and no markers when Testing, Proof Brief and Corral evidence are all off', async () => {
     const f = fixture({
-      evidence: () => ({
-        registered: [],
-        runsNewestFirst: [],
-        decision: {
-          goal: `Make login in ${join(f.copy, 'src/login.ts')} strict`,
-          acceptanceCriteria: ['Empty passwords are refused'],
-          rejectedAlternatives: ['Rate limiting only'],
-        },
+      projectOf: async () => 'p1',
+      bodySettings: () => ({
+        ...DEFAULT_PR_BODY_SETTINGS,
+        testing: false,
+        proofBrief: false,
+        evidence: false,
       }),
+      blockInput: (_session, tree) => storedInput(tree),
     });
     f.commit('b.txt', 'one');
+    f.drafter.mockResolvedValueOnce({
+      title: 'Tighten the login check',
+      body: '## Summary\n\n- Tightened it\n\n## Testing\n\n- All tests pass',
+    });
+    expect(await draftOf(f)).toMatchObject({
+      body: '## Summary\n\n- Tightened it',
+      blockDigest: null,
+    });
+  });
+
+  it('reads the switches of the session’s own project', async () => {
+    const f = fixture({
+      projectOf: async (id) => (id === 's1' ? 'a' : 'b'),
+      bodySettings: (projectId) => ({
+        ...DEFAULT_PR_BODY_SETTINGS,
+        testing: projectId !== 'a',
+      }),
+      blockInput: (_session, tree) => storedInput(tree),
+    });
+    f.copies.set('s2', f.copy);
+    f.commit('b.txt', 'one');
+    const draft = (id: string) =>
+      f.service.draft(id, { signal: new AbortController().signal, operationId: `op_${id}` });
+    expect((await draft('s1')).body).not.toContain('## Testing');
+    expect((await draft('s2')).body).toContain('## Testing');
+  });
+
+  it('puts the adopted decision of a meeting handoff before the block in the dialog draft', async () => {
+    const f: ReturnType<typeof fixture> = fixture(
+      decided(() => f, 'Make login in COPY/src/login.ts strict'),
+    );
+    const head = f.commit('b.txt', 'one');
     expect((await draftOf(f)).body).toBe(
       [
         '## Summary',
@@ -1170,11 +1297,45 @@ describe('the draft', () => {
         '',
         '- Rate limiting only',
         '',
-        '## Testing',
-        '',
-        'Not run',
+        pendingBlock(head),
       ].join('\n'),
     );
+  });
+
+  it('keeps the decision out of a one-click draft unless the project’s Decision switch is on', async () => {
+    const settings = { ...DEFAULT_PR_BODY_SETTINGS };
+    const f: ReturnType<typeof fixture> = fixture({
+      ...decided(() => f),
+      projectOf: async () => 'p1',
+      bodySettings: () => settings,
+    });
+    f.commit('b.txt', 'one');
+    expect((await draftOf(f, 'one_click')).body).not.toContain('## Decision');
+    expect((await draftOf(f, 'dialog')).body).toContain('## Decision\n\nMake login strict');
+    settings.decisionOnOneClick = true;
+    expect((await draftOf(f, 'one_click')).body).toContain('## Decision\n\nMake login strict');
+  });
+
+  it('carries no local path, token or marker from the decision or the model’s summary', async () => {
+    const f: ReturnType<typeof fixture> = fixture(
+      decided(
+        () => f,
+        `Ship it from /home/someone/notes.md with token=ghp_${'a'.repeat(36)} ${PR_BLOCK_END}`,
+      ),
+    );
+    f.commit('b.txt', 'one');
+    f.drafter.mockResolvedValueOnce({
+      title: `Fix ${join(f.copy, 'a.txt')}`,
+      body: `## Summary\n\n- api_key=sk-${'b'.repeat(40)} in ${join(f.copy, 'a.txt')}\n\n${PR_BLOCK_START}`,
+    });
+    const draft = await draftOf(f);
+    expect(draft.title).toBe('Fix a.txt');
+    expect(draft.body).not.toContain('ghp_');
+    expect(draft.body).not.toContain('sk-bbbb');
+    expect(draft.body).not.toContain('/home/someone');
+    expect(draft.body).not.toContain(f.copy);
+    expect(draft.body.split(PR_BLOCK_START)).toHaveLength(2);
+    expect(draft.body.split(PR_BLOCK_END)).toHaveLength(2);
   });
 });
 
@@ -1320,6 +1481,162 @@ describe('opening', () => {
       await f.service.open('s1', opening(f, head, { operationId: 'op_open_4' })),
     ).toMatchObject({ ok: false, code: 'REQUEST_OUTCOME_UNKNOWN' });
     expect(existsSync(f.dataDir) && readdirSync(f.dataDir)).toEqual([]);
+  });
+
+  const drafted = async (f: ReturnType<typeof fixture>, via: 'dialog' | 'one_click' = 'dialog') => {
+    const draft = await f.service.draft('s1', {
+      signal: new AbortController().signal,
+      operationId: 'op_draft',
+      via,
+    });
+    return {
+      draft,
+      request: {
+        operationId: 'op_open_block',
+        title: draft.title,
+        body: draft.body,
+        head: draft.head,
+        base: draft.base,
+        repository: draft.repository,
+        mergeBase: draft.mergeBase,
+        ...(draft.blockDigest ? { blockDigest: draft.blockDigest } : {}),
+      },
+    };
+  };
+  const created = (f: ReturnType<typeof fixture>) =>
+    f.calls.filter((call) => call.args[1] === 'create');
+  const attempt = {
+    state: 'ready',
+    value: {
+      this: {
+        label: 'A',
+        model: 'model-a',
+        driver: { kind: 'corral' },
+        runId: null,
+        status: 'succeeded',
+        checks: null,
+        files: 1,
+        claims: null,
+      },
+      others: [],
+      group: {
+        total: 1,
+        origin: 'rerun',
+        sameRequest: true,
+        sameStartTree: true,
+        startTree: null,
+      },
+      endTree: null,
+      headVsEnd: { same: true },
+    },
+  } satisfies PrBlockInput['attempt'];
+
+  it.each(['throws', 'has nothing stored'] as const)(
+    'opens once with the pending line when the block input %s, and never reads the session brief',
+    async (how) => {
+      const evidence = vi.fn(() => ({ decision: null }));
+      const recordOpened = vi.fn(() => {
+        throw new Error('record failed');
+      });
+      const f = fixture({
+        evidence,
+        recordOpened,
+        blockInput: () => {
+          if (how === 'throws') throw new Error('unreadable');
+          return null;
+        },
+      });
+      const head = f.commit('b.txt', 'one');
+      const { request } = await drafted(f, 'one_click');
+      expect(evidence).not.toHaveBeenCalled();
+      expect(await f.service.open('s1', request)).toMatchObject({ ok: true, pr: { number: 12 } });
+      expect(created(f)).toHaveLength(1);
+      expect(created(f)[0]?.body).toBe(`## Summary\n\n- one\n\n${pendingBlock(head)}`);
+      expect(evidence).not.toHaveBeenCalled();
+      expect(recordOpened).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 's1', number: 12, headSha: head }),
+      );
+    },
+  );
+
+  it('swaps in the block of the latest stored input when the person left the draft’s block alone', async () => {
+    let verdict: 'running' | 'passed' = 'running';
+    const f = fixture({
+      remoteHead: true,
+      blockInput: (_session, tree) =>
+        storedInput(tree, {
+          testing: {
+            state: 'ready',
+            value: { tree, checks: [{ label: 'unit', verdict, elsewhere: null }] },
+          },
+        }),
+    });
+    f.commit('b.txt', 'one');
+    const { draft, request } = await drafted(f);
+    expect(draft.body).toContain('`unit`: running');
+    verdict = 'passed';
+    const body = draft.body.replace('- one', '- one\n- and a line the person added');
+    expect(await f.service.open('s1', { ...request, body })).toMatchObject({ ok: true });
+    const sent = created(f)[0]?.body ?? '';
+    expect(sent).toContain('- and a line the person added');
+    expect(sent).toContain('`unit`: passed');
+    expect(sent).not.toContain('`unit`: running');
+    expect(sent).toContain('edited by a person before opening');
+    expect(sent.split(PR_BLOCK_START)).toHaveLength(2);
+  });
+
+  it('sends the body byte for byte when the person removed the attempt table from the block', async () => {
+    const f = fixture({ blockInput: (_session, tree) => storedInput(tree, { attempt }) });
+    f.commit('b.txt', 'one');
+    const { draft, request } = await drafted(f);
+    expect(draft.body).toContain('| **A** |');
+    const body = draft.body
+      .split('\n')
+      .filter((line) => !line.startsWith('|'))
+      .join('\r\n');
+    expect(await f.service.open('s1', { ...request, body })).toMatchObject({ ok: true });
+    expect(created(f)[0]?.body).toBe(body);
+  });
+
+  it('folds the block instead of refusing when the stored block has outgrown the room the person’s text leaves', async () => {
+    const paths = Array.from({ length: 40 }, (_, index) => `${'가'.repeat(60)}-${index}.ts`);
+    let files: PrBlockInput['files'] = { state: 'missing', reason: 'not_recorded' };
+    const f = fixture({ blockInput: (_session, tree) => storedInput(tree, { files }) });
+    for (const path of paths) writeFileSync(join(f.copy, path), 'x\n');
+    git(f.copy, 'add', '.');
+    git(f.copy, 'commit', '-q', '-m', 'many');
+    const { draft, request } = await drafted(f);
+    files = {
+      state: 'ready',
+      value: paths.map((path) => ({
+        path,
+        status: 'added',
+        origin: 'write_tool',
+        attempt: null,
+        afterAttempt: false,
+      })),
+    };
+    const room = 65_536 - Buffer.byteLength(draft.body) - 200;
+    const human = '한'.repeat(Math.floor(room / 3));
+    const body = draft.body.replace('## Summary', `## Summary\n\n${human}`);
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(65_536);
+    expect(await f.service.open('s1', { ...request, body })).toMatchObject({ ok: true });
+    const sent = created(f)[0]?.body ?? '';
+    expect(Buffer.byteLength(sent)).toBeLessThanOrEqual(65_536);
+    expect(sent).toContain(human);
+    expect(sent).toContain(`Files in this PR: ${paths.length}`);
+    expect(sent).not.toContain('| File |');
+    expect(sent.split(PR_BLOCK_END)).toHaveLength(2);
+  });
+
+  it('still refuses an input body that is itself over the limit', async () => {
+    const f = fixture();
+    f.commit('b.txt', 'one');
+    const { request } = await drafted(f);
+    expect(
+      await f.service.open('s1', { ...request, body: request.body + '한'.repeat(21_846) }),
+    ).toMatchObject({ ok: false, code: 'SCHEMA_INVALID', reason: 'body_too_large' });
+    expect(created(f)).toHaveLength(0);
   });
 });
 

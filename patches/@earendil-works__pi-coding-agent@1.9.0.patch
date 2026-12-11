@@ -1,0 +1,50 @@
+diff --git a/dist/extensions/codemode/execute.js b/dist/extensions/codemode/execute.js
+index 0fe9dcd..0dbe61c 100644
+--- a/dist/extensions/codemode/execute.js
++++ b/dist/extensions/codemode/execute.js
+@@ -547,6 +547,7 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx,
+             memoryLimitBytes: CODEMODE_MEMORY_LIMIT_BYTES,
+             wasm: loadQuickJSWasm(getQuickJSWasmPath()),
+             workerUrl: getCodemodeWorkerSpecifier(),
++            onWorkerStarted: (exited) => options.onWorkerStarted?.(toolCallId, exited),
+             acquireWorker: () => {
+                 if (!reserved)
+                     throw new Error("The script already settled");
+diff --git a/dist/extensions/codemode/index.d.ts b/dist/extensions/codemode/index.d.ts
+index 71448bc..557131c 100644
+--- a/dist/extensions/codemode/index.d.ts
++++ b/dist/extensions/codemode/index.d.ts
+@@ -10,6 +10,8 @@
+ import type { ExtensionFactory } from "../../core/extensions/types.ts";
+ import type { CodemodeMode } from "../../core/settings-manager.ts";
+ export interface CodemodeExtensionOptions {
++    /** Host lifecycle observation; resolves only after the actual worker exits. */
++    onWorkerStarted?: (toolCallId: string, exited: Promise<void>) => void;
+     /** Overrides the `codemode.mode` setting. */
+     mode?: CodemodeMode;
+     /** Overrides the `codemode.inlineBudget` setting. */
+diff --git a/dist/extensions/codemode/index.js b/dist/extensions/codemode/index.js
+index c4a186b..a2e1c85 100644
+--- a/dist/extensions/codemode/index.js
++++ b/dist/extensions/codemode/index.js
+@@ -27,6 +27,7 @@ export function createCodemodeExtension(options = {}) {
+             ...createCodemodeToolDefinition({
+                 appendEntry: (customType, data) => pi.appendEntry(customType, data),
+                 models: options.models ?? true,
++                onWorkerStarted: options.onWorkerStarted,
+                 getToolNamespace: (name) => pi.getAllTools().find((tool) => tool.name === name)?.namespace,
+                 getToolGuidelines: () => new Map(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []])),
+                 getMode,
+diff --git a/dist/extensions/codemode/tool.d.ts b/dist/extensions/codemode/tool.d.ts
+index da13719..14a362c 100644
+--- a/dist/extensions/codemode/tool.d.ts
++++ b/dist/extensions/codemode/tool.d.ts
+@@ -37,6 +37,8 @@ export interface CodemodeStoreEntryData {
+ /** The part of the model registry that scripts reach through `models`. */
+ export type CodemodeModelRuntime = Pick<ModelRegistry, "getModelsOfType" | "getAvailableOfType" | "getModelOfType" | "classify" | "generateImages">;
+ export interface CodemodeToolOptions {
++    /** Host lifecycle observation; resolves only after the actual worker exits. */
++    onWorkerStarted?: (toolCallId: string, exited: Promise<void>) => void;
+     /** Namespace of a tool, for `api()` and `searchTools()`. */
+     getToolNamespace?: (toolName: string) => ToolNamespace | undefined;
+     /** Prompt guidelines of every tool, by tool name, shown with declarations by `api()`, `describeTool()` and `ALL_TOOLS`. */

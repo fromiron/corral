@@ -1,7 +1,7 @@
 import type { TextAttachment, TextRange } from '@corral/contracts';
 import { TERMINAL_RUN_STATUSES, type TextAttachmentProvenance } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
-import { askCancelConfirmation } from '@corral/react';
+import { stopFromCommand } from '@corral/react';
 import {
   type AnswerHost,
   AnswerHostContext,
@@ -545,7 +545,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     place?: 'tree',
   ): boolean => {
     if (heldByConfirmation()) return false;
-    const { panel, run, terminal, corral, lease, ...rest } = target;
+    const { panel, run, terminal, corral, lease, trace, ...rest } = target;
     // A 문서 tab is named by its file (and its source): they are its identity, not its state.
     const documentTarget =
       panel === 'document' && rest.file
@@ -579,6 +579,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         target: {
           panel,
           ...(run ? { run } : {}),
+          ...(trace && panel === 'run' ? { trace } : {}),
           ...(terminal ? { terminal } : {}),
           ...(corral ? { corral } : {}),
           ...(lease && panel === 'browser' ? { lease } : {}),
@@ -970,7 +971,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     const route = stopCommandRoute(state, runStatus, active?.runId ?? null);
     if (!route) return false;
     if (route.at === 'run-tab') {
-      askCancelConfirmation(route.runId);
+      stopFromCommand(services.runFor(route.runId), route.runId);
       return true;
     }
     if (route.bringForward) bringForward();
@@ -1075,6 +1076,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   // What the conversation presents never follows the address's run, which a run tab keeps.
   const { presentationRunId, liveRunId } = sessionRunViews(sessionRuns, linkedRunIds);
   const selectedKind = state.tabs.find((tab) => tabKey(tab) === state.selected)?.kind ?? null;
+  const traceRunId =
+    (selectedKind === 'run' ? state.selected?.slice('run:'.length) : undefined) ??
+    liveRunId ??
+    sessionRuns.at(-1)?.runId;
   const changesFront =
     search.panel && PANEL_TAB_OF[search.panel] === 'changes' ? search.panel : undefined;
   const panelViews: Record<'files' | 'checks' | 'problems', (headEnd?: ReactNode) => ReactNode> = {
@@ -1110,7 +1115,13 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             copyChanged={runStates(runs)}
             reviewSearch={
               search.review && selectedKind === 'changes'
-                ? { scope: search.scope, runId: search.runId, file: search.file }
+                ? {
+                    scope: search.scope,
+                    runId: search.runId,
+                    toolCallId: search.toolCallId,
+                    otherRunId: search.otherRunId,
+                    file: search.file,
+                  }
                 : undefined
             }
             requestedView={
@@ -1128,6 +1139,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 brief: undefined,
                 scope: review?.scope,
                 runId: review?.runId,
+                toolCallId: review?.toolCallId,
+                otherRunId: review?.otherRunId,
                 file: review?.file,
               })
             }
@@ -1139,6 +1152,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 brief: next === 'brief' ? true : undefined,
                 scope: undefined,
                 runId: undefined,
+                toolCallId: undefined,
+                otherRunId: undefined,
                 file: undefined,
               });
             }}
@@ -1319,6 +1334,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         entries={session.entries}
         writeTab={frame.writeTab}
         onOpenRun={(runId) => open({ panel: 'run', run: runId })}
+        trace={selected && state.presentation === 'maximized'}
+        onOpenTrace={() => open({ panel: 'run', run: tab.runId, trace: true })}
       />
     );
   };
@@ -1411,6 +1428,20 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           panel={search.panel}
           onPanel={(value) => showPanel({ panel: value })}
           panelToggle={toggleAvailable(state, ctx) ? { pressed: onScreen, onToggle: toggle } : null}
+          traceToggle={
+            traceRunId
+              ? {
+                  chat: operable,
+                  trace: state.presentation === 'maximized' && selectedKind === 'run',
+                  onChat: () => {
+                    if (!heldByConfirmation()) bringForward();
+                  },
+                  onTrace: () => {
+                    open({ panel: 'run', run: traceRunId, trace: true });
+                  },
+                }
+              : null
+          }
           dockToggle={dockArea.toggle}
           canOpenSubSession={Boolean(copyNow.copy)}
           activeCopy={copyNow.copy}
@@ -1566,6 +1597,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 active={active}
                                 liveRunId={liveRunId}
                                 canOpenDelegation={Boolean(copyNow.copy)}
+                                canOfferBranches={binding === null || binding?.isGit === true}
                                 conversationInoperable={!operable}
                                 onChange={refresh}
                                 sessionReads={sessionReads}
@@ -1658,9 +1690,13 @@ function RunTab({
   entries,
   writeTab,
   onOpenRun,
+  trace,
+  onOpenTrace,
 }: {
   runId: string;
   selected: boolean;
+  trace: boolean;
+  onOpenTrace: () => void;
   carries: boolean;
   operable: boolean;
   activeTabbed: boolean;
@@ -1690,6 +1726,8 @@ function RunTab({
         selected={selected}
         activeTabbed={activeTabbed}
         onOpenRun={onOpenRun}
+        trace={trace}
+        onOpenTrace={onOpenTrace}
       />
     </RunHeadControlsContext.Provider>
   );

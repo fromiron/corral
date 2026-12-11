@@ -1,9 +1,14 @@
 import { closeSync, mkdtempSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  makeQuitShortcutHandler,
   openServerLog,
+  QUIT_DOUBLE_PRESS_MS,
+  QUIT_HOLD_DURATION_MS,
+  type QuitHoldKeyInput,
+  type QuitMode,
   RunSleepBlocker,
   runRoute,
   SERVER_START_LIMIT_MS,
@@ -90,4 +95,110 @@ it('starts a fresh server log on each start and leaves an open file for the serv
   expect(second.path).toBe(join(dir, 'server.log'));
   expect(readFileSync(second.path, 'utf8')).toBe('second start\n');
   rmSync(dirname(dir), { recursive: true, force: true });
+});
+
+// desktop-contract.md: while a run goes, the quit shortcut quits once held 1.2 s or pressed twice;
+// with no run going, one press quits. The handler and these cases follow Harbor's QuitHold.
+describe('the quit shortcut', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const input = (overrides: Partial<QuitHoldKeyInput> = {}): QuitHoldKeyInput => ({
+    type: 'keyDown',
+    key: 'q',
+    meta: false,
+    control: true,
+    alt: false,
+    shift: false,
+    isAutoRepeat: false,
+    ...overrides,
+  });
+  function harness(getMode: () => Promise<QuitMode>) {
+    const hints: { state: 'down' | 'up' }[] = [];
+    const conceal = vi.fn();
+    const quit = vi.fn();
+    const handler = makeQuitShortcutHandler({
+      platform: 'linux',
+      getMode,
+      notify: (hint) => hints.push(hint),
+      concealWindow: conceal,
+      quit,
+    });
+    const preventDefault = vi.fn();
+    const send = async (value: QuitHoldKeyInput) => {
+      handler({ preventDefault }, value);
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const hold = async (ms: number) => {
+      for (let held = 0; held < ms; held += 100) {
+        vi.advanceTimersByTime(100);
+        await send(input({ isAutoRepeat: true }));
+      }
+    };
+    return { hints, conceal, quit, preventDefault, send, hold };
+  }
+
+  it('quits at once on one press while no run goes', async () => {
+    const h = harness(async () => 'direct');
+    await h.send(input());
+    expect(h.quit).toHaveBeenCalledTimes(1);
+    expect(h.hints).toEqual([]);
+  });
+
+  it('keeps the app on one press while a run goes, and says how to quit while it is held', async () => {
+    const h = harness(async () => 'hold');
+    await h.send(input());
+    expect(h.preventDefault).toHaveBeenCalled();
+    expect(h.hints).toEqual([{ state: 'down' }]);
+    await h.send(input({ type: 'keyUp' }));
+    vi.advanceTimersByTime(QUIT_HOLD_DURATION_MS * 2);
+    expect(h.quit).not.toHaveBeenCalled();
+    expect(h.hints).toEqual([{ state: 'down' }, { state: 'up' }]);
+  });
+
+  it('quits once the shortcut is held for 1.2 seconds while a run goes', async () => {
+    const h = harness(async () => 'hold');
+    await h.send(input());
+    await h.hold(QUIT_HOLD_DURATION_MS - 200);
+    expect(h.quit).not.toHaveBeenCalled();
+    await h.hold(300);
+    expect(h.conceal).toHaveBeenCalledTimes(1);
+    await h.send(input({ type: 'keyUp' }));
+    expect(h.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it('quits on a second press within half a second while a run goes', async () => {
+    const h = harness(async () => 'hold');
+    await h.send(input());
+    await h.send(input({ type: 'keyUp' }));
+    vi.advanceTimersByTime(QUIT_DOUBLE_PRESS_MS - 100);
+    await h.send(input());
+    expect(h.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not quit when the key is let go before it is known whether a run goes', async () => {
+    let answer: (mode: QuitMode) => void = () => {};
+    const h = harness(() => new Promise((resolve) => (answer = resolve)));
+    await h.send(input());
+    await h.send(input({ type: 'keyUp' }));
+    answer('hold');
+    await Promise.resolve();
+    await Promise.resolve();
+    vi.advanceTimersByTime(QUIT_HOLD_DURATION_MS * 2);
+    expect(h.quit).not.toHaveBeenCalled();
+    expect(h.hints).toEqual([]);
+  });
+
+  it('leaves other keys and the shortcut with Shift alone', async () => {
+    const h = harness(async () => 'direct');
+    await h.send(input({ shift: true }));
+    await h.send(input({ key: 'w' }));
+    expect(h.quit).not.toHaveBeenCalled();
+    expect(h.preventDefault).not.toHaveBeenCalled();
+  });
 });

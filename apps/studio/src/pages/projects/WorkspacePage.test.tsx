@@ -83,7 +83,7 @@ const session = (sessionId: string, title: string): WorkSession => ({
 });
 const pending = (sessionId: string): NeedsYouItem => ({
   projectId: 'alpha',
-  kind: 'queued',
+  kind: 'uncertain_write',
   sessionId,
   sessionTitle: 'Fix the build',
   runId: null,
@@ -94,7 +94,6 @@ const binding: WorkspaceBindingView = {
   projectId: 'alpha',
   path: '/work/alpha',
   isGit: true,
-  trusted: true,
   verifyCommands: [],
   setupCommand: null,
   setupRevision: 0,
@@ -327,7 +326,7 @@ it('heads the project with its folder state, pending count and actions', async (
   const inbox = new URL(count?.getAttribute('href') ?? '', 'http://x');
   expect(inbox.pathname).toBe('/inbox');
   expect(inbox.searchParams.get('returnTo')).toBe('/projects/alpha');
-  expect(container.textContent).toContain('Source folder trusted');
+  expect(container.textContent).toContain('Source folder linked');
   const buttons = [...container.querySelectorAll('button')].map((button) => button.textContent);
   expect(buttons).toContain('New conversation');
   expect(buttons.some((text) => text?.includes('New meeting'))).toBe(true);
@@ -714,8 +713,8 @@ function stateFixture(inbox: () => Promise<NeedsYouItem[]>) {
   };
   return read;
 }
-/** B's failed run left writes to confirm; D has a request queued. */
-const waitingItems = () => [inboxItem('uncertain_write', 'B', '2'), inboxItem('queued', 'D')];
+/** B's failed run left writes to confirm. */
+const waitingItems = () => [inboxItem('uncertain_write', 'B', '2')];
 
 /** Each group as shown: its disclosure, its list's name and the sessions listed in it. */
 function groups(container: HTMLElement) {

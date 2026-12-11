@@ -4,6 +4,7 @@ import { McpSettingsPage } from '../pages/harness/McpSettingsPage.tsx';
 import { HookSettingsPage, SkillSettingsPage } from '../pages/harness/ResourceSettingsPage.tsx';
 import { ModelSettingsPage } from '../pages/models/ModelSettingsPage.tsx';
 import { DiagnosticsSettingsPage } from '../pages/settings/DiagnosticsSettingsPage.tsx';
+import { PullRequestBodySettingsPage } from '../pages/settings/PullRequestBodySettingsPage.tsx';
 import { ScheduleSettingsPage } from '../pages/settings/ScheduleSettingsPage.tsx';
 import { SettingsPage } from '../pages/settings/SettingsPage.tsx';
 
@@ -26,6 +27,8 @@ export function SettingsContent({ section }: { section: string }) {
       return <McpSettingsPage />;
     case 'schedules':
       return <ScheduleSettingsPage />;
+    case 'pull-requests':
+      return <PullRequestBodySettingsPage />;
     case 'diagnostics':
       return <DiagnosticsSettingsPage />;
     case 'workspace':

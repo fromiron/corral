@@ -81,9 +81,7 @@ type ImageDependencies = {
   db: Db;
   gh: GhRunner;
   now: () => string;
-  project: (
-    projectId: string,
-  ) => Promise<{ trusted: boolean; originRepository: string | null } | null>;
+  project: (projectId: string) => Promise<{ originRepository: string | null } | null>;
 };
 export class PullRequestImages {
   private readonly queues = new Map<string, Promise<void>>();
@@ -156,7 +154,6 @@ export class PullRequestImages {
         inspection.branchState = reason;
       return { inspection, tip: null };
     };
-    if (!project?.trusted) return fail('untrusted_project');
     if (!branch) return { inspection, tip: null };
     if (!repository) return fail('not_github');
     const path = 'repos/' + repository;
@@ -176,7 +173,7 @@ export class PullRequestImages {
         branch === repo.default_branch ||
         (branch === headBranch &&
           [canonical, repository].some(
-            (r) => r.toLowerCase() === project.originRepository?.toLowerCase(),
+            (r) => r.toLowerCase() === project?.originRepository?.toLowerCase(),
           ))
       )
         return fail('unmarked_conflict');
@@ -243,6 +240,7 @@ export class PullRequestImages {
     expected: Inspection,
     headTree: string,
     files: Map<string, Buffer>,
+    message = 'Add Proof Brief captures for ' + headTree.slice(0, 8),
   ) {
     const path = 'repos/' + expected.resolvedRepository + '/git';
     const blobs = new Map<string, string>();
@@ -281,7 +279,7 @@ export class PullRequestImages {
       );
       const commit = writtenSha(
         await this.api(path + '/commits', 'POST', {
-          message: 'Add Proof Brief captures for ' + headTree.slice(0, 8),
+          message,
           parents: tip ? [tip.tip] : [],
           tree,
         }),
@@ -316,6 +314,31 @@ export class PullRequestImages {
         throw new PrImagesError('upload_failed');
     }
     throw new PrImagesError('upload_failed');
+  }
+  async uploadReport(
+    projectId: string,
+    target: { number: number; branch: string; headSha: string },
+    headTree: string,
+    text: string,
+  ) {
+    if (this.config(projectId).mode === 'off') return;
+    await this.withDestination(projectId, async () => {
+      const inspection = await this.inspectDestination(projectId, target.branch);
+      if (inspection.errorReason) throw new PrImagesError(inspection.errorReason);
+      await this.uploadPairs(
+        projectId,
+        target.branch,
+        inspection,
+        headTree,
+        new Map([
+          [
+            `evidence/pr-${target.number}-${target.headSha.slice(0, 8)}.md`,
+            Buffer.from(text + '\n'),
+          ],
+        ]),
+        `Add evidence report for #${target.number} at ${target.headSha.slice(0, 8)}`,
+      );
+    });
   }
   receipt(sessionId: string, operationId: string, fingerprint: string): ImageLinks[] | null {
     const row = this.deps.db
@@ -380,15 +403,13 @@ export function draftImages(
       : null;
   const pairs = brief?.visualCompare.pairs ?? [];
   const unavailableReason =
-    inspection.errorReason === 'untrusted_project'
-      ? 'untrusted_project'
-      : brief && brief.headTree !== headTree
-        ? 'uncommitted'
-        : brief && brief.baseTree !== baseTree
-          ? 'base_differs'
-          : !pairs.length
-            ? 'none_captured'
-            : null;
+    brief && brief.headTree !== headTree
+      ? 'uncommitted'
+      : brief && brief.baseTree !== baseTree
+        ? 'base_differs'
+        : !pairs.length
+          ? 'none_captured'
+          : null;
   const eligiblePairs = unavailableReason
     ? []
     : pairs

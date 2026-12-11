@@ -185,7 +185,6 @@ try {
     projectId: 'default',
   });
   await api('/projects/default/workspace', 'PUT', { path: original });
-  await api('/projects/default/workspace', 'PATCH', { trusted: true });
   const created = await api<{ session: { sessionId: string } }>('/sessions', 'POST', {
     projectId: 'default',
     title: 'Preview feedback core',

@@ -72,7 +72,6 @@ async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
 
   const { server, repository, workspaces } = await connect();
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const made = await repository.createSession({ projectId: 'default', title: 'Route changes' });
   if (!made.ok) throw new Error(made.message);
   const { sessionId } = made.session;

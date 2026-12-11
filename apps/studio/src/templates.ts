@@ -375,7 +375,6 @@ export async function createDemoExamples(
       }
       const projectId = project.project.projectId;
       await workspaces.bind(projectId, 'demo://example-repo').catch(() => null);
-      await workspaces.configure(projectId, { trusted: true }).catch(() => null);
       if (sessionIds[0]) await workspaces.createWorktree(sessionIds[0]).catch(() => null);
     }
   }

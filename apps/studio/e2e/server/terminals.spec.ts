@@ -281,7 +281,6 @@ test('terminal ownership explains refusal and explicit stop restores sending wit
     git('commit', '-qm', 'fixture');
     await corral.open('/');
     await api(page, '/projects/default/workspace', 'PUT', { path: original });
-    await api(page, '/projects/default/workspace', 'PATCH', { trusted: true });
     const created = await api(page, '/sessions', 'POST', {
       projectId: 'default',
       title: 'Terminal recovery',
@@ -382,7 +381,6 @@ test('a rapid keyboard burst survives a real HTTP 429 with ordered PTY input and
     git('commit', '-qm', 'fixture');
     await corral.open('/');
     await api(page, '/projects/default/workspace', 'PUT', { path: original });
-    await api(page, '/projects/default/workspace', 'PATCH', { trusted: true });
     const created = await api(page, '/sessions', 'POST', {
       projectId: 'default',
       title: 'Terminal burst',

@@ -627,6 +627,7 @@ interface ToolCallGroupProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onTog
   onOpenChange?: (open: boolean) => void;
   /** Calls whose bodies start open (uncontrolled). */
   defaultOpenIds?: string[];
+  onCallOpenChange?: (id: string, open: boolean) => void;
   /** Header time override in ms. Default: live since the first start while running, else the sum of latencies. */
   elapsedMs?: number;
   onRetry?: (call: ToolCall) => void;
@@ -645,6 +646,7 @@ const ToolCallGroupBody = forwardRef<HTMLDivElement, Omit<ToolCallGroupProps, 's
       defaultOpen = true,
       onOpenChange,
       defaultOpenIds,
+      onCallOpenChange,
       elapsedMs,
       onRetry,
       className,
@@ -732,6 +734,9 @@ const ToolCallGroupBody = forwardRef<HTMLDivElement, Omit<ToolCallGroupProps, 's
                 variant="row"
                 call={call}
                 defaultOpen={defaultOpenIds?.includes(call.id)}
+                onOpenChange={
+                  onCallOpenChange ? (next) => onCallOpenChange(call.id, next) : undefined
+                }
                 onRetry={onRetry}
               />
             ))}

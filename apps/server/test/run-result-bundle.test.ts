@@ -16,7 +16,14 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HarnessApi, RestCorralRepository, TerminalsApi, WorkspacesApi } from '@corral/client';
-import { type VerificationOwner, VerificationReport, VisualCompareBlock } from '@corral/contracts';
+import {
+  type AgentHost,
+  type ReportClaimsArgs,
+  type VerificationOwner,
+  VerificationReport,
+  VisualCompareBlock,
+} from '@corral/contracts';
+import { usageTotals } from '@corral/core';
 import { MIGRATIONS, openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -41,7 +48,7 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 const stamp = '2026-12-01T00:00:00.000Z';
 const token = 'result-bundle-test-0123456789abcdef';
 
-async function setup(worktree = true, files: Record<string, string> = {}) {
+async function setup(worktree = true, files: Record<string, string> = {}, shared = false) {
   const root = mkdtempSync(join(tmpdir(), 'corral-result-bundle-'));
   const original = join(root, 'original');
   const workspace = join(root, 'workspace');
@@ -59,11 +66,13 @@ async function setup(worktree = true, files: Record<string, string> = {}) {
     writeFileSync(join(original, path), contents);
   git('add', '.');
   git('commit', '-qm', 'base');
-  let during: () => Promise<void> | void = () => {};
+  let during: (host: AgentHost) => Promise<unknown> | void = () => {};
+  const clock = new FakeClock(stamp);
   const server = await startCorralServer({
     workspace,
     worktreeRoot: copies,
     bootstrapToken: token,
+    allowSharedDevelopment: shared,
     ...{
       integrationIo: {
         beforeMutation: (path: string) => io.beforeMutation?.(path),
@@ -71,7 +80,7 @@ async function setup(worktree = true, files: Record<string, string> = {}) {
       },
     },
     port: 0,
-    clock: new FakeClock(stamp),
+    clock,
     ids: new SequentialIdFactory(),
     agents: new ScriptedAgentAdapter({
       turns: 1,
@@ -79,7 +88,7 @@ async function setup(worktree = true, files: Record<string, string> = {}) {
       script: async (_input, host) => {
         const permit = await host.prepareModelRequest();
         await host.modelRequestDispatched?.(permit.modelCallId);
-        await during();
+        await during(host);
         await host.observe({
           kind: 'model_completed',
           modelCallId: permit.modelCallId,
@@ -114,7 +123,6 @@ async function setup(worktree = true, files: Record<string, string> = {}) {
   const repo = new RestCorralRepository(options);
   const harness = new HarnessApi(options);
   await ws.bind('default', original);
-  await ws.configure('default', { trusted: true });
   const session = await repo.createSession({ projectId: 'default', title: 'Result' });
   assert(session.ok);
   const sessionId = session.session.sessionId;
@@ -144,9 +152,11 @@ async function setup(worktree = true, files: Record<string, string> = {}) {
       permissionMode: 'auto',
     });
   };
-  const finishRun = async (edits: Record<string, string> | (() => void) = {}) => {
-    const response = await start(() => {
-      if (typeof edits === 'function') return edits();
+  const finishRun = async (
+    edits: Record<string, string> | ((host: AgentHost) => Promise<unknown> | void) = {},
+  ) => {
+    const response = await start((host) => {
+      if (typeof edits === 'function') return edits(host);
       for (const [path, contents] of Object.entries(edits))
         writeFileSync(join(copy, path), contents);
     });
@@ -194,6 +204,7 @@ async function setup(worktree = true, files: Record<string, string> = {}) {
     harness,
     sessionId,
     server,
+    clock,
     async reopen() {
       await server.close();
       const service = await startCorralServer({
@@ -257,7 +268,6 @@ function seedCheck(s: Fixture, id: string, tree: string, owner: VerificationOwne
     durationMs: 12,
     startedAt: stamp,
     endedAt: stamp,
-    retainUntil: '2099-01-01T00:00:00.000Z',
     output: {
       text: 'private check output',
       bytes: 20,
@@ -387,6 +397,15 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
   const version = firstSnapshot.criteriaVersionId;
   expect(scope.to).not.toBe(scope.from);
   expect(later.to).not.toBe(scope.to);
+  const savedInputs = s.db
+    .prepare(
+      'SELECT run_id FROM pr_block_inputs WHERE session_id=? AND run_id IN (?,?) ORDER BY run_id',
+    )
+    .pluck();
+  await vi.waitFor(
+    () => expect(savedInputs.all(s.sessionId, first, second)).toEqual([first, second].sort()),
+    { timeout: 10_000 },
+  );
   const manual = { kind: 'manual' as const, sessionId: s.sessionId };
   const execution = (runId: string) => {
     const executionId = Object.keys(
@@ -566,7 +585,7 @@ it('keeps a terminal recipe stop reason on its own finished Run after another Ru
   expect(await (await s.bundle(next)).json()).toMatchObject({ recipeStopReason: null });
 });
 
-it('feeds both badges the union of project rows, including queued requests and uncertain outcomes after the Run ended', async () => {
+it('feeds both badges the union of project rows, including uncertain outcomes after the Run ended and no queued request', async () => {
   const s = await setup();
   const ended = await s.finishRun();
   const id = s.sessionId;
@@ -634,16 +653,15 @@ it('feeds both badges the union of project rows, including queued requests and u
       ['awaiting_user', null],
       ['paused', 'paused'],
     ]);
-  expect.soft(other.filter((i) => i.kind === 'queued')).toHaveLength(2);
+  expect.soft(other.map((i) => i.kind)).toEqual(['decision', 'decision']);
   const feed = await s.call(s.api + '/inbox');
   expect(feed.status).toBe(200);
   const rows = await feed.json();
   const order = (items: typeof other) => items.map((i) => JSON.stringify(i)).sort();
   expect(order(rows)).toEqual(order([...original, ...other]));
-  expect(rows).toHaveLength(6);
+  expect(rows).toHaveLength(4);
   assert(s.ws.allInbox);
   expect(await s.ws.allInbox()).toEqual(rows);
-  expect(other.filter((i) => i.kind === 'queued').map((i) => i.detail)).toEqual([null, null]);
   s.db.prepare('UPDATE projects SET archived_at=? WHERE id=?').run(at, project.project.projectId);
   expect(await s.ws.inbox(project.project.projectId)).toEqual([]);
   expect(order(await (await s.call(s.api + '/inbox')).json())).toEqual(order(original));
@@ -655,6 +673,43 @@ it('feeds both badges the union of project rows, including queued requests and u
     settled: true,
     reason: 'proof_approved',
   });
+});
+
+it('on a local host a run beside an unconfirmed terminal starts and writes, its result is owner_unconfirmed with unknown authors, and Needs you stays empty', async () => {
+  const s = await setup(true, {}, true);
+  const copy = await s.ws.worktree(s.sessionId);
+  assert(copy);
+  const target = {
+    sessionId: s.sessionId,
+    copyGeneration: copy.copyGeneration,
+    projectId: 'default',
+    hostId: 'local',
+    bindingId: copy.bindingId,
+  };
+  s.db
+    .prepare(`INSERT INTO workbench_operations
+    (operation_id,request_hash,target_json,kind,state,created_at,updated_at)
+    VALUES ('terminal','hash',?,'terminal','uncertain',?,?)`)
+    .run(JSON.stringify(target), stamp, stamp);
+  s.db
+    .prepare(`INSERT INTO workspace_access (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state)
+    VALUES ('user','terminal',?,?,?,1,'uncertain')`)
+    .run(s.sessionId, s.copy, copy.copyGeneration);
+  const runId = await s.finishRun({ 'beside.txt': 'written beside the terminal\n' });
+  const bundle = await (await s.bundle(runId)).json();
+  expect(bundle.ownerUnconfirmed).toBe(true);
+  expect(bundle.changes).toMatchObject({
+    kind: 'snapshot',
+    files: [expect.objectContaining({ path: 'beside.txt', provenance: 'unknown' })],
+  });
+  expect(await s.ws.inbox('default')).toEqual([]);
+  s.db.prepare("UPDATE workspace_access SET state='released' WHERE owner_id='terminal'").run();
+  const after = await s.finishRun({ 'after.txt': 'after the terminal settled\n' });
+  const settled = await (await s.bundle(after)).json();
+  expect(settled.ownerUnconfirmed).toBe(false);
+  expect(settled.changes.files).toEqual([
+    expect.objectContaining({ path: 'after.txt', provenance: 'external_observed' }),
+  ]);
 });
 
 it('shows missing end evidence as unavailable and never substitutes the live tree or fabricates a capture', async () => {
@@ -684,7 +739,12 @@ it('keeps a direct Run on the original and does not offer a made-up restore poin
   await s.ws.createWorktree(s.sessionId);
   const result = await s.bundle(run);
   expect(result.status).toBe(200);
-  expect(await result.json()).toMatchObject({ source: 'direct', restorePoint: null, captures: [] });
+  expect(await result.json()).toMatchObject({
+    source: 'direct',
+    restorePoint: null,
+    captures: [],
+    changes: { kind: 'unavailable', reason: 'no_command' },
+  });
   const plan = await s.preview(run);
   expect(plan.status).toBe(403);
   expect(await plan.json()).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
@@ -1052,11 +1112,11 @@ it('exposes only recorded direct-command changes and uses the existing original-
   expect(await res.json()).toMatchObject({
     source: 'direct',
     changes: {
-      kind: 'direct_commands',
-      incomplete: false,
-      files: [
-        { path: 'direct.txt', before: null, after: { mode: '100644', oid: expect.any(String) } },
-      ],
+      kind: 'snapshot',
+      from: expect.stringMatching(/^[0-9a-f]{40}$/),
+      to: expect.stringMatching(/^[0-9a-f]{40}$/),
+      files: [{ path: 'direct.txt', status: 'added', provenance: 'external_observed' }],
+      partial: [],
     },
     restorePoint: {
       target: 'original',
@@ -1449,6 +1509,264 @@ it('advances the basis only for confirmed paths of a partially applied predecess
   expect(readFileSync(join(s.original, 'side.txt'), 'utf8')).toBe('outside');
 });
 
+it('a settled run reads no automatic check queue, no claim report tool, no attempt group, and the usage its run counts', async () => {
+  const s = await setup();
+  const id = await s.finishRun((host) => {
+    writeFileSync(join(s.copy, 'usage.txt'), 'counted');
+    return host.invokeTool({ name: 'read_file', args: { path: 'usage.txt' } });
+  });
+  const totals = usageTotals(s.server.coordinator.getSnapshot(id).projection);
+  expect(totals.requests).toBeGreaterThan(0);
+  expect(await (await s.bundle(id)).json()).toMatchObject({
+    checkQueue: [],
+    claimReport: 'not_offered',
+    claims: [],
+    group: null,
+    usage: {
+      requests: totals.requests,
+      outputTokens: totals.outputTokens,
+      unknown: totals.unknown,
+    },
+  });
+});
+
+it('retains a scripted agent’s report for the local result bundle and omits its contents from public export', async () => {
+  const s = await setup();
+  const text = 'private claim about a result';
+  const path = 'private-claim-file.txt';
+  const run = await s.finishRun(async (host) => {
+    writeFileSync(join(s.copy, path), 'changed\n');
+    const result = await host.invokeTool({
+      name: 'report_claims',
+      args: { claims: [{ kind: 'files', text, cites: [{ ref: path }] }] },
+    });
+    expect(result.ok).toBe(true);
+  });
+  await vi.waitFor(async () => {
+    const response = await s.bundle(run);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      claimReport: 'present',
+      claims: [{ text, status: 'backed', cites: [{ ref: path, outcome: 'pass_end' }] }],
+    });
+  });
+  const archive = await s.post(s.api + '/runs/' + run + '/export', {});
+  expect(archive.status).toBe(200);
+  const exported = await archive.text();
+  expect(exported).not.toContain(text);
+  expect(exported).not.toContain(path);
+});
+
+function seedClaimCall(
+  s: Fixture,
+  runId: string,
+  toolCallId: string,
+  completedSeq: number,
+  args?: ReportClaimsArgs,
+) {
+  const projection = s.server.coordinator.getSnapshot(runId).projection;
+  const executionId = projection.executionOrder[0];
+  assert(executionId);
+  s.db
+    .prepare('UPDATE runs SET projection_json=json_set(projection_json,?,json(?)) WHERE id=?')
+    .run(
+      '$.toolCalls.' + toolCallId,
+      JSON.stringify({
+        executionId,
+        toolCallId,
+        name: 'report_claims',
+        completedSeq,
+        status: 'requested',
+        phase: 'finished',
+        reason: null,
+      }),
+      runId,
+    );
+  if (args)
+    s.db
+      .prepare(
+        'INSERT INTO run_tool_args (run_id,tool_call_id,args_json,truncated) VALUES (?,?,?,0)',
+      )
+      .run(runId, toolCallId, JSON.stringify(args));
+}
+
+it('judges the last private claim per execution against the selected Run’s own final tree and evidence', async () => {
+  const s = await setup();
+  const otherRun = await s.finishRun();
+  const run = await s.finishRun({ 'changed.txt': 'local changes' });
+  const initial = await (await s.bundle(run)).json();
+  const endTree = initial.changes.to;
+  const earlierTree = initial.changes.from;
+  const command = (
+    id: string,
+    owner: string,
+    beforeTree: string,
+    afterTree: string,
+    exitCode: number,
+  ) =>
+    s.db
+      .prepare(`INSERT INTO command_operations
+      (id,session_id,run_id,request_hash,owner_json,plan_json,state,report_json,before_tree,after_tree,created_at,updated_at)
+      VALUES (?,?,?,'fixture','{}',?,?,?, ?,?,?,?)`)
+      .run(
+        id,
+        s.sessionId,
+        owner,
+        JSON.stringify({ command: 'pnpm test', executable: '/bin/sh' }),
+        exitCode === 0 ? 'completed' : 'failed',
+        JSON.stringify({
+          operationId: id,
+          state: exitCode === 0 ? 'completed' : 'failed',
+          exitCode,
+          cleanupConfirmed: true,
+          signal: null,
+          timedOut: false,
+          output: {
+            text: 'line one\nline two\n',
+            bytes: 18,
+            hash: hash('command'),
+            truncated: false,
+          },
+        }),
+        beforeTree,
+        afterTree,
+        stamp,
+        stamp,
+      );
+  command('command_final', run, endTree, endTree, 0);
+  command('command_stale', run, earlierTree, earlierTree, 0);
+  command('command_failure', run, endTree, endTree, 1);
+  const foreign = 'command_' + 'f'.repeat(32);
+  const missing = 'command_' + 'a'.repeat(32);
+  command(foreign, otherRun, endTree, endTree, 0);
+  s.db
+    .prepare(
+      "UPDATE runs SET projection_json=json_set(projection_json,'$.claimReportOffered',json('true')) WHERE id=?",
+    )
+    .run(run);
+  expect(await (await s.bundle(run)).json()).toMatchObject({ claimReport: 'missing', claims: [] });
+  seedClaimCall(s, run, 't_current', 20, {
+    claims: [
+      {
+        kind: 'tests',
+        text: 'tested',
+        cites: [
+          { ref: 'command_final', lines: { from: 1, to: 2 } },
+          { ref: foreign },
+          { ref: missing },
+        ],
+      },
+      { kind: 'tests', text: 'asserted without checking', cites: [] },
+      { kind: 'tests', text: 'outdated pass', cites: [{ ref: 'command_stale' }] },
+      {
+        kind: 'tests',
+        text: 'contradicted by failure',
+        cites: [{ ref: 'command_final' }, { ref: 'command_failure', lines: { from: 2, to: 3 } }],
+      },
+      {
+        kind: 'files',
+        text: 'file changed',
+        cites: [{ ref: 'changed.txt' }, { ref: 'command_final' }],
+      },
+      { kind: 'files', text: 'wrong path', cites: [{ ref: 'missing.txt' }] },
+    ],
+  });
+  seedClaimCall(s, run, 't_old', 19, {
+    claims: [{ kind: 'files', text: 'superseded', cites: [] }],
+  });
+  expect(await (await s.bundle(run)).json()).toMatchObject({
+    claimReport: 'present',
+    claims: [
+      {
+        text: 'tested',
+        status: 'backed',
+        cites: [
+          {
+            evidenceId: 'command_final',
+            evidenceName: 'pnpm',
+            outcome: 'pass_end',
+            linesValid: true,
+          },
+          { evidenceId: null, outcome: 'not_found' },
+          { evidenceId: null, outcome: 'not_found' },
+        ],
+      },
+      { text: 'asserted without checking', status: 'unbacked', cites: [] },
+      { text: 'outdated pass', status: 'unbacked', cites: [{ outcome: 'earlier_snapshot' }] },
+      {
+        text: 'contradicted by failure',
+        status: 'contradicted',
+        cites: [{ outcome: 'pass_end' }, { outcome: 'fail_end', linesValid: false }],
+      },
+      {
+        text: 'file changed',
+        status: 'backed',
+        cites: [{ outcome: 'pass_end' }, { outcome: 'wrong_kind' }],
+      },
+      { text: 'wrong path', status: 'contradicted', cites: [{ outcome: 'fail_end' }] },
+    ],
+  });
+  seedClaimCall(s, run, 't_dropped', 21);
+  expect(await (await s.bundle(run)).json()).toMatchObject({
+    claimReport: 'unavailable',
+    claims: [],
+  });
+});
+
+it('moves a claim from pending to backed when its same-command background check reaches the final tree', async () => {
+  const s = await setup();
+  const run = await s.finishRun({ 'changed.txt': 'local changes' });
+  const initial = await (await s.bundle(run)).json();
+  const end = initial.changes.to;
+  const execution = s.server.coordinator.getSnapshot(run).projection.executionOrder[0];
+  assert(execution);
+  seedCheck(s, 'verify_before', initial.changes.from, {
+    kind: 'execution',
+    runId: run,
+    executionId: execution,
+    attemptNo: 1,
+    effectId: 'effect_check',
+  });
+  s.db
+    .prepare(`INSERT INTO background_checks
+      (id,session_id,run_id,tree,command_id,config_revision,state,enqueued_at,updated_at)
+      VALUES ('bg_current',?,?,?,'unit',1,'waiting',?,?)`)
+    .run(s.sessionId, run, end, stamp, stamp);
+  seedClaimCall(s, run, 't_check', 1, {
+    claims: [{ kind: 'tests', text: 'unit test', cites: [{ ref: 'verify_before' }] }],
+  });
+  expect(await (await s.bundle(run)).json()).toMatchObject({
+    claimReport: 'present',
+    claims: [{ status: 'not_checkable', cites: [{ outcome: 'pending' }] }],
+  });
+  seedCheck(s, 'verify_after', end, { kind: 'background', runId: run });
+  s.db
+    .prepare(`UPDATE verifications SET report_json=json_set(report_json,'$.targetUnchanged',json('true'))
+      WHERE id='verify_after'`)
+    .run();
+  s.db
+    .prepare(
+      "UPDATE background_checks SET state='done',verification_id='verify_after' WHERE id='bg_current'",
+    )
+    .run();
+  expect(await (await s.bundle(run)).json()).toMatchObject({
+    claimReport: 'present',
+    claims: [
+      {
+        status: 'backed',
+        cites: [
+          {
+            ref: 'verify_before',
+            evidenceId: 'verify_after',
+            evidenceName: 'Unit',
+            outcome: 'pass_end',
+          },
+        ],
+      },
+    ],
+  });
+});
+
 it('does not expose private relative paths, criteria, advice or filesystem errors in the real public export', async () => {
   const s = await setup();
   const current = await s.repo.getSession(s.sessionId);
@@ -1461,7 +1779,12 @@ it('does not expose private relative paths, criteria, advice or filesystem error
       })
     ).ok,
   ).toBe(true);
-  const id = await s.finishRun({ 'PRIVATE_FILENAME.txt': 'private file bytes' });
+  const id = await s.finishRun((host) => {
+    writeFileSync(join(s.copy, 'PRIVATE_FILENAME.txt'), 'private file bytes');
+    return host.invokeTool({ name: 'read_file', args: { path: 'PRIVATE_FILENAME.txt' } });
+  });
+  const evidence = await (await s.call(`${s.api}/runs/${id}/evidence`)).json();
+  expect(evidence.reads).toMatchObject([{ path: 'PRIVATE_FILENAME.txt' }]);
   const projection = s.server.coordinator.getSnapshot(id).projection;
   const execution = projection.executionOrder[0];
   assert(execution);
@@ -1481,6 +1804,11 @@ it('does not expose private relative paths, criteria, advice or filesystem error
     )
     .run(JSON.stringify({ advice_private: note }), id);
   const bundle = await (await s.bundle(id)).json();
+  expect(bundle.observation).toMatchObject({
+    modelRequests: { level: 'unobserved' },
+    fileReads: { level: 'observed' },
+  });
+  expect(bundle.retention).toEqual({ tierB: 'kept', releasedAt: null });
   expect(bundle.criteria.rows[0].text).toBe('PRIVATE_CRITERION');
   expect(bundle.advice).toMatchObject([
     { adviceId: 'advice_private', targetExecutionId: execution, personRead: false },
@@ -1998,7 +2326,7 @@ it('uses a confirmed whole-file apply from the existing decision route as the ne
   expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('new apply');
 });
 
-it('keeps continuous direct command observations and excludes a path edited between commands', async () => {
+it('reads a direct Run as one snapshot from its first command to its last, with the file writes outside it as partial', async () => {
   const bound = vi.spyOn(WorkspaceService.prototype, 'bind');
   const s = await setup(false);
   const files = bound.mock.contexts[0];
@@ -2023,10 +2351,35 @@ it('keeps continuous direct command observations and excludes a path edited betw
       const live = { aborted: false, onCancel: () => () => {} };
       const plan = await files.planCommand(input, live);
       expect((await files.runCommand(input, plan, null, live)).exitCode).toBe(0);
+      s.clock.advance(1000);
     };
+    const fileWrite = (path: string, before: string | null, after: string) => {
+      s.db
+        .prepare(
+          `INSERT INTO file_operations (id, session_id, run_id, execution_id, tool_call_id, kind,
+             path, to_path, before_hash, after_hash, state, detail, created_at, updated_at)
+           VALUES (?,?,?,?,?,'write',?,NULL,?,?,'applied',NULL,?,?)`,
+        )
+        .run(
+          path,
+          s.sessionId,
+          run,
+          executionId,
+          path,
+          path,
+          before,
+          after,
+          s.clock.nowIso(),
+          s.clock.nowIso(),
+        );
+      s.clock.advance(1000);
+    };
+    fileWrite('early.txt', hash('old'), hash('early'));
     await write('direct_a', 'printf first > stable.txt && printf first > gap.txt');
     writeFileSync(join(s.original, 'gap.txt'), 'external');
+    fileWrite('inside.txt', null, hash('inside'));
     await write('direct_b', 'printf second > stable.txt && printf second > gap.txt');
+    fileWrite('late.txt', null, hash('late'));
   } finally {
     release.open();
   }
@@ -2034,13 +2387,75 @@ it('keeps continuous direct command observations and excludes a path edited betw
     () => expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('succeeded'),
     { timeout: 10000 },
   );
-  expect(await (await s.bundle(run)).json()).toMatchObject({
+  const bundle = await (await s.bundle(run)).json();
+  expect(bundle).toMatchObject({
+    source: 'direct',
     changes: {
-      kind: 'direct_commands',
-      incomplete: true,
-      files: [{ path: 'stable.txt', before: null, after: { oid: expect.any(String) } }],
+      kind: 'snapshot',
+      files: [
+        { path: 'gap.txt', status: 'added' },
+        { path: 'stable.txt', status: 'added' },
+      ],
+      partial: [
+        { path: 'early.txt', at: 'before_first_command', hash: hash('old') },
+        { path: 'late.txt', at: 'after_last_command', hash: hash('late') },
+      ],
     },
   });
+  const { from, to } = bundle.changes;
+  for (const scope of [{ kind: 'run', runId: run }, { kind: 'session' }] as const)
+    expect(await s.ws.changes(s.sessionId, scope)).toMatchObject({
+      from,
+      to,
+      unavailable: null,
+      files: [{ path: 'gap.txt' }, { path: 'stable.txt' }],
+    });
+  expect(await s.ws.fileVersions(s.sessionId, from, to, 'stable.txt')).toEqual({
+    path: 'stable.txt',
+    before: { kind: 'absent' },
+    after: { kind: 'text', text: 'second' },
+  });
+  s.db
+    .prepare(
+      `UPDATE command_operations SET report_json=json_set(report_json,'$.cleanupConfirmed',json('false'))
+       WHERE run_id=? AND json_extract(owner_json,'$.effectId')='direct_b'`,
+    )
+    .run(run);
+  expect((await (await s.bundle(run)).json()).changes).toEqual({
+    kind: 'unavailable',
+    reason: 'not_confirmed',
+  });
+});
+
+it('answers the call and other-run scopes over HTTP and refuses a scope without its target', async () => {
+  const s = await setup();
+  const first = await s.finishRun({ 'shared.txt': 'first attempt' });
+  const second = await s.finishRun({ 'shared.txt': 'second attempt' });
+  const compared = await s.ws.changes(s.sessionId, {
+    kind: 'runs',
+    runId: first,
+    otherRunId: second,
+  });
+  expect(compared).toMatchObject({
+    unavailable: null,
+    files: [{ path: 'shared.txt', status: 'modified' }],
+  });
+  expect(
+    await s.ws.fileVersions(s.sessionId, compared.from!, compared.to!, 'shared.txt'),
+  ).toMatchObject({
+    before: { kind: 'text', text: 'first attempt' },
+    after: { kind: 'text', text: 'second attempt' },
+  });
+  const unknown = await s.get(`/changes?scope=call&runId=${first}&toolCallId=call_unknown`);
+  expect(unknown.status).toBe(404);
+  expect(await unknown.json()).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
+  for (const query of [
+    'scope=call&runId=' + first,
+    'scope=runs&runId=' + first,
+    'scope=commit',
+    'scope=branch',
+  ])
+    expect((await s.get('/changes?' + query)).status).toBe(400);
 });
 
 async function evidenceFixture(copy = true) {

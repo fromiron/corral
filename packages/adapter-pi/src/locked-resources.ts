@@ -29,7 +29,7 @@ export function lockResources(
   for (const bundle of resources.bundles) {
     if (
       copied.has(bundle.hash) ||
-      hash(canonicalJson(bundle.files)) !== bundle.hash ||
+      hash(canonicalJson(bundle.files)) !== (bundle.currentHash ?? bundle.hash) ||
       !snapshot.resources.some((resource) => resource.hash === bundle.hash)
     )
       throw new Error('invalid resource manifest');

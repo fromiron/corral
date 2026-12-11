@@ -31,6 +31,7 @@ vi.mock('./useCorralChat.ts', () => ({
     bodyMetadataCurrent: true,
   }),
 }));
+vi.mock('../services.tsx', () => ({ useServices: () => ({}) }));
 vi.mock('../pages/Workbench.tsx', () => ({
   useRemembered: (_key: string, initial: boolean) => useState(initial),
 }));

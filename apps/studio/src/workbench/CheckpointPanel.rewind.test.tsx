@@ -1,4 +1,11 @@
 // @vitest-environment jsdom
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -53,14 +60,25 @@ it('lists checkpoints on the kit lane; rewinding opens the restore preview and r
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  const routeRoot = createRootRoute();
+  const session = createRoute({
+    getParentRoute: () => routeRoot,
+    path: '/sessions/$sessionId',
+    component: () => <CheckpointPanel sessionId="session" />,
+  });
+  const router = createRouter({
+    routeTree: routeRoot.addChildren([session]),
+    history: createMemoryHistory({ initialEntries: ['/sessions/session'] }),
+  });
   try {
-    await act(async () =>
+    await act(async () => {
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <CheckpointPanel sessionId="session" />
+          <RouterProvider router={router} />
         </IntlProvider>,
-      ),
-    );
+      );
+      await router.load();
+    });
     const lane = container.querySelector('[data-testid="checkpoint-lane"]');
     if (!lane) throw new Error('Missing checkpoint lane');
     const rows = [...lane.querySelectorAll('li')];
@@ -76,6 +94,9 @@ it('lists checkpoints on the kit lane; rewinding opens the restore preview and r
     expect(plan).toHaveBeenCalledWith('session', 'checkpoint1', '1'.repeat(64));
     const preview = container.querySelector('section[aria-label="Preview restore"]');
     expect(preview?.textContent).toContain('notes.md');
+    expect(preview?.querySelector('a[data-review-file="notes.md"]')?.getAttribute('href')).toMatch(
+      /^\/sessions\/session\?.*\bfile=notes\.md\b/,
+    );
     expect(restore).not.toHaveBeenCalled();
 
     // Enter on a lane row asks for the same preview; it still does not restore.

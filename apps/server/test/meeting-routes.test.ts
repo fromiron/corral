@@ -417,8 +417,8 @@ it('the simulated secretary keeps the whiteboard after a round, and the person r
   }
 });
 
-it('continues a held mention chain over HTTP', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'corral-meeting-continue-'));
+it('a mention chain at its limit stops without asking over HTTP, and the next message carries it on', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-meeting-chain-'));
   const token = 'test-bootstrap-token-0123456789abcdef';
   let replies = 0;
   const server = await startCorralServer({
@@ -452,74 +452,54 @@ it('continues a held mention chain over HTTP', async () => {
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-    const create = async (meeting?: unknown) =>
-      (
-        (await (
-          await call('POST', '/sessions', {
-            projectId: 'default',
-            title: 'Chain',
-            ...(meeting ? { meeting } : {}),
-          })
-        ).json()) as { session: { sessionId: string } }
-      ).session.sessionId;
-    const sessionId = await create({
-      version: 1,
-      participants: [
-        { participantId: 'first', name: 'First', prompt: '', modelProfile: 'model-a' },
-        { participantId: 'second', name: 'Second', prompt: '', modelProfile: 'model-b' },
-      ],
-      secretary: { modelProfile: 'model-a' },
-    });
-    const path = `/sessions/${sessionId}/meeting`;
-    const idle = await call('POST', `${path}/continue`, { commandId: 'k0' });
-    expect(idle.status).toBe(200);
-    expect(await idle.json()).toMatchObject({ ok: true, outcome: 'updated' });
-    const sent = await call('POST', `${path}/rounds`, {
-      kind: 'message',
-      commandId: 'c1',
-      mode: 'mock',
-      text: 'Go',
-      mentions: ['first'],
-    });
-    expect(sent.status).toBe(200);
-    const held = await vi.waitFor(
-      async () => {
-        const view = (await (await call('GET', path)).json()) as MeetingView;
-        expect(view.hold).toBeDefined();
-        expect(view.rounds.some((round) => round.active)).toBe(false);
-        return view;
-      },
-      { timeout: 10_000 },
-    );
-    expect(held.rounds).toHaveLength(9);
-    expect(held.hold).toEqual({ kind: 'chain', after: held.rounds[8]?.roundId });
+    const created = (await (
+      await call('POST', '/sessions', {
+        projectId: 'default',
+        title: 'Chain',
+        meeting: {
+          version: 1,
+          participants: [
+            { participantId: 'first', name: 'First', prompt: '', modelProfile: 'model-a' },
+            { participantId: 'second', name: 'Second', prompt: '', modelProfile: 'model-b' },
+          ],
+          secretary: { modelProfile: 'model-a' },
+        },
+      })
+    ).json()) as { session: { sessionId: string } };
+    const path = `/sessions/${created.session.sessionId}/meeting`;
+    const settled = (count: number) =>
+      vi.waitFor(
+        async () => {
+          const view = (await (await call('GET', path)).json()) as MeetingView;
+          expect(view.rounds).toHaveLength(count);
+          expect(view.rounds.some((round) => round.active)).toBe(false);
+          return view;
+        },
+        { timeout: 10_000 },
+      );
+    const message = (commandId: string, text: string, mentions: string[]) =>
+      call('POST', `${path}/rounds`, { kind: 'message', commandId, mode: 'mock', text, mentions });
+    expect((await message('c1', 'Go', ['first'])).status).toBe(200);
+    const held = await settled(9);
+    expect(held).not.toHaveProperty('hold');
+    expect(held.rounds[8]?.chainLimit).toEqual({ participantId: 'first' });
     expect(server.coordinator.listRuns()).toHaveLength(9);
-    const resumed = await call('POST', `${path}/continue`, { commandId: 'k1' });
-    expect(resumed.status).toBe(200);
-    const body = (await resumed.json()) as { ok: boolean; roundId: string; view: MeetingView };
-    expect(body).toMatchObject({ ok: true, outcome: 'started' });
-    expect(body.view.hold).toBeUndefined();
-    await vi.waitFor(
-      async () => {
-        const view = (await (await call('GET', path)).json()) as MeetingView;
-        expect(view.rounds).toHaveLength(11);
-        expect(view.rounds.some((round) => round.active)).toBe(false);
-      },
-      { timeout: 10_000 },
-    );
-    expect(server.coordinator.listRuns()).toHaveLength(11);
-    const replay = await call('POST', `${path}/continue`, { commandId: 'k1' });
+    expect((await call('POST', `${path}/continue`, { commandId: 'k1' })).status).toBe(404);
+
+    const sent = await message('c2', 'Again', ['second']);
+    expect(sent.status).toBe(200);
+    const body = (await sent.json()) as { roundId: string; view: MeetingView };
+    expect(body.view.rounds[9]?.roundId).toBe(body.roundId);
+    expect(body.view.rounds[10]).toMatchObject({
+      participantIds: ['second'],
+      replyTo: { roundId: held.rounds[8]?.roundId, participantId: 'first' },
+    });
+    const after = await settled(12);
+    expect(after.rounds[8]?.chainLimit).toEqual({ participantId: 'first' });
+    expect(server.coordinator.listRuns()).toHaveLength(12);
+    const replay = await message('c2', 'Again', ['second']);
     expect(((await replay.json()) as { roundId: string }).roundId).toBe(body.roundId);
-    expect(server.coordinator.listRuns()).toHaveLength(11);
-    expect((await call('POST', `${path}/continue`, {})).status).toBe(400);
-    expect(
-      (await call('POST', '/sessions/session_missing/meeting/continue', { commandId: 'k2' }))
-        .status,
-    ).toBe(404);
-    const work = await create();
-    expect(
-      (await call('POST', `/sessions/${work}/meeting/continue`, { commandId: 'k3' })).status,
-    ).toBe(404);
+    expect(server.coordinator.listRuns()).toHaveLength(12);
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });
@@ -781,26 +761,21 @@ it('publishes a cited answer from a real trusted folder and exposes only a relat
     });
     const path = `/sessions/${session.sessionId}/meeting`;
     await api('PUT', '/projects/default/workspace', { path: folder });
-    for (const trusted of [false, true]) {
-      if (trusted) await api('PATCH', '/projects/default/workspace', { trusted: true });
-      await api('POST', `${path}/rounds`, {
-        kind: 'message',
-        mode: 'mock',
-        commandId: trusted ? 'trusted' : 'untrusted',
-        text: 'Read the source.',
-        mentions: ['a'],
+    await api('POST', `${path}/rounds`, {
+      kind: 'message',
+      mode: 'mock',
+      commandId: 'linked',
+      text: 'Read the source.',
+      mentions: ['a'],
+    });
+    await vi.waitFor(async () => {
+      const answer = (await api('GET', path)).rounds.at(-1).answers[0];
+      expect(answer.status, JSON.stringify(answer)).toBe('answered');
+      expect(answer).toMatchObject({
+        text: 'source.txt: Repository evidence 72',
+        readFiles: ['source.txt'],
       });
-      await vi.waitFor(async () => {
-        const answer = (await api('GET', path)).rounds.at(-1).answers[0];
-        expect(answer.status, JSON.stringify(answer)).toBe('answered');
-        if (trusted)
-          expect(answer).toMatchObject({
-            text: 'source.txt: Repository evidence 72',
-            readFiles: ['source.txt'],
-          });
-        else expect(answer.readFiles).toBeUndefined();
-      });
-    }
+    });
   } finally {
     await server.close();
     rmSync(folder, { recursive: true, force: true });

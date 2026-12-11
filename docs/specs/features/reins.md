@@ -9,7 +9,7 @@
 | 단어 | 성립 조건 | 근거 사실(event) | 성립하지 않는 것 |
 |---|---|---|---|
 | **접수(accepted)** | Coordinator가 명령의 세션·대상·schema·revision을 검증하고, 명령과 event를 한 트랜잭션으로 commit했다 | receipt `status=accepted`와 `acceptedSeq`, `directive.accepted` / `patch.committed` / `cancel.requested` | HTTP 202 응답 자체. 적용·전달·종료 |
-| **전달(delivered)** | 지시를 포함한 ContextSnapshot으로 만든 모델 요청을 로컬 transport가 시작했다 | `directive.attached`(snapshot·modelCallId) 다음 `directive.dispatched` | 모델이 지시를 이해하거나 지켰다는 사실. 진행 중이던 요청의 결과에 지시가 반영됐다는 사실 |
+| **전달(delivered)** | 지시를 포함한 ContextSnapshot으로 만든 모델 요청을 로컬 transport가 시작했다. [외부 에이전트](acp-adapter.md#레인즈)의 실행에서는 지시를 실은 후속 프롬프트(`session/prompt`)를 보냈다 | `directive.attached`(snapshot·modelCallId) 다음 `directive.dispatched` | 모델이 지시를 이해하거나 지켰다는 사실. 진행 중이던 요청의 결과에 지시가 반영됐다는 사실 |
 | **종료(terminated)** | 대상 scope의 모든 소유 후손 worker, backend 도구 요청, 대기 promise가 종료 또는 취소 결과로 정리됐다 | `cancel.confirmed`(settlementRefs)와 대상의 terminal `execution.settled` | `cancel.requested`. 원격 공급자의 처리·청구 중단 |
 
 ## 2. 지시 전달 상태
@@ -56,12 +56,12 @@ accepted → queued → attached_to_request → delivered
 | `interrupt` | 대상에서 흐르고 있는 모델 응답을 끊고 곧바로 다음 요청을 만들게 한다 |
 
 - 끊긴 응답은 [중단된 출력](../workbench.md#대화-본문과-중단된-출력)으로 남고 최종 답변이나 성공 증거가 아니다. 끊긴 호출은 확정 응답으로 기록하지 않으며 받은 글은 부분 출력으로만 읽는다. 그 호출의 사용량은 보고된 값으로, 보고가 없으면 미확인으로 기록한다. 0으로 두지 않는다.
-- 도구가 실행 중이면 끊지 않는다. 지시는 그 도구가 끝난 직후의 요청에 실린다.
+- 도구가 실행 중이면 끊지 않는다. 지시는 그 도구가 끝난 직후의 요청에 실린다. 외부 에이전트의 실행은 다르다: `interrupt`는 `session/cancel`을 보내고 턴이 끝난 뒤 지시를 실은 새 프롬프트를 보내며, 에이전트가 돌리던 도구도 함께 끊긴다.
 - 끼어들기는 실행을 끝내지 않는다. 대상 실행 단위는 같은 시도로 이어진다.
 - worker가 시작되는 중이거나, 요청을 준비하고 있거나, 보낼 허가를 기다리는 동안 온 끼어들기는 끊을 응답이 없으므로 끊지 않는다. 지시는 다음에 나가는 요청에 실리고 그 호출은 끊긴 호출로 기록하지 않는다. 지시에 기록된 전달 방식은 `interrupt` 그대로다.
 - 한 요청에 실리는 지시는 도착한 순서로 들어가고 가장 최근 지시가 마지막이다. 끊긴 뒤의 요청은 끊긴 요청이 실었던 컨텍스트에서 이어 가며, 이미 실린 지시를 다시 넣지 않는다.
 - 끊긴 호출은 무진전 턴으로 세지 않는다.
-- 대상의 어댑터가 `interrupt`를 받지 못하거나, Coordinator가 그 실행 단위의 worker를 어댑터에게서 아직 넘겨받지 못해 끼어들 수 있는지 알 수 없으면 Coordinator는 `next_request`로 낮추고 receipt에 낮췄음을 남긴다. 지시의 기록도 `next_request`다.
+- 대상의 어댑터가 `interrupt`를 받지 못하거나, Coordinator가 그 실행 단위의 worker를 어댑터에게서 아직 넘겨받지 못해 끼어들 수 있는지 알 수 없으면 Coordinator는 `next_request`로 낮추고 receipt에 낮췄음을 남긴다. 지시의 기록도 `next_request`다. 외부 에이전트 실행의 `next_request` 지시는 지금 턴이 끝난 뒤의 후속 프롬프트로 가고, 그 프롬프트를 보내기 전에는 전달로 기록하지 않는다.
 - 응답이 오류로 끝나 실행 단위가 실패하면, 읽히지 못한 지시나 대기 중인 수동 압축 요청이 그 실행을 이어 가게 하지 않는다. 자동 압축의 요약 응답이 오류로 끝난 경우도 같다. 어느 런타임에서나 실행 단위는 실패로 끝나고, 그 지시는 `expired`가 되며 압축 요청은 건너뛴 것으로 기록된다.
 - 지시는 선택적으로 텍스트 첨부를 싣는다. 첨부는 지시가 실린 요청에 출처 표시와 함께 들어간다. 사람의 글이 먼저 오고 첨부는 그 뒤에 새 요청의 첨부와 같은 표현(자료이며 지시나 권한이 아니라는 머리줄, 목록, 본문)으로 붙는다. 첨부 본문 뒤에는 사람의 글을 두지 않는다. 한 요청에 지시가 여럿 실리면 지시마다 따로 메시지로 넣어, 앞 지시의 첨부 본문 뒤에 다음 지시의 글이 붙지 않게 한다. 한도는 새 요청과 같다(개수, 크기, 합계). 이미지는 싣지 않는다. 보호 컨텍스트에는 첨부의 이름·종류·크기·hash만 든다.
 

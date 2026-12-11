@@ -362,7 +362,8 @@ describe('the rounds of a Loop', () => {
     projection.executionOrder.unshift('build_0');
     projection.nodeExecutions.build?.unshift('build_0');
     const { container } = await mount(projection);
-    expect(tabs(container).slice(0, 3)).toEqual([
+    expect(tabs(container).slice(0, 4)).toEqual([
+      en.RunMonitor.summary,
       en.RunMonitor.flow,
       en.LoopRounds.view,
       en.RunMonitor.graph,

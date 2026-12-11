@@ -379,16 +379,17 @@ export function conversationMessages(
   ]);
 }
 
-export function checkpointContext(
-  context: { messages: unknown[] },
-  runtime: 'pi-core' | 'pi-sdk',
-): import('@corral/contracts').RuntimeContext {
-  const value = JSON.parse(JSON.stringify({ messages: context.messages }));
-  return {
+export function checkpointContext(context: { messages: unknown[] }, runtime: 'pi-core' | 'pi-sdk') {
+  const contextValue: import('@corral/contracts').RuntimeContext['context'] = JSON.parse(
+    JSON.stringify({ messages: context.messages }),
+  );
+  const text = canonicalJson(contextValue);
+  const value: import('@corral/contracts').RuntimeContext = {
     version: 1,
     piVersion: '1.3.0',
     runtime,
-    context: value,
-    contextHash: createHash('sha256').update(canonicalJson(value)).digest('hex'),
+    context: contextValue,
+    contextHash: createHash('sha256').update(text).digest('hex'),
   };
+  return { value, bytes: Buffer.byteLength(text) };
 }

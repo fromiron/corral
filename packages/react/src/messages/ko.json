@@ -16,14 +16,20 @@
     "history": "가져온 대화",
     "provenance": "가져옴 · Corral 미관측",
     "unobserved": "Corral 미관측",
-    "source": { "claude_code": "Claude Code", "codex": "Codex" },
+    "source": {
+      "claude_code": "Claude Code",
+      "codex": "Codex"
+    },
     "importedAt": "{time}에 가져옴",
     "truncated": "이전 메시지 {count, number}개를 생략했습니다.",
     "showMessages": "메시지 {count, number}개 읽기",
     "reading": "가져온 메시지를 읽고 있습니다.",
     "readFailed": "가져온 대화를 읽지 못했습니다.",
     "retry": "다시 시도",
-    "role": { "user": "사용자", "assistant": "어시스턴트" }
+    "role": {
+      "user": "사용자",
+      "assistant": "어시스턴트"
+    }
   },
   "ProviderHandoff": {
     "title": "공급자 인계",
@@ -414,14 +420,11 @@
       "recipeOnly": "검토 레시피가 있는 Loop는 레시피의 시도 수에서 끝납니다."
     },
     "runBy": "실행 주체",
-    "runByReviewOnly": "검토 역할만",
-    "runByUnavailable": "사용 불가: {cause}",
     "externalLimits": "이 역할은 외부 에이전트가 실행합니다.",
     "agentModel": "에이전트 모델",
     "agentReasoning": "에이전트 추론",
     "agentDefault": "에이전트 기본값",
-    "agentValueUnavailable": "{value} (보고되지 않음)",
-    "runByExternalHint": "{access} · {area}"
+    "agentValueUnavailable": "{value} (보고되지 않음)"
   },
   "InteractiveCanvas": {
     "banner": "모델 생성 인터랙티브 미리보기 (실행 증빙 아님)",
@@ -863,8 +866,7 @@
       "loading": "원본 폴더 확인 중…",
       "none": "원본 폴더 없음",
       "missing": "원본 폴더를 찾을 수 없음",
-      "untrusted": "신뢰하지 않은 원본 폴더",
-      "ready": "신뢰한 원본 폴더",
+      "ready": "연결한 원본 폴더",
       "unknown": "원본 폴더 상태를 확인할 수 없음",
       "settings": "폴더 및 도구 열기"
     },
@@ -978,7 +980,7 @@
     "viewActiveRun": "현재 실행 보기",
     "missingServer": "이 작업공간에는 이 실행이 없습니다.",
     "executionLater": "이 시점에는 아직 시작하지 않은 실행입니다.",
-    "compareOrigin": "원래 실행과 견주기",
+    "compareOrigin": "원래 실행과 비교",
     "forkThen": {
       "label": "그때 파일로",
       "detail": "가지 대화를 새로 엽니다. 이 대화는 그대로입니다",
@@ -1218,13 +1220,13 @@
     "checkHeading": "검사 실행 승인",
     "checkScope": "{execution} · 시도 {attempt} · 설정 r{revision} · 실행 해시 {fingerprint} · 파일 상태 {tree}",
     "checkIdentity": "검사 식별 정보와 지문",
-    "checkOnce": "등록된 명령을 고정된 복사본에서 한 번 실행합니다. 프로젝트 설정에서 실행 해시를 신뢰하지 않으면 다음 실행에도 별도 승인이 필요합니다.",
+    "checkOnce": "등록된 명령을 고정된 복사본에서 한 번 실행합니다.",
     "checkUnavailable": "검사 정보를 확인하지 못했습니다. 요청을 거절한 뒤 다시 시도하세요.",
     "checkLoading": "실행할 검사 명령을 불러오는 중…",
     "approveCheck": "이번 검사 한 번 실행",
     "rejectCheck": "이번 검사 거절",
     "lspHeading": "언어 서버 실행 승인",
-    "lspOnce": "워크트리에서 이 질의를 한 번 실행합니다. 언어 서버는 이 컴퓨터에 접근하는 네이티브 코드이며 샌드박스로 격리되지 않습니다. 프로젝트 설정에서 실행 해시를 신뢰하지 않으면 다음 실행에도 별도 승인이 필요합니다.",
+    "lspOnce": "워크트리에서 이 질의를 한 번 실행합니다. 언어 서버는 이 컴퓨터에 접근하는 네이티브 코드이며 샌드박스로 격리되지 않습니다.",
     "approveLsp": "이 질의 한 번 실행",
     "rejectLsp": "질의 거절",
     "toolHeading": "도구 실행 승인",
@@ -1276,10 +1278,6 @@
       "doneContinue": "지금 워크트리로 계속함"
     },
     "doneToolConversation": "이 대화 동안 허용함: {call}",
-    "noRestorePoint": {
-      "git_unavailable": "Git이 없어 이 호출은 되돌릴 지점 없이 실행됩니다.",
-      "capture_limit": "폴더가 되돌릴 지점을 잡을 수 있는 크기를 넘어 이 호출은 되돌릴 지점 없이 실행됩니다."
-    },
     "refusedAs": {
       "APPROVAL_STALE": "이 요청은 이미 닫혔습니다. 적용되지 않았습니다.",
       "STALE_CONTROL_REVISION": "그 사이 실행이 바뀌었습니다. 카드를 확인하고 다시 답하세요.",
@@ -1292,8 +1290,7 @@
     "title": "확인 필요",
     "back": "돌아가기",
     "groups": {
-      "response": "응답 대기",
-      "waiting": "대기 요청"
+      "response": "응답 대기"
     },
     "kind": {
       "uncertain_write": "결과를 모르는 파일 쓰기",
@@ -1543,8 +1540,7 @@
     },
     "toolReason": {
       "other": "이 호출은 끝까지 실행되지 않았습니다."
-    },
-    "retiredBody": "응답 본문은 더 이상 보관하지 않습니다."
+    }
   },
   "Events": {
     "runStartedMock": "실행 시작(시뮬레이션 에이전트)",
@@ -1713,7 +1709,6 @@
     "prReviewUnread": "PR #{number} 정보를 읽지 못했습니다. 번호가 맞는지, gh가 설치되어 로그인되어 있는지 확인한 뒤 다시 시도하세요.",
     "prReviewComparison": "비교할 수 없습니다. PR의 커밋이나 갈라져 나온 기준 커밋을 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.",
     "prReviewNotGithub": "이 프로젝트의 {remote}이 GitHub 저장소가 아니라 PR을 열 수 없습니다. {remote}을 GitHub 저장소로 바꾼 뒤 다시 시도하세요.",
-    "prReviewUntrusted": "아직 신뢰하지 않은 프로젝트입니다. 프로젝트 설정에서 신뢰한 뒤 PR을 다시 여세요.",
     "prReviewNoFolder": "이 프로젝트에 연결된 폴더가 없습니다. 폴더를 연결한 뒤 PR을 다시 여세요.",
     "prReviewFailed": "PR #{number} 검토를 열지 못했습니다.",
     "prReviewGhMissing": "GitHub CLI(gh)가 설치되어 있지 않아 PR #{number}를 읽지 못했습니다. gh를 설치한 뒤 다시 여세요.",
@@ -2195,18 +2190,19 @@
     }
   },
   "Compare": {
-    "launch": "두 모델 비교",
-    "launchDescription": "같은 초안을 별도 서브세션의 두 모델에 보냅니다.",
-    "firstModel": "첫 번째 모델",
-    "secondModel": "두 번째 모델",
-    "launchStart": "두 실행 시작",
+    "launchDescription": "같은 초안을 모델마다 별도 서브세션으로 보냅니다.",
+    "launchModel": "모델 {index, number}",
+    "launchAdd": "모델 추가",
+    "launchRemove": "모델 {index, number} 빼기",
+    "launchRoleReference": "모델 비교에는 에이전트 멘션을 함께 보낼 수 없습니다. 멘션을 지운 뒤 시작하세요.",
+    "launchUnresolved": "찾지 못한 참조가 있습니다. 지운 뒤 시작하세요.",
+    "launchStart": "실행 {count, number}개 시작",
     "launchStarting": "실행을 시작하고 있습니다",
     "launchStarted": "{model} 실행을 시작했습니다.",
     "launchEntryError": "{model} 실행을 시작했습니다. 세션 기록을 저장하지 못했습니다.",
     "launchRetryEntries": "기록 저장 재시도",
     "launchRecoveryUnavailable": "비교 요청 ID를 저장하지 못했습니다. 브라우저 저장 공간을 확인한 뒤 다시 시도하세요.",
     "launchRefused": "{model} 실행을 시작할 수 없습니다. {message}",
-    "launchTextOnly": "글을 비교하려면 초안의 첨부와 참조를 제거하세요.",
     "launchPromptLimit": "20,000자 이하의 초안을 사용하세요.",
     "launchUnconfirmed": "시작을 확인할 수 없습니다. 다시 눌러 같은 요청을 확인하세요.",
     "launchOpen": "비교 열기",
@@ -2239,10 +2235,10 @@
     "choose": "실행 {count}개 비교",
     "select": "비교할 실행 {runId} 선택",
     "back": "프로젝트 홈으로",
-    "chooseRuns": "실행 두 개 선택",
-    "empty": "실행 둘을 아직 고르지 않았습니다",
+    "chooseRuns": "실행 고르기",
+    "empty": "비교할 실행을 아직 고르지 않았습니다",
     "unnamedRun": "실행",
-    "loading": "두 실행을 읽고 있습니다",
+    "loading": "실행을 읽고 있습니다",
     "readFailed": "실행을 읽지 못했습니다.",
     "retry": "다시 시도",
     "released": "해제됨",
@@ -2659,12 +2655,8 @@
     "pathLabel": "이 컴퓨터의 경로",
     "link": "폴더 연결",
     "unlink": "연결 해제",
-    "notGit": "Git 저장소가 아닙니다. 신뢰하면 대화가 이 폴더를 읽고 명령을 실행할 수 있습니다. 워크트리에는 Git이 필요합니다.",
+    "notGit": "Git 저장소가 아닙니다. 대화가 이 폴더를 읽고 명령을 실행합니다. 워크트리에는 Git이 필요합니다.",
     "gitStatus": "{branch} · {head} · 커밋하지 않은 변경 {changed, plural, other {#개}}",
-    "trust": "이 저장소를 신뢰",
-    "trustHint": "워크트리와 검사는 이 저장소의 Git 필터와 등록한 명령을 이 컴퓨터에서 실행합니다. 신뢰는 격리가 아닙니다. 직접 실행할 만한 코드만 신뢰하세요.",
-    "trustFolderSwitch": "이 폴더를 신뢰",
-    "trustFolderHint": "대화는 이 컴퓨터에서 이 폴더를 읽고 그 안에서 명령을 실행합니다. 신뢰는 격리가 아닙니다. 직접 실행할 만한 코드만 신뢰하세요.",
     "checksHeading": "검사",
     "checksHint": "셸 없이, 대화의 워크트리에서, 실행을 누를 때만 돕니다. 한 줄에 하나: 이름 = 명령과 인자.",
     "saveChecks": "검사 저장",
@@ -2674,9 +2666,7 @@
     "saveSetup": "준비 명령 저장",
     "copyHeading": "워크트리",
     "noFolder": "이 대화에 워크트리를 만들려면 프로젝트 원본 폴더를 연결하세요.",
-    "notTrusted": "먼저 원본 폴더를 신뢰하세요.",
     "notGitCopy": "워크트리는 Git 저장소에서만 만듭니다. 이 폴더는 Git 저장소가 아닙니다.",
-    "openTrust": "신뢰 설정 열기",
     "openFolderSettings": "폴더 및 도구 열기",
     "create": "{head}에서 워크트리 만들기",
     "createHint": "원본 폴더의 커밋하지 않은 변경 {changed, plural, other {#개}}는 들어가지 않습니다.",
@@ -2711,12 +2701,21 @@
     "provenance": {
       "managed_agent": "Corral",
       "external_observed": "명령이나 Corral 밖에서 바뀜",
-      "mixed": "Corral이 쓴 뒤 명령이나 Corral 밖에서 바뀜"
+      "mixed": "Corral이 쓴 뒤 명령이나 Corral 밖에서 바뀜",
+      "unknown": "종료를 확인하지 못한 쓰기나 프로세스가 남은 채 바뀜",
+      "pulled_in": "명령이 들여온 위쪽 커밋에서만 바뀜"
     },
     "provenanceMark": {
       "external_observed": "명령·외부",
-      "mixed": "Corral이 쓴 뒤 바뀜"
+      "mixed": "Corral이 쓴 뒤 바뀜",
+      "unknown": "쓰기 미확인",
+      "pulled_in": "당겨 옴"
     },
+    "originMark": {
+      "inherited": "부모에서 이어받음",
+      "unknown": "출처 모름"
+    },
+    "pulledIn": "당겨 옴 {count, number}",
     "outsideRuns": "실행 밖",
     "compareRun": "이 실행만 비교",
     "compareRunNamed": "{run}만 비교",
@@ -2782,7 +2781,6 @@
     "cancelCheck": "검사 중지",
     "checkEvidence": "실행 근거",
     "checkFingerprint": "설정 r{revision} · 실행 해시 {hash} · 파일 상태 {tree}",
-    "checkRetention": "출력 보존 기한: {date}",
     "checkCleanupUnknown": "프로세스 정리를 확인하지 못했습니다. 통과 근거로 사용할 수 없습니다.",
     "checkReportState": {
       "queued": "대기",
@@ -2934,11 +2932,13 @@
   },
   "RunResult": {
     "readFailed": "결과를 읽지 못했습니다.",
+    "ownerUnconfirmed": "쓰기 미확인",
     "checks": {
       "fail": "검사 {count, number}개 실패",
       "open": "검사 {count, number}개 판정 못 함",
       "running": "검사 중",
-      "pass": "검사 {count, number}개 통과"
+      "pass": "검사 {count, number}개 통과",
+      "waiting": "검사 {count, number}개 대기"
     },
     "criteria": "기준 {count, number}개",
     "captures": "캡처 {count, number}쌍",
@@ -2969,7 +2969,6 @@
       "open": "PR #{number}",
       "review": "PR #{number}: 리뷰 결정이 바뀜",
       "remarks": "PR #{number}: 새 댓글",
-      "wakes_stopped": "PR #{number}: 자동 깨우기 멈춤",
       "no_start": "PR #{number}: 에이전트를 깨울 요청이 없음"
     },
     "conversation": {
@@ -2984,19 +2983,17 @@
     },
     "more": "외 {count, number}개",
     "unread": "변경을 읽을 수 없음",
-    "direct": "원본 폴더에서 바로 바꾼 실행입니다.",
-    "incomplete": "관찰이 이어지지 않아 빠진 경로가 있습니다.",
     "review": "PR 검토 워크트리는 원본 폴더에 반영하지 않습니다.",
     "unavailable": {
       "snapshot_missing": "이 실행의 시작과 끝 기록이 없어 변경을 비교할 수 없습니다.",
-      "copy_replaced": "워크트리를 다시 만든 뒤라 이 실행의 변경을 읽을 수 없습니다.",
-      "direct_evidence_missing": "이 실행의 명령이 바꾼 파일을 관찰한 기록이 없습니다."
+      "copy_replaced": "워크트리를 다시 만든 뒤라 이 실행의 변경을 읽을 수 없습니다."
     },
     "tone": {
       "pass": "통과",
       "fail": "실패",
       "open": "판정 못 함",
-      "running": "검사 중"
+      "running": "검사 중",
+      "waiting": "대기"
     },
     "earlier": "끝나기 전 내용",
     "required": "필수 지적 {count, number}개",
@@ -3113,6 +3110,7 @@
     "allProjects": "모든 프로젝트",
     "models": "모델",
     "noSessions": "아직 대화가 없습니다.",
+    "settledOnly": "정리한 대화 {count}개",
     "areas": "워크벤치 영역",
     "areaSidebar": "대화",
     "areaMain": "작업",
@@ -3147,6 +3145,7 @@
     "failed": "실행 실패"
   },
   "Desktop": {
+    "quitHold": "종료하려면 <key>{shortcut}</key>를 누르고 있거나 두 번 누르세요",
     "cliSource": "앱 패키지: {path}",
     "cliCommand": "corral 명령",
     "addToPath": "PATH에 추가",
@@ -3171,7 +3170,6 @@
       "open": "{editor}에서 열기",
       "choose": "로컬 에디터 선택",
       "reveal": "파일 관리자에서 열기",
-      "untrusted_project": "이 프로젝트를 신뢰한 뒤 다시 시도하세요.",
       "worktree_missing": "워크트리를 열 수 없습니다. 워크트리 설정을 확인하세요.",
       "generation_mismatch": "워크트리가 바뀌었습니다. 대화를 새로고침하세요.",
       "editor_unavailable": "이 에디터를 사용할 수 없습니다. 다른 에디터를 선택하세요.",
@@ -3462,8 +3460,8 @@
     "unsupportedReasoning": "미지원",
     "reasoningUnsupportedHint": "이 모델은 요청한 추론 방식을 지원하지 않습니다. 새 요청을 보내려면 지원되는 추론 방식을 선택하세요.",
     "permissionMode": {
-      "emptyHint": "신뢰한 등록 검사나 미리보기가 없어 편집 허용과 같이 확인합니다.",
-      "accept_checksHint": "허용된 파일 편집에 더해, 신뢰한 등록 검사와 이 대화 워크트리의 미리보기를 묻지 않고 실행합니다. 그 밖의 명령은 실행 전에 확인합니다.",
+      "emptyHint": "등록 검사나 미리보기가 없어 편집 허용과 같이 확인합니다.",
+      "accept_checksHint": "허용된 파일 편집에 더해, 등록 검사와 이 대화 워크트리의 미리보기를 묻지 않고 실행합니다. 그 밖의 명령은 실행 전에 확인합니다.",
       "accept_checks": "편집·검사 허용",
       "fieldLabel": "권한",
       "label": "다음 요청의 권한",
@@ -3532,13 +3530,13 @@
       "worktreeHint": "보낼 때 워크트리를 만듭니다. 프로젝트 원본 폴더는 그대로입니다.",
       "setup": "준비 명령을 먼저 실행합니다",
       "lastTime": "지난번 {duration}",
-      "needsRepo": "신뢰한 Git 저장소가 필요합니다.",
+      "needsRepo": "Git 저장소가 필요합니다.",
       "direct": "원본 폴더",
       "making": "워크트리 만드는 중…",
       "openOutput": "출력 보기",
       "tryAgain": "다시 시도",
       "createFailed": "워크트리를 만들지 못했습니다: {message}",
-      "setupFailed": "{reason, select, command_failed {준비 명령이 실패했습니다(종료 코드 {code}).} command_timeout {준비 명령이 30분을 넘겼습니다.} stopped {준비를 멈췄습니다.} trust_revoked {신뢰를 꺼서 준비가 멈췄습니다.} launch_failed {준비 명령을 시작하지 못했습니다.} other {준비가 끝나지 않았습니다.}}",
+      "setupFailed": "{reason, select, command_failed {준비 명령이 실패했습니다(종료 코드 {code}).} command_timeout {준비 명령이 30분을 넘겼습니다.} stopped {준비를 멈췄습니다.} launch_failed {준비 명령을 시작하지 못했습니다.} other {준비가 끝나지 않았습니다.}}",
       "removeFailed": "워크트리를 지우지 못했습니다: {message}",
       "directHint": "프로젝트 원본 폴더에서 바로 일합니다. 파일 도구는 읽기만 하고, 명령은 폴더를 바꿀 수 있습니다.",
       "sendDirect": "원본 폴더로 보내기"
@@ -3764,6 +3762,7 @@
     "librarySkills": "그 밖에 쓸 수 있는 스킬 · {count}",
     "loaded": "로드됨",
     "unmanaged": "관리되지 않은 네이티브 실행",
+    "agentReported": "에이전트 보고",
     "extensionUi": "확장 입력 요청",
     "extensionNotice": "확장",
     "noProgress": "최근 응답 {count}번 동안 새 파일·결과·검토 진전이 없습니다. 실행은 계속됩니다.",
@@ -3803,13 +3802,12 @@
     "unregisteredCheck": "등록되지 않은 검사: {id}",
     "noProjectChecks": "이 프로젝트에는 등록한 검사가 없습니다.",
     "projectChecks": "등록 검사",
-    "checkTrustHint": "실행할 명령을 확인한 뒤 신뢰하세요. 이 컴퓨터에서 네이티브 코드를 실행합니다. 실행 파일·스크립트·의존성 잠금 파일이 바뀌면 다시 승인을 받습니다.",
     "reviewCheck": "{name} 실행 검토",
     "trustCheck": "이 실행 신뢰",
     "revokeCheckTrust": "실행 신뢰 철회",
     "projectTools": "프로젝트 도구",
     "projectLsp": "언어 서버",
-    "lspSetupHint": "Corral은 서버 설치나 셸 명령을 실행하지 않습니다. 서버 선택과 실행 신뢰는 별도로 설정합니다.",
+    "lspSetupHint": "Corral은 서버 설치나 셸 명령을 실행하지 않습니다.",
     "noProjectLsp": "이 프로젝트에 등록된 언어 서버가 없습니다.",
     "addLsp": "언어 서버 추가",
     "readingLaunch": "명령을 읽는 중…",
@@ -3953,11 +3951,11 @@
     "maxRepairs": "첫 시도 이후 최대 수정 횟수",
     "limitsHint": "첫 생성도 시도에 포함합니다. 시도·수정 한도 중 작은 값이 적용됩니다. 승인으로 한도를 늘릴 수 없습니다.",
     "checks": "검토 전 실행할 검사",
-    "checksHint": "후보 생성 역할의 하네스에도 같은 검사를 선택하세요. 각 실행에는 별도 신뢰 또는 승인이 필요합니다.",
+    "checksHint": "후보 생성 역할의 하네스에도 같은 검사를 선택하세요.",
     "missingCheck": "등록되지 않은 검사: {id}",
     "files": "보호할 기준 파일",
     "filesHint": "선택 사항입니다. 프로젝트 상대경로를 한 줄에 하나씩 입력하세요. 고정할 때 프로젝트 원본 폴더의 현재 파일 해시를 읽습니다. 실행의 워크트리가 이 해시와 일치해야 하며, 에이전트 파일 도구로 변경할 수 없습니다.",
-    "filesNeedServer": "기준 파일에는 로컬 서버와 신뢰한 프로젝트 원본 폴더가 필요합니다.",
+    "filesNeedServer": "기준 파일에는 로컬 서버와 연결한 프로젝트 원본 폴더가 필요합니다.",
     "invalid": "후보 단계, 검토 역할과 한도를 확인하세요.",
     "changed": "저장 중 규칙이나 기준이 바뀌었습니다. 현재 설정을 확인한 뒤 다시 시도하세요.",
     "loadFailed": "등록된 검사를 불러오지 못했습니다.",
@@ -4096,7 +4094,7 @@
     "conflict": "프로젝트 설정이 변경되었습니다. 확인한 뒤 다시 추가하세요.",
     "failed": "서버를 추가하지 못했습니다.",
     "retry": "추가 결과를 확인하지 못했습니다. 같은 요청을 다시 시도하세요.",
-    "folder": "먼저 프로젝트 폴더를 신뢰하세요.",
+    "folder": "먼저 프로젝트 폴더를 연결하세요.",
     "rolesFailed": "프로젝트의 팀 역할을 읽지 못했습니다.",
     "ready": "다음 실행에서 사용 가능",
     "saved": "등록됨",
@@ -4106,7 +4104,7 @@
     "default": "프로젝트 기본값",
     "noDefault": "프로젝트 기본값 없음",
     "noGrants": "허용된 도구 없음",
-    "reviewed": "검토한 실행",
+    "launched": "실행한 내용",
     "working_copy": "워크트리",
     "direct_folder": "원본 폴더",
     "pastSaved": "등록 당시 저장됨",
@@ -4123,7 +4121,7 @@
     },
     "reason": {
       "needs_sign_in": "로그인 필요",
-      "needs_content_review": "실행 내용 검토 필요",
+      "needs_content_review": "실행 내용이 잘못됨",
       "workspace_unavailable": "작업 폴더를 사용할 수 없음",
       "discovery_failed": "도구 목록을 읽지 못함",
       "no_tools": "서버가 제공한 도구 없음",
@@ -4131,7 +4129,7 @@
     },
     "action": {
       "needs_sign_in": "로그인",
-      "needs_content_review": "실행 내용 검토",
+      "needs_content_review": "다시 검사",
       "workspace_unavailable": "폴더 설정 열기",
       "discovery_failed": "다시 검사",
       "no_tools": "다시 검사",
@@ -4504,6 +4502,7 @@
     "agents": "에이전트 구성",
     "project": "프로젝트",
     "projectFolder": "폴더 및 도구",
+    "pullRequests": "풀 리퀘스트",
     "settingsFor": "설정 대상",
     "onThisPage": "이 화면에서",
     "chooseProject": "프로젝트 선택",
@@ -4838,7 +4837,6 @@
       "session_missing": "대화가 없어졌습니다. 고치기에서 다른 대화를 고르세요.",
       "session_unavailable": "대화가 받을 수 없었습니다. 고치기에서 다른 대화를 고르세요.",
       "folder_unavailable": "폴더에 닿을 수 없었습니다.",
-      "folder_untrusted": "폴더를 신뢰하지 않았습니다. 폴더 및 도구에서 신뢰하세요.",
       "content_review_required": "실행 내용을 먼저 검토해야 합니다.",
       "setup_failed": "폴더를 준비하지 못했습니다.",
       "model_unavailable": "모델을 쓸 수 없었습니다.",
@@ -4907,7 +4905,6 @@
       "resources_changed": "고정된 하네스 리소스가 변경되었습니다.",
       "files_changed_or_uncertain": "파일이 변경되었거나 파일 작업 결과가 확정되지 않았습니다.",
       "checkpoint_corrupt": "체크포인트 무결성을 확인하지 못했습니다.",
-      "content_released": "실행이 끝나며 보관하던 본문을 해제해 이 체크포인트에서 이어갈 수 없습니다. 대신 새 요청을 보내세요.",
       "already_resumed": "이 실행은 이미 다른 실행에서 이어가고 있습니다."
     },
     "manualVerification": "수동 확인 필요",
@@ -4937,8 +4934,7 @@
       "browser": "브라우저 데모",
       "noProject": "선택한 프로젝트 없음",
       "unbound": "연결되지 않음",
-      "trusted": "연결됨 · 신뢰함",
-      "untrusted": "연결됨 · 신뢰하지 않음",
+      "linked": "연결됨",
       "missing": "폴더 없음",
       "builtIn": "내장",
       "fff": "FFF"
@@ -5337,7 +5333,7 @@
     "loading": "미리보기 여는 중…",
     "title": "파일 미리보기",
     "source": "소스",
-    "unavailable": "신뢰한 워크트리에서 미리보기를 열 수 있습니다.",
+    "unavailable": "워크트리에서 미리보기를 열 수 있습니다.",
     "staticOnly": "정적 미리보기입니다. 스크립트는 실행하지 않습니다.",
     "service": "로컬 앱",
     "operation": "실행 중인 명령",
@@ -5586,7 +5582,7 @@
     "refresh": "터미널 새로고침",
     "shell": "셸",
     "create": "새 터미널",
-    "unavailable": "변경 화면에서 신뢰한 폴더의 워크트리를 먼저 만드세요. 사용 가능한 셸도 필요합니다.",
+    "unavailable": "변경 화면에서 워크트리를 먼저 만드세요. 사용 가능한 셸도 필요합니다.",
     "createPending": "터미널 생성 결과를 확인하지 못했습니다. 다른 터미널을 만들기 전에 기존 요청의 결과를 확인하세요.",
     "checkCreate": "생성 결과 확인",
     "retryCreate": "기존 생성 요청 다시 시도",
@@ -5894,7 +5890,11 @@
     "tabPosition": "{label}: {n}번째 / {count}개",
     "dockTabs": "하단 도크 탭",
     "dockHeight": "하단 도크 높이",
-    "terminalTab": "터미널 {number}"
+    "terminalTab": "터미널 {number}",
+    "workspace": "작업 공간",
+    "chat": "대화",
+    "trace": "트레이스",
+    "openTrace": "트레이스 열기"
   },
   "Context": {
     "previewSource": "미리보기 캡처",
@@ -6110,9 +6110,7 @@
     "current": "현재 기준",
     "output": "출력",
     "draftFix": "수정 요청 작성",
-    "openProjectTools": "폴더 및 도구 열기",
-    "needsReview": "실행 내용 검토 필요",
-    "review": "실행 내용 검토"
+    "openProjectTools": "폴더 및 도구 열기"
   },
   "Materials": {
     "heading": "지침·메모리",
@@ -6728,15 +6726,7 @@
         "analysis_off": "회의 분석이 꺼져 있어 허용된 참가자 모두가 답합니다."
       }
     },
-    "hold": {
-      "heading": "답변이 멈춤",
-      "title": "참가자들이 답변마다 서로를 멘션해 왔습니다.",
-      "region": "답변 계속",
-      "continue": "계속",
-      "continued": "계속함",
-      "refused": "계속하지 못함: {message}"
-    },
-    "continued": "여기서 답변을 계속했습니다.",
+    "chainLimit": "참가자들이 서로를 연달아 8번 멘션해 답변을 멈췄습니다.",
     "activity": {
       "waiting": "{count}명 발언 대기",
       "replies": "답변 {count}개",
@@ -7159,8 +7149,12 @@
       "gap": "기록 일부가 빠져 있습니다. 이벤트 {seq, number}까지의 실행을 보입니다.",
       "previous": "이전 단계",
       "next": "다음 단계",
+      "replay": "실행 재생",
+      "play": "재생 시작",
+      "pause": "재생 일시정지",
       "live": "지금으로"
-    }
+    },
+    "summary": "요약"
   },
   "Failure": {
     "cancelled": "이 단계는 취소되었습니다.",
@@ -7209,7 +7203,7 @@
     "archiveRetired": "예전 형식의 보관 파일이라 가져올 수 없습니다.",
     "graph": "크루의 구성에 문제가 있어 시작하지 않았습니다. 크루를 열어 확인하세요.",
     "denied": "여기서는 허용되지 않은 일입니다.",
-    "trust": "이 폴더를 신뢰한 뒤에 도구를 설정할 수 있습니다.",
+    "trust": "프로젝트 폴더를 연결하고 그 내용을 먼저 검토하세요.",
     "mcpPolicy": "MCP 서버는 ‘신뢰한 네이티브 확장’ 정책의 하네스에서만 쓸 수 있습니다.",
     "gitAuthor": "커밋에 쓸 Git 작성자가 없습니다. 이름과 이메일을 적으세요.",
     "prRead": "GitHub에서 PR을 읽지 못했습니다.",
@@ -7774,7 +7768,7 @@
   },
   "GitClone": {
     "title": "Git 저장소 복제",
-    "intro": "새 폴더에 복제한 뒤 프로젝트에 연결하세요. 복제만으로 저장소가 신뢰되거나 코드가 실행되지는 않습니다.",
+    "intro": "새 폴더에 복제한 뒤 프로젝트에 연결하세요. 복제만으로 저장소 코드가 실행되지는 않습니다.",
     "source": "저장소 주소",
     "destination": "새 폴더의 전체 경로",
     "start": "복제 시작",
@@ -7821,6 +7815,7 @@
       "notConnected": "연결 안 됨",
       "signingIn": "로그인하는 중",
       "signInFailed": "로그인을 마치지 못함",
+      "signInExpired": "로그인이 만료됨",
       "addressChanged": "주소가 바뀜",
       "permissions": "로그인 파일 권한 확인 필요",
       "needsKey": "키 필요",
@@ -7887,6 +7882,13 @@
     "search": "공급자 찾기",
     "providers": "공급자",
     "noMatch": "“{query}”와 맞는 공급자가 없습니다.",
+    "modelProviders": "모델 공급자",
+    "agents": {
+      "title": "ACP 에이전트",
+      "search": "ACP 에이전트 찾기",
+      "noMatch": "“{query}”와 맞는 ACP 에이전트가 없습니다.",
+      "auth": "각 에이전트가 자체 계정과 로그인을 관리합니다."
+    },
     "address": "OpenAI 호환 주소",
     "addressHint": "Ollama, LM Studio, vLLM 같은 서버",
     "connected": "연결됨",
@@ -8079,9 +8081,8 @@
       "sending": "보내는 중…",
       "error": {
         "changed": "검토한 PR이 바뀌었습니다.",
-        "notPushed": "이 워크트리에서 해당 PR의 HEAD를 올린 기록이 없습니다.",
         "notMergeable": "GitHub에서 이 PR을 병합할 수 없습니다.",
-        "checks": "PR 검사가 아직 모두 통과하지 않았습니다.",
+        "checks": "PR 검사가 실패했거나 아직 도는 중입니다.",
         "child": "다른 열린 PR이 아직 이 브랜치를 씁니다.",
         "keep": "이 브랜치를 삭제할 수 없습니다.",
         "failed": "요청을 마치지 못했습니다.",
@@ -8132,6 +8133,12 @@
         "session_archived": "대화가 보관되어 멈췄습니다"
       }
     },
+    "addEvidenceBlock": "증거 절 넣기",
+    "bodyState": {
+      "section_removed": "증거 절 지워짐",
+      "body_write_denied": "본문 쓰기 거절됨",
+      "edited_listener": "본문 편집이 CI를 다시 돌림"
+    },
     "wakes": {
       "button": "깨우기 기록 {count}",
       "title": "깨우기 기록",
@@ -8143,7 +8150,6 @@
       "reason": {
         "new_change": "새 실패나 충돌",
         "pending_wake": "시작하지 않은 깨우기가 이미 있음",
-        "wake_limit": "연속 세 번 깨움",
         "no_start": "깨울 시작 선택이 없음",
         "newer_push": "새 커밋이 올라옴",
         "pr_closed": "PR이 열려 있지 않음",
@@ -8262,6 +8268,20 @@
       "openSession": "세션 열기: {title}"
     }
   },
+  "PullRequestBody": {
+    "parts": {
+      "attempts": "시도 표",
+      "files": "파일 출처 표",
+      "claims": "주장",
+      "howItRan": "과정 줄",
+      "summaryOrigin": "Summary 출처"
+    },
+    "rewriteOnNewHead": "새 Head마다 다시 쓰기",
+    "reportCommit": "증거 보고서 커밋",
+    "route": "PR을 여는 길",
+    "saveFailed": "저장하지 못했습니다.",
+    "retry": "다시 시도"
+  },
   "PullRequestImages": {
     "title": "PR에 올리는 캡처 쌍",
     "modes": {
@@ -8291,13 +8311,25 @@
       "not_github": "GitHub 저장소를 {example} 형식이나 주소로 입력하세요.",
       "gh_missing": "캡처를 올리려면 GitHub CLI(gh)를 설치하세요.",
       "gh_signed_out": "터미널에서 {command}을 실행한 뒤 다시 시도하세요.",
-      "untrusted_project": "캡처를 올리려면 프로젝트 원본 폴더를 신뢰하세요.",
       "repo_not_found": "그 이름의 저장소가 GitHub에 없거나 지금 GitHub 로그인으로는 볼 수 없습니다.",
       "no_push_permission": "지금 GitHub 로그인으로는 이 저장소에 올릴 수 없습니다.",
       "unreadable": "GitHub 응답을 읽지 못했습니다. 잠시 뒤 다시 확인하세요."
     }
   },
   "RequestInputs": {
+    "assembledContext": "조립한 맥락",
+    "timePoint": "이 시점",
+    "contextGone": "이 본문은 더 보관하지 않습니다.",
+    "contextFailed": "조립한 맥락을 읽지 못했습니다.",
+    "contextLoading": "읽는 중…",
+    "message": {
+      "user": "사용자",
+      "assistant": "모델",
+      "toolResult": "도구 결과",
+      "thinking": "생각",
+      "toolCall": "도구 호출",
+      "image": "이미지"
+    },
     "external": {
       "label": "외부 에이전트에서 관측하지 못한 영역",
       "attempt": "{attempt}번째 시도",
@@ -8457,17 +8489,6 @@
       "cancel": "나중에",
       "moved": "읽는 동안 폴더가 다시 바뀌었습니다. 새 버전을 검토하세요."
     },
-    "launch": {
-      "check": {
-        "title": "검사 명령 검토",
-        "submit": "이번 한 번 실행"
-      },
-      "mcp": {
-        "title": "서버 명령 검토",
-        "submit": "이번 한 번 시작"
-      },
-      "moved": "이 실행은 더 이상 검토를 기다리지 않습니다. 다시 시도하면 지금 명령을 검토할 수 있습니다."
-    },
     "loaded": "{hash}을(를) 불러왔습니다.",
     "revoked": "공유 구성을 더 이상 불러오지 않습니다.",
     "readFailed": "공유 구성을 읽지 못했습니다: {message}",
@@ -8529,35 +8550,57 @@
   "ExternalAgents": {
     "custom": "직접 넣는 명령",
     "command": "명령 (한 줄에 인자 하나)",
-    "launchHint": "Corral이 이 컴퓨터에서 이 명령을 실행합니다. 파일의 읽기 전용 사본만 주고 홈 폴더는 주지 않습니다.",
     "check": "확인",
     "checkAgain": "다시 확인",
     "checkInstall": "설치 다시 확인",
+    "signIn": "로그인",
     "editCommand": "명령 고치기",
-    "cause": {
-      "notChecked": "아직 확인하지 않았습니다",
-      "notFound": "이 컴퓨터에서 찾지 못했습니다",
-      "handshake": "ACP 에이전트로 응답하지 않았습니다",
-      "version": "지원하지 않는 ACP 버전입니다",
-      "isolation": "이 시스템에서는 격리 실행을 할 수 없습니다"
+    "configure": "에이전트 설정",
+    "configureNamed": "{name} 설정",
+    "configurationSaveFailed": "에이전트 설정을 저장하지 못했습니다.",
+    "invalidConfiguration": "변수 이름과 값, 모델 ID를 확인하세요. 같은 변수 이름은 한 번만 쓰세요.",
+    "protocol": {
+      "label": "ACP 프로토콜",
+      "v1": "ACP v1",
+      "auto": "자동 협상 (v2 미리보기)",
+      "autoHint": "v2를 먼저 시도하고 에이전트가 v1 지원을 알리면 v1을 사용합니다.",
+      "v2": "ACP v2 (미리보기)",
+      "detected": "감지한 프로토콜 · ACP v{version}"
     },
-    "access": {
-      "read": "읽기 전용 검토",
-      "write": "Corral 경유 쓰기",
-      "denied": "쓰기 불가"
+    "environment": "환경 변수 재정의",
+    "environmentVariable": "변수 {number}",
+    "environmentMode": "{variable} 재정의 방식",
+    "environmentSet": "값 설정",
+    "environmentUnset": "상속 값 제거",
+    "environmentValue": "{variable} 값",
+    "environmentKeep": "저장된 값 유지",
+    "environmentAdd": "변수 추가",
+    "environmentRemove": "재정의 삭제",
+    "environmentRemoveNamed": "{variable} 재정의 삭제",
+    "customModels": "사용자 지정 모델",
+    "customModelsInput": "사용자 지정 모델 ID (한 줄에 하나)",
+    "customModelGroup": "외부 에이전트 · 사용자 지정",
+    "customModelSource": "사용자 지정",
+    "registryName": "ACP Registry",
+    "registryHint": "외부 에이전트를 찾아 설치합니다.",
+    "registrySearch": "ACP Registry 검색",
+    "registryLoading": "Registry를 불러오고 있습니다…",
+    "registryFailed": "Registry를 불러오지 못했습니다. {reason}",
+    "registryRetry": "다시 시도",
+    "registryEmpty": "이 호스트에서 설치할 수 있는 Registry 에이전트가 없습니다.",
+    "registryRelease": "{version} · {distribution}",
+    "registryIntegrity": {
+      "sha256": "설치 전 SHA-256 확인",
+      "registry": "패키지 관리자가 패키지를 검증합니다."
     },
-    "accessDetail": {
-      "read": "고정한 파일 사본을 읽습니다. 쓸 수 없습니다.",
-      "write": "모든 파일 쓰기가 Corral을 거치며, Corral이 기록하고 거절할 수 있습니다. {version}의 쓰기 확인을 {date}에 통과했습니다.",
-      "denied": "이 에이전트는 Corral을 거치지 않고 파일을 쓰므로 Corral이 쓰기를 허용하지 않습니다. 검토는 할 수 있습니다.",
-      "unproven": "{version}은(는) 통과한 쓰기 확인이 없어 읽기 전용으로 둡니다."
-    },
+    "registryInstall": "설치",
+    "registryInstalled": "ACP Registry · {version}",
     "unobserved": "Corral은 이 에이전트의 모델 요청, 공급자 비용, 호출별 허가를 보지 못합니다.",
     "usedBy": "사용하는 역할: {roles}",
-    "uncertain": "{agent}과(와)의 연결이 끊겼습니다. 마지막 쓰기는 확인되지 않았습니다.",
     "directory": "외부 에이전트 · ACP",
     "kind": "외부 에이전트",
     "group": "외부 에이전트",
+    "reportedGroup": "외부 에이전트 · 에이전트 보고",
     "register": "추가",
     "observedLabel": {
       "binary": "설치",
@@ -8594,7 +8637,6 @@
     "discovering": "에이전트에 모델 목록을 묻고 있습니다…",
     "failure": {
       "not_found": "이 컴퓨터에서 찾지 못했습니다. 설치하거나 명령을 고친 뒤 다시 요청하세요.",
-      "isolation_unavailable": "이 시스템에서는 격리 실행을 할 수 없어 에이전트를 시작하지 않았습니다.",
       "handshake_failed": "에이전트가 ACP 에이전트로 응답하지 않았습니다. 확인한 뒤 다시 요청하세요.",
       "unsupported_version": "에이전트가 다른 ACP 버전을 씁니다.",
       "auth_required": "에이전트가 로그인을 요구했습니다. 에이전트에 로그인한 뒤 다시 요청하세요.",
@@ -8605,7 +8647,7 @@
     "defaultModel": "기본값",
     "optionsUnread": "선택지를 읽지 못했습니다",
     "optionsIncomplete": "선택지가 다 오지 않았을 수 있습니다",
-    "noModelList": "이 에이전트는 모델 목록을 보고하지 않았습니다. 자체 기본값으로 실행합니다.",
+    "noModelList": "이 에이전트는 모델 목록을 보고하지 않았습니다.",
     "restoreFailed": "에이전트를 {model}(으)로 되돌리지 못했습니다.",
     "teardownUnconfirmed": "Corral이 탐색 프로세스의 종료를 확인하지 못했습니다.",
     "confirmedShort": "Corral 실행에서 확인",
@@ -8751,7 +8793,7 @@
   "SecretRequest": {
     "title": "비밀 값 요청",
     "titleOf": "{role} · 비밀 값 요청",
-    "notice": "이 명령에 한 번만 전달합니다. 대화 기록에 남기지 않고 명령이 끝나면 지웁니다. 명령은 이 값을 읽을 수 있습니다.",
+    "notice": "이 대화에서 약 24시간 두고 이 값이 필요한 명령마다 전달합니다. 대화 기록에는 남기지 않습니다. 명령은 이 값을 읽을 수 있습니다.",
     "value": "값",
     "show": "값 표시",
     "decline": "거절",
@@ -8818,6 +8860,7 @@
       "approval_declined": "직접 거절함",
       "mode_restricted": "이 실행 방식에서는 쓸 수 없습니다",
       "trust_required": "신뢰한 뒤에 쓸 수 있습니다",
+      "skipped_untrusted": "건너뜀: 신뢰하지 않은 저장소 내용",
       "needs_working_copy": "워크트리가 있어야 합니다",
       "invalid_arguments": "인자가 맞지 않습니다",
       "tool_refused": "허용되지 않았습니다",
@@ -8836,11 +8879,221 @@
     }
   },
   "PermissionDefaults": {
-    "personalTitle": "신뢰한 프로젝트의 새 대화 권한",
-    "projectTitle": "이 프로젝트를 신뢰할 때 새 대화의 권한",
+    "personalTitle": "새 대화의 권한",
+    "projectTitle": "이 프로젝트의 새 대화 권한",
     "corral": "Corral 기본값",
     "unread": "기본값을 읽지 못했습니다.",
     "reload": "다시 읽기",
     "saveFailed": "기본값을 저장하지 못했습니다."
+  },
+  "Observation": {
+    "label": "이 실행이 한 일",
+    "reads": "읽음",
+    "commands": "명령",
+    "failed": "실패",
+    "modelRequests": "모델 요청",
+    "modelRequestsUnobserved": "모델 요청 관측 안 됨",
+    "atLeast": "≥{count}",
+    "none": "없음",
+    "unobserved": "관측 안 됨",
+    "unavailable": "기록 못 함 · {reason}",
+    "allUnobserved": "관측 안 됨",
+    "readsAtLeastName": "읽은 파일 {count}개 이상",
+    "reason": {
+      "queue_full": "대기열이 참",
+      "disk_floor": "디스크 여유 부족",
+      "budget": "보관 한도",
+      "writer_failed": "쓰기 실패",
+      "finalizer_failed": "마무리 실패",
+      "server_restart": "서버 재시작",
+      "not_recorded": "남은 기록 없음",
+      "checkpoint_skipped": "체크포인트 건너뜀",
+      "checkpoint_only": "체크포인트에서만",
+      "shell_commands": "셸 명령"
+    },
+    "sections": {
+      "reads": "읽은 파일",
+      "commands": "명령"
+    },
+    "noneLine": "없음",
+    "unobservedLine": "관측 안 됨",
+    "unavailableLine": "기록 못 함 · {reason}",
+    "partial": "일부만 관측",
+    "unrecordedReads": "기록 안 된 읽기: 셸 명령 {count}",
+    "exit": "종료 코드 {code}",
+    "noExit": "종료 코드 없음",
+    "seconds": "{value}초",
+    "changed": "바뀐 파일 {count}",
+    "released": "보관 한도로 해제됨 · {date}"
+  },
+  "Attempts": {
+    "launch": "모델 비교",
+    "heading": "시도 {count, number}",
+    "open": "비교 열기",
+    "same": "같음",
+    "differentStart": "시작 다름",
+    "differentEnvironment": "환경 다름",
+    "repeat": "반복 {index, number}/{total, number}",
+    "once": "1회",
+    "running": "도는 중",
+    "notStarted": "시작 못 함",
+    "endUnconfirmed": "끝 확인 못 함",
+    "tokensAtLeast": "≥ {total, number} · {unknown, number}개 모름",
+    "cost": {
+      "reported": "{cost} 보고",
+      "estimated": "{cost} 추정",
+      "subscription": "구독",
+      "unknown": "모름"
+    },
+    "waitedOnPerson": "사람 대기 {time}",
+    "compareFiles": "파일 비교",
+    "column": {
+      "attempt": "시도",
+      "status": "상태",
+      "files": "파일",
+      "checks": "검사",
+      "claims": "주장",
+      "tokens": "토큰",
+      "cost": "비용",
+      "time": "시간",
+      "model": "모델",
+      "tokensCost": "토큰·비용"
+    },
+    "origin": {
+      "multi_model": "여러 모델",
+      "rerun": "다시 실행",
+      "fork": "포크",
+      "goal_round": "목표 회차",
+      "restart_continuation": "재시작 이어 가기"
+    },
+    "round": "회차 {index, number}",
+    "find": "시도 찾기",
+    "repeats": "반복 {count, number}",
+    "tokenRange": "{min}–{max}",
+    "filesChanged": "파일 {count, number}개",
+    "lines": "+{additions, number} −{deletions, number}",
+    "select": "{name} 비교에 고르기",
+    "between": "회차 {from, number}에서 {to, number}까지의 변경",
+    "shared": {
+      "start": "시작 파일",
+      "definition": "정의",
+      "inputs": "입력"
+    }
+  },
+  "CheckQueue": {
+    "waiting": "대기",
+    "running": "검사 중",
+    "skipped": "검사 안 함 · {reason}",
+    "passed": "통과 {passed, number}/{total, number}",
+    "failed": "실패 {count, number}",
+    "reason": {
+      "run_live": "도는 실행이 끝나기를 기다림",
+      "slots_held": "검사 자리가 비기를 기다림",
+      "untrusted_content": "저장소가 준 실행 내용이 바뀜",
+      "fingerprint_unavailable": "검사 환경을 읽지 못함",
+      "direct_mode": "원본 폴더에서 일함",
+      "copy_unavailable": "검사할 사본을 만들지 못함",
+      "start_failed": "시작하지 못함"
+    }
+  },
+  "Claims": {
+    "empty": "주장 없음",
+    "backed": "근거 있음 {count, number}",
+    "unbacked": "근거 없음 {count, number}",
+    "contradicted": "어긋남 {count, number}",
+    "notCheckable": "확인 못 함 {count, number}",
+    "missing": "보고 없음",
+    "unavailable": "보고를 읽지 못함",
+    "notOffered": "보고 도구 없음",
+    "kind": {
+      "tests": "테스트",
+      "build": "빌드",
+      "files": "파일",
+      "behavior": "동작",
+      "other": "기타"
+    }
+  },
+  "ReviewScope": {
+    "conversation": "대화",
+    "call": "호출",
+    "git": "Git",
+    "commit": "커밋",
+    "branch": "브랜치 대 기준",
+    "otherRun": "다른 실행",
+    "noFileCompare": "파일 비교 없음 · {reason}",
+    "reason": {
+      "other_project": "다른 프로젝트",
+      "other_store": "다른 저장소",
+      "no_end_snapshot": "끝 스냅숏 없음"
+    },
+    "hashOnly": "이 쓰기의 스냅숏 없음 · {hash}",
+    "compareOther": "다른 실행과 비교"
+  },
+  "DirectSnapshot": {
+    "outside": "스냅숏 밖",
+    "partial": "스냅숏 밖 쓰기 {count, number}",
+    "noSnapshot": "스냅숏 없음 · {reason}",
+    "reason": {
+      "no_command": "명령 없음",
+      "git_unavailable": "Git 없음",
+      "capture_limit": "캡처 한도",
+      "not_confirmed": "정리 확인 못 함"
+    }
+  },
+  "RunSummary": {
+    "steps": "단계",
+    "criticalPath": "관측된 임계 경로 · {duration}",
+    "onCriticalPath": "임계 경로에 포함",
+    "waitChildren": "자식 실행 대기",
+    "waitMessage": "메시지 대기",
+    "waitApproval": "승인 대기",
+    "waitPaused": "일시정지",
+    "waitDuration": "{reason} · {duration}",
+    "repeatedWaits": "반복 대기 요청 {count, number}건",
+    "axis": "경과 시간",
+    "modelRequest": "모델 요청",
+    "toolCall": "도구 호출",
+    "expandCalls": "{name}의 호출 {count}개",
+    "failedCalls": "실패한 호출 {count}개",
+    "noSteps": "아직 단계 없음",
+    "context": "컨텍스트",
+    "contextShare": "{window} 중 {used} · {share}",
+    "contextTokens": "{tokens} 토큰",
+    "contextEstimate": "약 {tokens}",
+    "notRecorded": "기록 없음",
+    "noUsage": "사용량 기록 없음",
+    "input": "입력",
+    "cached": "캐시",
+    "output": "출력",
+    "notReported": "보고 안 됨",
+    "usageDetails": "실행 정보에서 보기",
+    "openTrace": "트레이스 열기",
+    "call": {
+      "started": "시작",
+      "duration": "걸린 시간",
+      "execution": "실행 단위",
+      "status": "상태",
+      "openExecution": "실행 상세 열기",
+      "openRecord": "이벤트에서 보기"
+    },
+    "seconds": "{value}초",
+    "milliseconds": "{value}ms"
+  },
+  "TraceProviderUsage": {
+    "heading": "공급자별 지표",
+    "providerUnknown": "공급자 모름",
+    "externalUnobserved": "외부 에이전트의 공급자 지표는 관측되지 않았습니다.",
+    "simulation": "모의 실행의 공급자 지표는 기록되지 않습니다.",
+    "finishedCalls": "완료한 요청 {count, number}건",
+    "firstText": "첫 텍스트 평균 도착 시간",
+    "outputRate": "관측된 출력 속도",
+    "cacheRead": "캐시된 입력 토큰",
+    "cacheWrite": "캐시 쓰기 토큰",
+    "cacheShare": "캐시 비율",
+    "reasoning": "추론 토큰",
+    "notReported": "보고 안 됨",
+    "coverage": "{total, number}건 중 {reported, number}건",
+    "milliseconds": "{value}ms",
+    "tokensPerSecond": "초당 {value} 토큰"
   }
 }

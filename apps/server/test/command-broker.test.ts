@@ -46,7 +46,6 @@ async function setup() {
     await rm(directory, { recursive: true, force: true });
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   await service.createWorktree('session_1', 'default');
   service.acquireRun('run_1', 'session_1', true);
   await service.prepareRun('run_1');
@@ -68,6 +67,62 @@ async function setup() {
 }
 
 describe('primary working copy command broker', () => {
+  it('records an ACP terminal with literal argv and keeps its environment private', async () => {
+    const { service, input, db, worktree } = await setup();
+    const literal = 'literal ; $(not-a-command)';
+    const secret = 'fixture-private-value';
+    const { request: _, ...owner } = input;
+    const authorize = vi.fn();
+    const terminal = await service.startExternalTerminal(
+      {
+        ...owner,
+        request: {
+          command: process.execPath,
+          args: [
+            '-e',
+            "require('node:fs').writeFileSync('a.txt', process.argv[1]); console.log(process.env.FIXTURE_VALUE); console.log('terminal-ready');",
+            literal,
+          ],
+          cwd: '.',
+          env: { FIXTURE_VALUE: secret },
+        },
+      },
+      live(),
+      authorize,
+    );
+    await expect(terminal.waitForExit()).resolves.toEqual({ exitCode: 0, signal: null });
+    expect(await readFile(join(worktree, 'a.txt'), 'utf8')).toBe(literal);
+    expect(terminal.output()).toMatchObject({ output: '[redacted]\nterminal-ready\n' });
+    expect(authorize).toHaveBeenCalledTimes(1);
+    const records = service.listCommands('session_1');
+    expect(records).toMatchObject([{ state: 'completed', mode: 'foreground', command: null }]);
+    const stored = db.prepare('SELECT plan_json, report_json FROM command_operations').all();
+    expect(JSON.stringify(stored)).not.toContain(secret);
+  });
+
+  it('reads complete output while an ACP terminal runs and waits for durable cancellation', async () => {
+    const { service, input } = await setup();
+    const { request: _, ...owner } = input;
+    const terminal = await service.startExternalTerminal(
+      {
+        ...owner,
+        request: {
+          command: process.execPath,
+          args: ['-e', "console.log('terminal-ready'); setInterval(() => {}, 1000)"],
+          cwd: '.',
+          env: {},
+        },
+      },
+      live(),
+      () => {},
+    );
+    await expect.poll(terminal.output).toEqual({ output: 'terminal-ready\n', truncated: false });
+    await terminal.kill();
+    await expect(terminal.waitForExit()).resolves.toMatchObject({ exitCode: null });
+    expect(service.listCommands('session_1')).toMatchObject([{ state: 'cancelled' }]);
+    expect(terminal.output()).toMatchObject({ exitStatus: { exitCode: null } });
+  });
+
   it('refuses an admitted launch at the command capacity limit without returning an exit report to the agent', async () => {
     const s = await setup();
     const plan = await s.service.planCommand(s.input, live());
@@ -180,7 +235,7 @@ describe('primary working copy command broker', () => {
     await restarted.dispose();
   }, 30000);
 
-  it('refuses stale approvals, untrusted repositories, reader promotion, and cancellation before launch', async () => {
+  it('refuses stale approvals, reader promotion, and cancellation before launch', async () => {
     const s = await setup();
     const plan = await s.service.planCommand(s.input, live());
     await writeFile(join(s.worktree, 'a.txt'), 'external change\n');
@@ -192,10 +247,6 @@ describe('primary working copy command broker', () => {
       s.service.runCommand(s.input, fresh, fresh.fingerprint, { ...live(), aborted: true }),
     ).rejects.toMatchObject({ code: 'TARGET_TERMINAL' });
     expect(s.service.listCommands('session_1')).toEqual([]);
-    await s.service.configure('default', { trusted: false });
-    await expect(s.service.planCommand(s.input, live())).rejects.toMatchObject({
-      code: 'CAPABILITY_DENIED',
-    });
   }, 20000);
 
   it('a launch fingerprint names the launch without its call or the working tree, while each call keeps its own exact plan check', async () => {

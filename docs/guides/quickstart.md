@@ -20,21 +20,20 @@ To work as a team, open **Library → Templates** and start a conversation from 
 
 ## 3. Let runs change files
 
-Corral's file tools change files only in a worktree. Without one, the agent can read a linked and trusted source folder, but its file tools do not change it.
+Corral's file tools change files only in a worktree. Without one, the agent can read a linked source folder, but its file tools do not change it.
 
 1. In the conversation's **Changes** tab, choose **Set up a worktree**. The setup view shows one next step at a time.
 2. **Link the source folder.** Choose **Open Folders & tools**, pick the project's folder (**Choose folder…** in the desktop app, or type its path in the browser), then choose **Link folder**. A worktree needs a Git repository, and Git must be installed.
-3. **Trust the folder.** Turn on **Trust this repository** in the same settings; the setup view's **Open trust settings** leads there. Trust lets a conversation read the folder and run commands in it on this computer. It is not isolation, so trust only code you would run yourself.
-4. **Make the worktree.** Choose **Make a worktree from** *commit*. The worktree starts from that commit; uncommitted changes in the source folder are not included. Once the folder is linked and trusted, sending a request with **Where the run works** on **Worktree** also makes it for you.
+3. **Make the worktree.** Choose **Make a worktree from** *commit*. The worktree starts from that commit; uncommitted changes in the source folder are not included. Once the folder is linked, sending a request with **Where the run works** on **Worktree** also makes it for you.
 
-A folder that is not a Git repository can still be linked and trusted, so a conversation can read it and run commands, but it cannot hold a worktree.
+A folder that is not a Git repository can still be linked, so a conversation can read it and run commands, but it cannot hold a worktree. A linked folder runs commands on this computer; it is not isolation.
 
-If the repository has a `.corral/` folder, the same **Folders & tools** settings show it under **Shared config**. Choose **Review and trust**, read the Crews, skills, checks and scenarios it declares and the commands they run, then choose **Trust this version**. Trusting runs nothing: each check or scenario still needs its own launch trust, and a later change to the folder asks for a new review.
+If the repository has a `.corral/` folder, the same **Folders & tools** settings show it under **Shared config**. Choose **Review and trust**, read the Crews, skills, checks and scenarios it declares and the commands they run, then choose **Trust this version**. Trusting runs nothing, and a later change to the folder asks for a new review.
 
 ## 4. Decide in a meeting
 
 1. Open the project's menu in the sidebar, or the command palette, and choose **New meeting**. Give each participant a model, choose a **Secretary model**, then choose **Create meeting**.
-2. Turn on **Blind round** in the message box and send the question. Every participant answers at once without seeing the others, and the answers appear together. In a linked and trusted folder, participants can list and read files before they answer; each answer shows the files it read.
+2. Turn on **Blind round** in the message box and send the question. Every participant answers at once without seeing the others, and the answers appear together. In a linked folder, participants can list and read files before they answer; each answer shows the files it read.
 3. Choose **Ask secretary to summarize**. The whiteboard sorts the minutes into issues, participant positions, agreements, remaining dissent, unverified facts and a decision candidate.
 4. Work the cards from each card's menu, its context menu, or the bar that appears when you check cards: **Pin passage**, **Group as alternatives**, **Ask for a challenge**, **Adopt as…** or **Reject**. A challenge sends the chosen card to the participants you pick as a new round.
 5. On the decision candidate, choose **Review and adopt**, check the draft, then choose **Adopt decision**. The decision is saved as the next version (Decision v1, v2…), and each adopted line keeps its link to the card it came from.
@@ -47,7 +46,7 @@ If the repository has a `.corral/` folder, the same **Folders & tools** settings
 
 A conversation with completion criteria shows the same **Crew plan** as a panel tab; **Use this plan** applies it there. To change a saved Crew's steps by hand, open it in the Library and choose **Edit flow**.
 
-**Permissions**, in the handoff and in a conversation's message box, sets what a run may do without asking. **Accept edits & checks** lets it edit files, run the project's trusted registered checks and use this conversation's worktree preview; any other command still asks.
+**Permissions**, in the handoff and in a conversation's message box, sets what a run may do without asking. **Accept edits & checks** lets it edit files, run the project's registered checks and use this conversation's worktree preview; any other command still asks.
 
 ## 6. Steer the run
 

@@ -4,6 +4,7 @@ import type { WorkSession } from '@corral/core';
 import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { anchorBrief } from '../../../workbench/briefAnchor.ts';
 import { UnavailableNotice } from './BriefBlock.tsx';
 import {
   agentSummary,
@@ -450,4 +451,106 @@ it('reads the brief again when the panel comes back into view', async () => {
   await rerender(<ProofBriefPanel session={session} shown />);
   for (let i = 0; i < 3; i++) await act(async () => {});
   expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
+});
+
+const changed = (path: string, more: Record<string, unknown> = {}) => ({
+  path,
+  status: 'modified',
+  additions: 3,
+  deletions: 1,
+  binary: false,
+  provenance: 'managed_agent',
+  beforeBlob: 'a',
+  afterBlob: 'b',
+  ...more,
+});
+
+it('lists the changed files in the row the review uses, each opening the review of the conversation at that file', async () => {
+  const changes = vi.fn(async () => ({
+    from: BASE,
+    to: HEAD,
+    unavailable: null,
+    files: [
+      changed('src/app.ts'),
+      changed('up/merged.ts', { provenance: 'pulled_in' }),
+      ...Array.from({ length: 8 }, (_, index) => changed(`src/more-${index}.ts`)),
+    ],
+  }));
+  services({ changes });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(changes).toHaveBeenCalledExactlyOnceWith('session', { kind: 'session' });
+  const rows = () => [
+    ...container.querySelectorAll<HTMLAnchorElement>(
+      '[data-testid="brief-files"] a[data-review-file]',
+    ),
+  ];
+  expect(rows()).toHaveLength(8);
+  expect(textOf(rows()[1])).toContain('Pulled in');
+  const target = new URL(rows()[0]?.getAttribute('href') ?? '', 'http://corral.test');
+  expect(target.pathname).toBe('/sessions/session');
+  expect(Object.fromEntries(target.searchParams)).toEqual({
+    panel: 'changes',
+    review: 'true',
+    scope: 'session',
+    file: 'src/app.ts',
+  });
+  await click(
+    [...container.querySelectorAll('[data-testid="brief-files"] button')].find(
+      (button) => textOf(button) === '2 more',
+    ),
+  );
+  expect(rows()).toHaveLength(10);
+  expect(parts(container).slice(0, 5)).toEqual([
+    'header',
+    'brief-criteria',
+    'brief-checks',
+    'brief-visual',
+    'brief-files',
+  ]);
+});
+
+it('draws no file block when nothing changed or the changes cannot be read', async () => {
+  services({ changes: vi.fn(async () => Promise.reject(new Error('offline'))) });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="brief-files"]')).toBeNull();
+});
+
+it('opens at the criterion a result row named, and at the top again when opened without one', async () => {
+  const brought: (string | null)[] = [];
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (this: Element) {
+    brought.push(this.getAttribute('data-criterion'));
+  };
+  try {
+    const rowOf = (index: number) => ({
+      index,
+      text: `Criterion ${index}`,
+      reviewFindings: [],
+      counterFindings: [],
+      linkedChecks: [],
+    });
+    services({
+      proofBrief: vi.fn(async () =>
+        briefView({ criteriaMatrix: criteriaBlock({ rows: [rowOf(1), rowOf(2)] }) }),
+      ),
+    });
+    await act(async () => anchorBrief('session', 2));
+    const { container, rerender } = await render(<ProofBriefPanel session={session} shown />);
+    expect(new Set(brought)).toEqual(new Set(['2']));
+    const before = brought.length;
+    await act(async () => anchorBrief('another_session', 1));
+    expect(brought).toHaveLength(before);
+    await rerender(<ProofBriefPanel session={session} shown={false} />);
+    await act(async () => anchorBrief('session', 1));
+    expect(brought).toHaveLength(before);
+    await rerender(<ProofBriefPanel session={session} shown />);
+    for (let i = 0; i < 3; i++) await act(async () => {});
+    expect(new Set(brought.slice(before))).toEqual(new Set(['1']));
+    await act(async () => anchorBrief('session', undefined));
+    expect(container.querySelector('[aria-current="true"]')).toBeNull();
+  } finally {
+    Element.prototype.scrollIntoView = scrollIntoView;
+    anchorBrief('session', undefined);
+  }
 });

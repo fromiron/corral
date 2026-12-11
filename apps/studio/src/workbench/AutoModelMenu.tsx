@@ -1,4 +1,8 @@
-import { type AutoModelChoice, inheritsProviderReasoning } from '@corral/contracts';
+import {
+  type AutoModelChoice,
+  type ExternalAgentView,
+  inheritsProviderReasoning,
+} from '@corral/contracts';
 
 import {
   type ModelOption,
@@ -8,11 +12,13 @@ import {
 } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 import { reasoningFrom, reasoningValue } from './autoChoice.ts';
+import { externalModelOptionId, externalModelOptions } from './externalModelOptions.ts';
 import type { ProfileInfo } from './useModels.ts';
 
 export function AutoModelMenu({
   value,
   profiles,
+  agents,
   showReasoning,
   disabled,
   open,
@@ -22,6 +28,7 @@ export function AutoModelMenu({
 }: {
   value: AutoModelChoice;
   profiles: ProfileInfo[];
+  agents?: ExternalAgentView[];
   showReasoning: boolean;
   disabled: boolean;
   open: boolean;
@@ -33,7 +40,19 @@ export function AutoModelMenu({
   const t = useTranslations('Sessions'),
     tq = useTranslations('Reasoning'),
     tc = useTranslations('Composer'),
-    tn = useTranslations('Connections');
+    tn = useTranslations('Connections'),
+    te = useTranslations('ExternalAgents'),
+    ti = useTranslations('Inspector');
+  const chosen = value.externalAgent;
+  const externals = externalModelOptions(agents ?? [], {
+    group: te('reportedGroup'),
+    customGroup: te('customModelGroup'),
+    agentDefault: ti('agentDefault'),
+  });
+  const chosenId = chosen
+    ? externalModelOptionId(chosen.agentId, chosen.config?.model.value)
+    : null;
+  const chosenOption = externals.find((item) => item.option.id === chosenId)?.option;
   const profile = profiles.find((p) => p.profileId === value.modelProfile);
   const inheritsDefault = inheritsProviderReasoning(
     profile?.provider,
@@ -50,11 +69,15 @@ export function AutoModelMenu({
       ? effort
       : null;
   const fixedLevel = value.reasoning?.mode === 'fixed' ? value.reasoning.level : null;
-  const description = [
-    tc('nextRequest'),
-    profile?.label ?? missingName ?? value.modelProfile,
-    visibleEffort,
-  ]
+  const description = (
+    chosen
+      ? [
+          tc('nextRequest'),
+          agents?.find((agent) => agent.agentId === chosen.agentId)?.name ?? chosen.agentId,
+          chosen.config?.model.value,
+        ]
+      : [tc('nextRequest'), profile?.label ?? missingName ?? value.modelProfile, visibleEffort]
+  )
     .filter(Boolean)
     .join(' · ');
   const levels: ModelPickerChoice[] = (profile?.reasoningCapabilities?.levels ?? []).map(
@@ -87,7 +110,16 @@ export function AutoModelMenu({
     profiles: tc('modelPicker.profiles'),
     unavailable: tc('modelPicker.unavailable'),
   });
-  if (!profile)
+  models.push(...externals.map((item) => item.option));
+  if (chosenId && !chosenOption)
+    models.push({
+      id: chosenId,
+      name: chosen?.config?.model.value ?? chosen?.agentId ?? chosenId,
+      description: tc('modelPicker.missing'),
+      group: te('reportedGroup'),
+      disabled: true,
+    });
+  if (!profile && !chosen)
     models.unshift({
       id: value.modelProfile,
       name: missingName ?? value.modelProfile,
@@ -98,9 +130,16 @@ export function AutoModelMenu({
   return (
     <ModelPicker
       models={models}
-      value={value.modelProfile}
-      onValueChange={(modelProfile) => {
-        if (!disabled) onChange({ ...value, modelProfile });
+      value={chosenId ?? value.modelProfile}
+      onValueChange={(id) => {
+        if (disabled) return;
+        const external = externals.find((item) => item.option.id === id);
+        const { externalAgent: _agent, ...own } = value;
+        onChange(
+          external
+            ? { modelProfile: value.modelProfile, externalAgent: external.choice }
+            : { ...own, modelProfile: id },
+        );
       }}
       open={open}
       onOpenChange={onOpenChange}
@@ -122,7 +161,7 @@ export function AutoModelMenu({
         noMatch: (query) => tc('modelPicker.noMatch', { query }),
       }}
       reasoning={
-        showReasoning
+        showReasoning && !chosen
           ? {
               label: tc('modelPicker.reasoning'),
               ariaLabel: tq('label'),

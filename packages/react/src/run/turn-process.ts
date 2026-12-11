@@ -28,6 +28,7 @@ export type ProcessRow =
   | (ProcessState & {
       kind: 'model';
       id: string;
+      seq: number;
       no: number;
       model: string | null;
       phase: ModelProcessPhase;
@@ -188,6 +189,7 @@ export function buildTurnProcess(
         rows.push({
           kind: 'model',
           id: entry.modelCallId,
+          seq: entry.seq,
           no: entry.no,
           phase,
           state:

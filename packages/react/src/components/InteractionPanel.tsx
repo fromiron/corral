@@ -11,9 +11,11 @@ import {
   validUserAnswers,
 } from '@corral/contracts';
 import {
+  answerRequestText,
   canReadArtifactBody,
   NO_PROGRESS_TURNS,
   pendingInteractions,
+  questionsLeftOpen,
   type RunProjection,
 } from '@corral/core';
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react';
@@ -141,11 +143,14 @@ function extensionAnswerSummary(
   }
 }
 
+export type AnswerAsRequest = (requestId: string, text: string) => Promise<string | null>;
+
 export function InteractionPanel({
   session,
   action,
   readOnly = false,
   answeredNoticesOnly = false,
+  answerAsRequest,
 }: {
   session: RunSessionStore;
   /** A control of the host's frame, at the end of the first row (see ApprovalPanel). */
@@ -154,6 +159,7 @@ export function InteractionPanel({
   readOnly?: boolean;
   /** Only the notices left after an answered extension request (answeredExtensionNotices). */
   answeredNoticesOnly?: boolean;
+  answerAsRequest?: AnswerAsRequest;
 }) {
   const events = useStore(session, (s) => s.events);
   const projection = useStore(session, (s) => s.projection);
@@ -162,7 +168,9 @@ export function InteractionPanel({
   const [retry, setRetry] = useState(0);
   const t = useTranslations('Harness');
   const inArea = useContext(RequestAreaContext);
-  const waiting = pendingInteractions(events, projection);
+  const waiting = answerAsRequest
+    ? questionsLeftOpen(events, projection).map((event) => ({ kind: 'question' as const, event }))
+    : pendingInteractions(events, projection);
   const pendingIds = new Set(
     waiting.flatMap((item) => (item.kind === 'approval' ? [] : [item.event.payload.requestId])),
   );
@@ -308,6 +316,7 @@ export function InteractionPanel({
             }}
             action={own}
             readOnly={readOnly}
+            {...(answerAsRequest ? { asRequest: answerAsRequest } : {})}
           />
         ) : (
           <ExtensionPrompt
@@ -562,6 +571,7 @@ function UserQuestionPrompt({
   retry,
   action,
   readOnly,
+  asRequest,
 }: {
   session: RunSessionStore;
   event: EventOf<'user_input.requested'>;
@@ -570,6 +580,7 @@ function UserQuestionPrompt({
   retry(): void;
   action?: ReactNode;
   readOnly: boolean;
+  asRequest?: AnswerAsRequest;
 }) {
   const t = useTranslations('Harness');
   const askedBy = useAskedBy(session, event.payload.executionId, event.payload.attemptNo);
@@ -688,7 +699,7 @@ function UserQuestionPrompt({
   const reviewing = stepped && step >= count;
   const currentQuestion = request?.questions[step];
   const fileTarget =
-    currentQuestion?.kind === 'text' || currentQuestion?.allowFreeText
+    !asRequest && (currentQuestion?.kind === 'text' || currentQuestion?.allowFreeText)
       ? currentQuestion
       : undefined;
   useEffect(() => {
@@ -721,22 +732,27 @@ function UserQuestionPrompt({
     setBusy(true);
     setError('');
     try {
-      const receipt = await (unconfirmed
-        ? state.retryCommand(unconfirmed.command.commandId)
-        : state.sendCommand({
-            type: 'answer_user',
-            expectedControlRevision: state.projection.controlRevision,
-            payload: {
-              requestId: event.payload.requestId,
-              executionId: event.payload.executionId,
-              attemptNo: event.payload.attemptNo,
-              schemaHash: event.payload.schemaHash,
-              answers,
-            },
-          }));
-      if (receipt.error) setError(receipt.error.message);
+      const refusal = asRequest
+        ? await asRequest(event.payload.requestId, answerRequestText(request, answers))
+        : (
+            await (unconfirmed
+              ? state.retryCommand(unconfirmed.command.commandId)
+              : state.sendCommand({
+                  type: 'answer_user',
+                  expectedControlRevision: state.projection.controlRevision,
+                  payload: {
+                    requestId: event.payload.requestId,
+                    executionId: event.payload.executionId,
+                    attemptNo: event.payload.attemptNo,
+                    schemaHash: event.payload.schemaHash,
+                    answers,
+                  },
+                }))
+          ).error;
+      const refused = refusal !== null && refusal !== undefined;
+      if (refused) setError(typeof refusal === 'string' ? refusal : refusal.message);
       else settleUnsentAnswer(session, event.payload.requestId, 'answered');
-      if (!receipt.error && ownedFocus)
+      if (!refused && ownedFocus)
         // As a decided approval does: the next waiting card's main action, else the request box.
         requestAnimationFrame(() => {
           if (
@@ -856,7 +872,7 @@ function UserQuestionPrompt({
             />
           </label>
         ) : null}
-        {freeText && !readOnly ? (
+        {freeText && !readOnly && !asRequest ? (
           <div className="flex flex-wrap items-center gap-1">
             <input
               id={inputId}

@@ -98,10 +98,10 @@ function simulate(sessionId: string) {
     return {
       permissionMode,
       revision,
-      default: { mode: 'legacy', source: 'builtin' },
+      default: { mode: 'auto', source: 'builtin' },
       effective: permissionMode
         ? { mode: permissionMode, source: 'conversation' }
-        : { mode: 'legacy', source: 'builtin' },
+        : { mode: 'auto', source: 'builtin' },
     };
   };
   let current: { value: SessionPermissionSetting | null; error: Error | null } = {

@@ -25,8 +25,8 @@ function goTo(row: Element | null | undefined) {
 
 /**
  * A meeting's activity bar (workbench.md, the meeting's composer): the conversation's bar, told
- * what the meeting does. Closed, the first of a continue card out of view, an answer running out
- * of view, or the last replies at rest, with how many wait their turn; open, a row for each
+ * what the meeting does. Closed, the first of an answer running out of view or the last replies
+ * at rest, with how many wait their turn; open, a row for each
  * participant answering or waiting, and Stop while something is written. A meeting has no join
  * target and no pause.
  */
@@ -77,7 +77,6 @@ export function MeetingActivity({
         ?.querySelector(`[data-presence-label="${answerLabel(runId)}"]`)
         ?.closest('[data-chat-item]'),
     );
-  const revealHold = () => goTo(timelineOf(anchor.current)?.querySelector('[data-meeting-hold]'));
   const waiting = (count: number) =>
     count ? (
       <span className="shrink-0 whitespace-nowrap tabular-nums">
@@ -97,14 +96,6 @@ export function MeetingActivity({
       };
     if (!line) return null;
     switch (line.kind) {
-      case 'hold':
-        return {
-          glyph: 'waiting',
-          tone: 'warning',
-          text: t('hold.heading'),
-          parts: waiting(line.waiting),
-          action: { label: ta('view'), onClick: revealHold },
-        };
       case 'answering':
         return {
           glyph: 'running',

@@ -18,7 +18,7 @@ export type CreationBlock =
   | 'createPending'
   /** A run of this conversation is going on a host without sharing. */
   | 'runActive'
-  /** The host offers no terminal here (no trusted Paddock, no shell, not qualified). */
+  /** The host offers no terminal here (no linked Paddock, no shell, not qualified). */
   | 'unavailable';
 
 export type Creation =

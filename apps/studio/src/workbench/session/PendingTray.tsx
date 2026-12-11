@@ -1,13 +1,20 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { pendingInteractions, type RunSummary, type SessionEntry } from '@corral/core';
+import {
+  pendingInteractions,
+  questionsLeftOpen,
+  type RunSummary,
+  type SessionEntry,
+} from '@corral/core';
 import { AnswerDraftTarget, firstLine, type RunSessionStore } from '@corral/react';
 import {
+  type AnswerAsRequest,
   answeredExtensionNotices,
   Button,
   clipToCodePoints,
   cn,
   focusRing,
   InteractionPanel,
+  RequestAreaContext,
   RequestRunContext,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
@@ -45,12 +52,20 @@ const REVEAL_WINDOW_MS = 5_000;
  * whether an extension left a notice after one of its requests was answered (its text still
  * readable: the run lives, or the text is kept). Empty while there is nothing.
  */
-function waitingOf(stores: readonly (readonly [string, RunSessionStore])[]) {
+function waitingOf(
+  stores: readonly (readonly [string, RunSessionStore])[],
+  leftOpen: { runId: string; answeredAfter: (askedAt: string) => boolean } | null,
+) {
   return stores
     .flatMap(([runId, store]) => {
       const { events, projection } = store.getState();
       if (projection?.runId !== runId) return [];
-      const count = pendingInteractions(events, projection).length;
+      const count =
+        runId === leftOpen?.runId
+          ? questionsLeftOpen(events, projection).filter(
+              (event) => !leftOpen.answeredAfter(event.recordedAt),
+            ).length
+          : pendingInteractions(events, projection).length;
       const notices = answeredExtensionNotices(events, projection).length > 0;
       return count || notices ? [`${runId}:${count}:${notices ? 1 : 0}`] : [];
     })
@@ -65,7 +80,15 @@ function firstLineOfStartingRequest(entries: readonly Asked[], runId: string) {
   return line ? clipToCodePoints(line, LONGEST_REQUEST_LINE) : null;
 }
 
-type Asked = Pick<SessionEntry, 'runId' | 'intent' | 'text'>;
+type Asked = Pick<SessionEntry, 'runId' | 'intent' | 'text'> &
+  Partial<Pick<SessionEntry, 'createdAt' | 'state'>>;
+
+const ACCEPTED_LATER = (entry: Asked, askedAt: string) =>
+  entry.intent !== 'steer' &&
+  entry.createdAt !== undefined &&
+  Date.parse(entry.createdAt) > Date.parse(askedAt) &&
+  entry.state !== 'refused' &&
+  entry.state !== 'dismissed';
 
 /**
  * What the conversation needs from the person now (composer-flow.md "지금 필요한 것"): the
@@ -78,19 +101,27 @@ export function PendingTray({
   runs,
   entries: asked,
   onOpenArtifact,
+  answerAsRequest,
 }: {
   sessionId: string;
   runs: readonly RunSummary[];
   entries: readonly Asked[];
   onOpenArtifact: (runId: string, artifactVersionId: string) => void;
+  answerAsRequest?: AnswerAsRequest;
 }) {
   const t = useTranslations('Sessions');
   const trun = useTranslations('Run');
   const { runFor, retainRun, hasUnconfirmedRunCommands } = useServices();
   const tray = useTrayStore();
   // The session's own runs that may still wait. A run read as another session's is answered there.
+  const lastRun = runs.filter((run) => run.sessionId === sessionId).at(-1);
+  const leftOpenRunId = answerAsRequest && lastRun?.status === 'interrupted' ? lastRun.runId : null;
   const key = runs
-    .filter((run) => run.sessionId === sessionId && !TERMINAL_RUN_STATUSES.has(run.status))
+    .filter(
+      (run) =>
+        run.sessionId === sessionId &&
+        (!TERMINAL_RUN_STATUSES.has(run.status) || run.runId === leftOpenRunId),
+    )
     .map((run) => run.runId)
     .join(',');
   const terminalRecoveryKey = hasUnconfirmedRunCommands
@@ -133,7 +164,19 @@ export function PendingTray({
     },
     [stores],
   );
-  const read = useCallback(() => waitingOf(stores), [stores]);
+  const read = useCallback(
+    () =>
+      waitingOf(
+        stores,
+        leftOpenRunId
+          ? {
+              runId: leftOpenRunId,
+              answeredAfter: (askedAt) => asked.some((entry) => ACCEPTED_LATER(entry, askedAt)),
+            }
+          : null,
+      ),
+    [stores, leftOpenRunId, asked],
+  );
   const waitingKey = useSyncExternalStore(subscribe, read, read);
   const entries = waitingKey
     ? waitingKey.split(',').map((entry) => {
@@ -268,6 +311,12 @@ export function PendingTray({
             {count === 0 ? (
               // Nothing waits on this run: only what its extension said, as the record says it.
               <InteractionPanel session={runFor(runId)} answeredNoticesOnly />
+            ) : runId === leftOpenRunId && answerAsRequest ? (
+              <RequestAreaContext.Provider value={true}>
+                <div data-run-response={runId} tabIndex={-1} className="outline-none">
+                  <InteractionPanel session={runFor(runId)} answerAsRequest={answerAsRequest} />
+                </div>
+              </RequestAreaContext.Provider>
             ) : (
               <RunResponseArea
                 session={runFor(runId)}

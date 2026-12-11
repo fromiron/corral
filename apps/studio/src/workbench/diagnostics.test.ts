@@ -30,6 +30,7 @@ const provider = (patch: Partial<ProviderAuthView> = {}): ProviderAuthView => ({
   expiresAt: null,
   login: null,
   source: 'corral',
+  signInFailed: false,
   permissionsOk: true,
   modelCount: 1,
   modelFetch: null,
@@ -107,7 +108,6 @@ const leaky: DiagnosticsReport = {
   folder: {
     state: 'bound',
     path: '/home/someone/private/merger-project',
-    trusted: true,
     missing: false,
     isGit: true,
   },
@@ -132,7 +132,7 @@ describe('diagnostics summary', () => {
       'Diagnostics',
       'models: connected · 1/2 signed in · endpoint fetch authentication',
       'server: server',
-      'folder: trusted',
+      'folder: linked',
       'pathEngine: builtIn',
       'localAi: error · localAiError',
     ]);
@@ -144,7 +144,6 @@ describe('diagnostics summary', () => {
       folder: {
         state: 'bound',
         path: 'C:\\Users\\someone\\merger',
-        trusted: false,
         missing: true,
         isGit: false,
       },

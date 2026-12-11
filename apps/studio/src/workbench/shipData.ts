@@ -164,7 +164,7 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
   const preparePr = async (g: Shipment, head: string): Promise<OpenPullRequest> => {
     if (!g.request) {
       const draft = await serverResult(
-        api?.pullRequestDraft(sessionId, { operationId: newId('prdraft') }),
+        api?.pullRequestDraft(sessionId, { operationId: newId('prdraft'), via: 'one_click' }),
       );
       if (draft.head.commit !== head || draft.head.branch !== g.branch || draft.base === g.branch)
         throw changed();
@@ -176,6 +176,7 @@ export function useShipChanges(sessionId: string, view: PullRequestView) {
         repository: draft.repository,
         title: draft.title,
         body: draft.body,
+        ...(draft.blockDigest ? { blockDigest: draft.blockDigest } : {}),
       };
     }
     save(g);

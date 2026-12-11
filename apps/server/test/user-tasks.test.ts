@@ -73,7 +73,6 @@ async function setup(scripts: Record<string, string> = {}) {
     rmSync(root, { recursive: true, force: true });
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   const view = await service.createWorktree('s1', 'default');
   const target: WorkspaceTarget = {
     hostId: 'host-test',

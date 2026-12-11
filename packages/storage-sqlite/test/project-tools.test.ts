@@ -35,26 +35,6 @@ function setup() {
 }
 
 describe('pinned project execution configuration', () => {
-  it('adding MCP trust preserves earlier check and language server approvals', () => {
-    const db = new Database(':memory:');
-    databases.push(db);
-    for (const migration of MIGRATIONS.slice(0, 9)) db.exec(migration.sql);
-    db.pragma('user_version = 9');
-    db.prepare(
-      "INSERT INTO project_tool_trust VALUES ('project','check','test',?,'2026-10-18T00:00:00.000Z')",
-    ).run('a'.repeat(64));
-    migrate(db);
-    const store = new SqliteProjectToolStore(db, new FakeClock());
-    expect(
-      store.trust({ projectId: 'project', kind: 'check', id: 'test', fingerprint: 'a'.repeat(64) }),
-    ).toBe('2026-10-18T00:00:00.000Z');
-    expect(() =>
-      store.setTrust(
-        { projectId: 'project', kind: 'mcp', id: 'test', fingerprint: 'a'.repeat(64) },
-        true,
-      ),
-    ).not.toThrow();
-  });
   it('pins MCP endpoint and OAuth scope without changing old configuration hashes', () => {
     const { store } = setup();
     const original = store.save('project', 0, config);
@@ -70,15 +50,6 @@ describe('pinned project execution configuration', () => {
     const saved = store.save('project', 1, { ...config, mcpServers: [mcp] });
     expect(store.get('project', 1)).toEqual(original);
     expect(saved.mcpServers).toEqual([mcp]);
-    const target = {
-      projectId: 'project',
-      kind: 'mcp' as const,
-      id: 'docs',
-      fingerprint: 'f'.repeat(64),
-    };
-    store.setTrust(target, true);
-    expect(store.trust(target)).not.toBeNull();
-    expect(store.trust({ ...target, kind: 'lsp' })).toBeNull();
     expect(
       store.save('project', 2, {
         ...config,
@@ -131,25 +102,7 @@ describe('pinned project execution configuration', () => {
     expect(store.latest('project')?.revision).toBe(1);
   });
 
-  it('trust cannot leak across project, tool kind, ID or changed fingerprint and can be revoked', () => {
-    const { store } = setup();
-    const fingerprint = 'a'.repeat(64);
-    const target = { projectId: 'project', kind: 'check' as const, id: 'typecheck', fingerprint };
-    expect(store.trust(target)).toBeNull();
-    store.setTrust(target, true);
-    expect(store.trust(target)).not.toBeNull();
-    for (const other of [
-      { ...target, projectId: 'other' },
-      { ...target, kind: 'lsp' as const },
-      { ...target, id: 'other' },
-      { ...target, fingerprint: 'b'.repeat(64) },
-    ])
-      expect(store.trust(other)).toBeNull();
-    store.setTrust(target, false);
-    expect(store.trust(target)).toBeNull();
-  });
-
-  it('migrates existing check definitions without granting automatic execution trust', () => {
+  it('migrates existing check definitions into the first project tool revision', () => {
     const db = new Database(':memory:');
     databases.push(db);
     for (const migration of MIGRATIONS.slice(0, 7)) db.exec(migration.sql);
@@ -167,9 +120,6 @@ describe('pinned project execution configuration', () => {
       checks: config.checks,
       lspServers: [],
     });
-    expect(
-      (db.prepare('SELECT count(*) AS n FROM project_tool_trust').get() as { n: number }).n,
-    ).toBe(0);
     migrate(db);
     expect(store.latest('project')?.revision).toBe(1);
   });

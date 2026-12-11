@@ -129,7 +129,6 @@ export function DiagnosticsSettingsPage() {
               : {
                   state: 'bound',
                   path: binding.path,
-                  trusted: binding.trusted,
                   missing: binding.missing,
                   isGit: binding.isGit,
                 },

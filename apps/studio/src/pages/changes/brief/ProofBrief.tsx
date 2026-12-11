@@ -1,4 +1,4 @@
-import type { VerificationResultView } from '@corral/client';
+import type { FileChangeView, VerificationResultView } from '@corral/client';
 import {
   type MeetingHandoffReceipt,
   type ProofBriefView,
@@ -12,6 +12,7 @@ import {
   CopyTextButton,
   cn,
   ExternalTurns,
+  FileChangeRow,
   fontWeights,
   Provenance,
   shortTree,
@@ -19,14 +20,16 @@ import {
 } from '@corral/react/components';
 import { History } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { lazy, type ReactNode, Suspense, useContext, useState } from 'react';
+import { lazy, type ReactElement, type ReactNode, Suspense, useContext, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
+import { type BriefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
 import {
   CriterionHarnessActions,
   useHarnessActionsShown,
 } from '../../../workbench/HarnessActions.tsx';
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
+import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
@@ -36,6 +39,40 @@ import { ReviewGuideSection } from './ReviewGuideSection.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
+const FILES_SHOWN = 8;
+
+function ChangedFiles({
+  files,
+  fileLink,
+}: {
+  files: readonly FileChangeView[];
+  fileLink: (path: string) => ReactElement;
+}) {
+  const t = useTranslations('RunResult');
+  const [all, setAll] = useState(false);
+  const shown = all ? files : files.slice(0, FILES_SHOWN);
+  const rest = files.length - shown.length;
+  return (
+    <section
+      aria-label={t('group.files')}
+      data-testid="brief-files"
+      className="flex min-w-0 flex-col items-start gap-1 fill-group p-1"
+    >
+      <ul className="m-0 flex w-full list-none flex-col gap-0.5 p-0">
+        {shown.map((file) => (
+          <li key={file.path} className="min-w-0">
+            <FileChangeRow file={file} data-review-file={file.path} render={fileLink(file.path)} />
+          </li>
+        ))}
+      </ul>
+      {rest > 0 ? (
+        <Button variant="ghost" onClick={() => setAll(true)}>
+          {t('more', { count: rest })}
+        </Button>
+      ) : null}
+    </section>
+  );
+}
 
 function onlyRemoteMoved(brief: ProofBriefView) {
   return brief.reviewComparison?.workingTree === brief.headTree;
@@ -67,8 +104,14 @@ export function ProofBrief({
   setupAction,
   renderCriterionEnd,
   criterionActions,
+  files,
+  fileLink,
+  anchor,
 }: {
   brief: ProofBriefView;
+  files?: readonly FileChangeView[] | undefined;
+  fileLink?: ((path: string) => ReactElement) | undefined;
+  anchor?: BriefAnchor | null | undefined;
   reports?: ReadonlyMap<string, VerificationResultView>;
   meetings?: readonly MeetingHandoffReceipt[];
   scenarios?: readonly VisualScenarioConfig[];
@@ -126,6 +169,7 @@ export function ProofBrief({
         {...(meetings ? { meetings } : {})}
         {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
         criterionActions={criterionActions}
+        anchor={anchor ?? null}
       />
       <ChecksCompare
         block={brief.checksCompare}
@@ -140,6 +184,7 @@ export function ProofBrief({
         setupAction={setupAction}
         {...(scenarios ? { scenarios } : {})}
       />
+      {files?.length && fileLink ? <ChangedFiles files={files} fileLink={fileLink} /> : null}
       {brief.extraBlocks.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-2">
           <Suspense fallback={null}>
@@ -181,6 +226,7 @@ interface Loaded {
   reports: ReadonlyMap<string, VerificationResultView>;
   meetings: MeetingHandoffReceipt[];
   scenarios: VisualScenarioConfig[];
+  files: FileChangeView[];
   active: boolean;
   order: string[];
   latest: string | undefined;
@@ -190,8 +236,9 @@ async function loadBrief(services: StudioServices, session: WorkSession): Promis
   const { workspaces, harnesses, meetingHandoffs, transport } = services;
   const { sessionId, projectId } = session;
   if (!workspaces) throw new Error('No workspace service');
-  const [brief, reports, tools, runs] = await Promise.all([
+  const [brief, changes, reports, tools, runs] = await Promise.all([
     workspaces.proofBrief(sessionId),
+    (async () => workspaces.changes(sessionId, { kind: 'session' }))().catch(() => null),
     workspaces.verifications(sessionId).catch(() => []),
     harnesses ? harnesses.projectTools(projectId).catch(() => null) : null,
     transport.listRuns().catch(() => []),
@@ -211,6 +258,7 @@ async function loadBrief(services: StudioServices, session: WorkSession): Promis
     reports: new Map(reports.map((report) => [report.verificationId, report])),
     meetings,
     scenarios: tools?.visualScenarios ?? [],
+    files: changes && !changes.unavailable ? changes.files : [],
     active: mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status)),
     order: mine.map((run) => run.runId),
     latest: mine.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
@@ -247,6 +295,7 @@ export function ProofBriefPanel({
     loadBrief(services, session),
   );
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  const anchor = useBriefAnchor(session.sessionId);
   const loaded = 'value' in read ? read.value : undefined;
   const workspaces = services.workspaces;
   const again = () => setTick((value) => value + 1);
@@ -288,6 +337,15 @@ export function ProofBriefPanel({
           reports={loaded.reports}
           meetings={loaded.meetings}
           scenarios={loaded.scenarios}
+          files={loaded.files}
+          fileLink={(path) => (
+            <Link
+              to="/sessions/$sessionId"
+              params={{ sessionId: session.sessionId }}
+              search={reviewSessionSearch({ scope: 'session', file: path })}
+            />
+          )}
+          anchor={shown ? anchor : null}
           imageUrl={(captureId) =>
             workspaces?.proofCaptureImageUrl(session.sessionId, captureId) ?? ''
           }

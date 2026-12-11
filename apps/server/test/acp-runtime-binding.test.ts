@@ -1,84 +1,95 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { ProjectAutomationApi, RestCorralRepository, WorkspacesApi } from '@corral/client';
-import { type AgentAdapter, type ExternalAgent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  HarnessApi,
+  HttpSseTransport,
+  ProjectAutomationApi,
+  RestCorralRepository,
+  WorkspacesApi,
+} from '@corral/client';
+import { type CompareLaunchResult, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { externalTurnViews, InProcessTransport, waitForProjection } from '@corral/core';
-import { openDatabase } from '@corral/storage-sqlite';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import * as binding from '../src/acp-registry/binder.ts';
 import { startCorralServer } from '../src/app.ts';
-import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
+import type { GhResult } from '../src/pull-requests/gh.ts';
+import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
 
+vi.setConfig({ testTimeout: 45_000, hookTimeout: 45_000 });
+
+const wait = { timeout: 10_000 };
+const fixturePath = new URL('../../../packages/adapter-acp/test/acp-fixture.mjs', import.meta.url)
+  .pathname;
 const readWorker = (file: string) =>
   readFileSync(new URL(`../../../packages/adapter-acp/test/${file}.mjs`, import.meta.url), 'utf8');
-const proof = { version: '1.0', checkedAt: '2026-01-01T00:00:00Z' };
+const writingAgent = `
+  import { writeFileSync } from 'node:fs';
+  import { createInterface } from 'node:readline';
+  const send = (value) => console.log(JSON.stringify({ jsonrpc: '2.0', ...value }));
+  for await (const line of createInterface({ input: process.stdin })) {
+    const msg = JSON.parse(line);
+    if (msg.method === 'initialize')
+      send({ id: msg.id, result: { protocolVersion: 1, agentInfo: { version: '1.0' }, agentCapabilities: {} } });
+    if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 's' } });
+    if (msg.method === 'session/prompt') {
+      writeFileSync('result.txt', 'written by the agent');
+      send({ method: 'session/update', params: { sessionId: 's', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Wrote result.txt' } } } });
+      send({ id: msg.id, result: { stopReason: 'end_turn', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } } });
+    }
+  }`;
+
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'acp-bound-'));
   const source = join(root, 'source');
   const workspace = join(root, 'workspace');
+  const logFile = join(root, 'fixture.log');
+  vi.stubEnv('ACP_FIXTURE_LOG', logFile);
   const fake = fakeOpenAI({
     env: { OPENAI_API_KEY: 'fixture' },
     configDir: join(root, 'accounts'),
   });
-  fake.answerWith('Draft for ACP review');
   const token = 'local-acp-binding-fixture-token';
-  const checks = new Map<string, { command: string[]; version: string }>();
-  let onDraft = () => {};
   const optionsForServer = {
     workspace,
     bootstrapToken: token,
     worktreeRoot: join(root, 'copies'),
     agents: new ScriptedAgentAdapter({ turns: 1 }),
-    externalAgentWriteCheck: (id: string, command: readonly string[]) => {
-      const check = checks.get(id);
-      return check && JSON.stringify(check.command) === JSON.stringify(command)
-        ? { ...proof, version: check.version }
-        : null;
-    },
-    live: {
-      ...fake.live,
-      defaultProfiles: async () => FAKE_PROFILES,
-      agents: (...args: Parameters<typeof fake.live.agents>): AgentAdapter => {
-        const pi = fake.live.agents(...args);
-        return {
-          start: (input, host) => {
-            if (input.nodeId === 'draft') onDraft();
-            return pi.start(input, host);
-          },
-        };
-      },
-    },
+    live: { ...fake.live, defaultProfiles: async () => FAKE_PROFILES },
+    gh: async (args: string[]): Promise<GhResult> =>
+      args[1] === 'list' ? { code: 0, stdout: '[]' } : { code: 1, stdout: '' },
   };
-  const bindings = vi.spyOn(binding, 'externalAgentBinder');
-  const binder = () =>
-    bindings.mock.results.at(-1)!.value as ReturnType<typeof binding.externalAgentBinder>;
   let server = await startCorralServer(optionsForServer);
   const db = openDatabase(join(workspace, '.corral/corral.db'));
-  const login = await fetch(server.url + '/api/v1/session', {
-    method: 'POST',
-    headers: { origin: server.url, 'content-type': 'application/json' },
-    body: JSON.stringify({ token }),
-  });
-  const options = {
-    baseUrl: server.url,
-    fetch: ((url, init) => {
+  const connect = async () => {
+    const login = await fetch(`${server.url}/api/v1/session`, {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    const url = server.url;
+    return ((input, init) => {
       const headers = new Headers(init?.headers);
-      headers.set('origin', server.url);
+      headers.set('origin', url);
       headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
       headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
-      return fetch(url, { ...init, headers });
-    }) as typeof fetch,
+      if (init?.body) headers.set('content-type', 'application/json');
+      return fetch(input, { ...init, headers });
+    }) as typeof fetch;
   };
-  const api = new ProjectAutomationApi(options);
-  const repo = new RestCorralRepository(options);
-  const files = new WorkspacesApi(options);
-  execFileSync('git', ['init', '-q', source]);
+  let call = await connect();
+  const options = () => ({
+    baseUrl: server.url,
+    fetch: ((...args) => call(...args)) as typeof fetch,
+  });
+  const api = () => new ProjectAutomationApi(options());
+  const files = () => new WorkspacesApi(options());
+  execFileSync('git', ['init', '-q', '-b', 'main', source]);
   writeFileSync(join(source, 'target.txt'), 'pinned');
-  mkdirSync(join(source, '.corral'));
-  writeFileSync(join(source, '.corral', 'private-record'), 'internal');
   execFileSync('git', ['-C', source, 'add', '.']);
   execFileSync('git', [
     '-C',
@@ -91,137 +102,91 @@ async function fixture() {
     '-qm',
     'seed',
   ]);
-  await files.bind('default', source);
-  await files.configure('default', { trusted: true });
-  const created = await repo.createSession({ projectId: 'default', title: 'fixture' });
-  if (!created.ok) throw new Error(created.message);
-  const sessionId = created.session.sessionId;
-  await files.createWorktree(sessionId);
+  await files().bind('default', source);
+  const session = async (copy: boolean) => {
+    const created = await new RestCorralRepository(options()).createSession({
+      projectId: 'default',
+      title: 'fixture',
+    });
+    if (!created.ok) throw new Error(created.message);
+    if (copy) await files().createWorktree(created.session.sessionId);
+    return created.session.sessionId;
+  };
+  const sessionId = await session(true);
   const copy = (
     db.prepare('SELECT worktree_path FROM session_worktrees WHERE session_id=?').get(sessionId) as {
       worktree_path: string;
     }
   ).worktree_path;
-  const start = (definition: ReturnType<typeof linearCorral>, withCopy = true) =>
+  const start = (
+    definition: ReturnType<typeof linearCorral>,
+    mode: 'live' | 'mock' = 'live',
+    inSession: string | null = sessionId,
+  ) =>
     server.coordinator.startRun({
       schemaVersion: '0.1',
-      commandId: 'cmd_' + crypto.randomUUID(),
-      mode: 'live',
+      commandId: `cmd_${crypto.randomUUID()}`,
+      mode,
       permissionMode: 'accept_checks',
       definition,
-      ...(withCopy && { sessionId }),
+      ...(inSession ? { sessionId: inSession } : {}),
     });
-
-  const finish = (run: ReturnType<typeof start>) => {
+  const finish = (run: { runId: string | null; receipt: { error?: unknown } }) => {
     if (!run.runId) throw new Error(JSON.stringify(run.receipt.error));
     return waitForProjection(new InProcessTransport(server.coordinator), run.runId, (p) =>
       TERMINAL_RUN_STATUSES.has(p.status),
     );
   };
-  function team(id: string, review: boolean, writes = false) {
-    const def = linearCorral(review ? ['draft', 'external'] : ['external']);
-    const role = def.roles.at(-1)!;
-    role.outputContract = review ? 'review' : 'text';
+  function team(id: string, prompt: string, writes = true) {
+    const def = linearCorral(['external']);
+    const role = def.roles[0]!;
     role.externalAgentId = id;
-    if (writes) role.allowedWorkTools.push('write_file');
+    role.prompt = prompt;
+    role.allowedWorkTools = writes ? ['read_file', 'write_file'] : ['read_file'];
     return def;
   }
-  async function startSaved(def: ReturnType<typeof linearCorral>) {
-    const saved = await repo.save({ definition: def, expectedDefinitionRevision: null });
-    if (!saved.ok) throw new Error(saved.message);
-    return options.fetch(`${server.url}/api/v1/runs`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        schemaVersion: '0.1',
-        commandId: `cmd_${crypto.randomUUID()}`,
-        corralId: saved.record.corralId,
-        definitionRevision: 1,
-        mode: 'live',
-        sessionId,
-      }),
-    });
-  }
-  const register = (script: string, ...args: string[]) =>
-    api.registerExternalAgent({
-      preset: 'custom',
-      command: [process.execPath, '--input-type=module', '-e', script, ...args],
-    });
-  const attest = (agent: ExternalAgent, version = proof.version) => {
-    checks.set(agent.agentId, { command: agent.command, version });
-  };
-  async function writer(mode: string) {
-    const worker = `
-      import { createInterface } from 'node:readline';
-      const mode = process.argv[1];
-      const send = value => console.log(JSON.stringify({ jsonrpc: '2.0', ...value }));
-      const write = (id,path) => send({id, method:'fs/write_text_file',params:{sessionId:'s',path,content:'new text'}});
-      const text = (sessionId,text) => send({method:'session/update',params:{sessionId,update:{
-        sessionUpdate:'agent_message_chunk',content:{type:'text',text}
-      }}});
-      let prompt;
-      for await (const line of createInterface({input:process.stdin})) {
-        const msg = JSON.parse(line);
-        if (msg.method === 'initialize') send({id:msg.id,result:{
-          protocolVersion:1,agentInfo:{version:'1.0'},
-          agentCapabilities:{_meta:{'corral/brokeredWrite':{method:'fs/write_text_file',directFilesystem:false}}}
-        }});
-        if (msg.method === 'session/new') send({id:msg.id,result:{sessionId:'s'}});
-        if (msg.method === 'session/prompt') {
-          prompt = msg.id;
-          if (mode === 'first' && msg.params.prompt.some(part =>
-            part.type === 'text' && part.text.includes('Continue where you left off. Your last turn was cut short'))) {
-            text('s','The earlier write needs verification.');
-            send({id:prompt,result:{stopReason:'end_turn',usage:{inputTokens:3}}});
-            continue;
-          }
-          write(501, mode === 'first' ? 'first.txt' : 'result.txt');
-        }
-        if (msg.id === 501) {
-          if (msg.error) process.exit(8);
-          write(502,'../escape.txt');
-        }
-        if (msg.id === 502) {
-          if (!msg.error) process.exit(9);
-          text('wrong-session','other work');
-          if (mode === 'text') text('s','Completed ACP edit');
-          send({id:prompt,result:{stopReason:'end_turn',usage:{inputTokens:3}}});
-        }
-      }`;
-    const agent = await register(worker, mode);
-    attest(agent);
-    return api.checkExternalAgent(agent.agentId);
-  }
+  const register = (...command: string[]) =>
+    api().registerExternalAgent({ preset: 'custom', command });
   return {
+    root,
     api,
-    request: (path: string, init?: RequestInit) =>
-      options.fetch(server.url + '/api/v1' + path, init),
     files,
-    binder,
-    startSaved,
-    server,
+    setPiResponses: fake.setResponses,
+    harnesses: () => new HarnessApi(options()),
+    db,
+    request: (path: string, init?: RequestInit) => call(`${server.url}/api/v1${path}`, init),
+    get server() {
+      return server;
+    },
+    transport: () => new HttpSseTransport(options()),
     copy,
     source,
     start,
     finish,
+    session,
     sessionId,
     team,
     register,
-    attest,
-    writer,
-    workspace,
+    registerFixture: () => register(process.execPath, fixturePath),
+    registerScript: (script: string) =>
+      register(process.execPath, '--input-type=module', '-e', script),
+    log: () =>
+      existsSync(logFile)
+        ? readFileSync(logFile, 'utf8')
+            .trim()
+            .split('\n')
+            .map((line) => JSON.parse(line) as { event: string; [key: string]: unknown })
+        : [],
     configDir: join(root, 'accounts'),
-    changeFileAfterPin() {
-      onDraft = () => writeFileSync(join(copy, 'target.txt'), 'live edit');
-    },
     async restart() {
       await server.close();
       server = await startCorralServer(optionsForServer);
+      call = await connect();
     },
     async close() {
       await server.close();
-      bindings.mockRestore();
       db.close();
+      vi.unstubAllEnvs();
       rmSync(root, { recursive: true, force: true });
     },
   };
@@ -234,260 +199,589 @@ afterEach(async () => {
   await f?.close();
 });
 
-it('refuses unknown, unchecked, unavailable and removed registrations before starting a Run', async () => {
-  const agent = await f.api.registerExternalAgent({
-    preset: 'custom',
-    command: ['missing-corral-acp-fixture'],
-  });
-  const role = f.team(agent.agentId, true);
-  const refused = (reason: RegExp) =>
-    expect(f.start(role)).toMatchObject({
-      runId: null,
-      receipt: { error: { code: 'CAPABILITY_DENIED', message: expect.stringMatching(reason) } },
-    });
-  refused(/not ready/i);
-  expect((await f.api.checkExternalAgent(agent.agentId)).probeState).toBe('not_found');
-  refused(/not ready/i);
-  await f.api.removeExternalAgent(agent.agentId);
-  refused(/no such/i);
-  expect(f.server.coordinator.listRuns()).toHaveLength(0);
-});
-
-it('requires verified version and a Paddock for output writers and workspace-write review roles', async () => {
-  const agent = await f.register(readWorker('broker-worker'), 'readonly');
-  expect((await f.api.checkExternalAgent(agent.agentId)).accessLevel).toBe('read_only');
-  const deny = (id: string, review: boolean, withCopy = true) =>
-    expect(f.start(f.team(id, review, review), withCopy)).toMatchObject({
-      runId: null,
-      receipt: { error: { code: 'CAPABILITY_DENIED' } },
-    });
-  deny(agent.agentId, false);
-  deny(agent.agentId, true);
-  const claims = await f.register(readWorker('broker-worker'), 'ok');
-  f.attest(claims, 'stale');
-  expect((await f.api.checkExternalAgent(claims.agentId)).accessLevel).toBe('write_denied');
-  deny(claims.agentId, false);
-  const unverified = await f.register(readWorker('broker-worker'), 'direct');
-  f.attest(unverified);
-  expect((await f.api.checkExternalAgent(unverified.agentId)).writeCheckPassed).toBeNull();
-  const verified = await f.writer('ok');
-  expect(verified.accessLevel).toBe('brokered_write');
-  deny(verified.agentId, false, false);
-});
-
-it('refuses an external writer at HTTP intake if the Paddock directory was lost', async () => {
-  const agent = await f.writer('ok');
-  rmSync(f.copy, { recursive: true });
-  const response = await f.startSaved(f.team(agent.agentId, false, true));
-  expect(response.status).toBe(403);
-  expect(await response.json()).toMatchObject({
-    runId: null,
-    receipt: { error: { code: 'CAPABILITY_DENIED' } },
-  });
-  expect(f.server.coordinator.listRuns()).toHaveLength(0);
-});
-
-it('runs a registered reviewer on isolated pinned bytes without the role profile model and includes external usage in the Proof Brief', async () => {
-  const script = `
-    process.stdin.on('data', (chunk) => { if (String(chunk).includes('session/set_config_option')) process.exit(5); });
-    if (process.cwd() === '/snapshot') {
-      if (existsSync(process.argv[1]) || existsSync(process.argv[2]) || existsSync('.corral') || readFileSync('target.txt','utf8') !== 'pinned') process.exit(9);
-      try { accessSync('target.txt', constants.W_OK); process.exit(8); } catch {}
+it('applies an edited ACP environment to a fresh process on the next request', async () => {
+  const agent = await f.registerScript(`
+    import { appendFileSync } from 'node:fs';
+    import { createInterface } from 'node:readline';
+    const send = (value) => console.log(JSON.stringify({ jsonrpc: '2.0', ...value }));
+    appendFileSync(process.env.ACP_FIXTURE_LOG, JSON.stringify({
+      event: 'environment', pid: process.pid, value: process.env.CORRAL_ACP_FIXTURE_VALUE,
+    }) + '\\n');
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method } = JSON.parse(line);
+      if (method === 'initialize') send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      if (method === 'session/new') send({ id, result: { sessionId: 'same-provider-session' } });
+      if (method === 'session/prompt') {
+        send({ method: 'session/update', params: { sessionId: 'same-provider-session', update: {
+          sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Ready' },
+        } } });
+        send({ id, result: { stopReason: 'end_turn' } });
+      }
     }
-    ${readWorker('worker')}`;
-  const agent = await f.register(script, f.source, f.copy);
-  f.changeFileAfterPin();
-  await f.api.checkExternalAgent(agent.agentId);
-  const def = f.team(agent.agentId, true);
-  const response = await f.startSaved(def);
-  const intake = await response.json();
-  expect(response.status, JSON.stringify(intake.receipt?.error)).toBe(201);
-  const projection = await f.finish(intake);
-  expect(projection.status).toBe('succeeded');
-  expect(readFileSync(join(f.copy, 'target.txt'), 'utf8')).toBe('live edit');
-  const turns = externalTurnViews(projection.usage);
-  expect(turns).toMatchObject([{ totalTokens: 14 }]);
-  expect((await f.files.proofBrief(f.sessionId)).externalTurns).toEqual(turns);
+  `);
+  for (const value of ['setting-one', 'setting-two']) {
+    const updated = await f.api().configureExternalAgent(agent.agentId, {
+      environment: [{ name: 'CORRAL_ACP_FIXTURE_VALUE', value }],
+    });
+    expect(JSON.stringify(updated)).not.toContain(value);
+    const run = await f.start(f.team(agent.agentId, 'Confirm the fixture started.'));
+    expect((await f.finish(run)).status).toBe('succeeded');
+  }
+  const starts = f.log().filter((event) => event.event === 'environment');
+  expect(starts.map(({ value }) => value)).toEqual(['setting-one', 'setting-two']);
+  expect(new Set(starts.map(({ pid }) => pid)).size).toBe(2);
+});
+
+it('compares one ACP and two Pi attempts at the same pinned starting tree', async () => {
+  const agent = await f.registerScript(writingAgent);
+  f.setPiResponses([fauxAssistantMessage('Pi result A.'), fauxAssistantMessage('Pi result B.')]);
+  const command = {
+    commandId: 'compare_with_acp',
+    prompt: 'Write a result for the comparison.',
+    mode: 'live',
+    choices: [
+      { modelProfile: 'model-a' },
+      { modelProfile: 'acp-only', externalAgent: { agentId: agent.agentId } },
+      { modelProfile: 'model-b' },
+    ],
+  };
+  const path = `/sessions/${f.sessionId}/compare-launch`;
+  const send = (body: unknown) => f.request(path, { method: 'POST', body: JSON.stringify(body) });
+  const response = await send(command);
+  expect(response.status).toBe(201);
+  const { sides } = (await response.json()) as CompareLaunchResult;
+  expect(sides).toHaveLength(3);
+  expect(sides[1]).toMatchObject({
+    externalAgent: { agentId: agent.agentId, name: agent.name, preset: 'custom', modelId: null },
+    runId: expect.any(String),
+  });
+  const runs = await Promise.all(sides.map((side) => f.finish({ ...side, receipt: {} })));
+  expect(
+    runs.map((run) => run.status),
+    JSON.stringify(runs.map((run) => run.statusReason)),
+  ).toEqual(['succeeded', 'succeeded', 'succeeded']);
+  const [group] = await (await f.request(`/sessions/${f.sessionId}/attempt-groups`)).json();
+  expect(group).toMatchObject({
+    startTree: expect.stringMatching(/^[a-f0-9]{40}$/),
+    members: sides.map((side) => ({ runId: side.runId })),
+  });
+  expect(group.members[1]).toMatchObject({ externalAgent: { agentId: agent.agentId } });
+  for (const [index, side] of sides.entries()) {
+    const resource = await f.request(
+      `/sessions/${side.sessionId}/runs/${side.runId}/result-bundle`,
+    );
+    expect(resource.status).toBe(200);
+    const bundle = await resource.json();
+    expect(bundle.changes).toMatchObject({ kind: 'snapshot', from: group.startTree });
+    if (index === 1) {
+      expect(bundle.changes).toMatchObject({
+        files: expect.arrayContaining([expect.objectContaining({ path: 'result.txt' })]),
+      });
+      const evidence = await f.request(`/runs/${side.runId}/evidence`);
+      expect(await evidence.json()).toMatchObject({
+        levels: { modelRequests: { level: 'unobserved' } },
+      });
+    }
+  }
+  const child = await f.request(`/sessions/${sides[1]!.sessionId}`);
+  expect(await child.json()).toMatchObject({
+    auto: { modelProfile: 'acp-only', externalAgent: { agentId: agent.agentId } },
+  });
+  await f.api().removeExternalAgent(agent.agentId);
+  expect((await (await send(command)).json()).sides).toEqual(sides);
+  expect((await send({ ...command, commandId: 'compare_missing_acp' })).status).toBe(403);
+  expect(f.server.coordinator.listRuns()).toHaveLength(3);
+  expect(await (await f.request(`/sessions/${f.sessionId}/attempt-groups`)).json()).toHaveLength(1);
+});
+
+it('admits an agent whatever its check says, refuses an unknown one, and spawns nothing in mock mode', async () => {
+  const agent = await f.registerFixture();
+  expect(agent.probeState).toBe('not_checked');
+  const def = f.team(agent.agentId, '@say checked nothing');
+  expect(f.start(def, 'mock')).toMatchObject({
+    runId: null,
+    receipt: { error: { code: 'CAPABILITY_DENIED', message: expect.stringMatching(/live mode/i) } },
+  });
+  expect(f.log()).toEqual([]);
+  expect((await f.finish(f.start(def))).status).toBe('succeeded');
+  expect(f.log().filter((entry) => entry.event === 'spawn')).toHaveLength(1);
+  await f.api().removeExternalAgent(agent.agentId);
+  expect(f.start(def)).toMatchObject({
+    runId: null,
+    receipt: { error: { code: 'CAPABILITY_DENIED', message: expect.stringMatching(/no such/i) } },
+  });
 });
 
 it.each([
-  ['ok', 'ACP applied 1 brokered file write(s).'],
-  ['text', 'Completed ACP edit'],
+  ['a writer role', true],
+  ['a role without write tools whose agent has no read-only mode', false],
 ])(
-  'writes through the broker, refuses traversal and submits %s output',
-  async (mode, expectedText) => {
-    const agent = await f.writer(mode);
-    const p = await f.finish(f.start(f.team(agent.agentId, false, true)));
+  '%s runs with no write check; the copy gets the write and both snapshots are taken',
+  async (_name, writes) => {
+    const agent = await f.registerScript(writingAgent);
+    const p = await f.finish(f.start(f.team(agent.agentId, 'Write the file.', writes)));
     expect(p.status).toBe('succeeded');
-    expect(readFileSync(join(f.copy, 'result.txt'), 'utf8')).toBe('new text');
-    expect(existsSync(join(dirname(f.copy), 'escape.txt'))).toBe(false);
+    expect(readFileSync(join(f.copy, 'result.txt'), 'utf8')).toBe('written by the agent');
     expect(existsSync(join(f.source, 'result.txt'))).toBe(false);
-    expect(externalTurnViews(p.usage)).toMatchObject([{ inputTokens: 3 }]);
+    const trees = Object.fromEntries(
+      (
+        f.db.prepare('SELECT phase,tree FROM run_snapshots WHERE run_id=?').all(p.runId) as {
+          phase: string;
+          tree: string;
+        }[]
+      ).map((row) => [row.phase, row.tree]),
+    );
+    expect(Object.keys(trees).sort()).toEqual(['end', 'start']);
+    expect(
+      execFileSync('git', ['-C', f.copy, 'diff', '--name-only', trees.start!, trees.end!], {
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe('result.txt');
     const submitted = Object.values(p.tasks).flatMap((task) => task.submittedArtifactVersionIds);
     expect(submitted.map((id) => f.server.coordinator.getArtifactText(p.runId, id))).toContain(
-      expectedText,
+      'Wrote result.txt',
     );
-    const audit = readFileSync(join(f.workspace, '.corral', 'acp', 'writes.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => JSON.parse(line));
-    expect(audit).toEqual([
-      {
-        runId: p.runId,
-        executionId: expect.any(String),
-        attemptNo: 1,
-        method: 'fs/write_text_file',
-        outcome: 'allowed',
-        path: 'result.txt',
-      },
-      {
-        runId: p.runId,
-        executionId: audit[0].executionId,
-        attemptNo: 1,
-        method: 'fs/write_text_file',
-        outcome: 'refused',
-        path: null,
-      },
-    ]);
-  },
-);
-
-it.each([false, true])(
-  'keeps the evidence for a lost host write when its worker exits (automatic continuation %s)',
-  async (enabled) => {
-    if (!enabled) {
-      const configured = await f.request('/settings/recovery', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ autoResumeInterruptedRuns: false, expectedRevision: 0 }),
-      });
-      expect(configured.status).toBe(200);
-    }
-    const adapter = f.binder().adapter;
-    const start = adapter.start.bind(adapter);
-    vi.spyOn(adapter, 'start').mockImplementationOnce((input, host) =>
-      start(input, {
-        ...host,
-        invokeTool: async (proposal) => {
-          const reply = await host.invokeTool(proposal);
-          if (reply.ok && proposal.name === 'write_file') {
-            expect(() => f.binder().reconcileUncertainWriter(input.runId)).toThrow();
-            throw new Error('Lost host reply');
-          }
-          return reply;
-        },
-      }),
-    );
-    const agent = await f.writer('first');
-    const second = await f.writer('ok');
-    const def = f.team(agent.agentId, false, true);
-    const first = f.start(def);
-    expect(first.runId).toBeTruthy();
-    expect(f.start(def)).toMatchObject({
-      runId: null,
-      receipt: { error: { code: 'RUN_ALREADY_ACTIVE' } },
+    expect(externalTurnViews(p.usage)).toMatchObject([{ totalTokens: 5 }]);
+    const evidence = await (await f.request(`/runs/${p.runId}/evidence`)).json();
+    expect(evidence.levels).toMatchObject({
+      modelRequests: { level: 'unobserved' },
+      tools: { level: 'driver_reported' },
+      fileWrites: { level: 'observed' },
     });
-    const p = await f.finish(first);
-    expect(p.status).toBe('interrupted');
-    const decision = await vi.waitFor(
-      async () => {
-        const { recovery } = await (await f.request(`/runs/${p.runId}/recovery`)).json();
-        expect(recovery).toMatchObject({
-          trigger: 'adapter_worker_lost',
-          ...(enabled
-            ? { status: 'continued', mode: 'fresh' }
-            : { status: 'refused', reason: 'disabled' }),
-        });
-        return recovery;
-      },
-      { timeout: 10_000 },
-    );
-    expect(f.binder().protectedRuns()).toContain(p.runId);
-    if (enabled) {
-      const continued = await f.finish({ ...first, runId: decision.successorRunId });
-      expect(continued.status).toBe('succeeded');
-      const bodies = Object.values(continued.tasks).flatMap(
-        (task) => task.submittedArtifactVersionIds,
-      );
-      expect(
-        bodies.map((id) => f.server.coordinator.getArtifactText(continued.runId, id)),
-      ).toContain('The earlier write needs verification.');
-      expect(
-        f.server.coordinator.listRuns().filter((run) => run.sessionId === f.sessionId),
-      ).toHaveLength(2);
-    } else {
-      for (const restart of [false, true]) {
-        if (restart) await f.restart();
-        expect(f.start(def)).toMatchObject({
-          runId: null,
-          receipt: { error: { code: 'RUN_ALREADY_ACTIVE', owner: { state: 'uncertain' } } },
-        });
-      }
-      expect(f.binder().protectedRuns()).toContain(p.runId);
-      f.binder().reconcileUncertainWriter(p.runId);
-      expect(f.binder().protectedRuns()).not.toContain(p.runId);
-    }
-    expect(readFileSync(join(f.copy, 'first.txt'), 'utf8')).toBe('new text');
-    const next = await f.finish(f.start(f.team(second.agentId, false, true)));
-    expect(next.status).toBe('succeeded');
-    expect(readFileSync(join(f.copy, 'result.txt'), 'utf8')).toBe('new text');
   },
 );
 
-it('reports actual file and byte counts when a registered reviewer exceeds the whole-tree limit', async () => {
-  const chunk = Buffer.alloc(8 * 1024 * 1024);
-  for (let i = 0; i < 4; i++) writeFileSync(join(f.copy, `large-${i}`), chunk);
-  const agent = await f.register(readWorker('worker'));
-  await f.api.checkExternalAgent(agent.agentId);
-  const p = await f.finish(f.start(f.team(agent.agentId, true)));
-  expect(p.status).toBe('failed');
-  expect(JSON.stringify(p)).toMatch(/5 files.*33554438 bytes.*4096 files.*32 MiB/);
+it('sends the next request of a conversation to the same process and ACP session, and loads the stored session after a restart', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
+  const agent = await f.registerFixture();
+  const turn = async (commandId: string, brief: string) => {
+    const transport = f.transport();
+    const started = await transport.startAuto({
+      commandId,
+      sessionId: f.sessionId,
+      brief,
+      choice: { modelProfile: 'model-a', externalAgent: { agentId: agent.agentId } },
+      mode: 'live',
+    });
+    if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
+    const p = await waitForProjection(transport, started.runId, (run) =>
+      TERMINAL_RUN_STATUSES.has(run.status),
+    );
+    expect(p.status).toBe('succeeded');
+    return p;
+  };
+  const first = await turn('cmd_first', '@say first answer');
+  const answers = Object.values(first.tasks).flatMap((task) => task.submittedArtifactVersionIds);
+  expect(answers.map((id) => f.server.coordinator.getArtifactText(first.runId, id))).toContain(
+    'first answer',
+  );
+  await turn('cmd_second', '@say second answer');
+  const events = (name: string) => f.log().filter((entry) => entry.event === name);
+  expect(events('spawn')).toHaveLength(1);
+  expect(events('spawn')[0]?.cwd).toBe(f.copy);
+  expect(events('new')).toHaveLength(1);
+  const acpSessionId = events('new')[0]?.sessionId;
+  expect(events('prompt').map((entry) => entry.sessionId)).toEqual([acpSessionId, acpSessionId]);
+  expect(
+    f.db
+      .prepare('SELECT agent_id,acp_session_id FROM acp_sessions WHERE session_id=?')
+      .get(f.sessionId),
+  ).toEqual({ agent_id: agent.agentId, acp_session_id: acpSessionId });
+
+  await f.restart();
+  await turn('cmd_third', '@say third answer');
+  expect(events('spawn')).toHaveLength(2);
+  expect(events('load').map((entry) => entry.sessionId)).toEqual([acpSessionId]);
+  expect(events('new')).toHaveLength(1);
+  expect(events('prompt').at(-1)?.sessionId).toBe(acpSessionId);
+});
+
+it('reopens when the ACP preference changes and resumes the resulting v2 session after restart', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'load,v2');
+  const agent = await f.registerFixture();
+  const turn = async (commandId: string, brief: string) => {
+    const transport = f.transport();
+    const started = await transport.startAuto({
+      commandId,
+      sessionId: f.sessionId,
+      brief,
+      choice: { modelProfile: 'model-a', externalAgent: { agentId: agent.agentId } },
+      mode: 'live',
+    });
+    if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
+    const projection = await waitForProjection(transport, started.runId, (run) =>
+      TERMINAL_RUN_STATUSES.has(run.status),
+    );
+    expect(projection.status).toBe('succeeded');
+    return projection;
+  };
+  await turn('cmd_v1', '@say v1 answer');
+  await f.api().configureExternalAgent(agent.agentId, { protocolPreference: 'v2' });
+  const second = await turn('cmd_v2', '@v2-next');
+  const responses = Object.values(second.tasks).flatMap((task) => task.submittedArtifactVersionIds);
+  expect(responses.map((id) => f.server.coordinator.getArtifactText(second.runId, id))).toContain(
+    'final answer',
+  );
+
+  const events = (name: string) => f.log().filter((entry) => entry.event === name);
+  expect(events('initialize_v2')).toHaveLength(1);
+  expect(events('new')).toHaveLength(2);
+  const v2SessionId = events('new').at(-1)?.sessionId;
+  expect(events('load')).toHaveLength(0);
+  expect(events('resume')).toHaveLength(0);
+
+  await f.restart();
+  await turn('cmd_v2_resumed', '@v2-next');
+
+  expect(events('resume').map((entry) => entry.sessionId)).toEqual([v2SessionId]);
+  expect(events('new')).toHaveLength(2);
+  expect(events('prompt').at(-1)?.sessionId).toBe(v2SessionId);
+});
+
+it('keeps raw tool input and output, thought text and absolute paths out of the public record', async () => {
+  const agent = await f.registerFixture();
+  const p = await f.finish(
+    f.start(
+      f.team(
+        agent.agentId,
+        ['@thought PRIVATE_THOUGHT', `@tool read ${join(f.copy, 'target.txt')}`, '@say done'].join(
+          '\n',
+        ),
+      ),
+    ),
+  );
+  expect(p.status).toBe('succeeded');
+  const events = new SqliteRunStore(f.db).readEvents(p.runId, 0);
+  const driverCalls = events
+    .filter((event) => event.type === 'tool.requested')
+    .filter((event) => event.payload.name.startsWith('external_'));
+  expect(driverCalls.map((event) => event.payload)).toMatchObject([
+    { name: 'external_read', validatedArgs: { kind: 'read' } },
+  ]);
+  expect(
+    events.filter(
+      (event) => event.type === 'tool.started' && event.payload.management === 'driver_reported',
+    ),
+  ).toMatchObject([{ payload: { toolCallId: driverCalls[0]?.payload.toolCallId } }]);
+  const exported = await f.files().exportRunArchive(p.runId);
+  expect(
+    exported.events.some(
+      (event) =>
+        'payload' in event &&
+        event.type === 'tool.requested' &&
+        event.payload.name === 'external_read',
+    ),
+  ).toBe(true);
+  const archive = JSON.stringify(exported);
+  for (const secret of ['/home/u/private', 'raw output', 'PRIVATE_THOUGHT', 'read tool', f.copy])
+    expect(archive.includes(secret)).toBe(false);
+});
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@local', ...args], {
+    cwd,
+    encoding: 'utf8',
+  }).trim();
+
+function connectFixtureOrigin(source: string) {
+  git(source, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+  git(source, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(source, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+}
+
+function fixtureWorktree(sessionId: string) {
+  const copy = f.db
+    .prepare<[string], string>('SELECT worktree_path FROM session_worktrees WHERE session_id=?')
+    .pluck()
+    .get(sessionId);
+  if (!copy) throw new Error('Expected a session worktree');
+  return copy;
+}
+
+async function commitPrHead(sessionId: string, runId: string, copy: string) {
+  git(copy, 'add', '.');
+  git(copy, 'commit', '-qm', 'Retain the observed change');
+  const tree = git(copy, 'rev-parse', 'HEAD^{tree}');
+  await vi.waitFor(() => {
+    expect(
+      f.db
+        .prepare('SELECT run_id FROM pr_block_inputs WHERE session_id=? AND end_tree=?')
+        .pluck()
+        .get(sessionId, tree),
+    ).toBe(runId);
+  }, wait);
+  return tree;
+}
+
+async function pendingPermission(runId: string) {
+  const waiting = await waitForProjection(f.transport(), runId, (run) =>
+    Object.values(run.approvals).some((approval) => approval.status === 'pending'),
+  );
+  const pending = Object.values(waiting.approvals).find(
+    (approval) => approval.status === 'pending',
+  );
+  if (!pending?.subjectVersionIds[0]) throw new Error('Expected one open permission request');
+  return {
+    expectedControlRevision: waiting.controlRevision,
+    payload: {
+      approvalId: pending.approvalId,
+      decision: 'approve' as const,
+      subjectVersionId: pending.subjectVersionIds[0],
+    },
+  };
+}
+
+function registerCodexFixture() {
+  writeFileSync(
+    join(f.root, 'codex-acp'),
+    `#!${process.execPath}\nimport ${JSON.stringify(pathToFileURL(fixturePath).href)};`,
+    { mode: 0o700 },
+  );
+  vi.stubEnv('PATH', [f.root, process.env.PATH].join(delimiter));
+  return f.api().registerExternalAgent({ preset: 'codex-acp', name: 'Private name' });
+}
+
+it('publishes a Codex ACP run’s frozen driver and permission counts in its PR draft', async () => {
+  connectFixtureOrigin(f.source);
+  const sessionId = await f.session(true);
+  const copy = fixtureWorktree(sessionId);
+  const agent = await registerCodexFixture();
+  const commandDenied = 'echo private-denial-command';
+  const harness = await f.harnesses().save('pr-acp-permissions', 0, {
+    name: 'ACP permission fixture',
+    policy: 'strict',
+    allowedTools: ['run_command'],
+    resources: [],
+    startupCommands: [],
+    permissionPolicy: {
+      default: 'ask',
+      rules: [{ tool: 'run_command', action: 'deny', arguments: { command: commandDenied } }],
+    },
+  });
+  const definition = f.team(
+    agent.agentId,
+    [
+      '@thought PRIVATE_THOUGHT',
+      `@tool execute ${join(copy, 'target.txt')}`,
+      `@permit read ${join(copy, 'target.txt')}`,
+      `@permit execute ${commandDenied}`,
+      '@permit execute echo private-approved-command',
+      '@say Private agent answer',
+    ].join('\n'),
+  );
+  const started = f.server.coordinator.startRun(
+    {
+      schemaVersion: '0.1',
+      commandId: 'acp_pr_evidence',
+      definition,
+      sessionId,
+      mode: 'live',
+      permissionMode: 'accept_checks',
+    },
+    undefined,
+    undefined,
+    { sessionHarness: { profileId: harness.profileId, revision: harness.revision } },
+  );
+  if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
+  const runId = started.runId;
+  const approval = await pendingPermission(runId);
+  writeFileSync(join(copy, 'observed.txt'), 'Observed in the end snapshot');
+  await f.api().removeExternalAgent(agent.agentId);
+  const receipt = await f.transport().sendCommand({
+    schemaVersion: '0.1',
+    commandId: 'acp_pr_evidence_approve',
+    runId,
+    type: 'resolve_approval',
+    ...approval,
+  });
+  expect(receipt.error).toBeUndefined();
+  expect((await f.finish(started)).status).toBe('succeeded');
+  await commitPrHead(sessionId, runId, copy);
+  const draft = await f.files().pullRequestDraft(sessionId, {
+    operationId: 'acp_pr_evidence_draft',
+    via: 'one_click',
+  });
+  expect(draft.body).toContain('How it ran: ACP (codex-acp)');
+  expect(draft.body).toContain('unobserved: model requests, context, reasoning');
+  expect(draft.body).toContain('driver reported: tools, tool arguments, commands');
+  expect(draft.body).toContain('observed: file writes');
+  expect(draft.body).toContain(
+    'permission answers: 1 by mode (accept checks), 1 by person (accept checks), 1 by rule (accept checks)',
+  );
+  expect(draft.body).toContain('waited on the person: 1');
+  expect(draft.body).toContain('| `observed.txt` | added | unknown |');
+  for (const privateText of [
+    copy,
+    agent.agentId,
+    'Private name',
+    'target.txt',
+    'PRIVATE_THOUGHT',
+    'private-denial-command',
+    'private-approved-command',
+    'Private agent answer',
+  ])
+    expect(draft.body).not.toContain(privateText);
+});
+
+it('shows the exact ACP and Pi attempts when drafting a PR from the ACP comparison side', async () => {
+  connectFixtureOrigin(f.source);
+  const parent = await f.session(true);
+  const agent = await registerCodexFixture();
+  f.setPiResponses([
+    fauxAssistantMessage('Private Pi A answer'),
+    fauxAssistantMessage('Private Pi C answer'),
+  ]);
+  const { sides } = await f.files().compareLaunch(parent, {
+    commandId: 'acp_pr_compare',
+    prompt: '@permit execute echo private-compare-command\n@say Private ACP answer',
+    mode: 'live',
+    permissionMode: 'accept_checks',
+    choices: [
+      { modelProfile: 'model-a' },
+      {
+        modelProfile: 'acp-only',
+        externalAgent: {
+          agentId: agent.agentId,
+          config: { model: { configId: 'model', value: 'gemini-pro' } },
+        },
+      },
+      { modelProfile: 'model-b' },
+    ],
+  });
+  const [a, b, c] = sides;
+  if (!a?.runId || !b?.runId || !c?.runId) throw new Error('Expected three started attempts');
+  const approval = await pendingPermission(b.runId);
+  const copy = fixtureWorktree(b.sessionId);
+  writeFileSync(join(copy, 'result.txt'), 'Observed in the selected end snapshot');
+  for (const side of [a, c])
+    expect((await f.finish({ ...side, receipt: {} })).status).toBe('succeeded');
+  await f.api().removeExternalAgent(agent.agentId);
+  const receipt = await f.transport().sendCommand({
+    schemaVersion: '0.1',
+    commandId: 'acp_pr_compare_approve',
+    runId: b.runId,
+    type: 'resolve_approval',
+    ...approval,
+  });
+  expect(receipt.error).toBeUndefined();
+  expect((await f.finish({ ...b, receipt: {} })).status).toBe('succeeded');
+  const tree = await commitPrHead(b.sessionId, b.runId, copy);
+  await f.files().configure('default', {
+    verifyCommands: [
+      {
+        id: 'pr-evidence-check',
+        name: 'Selected snapshot check',
+        argv: [process.execPath, '-e', 'console.log("private verification command and output")'],
+        timeoutMs: 5000,
+      },
+    ],
+  });
+  const { verificationId } = await f.files().verify(b.sessionId, 'pr-evidence-check');
+  await vi.waitFor(async () => {
+    expect(
+      (await f.files().verifications(b.sessionId)).find(
+        (check) => check.verificationId === verificationId,
+      ),
+    ).toMatchObject({ state: 'passed', tree });
+  }, wait);
+  const draft = await f.files().pullRequestDraft(b.sessionId, {
+    operationId: 'acp_pr_compare_draft',
+    via: 'one_click',
+  });
+  expect(draft.body).toContain('Attempt B of 3 (multi-model) · same request · same start snapshot');
+  expect(draft.body).toContain(`| A | \`gpt-test-a\` · Corral | \`${a.runId}\` | succeeded |`);
+  expect(draft.body).toContain(
+    `| **B** | \`gemini-pro\` · ACP (codex-acp) | \`${b.runId}\` | succeeded | 1 passed |`,
+  );
+  expect(draft.body).toContain(`| C | \`gpt-test-b\` · Corral | \`${c.runId}\` | succeeded |`);
+  expect(draft.body).toContain(
+    `Recorded by Corral for the contents of head ${git(copy, 'rev-parse', '--short=7', 'HEAD')} (tree ${tree.slice(0, 8)}):\n\n- \`Selected snapshot check\`: passed`,
+  );
+  expect(draft.body).toContain('How it ran: ACP (codex-acp)');
+  expect(draft.body).toContain('permission answers: 1 by person (accept checks)');
+  for (const privateText of [
+    copy,
+    agent.agentId,
+    'acp-only',
+    'Private name',
+    'private-compare-command',
+    'private verification command and output',
+    'Private ACP answer',
+    'Private Pi A answer',
+    'Private Pi C answer',
+  ])
+    expect(draft.body).not.toContain(privateText);
+});
+
+it('takes a restore point before each prompt of a conversation that works in the linked folder', async () => {
+  const agent = await f.registerFixture();
+  const direct = await f.session(false);
+  const p = await f.finish(f.start(f.team(agent.agentId, '@say direct'), 'live', direct));
+  expect(p.status).toBe('succeeded');
+  expect(f.log().find((entry) => entry.event === 'spawn')?.cwd).toBe(f.source);
+  const { checkpoints } = await (await f.request(`/sessions/${direct}/checkpoints`)).json();
+  expect(
+    (checkpoints as { kind: string; target: string; runId: string; state: string }[]).filter(
+      (point) => point.runId === p.runId,
+    ),
+  ).toMatchObject([{ kind: 'before_run', target: 'original', state: 'ready' }]);
 });
 
 it.each([
   ['high', 'succeeded'],
-  ['unconfirmed', 'failed'],
+  ['refused', 'failed'],
 ])(
-  'sends the role agent model and reasoning %s to the reviewer and records only what the agent confirmed',
+  'sends the role agent model and reasoning %s and records only what the agent confirmed',
   async (reasoning, status) => {
-    const agent = await f.register(readWorker('worker'));
-    await f.api.checkExternalAgent(agent.agentId);
-    const def = f.team(agent.agentId, true);
-    const role = def.roles.at(-1);
-    if (!role) throw new Error('team has no role');
-    role.externalAgentConfig = {
+    const agent = await f.registerFixture();
+    const def = f.team(agent.agentId, '@say configured');
+    def.roles[0]!.externalAgentConfig = {
       model: { configId: 'model', value: 'gemini-pro' },
       reasoning: { configId: 'thinking', value: reasoning },
     };
     const p = await f.finish(f.start(def));
     expect(p.status).toBe(status);
-    const usage = Object.values(p.usage).filter((record) => record.kind === 'external_acp');
-    expect(usage).toHaveLength(1);
-    expect(usage[0]).toMatchObject({
-      costMicros: null,
-      unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
-    });
-    if (status === 'succeeded') expect(usage[0]).toMatchObject({ totalTokens: 14 });
-    else
-      expect(usage[0]).toMatchObject({ inputTokens: null, outputTokens: null, totalTokens: null });
-    const confirmed = (await f.api.externalAgents()).agents[0]?.observed.catalog.confirmed;
+    expect(f.log().filter((entry) => entry.event === 'prompt')).toHaveLength(
+      status === 'succeeded' ? 1 : 0,
+    );
+    const confirmed = (await f.api().externalAgents()).agents[0]?.observed.catalog.confirmed;
     expect(
       confirmed?.map(({ modelId, configId, value }) => `${modelId}:${configId}=${value}`),
     ).toEqual(
-      status === 'succeeded'
-        ? ['gemini-pro:model=gemini-pro', 'gemini-pro:thinking=high']
-        : ['gemini-pro:model=gemini-pro'],
+      status === 'succeeded' ? ['gemini-pro:model=gemini-pro', 'gemini-pro:thinking=high'] : [],
     );
-    const cache = readFileSync(join(f.configDir, 'external-agent-catalog-v1.json'), 'utf8');
+    const cache = existsSync(join(f.configDir, 'external-agent-catalog-v1.json'))
+      ? readFileSync(join(f.configDir, 'external-agent-catalog-v1.json'), 'utf8')
+      : '';
     expect(cache).not.toContain(agent.agentId);
-    expect(cache).not.toMatch(/--input-type|createInterface/);
+    expect(cache).not.toContain('acp-fixture');
   },
 );
 
-it('discovers a catalog over HTTP in the default isolation without changing the check result', async () => {
-  const agent = await f.register(readWorker('catalog-worker'));
-  const found = await f.api.discoverExternalAgentCatalog(agent.agentId);
-  expect(found).toMatchObject({ probeState: 'not_checked', writeCheckPassed: null });
+it('starts sign-in over HTTP with the address the agent gave and refuses an agent that advertised no method', async () => {
+  const silent = await f.registerFixture();
+  const refused = await f.request(`/external-agents/${silent.agentId}/login`, { method: 'POST' });
+  expect(refused.status).toBe(403);
+  expect((await refused.json()).error.code).toBe('CAPABILITY_DENIED');
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'auth');
+  const started = await f.request(`/external-agents/${silent.agentId}/login`, { method: 'POST' });
+  expect(started.status).toBe(200);
+  expect(await started.json()).toEqual({ url: 'https://example.com/device?code=ABCD' });
+  await vi.waitFor(
+    () =>
+      expect(f.log().map((entry) => entry.event)).toEqual(
+        expect.arrayContaining(['authenticate', 'login_elicitation']),
+      ),
+    wait,
+  );
+  expect(f.log().some((entry) => entry.event === 'prompt' || entry.event === 'new')).toBe(false);
+  expect((await f.api().externalAgents()).agents[0]?.probeState).toBe('not_checked');
+});
+
+it('discovers a catalog over HTTP without changing the check result', async () => {
+  const agent = await f.registerScript(readWorker('catalog-worker'));
+  const found = await f.api().discoverExternalAgentCatalog(agent.agentId);
+  expect(found).toMatchObject({ probeState: 'not_checked' });
   expect(found.observed).toMatchObject({
     binary: 'unknown',
     auth: 'accepted',

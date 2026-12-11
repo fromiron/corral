@@ -27,6 +27,7 @@ export {
   laterCompletionBoundary,
 } from './completion-cursor.ts';
 export * from './config.ts';
+export { encodeContextCheckpoint } from './context-checkpoint.ts';
 export * from './conversation-goal.ts';
 export {
   Coordinator,
@@ -57,6 +58,7 @@ export * from './fuzzy.ts';
 export * from './history.ts';
 export * from './interactions.ts';
 export * from './limits.ts';
+export * from './line-diff.ts';
 export {
   type AgentImportDraft,
   type AgentImportProfile,
@@ -106,6 +108,7 @@ export {
 export * from './model-label.ts';
 export type { PartialOutput, RuntimeSnapshot } from './partial-output.ts';
 export * from './plan-compiler.ts';
+export * from './pr-block.ts';
 export * from './profile-context.ts';
 export * from './projection.ts';
 export * from './pull-request-watch.ts';

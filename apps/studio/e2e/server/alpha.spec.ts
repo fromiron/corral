@@ -28,7 +28,7 @@ const git = (cwd: string, ...args: string[]) =>
     .toString()
     .trim();
 
-/** A trusted project folder with package scripts, a check and a bare remote it pushes to. */
+/** A linked project folder with package scripts, a check and a bare remote it pushes to. */
 async function project(page: Page, corral: Harness, options: { check?: string } = {}) {
   const original = join(corral.workspace, 'repo');
   const remote = join(corral.workspace, 'remote.git');
@@ -70,9 +70,6 @@ async function project(page: Page, corral: Harness, options: { check?: string } 
   const folder = await openFolderSettings(page);
   await folder.getByLabel('Path on this computer').fill(original);
   await folder.getByRole('button', { name: 'Link folder' }).click();
-  const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-  await trust.click();
-  await expect(trust).toBeChecked();
   await folder
     .getByRole('textbox', { name: /Checks/ })
     .fill(options.check ?? 'Typecheck = node check.js');
@@ -209,17 +206,10 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   await tasks.getByRole('button', { name: 'Stop serve', exact: true }).click();
   await expect(tasks.getByRole('button', { name: 'Run serve', exact: true })).toBeVisible();
 
-  // The registered check runs on the saved tree. Its file was edited here, so the conversation's
-  // content review is opened from the refusal, and the check runs again once trusted
-  // (repo-config.md).
+  // The registered check runs on the saved tree; its file was edited here and it runs without
+  // asking (repo-config.md).
   await page.goto(`${url}?panel=checks`);
   await page.getByRole('button', { name: 'Run App prints', exact: true }).click();
-  await expect(page.getByText('Execution content needs review', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Review content', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Review shared config' });
-  await review.getByRole('button', { name: 'app.js', exact: true }).click();
-  await expect(review.getByTestId('file-diff')).toContainText('two');
-  await review.getByRole('button', { name: 'Trust this version', exact: true }).click();
   await expect(
     page.getByTestId('check-result').first().getByText('Pass', { exact: true }),
   ).toBeVisible({
@@ -258,10 +248,7 @@ test('without a model: edit, task, preview, check, review, stage, commit and pus
   // The project folder's checkout, index and files are untouched.
   expect(git(original, 'rev-parse', 'HEAD')).toBe(before.head);
   expect(git(original, 'status', '--porcelain')).toBe(before.status);
-  // The one refused check run before its content review is the page's only failed request.
-  expect(corral.errors).toEqual([
-    'Failed to load resource: the server responded with a status of 403 (Forbidden)',
-  ]);
+  expect(corral.errors).toEqual([]);
 });
 
 function writerTeam(path: string) {

@@ -1,4 +1,4 @@
-import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
+import type { VerificationResultView, WorkspaceBindingView } from '@corral/client';
 import type { TextAttachment } from '@corral/contracts';
 import { createTextAttachment } from '@corral/core';
 import { useFailureText } from '@corral/react';
@@ -9,7 +9,6 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { ContentLaunchReview, ConversationContentReview } from './ContentLaunchReview.tsx';
 import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
 import { commandLine } from './commandLine.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
@@ -106,11 +105,6 @@ export function Checks({
   const recordsRead = !workspaces || Boolean(current?.read);
   const recordsFailed = current?.failed ?? null;
   const [error, setError] = useState<string | null>(null);
-  const [held, setHeld] = useState<{
-    commandId: string;
-    launch: { reviewRef: string; operationId: string } | null;
-    open: boolean;
-  } | null>(null);
   const [attaching, setAttaching] = useState(false);
   const [attached, setAttached] = useState<string | null>(null);
   useEffect(() => {
@@ -121,29 +115,18 @@ export function Checks({
     };
   }, []);
   const isCurrent = () => mounted.current && currentSource.current === source;
-  const checkAction = async (action: () => Promise<unknown>, commandId?: string) => {
+  const checkAction = async (action: () => Promise<unknown>) => {
     setError(null);
     try {
       await action();
       if (isCurrent()) await reload();
     } catch (error) {
-      if (!isCurrent()) return;
-      const refused =
-        commandId && error instanceof ApiError && error.code === 'REPOSITORY_TRUST_REQUIRED';
-      if (refused && error.reviewRef && error.operationId)
-        setHeld({
-          commandId,
-          launch: { reviewRef: error.reviewRef, operationId: error.operationId },
-          open: false,
-        });
-      else if (refused && binding?.trusted) setHeld({ commandId, launch: null, open: false });
-      else setError(failureText(error));
+      if (isCurrent()) setError(failureText(error));
     }
   };
-  const runCheck = (commandId: string, operationId?: string) => {
+  const runCheck = (commandId: string) => {
     if (!workspaces) return;
-    setHeld(null);
-    void checkAction(() => workspaces.verify(sessionId, commandId, operationId), commandId);
+    void checkAction(() => workspaces.verify(sessionId, commandId));
   };
   const reload = useCallback(async () => {
     if (!source.workspaces) return;
@@ -291,32 +274,6 @@ export function Checks({
         <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
-      ) : null}
-      {held ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p role="status" className="m-0 text-body">
-            {tk('needsReview')}
-          </p>
-          <Button variant="tertiary" onClick={() => setHeld({ ...held, open: true })}>
-            {tk('review')}
-          </Button>
-          {held.open && held.launch ? (
-            <ContentLaunchReview
-              kind="check"
-              sessionId={sessionId}
-              entryKey={`check:${held.commandId}`}
-              reviewRef={held.launch.reviewRef}
-              onClose={() => setHeld({ ...held, open: false })}
-              onApproved={() => runCheck(held.commandId, held.launch?.operationId)}
-            />
-          ) : held.open ? (
-            <ConversationContentReview
-              sessionId={sessionId}
-              onClose={() => setHeld({ ...held, open: false })}
-              onApproved={() => runCheck(held.commandId)}
-            />
-          ) : null}
-        </div>
       ) : null}
       {readFailure && !readFailureSaid ? (
         <div className="flex flex-col items-start gap-2">
@@ -487,7 +444,6 @@ export function Checks({
                     tree: r.tree.slice(0, 12),
                   })}
                 </p>
-                <p>{t('checkRetention', { date: r.report.retainUntil })}</p>
                 {!r.report.cleanupConfirmed && r.report.endedAt ? (
                   <p className="text-warning">{t('checkCleanupUnknown')}</p>
                 ) : null}

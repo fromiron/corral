@@ -1,5 +1,8 @@
 import { z } from 'zod';
+import type { AttemptGroupRef } from './attempt-groups.ts';
 import type { CheckpointRestore } from './checkpoints.ts';
+import type { ClaimReport, RunClaim } from './claims.ts';
+import type { RunEvidence, RunObservationLevels } from './evidence.ts';
 import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import type { LspProposalSummary } from './lsp.ts';
@@ -98,9 +101,39 @@ export interface BundleChange {
   binary: boolean;
   beforeBlob: string | null;
   afterBlob: string | null;
-  provenance: 'external_observed' | 'managed_agent' | 'mixed';
+  provenance: 'external_observed' | 'pulled_in' | 'managed_agent' | 'mixed' | 'unknown';
 }
 export type BundleSource = 'worktree' | 'direct' | 'pr_review' | 'none';
+export interface DirectPartialWrite {
+  path: string;
+  at: 'before_first_command' | 'after_last_command';
+  hash: string | null;
+}
+export type DirectSnapshotReason =
+  | 'no_command'
+  | 'git_unavailable'
+  | 'capture_limit'
+  | 'not_confirmed';
+export type CheckQueueReason =
+  | 'run_live'
+  | 'slots_held'
+  | 'untrusted_content'
+  | 'fingerprint_unavailable'
+  | 'direct_mode'
+  | 'copy_unavailable'
+  | 'start_failed';
+export interface CheckQueueEntry {
+  commandId: string;
+  name: string;
+  state: 'waiting' | 'running' | 'skipped';
+  reason: CheckQueueReason | null;
+  attempts: number;
+}
+export interface RunUsage {
+  requests: number;
+  outputTokens: number;
+  unknown: number;
+}
 export interface BundleLineage {
   sessionId: string;
   copyGeneration: number;
@@ -127,7 +160,7 @@ export interface SessionResultReview {
     number: number;
     headSha: string;
     url: string;
-    reason: 'review' | 'remarks' | 'wakes_stopped' | 'no_start' | null;
+    reason: 'review' | 'remarks' | 'no_start' | null;
   } | null;
 }
 export interface RunResultBundle {
@@ -154,20 +187,18 @@ export interface RunResultBundle {
     baseSha: string;
     mergeBase: string;
   } | null;
+  ownerUnconfirmed: boolean;
   changes:
-    | { kind: 'snapshot'; from: string; to: string; files: BundleChange[] }
     | {
-        kind: 'direct_commands';
-        files: {
-          path: string;
-          before: { mode: string; oid: string } | null;
-          after: { mode: string; oid: string } | null;
-        }[];
-        incomplete: boolean;
+        kind: 'snapshot';
+        from: string;
+        to: string;
+        files: BundleChange[];
+        partial?: DirectPartialWrite[];
       }
     | {
         kind: 'unavailable';
-        reason: 'no_workspace' | 'snapshot_missing' | 'copy_replaced' | 'direct_evidence_missing';
+        reason: 'no_workspace' | 'snapshot_missing' | 'copy_replaced' | DirectSnapshotReason;
       };
   checks: (Pick<
     VerificationReport,
@@ -205,4 +236,11 @@ export interface RunResultBundle {
     note: string | null;
     directiveStatus: string | null;
   }[];
+  observation: RunObservationLevels;
+  retention: RunEvidence['retention'];
+  checkQueue: CheckQueueEntry[];
+  claimReport: ClaimReport;
+  claims: RunClaim[];
+  group: AttemptGroupRef | null;
+  usage: RunUsage;
 }

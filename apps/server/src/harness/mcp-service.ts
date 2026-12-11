@@ -116,8 +116,7 @@ export class McpService {
         input.configRevision,
         input.sessionId,
       );
-      let connected = false;
-      const check = async (stage: 'prepare' | 'connect' | 'after' = 'prepare') => {
+      const check = async () => {
         const current = await this.files.mcpProbeContext(
           projectId,
           serverId,
@@ -142,11 +141,8 @@ export class McpService {
           input.sessionId,
           {
             owner: { operationId: input.operationId },
-            consume: stage === 'connect' && current.server.transport === 'stdio',
-            useStarted: stage === 'after' && connected,
           },
         );
-        if (stage === 'connect') connected = true;
         return content;
       };
       evidence = await check();
@@ -159,7 +155,7 @@ export class McpService {
           launched = true;
         },
         authorization: async (_id, challenge) => {
-          await check('connect');
+          await check();
           return context.server.transport === 'http'
             ? this.credentials.authorization(
                 projectId,
@@ -172,7 +168,7 @@ export class McpService {
             : undefined;
         },
       });
-      await check('after');
+      await check();
       return this.probeOptions.store.receipt(input.operationId, request, () => ({
         operationId: input.operationId,
         configRevision: input.configRevision,
@@ -244,9 +240,7 @@ export class McpService {
 
   async cancelProbe(operationId?: string, projectId?: string) {
     if (operationId) {
-      this.files.cancelPendingContent({ operationId });
       const inventory = registrationProbeId(operationId);
-      this.files.cancelPendingContent({ operationId: inventory });
       if (this.probeJob?.operationId === inventory) await this.cancelProbe(inventory, projectId);
     }
     const draft = this.addDiscovery;
@@ -388,14 +382,15 @@ export class McpService {
 
   async resources(
     runId: string,
-    harness: EffectiveHarnessSnapshot,
+    harness: Pick<EffectiveHarnessSnapshot, 'policy' | 'projectTools'>,
     workspaceRef?: AgentStartInput['workspaceRef'],
+    owner?: ContentLaunchOwner,
   ): Promise<Pick<SdkResources, 'cwd' | 'mcp'>> {
     const selection = harness.projectTools;
     if (selection?.mcpServerIds?.length) {
       if (harness.policy !== 'trusted-native')
         throw new Error('MCP requires trusted-native policy');
-      const runtime = await this.files.runtimeMcp(runId, selection, { prepare: true });
+      const runtime = await this.files.runtimeMcp(runId, selection, owner ? { owner } : undefined);
       for (const { server } of runtime.servers) this.verifyOwnedPackage(server);
       return {
         cwd: runtime.cwd,
@@ -415,22 +410,18 @@ export class McpService {
     const id =
       /^mcp__(.+?)__/.exec(name)?.[1] ??
       (typeof args.server === 'string' ? args.server : undefined);
-    const ids = id ? [id] : selection.mcpServerIds;
     const servers = (
-      await Promise.all(
-        ids.map(async (serverId) => {
-          const owner =
-            this.connection(input, serverId)?.evidence.owner ?? this.owner(input, serverId);
-          return (
-            await this.files.runtimeMcp(input.runId, selection, {
-              serverId,
-              owner,
-              useStarted: true,
-            })
-          ).servers;
-        }),
+      await this.files.runtimeMcp(
+        input.runId,
+        selection,
+        id
+          ? {
+              serverId: id,
+              owner: this.connection(input, id)?.evidence.owner ?? this.owner(input, id),
+            }
+          : undefined,
       )
-    ).flat();
+    ).servers;
     const selected = servers.find((row) => row.server.id === id)?.server;
     if (selected?.transport === 'stdio' && selected.browser)
       assertBrowserCall(selected.browser, name.slice(`mcp__${id}__`.length), args);
@@ -482,14 +473,14 @@ export class McpService {
         commandId: id,
       });
   }
-  dispatched(input: McpInvocationInput, id: string, tool?: string) {
+  dispatched(input: McpInvocationInput, id: string, tool?: string, providerToolName?: string) {
     if (!input.sessionId || !input.harness?.projectTools?.mcpServerIds?.includes(id)) return;
     const records = this.files.sharedConfig.decisions;
     const connection = this.connection(input, id);
     if (!connection) return;
     records.started(connection.key);
     if (!tool) return;
-    const name = `mcp__${id}__${tool}`;
+    const name = providerToolName ?? `mcp__${id}__${tool}`;
     if (!input.harness.allowedTools.includes(name)) return;
     const evidence = connection.evidence;
     records.record(
@@ -519,13 +510,7 @@ export class McpService {
       id,
       selectedServer?.transport === 'stdio' ? this.files.sharedConfig.decisions.id() : undefined,
     );
-    const runtime = await this.files.waitContent(() =>
-      this.files.runtimeMcp(input.runId, selection, {
-        serverId: id,
-        owner,
-        consume: true,
-      }),
-    );
+    const runtime = await this.files.runtimeMcp(input.runId, selection, { serverId: id, owner });
     const selected = runtime.servers.find(({ server }) => server.id === id);
     if (!selected) throw new Error('MCP server is not selected');
     this.record(input, id, selected.content, owner, runtime.scopeKey);

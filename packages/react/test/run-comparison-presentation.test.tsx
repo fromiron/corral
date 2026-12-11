@@ -13,16 +13,18 @@ it.each([
   render(
     <IntlProvider locale={locale} messages={catalog} timeZone="UTC" onError={() => {}}>
       <RunComparison
-        a={{
-          projection: projectionWith({ runId: 'run_first', startedAt: '2026-10-30T01:00:00Z' }),
-          name: 'First',
-          output: 'First result',
-        }}
-        b={{
-          projection: projectionWith({ runId: 'run_second', startedAt: '2026-10-30T02:00:00Z' }),
-          name: 'Second',
-          output: 'Second result',
-        }}
+        runs={[
+          {
+            projection: projectionWith({ runId: 'run_first', startedAt: '2026-10-30T01:00:00Z' }),
+            name: 'First',
+            output: 'First result',
+          },
+          {
+            projection: projectionWith({ runId: 'run_second', startedAt: '2026-10-30T02:00:00Z' }),
+            name: 'Second',
+            output: 'Second result',
+          },
+        ]}
       />
     </IntlProvider>,
   );
@@ -33,22 +35,24 @@ it('keeps unknown run names generic and exact identifiers inside the existing di
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <RunComparison
-        a={{
-          projection: projectionWith({
-            runId: 'run_unlabelled_first',
-            startedAt: '2026-10-30T01:00:00Z',
-          }),
-          name: null,
-          output: 'First result',
-        }}
-        b={{
-          projection: projectionWith({
-            runId: 'run_unlabelled_second',
-            startedAt: '2026-10-30T02:00:00Z',
-          }),
-          name: null,
-          output: 'Second result',
-        }}
+        runs={[
+          {
+            projection: projectionWith({
+              runId: 'run_unlabelled_first',
+              startedAt: '2026-10-30T01:00:00Z',
+            }),
+            name: null,
+            output: 'First result',
+          },
+          {
+            projection: projectionWith({
+              runId: 'run_unlabelled_second',
+              startedAt: '2026-10-30T02:00:00Z',
+            }),
+            name: null,
+            output: 'Second result',
+          },
+        ]}
       />
     </IntlProvider>,
   );
@@ -61,42 +65,49 @@ it('tells a released result from no result, and offers no difference without bot
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <RunComparison
-        a={{
-          projection: projectionWith({ runId: 'run_released', startedAt: '2026-10-30T01:00:00Z' }),
-          name: 'Original',
-          output: null,
-          released: true,
-        }}
-        b={{
-          projection: projectionWith({ runId: 'run_none', startedAt: '2026-10-30T02:00:00Z' }),
-          name: 'Failed',
-          output: null,
-        }}
+        runs={[
+          {
+            projection: projectionWith({
+              runId: 'run_released',
+              startedAt: '2026-10-30T01:00:00Z',
+            }),
+            name: 'Original',
+            output: null,
+            released: true,
+          },
+          {
+            projection: projectionWith({ runId: 'run_none', startedAt: '2026-10-30T02:00:00Z' }),
+            name: 'Failed',
+            output: null,
+          },
+        ]}
       />
     </IntlProvider>,
   );
   expect(screen.getByText('Released')).toBeInTheDocument();
   expect(screen.getByText('No output.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Show differences' })).not.toBeInTheDocument();
-  expect(screen.getByRole('table')).toBeInTheDocument();
+  expect(screen.getByRole('table', { name: 'Run figures' })).toBeInTheDocument();
 });
 
 it('links each run by name once, and offers its changes where its files are listed', () => {
   render(
     <IntlProvider locale="en" messages={messages} timeZone="UTC">
       <RunComparison
-        a={{
-          projection: projectionWith({ runId: 'run_first', startedAt: '2026-10-30T01:00:00Z' }),
-          name: 'First',
-          output: 'One',
-          evidence: { changes: [{ path: 'a.md', status: 'added' }], checks: [] },
-        }}
-        b={{
-          projection: projectionWith({ runId: 'run_second', startedAt: '2026-10-30T02:00:00Z' }),
-          name: 'Second',
-          output: 'Two',
-          evidence: { changes: null, checks: [] },
-        }}
+        runs={[
+          {
+            projection: projectionWith({ runId: 'run_first', startedAt: '2026-10-30T01:00:00Z' }),
+            name: 'First',
+            output: 'One',
+            evidence: { changes: [{ path: 'a.md', status: 'added' }], checks: [] },
+          },
+          {
+            projection: projectionWith({ runId: 'run_second', startedAt: '2026-10-30T02:00:00Z' }),
+            name: 'Second',
+            output: 'Two',
+            evidence: { changes: null, checks: [] },
+          },
+        ]}
         nameAs={(run, name) => <a href={`/runs/${run.projection.runId}`}>{name}</a>}
         changesAction={(run) => <a href={`/changes/${run.projection.runId}`}>View changes</a>}
       />

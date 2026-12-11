@@ -1,4 +1,10 @@
-import { type EventOf, type RunEvent, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import {
+  type EventOf,
+  type RunEvent,
+  TERMINAL_RUN_STATUSES,
+  type UserAnswers,
+  type UserInputRequest,
+} from '@corral/contracts';
 import type { RunProjection } from './projection.ts';
 
 export type InteractionView =
@@ -47,4 +53,30 @@ export function pendingInteractions(
       .map((approval) => ({ kind: 'approval' as const, approval })),
     ...pending.values(),
   ];
+}
+
+export function questionsLeftOpen(
+  events: readonly RunEvent[],
+  projection: RunProjection | null,
+): EventOf<'user_input.requested'>[] {
+  if (projection?.status !== 'interrupted') return [];
+  const open = new Map<string, EventOf<'user_input.requested'>>();
+  for (const event of events) {
+    if (event.type === 'user_input.requested') open.set(event.payload.requestId, event);
+    if (event.type === 'user_input.answered' || event.type === 'user_input.closed')
+      open.delete(event.payload.requestId);
+  }
+  return [...open.values()];
+}
+
+export function answerRequestText(request: UserInputRequest, answers: UserAnswers): string {
+  return request.questions
+    .map((question) => {
+      const answer = answers.find((item) => item.questionId === question.id);
+      const picked = (answer?.optionIds ?? []).map(
+        (id) => question.options?.find((option) => option.id === id)?.label ?? id,
+      );
+      return `${question.prompt}\n${[...picked, answer?.text?.trim() ?? ''].filter(Boolean).join(', ')}`;
+    })
+    .join('\n\n');
 }

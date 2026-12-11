@@ -1,4 +1,5 @@
-import type { RunStore } from '@corral/core';
+import { definitionHash, emptyProjection, InMemoryRunStore } from '@corral/core';
+import { linearCorral } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { applyCommand } from '../workbench/runResult.ts';
 import { DemoWorkspace } from './workspace.ts';
@@ -6,17 +7,35 @@ import { DemoWorkspace } from './workspace.ts';
 const cancellation = { aborted: false, onCancel: () => () => {} };
 
 function workspace() {
-  const store = { getRun: () => ({ sessionId: 'session_1' }) } as unknown as RunStore;
+  const store = new InMemoryRunStore();
+  const definition = linearCorral(['writer']);
+  const projection = { ...emptyProjection('run_1'), status: 'running' as const };
+  store.insertRun({
+    runId: 'run_1',
+    sessionId: 'session_1',
+    projection,
+    snapshot: {
+      definition,
+      definitionHash: definitionHash(definition),
+      criteriaVersionId: 'crit_1',
+      source: null,
+      mode: 'mock',
+      models: {},
+      permissionMode: 'auto',
+      permissionModeSource: 'builtin',
+      startedAt: '2026-01-01T00:00:00.000Z',
+    },
+  });
   const demo = new DemoWorkspace(store);
   demo.bind('default', 'demo://example-repo');
-  demo.configure('default', { trusted: true });
   demo.createWorktree('session_1', 'default');
-  const call = (name: 'list_files' | 'read_file', args: Record<string, unknown>) =>
+  let calls = 0;
+  const call = (name: 'list_files' | 'read_file' | 'write_file', args: Record<string, unknown>) =>
     demo.execute(
-      { name, args, runId: 'run_1', executionId: 'exec_1', toolCallId: 'tool_1' },
+      { name, args, runId: 'run_1', executionId: 'exec_1', toolCallId: `tool_${++calls}` },
       cancellation,
     );
-  return { call };
+  return { call, demo, projection, store };
 }
 
 describe('the demo file broker', () => {
@@ -44,35 +63,16 @@ describe('the demo file broker', () => {
 
 describe('the demo result of a run', () => {
   function finishedRun() {
-    const run = {
-      runId: 'run_1',
-      sessionId: 'session_1',
-      startedAt: '2026-01-01T00:00:00.000Z',
-      status: 'running',
-      projection: { status: 'running', advice: {}, directives: {}, statusReason: null },
-    };
-    const store = {
-      getRun: (id: string) => (id === run.runId ? run : null),
-      listRuns: () => [run],
-    } as unknown as RunStore;
-    const demo = new DemoWorkspace(store);
-    demo.bind('default', 'demo://example-repo');
-    demo.configure('default', { trusted: true });
-    demo.createWorktree('session_1', 'default');
-    demo.runStarted('run_1', 'session_1', demo.runStarting('session_1') as string);
-    let calls = 0;
-    const tool = (name: 'read_file' | 'write_file', args: Record<string, unknown>) =>
-      demo.execute(
-        { name, args, runId: 'run_1', executionId: 'exec_1', toolCallId: `tool_${++calls}` },
-        cancellation,
-      );
+    const { call, demo, projection, store } = workspace();
+    const startTree = demo.runStarting('session_1');
+    if (!startTree) throw new Error('Missing starting workspace snapshot');
+    demo.runStarted('run_1', 'session_1', startTree);
     const write = async (path: string, content: string) => {
-      await tool('read_file', { path }).catch(() => null);
-      return tool('write_file', { path, text: content });
+      await call('read_file', { path }).catch(() => null);
+      return call('write_file', { path, text: content });
     };
     const end = () => {
-      run.status = 'succeeded';
-      run.projection.status = 'succeeded';
+      store.saveProjection('run_1', { ...projection, status: 'succeeded' });
       demo.runEnded('run_1');
     };
     const original = (path: string) =>

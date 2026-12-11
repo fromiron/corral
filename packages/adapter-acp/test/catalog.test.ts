@@ -12,7 +12,7 @@ const thinking = (current: string, values: string[]) => ({
   currentValue: current,
   options: values.map((value) => ({ value, name: value.toUpperCase() })),
 });
-const state = (model: string, extra: object[]) => [
+const state = <Extra extends object>(model: string, extra: Extra[]) => [
   {
     id: 'model',
     name: 'Model',
@@ -92,6 +92,7 @@ it('reads each model options after its own barrier, restores the first model and
   const result = await discoverAcpCatalog(agent, { connect: fake.connect });
   expect(result).toEqual({
     status: 'reported',
+    protocolVersion: 1,
     agentVersion: '1.4.2',
     modelConfigId: 'model',
     defaultModelId: 'gemini-pro',
@@ -471,7 +472,7 @@ it('marks options as incomplete when updates do not settle before the barrier gi
   });
 });
 
-it('discovers over the isolated stdio transport, reads an update sent with the session reply and waits for one sent 40 ms after a switch', async () => {
+it('discovers over the stdio transport, reads an update sent with the session reply and waits for one sent 40 ms after a switch', async () => {
   const worker = readFileSync(new URL('./catalog-worker.mjs', import.meta.url), 'utf8');
   const result = await discoverAcpCatalog({
     id: 'stdio',
@@ -487,6 +488,30 @@ it('discovers over the isolated stdio transport, reads an update sent with the s
       { modelId: 'beta', options: [{ id: 'effort', currentValue: 'max' }] },
     ],
     warnings: [],
+  });
+});
+
+it('discovers and checks in the host environment with the per-agent overrides', async () => {
+  const worker = readFileSync(new URL('./catalog-worker.mjs', import.meta.url), 'utf8');
+  const agent = {
+    id: 'stdio',
+    command: process.execPath,
+    args: ['--input-type=module', '-e', worker],
+  };
+  const environment = [{ name: 'ACP_FIXTURE_VERSION', value: '2.0.1' }];
+  expect(await discoverAcpCatalog(agent, { environment })).toMatchObject({
+    status: 'reported',
+    agentVersion: '2.0.1',
+  });
+  expect(
+    await discoverAcpCatalog(agent, {
+      environment: [{ name: 'ACP_FIXTURE_VERSION', value: null }],
+      baseEnv: { ...process.env, ACP_FIXTURE_VERSION: '2.0.2' },
+    }),
+  ).toMatchObject({ status: 'reported', agentVersion: '2.0.0' });
+  expect(await probeAcpAgent(agent, environment)).toMatchObject({
+    status: 'ready',
+    detectedVersion: '2.0.1',
   });
 });
 
@@ -511,6 +536,84 @@ it('keeps the check to initialize alone while it reads advertised sign-in method
     status: 'ready',
     access: 'read_only',
     detectedVersion: '3.1.0',
+    detectedProtocolVersion: 1,
     authMethods: 'advertised',
   });
 });
+
+it('discovers ACP v2 configuration with typed values and closes the throwaway session', async () => {
+  const v2State = (model: string) =>
+    state(model, []).map(({ id, ...option }) => ({ ...option, configId: id }));
+  const fake = fakeAgent((method, params) => {
+    if (method === 'initialize')
+      return {
+        protocolVersion: 2,
+        capabilities: { session: {} },
+        info: { name: 'fixture', version: '3.0.0' },
+      };
+    if (method === 'session/new')
+      return { sessionId: 'probe-session', configOptions: v2State('gemini-pro') };
+    if (method === 'session/set_config_option')
+      return { configOptions: v2State(String(params.value)) };
+    if (method === 'session/close') return {};
+    return new Error('unexpected method');
+  });
+  expect(
+    await discoverAcpCatalog({ ...agent, protocolPreference: 'v2' }, { connect: fake.connect }),
+  ).toMatchObject({
+    status: 'reported',
+    protocolVersion: 2,
+    agentVersion: '3.0.0',
+    defaultModelId: 'gemini-pro',
+  });
+  expect(fake.calls[0]?.params).toMatchObject({ protocolVersion: 2, capabilities: {} });
+  expect(fake.calls.slice(2)).toEqual([
+    {
+      method: 'session/set_config_option',
+      params: { sessionId: 'probe-session', configId: 'model', type: 'id', value: 'gemini-flash' },
+    },
+    {
+      method: 'session/set_config_option',
+      params: { sessionId: 'probe-session', configId: 'model', type: 'id', value: 'claude-sonnet' },
+    },
+    {
+      method: 'session/set_config_option',
+      params: { sessionId: 'probe-session', configId: 'model', type: 'id', value: 'gemini-pro' },
+    },
+    { method: 'session/close', params: { sessionId: 'probe-session' } },
+  ]);
+  expect(fake.closedCount()).toBe(1);
+});
+
+it.each([
+  ['valid', 'ready'],
+  ['malformed', 'handshake_failed'],
+  ['abnormal', 'handshake_failed'],
+] as const)(
+  'distinguishes %s initialization from a confirmed forced shutdown',
+  async (variant, status) => {
+    const worker = String.raw`
+    import { createInterface } from 'node:readline';
+    const variant = ${JSON.stringify(variant)};
+    if (variant !== 'abnormal') setInterval(() => {}, 1000);
+    for await (const line of createInterface({ input: process.stdin })) {
+      const msg = JSON.parse(line);
+      if (msg.method !== 'initialize' || msg.params.protocolVersion !== 2) process.exit(9);
+      const out = JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {
+        protocolVersion: 2, info: { name: 'fixture', version: '1.0.0' }, capabilities: {},
+      } }) + '\n';
+      process.stdout.write(variant === 'malformed' ? out + '{bad\n' : out);
+    }
+    if (variant === 'abnormal') process.exitCode = 9;
+  `;
+    const result = await probeAcpAgent({
+      id: 'check',
+      command: process.execPath,
+      args: ['--input-type=module', '-e', worker],
+      protocolPreference: 'v2',
+    });
+    expect(result.status).toBe(status);
+    if (variant === 'valid')
+      expect(result).toMatchObject({ detectedProtocolVersion: 2, detectedVersion: '1.0.0' });
+  },
+);

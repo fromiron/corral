@@ -151,6 +151,7 @@ class WorkerExecution {
   private pendingSettlement: AgentSettlement | null = null;
   private transportExited = false;
   private modelDispatched = false;
+  private signInFailed = false;
   private readonly uiRequests = new Map<string, AbortController>();
   private pendingCompaction: string | null = null;
   private readonly uiRequestIds = new Set<string>();
@@ -399,8 +400,9 @@ class WorkerExecution {
         // the host still checks every call.
         tools: this.resources
           ? [
-              ...offeredTools(this.input).filter((name) =>
-                this.input.harness?.allowedTools.includes(name),
+              ...offeredTools(this.input).filter(
+                (name) =>
+                  name === 'report_claims' || this.input.harness?.allowedTools.includes(name),
               ),
               ...(this.input.harness?.allowedTools.includes('read') &&
               (this.input.role.allowedWorkTools.includes('read_file') ||
@@ -499,7 +501,7 @@ class WorkerExecution {
           this.send({
             type: 'runtime_checkpoint',
             requestId: frame.requestId,
-            value: (await this.host.checkpointContext?.(frame.value)) ?? null,
+            value: (await this.host.checkpointContext?.(frame.value, frame.bytes)) ?? null,
           });
         } catch {
           this.send({
@@ -672,6 +674,7 @@ class WorkerExecution {
         return;
       case 'prepare_request': {
         this.modelDispatched = false;
+        this.signInFailed = false;
         try {
           if (this.resources && !('purpose' in frame)) return this.violation();
           const permit = await this.host.prepareModelRequest(
@@ -687,9 +690,19 @@ class WorkerExecution {
                   ...(frame.contextUsage ? { contextUsage: frame.contextUsage } : {}),
                 })
               : frame.record,
-            frame.presentQuestionIds ? { presentQuestionIds: frame.presentQuestionIds } : {},
+            {
+              ...(frame.presentQuestionIds ? { presentQuestionIds: frame.presentQuestionIds } : {}),
+              ...(frame.claimReportOffered ? { claimReportOffered: true } : {}),
+            },
           );
-          const apiKey = await this.options.credentials(this.input.model);
+          let apiKey: string | null;
+          try {
+            apiKey = await this.options.credentials(this.input.model);
+          } catch (error) {
+            this.signInFailed = true;
+            await this.host.modelRequestNotDispatched?.(permit.modelCallId, 'adapter_refused');
+            throw error;
+          }
           this.send({
             type: 'permit',
             requestId: frame.requestId,
@@ -819,9 +832,11 @@ class WorkerExecution {
             : {}),
           ...(frame.error
             ? {
-                error: cause
-                  ? `the model request failed: ${cause}`
-                  : 'the model worker reported a request failure',
+                error: this.signInFailed
+                  ? 'the model request failed: AUTH'
+                  : cause
+                    ? `the model request failed: ${cause}`
+                    : 'the model worker reported a request failure',
               }
             : {}),
         };
@@ -869,6 +884,7 @@ function offeredTools(input: AgentStartInput): WorkerTool[] {
     )
       tools.push('edit_hashline');
   }
+  if (!input.meeting && assignment.kind !== 'advisor') tools.push('report_claims');
   if (may('update_plan')) tools.push('update_plan');
   if (may('ask_user')) tools.push('ask_user');
   if (may('read_artifact')) tools.push('read_artifact');

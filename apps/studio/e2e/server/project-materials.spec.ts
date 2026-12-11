@@ -36,14 +36,10 @@ test('clone and link through Projects; save versioned instructions', async ({ pa
   const binding = await page.request.get(
     `${corral.server.url}/api/v1/projects/${projectId}/workspace`,
   );
-  expect((await binding.json()).binding.trusted).toBe(false);
+  expect((await binding.json()).binding).not.toBeNull();
   expect(readFileSync(join(destination, 'README.md'), 'utf8')).toBe('# Project\n');
 
   const folder = await openFolderSettings(page);
-  await folder.getByRole('switch', { name: 'Trust this repository', exact: true }).click();
-  await expect(
-    folder.getByRole('switch', { name: 'Trust this repository', exact: true }),
-  ).toBeChecked();
   // Instructions and memory are project records, not folder files, so they have their own tab (#87).
   // Folders & tools now also holds the tool forms, which have their own Name field.
   await expect(folder.getByRole('textbox', { name: 'Contents', exact: true })).toHaveCount(0);

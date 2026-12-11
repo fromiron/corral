@@ -66,7 +66,6 @@ async function setup() {
     rmSync(root, { recursive: true, force: true });
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   const view = await service.createWorktree('s1', 'default');
   const target: WorkspaceTarget = {
     hostId: 'host-test',
@@ -216,7 +215,7 @@ it('runs the repository hooks only when asked, and signs as configured', async (
   expect(readFileSync(marker, 'utf8')).toBe('ran\n');
 });
 
-it('refuses a changed index, a changed payload, the original folder, an untrusted project and a missing signer', async () => {
+it('refuses a changed index, a changed payload, the original folder and a missing signer', async () => {
   const s = await setup();
   writeFileSync(join(s.copy, 'a.txt'), 'two\n');
   writeFileSync(join(s.copy, 'b.txt'), 'bee two\n');
@@ -256,18 +255,6 @@ it('refuses a changed index, a changed payload, the original folder, an untruste
       runHooks: false,
     }),
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-  // Writes need a trusted project, like document saves.
-  await s.service.configure('default', { trusted: false });
-  await expect(
-    s.service.changeGit('s1', {
-      kind: 'stage',
-      operationId: 'untrusted',
-      target: s.target,
-      expect: current,
-      paths: ['a.txt'],
-    }),
-  ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
-  await s.service.configure('default', { trusted: true });
   // A signature is required but no signer runs: no unsigned commit is made instead.
   s.fixtureGit(s.original, 'config', 'commit.gpgsign', 'true');
   s.fixtureGit(s.original, 'config', 'gpg.program', join(s.root, 'missing-signer'));

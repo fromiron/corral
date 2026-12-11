@@ -3823,6 +3823,24 @@
                           "type": "string",
                           "pattern": "^[a-f0-9]{64}$"
                         },
+                        "skillChanged": {
+                          "type": "object",
+                          "properties": {
+                            "installedHash": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "currentHash": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "required": [
+                            "installedHash",
+                            "currentHash"
+                          ],
+                          "additionalProperties": false
+                        },
                         "name": {
                           "type": "string",
                           "minLength": 1,
@@ -4219,6 +4237,44 @@
                 "hash",
                 "checkIds",
                 "lspServerIds"
+              ],
+              "additionalProperties": false
+            },
+            "environment": {
+              "type": "object",
+              "properties": {
+                "setup": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "failed"
+                      ]
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "setup"
               ],
               "additionalProperties": false
             },
@@ -8751,13 +8807,6 @@
             "tool": {
               "type": "object",
               "properties": {
-                "restorePointUnavailable": {
-                  "type": "string",
-                  "enum": [
-                    "git_unavailable",
-                    "capture_limit"
-                  ]
-                },
                 "allowScopes": {
                   "anyOf": [
                     {
@@ -9146,7 +9195,6 @@
             }
           },
           "required": [
-            "requestId",
             "envSlots",
             "outcome",
             "injected"
@@ -12031,6 +12079,13 @@
                   ],
                   "additionalProperties": false
                 },
+                "restorePointUnavailable": {
+                  "type": "string",
+                  "enum": [
+                    "git_unavailable",
+                    "capture_limit"
+                  ]
+                },
                 "approvalId": {
                   "type": "string",
                   "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
@@ -12171,6 +12226,13 @@
                     "reviewRef"
                   ],
                   "additionalProperties": false
+                },
+                "restorePointUnavailable": {
+                  "type": "string",
+                  "enum": [
+                    "git_unavailable",
+                    "capture_limit"
+                  ]
                 },
                 "basis": {
                   "oneOf": [
@@ -12663,7 +12725,10 @@
             },
             "management": {
               "type": "string",
-              "const": "unmanaged_native"
+              "enum": [
+                "unmanaged_native",
+                "driver_reported"
+              ]
             }
           },
           "required": [
@@ -12932,6 +12997,162 @@
         },
         "type": {
           "type": "string",
+          "const": "external.permission_answered"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "toolCallId": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "read",
+                "edit",
+                "delete",
+                "move",
+                "search",
+                "execute",
+                "think",
+                "fetch",
+                "switch_mode",
+                "other"
+              ]
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "rule",
+                "mode",
+                "person"
+              ]
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "allowed",
+                "allowed_always",
+                "rejected",
+                "cancelled"
+              ]
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "legacy",
+                "ask",
+                "accept_edits",
+                "accept_checks",
+                "auto"
+              ]
+            }
+          },
+          "required": [
+            "executionId",
+            "toolCallId",
+            "kind",
+            "basis",
+            "outcome",
+            "mode"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "eventId",
+        "runId",
+        "runSeq",
+        "recordedAt",
+        "actor",
+        "causedByEventIds",
+        "type",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "0.1"
+        },
+        "eventId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "runId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "runSeq": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000
+        },
+        "recordedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "user",
+                "runtime",
+                "agent"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "executionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "commandId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "causedByEventIds": {
+          "maxItems": 30,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          }
+        },
+        "type": {
+          "type": "string",
           "const": "model.request_prepared"
         },
         "payload": {
@@ -12948,6 +13169,11 @@
             "contextSnapshotId": {
               "type": "string",
               "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "observedContextBytes": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 4194304
             },
             "profile": {
               "type": "string",
@@ -13056,6 +13282,10 @@
                 "type": "string",
                 "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
               }
+            },
+            "claimReportOffered": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -13257,6 +13487,26 @@
                 "estimated",
                 "unknown"
               ]
+            },
+            "outputTiming": {
+              "type": "object",
+              "properties": {
+                "firstTextAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "lastTextAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "firstTextAt",
+                "lastTextAt"
+              ],
+              "additionalProperties": false
             },
             "interrupted": {
               "type": "boolean",

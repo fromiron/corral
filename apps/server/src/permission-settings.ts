@@ -6,10 +6,10 @@ import {
   SetPermissionMode,
 } from '@corral/contracts';
 import { type Coordinator, type CoordinatorDeps, resolvePermissionMode } from '@corral/core';
-import { type Db, hasReviewOrigin } from '@corral/storage-sqlite';
+import type { Db } from '@corral/storage-sqlite';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { WorkspaceError, type WorkspaceService } from './files/service.ts';
+import { WorkspaceError } from './files/service.ts';
 
 type Scope = 'personal' | 'project' | 'conversation';
 const tables = {
@@ -21,10 +21,8 @@ const query = z.strictObject({ target: z.literal('worktree').optional() });
 
 export class PermissionSettings {
   private readonly db: Db;
-  private readonly files: Pick<WorkspaceService, 'sessionFiles' | 'sessionTrusted'>;
-  constructor(db: Db, files: Pick<WorkspaceService, 'sessionFiles' | 'sessionTrusted'>) {
+  constructor(db: Db) {
     this.db = db;
-    this.files = files;
   }
 
   read(scope: Scope, id: string | number): PermissionSetting {
@@ -50,42 +48,21 @@ export class PermissionSettings {
     }
   }
 
-  defaults: NonNullable<CoordinatorDeps['permissionDefaults']> = (sessionId, plannedWorktree) => {
-    if (!sessionId) return { kind: 'sessionless' };
+  defaults: NonNullable<CoordinatorDeps['permissionDefaults']> = (sessionId) => {
+    const personal =
+      this.db
+        .prepare<[], { mode: PermissionMode | null }>(
+          'SELECT permission_mode AS mode FROM personal_permission_setting WHERE id=1',
+        )
+        .get()?.mode ?? null;
+    if (!sessionId) return { personal };
     const row = this.db
-      .prepare<
-        [string],
-        {
-          conversation: PermissionMode | null;
-          project: PermissionMode | null;
-          personal: PermissionMode | null;
-          review: number;
-          derived: number;
-          parent: string | null;
-          git: number | null;
-        }
-      >(
-        `SELECT s.permission_mode AS conversation, p.permission_mode AS project,
-        u.permission_mode AS personal, s.review_pr_origin_json IS NOT NULL AS review,
-        s.permission_review_copy AS derived, s.parent_session_id AS parent, b.is_git AS git
-       FROM work_sessions s JOIN projects p ON p.id=s.project_id CROSS JOIN personal_permission_setting u
-       LEFT JOIN workspace_bindings b ON b.project_id=p.id WHERE s.id=?`,
+      .prepare<[string], { conversation: PermissionMode | null; project: PermissionMode | null }>(
+        `SELECT s.permission_mode AS conversation, p.permission_mode AS project
+       FROM work_sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?`,
       )
       .get(sessionId);
-    if (!row) return { kind: 'unavailable' };
-    if (row.review) return { kind: 'pr_review', conversation: row.conversation };
-    if (row.derived || (row.parent && hasReviewOrigin(this.db, row.parent)))
-      return { kind: 'review_copy', conversation: row.conversation };
-    if (!this.files.sessionTrusted(sessionId))
-      return { kind: 'untrusted', conversation: row.conversation };
-    const { mode } = this.files.sessionFiles(sessionId);
-    const kind =
-      mode === 'copy' || (mode === 'direct' && plannedWorktree && row.git)
-        ? 'worktree'
-        : mode === 'direct'
-          ? 'direct'
-          : 'unavailable';
-    return { kind, conversation: row.conversation, project: row.project, personal: row.personal };
+    return { ...row, personal };
   };
 
   comparisonPermission = (
@@ -179,9 +156,9 @@ export function registerPermissionSettings(
           }
           if (scope === 'project') {
             const personal = settings.read('personal', 1).permissionMode;
-            return { ...setting, inherited: coordinator.inheritedWorktreePermission(personal) };
+            return { ...setting, inherited: coordinator.inheritedPermission(personal) };
           }
-          return { ...setting, inherited: coordinator.inheritedWorktreePermission(null) };
+          return { ...setting, inherited: coordinator.inheritedPermission(null) };
         } catch (error) {
           if (!(error instanceof WorkspaceError)) throw error;
           return reply

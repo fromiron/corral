@@ -50,7 +50,6 @@ for (const locale of ['en', 'ko'] as const) {
       );
       await corral.open('/');
       await api(page, '/projects/default/workspace', 'PUT', { path: original });
-      await api(page, '/projects/default/workspace', 'PATCH', { trusted: true });
       const { session } = await api(page, '/sessions', 'POST', {
         projectId: 'default',
         title: 'File recovery',

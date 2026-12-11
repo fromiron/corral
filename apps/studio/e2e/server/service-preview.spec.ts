@@ -116,14 +116,11 @@ setTimeout(() => server.listen(${port}, '127.0.0.1'), 500);
     },
   ]);
   try {
-    // a trusted folder's session runs commands in the built-in work style.
+    // a linked folder's session runs commands in the built-in work style.
     await corral.open('/');
     const folder = await openFolderSettings(page);
     await folder.getByLabel('Path on this computer').fill(original);
     await folder.getByRole('button', { name: 'Link folder' }).click();
-    const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-    await trust.click();
-    await expect(trust).toBeChecked();
     await closeSettings(page);
     await newConversation(page);
     await expect(page).toHaveURL(/\/sessions\/session_/);

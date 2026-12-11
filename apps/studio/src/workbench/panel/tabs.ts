@@ -115,6 +115,7 @@ export interface PanelTarget {
   readonly browser?: string | undefined;
   /** For 브라우저: a preview lease to open, in its own tab or the one already open for it. */
   readonly lease?: string | undefined;
+  readonly trace?: true | undefined;
 }
 
 /** What the conversation can open now, passed in with every event. */

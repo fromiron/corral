@@ -119,6 +119,80 @@ describe('conversation agent', () => {
     expect(started[0]?.autoRoute).toBeUndefined();
   });
 
+  it('an external agent leads the conversation alone: no helper seat, no chooser and no Pi model check', async () => {
+    const calls: string[] = [];
+    const started: Parameters<Parameters<typeof createAutoStarter>[0]['startRun']>[] = [];
+    const starter = createAutoStarter({
+      route: () => {
+        calls.push('route');
+        return null;
+      },
+      precheck: () => {
+        calls.push('precheck');
+        return null;
+      },
+      prepareModels: () => {
+        calls.push('prepareModels');
+        return { ok: false, error: { code: 'CAPABILITY_DENIED', message: 'model-a: sign in' } };
+      },
+      projectLead: () => {
+        calls.push('projectLead');
+        return { harness: { profileId: 'project', revision: 1 } };
+      },
+      sessionHarness: () => ({ profileId: 'session', revision: 1 }),
+      fileTools: () => ({ mode: 'direct', path: '/work/project' }) as never,
+      startRun: (...args) => {
+        started.push(args);
+        const [request] = args;
+        return {
+          runId: 'run_chat',
+          receipt: {
+            commandId: request.commandId,
+            runId: 'run_chat',
+            status: 'accepted',
+            acceptedSeq: 1,
+            target: 'run:run_chat',
+            requestedBoundary: 'immediate',
+            relatedEventIds: [],
+          },
+        };
+      },
+    });
+    const config = { model: { configId: 'model', value: 'gpt-5-codex' } };
+    for (const team of ['none', 'auto', undefined] as const) {
+      const result = await starter.start(
+        {
+          commandId: `cmd_external_${team}`,
+          sessionId: 'session_chat',
+          brief: 'Fix the bug',
+          mode: 'live',
+          choice: { ...choice, externalAgent: { agentId: 'codex-acp', config } },
+          ...(team ? { team } : {}),
+        },
+        { fileTools: false },
+      );
+      expect(result).toMatchObject({ runId: 'run_chat', autoRoute: null });
+    }
+    expect(calls).toEqual([]);
+    expect(started).toHaveLength(3);
+    for (const [request, , models, options] of started) {
+      expect(models).toBeUndefined();
+      expect(options).toMatchObject({ flow: true });
+      expect(request.autoRoute).toBeUndefined();
+      expect(request.definition.roles).toHaveLength(1);
+      expect(request.definition.roles[0]).toMatchObject({
+        externalAgentId: 'codex-acp',
+        externalAgentConfig: config,
+        answer: 'final_reply',
+        allowedCollaborationTools: [],
+      });
+      expect(request.definition.roles[0]).not.toHaveProperty('harness');
+      expect(request.definition.roles[0]?.allowedWorkTools).toContain('run_command');
+      expect(request.definition.nodes.filter((node) => node.type === 'agent')).toHaveLength(1);
+      expect(request.definition.capabilityLinks).toEqual([]);
+    }
+  });
+
   it('a question about a result has no tools and answers with its final reply', () => {
     const [role] = explainDefinition({
       id: 'explain',
@@ -594,17 +668,21 @@ describe('team selector', () => {
     expect(Object.keys(models ?? {})).toEqual(['model-a', 'model-b']);
   });
 
-  it('a saved team role run by an external agent needs no Pi model prepared', async () => {
+  it('a saved ACP team role keeps its MCP tools without inheriting the conversation Pi harness', async () => {
     const corral = linearCorral(['review']);
+    const mcpTools = [{ serverId: 'mcp_review', name: 'mcp__mcp_review__echo' }];
+    const harness = { profileId: 'session', revision: 1 };
     corral.roles = corral.roles.map((role) => ({
       ...role,
       modelProfile: 'model-b',
       externalAgentId: 'agy',
+      mcpTools,
     }));
     const asked: (readonly string[] | undefined)[] = [];
-    const started: string[] = [];
+    const started: Started[] = [];
     const starter = createAutoStarter({
       corral: () => ({ definition: corral, definitionRevision: 1 }),
+      sessionHarness: () => harness,
       prepareModels: (_request, profiles) => {
         asked.push(profiles);
         const list = profiles ?? ['model-a'];
@@ -621,7 +699,7 @@ describe('team selector', () => {
             };
       },
       startRun: (request) => {
-        started.push(request.commandId);
+        started.push(request);
         return accepted(request.commandId);
       },
     });
@@ -634,10 +712,14 @@ describe('team selector', () => {
         choice,
         team: { corralId: 'c' },
       },
-      { fileTools: false },
+      { fileTools: true },
     );
     expect(result.receipt.error).toBeUndefined();
-    expect(started).toEqual(['cmd_external']);
+    expect(started.map(({ commandId }) => commandId)).toEqual(['cmd_external']);
+    const [lead, delegate] = started[0]?.definition.roles ?? [];
+    expect(lead?.harness).toEqual(harness);
+    expect(delegate).toMatchObject({ externalAgentId: 'agy', mcpTools });
+    expect(delegate?.harness).toBeUndefined();
     expect(asked).toEqual([undefined]);
   });
 

@@ -32,7 +32,7 @@ export function autoNotReady(
   profiles: ProfileInfo[] | null,
   mode: 'mock' | 'live',
 ): boolean {
-  if (mode !== 'live') return false;
+  if (mode !== 'live' || choice.externalAgent) return false;
   return !profiles?.some((p) => p.profileId === choice.modelProfile && p.available);
 }
 
@@ -42,7 +42,7 @@ export function autoReasoningUnsupported(
   profiles: ProfileInfo[] | null,
   mode: 'mock' | 'live',
 ): boolean {
-  if (!choice.reasoning || mode === 'mock' || !profiles) return false;
+  if (!choice.reasoning || choice.externalAgent || mode === 'mock' || !profiles) return false;
   const profile = profiles.find((p) => p.profileId === choice.modelProfile);
   const capability = profile?.reasoningCapabilities;
   return choice.reasoning.mode === 'provider_default'
@@ -61,6 +61,7 @@ export function autoCommandSeed(
   team = 'none',
 ): string {
   const identity: unknown[] = [references, choice.modelProfile, choice.reasoning ?? null];
+  if (choice.externalAgent) identity.push({ externalAgent: choice.externalAgent });
   if (team !== 'none') identity.push({ team });
   return `auto\u0000${text}\u0000${JSON.stringify(identity)}`;
 }

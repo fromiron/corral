@@ -46,7 +46,6 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
     rmSync(root, { recursive: true, force: true });
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   const copy = await service.createWorktree('s1', 'default');
   const target = {
     hostId: 'host',

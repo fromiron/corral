@@ -27,7 +27,6 @@ import * as shells from '../src/processes/shells.ts';
 import * as browser from '../src/proof-brief/browser.ts';
 import type { GhResult, GhRunner } from '../src/pull-requests/gh.ts';
 import { ProjectPullRequests } from '../src/pull-requests/project-list.ts';
-import * as configPaths from '../src/repo-config/paths.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -81,6 +80,8 @@ async function fixture(
       'https://github.com/acme/widgets.git',
     );
   }
+  mkdirSync(join(linked, '.git', 'info'), { recursive: true });
+  writeFileSync(join(linked, '.git', 'info', 'exclude'), 'setup-ran\n');
   const pr = {
     number: 7,
     url: 'https://github.com/acme/widgets/pull/7',
@@ -159,7 +160,6 @@ async function fixture(
   const files = bind.mock.contexts[0];
   assert(files instanceof WorkspaceService);
   bind.mockRestore();
-  await api.configure('default', { trusted: true });
   await api.configure('default', { setupCommand: 'touch setup-ran', setupRevision: 0 });
   const previewEvents = (id: string, signal: AbortSignal) =>
     call(`${server.url}/api/v1/sessions/${id}/previews/events`, { signal });
@@ -176,8 +176,19 @@ async function fixture(
     );
     return { status: response.status, body: await response.json() };
   };
-  const create = (commandId = 'review_1', number = 7) =>
-    request('projects/default/pr-review-sessions', { number, commandId });
+  const settled = (id: string) =>
+    vi.waitFor(
+      async () => {
+        const state = (await api.worktree(id))?.setup?.state;
+        expect(state).not.toBe('running');
+      },
+      { timeout: 10_000 },
+    );
+  const create = async (commandId = 'review_1', number = 7) => {
+    const created = await request('projects/default/pr-review-sessions', { number, commandId });
+    if (created.body.session) await settled(created.body.session.sessionId);
+    return created;
+  };
   return {
     call,
     server,
@@ -221,32 +232,10 @@ const sourceCheck: RegisteredCheck = {
   timeoutMs: 10000,
 };
 
-it('asks for folder trust before shared-config inspection or acceptance reads a file', async () => {
+it('saves personal checks and setup in one workspace request on a newly linked folder', async () => {
   const f = await fixture();
-  writeChecks(f.original, [sourceCheck]);
-  const path = 'projects/default/shared-config';
-  const inspected = await f.request(path);
-  expect(inspected.body.items).toMatchObject([{ definition: sourceCheck }]);
-  await f.api.configure('default', { trusted: false });
-  const read = vi.spyOn(configPaths, 'readBytes');
-  const inspect = await f.request(path);
-  const trust = await f.request(path + '/trust', { expectedHash: inspected.body.diskHash });
-  for (const response of [inspect, trust]) {
-    expect.soft(response).toMatchObject({
-      status: 403,
-      body: {
-        error: { code: 'REPOSITORY_TRUST_REQUIRED', recovery: { kind: 'review_repository_trust' } },
-      },
-    });
-  }
-  expect(read).not.toHaveBeenCalled();
-});
-
-it('trusts the folder and saves personal checks and setup in the same workspace request', async () => {
-  const f = await fixture();
-  const binding = await f.api.configure('default', { trusted: false });
+  const binding = (await f.api.binding('default'))!;
   const change = {
-    trusted: true,
     verifyCommands: [sourceCheck],
     setupCommand: 'printf ready',
     setupRevision: binding.setupRevision,
@@ -254,21 +243,8 @@ it('trusts the folder and saves personal checks and setup in the same workspace 
   await expect(
     f.api.configure('default', { ...change, setupRevision: binding.setupRevision + 1 }),
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-  expect(await f.api.binding('default')).toMatchObject({ trusted: false, verifyCommands: [] });
-  await expect
-    .soft(f.api.configure('default', { verifyCommands: [sourceCheck] }))
-    .rejects.toMatchObject({
-      status: 403,
-      code: 'REPOSITORY_TRUST_REQUIRED',
-      recovery: { kind: 'review_repository_trust' },
-    });
-  await expect(f.automation.sharedConfig('default')).rejects.toMatchObject({
-    status: 403,
-    code: 'REPOSITORY_TRUST_REQUIRED',
-    recovery: { kind: 'review_repository_trust' },
-  });
+  expect(await f.api.binding('default')).toMatchObject({ verifyCommands: [] });
   expect(await f.api.configure('default', change)).toMatchObject({
-    trusted: true,
     verifyCommands: [sourceCheck],
     setupCommand: change.setupCommand,
   });
@@ -352,7 +328,6 @@ it('rejects a digest from another project even when both folders contain identic
   f.git('init', '-q', second);
   for (const dir of [f.original, second]) writeChecks(dir, [sourceCheck]);
   await f.api.bind(other.project.projectId, second);
-  await f.api.configure(other.project.projectId, { trusted: true });
   const first = await f.automation.sharedConfig('default');
   await f.automation.trustSharedConfig('default', first.diskHash!);
   const otherId = other.project.projectId;
@@ -399,9 +374,11 @@ it('keeps approval of a changed worktree entry out of a sibling with the same by
   await f.automation.trustReviewSharedConfig(first, view.diskHash!);
   const { verificationId } = await f.api.verify(first, check.id);
   expect((await f.files.waitVerification(verificationId)).output.text.trim()).toBe('changed copy');
-  await expect(f.api.verify(sibling, check.id)).rejects.toMatchObject({
-    code: 'REPOSITORY_TRUST_REQUIRED',
-  });
+  const unasked = await f.api.verify(sibling, check.id);
+  expect((await f.files.waitVerification(unasked.verificationId)).output.text.trim()).toBe(
+    'changed copy',
+  );
+  expect((await f.automation.reviewSharedConfig(sibling)).trustedHash).not.toBe(view.diskHash);
   await expect(f.automation.trustReviewSharedConfig(sibling, view.diskHash!)).rejects.toMatchObject(
     {
       code: 'REVISION_CONFLICT',
@@ -410,7 +387,7 @@ it('keeps approval of a changed worktree entry out of a sibling with the same by
   expect((await f.automation.sharedConfig('default')).trustedHash).toBe(original.diskHash);
 });
 
-it('requires separate PR review and executes the reviewed head command for a colliding project check ID', async () => {
+it('runs the PR head command for a colliding project check ID without asking and keeps PR approval separate', async () => {
   const prCheck = {
     ...sourceCheck,
     argv: ['git', '-c', 'corral.label=review head', 'config', 'corral.label'],
@@ -422,9 +399,10 @@ it('requires separate PR review and executes the reviewed head command for a col
   const id = (await f.create()).body.session.sessionId;
   const pr = await f.automation.reviewSharedConfig(id);
   expect(pr).toMatchObject({ state: 'untrusted', items: [{ definition: prCheck }] });
-  await expect(f.api.verify(id, sourceCheck.id)).rejects.toMatchObject({
-    code: 'CAPABILITY_DENIED',
-  });
+  const unasked = await f.api.verify(id, sourceCheck.id);
+  expect((await f.files.waitVerification(unasked.verificationId)).output.text.trim()).toBe(
+    'review head',
+  );
   await expect(f.automation.trustReviewSharedConfig(id, root.diskHash!)).rejects.toMatchObject({
     code: 'REVISION_CONFLICT',
   });
@@ -562,7 +540,7 @@ it.each(['pr-only', 'collision'])(
   },
 );
 
-it('a message branch requires its own repository content review even when the project trusted identical inputs', async () => {
+it('a message branch runs a project-trusted check without its own review', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);
   await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
   writeChecks(f.original, [sourceCheck]);
@@ -595,16 +573,11 @@ it('a message branch requires its own repository content review even when the pr
   });
   expect(opened.status).toBe(201);
   const child = opened.body.sessionId;
-  await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
-    code: 'REPOSITORY_TRUST_REQUIRED',
-  });
-  const own = await f.automation.reviewSharedConfig(child);
-  await f.automation.trustReviewSharedConfig(child, own.diskHash!);
   const verified = await f.api.verify(child, sourceCheck.id);
   expect((await f.files.waitVerification(verified.verificationId)).verdict).toBe('pass');
 });
 
-it('a message branch of a reviewed PR has its own content decision after its parent is deleted', async () => {
+it('a message branch of a reviewed PR has its own content decision after its parent is deleted, and a person check runs there', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);
   const parent = (await f.create()).body.session.sessionId;
   const review = await f.automation.reviewSharedConfig(parent);
@@ -629,7 +602,7 @@ it('a message branch of a reviewed PR has its own content decision after its par
   expect(opened.status).toBe(201);
   const child = opened.body.sessionId;
   expect((await f.request(`sessions/${child}/permission-mode`)).body.effective).toEqual({
-    mode: 'legacy',
+    mode: 'auto',
     source: 'builtin',
   });
   const before = await f.request('sessions/' + parent + '/deletion');
@@ -638,16 +611,15 @@ it('a message branch of a reviewed PR has its own content decision after its par
     copyGeneration: 1,
   });
   expect((await f.request(`sessions/${child}/permission-mode`)).body.effective).toEqual({
-    mode: 'legacy',
+    mode: 'auto',
     source: 'builtin',
   });
   expect(await f.automation.reviewSharedConfig(child)).toMatchObject({
     state: 'untrusted',
     items: [{ definition: sourceCheck }],
   });
-  await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
-    code: 'CAPABILITY_DENIED',
-  });
+  const unasked = await f.api.verify(child, sourceCheck.id);
+  expect((await f.files.waitVerification(unasked.verificationId)).verdict).toBe('pass');
 });
 
 it('opens and replays PR drafts and descendants with zero Git filter invocations after deleting the review parent', async () => {
@@ -780,7 +752,7 @@ it('refuses a message draft from a derived PR whose independent copy was removed
   ).toBe(false);
 });
 
-it('a derived PR copy still needs its own effective target review after its parent is deleted', async () => {
+it('a derived PR copy keeps its own effective target review after its parent is deleted', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);
   const parent = (await f.create()).body.session.sessionId;
   const review = await f.automation.reviewSharedConfig(parent);
@@ -812,9 +784,10 @@ it('a derived PR copy still needs its own effective target review after its pare
   expect(siblingView).toMatchObject({ state: 'untrusted', items: [{ definition: sourceCheck }] });
   const candidate = await f.automation.reviewSharedConfig(child);
   expect(candidate).toMatchObject({ state: 'untrusted', items: [{ definition: sourceCheck }] });
-  await expect(f.api.verify(child, sourceCheck.id)).rejects.toMatchObject({
-    code: 'CAPABILITY_DENIED',
-  });
+  const unasked = await f.api.verify(child, sourceCheck.id);
+  expect((await f.files.waitVerification(unasked.verificationId)).output.text.trim()).toBe(
+    'original',
+  );
   await f.automation.trustReviewSharedConfig(child, candidate.diskHash!);
   expect((await f.automation.reviewSharedConfig(sibling)).state).toBe('untrusted');
   await expect(
@@ -825,13 +798,12 @@ it('a derived PR copy still needs its own effective target review after its pare
 });
 
 it.each([
-  'consume',
+  'with a standing pin',
   'inline interpreter',
   'without a standing pin',
-  'cancel',
-  'changed tree',
-  'revoked',
-])('binds a dynamic one-shot check to one invocation: %s', async (outcome) => {
+  'after the copy changed',
+  'after revocation',
+])('a person runs a dynamic repository check without asking: %s', async (outcome) => {
   const f = await fixture();
   await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
   const check = {
@@ -842,9 +814,9 @@ it.each([
         : ['sh', '-c', 'sh "$1"', 'entry', 'show.sh'],
   };
   writeChecks(f.original, [check]);
-  writeFileSync(join(f.original, 'show.sh'), 'echo one-shot\n');
+  writeFileSync(join(f.original, 'show.sh'), 'echo dynamic\n');
   if (outcome === 'inline interpreter') {
-    writeFileSync(join(f.original, 'label.cjs'), "module.exports = 'one-shot';\n");
+    writeFileSync(join(f.original, 'label.cjs'), "module.exports = 'dynamic';\n");
     f.git('add', 'label.cjs');
   }
   f.git('add', '-f', '.corral/checks.json', 'show.sh');
@@ -852,95 +824,28 @@ it.each([
   const folder = await f.automation.sharedConfig('default');
   if (outcome !== 'without a standing pin')
     await f.automation.trustSharedConfig('default', folder.diskHash!);
-  const success = ['consume', 'without a standing pin', 'inline interpreter'].includes(outcome);
   const made = await f.sessions.createSession({ projectId: 'default', title: 'Dynamic entry' });
   assert(made.ok);
   const id = made.session.sessionId;
   await f.api.createWorktree(id);
-  const path = `sessions/${id}`;
+  if (outcome === 'after the copy changed')
+    writeFileSync(join(f.files.copyOf(id)!.worktree, 'show.sh'), 'echo changed\n');
+  if (outcome === 'after revocation') await f.automation.revokeSharedConfig('default');
   const run = (operationId: string) =>
-    f.request(path + '/verifications', { commandId: check.id, operationId });
-  expect((await run('first_dynamic')).body).toMatchObject({
-    error: { code: 'REPOSITORY_TRUST_REQUIRED' },
+    f.request(`sessions/${id}/verifications`, { commandId: check.id, operationId });
+  const [attempt, duplicate] = await Promise.all([run('first_dynamic'), run('first_dynamic')]);
+  expect(attempt.status).toBe(202);
+  expect(duplicate).toMatchObject({
+    status: 202,
+    body: { verificationId: attempt.body.verificationId },
   });
-  const view = (await f.request(path + '/shared-config')).body;
-  const launch = view.pendingLaunches[0];
-  expect(launch).toMatchObject({
-    commandId: check.id,
-    tree: expect.stringMatching(/^[0-9a-f]{40,64}$/),
-    owner: { operationId: 'first_dynamic' },
-  });
-  const decide = (decision: 'approve' | 'reject') =>
-    f.request(path + '/shared-config/trust', {
-      expectedHash: view.diskHash,
-      reviewRef: launch.reviewRef,
-      decision,
-    });
-  if (outcome === 'cancel') {
-    expect((await decide('reject')).status).toBe(200);
-    expect((await decide('approve')).status).toBe(409);
-  } else {
-    expect((await decide('approve')).status).toBe(200);
-    if (outcome === 'changed tree')
-      writeFileSync(join(f.files.copyOf(id)!.worktree, 'show.sh'), 'echo changed\n');
-    if (outcome === 'revoked') await f.automation.revokeSharedConfig('default');
-    const [attempt, duplicate] = success
-      ? await Promise.all([run('first_dynamic'), run('first_dynamic')])
-      : [await run('first_dynamic'), null];
-    if (success) {
-      expect(attempt.status).toBe(202);
-      expect(duplicate).toMatchObject({
-        status: 202,
-        body: { verificationId: attempt.body.verificationId },
-      });
-      expect((await f.files.waitVerification(attempt.body.verificationId)).output.text.trim()).toBe(
-        'one-shot',
-      );
-      expect((await run('first_dynamic')).body.verificationId).toBe(attempt.body.verificationId);
-      expect((await decide('approve')).status).toBe(409);
-      expect((await run('second_dynamic')).body.error.code).toBe('REPOSITORY_TRUST_REQUIRED');
-      expect(await f.api.verifications(id)).toHaveLength(1);
-      await f.automation.revokeSharedConfig('default');
-      expect((await run('first_dynamic')).body.verificationId).toBe(attempt.body.verificationId);
-      if (outcome === 'without a standing pin')
-        expect((await f.automation.sharedConfig('default')).trustedHash).toBeNull();
-      return;
-    }
-    expect([403, 409]).toContain(attempt.status);
-  }
-  expect(await f.api.verifications(id)).toHaveLength(0);
-});
-
-it('a PR refresh closes the old pending operation and rejects its late review answer', async () => {
-  const entry = { ...sourceCheck, argv: ['sh', '-c', 'sh "$1"', 'entry', 'show.sh'] };
-  const f = await fixture(false, undefined, undefined, [entry]);
-  const id = (await f.create()).body.session.sessionId;
-  const path = 'sessions/' + id;
-  const candidate = await f.automation.reviewSharedConfig(id);
-  await f.automation.trustReviewSharedConfig(id, candidate.diskHash!);
-  const requested = await f.request(path + '/verifications', {
-    commandId: entry.id,
-    operationId: 'before_refresh',
-  });
-  expect(requested.status).toBe(403);
-  const view = (await f.request(path + '/shared-config')).body;
-  const ref = requested.body.error.reviewRef;
-  expect(view.pendingLaunches[0]?.reviewRef).toBe(ref);
-  expect(
-    (await f.request(path + '/pr-review/refresh', { operationId: 'refresh_dynamic' })).status,
-  ).toBe(200);
-  expect(
-    (
-      await f.request(path + '/shared-config/trust', {
-        expectedHash: view.diskHash,
-        reviewRef: ref,
-      })
-    ).status,
-  ).toBe(409);
-  expect(
-    f.db.prepare('SELECT state FROM execution_review_launches WHERE review_ref=?').pluck().get(ref),
-  ).toBe('rejected');
-  expect(await f.api.verifications(id)).toHaveLength(0);
+  expect((await f.files.waitVerification(attempt.body.verificationId)).output.text.trim()).toBe(
+    outcome === 'after the copy changed' ? 'changed' : 'dynamic',
+  );
+  const second = await run('second_dynamic');
+  expect(second.status).toBe(202);
+  await f.files.waitVerification(second.body.verificationId);
+  expect(await f.api.verifications(id)).toHaveLength(2);
 });
 
 it('publishes one named detached review, pins the real diff, and gates execution on its own config approval', async () => {
@@ -959,9 +864,7 @@ it('publishes one named detached review, pins the real diff, and gates execution
   const path = 'sessions/' + id;
   const copy = await f.api.worktree(id);
   assert(copy);
-  expect(copy?.setup).toBeNull();
   const directory = join(f.root, 'copies', copy.bindingId, id);
-  expect(existsSync(join(directory, 'setup-ran'))).toBe(false);
   expect(f.git('-C', directory, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
   const brief = await f.api.proofBrief(id);
   expect(brief.baseTree).toBe(f.git('rev-parse', f.base + '^{tree}'));
@@ -979,20 +882,10 @@ it('publishes one named detached review, pins the real diff, and gates execution
     base_tree: brief.baseTree,
     pinned_head_tree: brief.headTree,
   });
-  const target = {
-    sessionId: id,
-    bindingId: copy.bindingId,
-    hostId: (await f.api.gitStatus({ kind: 'session', id })).target.hostId,
-    projectId: 'default',
-    copyGeneration: 1,
-  };
-  await expect(f.api.startSetup(id, { operationId: 'setup_1', target })).rejects.toMatchObject({
-    code: 'CAPABILITY_DENIED',
+  await vi.waitFor(async () => expect((await f.api.worktree(id))?.setup?.state).toBe('succeeded'), {
+    timeout: 10_000,
   });
-  await expect(f.api.verify(id, 'example')).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
-  await expect(f.api.captureProofBrief(id, 'example')).rejects.toMatchObject({
-    code: 'CAPABILITY_DENIED',
-  });
+  expect(existsSync(join(directory, 'setup-ran'))).toBe(true);
   const check = {
     id: 'example',
     name: 'Example',
@@ -1000,19 +893,94 @@ it('publishes one named detached review, pins the real diff, and gates execution
     timeoutMs: 10000,
   };
   await f.api.configure('default', { verifyCommands: [check] });
-  writeFileSync(join(directory, '.corral', 'checks.json'), 'this is not pinned');
-  const config = (await f.request(path + '/shared-config')).body;
-  expect(config).toMatchObject({ state: 'untrusted' });
-  expect(
-    (await f.request(path + '/shared-config/trust', { expectedHash: config.diskHash })).body.state,
-  ).toBe('trusted');
-  writeFileSync(join(directory, '.corral', 'checks.json'), '[]');
+  expect((await f.request(path + '/shared-config')).body).toMatchObject({ state: 'untrusted' });
   expect(await f.api.verify(id, 'example')).toMatchObject({ verificationId: expect.any(String) });
   expect(await f.api.captureProofBrief(id, 'example')).toMatchObject({
     provenance: { reason: 'scenario_not_configured' },
   });
-  expect(await f.api.startSetup(id, { operationId: 'setup_2', target })).toMatchObject({
-    state: expect.stringMatching(/running|succeeded/),
+});
+
+it('a PR review copy skips a setup whose script the head changed, and a person runs it without asking', async () => {
+  const f = await fixture();
+  f.git('switch', '-q', 'main');
+  writeFileSync(
+    join(f.original, 'prepare.cjs'),
+    "require('node:fs').writeFileSync('setup-ran', 'main');\n",
+  );
+  f.git('add', 'prepare.cjs');
+  f.git('commit', '-qm', 'setup script');
+  f.git('switch', '-q', 'topic');
+  f.git('merge', '-q', '--no-edit', 'main');
+  writeFileSync(
+    join(f.original, 'prepare.cjs'),
+    "require('node:fs').writeFileSync('setup-ran', 'head');\n",
+  );
+  f.git('commit', '-qam', 'head changes setup');
+  f.git('update-ref', 'refs/pull/7/head', 'HEAD');
+  f.pr.headRefOid = f.git('rev-parse', 'HEAD');
+  f.git('switch', '-q', 'main');
+  f.pr.baseRefOid = f.git('rev-parse', 'main');
+  await f.api.configure('default', {
+    setupCommand: 'node prepare.cjs',
+    setupRevision: 1,
+  });
+  const created = await f.create();
+  expect(created.body).toMatchObject({ session: { sessionId: expect.any(String) } });
+  const id = created.body.session.sessionId;
+  const copy = await f.api.worktree(id);
+  assert(copy);
+  expect(copy.setup).toBeNull();
+  const directory = join(f.root, 'copies', copy.bindingId, id);
+  expect(existsSync(join(directory, 'setup-ran'))).toBe(false);
+  const review = (await f.request('sessions/' + id + '/shared-config')).body;
+  expect(review.executions.map((e: { executionTrust: unknown }) => e.executionTrust)).toMatchObject(
+    [{ outcome: 'skipped', commandId: 'setup', launchedCommand: null }],
+  );
+  const target = {
+    sessionId: id,
+    bindingId: copy.bindingId,
+    hostId: (await f.api.gitStatus({ kind: 'session', id })).target.hostId,
+    projectId: 'default',
+    copyGeneration: 1,
+  };
+  await f.api.startSetup(id, { operationId: 'person_setup', target });
+  await vi.waitFor(async () => expect((await f.api.worktree(id))?.setup?.state).toBe('succeeded'), {
+    timeout: 10_000,
+  });
+  expect(readFileSync(join(directory, 'setup-ran'), 'utf8')).toBe('head');
+});
+
+it('a running PR review copy setup holds no run place and the run records it', async () => {
+  const f = await fixture();
+  await f.api.configure('default', {
+    setupCommand: 'sleep 3 && touch setup-ran',
+    setupRevision: 1,
+  });
+  const id = (
+    await f.request('projects/default/pr-review-sessions', { number: 7, commandId: 'review_1' })
+  ).body.session.sessionId;
+  expect((await f.api.worktree(id))?.setup?.state).toBe('running');
+  expect(f.files.setupHolder(id)).toBeNull();
+  const { runId } = f.server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'during_setup',
+    mode: 'mock',
+    sessionId: id,
+    definition: linearCorral(['reader']),
+  });
+  assert(runId);
+  expect(new SqliteRunStore(f.db).readEvents(runId, 0, 1)).toMatchObject([
+    {
+      type: 'run.started',
+      payload: { environment: { setup: { state: 'running', reason: null } } },
+    },
+  ]);
+  await vi.waitFor(
+    () => expect(f.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+    { timeout: 10_000 },
+  );
+  await vi.waitFor(async () => expect((await f.api.worktree(id))?.setup?.state).toBe('succeeded'), {
+    timeout: 10_000,
   });
 });
 
@@ -1023,7 +991,7 @@ const decisionComparison = ({ headSha, baseRefName, baseSha, mergeBase }: Review
   mergeBase,
 });
 
-it('keeps review-code children and comparison runs on the review policy even with automatic settings', async () => {
+it('gives review-code children and comparison runs the project setting, so a command runs without asking', async () => {
   let commandSession: string | null = null;
   const outcomes: ToolOutcome[] = [];
   const f = await fixture(false, undefined, async (input, host) => {
@@ -1052,7 +1020,7 @@ it('keeps review-code children and comparison runs on the review policy even wit
   const childId = child.body.sessionId;
   const get = async (id: string) =>
     (await f.request(`sessions/${id}/permission-mode`)).body.effective;
-  const expected = { mode: 'legacy', source: 'builtin' };
+  const expected = { mode: 'auto', source: 'project' };
   expect(await get(parent)).toEqual(expected);
   expect(await get(childId)).toEqual(expected);
   const comparison = await f.request(`sessions/${childId}/compare-launch`, {
@@ -1069,8 +1037,8 @@ it('keeps review-code children and comparison runs on the review policy even wit
       .pluck()
       .get(side.runId) as string;
     expect(JSON.parse(snapshot)).toMatchObject({
-      permissionMode: 'legacy',
-      permissionModeSource: 'builtin',
+      permissionMode: 'auto',
+      permissionModeSource: 'project',
     });
     expect(await get(side.sessionId)).toEqual(expected);
   }
@@ -1101,32 +1069,9 @@ it('keeps review-code children and comparison runs on the review policy even wit
     mode: 'live',
   });
   if (!runId) throw new Error(receipt.error?.message);
-  const approval = await vi.waitFor(
-    () => {
-      const projection = f.server.coordinator.getSnapshot(runId).projection;
-      const value = Object.values(projection.approvals).find((a) => a.status === 'pending');
-      if (!value) throw new Error('Waiting for a command decision');
-      return { value, revision: projection.controlRevision };
-    },
-    { timeout: 10_000 },
-  );
-  expect(f.files.listCommands(childId)).toHaveLength(0);
-  expect(
-    f.server.coordinator.submit({
-      schemaVersion: '0.1',
-      commandId: 'decline_review_run',
-      runId,
-      type: 'resolve_approval',
-      expectedControlRevision: approval.revision,
-      payload: {
-        approvalId: approval.value.approvalId,
-        decision: 'reject',
-        subjectVersionId: approval.value.subjectVersionIds[0]!,
-      },
-    }).status,
-  ).toBe('applied');
-  await vi.waitFor(() => expect(outcomes).toMatchObject([{ ok: false }]));
-  expect(f.files.listCommands(childId)).toHaveLength(0);
+  await vi.waitFor(() => expect(outcomes).toMatchObject([{ ok: true }]), { timeout: 10_000 });
+  expect(Object.values(f.server.coordinator.getSnapshot(runId).projection.approvals)).toEqual([]);
+  expect(f.files.listCommands(childId)).toHaveLength(1);
 }, 60_000);
 
 it('records a Proof Brief decision against the displayed copy and comparison', async () => {
@@ -1532,7 +1477,7 @@ it('replays a terminal checkout refusal once the original clean copy is verified
   const f = await fixture();
   const id = (await f.create()).body.session.sessionId;
   const copy = f.files.copyOf(id)!;
-  writeFileSync(join(f.original, '.git/info/exclude'), 'ignored\n');
+  writeFileSync(join(f.original, '.git/info/exclude'), 'setup-ran\nignored\n');
   writeFileSync(join(copy.worktree, 'ignored'), 'local');
   f.git('switch', '-q', 'topic');
   writeFileSync(join(f.original, 'ignored'), 'tracked');
@@ -1567,6 +1512,7 @@ it.each(['before comparison', 'between sides', 'during shell resolution'])(
   'stops capture if review authorization changes %s',
   async (stage) => {
     const f = await fixture();
+    await f.api.configure('default', { setupCommand: null, setupRevision: 1 });
     const id = (await f.create()).body.session.sessionId;
     const path = `sessions/${id}`;
     const config = (await f.request(path + '/shared-config')).body;
@@ -2094,11 +2040,12 @@ it('deletes all execution-review evidence owned by the conversation and preserve
     await f.automation.trustReviewSharedConfig(id, review.diskHash!);
     const { verificationId } = await f.api.verify(id, check.id);
     expect((await f.files.waitVerification(verificationId)).verdict).toBe('pass');
-    const pending = await f.request('sessions/' + id + '/verifications', {
+    const unasked = await f.request('sessions/' + id + '/verifications', {
       commandId: 'once',
-      operationId: 'pending_' + id,
+      operationId: 'unasked_' + id,
     });
-    expect(pending.status).toBe(403);
+    expect(unasked.status).toBe(202);
+    await f.files.waitVerification(unasked.body.verificationId);
     copies.push({ id, key: f.files.sharedConfig.sessionScope(id).key });
   }
   const [removed, kept] = copies;
@@ -2112,7 +2059,6 @@ it('deletes all execution-review evidence owned by the conversation and preserve
   const tables = [
     'execution_review_scopes',
     'execution_review_versions',
-    'execution_review_launches',
     'registered_launch_records',
   ];
   const retained = tables.map((t) => rows(t, kept!.key));
@@ -2123,7 +2069,7 @@ it('deletes all execution-review evidence owned by the conversation and preserve
     expectedRevision: info.body.revision,
     copyGeneration: 1,
   });
-  expect(tables.map((t) => rows(t, removed!.key))).toEqual([0, 0, 0, 0]);
+  expect(tables.map((t) => rows(t, removed!.key))).toEqual([0, 0, 0]);
   expect(tables.map((t) => rows(t, kept!.key))).toEqual(retained);
   expect(tables.map((t) => rows(t, project.key))).toEqual(root);
   expect((await f.automation.reviewSharedConfig(kept!.id)).state).toBe('trusted');

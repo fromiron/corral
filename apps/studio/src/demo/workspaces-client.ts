@@ -62,17 +62,6 @@ export function createDemoWorkspaces(
           detail: run.status === 'paused' ? 'paused' : null,
         });
     }
-    for (const s of sessions)
-      for (const entry of s.entries)
-        if (entry.state === 'queued')
-          items.push({
-            projectId: s.projectId,
-            kind: 'queued',
-            sessionId: s.sessionId,
-            sessionTitle: s.title,
-            runId: null,
-            detail: null,
-          });
     return items;
   };
   const workspaces: WorkspacesClient = {
@@ -165,6 +154,10 @@ export function createDemoWorkspaces(
       throw new Error('Private search requires the local server.');
     },
     runtimeCheckpoints: async () => [],
+    runtimeCheckpointContext: async () => null,
+    runEvidence: async () => {
+      throw new Error('Run evidence requires the local server.');
+    },
     resumeRuntime: async () => {
       throw new Error('Runtime recovery requires the local server.');
     },

@@ -32,23 +32,35 @@ export {
   useSeverityName,
 } from './run/advisor.ts';
 export {
-  askCancelConfirmation,
   discardCancelConfirmation,
+  RUN_CANCEL,
+  stopAsks,
+  stopFromCommand,
   useCancelConfirmation,
 } from './run/cancel-confirmation.ts';
-export { type CompareRow, compareRuns, runCheckLines } from './run/compare.ts';
+export {
+  attemptCost,
+  type CompareRow,
+  checkLinesOf,
+  compareRuns,
+  externalAttemptModel,
+  externalAttemptUsage,
+  runCheckLines,
+} from './run/compare.ts';
 export {
   estimateRunCost,
   type ModelPrice,
   type ModelPrices,
   type RunCostEstimate,
 } from './run/cost.ts';
+export { useRunCostText } from './run/cost-text.ts';
 export {
   type CriteriaBoard as CriteriaBoardView,
   type CriteriaVersion,
   criteriaBoard,
   criteriaVersions,
 } from './run/criteria.ts';
+export { type CriticalPath, criticalPath } from './run/critical-path.ts';
 export { type DefaultPath, defaultPaths } from './run/default-path.ts';
 export { type RunDelegation, runDelegations } from './run/delegations.ts';
 export {
@@ -146,6 +158,16 @@ export {
   type SessionCommand,
 } from './run/session.ts';
 export { takesInstruction, useSteerTarget } from './run/steer-target.ts';
+export {
+  type AgentContext,
+  contextByAgent,
+  type RunTrace,
+  runTrace,
+  type TraceCall,
+  type TraceSpan,
+  type TraceStep,
+} from './run/trace.ts';
+export { traceProviderMetrics } from './run/trace-provider-usage.ts';
 export {
   buildTranscript,
   executionToolEntries,

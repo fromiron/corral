@@ -3,7 +3,6 @@ import {
   closePanel,
   lastRunSucceeded,
   openPanelTab,
-  openResult,
   panelContent,
   panelTabNamed,
   requestBox,
@@ -47,15 +46,33 @@ test('SURFACE-02 narrow summary stays accessible and opening details selects its
   await expect(requestBox(page)).toBeVisible();
 });
 
-test('RESULT-03 default execution panel offers its actual results', async ({ page }) => {
+test('RESULT-03 the run snapshot opens its final result beside the conversation', async ({
+  page,
+}) => {
   await completedConversation(page);
   await openPanelTab(page, 'Runs');
   const monitor = panelContent(page, 'Run #1').getByTestId('run-monitor');
-  await expect(monitor.getByTestId('run-work-flow')).toBeVisible();
-  await openResult(page);
-  const results = monitor.getByRole('navigation', { name: 'Results', exact: true });
-  await expect(results).toBeVisible();
-  await expect(results.getByRole('button')).not.toHaveCount(0);
-  await results.getByRole('button').first().click();
-  await expect(monitor.getByTestId('result-body')).toBeVisible();
+  const snapshot = monitor.getByTestId('run-summary');
+  await expect(snapshot).toBeVisible();
+  await snapshot
+    .getByRole('table', { name: 'Results', exact: true })
+    .getByRole('rowgroup', { name: 'Final results', exact: true })
+    .getByRole('button', { name: 'draft v1', exact: true })
+    .click();
+
+  const reader = monitor.getByTestId('run-document').getByTestId('run-results');
+  const current = reader.getByRole('navigation', { name: 'Results', exact: true });
+  await expect(current.getByRole('button', { name: /^draft v1\b/ })).toHaveAttribute(
+    'aria-current',
+    'true',
+  );
+  const body = reader.getByTestId('result-body');
+  await expect(body).toBeVisible();
+  await expect(body).toContainText(
+    'Simulated Assistant reply, request 2 of 2. No model was called.',
+  );
+  await expect(body).toContainText(
+    'Requirement 70: preserve the selected conversation and its controls.',
+  );
+  await expect(requestBox(page)).toBeVisible();
 });

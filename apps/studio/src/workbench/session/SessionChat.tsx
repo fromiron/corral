@@ -12,29 +12,45 @@ import { WorkTab } from './WorkTab.tsx';
  */
 export function SessionChat({
   connection,
+  canOfferBranches = true,
   openBrowserLink,
   ...work
 }: {
   connection: SessionConnection;
+  canOfferBranches?: boolean;
   openBrowserLink?: ((href: string) => void) | undefined;
 } & ComponentProps<typeof WorkTab>) {
   const api = useServerApi(ConversationBranchesApi);
-  const title = work.session.title;
-  const branches = useMemo(() => (api ? { api, title } : null), [api, title]);
   return (
     <SessionConnectionContext.Provider value={connection}>
       <div className="flex h-full min-h-0 flex-col">
         <OpenMessageLinkContext.Provider value={openBrowserLink}>
-          <BranchConversation.Provider value={branches}>
-            {api ? <BranchAwareWorkTab {...work} /> : <WorkTab {...work} />}
-          </BranchConversation.Provider>
+          {api ? (
+            <BranchAwareWorkTab {...work} api={api} canOfferBranches={canOfferBranches} />
+          ) : (
+            <WorkTab {...work} />
+          )}
         </OpenMessageLinkContext.Provider>
       </div>
     </SessionConnectionContext.Provider>
   );
 }
 
-function BranchAwareWorkTab(work: ComponentProps<typeof WorkTab>) {
+function BranchAwareWorkTab({
+  api,
+  canOfferBranches,
+  ...work
+}: ComponentProps<typeof WorkTab> & {
+  api: ConversationBranchesApi;
+  canOfferBranches: boolean;
+}) {
   const draft = useBranchDraft(work.session.sessionId);
-  return <WorkTab {...work} branch={draft.value} />;
+  const title = work.session.title;
+  const available = canOfferBranches || draft.value?.files.source === 'none';
+  const branches = useMemo(() => (available ? { api, title } : null), [api, available, title]);
+  return (
+    <BranchConversation.Provider value={branches}>
+      <WorkTab {...work} branch={draft.value} />
+    </BranchConversation.Provider>
+  );
 }

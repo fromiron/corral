@@ -1,6 +1,6 @@
 import { execFileSync, type spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { getPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +135,30 @@ describe('owned verification runner', { timeout: 25000 }, () => {
       );
       expect(existsSync(marker)).toBe(false);
       expect(report, report.output.text).toMatchObject({ verdict: 'pass', targetUnchanged: true });
+    },
+  );
+  it.skipIf(process.platform !== 'linux')(
+    'a background check runs at the lowest CPU priority and an ordinary check does not',
+    async () => {
+      const f = fixture(
+        "import {readFileSync} from 'node:fs'; console.log('NICE=' + readFileSync('/proc/self/stat','utf8').split(') ').pop().split(' ')[16]);",
+      );
+      const runner = new VerificationRunner({ clock: f.clock, timers: systemTimers });
+      const niceness = async (priority?: 'background') =>
+        /NICE=(-?\d+)/.exec(
+          (
+            await runner.run(
+              {
+                ...f.input,
+                verificationId: 'check_' + (priority ?? 'plain'),
+                ...(priority ? { priority } : {}),
+              },
+              cancellation().signal,
+            )
+          ).output.text,
+        )?.[1];
+      expect(await niceness()).toBe(String(getPriority()));
+      expect(await niceness('background')).toBe('19');
     },
   );
   it('exit zero without sandbox attestation is inconclusive', async () => {

@@ -131,7 +131,6 @@ export async function evaluateCodingTools(
       });
       try {
         await service.bind('default', source);
-        await service.configure('default', { trusted: true });
         for (method of ['full_write', 'pi_edit', 'hashline'] as const) {
           options.signal.throwIfAborted();
           const sessionId = `session_${method}`,

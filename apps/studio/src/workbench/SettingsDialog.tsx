@@ -10,7 +10,12 @@ import { X } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { SETTINGS_GROUPS, type SettingsSection, useSettingsNavigation } from './navigation.ts';
+import {
+  isProjectSection,
+  SETTINGS_GROUPS,
+  type SettingsSection,
+  useSettingsNavigation,
+} from './navigation.ts';
 import { SettingsContent } from './SettingsContent.tsx';
 import { SettingsFind } from './SettingsFind.tsx';
 import { SettingsLeavePrompt } from './SettingsLifecycle.tsx';
@@ -63,7 +68,7 @@ export function SettingsDialog({ section, inbox }: { section: SettingsSection; i
     const page = document;
     return () => keepFocusAfterClose(page);
   }, []);
-  const projectScope = ['workspace', 'mcp', 'project-defaults', 'schedules'].includes(section);
+  const projectScope = isProjectSection(section);
   // Sections that read the settings target project; on a narrow screen the picker joins them.
   const projectTarget = projectScope || section === 'harness' || section === 'diagnostics';
   const label = useSettingsSectionLabel();

@@ -24,7 +24,7 @@ const draftCaptures = new Map<string, Holder>();
 /**
  * Durable copy reservations for Runs and human effects. A server without sharing keeps one writer
  * per copy. A local host shares the copy between human operations and one writing Run.
- * An owner whose end was never confirmed keeps new owners out until it is settled.
+ * Without sharing, an owner whose end was never confirmed keeps new owners out until it is settled.
  */
 export class WorkspaceAccessStore {
   private readonly db: Db;
@@ -36,10 +36,8 @@ export class WorkspaceAccessStore {
 
   userWriteBlocker(key: string, owners = this.ownersAt(key)) {
     const exclusive = owners.find((a) => a.owner_kind === 'user' && exclusiveId(a.owner_id));
-    if (exclusive) return exclusive;
-    return owners.find((access) =>
-      this.shares ? access.state === 'uncertain' : access.writer === 1,
-    );
+    if (exclusive || this.shares) return exclusive;
+    return owners.find((access) => access.writer === 1);
   }
 
   recover() {
@@ -57,13 +55,14 @@ export class WorkspaceAccessStore {
       .get(owner.kind, owner.id) as WorkspaceAccess | undefined;
   }
 
-  writerAt(key: string): WorkspaceAccess | undefined {
+  writerAt(key: string, unconfirmed = true): WorkspaceAccess | undefined {
     return this.db
-      .prepare<[string], WorkspaceAccess>(`
-      SELECT * FROM workspace_access WHERE worktree_key=? AND writer=1 AND state IN ('active','uncertain')
+      .prepare<[string, number], WorkspaceAccess>(`
+      SELECT * FROM workspace_access WHERE worktree_key=? AND writer=1
+        AND (state='active' OR (?=1 AND state='uncertain'))
       ORDER BY state='uncertain' DESC,rowid LIMIT 1
     `)
-      .get(key);
+      .get(key, Number(unconfirmed));
   }
 
   ownersAt(key: string): WorkspaceAccess[] {
@@ -180,18 +179,10 @@ export class WorkspaceAccessStore {
         if (reserved)
           throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'RUN_ALREADY_ACTIVE', this.holder(reserved));
         if (this.shares) {
-          const unsettled = owners.find((access) => access.state === 'uncertain');
-          if (unsettled) {
-            const holder = this.holder(unsettled);
-            throw new ToolRefusal(
-              writer ? 'RUN_ALREADY_ACTIVE' : 'RESOURCE_CAPACITY',
-              `${holder.kind === 'operation' ? holder.operationKind : holder.kind} ${holder.id} has not confirmed it ended; the working copy stays protected until it is settled`,
-              holder,
-            );
-          }
           if (owner.kind === 'run' && writer) {
             const writing = owners.find(
               (access) =>
+                access.state === 'active' &&
                 access.writer === 1 &&
                 (access.owner_kind === 'run' || this.holder(access).operationKind === 'setup'),
             );

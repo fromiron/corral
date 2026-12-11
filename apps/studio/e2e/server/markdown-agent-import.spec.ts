@@ -52,8 +52,8 @@ Read the supplied code and report the evidence.`);
   await choose(page, 'Glob mapping', 'list_files');
   await expect(dialog.getByText('Excluded: handled by parent', { exact: true })).toHaveCount(2);
   const add = dialog.getByRole('button', { name: 'Add to Crew', exact: true });
-  await expect(add).toBeDisabled();
-  await dialog.getByRole('checkbox').check();
+  await expect(add).toBeEnabled();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('markdown-import-preview.png') });
   await add.click();
   await expect(dialog).not.toBeVisible();
@@ -225,7 +225,6 @@ Read the current file before applying a bounded edit.`);
   await choose(page, 'Read mapping', 'read_file');
   await choose(page, 'Edit mapping', 'write_file + Hashline editing');
   await expect(dialog.getByText(/Edit selects Hashline mode/)).toBeVisible();
-  await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: 'Add to Crew', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expectTeamSaved(page);
@@ -297,7 +296,6 @@ Use only the command requested by the parent.`);
   await expect(
     dialog.getByText(/Inherited Harness: local-shell-style · r1 · trusted-native/),
   ).toBeVisible();
-  await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: 'Add to Crew', exact: true }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expectTeamSaved(page);

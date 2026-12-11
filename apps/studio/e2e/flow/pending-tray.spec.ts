@@ -88,7 +88,7 @@ async function measure(page: Page, name: string, happen: () => Promise<void>) {
 }
 
 /**
- * A conversation in a linked, trusted Git folder with its working copy made, so the
+ * A conversation in a linked Git folder with its working copy made, so the
  * conversation's lead can run a command, which asks first.
  */
 async function conversationWithWorkingCopy(page: Page, corral: Harness) {
@@ -103,9 +103,6 @@ async function conversationWithWorkingCopy(page: Page, corral: Harness) {
   const folder = await openFolderSettings(page);
   await folder.getByLabel('Path on this computer').fill(original);
   await folder.getByRole('button', { name: 'Link folder' }).click();
-  const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-  await trust.click();
-  await expect(trust).toBeChecked();
   await closeSettings(page);
   await newConversation(page);
   const sessionId = new URL(page.url()).pathname.split('/')[2] as string;

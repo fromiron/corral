@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import type { ReviewCommentView } from '@corral/client';
-import type { TextAttachment } from '@corral/contracts';
+import { ApiError, type ReviewCommentView } from '@corral/client';
+import type { GitComparisonInput, GitComparisonView, TextAttachment } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { forgetKeptInputs } from '@corral/react';
 import { Button } from '@corral/react/components';
@@ -64,19 +64,27 @@ vi.mock('@corral/react/components', async (original) => ({
     label,
     options,
     onValueChange,
+    onOpenChange,
   }: {
     value: string;
     label: string;
-    options: { value: string; label: string }[];
+    options: { value: string; label: string; group?: string; disabled?: boolean }[];
     onValueChange: (value: string) => void;
+    onOpenChange?: (open: boolean) => void;
   }) => (
     <select
       aria-label={label}
-      value={value}
+      value={value ?? ''}
+      onFocus={() => onOpenChange?.(true)}
       onChange={(event) => onValueChange(event.target.value)}
     >
       {options.map((option) => (
-        <option key={option.value} value={option.value}>
+        <option
+          key={option.value}
+          value={option.value}
+          data-group={option.group}
+          disabled={option.disabled}
+        >
           {option.label}
         </option>
       ))}
@@ -189,6 +197,12 @@ async function mount({
   attach = undefined as
     | ((attachment: TextAttachment, capture: AttachmentCapture) => void | Promise<void>)
     | undefined,
+  noCopy = false,
+  git = false,
+  gitBrowse = {} as Record<string, unknown>,
+  answer = undefined as
+    | ((scope: { kind: string }) => Record<string, unknown> | undefined)
+    | undefined,
 } = {}) {
   fixture.navigations = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -229,9 +243,51 @@ async function mount({
     workspaces: {
       ...writes,
       addComment,
-      worktree: async () => ({ missing: false, reviewed }),
+      worktree: async () => (noCopy ? null : { missing: false, reviewed }),
+      ...(git
+        ? {
+            gitCommits: vi.fn(async () => ({
+              commits: [
+                { sha: 'c'.repeat(40), subject: 'Fix the parser' },
+                { sha: 'd'.repeat(40), subject: 'Add the parser' },
+              ],
+              head: 'c'.repeat(40),
+              nextOffset: null,
+              truncated: false,
+            })),
+            gitComparison: vi.fn(
+              async (_scope, query: GitComparisonInput): Promise<GitComparisonView> =>
+                query.path
+                  ? {
+                      kind: 'patch',
+                      from,
+                      to: head,
+                      path: query.path,
+                      patch:
+                        'diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-before\n+after\n',
+                      binary: false,
+                      truncated: false,
+                    }
+                  : {
+                      kind: 'files',
+                      from,
+                      to: head,
+                      files: files.map((path) => ({
+                        path,
+                        status: 'modified',
+                        additions: 1,
+                        deletions: 1,
+                        binary: false,
+                      })),
+                      nextOffset: null,
+                    },
+            ),
+            gitRefs: vi.fn(async () => ({ refs: [{ ref: 'refs/heads/main' }], nextOffset: null })),
+          }
+        : {}),
+      ...gitBrowse,
       comments: async () => comments,
-      changes: vi.fn(async (_session: string, _scope: unknown, group?: 'run') => ({
+      changes: vi.fn(async (_session: string, scope: { kind: string }, group?: 'run') => ({
         from,
         to: copy.to,
         unavailable: null,
@@ -246,6 +302,7 @@ async function mount({
             : {}),
         })),
         ...(group && copy.groups ? { runs: copy.runOrder } : {}),
+        ...answer?.(scope),
       })),
       fileVersions: vi.fn(async (_s: string, _f: string, _t: string, path: string) => ({
         path,
@@ -762,8 +819,8 @@ it('while a comment is being written, adding it is the one primary action', asyn
 it('marks only files not left as Corral wrote them, each source in its own words, with a tooltip that names it', async () => {
   const view = await mount({
     search: { scope: 'session' },
-    files: ['corral.ts', 'outside.ts', 'mixed.ts'],
-    provenance: { 'outside.ts': 'external_observed', 'mixed.ts': 'mixed' },
+    files: ['corral.ts', 'outside.ts', 'mixed.ts', 'unknown.ts'],
+    provenance: { 'outside.ts': 'external_observed', 'mixed.ts': 'mixed', 'unknown.ts': 'unknown' },
   });
   const badge = (path: string) =>
     [...(view.fileButton(path)?.querySelectorAll<HTMLElement>('[title]') ?? [])].find((node) =>
@@ -775,6 +832,8 @@ it('marks only files not left as Corral wrote them, each source in its own words
   expect(badge('outside.ts')?.textContent).not.toBe(badge('mixed.ts')?.textContent);
   expect(badge('outside.ts')?.getAttribute('title')).toBe('Files.provenance.external_observed');
   expect(badge('mixed.ts')?.getAttribute('title')).toBe('Files.provenance.mixed');
+  expect(badge('unknown.ts')?.textContent).toBe('Files.provenanceMark.unknown');
+  expect(badge('unknown.ts')?.getAttribute('title')).toBe('Files.provenance.unknown');
   // The badge sits under the name instead of taking the name's width beside the counts.
   const counts = [...(view.fileButton('outside.ts')?.querySelectorAll('span') ?? [])].find(
     (node) => node.textContent === '+1',
@@ -963,6 +1022,11 @@ it('a replacement suggestion is only a comment: it never writes a file or applie
   expect(view.container.textContent).not.toContain('Suggested replacement:');
 });
 
+const conversationRanges = (view: { scope: () => HTMLSelectElement | null }) =>
+  [...(view.scope()?.options ?? [])].filter(
+    (option) => option.dataset.group === 'ReviewScope.conversation',
+  );
+
 it('an existing review address keeps its run and file, and names the run by number', async () => {
   const view = await mount({
     search: { scope: 'run', runId: 'run_b', file: 'b.ts' },
@@ -972,7 +1036,7 @@ it('an existing review address keeps its run and file, and names the run by numb
   expect(view.scope()?.value).toBe('run:run_b');
   // Only the chosen run is a range to pick; the others are reached from their groups or the
   // conversation (features/review-run-groups.md).
-  const labels = [...(view.scope()?.options ?? [])].map((option) => option.textContent);
+  const labels = conversationRanges(view).map((option) => option.textContent);
   expect(labels).toEqual(['Files.scopes.session', 'Workbench.runNumber:{"number":2}']);
   expect(labels.join()).not.toContain('run_b');
   expect(view.fileButton('b.ts')?.getAttribute('aria-current')).toBe('true');
@@ -984,7 +1048,7 @@ it('offers no run as a range while the whole conversation is compared', async ()
     search: { scope: 'session' },
     runs: [run('run_b', '2026-11-10T02:00:00Z'), run('run_a', '2026-11-10T01:00:00Z')],
   });
-  expect([...(view.scope()?.options ?? [])].map((option) => option.value)).toEqual(['session']);
+  expect(conversationRanges(view).map((option) => option.value)).toEqual(['session']);
 });
 
 it('offers "since last read" only once the copy has been marked read', async () => {
@@ -1390,4 +1454,316 @@ it('a raw jump finds lines that end in a lone carriage return and downloads the 
   expect(line?.closest('pre')?.textContent).toBe(base);
   await view.click('Files.downloadFile');
   expect(await blobs.at(-1)?.text()).toBe(base);
+});
+
+const foldsShown = (container: HTMLElement) =>
+  [...container.querySelectorAll('nav details')].map((fold) => [
+    fold.querySelector('summary')?.textContent,
+    [...fold.querySelectorAll<HTMLElement>('button[data-review-file]')].map(
+      (row) => row.dataset.reviewFile,
+    ),
+  ]);
+
+it('folds the files a command pulled in under their own count, before the generated files, and hides none', async () => {
+  const view = await mount({
+    search: { scope: 'session' },
+    files: ['a.ts', 'dist/out.js', 'pnpm-lock.yaml', 'up/one.ts', 'up/two.ts'],
+    provenance: {
+      'pnpm-lock.yaml': 'pulled_in',
+      'up/one.ts': 'pulled_in',
+      'up/two.ts': 'pulled_in',
+    },
+  });
+  expect(foldsShown(view.container)).toEqual([
+    ['Files.pulledIn:{"count":3}', ['pnpm-lock.yaml', 'up/one.ts', 'up/two.ts']],
+    ['Files.generatedGroup:{"count":1}', ['dist/out.js']],
+  ]);
+  expect(view.container.querySelector('section[aria-label]')?.getAttribute('aria-label')).toBe(
+    'a.ts',
+  );
+  const row = view.fileButton('up/one.ts');
+  expect(row?.textContent).toContain('Files.provenance.pulled_in');
+  expect(row?.querySelector('[title="Files.provenance.pulled_in"]')).toBeNull();
+  await act(async () => row?.click());
+  expect(view.searches.at(-1)).toEqual({ file: 'up/one.ts' });
+});
+
+it('keeps pulled-in files out of the run groups of the whole conversation', async () => {
+  const view = await mount({
+    search: { scope: 'session' },
+    files: ['a.ts', 'b.ts', 'up/one.ts'],
+    provenance: { 'up/one.ts': 'pulled_in' },
+    runs: [run('run_a', '2026-11-10T01:00:00Z'), run('run_b', '2026-11-10T02:00:00Z')],
+    runOrder: ['run_a', 'run_b'],
+    groups: {
+      'a.ts': { runs: ['run_a'] },
+      'b.ts': { runs: ['run_b'] },
+      'up/one.ts': { runs: ['run_b'] },
+    },
+  });
+  const grouped = [...view.container.querySelectorAll('[data-review-group]')].flatMap((group) =>
+    [...group.querySelectorAll<HTMLElement>('button[data-review-file]')].map(
+      (row) => row.dataset.reviewFile,
+    ),
+  );
+  expect(grouped.toSorted()).toEqual(['a.ts', 'b.ts']);
+  expect(foldsShown(view.container)).toEqual([['Files.pulledIn:{"count":1}', ['up/one.ts']]]);
+});
+
+it('reads the changes of a conversation that works in the source folder, without a worktree', async () => {
+  const view = await mount({ search: { scope: 'session' }, files: ['made.txt'], noCopy: true });
+  expect(view.changes.changes).toHaveBeenLastCalledWith(
+    'session_changes',
+    { kind: 'session' },
+    'run',
+  );
+  expect(view.container.querySelector('[data-testid="review-empty"]')).toBeNull();
+  expect(view.fileButton('made.txt')?.getAttribute('aria-current')).toBe('true');
+  expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull();
+  expect(optionsOf(view).map((option) => option.value)).toEqual(['session']);
+});
+
+it('says there is nothing to compare only when the server has no copy and no record for the conversation', async () => {
+  const view = await mount({
+    search: { scope: 'session' },
+    noCopy: true,
+    answer: () => {
+      throw new ApiError(404, 'TARGET_NOT_FOUND', 'this session has no working copy');
+    },
+  });
+  expect(view.container.querySelector('[data-testid="review-empty"]')?.textContent).toContain(
+    'Files.noCopyTitle',
+  );
+  expect(view.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+const optionsOf = (view: { scope: () => HTMLSelectElement | null }) => [
+  ...(view.scope()?.options ?? []),
+];
+const picker = (container: HTMLElement, label: string) =>
+  container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+const pick = async (select: HTMLSelectElement | null, value: string) => {
+  if (!select) throw new Error('Missing picker');
+  await act(async () => {
+    select.value = value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => {});
+};
+const twoEnded = [run('run_b', '2026-11-10T02:00:00Z'), run('run_a', '2026-11-10T01:00:00Z')];
+
+it('offers the range in three groups: the conversation, Git, and another run', async () => {
+  const view = await mount({
+    search: { scope: 'call', runId: 'run_b', toolCallId: 'call_1' },
+    runs: twoEnded,
+    reviewed: true,
+    git: true,
+  });
+  expect(optionsOf(view).map((option) => [option.dataset.group, option.textContent])).toEqual([
+    ['ReviewScope.conversation', 'Files.scopes.session'],
+    ['ReviewScope.conversation', 'Files.scopes.review'],
+    ['ReviewScope.conversation', 'ReviewScope.call'],
+    ['ReviewScope.git', 'ReviewScope.commit'],
+    ['ReviewScope.git', 'ReviewScope.branch'],
+    [undefined, 'ReviewScope.otherRun'],
+  ]);
+  expect(view.scope()?.value).toBe('call:run_b:call_1');
+  expect(view.changes.changes).toHaveBeenLastCalledWith('session_changes', {
+    kind: 'call',
+    runId: 'run_b',
+    toolCallId: 'call_1',
+  });
+  await pick(view.scope(), 'runs');
+  expect(view.searches.at(-1)).toEqual({
+    scope: 'runs',
+    runId: 'run_b',
+    toolCallId: undefined,
+    otherRunId: undefined,
+    file: undefined,
+  });
+});
+
+it('shows only the hash of a write no snapshot holds, in the place of its diff', async () => {
+  const view = await mount({
+    search: { scope: 'call', runId: 'run_b', toolCallId: 'call_1' },
+    runs: twoEnded,
+    answer: () => ({
+      from: null,
+      to: null,
+      files: [{ ...file('notes.md'), beforeBlob: null, afterBlob: 'a1b2c3d4e5f6'.repeat(4) }],
+    }),
+  });
+  expect(view.fileButton('notes.md')).toBeDefined();
+  expect(view.container.querySelector('[data-testid="diff"]')).toBeNull();
+  expect(view.container.querySelector('section[aria-label="notes.md"]')?.textContent).toBe(
+    'ReviewScope.hashOnly:{"hash":"a1b2c3d4"}',
+  );
+});
+
+it('compares the end of this run with the end of another run, and says why when the two cannot be compared', async () => {
+  const other: Record<string, unknown> = {};
+  const view = await mount({
+    search: { scope: 'runs', runId: 'run_b', otherRunId: 'run_x' },
+    runs: twoEnded,
+    files: ['a.ts'],
+    answer: (scope) => (scope.kind === 'runs' ? other : undefined),
+  });
+  expect(view.changes.changes).toHaveBeenLastCalledWith('session_changes', {
+    kind: 'runs',
+    runId: 'run_b',
+    otherRunId: 'run_x',
+  });
+  expect(view.scope()?.value).toBe('runs');
+  expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull();
+  expect(view.container.querySelector('aside')).toBeNull();
+  expect(view.container.querySelector('[data-testid="review-decision"]')).toBeNull();
+  Object.assign(other, { from: null, to: null, unavailable: 'other_project', files: [] });
+  await view.host({ shown: true, copyChanged: 'again' });
+  expect(view.container.querySelector('[data-testid="no-changes"]')?.textContent).toBe(
+    'ReviewScope.noFileCompare:{"reason":"ReviewScope.reason.other_project"}',
+  );
+  expect(view.container.querySelector('[data-testid="diff"]')).toBeNull();
+});
+
+it('compares a commit or a branch picked in the Git group through the same diff, with no decision area', async () => {
+  const view = await mount({ search: { scope: 'git' }, files: ['a.ts'], git: true });
+  expect(view.scope()?.value).toBe('commit');
+  expect(view.changes.changes).not.toHaveBeenCalled();
+  const commits = picker(view.container, 'ReviewScope.commit');
+  expect([...(commits?.options ?? [])].map((option) => option.textContent)).toEqual([
+    'Fix the parser',
+    'Add the parser',
+  ]);
+  await pick(commits, 'd'.repeat(40));
+  expect(view.changes.changes).not.toHaveBeenCalled();
+  expect(fixture.services.workspaces).toMatchObject({ gitComparison: expect.any(Function) });
+  const gitComparison = vi.mocked(
+    (fixture.services.workspaces as { gitComparison: (...args: unknown[]) => unknown })
+      .gitComparison,
+  );
+  expect(gitComparison).toHaveBeenCalledWith(
+    { kind: 'session', id: 'session_changes' },
+    { commit: 'd'.repeat(40), ignoreWhitespace: false },
+  );
+  expect(view.fileButton('a.ts')?.getAttribute('aria-current')).toBe('true');
+  await vi.waitFor(() =>
+    expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull(),
+  );
+  expect(view.container.querySelector('aside')).toBeNull();
+  expect(view.button('pick line 1')).toBeUndefined();
+
+  await pick(view.scope(), 'branch');
+  expect(view.scope()?.value).toBe('branch');
+  expect(picker(view.container, 'ReviewScope.commit')).toBeNull();
+  await act(async () => picker(view.container, 'Git.baseBranch')?.focus());
+  await act(async () => {});
+  await pick(picker(view.container, 'Git.baseBranch'), 'refs/heads/main');
+  expect(gitComparison).toHaveBeenCalledWith(
+    { kind: 'session', id: 'session_changes' },
+    { baseRef: 'refs/heads/main', ignoreWhitespace: false },
+  );
+});
+
+it('pins Git pages and file reads, wraps locally and refreshes a stale branch comparison', async () => {
+  const head = 'a'.repeat(40);
+  const older = 'b'.repeat(40);
+  const revisedTo = 'c'.repeat(40);
+  const scope = { kind: 'session', id: 'session_changes' };
+  const gitCommits = vi.fn(async (_scope, { offset }: { offset?: number }) => ({
+    head,
+    commits: [{ sha: offset ? older : head, subject: offset ? 'Earlier change' : 'Latest change' }],
+    nextOffset: offset ? null : 1,
+    truncated: false,
+  }));
+  let stale = false;
+  let target = to;
+  const gitComparison = vi.fn(
+    async (_scope, input: GitComparisonInput): Promise<GitComparisonView> => {
+      if (stale && input.baseRef && input.path)
+        throw new ApiError(409, 'REVISION_CONFLICT', 'private backend detail');
+      if (input.path)
+        return {
+          kind: 'patch',
+          from,
+          to: target,
+          path: input.path,
+          patch: '',
+          binary: true,
+          truncated: false,
+        };
+      return {
+        kind: 'files',
+        from,
+        to: target,
+        files: [
+          {
+            path: input.offset ? 'older.bin' : 'preview.bin',
+            status: 'added',
+            additions: null,
+            deletions: null,
+            binary: true,
+          },
+        ],
+        nextOffset: input.offset ? null : 1,
+      };
+    },
+  );
+  const view = await mount({ git: true, gitBrowse: { gitCommits, gitComparison } });
+  await pick(view.scope(), 'commit');
+  const commit = () => picker(view.container, 'ReviewScope.commit');
+  await pick(commit(), 'more');
+  expect(gitCommits).toHaveBeenLastCalledWith(scope, { offset: 1, head });
+  expect([...(commit()?.options ?? [])].map((option) => option.textContent)).toEqual([
+    'Latest change',
+    'Earlier change',
+  ]);
+  await pick(commit(), older);
+  expect(gitComparison).toHaveBeenCalledWith(
+    scope,
+    expect.objectContaining({ commit: older, from, to, path: 'preview.bin' }),
+  );
+  expect(view.container.textContent).toContain('Files.binary');
+  await view.click('Git.history.more');
+  expect(gitComparison).toHaveBeenCalledWith(
+    scope,
+    expect.objectContaining({ commit: older, from, to, offset: 1 }),
+  );
+  expect(view.fileButton('older.bin')).toBeDefined();
+  await act(async () => view.fileButton('older.bin')?.click());
+  expect(gitComparison).toHaveBeenLastCalledWith(
+    scope,
+    expect.objectContaining({ commit: older, from, to, path: 'older.bin' }),
+  );
+  const count = gitComparison.mock.calls.length;
+  await view.click('Git.history.wrap');
+  expect(view.button('Git.history.wrap')?.getAttribute('aria-pressed')).toBe('false');
+  expect(gitComparison).toHaveBeenCalledTimes(count);
+  await view.click('Git.history.whitespace');
+  expect(gitComparison.mock.calls.slice(count).map(([, input]) => input.ignoreWhitespace)).toEqual([
+    true,
+    true,
+  ]);
+
+  await pick(view.scope(), 'branch');
+  await act(async () => picker(view.container, 'Git.baseBranch')?.focus());
+  stale = true;
+  await pick(picker(view.container, 'Git.baseBranch'), 'refs/heads/main');
+  expect(view.container.querySelector('[role="alert"]')?.textContent).toContain(
+    'Git.history.changed',
+  );
+  expect(view.container.textContent).not.toContain('private backend detail');
+  stale = false;
+  target = revisedTo;
+  await view.click('Git.refresh');
+  expect(gitComparison).toHaveBeenLastCalledWith(
+    scope,
+    expect.objectContaining({
+      baseRef: 'refs/heads/main',
+      from,
+      to: revisedTo,
+      path: 'preview.bin',
+      ignoreWhitespace: true,
+    }),
+  );
+  expect(view.container.textContent).toContain('Files.binary');
 });

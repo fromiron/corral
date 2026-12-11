@@ -55,7 +55,7 @@ type RuntimeOptions = {
   active(runId: string): boolean;
   startAuto(request: AutoStart, context: AutoStartContext<AbortSignal>): Promise<AutoStartResult>;
 };
-type Binding = { id: string; root_path: string; is_git: number; trusted: number };
+type Binding = { id: string; root_path: string; is_git: number };
 const sessionFor = (s: Schedule, o: ScheduledOccurrence) =>
   s.destination.kind === 'existing' ? s.destination.sessionId : 'session_' + o.id;
 
@@ -150,7 +150,7 @@ export class ScheduleRuntime {
   private binding(projectId: string) {
     return this.options.db
       .prepare<[string], Binding>(
-        'SELECT id,root_path,is_git,trusted FROM workspace_bindings WHERE project_id=?',
+        'SELECT id,root_path,is_git FROM workspace_bindings WHERE project_id=?',
       )
       .get(projectId);
   }
@@ -187,34 +187,29 @@ export class ScheduleRuntime {
       )
       .get()?.mode;
     let target: ScheduleTarget = s.destination.kind === 'new' ? s.destination.target : 'direct';
-    const inherited = (kind: 'worktree' | 'direct' | 'untrusted' | 'unavailable') =>
-      fixed
-        ? coordinator.resolvePermissionMode(fixed)
-        : resolvePermissionMode({ kind, project: project.mode, personal });
-    if (!binding)
-      return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited('unavailable'));
-    if (!binding.trusted)
-      return problem('folder_untrusted', 'REPOSITORY_TRUST_REQUIRED', inherited('untrusted'));
+    const inherited = fixed
+      ? coordinator.resolvePermissionMode(fixed)
+      : resolvePermissionMode({ project: project.mode, personal });
+    if (!binding) return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited);
     let identity: string;
     try {
       const stat = lstatSync(binding.root_path, { bigint: true });
-      if (!stat.isDirectory())
-        return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited('unavailable'));
+      if (!stat.isDirectory()) return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited);
       identity = JSON.stringify([binding.id, String(stat.dev), String(stat.ino)]);
     } catch {
-      return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited('unavailable'));
+      return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited);
     }
     if (fixed) {
       const area = files.sessionFiles(fixed);
       const token = files.grantTargetIdentity(fixed);
       if (area.mode === 'none' || !token)
-        return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited('unavailable'));
+        return problem('folder_unavailable', 'TARGET_NOT_FOUND', inherited);
       target = area.mode === 'copy' ? 'worktree' : 'direct';
       identity = token;
     }
     if (target === 'worktree' && !binding.is_git)
-      return problem('folder_unavailable', 'CAPABILITY_DENIED', inherited('unavailable'));
-    return { problem: null, target, permission: inherited(target), identity };
+      return problem('folder_unavailable', 'CAPABILITY_DENIED', inherited);
+    return { problem: null, target, permission: inherited, identity };
   }
 
   private started(runId: string): StartOutcome {

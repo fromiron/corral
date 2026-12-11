@@ -1639,3 +1639,19 @@ it('keeps the focused settle action and undo in the same row, and offers the mat
   expect(itemNamed('Mark unread')).toBeUndefined();
   expect(itemNamed('Mark read')).toBeUndefined();
 });
+
+it('keeps the open conversation in place when Corral settles it, and points a project of settled conversations to them', async () => {
+  const triage = { settled: true, reason: 'proof_approved', settledAt: createdAt } as const;
+  const open = { ...sessions[499]!, triage };
+  fixture.pathname = `/sessions/${open.sessionId}`;
+  const c = await mount({ sessions: [sessions[0]!, open] });
+  expect(c.querySelector(`[data-session-row="${open.sessionId}"]`)).not.toBeNull();
+  fixture.pathname = '/projects/alpha';
+  await redraw({ sessions: [sessions[0]!, open] });
+  expect(c.querySelector(`[data-session-row="${open.sessionId}"]`)).toBeNull();
+  expect(c.textContent).not.toContain('No conversations yet.');
+  const settled = [...c.querySelectorAll<HTMLAnchorElement>('a[href="/projects/beta"]')].find(
+    (link) => link.textContent === '1 settled conversation',
+  );
+  expect(settled).toBeDefined();
+});

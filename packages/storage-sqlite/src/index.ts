@@ -9,6 +9,13 @@ export {
   openDatabase,
   openReadOnlyDatabase,
 } from './database.ts';
+export {
+  type EvidenceReleaseTarget,
+  type EvidenceRow,
+  type FinishedEvidence,
+  type RunEvidenceFacts,
+  SqliteEvidenceStore,
+} from './evidence-store.ts';
 export { SqliteHarnessStore } from './harness-store.ts';
 export { SqliteModelAttemptStore } from './model-attempt-store.ts';
 export { acquireDatabaseLock } from './ownership.ts';

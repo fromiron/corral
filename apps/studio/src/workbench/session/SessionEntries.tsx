@@ -16,6 +16,7 @@ import { PanelRight, Pencil, Settings } from '@corral/react/icons';
 import type { ReactNode } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { anchorBrief } from '../briefAnchor.ts';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { InstructionHarnessActions } from '../HarnessActions.tsx';
@@ -338,6 +339,7 @@ export function RunCard({
   const { harnesses } = useServices();
   const t = useTranslations('Sessions');
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
+  const sessionId = run.sessionId ?? null;
   const name = number > 0 ? t('runNumber', { number }) : run.runId;
   const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
@@ -357,6 +359,7 @@ export function RunCard({
         changesBelow={countsChangedFiles(result)}
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
+        onPanel={onPanel}
         {...(harnesses
           ? {
               readSkillBody: (key) =>
@@ -378,15 +381,19 @@ export function RunCard({
           </Tooltip>
         }
       />
-      {ended && run.sessionId ? (
+      {ended && sessionId ? (
         <RunResult
           result={result}
-          sessionId={run.sessionId}
+          sessionId={sessionId}
           runId={run.runId}
           held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
           runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
-          onOpenBrief={() => onPanel('changes', { brief: true })}
+          onOpenBrief={(criterion) => {
+            anchorBrief(sessionId, criterion);
+            onPanel('changes', { brief: true });
+          }}
           onOpenPanel={(panel) => onPanel(panel)}
+          onOpenChanges={(review) => onPanel('changes', { review: true, ...review })}
         />
       ) : null}
     </section>

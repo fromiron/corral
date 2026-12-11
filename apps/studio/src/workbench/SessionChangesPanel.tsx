@@ -336,7 +336,7 @@ export function SessionChangesPanel({
         </TabsList>
         <div
           ref={setRangeSlot}
-          hidden={shown !== 'review' || !ready}
+          hidden={shown !== 'review' || !(ready || missing)}
           className="flex min-w-0 items-center"
         />
         <div className="ml-auto flex min-w-0 items-center gap-2">
@@ -486,7 +486,7 @@ export function SessionChangesPanel({
         ) : null}
       </TabPanel>
       <TabPanel value="review" keepMounted className="min-h-0 flex-1">
-        {visited.has('review') && ready ? (
+        {visited.has('review') && (ready || missing) ? (
           <ReviewContent
             session={session}
             search={search}

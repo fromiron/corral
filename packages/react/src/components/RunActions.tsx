@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { Pause, Play, Square } from '../icons.ts';
-import { useCancelConfirmation } from '../run/cancel-confirmation.ts';
+import { RUN_CANCEL, stopAsks, useCancelConfirmation } from '../run/cancel-confirmation.ts';
 import type { RunSessionStore, SessionCommand } from '../run/session.ts';
 import { CommandReceipts } from './CommandReceipts.tsx';
 import { Button, Popover, PopoverPopup, PopoverTrigger, Tooltip } from './index.ts';
@@ -57,6 +57,7 @@ export function RunActions({
   const pending = useStore(session, (s) => s.pendingCommandIds.length > 0);
   const shownRun = projection?.runId ?? null;
   const terminal = Boolean(projection && TERMINAL_RUN_STATUSES.has(projection.status));
+  const asks = useStore(session, (s) => stopAsks(s, s.projection?.runId ?? null));
   // Only a place that carries the controls holds the run's pending confirmation: one showing
   // receipts only neither asks nor lets another place's confirmation go when it leaves.
   const [confirmCancel, setConfirmCancel] = useCancelConfirmation(
@@ -116,10 +117,7 @@ export function RunActions({
             const chosen = shownRun;
             setConfirmCancel(false);
             if (session.getState().runId !== chosen) return;
-            send({
-              type: 'cancel',
-              payload: { scope: { kind: 'run' }, reason: 'User cancelled the run' },
-            });
+            send(RUN_CANCEL);
           }}
         >
           {t('confirmCancelRun')}
@@ -134,6 +132,7 @@ export function RunActions({
       size={size}
       disabled={pending || projection.status === 'cancelling'}
       onClick={() => {
+        if (!asks) return send(RUN_CANCEL);
         if (!compact) {
           if (confirming) keepRunning.current?.focus();
           else focusKeepRunning.current = true;
@@ -183,7 +182,7 @@ export function RunActions({
               )}
             </Button>
           </Tooltip>
-          {showCancel && compact ? (
+          {showCancel && compact && (asks || confirming) ? (
             // In a one-line bar the confirmation opens beside the button instead of growing the bar.
             <Popover open={confirming} onOpenChange={setConfirmCancel}>
               <Tooltip
@@ -202,6 +201,10 @@ export function RunActions({
                 {confirmation}
               </PopoverPopup>
             </Popover>
+          ) : showCancel && compact ? (
+            <Tooltip content={t('cancelRun')} forceOpen={narrowIcons ? undefined : false}>
+              {cancelButton}
+            </Tooltip>
           ) : showCancel ? (
             cancelButton
           ) : null}

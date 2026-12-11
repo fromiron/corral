@@ -1,0 +1,439 @@
+import { type RunResultBundle, type RunUsage, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { Fragment, type ReactNode, useState } from 'react';
+import { useFormatter, useTranslations } from 'use-intl';
+import { fontWeights } from '../lib/font-weight.ts';
+import { cn } from '../lib/utils.ts';
+import {
+  type AttemptCost,
+  type AttemptRepeat,
+  attemptChecks,
+  attemptClaims,
+  attemptFiles,
+  attemptOrder,
+  attemptRepeats,
+  foundAttempts,
+  needsAttention,
+  tokensLabel,
+} from '../run/compare.ts';
+import {
+  Badge,
+  Checkbox,
+  DisclosureChevron,
+  Input,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './index.ts';
+import { usePresenceWord } from './PresenceBadge.tsx';
+
+export interface Attempt {
+  id: string;
+  runId: string | null;
+  name: string | null;
+  model: string | null;
+  modelKey: string | null;
+  modelRequestsUnobserved?: boolean;
+  status: string | null;
+  error: string | null;
+  bundle: RunResultBundle | null;
+  usage: RunUsage | null;
+  cost: AttemptCost | null;
+  elapsedMs: number | null;
+  waitedMs?: number | null;
+  differentStart?: boolean;
+  differentEnvironment?: boolean;
+}
+
+type Column = 'status' | 'files' | 'checks' | 'claims' | 'tokens' | 'cost' | 'time' | 'tokensCost';
+type Placed = Attempt & {
+  repeat: AttemptRepeat | null;
+  text: string;
+  ownerUnconfirmed: boolean;
+};
+
+const COLUMNS: Record<'full' | 'group', Column[]> = {
+  full: ['status', 'files', 'checks', 'claims', 'tokens', 'cost', 'time'],
+  group: ['status', 'files', 'checks', 'claims', 'tokensCost'],
+};
+const NUMERIC = new Set<Column>(['tokens', 'cost', 'time', 'tokensCost']);
+const STATUS_COLOR = {
+  succeeded: 'green',
+  failed: 'red',
+  cancelled: 'amber',
+  interrupted: 'amber',
+} as const;
+const CARD_ROW =
+  'max-md:mb-2 max-md:block max-md:rounded-lg max-md:border max-md:border-border max-md:p-3 max-md:*:border-b-0';
+const CARD_CELL =
+  'max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-3 max-md:px-0 max-md:py-1 max-md:text-right max-md:before:shrink-0 max-md:before:text-left max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]';
+
+export function AttemptsTable({
+  attempts,
+  label,
+  variant = 'full',
+  selected,
+  onSelect,
+  nameAs = (_attempt, name) => name,
+}: {
+  attempts: readonly Attempt[];
+  label: string;
+  variant?: 'full' | 'group';
+  selected?: readonly string[];
+  onSelect?: (id: string) => void;
+  nameAs?: (attempt: Attempt, name: ReactNode) => ReactNode;
+}) {
+  const t = useTranslations('Attempts');
+  const tc = useTranslations('Compare');
+  const tq = useTranslations('CheckQueue');
+  const tl = useTranslations('Claims');
+  const to = useTranslations('Observation');
+  const word = usePresenceWord();
+  const format = useFormatter();
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState<readonly string[]>([]);
+  const columns = COLUMNS[variant];
+  const full = variant === 'full';
+
+  const repeats = attemptRepeats(attempts.map((item) => item.modelKey));
+  const repeated = repeats.some(Boolean);
+  const placed: Placed[] = attempts.map((item, index) => ({
+    ...item,
+    repeat: repeats[index] ?? null,
+    text: [item.name, item.model].filter(Boolean).join(' '),
+    ownerUnconfirmed: !!item.bundle?.ownerUnconfirmed,
+  }));
+  const shown = foundAttempts(attemptOrder(placed), query);
+  const calm = shown.filter((item) => !needsAttention(item));
+  const folds = new Map<string, Placed[]>();
+  if (full && attempts.length > 2)
+    for (const item of calm)
+      if (item.modelKey && item.repeat)
+        folds.set(item.modelKey, [...(folds.get(item.modelKey) ?? []), item]);
+  for (const [key, members] of folds) if (members.length < 2) folds.delete(key);
+
+  const ended: ReadonlySet<string> = TERMINAL_RUN_STATUSES;
+  const live = (item: Attempt) => item.status !== null && !ended.has(item.status);
+  const number = (value: number) => format.number(value);
+  const tokens = (usage: RunUsage) =>
+    tokensLabel(usage, { number, atLeast: (values) => t('tokensAtLeast', values) });
+  const tokenCell = (value: string | null, unobserved?: boolean) =>
+    unobserved ? (
+      <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+        {value ? <span>{value}</span> : null}
+        <span className="text-caption text-muted-foreground">{to('modelRequestsUnobserved')}</span>
+      </span>
+    ) : (
+      value || '—'
+    );
+  const money = (usd: number) =>
+    format.number(usd, {
+      style: 'currency',
+      currency: 'USD',
+      maximumFractionDigits: usd < 1 ? 4 : 2,
+    });
+  const costOf = (cost: AttemptCost) =>
+    cost.basis === 'simulated'
+      ? tc('simulated')
+      : cost.usd === null || cost.basis === 'subscription' || cost.basis === 'unknown'
+        ? t(`cost.${cost.basis === 'subscription' ? 'subscription' : 'unknown'}`)
+        : t(`cost.${cost.basis}`, { cost: money(cost.usd) });
+  const seconds = (ms: number) => tc('seconds', { value: Math.round(ms / 100) / 10 });
+  const repeatWord = (item: Placed) =>
+    item.repeat ? t('repeat', { ...item.repeat }) : repeated && item.modelKey ? t('once') : null;
+
+  const cell = (column: Column, item: Placed): ReactNode => {
+    const { bundle } = item;
+    if (column === 'status') {
+      if (item.status === null)
+        return (
+          <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+            <Badge variant="dot" color="red">
+              {t('notStarted')}
+            </Badge>
+            {item.error ? <span className="break-words text-caption">{item.error}</span> : null}
+          </span>
+        );
+      if (live(item))
+        return (
+          <Badge variant="dot" color="blue">
+            {t('running')}
+          </Badge>
+        );
+      return (
+        <span className="flex min-w-0 flex-wrap gap-1 max-md:justify-end">
+          <Badge
+            variant="dot"
+            color={STATUS_COLOR[item.status as keyof typeof STATUS_COLOR] ?? 'gray'}
+          >
+            {word(item.status)}
+          </Badge>
+          {item.ownerUnconfirmed ? (
+            <Badge variant="dot" color="amber">
+              {t('endUnconfirmed')}
+            </Badge>
+          ) : null}
+        </span>
+      );
+    }
+    if (column === 'checks') {
+      if (item.status === null) return '—';
+      const checks = attemptChecks(bundle, live(item));
+      if (checks.kind === 'waiting') return tq('waiting');
+      if (checks.kind === 'no_record') return bundle ? tc('noRecord') : '—';
+      if (checks.kind === 'not_checked') return tc('verdict.none');
+      if (checks.kind === 'skipped')
+        return checks.reason
+          ? tq('skipped', { reason: tq(`reason.${checks.reason}`) })
+          : tc('verdict.none');
+      return (
+        <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+          <span>{tq('passed', { passed: checks.passed, total: checks.total })}</span>
+          {item.differentEnvironment ? (
+            <Badge variant="dot" color="amber">
+              {t('differentEnvironment')}
+            </Badge>
+          ) : null}
+          {checks.failed.length ? (
+            <span className="text-destructive">
+              {tq('failed', { count: checks.failed.length })}
+              <span className="break-words text-caption text-muted-foreground">
+                {` · ${checks.failed.join(', ')}`}
+              </span>
+            </span>
+          ) : null}
+        </span>
+      );
+    }
+    if (column === 'time')
+      return item.elapsedMs === null ? (
+        '—'
+      ) : (
+        <span className="flex flex-col gap-0.5">
+          <span>{seconds(item.elapsedMs)}</span>
+          {item.waitedMs ? (
+            <span className="text-caption">
+              {t('waitedOnPerson', { time: seconds(item.waitedMs) })}
+            </span>
+          ) : null}
+        </span>
+      );
+    const unobserved = !!item.runId && item.modelRequestsUnobserved;
+    if (column === 'tokens') return tokenCell(item.usage ? tokens(item.usage) : null, unobserved);
+    if (column === 'cost') return item.cost ? costOf(item.cost) : '—';
+    if (column === 'tokensCost')
+      return tokenCell(
+        [item.usage ? tokens(item.usage) : null, item.cost ? costOf(item.cost) : null]
+          .filter(Boolean)
+          .join(' · '),
+        unobserved,
+      );
+    if (!bundle) return '—';
+    if (column === 'files') {
+      const files = attemptFiles(bundle.changes);
+      if (!files) return tc('noRecord');
+      if (!files.count) return tc('noChanges');
+      return (
+        <span className="flex flex-col gap-0.5 max-md:items-end">
+          <span>{t('filesChanged', { count: files.count })}</span>
+          {files.additions === null || files.deletions === null ? null : (
+            <span className="text-caption tabular-nums">
+              {t('lines', { additions: files.additions, deletions: files.deletions })}
+            </span>
+          )}
+        </span>
+      );
+    }
+    const claims = attemptClaims(bundle);
+    if (claims.kind !== 'counts')
+      return tl(claims.kind === 'not_offered' ? 'notOffered' : claims.kind);
+    return (
+      <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+        <span className="flex flex-wrap gap-x-2 max-md:justify-end">
+          {(['backed', 'unbacked', 'contradicted', 'notCheckable'] as const).map((key) =>
+            claims[key] ? (
+              <span key={key} className={key === 'contradicted' ? 'text-warning' : undefined}>
+                {tl(key, { count: claims[key] })}
+              </span>
+            ) : null,
+          )}
+        </span>
+        {claims.cites.length ? (
+          <span className="break-words text-caption">{claims.cites.slice(0, 3).join(', ')}</span>
+        ) : null}
+      </span>
+    );
+  };
+
+  const head = (item: Placed) => {
+    const called = item.name ?? item.model ?? tc('unnamedRun');
+    const under = [item.name ? item.model : null, repeatWord(item)].filter(Boolean).join(' · ');
+    return (
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span
+          className="break-words text-foreground"
+          style={{ fontVariationSettings: fontWeights.semibold }}
+        >
+          {nameAs(item, called)}
+        </span>
+        {under ? <span className="text-caption text-muted-foreground">{under}</span> : null}
+        {item.differentStart ? (
+          <Badge variant="dot" color="amber" className="self-start">
+            {t('differentStart')}
+          </Badge>
+        ) : null}
+      </span>
+    );
+  };
+
+  let index = 0;
+  const line = (item: Placed, nested = false) => (
+    <TableRow
+      key={item.id}
+      index={index++}
+      data-attempt={item.id}
+      data-nested={nested || undefined}
+      className={CARD_ROW}
+    >
+      {onSelect ? (
+        <TableCell className="w-10 align-top max-md:float-right max-md:w-auto max-md:p-0">
+          <Checkbox
+            iconOnly
+            label={t('select', { name: item.name ?? item.model ?? item.id })}
+            checked={!!selected?.includes(item.id)}
+            onToggle={() => onSelect(item.id)}
+            disabled={!item.runId}
+          />
+        </TableCell>
+      ) : null}
+      <TableHead
+        scope="row"
+        className={cn(
+          'min-w-0 align-top max-md:block max-md:px-0 max-md:pt-0',
+          nested && 'md:pl-8',
+        )}
+      >
+        {head(item)}
+      </TableHead>
+      {columns.map((column) => (
+        <TableCell
+          key={column}
+          data-label={t(`column.${column}`)}
+          className={cn(
+            'min-w-0 align-top',
+            NUMERIC.has(column) && 'tabular-nums md:text-right',
+            CARD_CELL,
+          )}
+        >
+          {cell(column, item)}
+        </TableCell>
+      ))}
+    </TableRow>
+  );
+
+  const fold = (key: string, members: Placed[]) => {
+    const expanded = open.includes(key);
+    const passed = members.filter((item) => {
+      const checks = attemptChecks(item.bundle, live(item));
+      return checks.kind === 'counts' && checks.passed === checks.total;
+    }).length;
+    const totals = members.flatMap((item) => (item.usage ? [item.usage.outputTokens] : []));
+    const summary: Partial<Record<Column, ReactNode>> = {
+      checks: tq('passed', { passed, total: members.length }),
+      tokens: tokenCell(
+        totals.length
+          ? t('tokenRange', {
+              min: number(Math.min(...totals)),
+              max: number(Math.max(...totals)),
+            })
+          : null,
+        members[0]?.modelRequestsUnobserved,
+      ),
+    };
+    return (
+      <Fragment key={`fold:${key}`}>
+        <TableRow index={index++} data-attempt-fold={key} className={CARD_ROW}>
+          {onSelect ? <TableCell className="max-md:hidden" /> : null}
+          <TableHead scope="row" className="min-w-0 align-top max-md:block max-md:px-0 max-md:pt-0">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() =>
+                setOpen(expanded ? open.filter((item) => item !== key) : [...open, key])
+              }
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left"
+            >
+              <DisclosureChevron open={expanded} size={12} className="shrink-0" />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="break-words">{members[0]?.model}</span>
+                <span className="text-caption text-muted-foreground">
+                  {t('repeats', { count: members.length })}
+                </span>
+              </span>
+            </button>
+          </TableHead>
+          {columns.map((column) => (
+            <TableCell
+              key={column}
+              data-label={t(`column.${column}`)}
+              className={cn(
+                'min-w-0 align-top',
+                NUMERIC.has(column) && 'tabular-nums md:text-right',
+                summary[column] ? CARD_CELL : 'max-md:hidden',
+              )}
+            >
+              {summary[column] ?? null}
+            </TableCell>
+          ))}
+        </TableRow>
+        {expanded ? members.map((item) => line(item, true)) : null}
+      </Fragment>
+    );
+  };
+
+  const folded = new Set<string>();
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {full && attempts.length > 2 ? (
+        <Input
+          type="search"
+          size="compact"
+          aria-label={t('find')}
+          placeholder={t('find')}
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          className="md:max-w-64"
+        />
+      ) : null}
+      <Table aria-label={label} className="max-md:block">
+        <TableHeader className="max-md:sr-only">
+          <TableRow>
+            {onSelect ? <TableHead className="w-10" /> : null}
+            <TableHead scope="col">{t(full ? 'column.attempt' : 'column.model')}</TableHead>
+            {columns.map((column) => (
+              <TableHead
+                key={column}
+                scope="col"
+                className={NUMERIC.has(column) ? 'md:text-right' : undefined}
+              >
+                {t(`column.${column}`)}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody className="max-md:block">
+          {shown.map((item) => {
+            const members =
+              item.modelKey && !needsAttention(item) ? folds.get(item.modelKey) : undefined;
+            if (!members) return line(item);
+            if (folded.has(item.modelKey as string)) return null;
+            folded.add(item.modelKey as string);
+            return fold(item.modelKey as string, members);
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}

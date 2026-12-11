@@ -391,7 +391,6 @@ it('supplies the submitted result and a bounded existing changed-file list to th
     }),
     id = await s.session();
   expect((await s.send('PUT', '/projects/default/workspace', { path: root })).ok).toBe(true);
-  expect((await s.send('PATCH', '/projects/default/workspace', { trusted: true })).ok).toBe(true);
   const copy = await s.send('POST', `/sessions/${id}/worktree`, {});
   expect(copy.ok).toBe(true);
   worktree = join(s.root, 'copies', copy.body.worktree.bindingId, id);
@@ -457,6 +456,16 @@ it('puts the next round ahead of ordinary queued requests and resolves settings 
   ordinary.open();
   const end = await s.phase(id, 'stopped');
   expect(end).toMatchObject({ roundNo: 2, stopReason: 'met' });
+  expect((await s.send('GET', `/sessions/${id}/attempt-groups`)).body).toMatchObject([
+    {
+      origin: 'goal_round',
+      relation: 'sequence',
+      members: [
+        { index: 0, sessionId: id, runId: first, status: 'started' },
+        { index: 1, sessionId: id, runId: end.latestResultRunId, status: 'started' },
+      ],
+    },
+  ]);
   expect(s.server.coordinator.getRunSnapshot(end.latestResultRunId)).toMatchObject({
     permissionMode: 'ask',
     permissionModeSource: 'conversation',

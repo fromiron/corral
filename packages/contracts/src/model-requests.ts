@@ -28,6 +28,7 @@ export const ModelRequestIntent = z.strictObject({
 export type ModelRequestIntent = z.infer<typeof ModelRequestIntent>;
 export const RequestPreparation = z.strictObject({
   presentQuestionIds: z.array(Identifier).max(256).optional(),
+  claimReportOffered: z.literal(true).optional(),
 });
 export type RequestPreparation = z.infer<typeof RequestPreparation>;
 export const RequestPolicySnapshotV2 = z.strictObject({

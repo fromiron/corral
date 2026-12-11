@@ -9,6 +9,7 @@ import {
   type PermissionMode,
   type ResolvedPermissionMode,
   ResourcePath,
+  type RestorePointUnavailable,
   type ToolDescriptor,
   type ToolGrantBasis,
   type ToolGrantTarget,
@@ -32,18 +33,7 @@ const managedEdits = new Set([
 export const acceptsOwnedTool = (name: string) =>
   managedEdits.has(name) || ['preview_app', 'preview_action', 'run_check'].includes(name);
 
-const builtInPermissionModes = {
-  worktree: 'auto',
-  direct: 'auto',
-  untrusted: 'legacy',
-  unavailable: 'legacy',
-  pr_review: 'legacy',
-  review_copy: 'legacy',
-  sessionless: 'legacy',
-} as const satisfies Record<string, PermissionMode>;
-
 export interface PermissionDefaults {
-  kind: keyof typeof builtInPermissionModes;
   conversation?: PermissionMode | null;
   project?: PermissionMode | null;
   personal?: PermissionMode | null;
@@ -55,12 +45,9 @@ export function resolvePermissionMode(
 ): ResolvedPermissionMode {
   if (request) return { mode: request, source: 'request' };
   if (defaults.conversation) return { mode: defaults.conversation, source: 'conversation' };
-  const builtin = builtInPermissionModes[defaults.kind];
-  if (builtin === 'auto') {
-    if (defaults.project) return { mode: defaults.project, source: 'project' };
-    if (defaults.personal) return { mode: defaults.personal, source: 'personal' };
-  }
-  return { mode: builtin, source: 'builtin' };
+  if (defaults.project) return { mode: defaults.project, source: 'project' };
+  if (defaults.personal) return { mode: defaults.personal, source: 'personal' };
+  return { mode: 'auto', source: 'builtin' };
 }
 
 type PolicyAction = 'allow' | 'ask' | 'deny';
@@ -72,6 +59,8 @@ export function toolPermission(
   descriptor?: ToolDescriptor,
   target?: 'owned_worktree' | 'registered_preview',
 ): { action: PolicyAction; matches: ToolRuleMatch[]; namedAsk?: true } {
+  if (proposal.name === 'report_claims' && (!descriptor || descriptor.source === 'corral'))
+    return { action: 'allow', matches: [] };
   const matches: ToolRuleMatch[] = [];
   let action: PolicyAction = 'allow';
   let namedAsk = false;
@@ -223,6 +212,7 @@ export interface DispatchTarget {
   trusted?: boolean;
   matches?: ToolRuleMatch[];
   approval?: ToolApprovalGrant;
+  restorePointUnavailable?: RestorePointUnavailable;
 }
 export const brokerFileTool = (name: string) =>
   (FILE_TOOLS as readonly string[]).includes(name) ||
@@ -274,6 +264,9 @@ export function toolGrantPayload(
     attemptNo,
     toolCallId,
     target,
+    ...(subject.restorePointUnavailable
+      ? { restorePointUnavailable: subject.restorePointUnavailable }
+      : {}),
     fingerprint:
       approval?.fingerprint ??
       subject.fingerprint ??

@@ -245,7 +245,7 @@ export async function openTextSearch(page: Page, query = '', m: SearchLabels = e
   return dialog;
 }
 
-/** Folder linking, trust and the project's tools live in the settings dialog. */
+/** Folder linking and the project's tools live in the settings dialog. */
 export const openFolderSettings = (page: Page) => openSettings(page, 'Folders & tools');
 
 /**
@@ -705,7 +705,7 @@ export const sendPlaceStop = (page: Page) => page.getByTestId('composer-stop');
 /**
  * Stops the session's run. Stop stands in one place (composer-flow.md "활동 바"): Send's place
  * while nothing is written, the open bar's Reins controls while something is. Stop asks first
- * only while two or more executions work; when it asks, this confirms.
+ * only for a Crew flow; when it asks, this confirms.
  */
 export async function stopRun(page: Page) {
   // Something written puts Stop among the open bar's controls. A box read just after a send may

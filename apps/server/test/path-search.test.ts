@@ -100,7 +100,6 @@ async function setup(
     ...(pathEngine ? { pathEngine } : {}),
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   const project = { kind: 'project' as const, id: 'default' };
   const session = { kind: 'session' as const, id: 'session_1' };
   const close = async () => {

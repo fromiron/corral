@@ -25,8 +25,10 @@ export function RunResultVersions({
   session,
   onOpenResult,
   onOpenArtifact,
+  bare = false,
 }: {
   session: RunSessionStore;
+  bare?: boolean;
   onOpenResult: (artifactVersionId: string, origin: HTMLElement) => void;
   onOpenArtifact: (artifactVersionId: string, origin: HTMLElement) => void;
 }) {
@@ -42,6 +44,7 @@ export function RunResultVersions({
   const size = useSize();
   const label = size.type;
   const inset = size.variant === 'compact' ? '-ml-3' : '-ml-4';
+  const frame = bare ? 'w-full' : 'mx-auto w-full max-w-[1040px] px-6 py-5';
   if (!projection || !results) return null;
   const source = (item: ResultItem) => {
     const execution = projection.executions[item.authorExecutionId];
@@ -83,14 +86,14 @@ export function RunResultVersions({
   // already says the run is still working, so no sentence promises results later.
   if (!sections.length)
     return (
-      <div role="status" className="mx-auto w-full max-w-[1040px] px-6 py-5">
+      <div role="status" className={frame}>
         <EmptyState title={t(results.kind === 'pending' ? 'kind.pending' : 'kind.none')} />
       </div>
     );
   // Rows are numbered across the groups so the table's one hover highlight follows them all.
   let row = 0;
   return (
-    <div className="mx-auto w-full max-w-[1040px] px-6 py-5">
+    <div className={frame}>
       <Table aria-label={monitor('results')} className="table-fixed">
         <colgroup>
           <col className="w-2/5" />

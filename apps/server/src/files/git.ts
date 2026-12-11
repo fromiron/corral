@@ -3,8 +3,7 @@ import { GitReceiptOutput } from './user-git-output.ts';
 
 // Git as a bounded child process: argv only, never a shell string. Hooks, fsmonitor,
 // pagers and external diff helpers are switched off; prompts never wait for input. Repository
-// filters may still run on `add` (clean filters), which is why worktrees and checks need the
-// person to trust the repository first.
+// filters may still run on `add` (clean filters): a linked folder runs on this computer.
 
 const SAFE_CONFIG = [
   '-c',

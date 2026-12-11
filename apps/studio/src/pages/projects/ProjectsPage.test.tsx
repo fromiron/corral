@@ -246,7 +246,8 @@ it('a refused folder link keeps the dialog open with the cause, and linking agai
     .fn()
     .mockRejectedValueOnce(new ApiError(404, 'TARGET_NOT_FOUND', 'that folder does not exist'))
     .mockResolvedValueOnce({ projectId: 'project_new' });
-  fixture.services = { ...fixture.services, mode: 'server', workspaces: { bind } };
+  const configure = vi.fn(async () => ({ projectId: 'project_new' }));
+  fixture.services = { ...fixture.services, mode: 'server', workspaces: { bind, configure } };
   const container = await show();
   await act(async () => button(container, messages.Projects.new).click());
   await settle();
@@ -268,6 +269,28 @@ it('a refused folder link keeps the dialog open with the cause, and linking agai
   const repository = fixture.services.repository as Record<string, ReturnType<typeof vi.fn>>;
   expect(repository.createProject).toHaveBeenCalledTimes(1);
   expect(bind).toHaveBeenLastCalledWith('project_new', '/work/client-a');
+  expect(configure).not.toHaveBeenCalled();
+  expect(fixture.navigate).toHaveBeenCalledWith({
+    to: '/projects/$projectId',
+    params: { projectId: 'project_new' },
+  });
+});
+
+it('links the chosen folder with the project and asks for no trust', async () => {
+  const bind = vi.fn(async () => ({ projectId: 'project_new' }));
+  const configure = vi.fn(async () => ({ projectId: 'project_new' }));
+  fixture.services = { ...fixture.services, mode: 'server', workspaces: { bind, configure } };
+  const container = await show();
+  await act(async () => button(container, messages.Projects.new).click());
+  await settle();
+  const inputs = [...(form()?.querySelectorAll<HTMLInputElement>('input') ?? [])];
+  await type(inputs[0] as HTMLInputElement, 'Client A');
+  await type(inputs[2] as HTMLInputElement, '/work/client-a');
+  expect(form()?.querySelector('[role="switch"]')).toBeNull();
+  await act(async () => form()?.requestSubmit());
+  await settle();
+  expect(bind).toHaveBeenCalledWith('project_new', '/work/client-a');
+  expect(configure).not.toHaveBeenCalled();
   expect(fixture.navigate).toHaveBeenCalledWith({
     to: '/projects/$projectId',
     params: { projectId: 'project_new' },

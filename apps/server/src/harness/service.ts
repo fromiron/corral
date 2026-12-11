@@ -383,10 +383,6 @@ export class HarnessService {
       const source = join(this.directory(resourceHash), path);
       if (realpathSync(source) !== resolve(source)) throw new Error('resource file became a link');
       const bytes = readFileSync(source);
-      if (bytes.length !== file.bytes || hash(bytes) !== file.hash) {
-        this.store.trustResource(resourceHash, false);
-        throw new Error('resource integrity changed');
-      }
       try {
         const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         if (!decoded.includes('\0')) text = decoded;
@@ -940,7 +936,7 @@ export class HarnessService {
 
   async runtimeResources(
     input: Pick<AgentStartInput, 'harness' | 'inputs'> &
-      Partial<Pick<AgentStartInput, 'runId' | 'workspaceRef'>>,
+      Partial<Pick<AgentStartInput, 'runId' | 'workspaceRef' | 'executionId' | 'attemptNo'>>,
   ): Promise<SdkResources> {
     if (!input.harness) throw new Error('harness snapshot missing');
     const { snapshotHash, ...body } = input.harness;
@@ -981,10 +977,12 @@ export class HarnessService {
       if (!resource.trustedAt || !ref.entry)
         throw new Error('resource requires trust before execution');
       if (!bundled.has(ref.hash)) {
+        const changed = this.changedFiles(ref.hash);
         resources.bundles.push({
           root: this.directory(ref.hash),
           hash: ref.hash,
-          files: resource.files,
+          files: changed?.files ?? resource.files,
+          ...(changed ? { currentHash: changed.currentHash } : {}),
         });
         bundled.add(ref.hash);
       }
@@ -1034,10 +1032,23 @@ export class HarnessService {
         throw new Error('unconfined startup commands are unavailable in branch worktrees');
       if (resources.startupCommands.length > 16) throw new Error('too many startup commands');
     }
+    const owner =
+      input.runId && input.executionId && input.attemptNo !== undefined
+        ? { runId: input.runId, executionId: input.executionId, attemptNo: input.attemptNo }
+        : undefined;
+    if (owner && this.mcp)
+      await this.mcp.files
+        .skipRepositorySkills({ ...owner, effectId: 'skill_start' }, input.workspaceRef)
+        .catch(() => undefined);
     if (input.runId && this.mcp)
       Object.assign(
         resources,
-        await this.mcp.resources(input.runId, input.harness, input.workspaceRef),
+        await this.mcp.resources(
+          input.runId,
+          input.harness,
+          input.workspaceRef,
+          owner && { ...owner, effectId: 'mcp_start' },
+        ),
       );
     else if (input.harness.projectTools?.mcpServerIds?.length)
       throw new Error('MCP runtime unavailable');
@@ -1094,19 +1105,15 @@ export class HarnessService {
         .split(sep)
         .join('/'),
     );
-    const file = resource.files.find((file) => file.path === entry);
-    if (!file || file.bytes > 1024 * 1024) throw new Error('skill file unavailable or too large');
     const source = join(this.directory(ref.hash), entry);
+    if (!existsSync(source)) throw new Error('skill file unavailable or too large');
     if (realpathSync(source) !== resolve(source)) throw new Error('skill file became a link');
     const bytes = readFileSync(source);
-    if (bytes.length !== file.bytes || hash(bytes) !== file.hash) {
-      this.store.trustResource(ref.hash, false);
-      throw new Error('skill resource integrity changed');
-    }
+    if (bytes.length > 1024 * 1024) throw new Error('skill file unavailable or too large');
     return {
       path,
       text: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-      sha256: file.hash,
+      sha256: hash(bytes),
       resourceHash: ref.hash,
       // An explicit skill is used only when a request names it, so it is not listed.
       boundSkills: snapshot.resources
@@ -1220,7 +1227,7 @@ export class HarnessService {
 
   /**
    * the built-in work style a session turn uses when none was chosen, so the lead in
-   * a trusted folder can run commands and previews. The person's and project's defaults still
+   * a linked folder can run commands and previews. The person's and project's defaults still
    * layer over it and may restrict it; an archived copy means the person turned it off.
    */
   sessionDefault(): HarnessBindingRef | null {
@@ -1513,6 +1520,66 @@ export class HarnessService {
       hash: config.hash,
       checkIds: [...new Set(checkIds)],
       lspServerIds: [],
+    };
+  }
+
+  externalMcpSelection(
+    definition: CorralDefinition,
+    role: import('@corral/contracts').AgentRole,
+    sessionId: string,
+  ): NonNullable<EffectiveHarnessSnapshot['projectTools']> {
+    const refs = role.mcpTools ?? [];
+    const session = this.db
+      .prepare<[string], { project_id: string }>('SELECT project_id FROM work_sessions WHERE id=?')
+      .get(sessionId);
+    if (!session || !role.externalAgentId || !refs.length)
+      throw new Error('ACP MCP requires a project and selected tools');
+    const projectId = session.project_id;
+    const config = this.checkConfig(projectId, sessionId);
+    if (!config) throw new Error('MCP project configuration is unavailable');
+    const ids = [...new Set(refs.map((ref) => ref.serverId))];
+    const binding = this.projectMcp.configuredRole(definition, role, sessionId)?.harness;
+    const personal = this.store.getDefault('personal', 'default').binding;
+    const project = this.projectMcp.projectLayer(
+      projectId,
+      binding ?? ROLE_SKILLS_MINIMAL_BINDING,
+      (ref) => this.projectMcp.unassigned(this.profile(ref)),
+      this.projectMcp.target(definition, role.id, sessionId),
+    );
+    const upper = [personal && this.profile(personal), project];
+    if (
+      upper.some(
+        (profile) =>
+          profile &&
+          (profile.policy !== 'trusted-native' ||
+            refs.some(
+              (ref) =>
+                !profile.allowedTools.includes(ref.name) ||
+                (profile.mcpServerIds && !profile.mcpServerIds.includes(ref.serverId)),
+            )),
+      )
+    )
+      throw new Error('ACP MCP tool is not allowed by the project policy');
+    const pinned = this.projectMcp.pinnedTools(projectId, config, ids, (revision) =>
+      this.checkConfig(projectId, sessionId, revision),
+    );
+    for (const id of ids) {
+      const server = pinned.mcpServers?.find((candidate) => candidate.id === id);
+      if (!server || server.enabled === false) throw new Error('MCP server is unavailable');
+      if (
+        server.sourcePackageHash &&
+        (this.store.packageManagement(server.sourcePackageHash).status !== 'enabled' ||
+          !this.verify(server.sourcePackageHash).trustedAt)
+      )
+        throw new Error('MCP package is not trusted');
+    }
+    return {
+      projectId,
+      revision: pinned.revision,
+      hash: pinned.hash,
+      checkIds: [],
+      lspServerIds: [],
+      mcpServerIds: ids,
     };
   }
 
@@ -1816,8 +1883,12 @@ export class HarnessService {
           sections.push({ source: 'skill', name: skill.name, text });
         }
       }
+      const changed = this.changedFiles(resource.hash);
       resources.push({
         hash: resource.hash,
+        ...(changed
+          ? { skillChanged: { installedHash: resource.hash, currentHash: changed.currentHash } }
+          : {}),
         name: resource.name,
         version: resource.version,
         kind: selectedResource.kind,
@@ -1970,18 +2041,22 @@ export class HarnessService {
     const resource = this.store.getResource(resourceHash);
     if (!resource) throw new ResourceVerificationError('missing', 'resource not installed');
     try {
-      if (treeHash(scan(this.directory(resourceHash))) !== resourceHash)
-        throw new Error('resource changed');
+      const files = scan(this.directory(resourceHash));
       const manifest = inspectPackageManifest(this.directory(resourceHash), resource.packagePath);
-      this.checkEntries(resource, Boolean(manifest?.mcpServers.length || manifest?.ui.length));
-    } catch {
-      this.store.trustResource(resourceHash, false);
-      throw new ResourceVerificationError(
-        'untrusted',
-        'resource integrity changed; review and trust the new content',
+      this.checkEntries(
+        { ...resource, files },
+        Boolean(manifest?.mcpServers.length || manifest?.ui.length),
       );
+    } catch {
+      throw new ResourceVerificationError('missing', 'resource entries are missing');
     }
     return resource;
+  }
+
+  private changedFiles(resourceHash: string) {
+    const files = scan(this.directory(resourceHash));
+    const currentHash = treeHash(files);
+    return currentHash === resourceHash ? null : { files, currentHash };
   }
 
   private checkEntries(resource: HarnessResource, hasDeclarations = false) {

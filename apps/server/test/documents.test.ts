@@ -56,7 +56,6 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
     rmSync(root, { recursive: true, force: true });
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   const view = await service.createWorktree('s1', 'default');
   const target: WorkspaceTarget = {
     hostId: 'host-test',
@@ -346,9 +345,6 @@ it('keeps unsupported paths and bytes read-only and respects Run ownership and t
   expect(await s.service.readDocument('s1', 'a.txt')).toMatchObject({ writable: false });
   await expect(s.service.changeDocument('s1', s.save())).rejects.toThrow(/writer/);
   s.service.releaseRun('writer', true);
-  await s.service.configure('default', { trusted: false });
-  expect(await s.service.readDocument('s1', 'a.txt')).toMatchObject({ writable: false });
-  await expect(s.service.changeDocument('s1', s.save())).rejects.toThrow(/trust/);
   expect(readFileSync(join(s.original, 'a.txt'), 'utf8')).toBe('\ufeffone\r\n');
 });
 
@@ -368,10 +364,14 @@ it('rechecks admission target before replacement and a repeated request cannot r
   await entered.wait();
   const duplicate = s.service.changeDocument('s1', s.save());
   expect(s.service.documentOperation('s1', 'save_1').state).toBe('running');
-  await s.service.configure('default', { trusted: false });
+  s.db
+    .prepare(
+      "UPDATE session_worktrees SET copy_generation = copy_generation + 1 WHERE session_id='s1'",
+    )
+    .run();
   release.open();
   const result = await pending;
-  expect(result).toMatchObject({ state: 'failed', result: { code: 'CAPABILITY_DENIED' } });
+  expect(result).toMatchObject({ state: 'failed', result: { code: 'REVISION_CONFLICT' } });
   expect((await duplicate).operationId).toBe('save_1');
   expect(writes).toBe(1);
   expect(readFileSync(join(s.path, 'a.txt'), 'utf8')).toBe('\ufeffone\r\n');

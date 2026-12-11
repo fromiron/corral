@@ -22,6 +22,7 @@ import {
   Clock3,
   FolderOpen,
   GitBranch,
+  GitPullRequest,
   Inbox,
   Info,
   Keyboard,
@@ -53,6 +54,7 @@ const SECTION_ICONS = {
   shortcuts: Keyboard,
   about: Info,
   workspace: FolderOpen,
+  'pull-requests': GitPullRequest,
   models: Bot,
   harness: Terminal,
   skills: BookOpen,
@@ -183,6 +185,8 @@ export function settingsSectionTitle(m: typeof enMessages, key: SettingsSection)
       return m.Schedules.section;
     case 'workspace':
       return m.Navigation.projectFolder;
+    case 'pull-requests':
+      return m.Navigation.pullRequests;
     case 'skills':
     case 'hooks':
     case 'mcp':

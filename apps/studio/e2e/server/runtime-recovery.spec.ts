@@ -1,7 +1,6 @@
-import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
+import { fauxAssistantMessage } from '@corral/server/testing';
 import { linearCorral } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { closePanel } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 /** A live single-agent Run that failed before its output, shown in its run info's recovery. */
@@ -62,101 +61,18 @@ async function failedRunRecovery(page: Page, corral: Harness) {
 
 test.describe('runtime continuation', () => {
   test.use({ live: true, codexLogin: true });
-  test('says why a Run whose kept text was released cannot continue from its checkpoint', async ({
+  test('offers no checkpoint to continue from once a failed Run has ended', async ({
     page,
     corral,
   }) => {
     const { recovery } = await failedRunRecovery(page, corral);
     await expect(recovery).toContainText(
-      "The Run's kept text was released when it ended, so it cannot continue from this checkpoint. Send a new request instead.",
+      'No verified runtime checkpoint. Send a new request to continue from the existing results.',
     );
+    await expect(
+      recovery.getByRole('button', { name: 'Start a new Run from checkpoint' }),
+    ).toHaveCount(0);
     await expect(recovery).not.toContainText('RuntimeRecovery.blockers');
-    expect(corral.errors).toEqual([]);
-  });
-
-  // The failed Run's checkpoint context is released with its other bodies when the Run ends
-  // (api-contract.md, 산출물 본문 수명), so the server answers `content_released` and keeps
-  // The checkpoint start stays blocked. Whether a stopped Run keeps what its runtime checkpoint
-  // needs is the product owner's decision; until then this journey cannot continue.
-  test.fixme('continues a failed Run after reload and preserves the source', async ({
-    page,
-    corral,
-  }) => {
-    const { started, recovery } = await failedRunRecovery(page, corral);
-    await expect(
-      recovery.getByRole('button', { name: 'Start a new Run from checkpoint' }).first(),
-    ).toBeEnabled();
-    corral.fake!.setResponses([
-      (context) => {
-        expect(JSON.stringify(context.messages)).toContain(
-          'Earlier messages are historical context only',
-        );
-        return fauxAssistantMessage(
-          [fauxToolCall('write_artifact', { text: 'Continued with preserved context.' })],
-          { stopReason: 'toolUse' },
-        );
-      },
-      (context) =>
-        fauxAssistantMessage(
-          [
-            fauxToolCall('submit_result', {
-              artifactVersionIds: [
-                [...JSON.stringify(context.messages).matchAll(/artv_[a-f0-9]{32}/g)].at(-1)?.[0] ??
-                  '',
-              ],
-            }),
-          ],
-          { stopReason: 'toolUse' },
-        ),
-    ]);
-    await recovery.getByRole('button', { name: 'Start a new Run from checkpoint' }).first().click();
-    await expect.poll(() => new URL(page.url()).searchParams.get('run')).not.toBe(started.runId);
-    await expect(page.getByTestId('run-monitor')).toContainText('Completed');
-    const source = await page.evaluate(
-      async (runId) => (await fetch(`/api/v1/runs/${runId}/runtime-checkpoints`)).json(),
-      started.runId,
-    );
-    expect(source[0].blockers).toContain('already_resumed');
-    await closePanel(page);
-    await page
-      .getByTestId('chat-timeline')
-      .getByRole('button', { name: 'Branch from this message' })
-      .first()
-      .click();
-    const branch = page.getByRole('dialog');
-    await expect(branch).toContainText('Continue with the captured context');
-    await page.setViewportSize({ width: 390, height: 844 });
-    expect(await branch.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await expect(
-      branch.getByRole('button', { name: 'Start a new conversation from here' }),
-    ).toBeInViewport();
-    await page.setViewportSize({ width: 1280, height: 800 });
-    corral.fake!.answerWith('A separate branch result.');
-    await branch.getByRole('button', { name: 'Start a new conversation from here' }).click();
-    await expect
-      .poll(() => new URL(page.url()).pathname)
-      .not.toBe(`/sessions/${started.sessionId}`);
-    await expect(page.getByTestId('run-monitor')).toContainText('Completed');
-    await page
-      .getByTestId('run-monitor')
-      .getByRole('button', { name: 'Run info', exact: true })
-      .click();
-    await expect(
-      page.getByTestId('run-monitor').getByRole('link', { name: 'Open the source Run' }),
-    ).toBeVisible();
-    await closePanel(page);
-    // The request's icon row shows on hover or focus.
-    const again = page
-      .getByTestId('chat-timeline')
-      .getByRole('button', { name: 'Run this request again' })
-      .first();
-    await again.hover({ force: true });
-    await again.click();
-    corral.fake!.answerWith('Original request branch.');
-    const priorSession = new URL(page.url()).pathname;
-    await page.getByRole('menuitem', { name: /With the current files/ }).click();
-    await expect.poll(() => new URL(page.url()).pathname).not.toBe(priorSession);
-    await expect(page.getByTestId('run-monitor')).toContainText('Completed');
     expect(corral.errors).toEqual([]);
   });
 });

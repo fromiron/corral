@@ -108,6 +108,7 @@ export const provider = (patch: Partial<ProviderAuthView>): ProviderAuthView => 
   endpointChanged: false,
   subscription: false,
   expiresAt: null,
+  signInFailed: false,
   login: null,
   source: null,
   permissionsOk: true,

@@ -249,7 +249,14 @@ async function mount(
    * Beside a session's conversation, which answers what the run waits on; `operable` says
    * whether that conversation can be operated (beside) or is covered (maximized, drawer).
    */
-  host?: { sessionId: string; respond: () => void; operable?: boolean },
+  host?: {
+    sessionId: string;
+    respond: () => void;
+    operable?: boolean;
+    /** The tab is over the conversation as its trace (the session's maximized run tab). */
+    trace?: boolean;
+    onOpenTrace?: () => void;
+  },
   /** A run that already recorded executions, read in a screen language. */
   recorded?: { projection: RunProjection; locale: 'en' | 'ko'; server?: boolean },
   /** The line a session puts above the header's own. */
@@ -306,16 +313,21 @@ async function mount(
   const navigations: { patch: RunDetailSearch; options: { replace?: boolean } | undefined }[] = [];
   let changeSearch: (patch: RunDetailSearch) => void = () => {};
   let changeOperable: (operable: boolean) => void = () => {};
+  let changeTrace: (trace: boolean) => void = () => {};
   function Screen() {
     const [selection, setSelection] = useState(search);
     const [operable, setOperable] = useState(host?.operable);
+    const [trace, setTrace] = useState(host?.trace ?? false);
     changeSearch = (patch) => setSelection((current) => ({ ...current, ...patch }));
     changeOperable = setOperable;
+    changeTrace = setTrace;
     return (
       <RunDetail
         runId={projection.runId}
         {...(request ? { request } : {})}
-        {...(host ? { embedded: true, sessionId: host.sessionId } : {})}
+        {...(host
+          ? { embedded: true, sessionId: host.sessionId, trace, onOpenTrace: host.onOpenTrace }
+          : {})}
         {...(operable !== undefined ? { conversationOperable: operable } : {})}
         {...(lead ? { lead } : {})}
         search={selection}
@@ -352,6 +364,8 @@ async function mount(
     navigate: (patch: RunDetailSearch) => act(async () => changeSearch(patch)),
     /** The session frame changes whether the conversation can be operated. */
     setOperable: (operable: boolean) => act(async () => changeOperable(operable)),
+    /** The session frame maximizes the run tab (the trace) or releases it. */
+    setTrace: (trace: boolean) => act(async () => changeTrace(trace)),
   };
 }
 
@@ -1808,7 +1822,7 @@ it('a forked run offers the comparison with its origin on the left', async () =>
   // Once on the screen: the line under the head, not again in Run info.
   const compare = [...container.querySelectorAll<HTMLElement>('[data-to="/compare"]')];
   expect(compare.map((link) => [link.textContent, link.dataset.search])).toEqual([
-    [messages.RunPage.compareOrigin, JSON.stringify({ a: 'run_origin', b: 'run_layout' })],
+    [messages.RunPage.compareOrigin, JSON.stringify({ runs: 'run_origin,run_layout' })],
   ]);
   expect(line?.contains(compare[0] ?? null)).toBe(true);
 });
@@ -1853,7 +1867,7 @@ it('a request run again says so where a fork would, and offers the comparison wi
     [...container.querySelectorAll<HTMLElement>('[data-to="/compare"]')].map(
       (link) => link.dataset.search,
     ),
-  ).toEqual([JSON.stringify({ a: 'run_origin', b: 'run_layout' })]);
+  ).toEqual([JSON.stringify({ runs: 'run_origin,run_layout' })]);
 });
 
 it('a removed Crew still displays its own snapshot definition', async () => {
@@ -1950,12 +1964,17 @@ it('primary views retain the graph when switching and keep the active view on a 
     await act(async () => button?.click());
   };
   expect(tabs().map((el) => el.textContent)).toEqual([
+    expect.stringContaining('Summary'),
     expect.stringContaining('Workflow'),
     expect.stringContaining('Graph'),
     expect.stringContaining('Timeline'),
     expect.stringContaining('Events 0'),
     expect.stringContaining('Results'),
   ]);
+  // The run's own page opens on its work flow; Summary is the trace's first view.
+  expect(tabs().find((el) => el.getAttribute('aria-selected') === 'true')?.textContent).toContain(
+    'Workflow',
+  );
   await tab('Graph');
   const graph = container.querySelector('[data-testid="layout"]');
   expect(graph).not.toBeNull();
@@ -3045,6 +3064,116 @@ it('does not take over Run info or a narrow page for a new decision', async () =
   expect(side(narrow.container)?.hidden).toBe(true);
 });
 
+it('says the run’s counts and states once while Run info is open beside the views', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
+  const { container, run } = await mount('inline_team', null, {});
+  const unobserved = { level: 'unobserved' } as const;
+  const observed = { level: 'observed' } as const;
+  Object.assign(fixture.services, {
+    workspaces: {
+      runEvidence: async (runId: string) => ({
+        runId,
+        levels: {
+          modelRequests: unobserved,
+          context: unobserved,
+          reasoning: unobserved,
+          tools: observed,
+          toolArgs: observed,
+          commands: unobserved,
+          fileWrites: observed,
+          fileReads: unobserved,
+        },
+        counts: { readsAtLeast: 0, commands: 0, failed: 0 },
+        reads: [],
+        commands: [],
+        retention: { tierB: 'kept', releasedAt: null },
+      }),
+    },
+  });
+  await act(async () => run.setState({ events: [] }));
+  const counts = () =>
+    container.querySelector('[data-run-view-row] [role="group"][aria-label="What this run did"]');
+  await vi.waitFor(() => expect(counts()?.textContent).toBe('Not observed'), { timeout: 10_000 });
+  await act(async () =>
+    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
+  );
+  for (const name of ['Files read', 'Commands'])
+    await act(async () =>
+      [...(side(container)?.querySelectorAll('button') ?? [])]
+        .find((el) => el.textContent === name)
+        ?.click(),
+    );
+  expect(counts()).toBeNull();
+  expect(container.textContent?.split('Not observed')).toHaveLength(2);
+  const stats = side(container)?.querySelector('[data-run-stats]');
+  expect(stats?.textContent).toContain('Model requests not observed');
+  expect(stats?.textContent).not.toContain('0 model requests');
+  await act(async () =>
+    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
+  );
+  expect(counts()?.textContent).toBe('Not observed');
+});
+
+it('keeps the failure count on the view row while Run info is open beside the views', async () => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
+  const { container, run } = await mount('inline_team', null, {});
+  const observed = { level: 'observed' } as const;
+  Object.assign(fixture.services, {
+    workspaces: {
+      runEvidence: async (runId: string) => ({
+        runId,
+        levels: {
+          modelRequests: observed,
+          context: observed,
+          reasoning: observed,
+          tools: observed,
+          toolArgs: observed,
+          commands: observed,
+          fileWrites: observed,
+          fileReads: observed,
+        },
+        counts: { readsAtLeast: 2, commands: 1, failed: 1 },
+        reads: [],
+        commands: [
+          {
+            operationId: 'op_1',
+            program: 'pnpm',
+            exitCode: 1,
+            durationMs: 1200,
+            changedFiles: 0,
+            executionId: 'exec_1',
+            effectId: null,
+          },
+        ],
+        retention: { tierB: 'kept', releasedAt: null },
+      }),
+    },
+  });
+  await act(async () => run.setState({ events: [] }));
+  const counts = () =>
+    container.querySelector('[data-run-view-row] [role="group"][aria-label="What this run did"]');
+  const whole = /^Read 2 · Commands 1 · Failed 1 · Model requests /;
+  await vi.waitFor(() => expect(counts()?.textContent).toMatch(whole), { timeout: 10_000 });
+  await act(async () =>
+    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
+  );
+  await act(async () =>
+    [...(side(container)?.querySelectorAll('button') ?? [])]
+      .find((el) => el.textContent === 'Commands')
+      ?.click(),
+  );
+  expect(side(container)?.textContent).toContain('pnpm · exit 1');
+  expect(counts()?.textContent).toBe('Failed 1');
+  expect(container.textContent?.split('Failed 1')).toHaveLength(2);
+  expect(container.querySelector('[data-run-view-row]')?.textContent).not.toContain(
+    'Model requests',
+  );
+  await act(async () =>
+    [...container.querySelectorAll('button')].find((el) => el.textContent === 'Run info')?.click(),
+  );
+  expect(counts()?.textContent).toMatch(whole);
+});
+
 const frames = (count = 2) =>
   act(async () => {
     for (let i = 0; i < count; i++)
@@ -3690,7 +3819,7 @@ describe('a run tab beside the conversation and over it', () => {
   const viewRow = (container: HTMLElement) =>
     container.querySelector<HTMLElement>('[data-run-view-row]');
 
-  it('has no head for a going run with nothing to answer or confirm, and opens Run info from the view row', async () => {
+  it('has no head for a going run with nothing to answer or confirm, and opens Run info from the snapshot’s first row', async () => {
     const { container, run, setOperable } = await mount(
       'inline_team',
       null,
@@ -3705,13 +3834,10 @@ describe('a run tab beside the conversation and over it', () => {
     expect(header(container)).toBeNull();
     expect(container.querySelector('[data-run-title]')).toBeNull();
     expect(container.querySelector('[data-testid="run-status"]')).toBeNull();
-    // Run info stands at the end of the view row, after the views.
+    // Beside the conversation the tab is the snapshot: no view row, Run info on its first row.
     const info = runInfo(container);
-    expect(info?.closest('[data-run-view-row]')).toBe(viewRow(container));
-    const views = viewRow(container)?.querySelector('[aria-label="Run views"]') as Node;
-    expect(
-      (views?.compareDocumentPosition(info as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    expect(viewRow(container)?.hidden).toBe(true);
+    expect(info?.closest('[data-run-snapshot-row]')).not.toBeNull();
     await act(async () =>
       run.setState({
         events: [
@@ -3733,8 +3859,161 @@ describe('a run tab beside the conversation and over it', () => {
       'Summarise the release',
     );
     expect(header(container)?.querySelector('[data-testid="run-status"]')).not.toBeNull();
-    // Run info stays where it was.
-    expect(runInfo(container)?.closest('[data-run-view-row]')).toBe(viewRow(container));
+    // Over the conversation Run info stands at the end of the view row, after the views.
+    const row = viewRow(container);
+    const over = runInfo(container);
+    expect(row?.hidden).toBe(false);
+    expect(over?.closest('[data-run-view-row]')).toBe(row);
+    const views = row?.querySelector('[aria-label="Run views"]') as Node;
+    expect(
+      (views?.compareDocumentPosition(over as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  const selectedView = (container: HTMLElement) =>
+    viewRow(container)?.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
+  const chooseView = (container: HTMLElement, name: string) =>
+    act(async () =>
+      [...(viewRow(container)?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])]
+        .find((tab) => tab.textContent?.includes(name))
+        ?.click(),
+    );
+
+  it('is a snapshot beside the conversation and a trace over it: Summary until a view is chosen, then that view', async () => {
+    const onOpenTrace = vi.fn();
+    const { container, setOperable, setTrace } = await mount(
+      'inline_team',
+      null,
+      {},
+      'Summarise the release',
+      false,
+      ['worker'],
+      undefined,
+      { ...beside(), onOpenTrace },
+    );
+    const snapshot = () => container.querySelector<HTMLElement>('[data-run-snapshot]');
+    expect(viewRow(container)?.hidden).toBe(true);
+    expect(snapshot()?.querySelector('[data-testid="run-summary"]')).not.toBeNull();
+    expect(snapshot()?.textContent).toContain(messages.RunSummary.noSteps);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="open-trace"]')?.click(),
+    );
+    expect(onOpenTrace).toHaveBeenCalledTimes(1);
+    await setOperable(false);
+    await setTrace(true);
+    expect(snapshot()).toBeNull();
+    expect(viewRow(container)?.hidden).toBe(false);
+    expect(selectedView(container)).toContain('Summary');
+    await chooseView(container, 'Graph');
+    await setTrace(false);
+    await setOperable(true);
+    expect(viewRow(container)?.hidden).toBe(true);
+    expect(snapshot()).not.toBeNull();
+    await setOperable(false);
+    await setTrace(true);
+    expect(selectedView(container)).toContain('Graph');
+  });
+
+  it('opens the existing comparison for the traced run and a selected finished run', async () => {
+    const host = beside();
+    const { container, setOperable, setTrace } = await mount(
+      'inline_team',
+      null,
+      {},
+      'Summarise the release',
+      false,
+      ['worker'],
+      undefined,
+      host,
+    );
+    const conversation = {
+      sessionId: host.sessionId,
+      projectId: 'project_trace',
+      title: 'Release notes',
+      entries: [
+        { runId: 'run_previous', intent: 'next', text: 'Earlier notes' },
+        { runId: 'run_running', intent: 'next', text: 'In progress' },
+      ],
+    };
+    const services = fixture.services as { transport: object; repository: object };
+    Object.assign(services.transport, {
+      listRuns: async () => [
+        {
+          runId: 'run_previous',
+          sessionId: host.sessionId,
+          status: 'succeeded',
+          startedAt: '2026-10-25T09:00:00.000Z',
+        },
+        {
+          runId: 'run_running',
+          sessionId: host.sessionId,
+          status: 'running',
+          startedAt: '2026-10-26T10:00:00.000Z',
+        },
+      ],
+    });
+    Object.assign(services.repository, {
+      getSession: async () => conversation,
+      listSessions: async () => [conversation],
+    });
+    const button = () =>
+      [...container.querySelectorAll('button')].find(
+        (item) => item.textContent?.trim() === messages.Compare.heading,
+      );
+    expect(button()).toBeUndefined();
+    await setOperable(false);
+    await setTrace(true);
+    expect(button()).toBeDefined();
+    routed.mockClear();
+    await act(async () => button()?.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const previous = options.find((item) => item.textContent?.includes('Earlier notes'));
+    expect(previous).toBeDefined();
+    expect(options.some((item) => item.textContent?.includes('In progress'))).toBe(false);
+    await act(async () => previous?.click());
+    expect(routed).toHaveBeenCalledExactlyOnceWith({
+      to: '/compare',
+      search: { runs: 'run_layout,run_previous' },
+    });
+  });
+
+  it('opens on Workflow over the conversation when the tab is not the trace (a drawer)', async () => {
+    const { container } = await mount(
+      'inline_team',
+      null,
+      {},
+      'Summarise the release',
+      false,
+      ['worker'],
+      undefined,
+      { ...beside(), operable: false },
+    );
+    expect(viewRow(container)?.hidden).toBe(false);
+    expect(selectedView(container)).toContain('Workflow');
+  });
+
+  it('shows the views beside the conversation while the address names a record, and keeps them once one is chosen there', async () => {
+    const { container, setOperable, setTrace } = await mount(
+      'inline_team',
+      null,
+      { event: 'evt_addressed' },
+      undefined,
+      false,
+      ['worker'],
+      undefined,
+      beside(),
+    );
+    expect(viewRow(container)?.hidden).toBe(false);
+    expect(selectedView(container)).toContain('Events');
+    await chooseView(container, 'Workflow');
+    expect(viewRow(container)?.hidden).toBe(false);
+    expect(selectedView(container)).toContain('Workflow');
+    // A visit to the trace gives the tab beside the conversation its snapshot back.
+    await setOperable(false);
+    await setTrace(true);
+    await setTrace(false);
+    await setOperable(true);
+    expect(viewRow(container)?.hidden).toBe(true);
   });
 
   it('keeps Run info at the end of the view row on the run page too', async () => {
@@ -4011,7 +4290,7 @@ describe('a run tab beside the conversation and over it', () => {
     expect(document.activeElement).toBe(container.querySelector('[data-run-title]'));
   });
 
-  it('gives the focus to the selected view tab when the head without a title loses its Respond', async () => {
+  it('gives the focus to Run info when the snapshot’s head loses its Respond', async () => {
     const other = document.createElement('h2');
     other.setAttribute('data-run-title', '');
     other.tabIndex = -1;
@@ -4035,9 +4314,7 @@ describe('a run tab beside the conversation and over it', () => {
     await waitFor(run, 0);
     await frames();
     expect(header(container)).toBeNull();
-    expect(document.activeElement).toBe(
-      container.querySelector('[aria-label="Run views"] [role="tab"][aria-selected="true"]'),
-    );
+    expect(document.activeElement).toBe(runInfo(container));
   });
 });
 

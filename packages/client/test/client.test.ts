@@ -450,8 +450,8 @@ describe('HTTP boundaries and replay', () => {
   });
 });
 
-describe('a held meeting chain', () => {
-  it('continues with the command it was given, and a refusal says why', async () => {
+describe('a meeting command', () => {
+  it('posts the request it was given, and a refusal says why', async () => {
     const requests: { path: string; method: string; body: unknown }[] = [];
     let refuse = false;
     const fetcher: typeof fetch = async (input, init) => {
@@ -470,18 +470,23 @@ describe('a held meeting chain', () => {
         : Response.json({ ok: true, outcome: 'started', roundId: 'round_9' });
     };
     const meetings = new MeetingsApi({ baseUrl: 'http://localhost', fetch: fetcher });
-    await expect(meetings.continueChain('session 1', { commandId: 'continue_1' })).resolves.toEqual(
-      { ok: true, outcome: 'started', roundId: 'round_9' },
-    );
+    const request = { kind: 'message', commandId: 'message_1', mode: 'mock', text: 'Go' } as const;
+    await expect(meetings.send('session 1', request)).resolves.toEqual({
+      ok: true,
+      outcome: 'started',
+      roundId: 'round_9',
+    });
     expect(requests.at(-1)).toEqual({
-      path: 'http://localhost/api/v1/sessions/session%201/meeting/continue',
+      path: 'http://localhost/api/v1/sessions/session%201/meeting/rounds',
       method: 'POST',
-      body: { commandId: 'continue_1' },
+      body: request,
     });
     refuse = true;
-    await expect(meetings.continueChain('session 1', { commandId: 'continue_1' })).resolves.toEqual(
-      { ok: false, error: 'busy', message: 'A reply is starting.' },
-    );
+    await expect(meetings.send('session 1', request)).resolves.toEqual({
+      ok: false,
+      error: 'busy',
+      message: 'A reply is starting.',
+    });
   });
 });
 

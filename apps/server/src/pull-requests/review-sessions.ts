@@ -58,7 +58,7 @@ type Refresh = {
   origin_json: string;
   result_json: string | null;
 };
-type Binding = { id: string; root_path: string; trusted: number };
+type Binding = { id: string; root_path: string };
 type Dependencies = {
   db: Db;
   sessions: SqliteCorralRepository;
@@ -95,11 +95,10 @@ export class PrReviewSessions {
   private binding(projectId: string) {
     const binding = this.deps.db
       .prepare<[string], Binding>(
-        'SELECT b.id,b.root_path,b.trusted FROM workspace_bindings b JOIN projects p ON b.project_id=p.id WHERE p.id=? AND p.deleted_at IS NULL AND p.archived_at IS NULL',
+        'SELECT b.id,b.root_path FROM workspace_bindings b JOIN projects p ON b.project_id=p.id WHERE p.id=? AND p.deleted_at IS NULL AND p.archived_at IS NULL',
       )
       .get(projectId);
     if (!binding) throw missing('Link a project folder first');
-    if (!binding.trusted) throw denied('Trust the project before opening a review copy');
     return binding;
   }
 
@@ -346,6 +345,7 @@ export class PrReviewSessions {
       ).run(projectId, id);
       return sessions.session(id)!;
     })();
+    await this.deps.files.setupNewCopy(id);
     return { session, created: prior ? !!prior.created : !pending };
   }
 
@@ -415,7 +415,7 @@ export class PrReviewSessions {
     const { db, files, sessions } = this.deps;
     const copy = files.copyOf(id);
     if (!copy) throw missing('The review copy is unavailable');
-    return files.withReviewCopy(id, async () => {
+    const refreshed = await files.withReviewCopy(id, async () => {
       const session = sessions.session(id);
       const previous = session?.reviewPrOrigin;
       if (!session || !previous) throw denied('Only review sessions can refresh a PR');
@@ -493,7 +493,6 @@ export class PrReviewSessions {
         db.prepare(
           'INSERT INTO pr_review_refresh_receipts(operation_id,session_id,source_generation,origin_json) VALUES(?,?,?,?)',
         ).run(operationId, id, generation, JSON.stringify(origin));
-      files.cancelPendingContent({ sessionId: id, generation });
       try {
         await git(
           copy.worktree,
@@ -544,5 +543,7 @@ export class PrReviewSessions {
       files.previewCandidates.invalidate(id);
       return refreshed;
     });
+    await files.setupNewCopy(id);
+    return refreshed;
   }
 }

@@ -98,6 +98,7 @@ export interface ModelCallView {
   modelCallId: string;
   executionId: string;
   contextSnapshotId: string;
+  observedContext?: { bytes: number; seq: number; at: string };
   profile: string;
   configRevision: number;
   directiveIds: string[];
@@ -106,6 +107,7 @@ export interface ModelCallView {
   usage: NormalizedUsage | null;
   rawUsage: Record<string, unknown> | null;
   certainty: 'reported' | 'estimated' | 'unknown' | null;
+  outputTiming?: EventPayload<'model.finished'>['outputTiming'];
   /** Committed response text, available after reconnect even without an output artifact. */
   responseRef?: string | null;
   /** Cut by an interrupt: the response is interrupted output, not an answer. */
@@ -141,6 +143,7 @@ export interface ToolCallView {
   name: string;
   status: 'requested' | 'blocked';
   phase?: 'allowed' | 'running' | 'finished' | 'failed';
+  completedSeq?: number;
   effectId?: string;
   reason: string | null;
   errorCode?: import('@corral/contracts').ErrorCode;
@@ -291,6 +294,7 @@ export function acceptsPreviewControl(
 }
 
 export interface RunProjection {
+  claimReportOffered?: true;
   recoveryOf?: EventPayload<'run.started'>['recoveryOf'];
   recovery?: EventPayload<'run.recovery_decided'>;
   /** When run.started and the terminal state change were recorded; null until then. */
@@ -590,6 +594,15 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         modelCallId,
         executionId,
         contextSnapshotId,
+        ...(event.payload.observedContextBytes
+          ? {
+              observedContext: {
+                bytes: event.payload.observedContextBytes,
+                seq: event.runSeq,
+                at: event.recordedAt,
+              },
+            }
+          : {}),
         profile,
         configRevision: event.payload.configRevision,
         ...(event.payload.reasoning ? { reasoning: event.payload.reasoning } : {}),
@@ -602,7 +615,11 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         responseRef: null,
       };
       const execution = p.executions[executionId];
-      const withCall = { ...p, modelCalls: { ...p.modelCalls, [modelCallId]: call } };
+      const withCall = {
+        ...p,
+        ...(event.payload.claimReportOffered ? { claimReportOffered: true as const } : {}),
+        modelCalls: { ...p.modelCalls, [modelCallId]: call },
+      };
       if (!execution) return withCall;
       return updateExecution(withCall, executionId, {
         modelCallIds: [...execution.modelCallIds, modelCallId],
@@ -626,6 +643,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         usage: event.payload.normalizedUsage,
         rawUsage: event.payload.rawUsage,
         certainty: event.payload.certainty,
+        ...(event.payload.outputTiming ? { outputTiming: event.payload.outputTiming } : {}),
         responseRef: event.payload.responseRef,
         ...(event.payload.interrupted ? { interrupted: true as const } : {}),
       });
@@ -746,6 +764,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           [call.toolCallId]: {
             ...call,
             phase: event.payload.error ? 'failed' : 'finished',
+            ...(call.name === 'report_claims' ? { completedSeq: event.runSeq } : {}),
             ...(call.name === 'read_file' && !event.payload.error && event.payload.meetingReadPath
               ? { readPath: event.payload.meetingReadPath }
               : {}),
@@ -849,13 +868,17 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
     case 'limit.reached':
       return { ...p, lastLimit: { runSeq: event.runSeq, ...event.payload } };
     case 'secret.injected': {
-      const approval = p.approvals[event.payload.requestId];
+      const { requestId } = event.payload;
+      const approval = requestId ? p.approvals[requestId] : undefined;
       if (!approval?.secretResponse) return p;
       return {
         ...p,
         approvals: {
           ...p.approvals,
-          [approval.approvalId]: { ...approval, secretResponse: event.payload },
+          [approval.approvalId]: {
+            ...approval,
+            secretResponse: { ...approval.secretResponse, injected: true },
+          },
         },
       };
     }

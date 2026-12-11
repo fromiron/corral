@@ -52,7 +52,6 @@ it('a setup command saved over HTTP runs in a new copy, runs again on request an
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const saved = await workspaces.configure('default', {
     setupCommand: 'echo set up here\ntouch ran.txt',
     setupRevision: 0,
@@ -141,7 +140,6 @@ it('while a setup runs a new request is refused before any model call; saved as 
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   await workspaces.configure('default', { setupCommand: 'sleep 2', setupRevision: 0 });
   const created = await repository.createSession({ projectId: 'default', title: 'Wait' });
   assert(created.ok);

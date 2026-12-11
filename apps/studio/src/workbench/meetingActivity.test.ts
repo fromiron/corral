@@ -1,6 +1,6 @@
 import { type MeetingView, SECRETARY_ID } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
-import { answerLabel, HOLD_LABEL, meetingLine, meetingRows } from './meetingActivity.ts';
+import { answerLabel, meetingLine, meetingRows } from './meetingActivity.ts';
 
 // The meeting's activity bar (workbench.md, the meeting's composer): what the closed line says
 // and which rows open below it, read from the meeting and from what is on screen.
@@ -42,37 +42,10 @@ const view = (rounds: Round[], change: Partial<MeetingView> = {}) =>
   }) as MeetingView;
 const nothing = { visible: new Set<string>(), open: false };
 const seeing = (...labels: string[]) => ({ visible: new Set(labels), open: false });
-const hold = { hold: { kind: 'chain' as const, after: 'r1' } };
 
 describe('the closed line', () => {
   it('says nothing in a meeting where nothing ran', () => {
     expect(meetingLine(view([]), nothing)).toBeNull();
-  });
-
-  it('a continue card out of view comes first; on screen, the card says it', () => {
-    const held = view([round('r1', [answer('p1', 'answered')])], hold);
-    expect(meetingLine(held, nothing)).toEqual({ kind: 'hold', waiting: 0 });
-    // The card is in view and nothing runs: the line is at rest.
-    expect(meetingLine(held, seeing(HOLD_LABEL))).toEqual({
-      kind: 'summary',
-      answered: 1,
-      failed: 0,
-    });
-  });
-
-  it('a hold with an answer still running: the card first, else who answers out of view', () => {
-    const held = view(
-      [round('r1', [answer('p1', 'answered'), answer('p2', 'running'), answer('p3', 'waiting')])],
-      hold,
-    );
-    expect(meetingLine(held, nothing)).toEqual({ kind: 'hold', waiting: 1 });
-    expect(meetingLine(held, seeing(HOLD_LABEL))).toEqual({
-      kind: 'answering',
-      participantId: 'p2',
-      runId: 'run_p2',
-      waiting: 1,
-      stopping: false,
-    });
   });
 
   it('an answer whose row is on screen is not named again', () => {
@@ -101,11 +74,6 @@ describe('the closed line', () => {
     const going = view([round('r1', [answer('p2', 'running'), answer('p3', 'waiting')])]);
     expect(meetingLine(going, { visible: new Set(), open: true })).toEqual({
       kind: 'busy',
-      waiting: 0,
-    });
-    // The card out of view is not a row: still said, without the waiting count.
-    expect(meetingLine({ ...going, ...hold }, { visible: new Set(), open: true })).toEqual({
-      kind: 'hold',
       waiting: 0,
     });
   });

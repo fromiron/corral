@@ -460,17 +460,16 @@ describe('role-selected skills at the Coordinator boundary', () => {
     );
     s.stop.open();
     await s.ended.wait();
-    const [settled] = await s.coordinator.runtimeCheckpoints(input.runId);
-    expect(settled?.blockers).toContain('content_released');
+    expect(await s.coordinator.runtimeCheckpoints(input.runId)).toEqual([]);
     const resumed = await s.coordinator.resumeRuntime({
       commandId: 'resume',
       sourceRunId: input.runId,
       checkpointId: saved!.checkpointId,
       manifestHash: saved!.manifestHash,
-      expectedSourceSeq: settled!.sourceSeq,
+      expectedSourceSeq: s.store.getRun(input.runId)!.projection.lastSeq,
     });
     expect(resumed.runId).toBeNull();
-    expect(resumed.receipt.error?.message).toContain('released');
+    expect(resumed.receipt.error?.code).toBe('CAPABILITY_DENIED');
     expect(s.store.listRuns()).toHaveLength(1);
   });
 
@@ -579,7 +578,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
     const deps = { models: fixtureModel(), runtimeRecovery: { confirm: async () => {} } };
     const source = setup(resolver, {
       ...deps,
-      permissionDefaults: () => ({ kind: 'worktree', project: 'accept_checks' }),
+      permissionDefaults: () => ({ project: 'accept_checks' }),
     });
     const result = source.start(definition, {
       mode: 'live',
@@ -638,7 +637,7 @@ describe('role-selected skills at the Coordinator boundary', () => {
     recovered.stop.open();
   });
 
-  it('reruns the original work style and accept_checks without inheriting newly trusted checks', async () => {
+  it('reruns the original work style and accept_checks', async () => {
     const effective = snapshot(['first']);
     effective.projectTools = {
       projectId: 'project',
@@ -647,7 +646,6 @@ describe('role-selected skills at the Coordinator boundary', () => {
       checkIds: ['check'],
       lspServerIds: [],
     };
-    const trusted = ['a'.repeat(64)];
     const s = setup(
       { resolve: () => effective },
       {
@@ -656,7 +654,6 @@ describe('role-selected skills at the Coordinator boundary', () => {
           execute: async () => {
             throw new Error('unexpected file tool');
           },
-          trustedCheckFingerprints: () => trusted,
         },
       },
     );
@@ -665,7 +662,6 @@ describe('role-selected skills at the Coordinator boundary', () => {
     await s.execution();
     s.stop.open();
     await s.ended.wait();
-    trusted.push('b'.repeat(64));
     const point = { sourceRunId: source.runId!, requestStart: true as const };
     const preview = s.coordinator.branchPreview(point);
     const branch = await s.coordinator.branchRun(
@@ -679,7 +675,6 @@ describe('role-selected skills at the Coordinator boundary', () => {
         permissionMode: 'accept_checks',
         permissionModeSource: 'request',
         harnesses: { writer_role: effective },
-        trustedCheckFingerprints: ['a'.repeat(64)],
       },
     });
   });

@@ -190,8 +190,8 @@ it('pins separate skill selections per role, creates only one immutable minimal 
   ]);
   expect(
     service.store.getProfile(minimal)?.allowedTools.toSorted(),
-    'When the broker vocabulary changes, add a new minimal-policy revision; do not edit revision 1.',
-  ).toEqual([...WorkerTool.options, 'read'].sort());
+    'If configurable broker tools change, preserve revision 1 and add a new policy revision.',
+  ).toEqual([...WorkerTool.options.filter((tool) => tool !== 'report_claims'), 'read'].sort());
   expect(service.store.getProfile(minimal)).toMatchObject({
     policy: 'strict',
     startupCommands: [],
@@ -393,10 +393,7 @@ it('one unusable library skill neither blocks a start nor enters the snapshot', 
   const retired = await install('retired', ['retired']);
   const off = await install('off', ['off']);
   const revoked = await install('revoked', ['revoked']);
-  writeFileSync(
-    join(root, 'data', 'resources', `sha256-${broken}`, 'skills/fragile/SKILL.md'),
-    'x',
-  );
+  rmSync(join(root, 'data', 'resources', `sha256-${broken}`, 'skills/fragile/SKILL.md'));
   service.archiveEntry({ ...refs.retired!, kind: 'skill' }, 0, true, 'archive-retired');
   await service.managePackage(off, 0, 'disabled', 'disable-off');
   service.trust(revoked, false);
@@ -414,11 +411,30 @@ it('one unusable library skill neither blocks a start nor enters the snapshot', 
   expect(service.store.getResource(retired)?.trustedAt).not.toBeNull();
 });
 
-it('an integrity mismatch revokes trust and still refuses a start for a picked skill', async () => {
+it('a pack whose files changed after install starts with its current files and records skillChanged; a revoked one stays refused', async () => {
   const hash = await install('tampered', ['tampered']);
   const role = { id: 'writer', skills: [refs.tampered!] };
-  expect(service.preview(role, 'default').snapshot).not.toBeNull();
-  writeFileSync(join(root, 'data', 'resources', `sha256-${hash}`, 'skills/tampered/SKILL.md'), 'x');
+  writeFileSync(
+    join(root, 'data', 'resources', `sha256-${hash}`, 'skills/tampered/SKILL.md'),
+    '---\nname: tampered\ndescription: Fixture skill.\n---\nchanged after install',
+  );
+  const snapshot = service.preview(role, 'default').snapshot!;
+  const ref = snapshot.resources.find((resource) => resource.skillName === 'tampered');
+  expect(ref).toMatchObject({ hash, skillChanged: { installedHash: hash } });
+  expect(ref?.skillChanged?.currentHash).toMatch(/^[a-f0-9]{64}$/);
+  expect(ref?.skillChanged?.currentHash).not.toBe(hash);
+  expect(service.store.getResource(hash)?.trustedAt).not.toBeNull();
+  const resources = await service.runtimeResources({
+    harness: snapshot,
+    inputs: [{ kind: 'run_input', name: 'brief', text: '/skill:tampered' }],
+  } as never);
+  expect(resources.skills.find((skill) => skill.name === 'tampered')?.content).toContain(
+    'changed after install',
+  );
+  expect(service.readSkill(snapshot, 'skills/tampered/SKILL.md')).toMatchObject({
+    text: expect.stringContaining('changed after install'),
+  });
+  service.trust(hash, false);
   expect(service.preview(role, 'default')).toEqual({
     snapshot: null,
     problem: {
@@ -427,7 +443,6 @@ it('an integrity mismatch revokes trust and still refuses a start for a picked s
       entries: [{ ...refs.tampered, reason: 'untrusted' }],
     },
   });
-  expect(service.store.getResource(hash)?.trustedAt).toBeNull();
 });
 
 it('two installed versions of a pack yield one entry per name and no refusal', async () => {

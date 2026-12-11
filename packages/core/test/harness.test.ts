@@ -1193,7 +1193,7 @@ describe('Coordinator harness boundary (H2)', () => {
       {
         toolCallId: call.toolCallId,
         attemptNo: 1,
-        basis: { kind: 'trust', mode: 'legacy', source: 'builtin' },
+        basis: { kind: 'trust', mode: 'auto', source: 'builtin' },
         target: { tool: 'mcp__docs__echo', kind: 'project_tool' },
         configRevision: 1,
       },
@@ -1227,7 +1227,7 @@ describe('Coordinator harness boundary (H2)', () => {
       calls.slice(0, 2).map((call) => ({
         toolCallId: call.toolCallId,
         attemptNo: 1,
-        basis: { kind: 'mode', mode: 'legacy', source: 'builtin' },
+        basis: { kind: 'mode', mode: 'auto', source: 'builtin' },
         target: { kind: 'execution', tool: 'codemode' },
       })),
     );
@@ -1385,7 +1385,7 @@ describe('Coordinator harness boundary (H2)', () => {
       }).receipt.error?.code,
     ).toBe('IDEMPOTENCY_CONFLICT');
   });
-  it('a selected LSP query uses the owned launch approval and cannot run without read permission', async () => {
+  it('a selected LSP query runs as saved and cannot run without read permission', async () => {
     const query = {
       serverId: 'typescript',
       path: 'source.ts',
@@ -1402,7 +1402,6 @@ describe('Coordinator harness boundary (H2)', () => {
       configRevision: 1,
       fingerprint: 'e'.repeat(64),
       tree: 'f'.repeat(40),
-      trusted: false,
     };
     const runLsp = vi.fn(
       async () =>
@@ -1461,27 +1460,8 @@ describe('Coordinator harness boundary (H2)', () => {
             .authorizeTool({ name: 'lsp_query', args: { ...query, serverId: 'unbound' } })
         ).ok,
       ).toBe(false);
-      const pending = s.host().executeTool(authorization.toolCallId);
-      await vi.waitFor(() =>
-        expect(s.events().some((event) => event.type === 'approval.requested')).toBe(true),
-      );
-      const approval = s.events().find((event) => event.type === 'approval.requested');
-      if (!approval) throw new Error('missing approval');
-      expect(approval.payload.tool?.purpose).toBe('lsp');
-      s.coordinator.submit({
-        schemaVersion: '0.1',
-        commandId: 'approve_lsp',
-        runId: s.input().runId,
-        type: 'resolve_approval',
-        expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
-          .controlRevision,
-        payload: {
-          approvalId: approval.payload.approvalId,
-          subjectVersionId: approval.payload.subjectVersionIds[0] ?? '',
-          decision: 'approve',
-        },
-      });
-      expect((await pending).ok).toBe(true);
+      expect((await s.host().executeTool(authorization.toolCallId)).ok).toBe(true);
+      expect(s.events().some((event) => event.type === 'approval.requested')).toBe(false);
       expect(runLsp).toHaveBeenCalledTimes(1);
       s.done.open();
     }
@@ -1495,7 +1475,6 @@ describe('Coordinator harness boundary (H2)', () => {
       configRevision: 1,
       fingerprint: 'e'.repeat(64),
       tree: 'f'.repeat(40),
-      trusted: false,
     };
     const held = new Gate();
     const runCheck = vi.fn(async () => {
@@ -1515,6 +1494,7 @@ describe('Coordinator harness boundary (H2)', () => {
       },
     };
     const s = setup(true, selected, {
+      permissionMode: 'accept_checks',
       files: {
         available: () => true,
         execute: async () => ({}),
@@ -1573,7 +1553,7 @@ describe('Coordinator harness boundary (H2)', () => {
     ).toMatchObject({ decision: 'reject', reason: 'timeout' });
     s.done.open();
   });
-  it('a registered check waits for an exact owned approval and executes only once', async () => {
+  it('a registered check without a worktree waits for an exact owned approval and executes only once; in the owned worktree it runs as saved', async () => {
     const plan: CheckPlan = {
       commandId: 'types',
       name: 'Types',
@@ -1582,7 +1562,6 @@ describe('Coordinator harness boundary (H2)', () => {
       configRevision: 1,
       fingerprint: 'e'.repeat(64),
       tree: 'f'.repeat(40),
-      trusted: false,
     };
     const runCheck = vi.fn<NonNullable<FileTools['runCheck']>>(
       async (input, _plan, _approved, _cancel, dispatch) => {
@@ -1611,7 +1590,6 @@ describe('Coordinator harness boundary (H2)', () => {
           durationMs: 1,
           startedAt: '2026-10-18T00:00:00.000Z',
           endedAt: '2026-10-18T00:00:01.000Z',
-          retainUntil: '2026-10-25T00:00:00.000Z',
           output: { text: 'ok', bytes: 2, hash: 'b'.repeat(64), truncated: false },
           stale: false,
         } as VerificationReport & { stale: boolean };
@@ -1631,12 +1609,12 @@ describe('Coordinator harness boundary (H2)', () => {
       },
     };
     let currentTree = plan.tree;
+    let lease: string | null = null;
     const s = setup(true, selected, {
       plans: true,
       permissionMode: 'accept_checks',
       files: {
-        ownedWorktree: () => 'copy_1',
-        trustedCheckFingerprints: () => [plan.fingerprint],
+        ownedWorktree: () => lease,
         available: () => true,
         execute: async () => ({}),
         planCheck: async () => plan,
@@ -1713,7 +1691,7 @@ describe('Coordinator harness boundary (H2)', () => {
     expect(() =>
       openRunArchive(exportRunArchive(s.store, s.input().runId, { privateTranscript: true })),
     ).not.toThrow();
-    plan.trusted = true;
+    lease = 'copy_1';
     const trusted = await s.host().invokeTool({ name: 'run_check', args: { commandId: 'types' } });
     expect(trusted.ok).toBe(true);
     expect(s.events()).toContainEqual(
@@ -1761,31 +1739,19 @@ describe('Coordinator harness boundary (H2)', () => {
       s.coordinator.getSnapshot(s.input().runId).projection.tasks[s.input().taskId]?.status,
     ).not.toBe('completed');
     plan.fingerprint = '9'.repeat(64);
-    const changed = s.host().invokeTool({ name: 'run_check', args: { commandId: 'types' } });
-    await vi.waitFor(() =>
-      expect(s.events().filter((e) => e.type === 'approval.requested')).toHaveLength(2),
+    const changed = await s.host().invokeTool({ name: 'run_check', args: { commandId: 'types' } });
+    expect(changed.ok).toBe(true);
+    expect(s.events().filter((e) => e.type === 'approval.requested')).toHaveLength(1);
+    expect(s.events()).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.authorized',
+        payload: expect.objectContaining({
+          toolCallId: changed.toolCallId,
+          fingerprint: plan.fingerprint,
+        }),
+      }),
     );
-    const second = s
-      .events()
-      .filter((e) => e.type === 'approval.requested')
-      .at(-1)!;
-    expect(second.payload.tool).toMatchObject({
-      fingerprint: plan.fingerprint,
-      targetTree: plan.tree,
-    });
-    s.coordinator.submit({
-      ...answer,
-      commandId: 'decline_changed',
-      expectedControlRevision: s.coordinator.getSnapshot(s.input().runId).projection
-        .controlRevision,
-      payload: {
-        decision: 'reject',
-        approvalId: second.payload.approvalId,
-        subjectVersionId: second.payload.subjectVersionIds[0]!,
-      },
-    });
-    expect((await changed).ok).toBe(false);
-    expect(runCheck).toHaveBeenCalledTimes(2);
+    expect(runCheck).toHaveBeenCalledTimes(3);
     s.done.open();
   });
 
@@ -1798,7 +1764,6 @@ describe('Coordinator harness boundary (H2)', () => {
       configRevision: 1,
       fingerprint: 'e'.repeat(64),
       tree: 'f'.repeat(40),
-      trusted: false,
     };
     const runCheck = vi.fn(async () => {
       throw new Error('must not execute');
@@ -1817,6 +1782,7 @@ describe('Coordinator harness boundary (H2)', () => {
       },
     };
     const s = setup(true, selected, {
+      permissionMode: 'accept_checks',
       files: {
         available: () => true,
         execute: async () => ({}),
@@ -2544,7 +2510,6 @@ it.each(['stale', 'cancel', 'timeout'] as const)(
       configRevision: 1,
       fingerprint: 'e'.repeat(64),
       tree: 'f'.repeat(40),
-      trusted: true,
     };
     const entered = new Gate(),
       release = new Gate();
@@ -2600,7 +2565,6 @@ it.each(['stale', 'cancel', 'timeout'] as const)(
               durationMs: 1,
               startedAt: '2026-10-18T00:00:00.000Z',
               endedAt: '2026-10-18T00:00:01.000Z',
-              retainUntil: '2026-10-25T00:00:00.000Z',
               output: { text: 'ok', bytes: 2, hash: 'b'.repeat(64), truncated: false },
               stale: false,
             };

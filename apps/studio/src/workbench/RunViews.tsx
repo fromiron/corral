@@ -30,8 +30,10 @@ export function RunViews({
   trailing,
   view,
   onViewChange,
+  cover,
 }: {
   runId?: string;
+  cover?: { row: ReactNode; body: ReactNode } | undefined;
   view?: string | undefined;
   onViewChange?: (id: string) => void;
   views: RunWorkspaceView[];
@@ -88,9 +90,18 @@ export function RunViews({
       onValueChange={(value) => choose(String(value))}
       className="flex h-full min-h-0 flex-col"
     >
+      {cover ? (
+        <div
+          data-run-snapshot-row=""
+          className="@container/run-views flex shrink-0 items-center gap-2 border-b border-border px-4 py-2"
+        >
+          {cover.row}
+        </div>
+      ) : null}
       <div
         data-run-view-row=""
-        className="@container/run-views flex shrink-0 items-center gap-2 border-b border-border px-4 py-2"
+        hidden={cover !== undefined}
+        className="@container/run-views flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 sm:px-4"
       >
         <TabsList aria-label={t('views')} className={tabStripList}>
           {views.map((view) => (
@@ -98,7 +109,7 @@ export function RunViews({
               key={view.id}
               value={view.id}
               label={view.label}
-              className={tabStripItem}
+              className={`${tabStripItem} @max-[25rem]/run-views:px-1`}
               // The view shown as chosen while reading is not a change of value; it still
               // leaves the document.
               {...(view.id === readingView ? { onClick: () => choose(view.id) } : {})}
@@ -106,7 +117,9 @@ export function RunViews({
             />
           ))}
         </TabsList>
-        {trailing ? <div className="ml-auto flex shrink-0 items-center">{trailing}</div> : null}
+        {trailing && !cover ? (
+          <div className="ml-auto flex shrink-0 items-center">{trailing}</div>
+        ) : null}
       </div>
       {views.map((view) => (
         <TabPanel
@@ -117,11 +130,20 @@ export function RunViews({
           className="min-h-0 flex-1 overflow-auto"
           data-run-workspace-view={view.id}
           // Spread only while reading: the panel's own prop replaces the tabs' visibility.
-          {...(readingView !== null ? { hidden: true } : {})}
+          {...(readingView !== null || cover ? { hidden: true } : {})}
         >
           {visited.has(view.id) ? view.render() : null}
         </TabPanel>
       ))}
+      {cover ? (
+        <div
+          data-run-snapshot=""
+          hidden={readingView !== null}
+          className="min-h-0 flex-1 overflow-auto"
+        >
+          {cover.body}
+        </div>
+      ) : null}
       {reading?.pane}
     </Tabs>
   );

@@ -50,7 +50,6 @@ async function setup() {
     rmSync(root, { recursive: true, force: true });
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   const copy = await service.createWorktree('s1', 'default');
   const target = {
     hostId: 'host',
@@ -127,11 +126,6 @@ it('rejects foreign or stale copy targets while preserving the existing read-onl
       target: { ...s.target, copyGeneration: s.target.copyGeneration + 1 },
     }),
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-  await s.service.configure('default', { trusted: false });
-  await expect(s.service.searchContents('s1', s.input)).resolves.toMatchObject({
-    target: s.target,
-    matches: [],
-  });
 });
 
 it('cancels pending work and reports bounded results and disk-read truncation', async () => {
@@ -153,7 +147,7 @@ it('cancels pending work and reports bounded results and disk-read truncation', 
   expect(bounded.scannedFiles).toBeLessThanOrEqual(8);
 });
 
-it('searches only the chosen direct folder with the same exclusions, refusing changed bindings and trust', async () => {
+it('searches only the chosen direct folder with the same exclusions, refusing changed bindings', async () => {
   const s = await setup();
   const target = { kind: 'project' as const, id: 'default', bindingId: s.target.bindingId };
   const request = { ...s.input, target };
@@ -188,11 +182,6 @@ it('searches only the chosen direct folder with the same exclusions, refusing ch
   await expect(
     s.service.searchContents('s_direct', { ...request, target: { ...target, id: 'foreign' } }),
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-  await s.service.configure('default', { trusted: false });
-  await expect(s.service.searchContents('s_direct', request)).rejects.toMatchObject({
-    code: 'CAPABILITY_DENIED',
-  });
-  await s.service.configure('default', { trusted: true });
   renameSync(s.original, s.original + '-moved');
   await expect(s.service.searchContents('s_direct', request)).rejects.toMatchObject({
     code: 'TARGET_NOT_FOUND',

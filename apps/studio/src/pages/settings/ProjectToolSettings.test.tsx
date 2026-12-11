@@ -196,7 +196,7 @@ it('opens no empty language server form, and adds a server from the dialog the l
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it("reads a tool's command when its row first opens, and keeps trust, edit and remove in the details", async () => {
+it("reads a tool's command when its row first opens, and keeps edit and remove in the details", async () => {
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
     fingerprint: 'f'.repeat(64),
@@ -215,7 +215,7 @@ it("reads a tool's command when its row first opens, and keeps trust, edit and r
   expect(inspectProjectTool).toHaveBeenCalledExactlyOnceWith('project', 'lsp', 'typescript');
   expect(row.textContent).toContain('typescript-language-server');
   expect(row.textContent).toContain('f'.repeat(64));
-  expect(reachable(row)).toEqual(['Harness.trustCheck', 'Harness.editTool', 'Harness.removeTool']);
+  expect(reachable(row)).toEqual(['Harness.editTool', 'Harness.removeTool']);
   await act(async () => toggle.click());
   await act(async () => toggle.click());
   expect(inspectProjectTool).toHaveBeenCalledOnce();

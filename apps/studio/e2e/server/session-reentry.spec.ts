@@ -6,6 +6,11 @@ test('sidebar reentry opens the conversation and search highlights its exact mes
   corral,
 }) => {
   await corral.open('/');
+  const changesRequests: string[] = [];
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (/^\/api\/v1\/sessions\/[^/]+\/changes$/.test(pathname)) changesRequests.push(pathname);
+  });
   const details = await openConversationDetails(page);
   await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Reentry fixture');
   await details.getByRole('button', { name: 'Start chat', exact: true }).click();
@@ -35,6 +40,10 @@ test('sidebar reentry opens the conversation and search highlights its exact mes
     })
     .click();
   await expect(page).toHaveURL(/panel=changes/);
+  const setup = page.getByText(
+    'Link a project source folder to give this conversation a worktree.',
+  );
+  await expect(setup).toBeVisible();
   await openProject(page);
   await page
     .getByTestId('app-sidebar')
@@ -44,6 +53,7 @@ test('sidebar reentry opens the conversation and search highlights its exact mes
   // The sidebar's link carries neither panel nor compose: the conversation comes back as it was
   // left, its Changes tab open beside it (features/session-panel.md 주소와 기억).
   await expect(page).toHaveURL(/[?&]panel=changes(?:&|$)/);
+  await expect(setup).toBeVisible();
   await page
     .getByRole('button', {
       name: 'The agent cannot read or change files. Set up a worktree.',
@@ -61,6 +71,7 @@ test('sidebar reentry opens the conversation and search highlights its exact mes
   await expect(selected).toHaveAttribute('aria-current', 'location');
   await expect(selected).toBeInViewport();
   expect(corral.server.coordinator.listRuns()).toEqual([]);
+  expect(changesRequests).toEqual([]);
   expect(corral.errors).toEqual([]);
 });
 

@@ -1,11 +1,12 @@
 import type { FileOperationView, VerificationResultView } from '@corral/client';
 import type { RunSessionStore } from '@corral/react';
-import { Button, fontWeights, useSize } from '@corral/react/components';
+import { Button, FileChangeRow, fontWeights, useSize } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useServices } from '../services.tsx';
+import { reviewSessionSearch } from './panels/routes.ts';
 
 type Loaded = {
   sessionId: string;
@@ -76,23 +77,38 @@ export function ExecutionEvidence({
             {t('evidenceFiles')}
           </h3>
           <ul className="flex flex-col gap-0.5">
-            {files.map((op) => (
-              <li key={op.id} className="flex items-baseline gap-2">
-                <Link
-                  to="/sessions/$sessionId/review"
-                  params={{ sessionId }}
-                  search={{ scope: 'run', runId, file: op.to_path ?? op.path }}
-                  className="min-w-0 truncate font-mono hover:underline"
-                >
-                  {op.to_path ? `${op.path} → ${op.to_path}` : op.path}
-                </Link>
-                {op.state === 'uncertain' ? (
-                  <span className="shrink-0 text-warning">{t('uncertainWrite')}</span>
-                ) : op.state !== 'applied' ? (
-                  <span className="shrink-0 text-muted-foreground">{op.state}</span>
-                ) : null}
-              </li>
-            ))}
+            {files.map((op) => {
+              const path = op.to_path ?? op.path;
+              return (
+                <li key={op.id} className="flex min-w-0 items-center gap-2">
+                  <FileChangeRow
+                    file={{
+                      path,
+                      status: 'modified',
+                      additions: null,
+                      deletions: null,
+                      binary: false,
+                      provenance: 'managed_agent',
+                    }}
+                    whole={false}
+                    data-review-file={path}
+                    className="w-auto min-w-0 flex-1"
+                    render={
+                      <Link
+                        to="/sessions/$sessionId"
+                        params={{ sessionId }}
+                        search={reviewSessionSearch({ scope: 'run', runId, file: path })}
+                      />
+                    }
+                  />
+                  {op.state === 'uncertain' ? (
+                    <span className="shrink-0 text-warning">{t('uncertainWrite')}</span>
+                  ) : op.state !== 'applied' ? (
+                    <span className="shrink-0 text-muted-foreground">{op.state}</span>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </div>
       ) : null}

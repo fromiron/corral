@@ -12,7 +12,7 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose();
 });
 
-it('returns explicit absence when a known live response is released before its HTTP read', async () => {
+it("keeps a run's response readable after it settles and after a newer success in its session", async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-artifact-read-lifetime-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const gate = new Gate();
@@ -46,6 +46,7 @@ it('returns explicit absence when a known live response is released before its H
     commandId: 'cmd_lifetime',
     definition: linearCorral(['writer']),
     mode: 'mock',
+    sessionId: 'session_lifetime',
   });
   if (!started.runId) throw new Error('fixture failed to start');
   const runId = started.runId;
@@ -60,16 +61,26 @@ it('returns explicit absence when a known live response is released before its H
   const address = `${server.url}/api/v1/runs/${runId}/artifact-versions/${responseRef}`;
   const available = await call(address);
   expect(available.status).toBe(200);
-  expect((await available.json()).text).toEqual(expect.any(String));
+  const { text } = await available.json();
+  expect(text).toEqual(expect.any(String));
 
-  // The UI discovered this reference while active; the server can settle before its fetch arrives.
   gate.open();
   const settled = await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
-  const released = await call(address);
-  expect(released.status).toBe(200);
-  expect(await released.json()).toEqual({ text: null, bodyAvailable: false });
+  const kept = await call(address);
+  expect(kept.status).toBe(200);
+  expect(await kept.json()).toEqual({ text });
+  const newer = server.coordinator.startRun({
+    schemaVersion: '0.1',
+    commandId: 'cmd_lifetime_newer',
+    definition: linearCorral(['writer']),
+    mode: 'mock',
+    sessionId: 'session_lifetime',
+  });
+  if (!newer.runId) throw new Error('fixture failed to start the newer run');
+  await waitForProjection(transport, newer.runId, (p) => p.status === 'succeeded');
+  expect(await (await call(address)).json()).toEqual({ text });
   const http = new HttpSseTransport({ baseUrl: server.url, fetch: call });
-  expect(await http.getArtifactText(runId, responseRef)).toBeNull();
+  expect(await http.getArtifactText(runId, responseRef)).toBe(text);
   const finalId = settled.output?.artifactVersionIds[0];
   if (!finalId) throw new Error('fixture produced no final result');
   expect(await http.getArtifactText(runId, finalId)).toEqual(expect.any(String));

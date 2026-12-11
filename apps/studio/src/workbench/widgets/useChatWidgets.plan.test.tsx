@@ -306,3 +306,47 @@ it('says another plan is loading rather than show the one before in its place', 
   await settle(() => seen?.plan.status.state === 'loading');
   expect(seen?.plan.status.state).toBe('loading');
 });
+
+it('counts a direct conversation’s changed files, and shows none where nothing was kept to compare', async () => {
+  const { ApiError } = await import('@corral/client');
+  fixture.archived = await projection('succeeded');
+  const worktree = vi.fn(async () => null);
+  const changes = vi.fn(async () => ({
+    from: 'a',
+    to: 'b',
+    unavailable: null,
+    files: [{ path: 'src/direct.ts', additions: 2, deletions: 1 }],
+  }));
+  fixture.services = {
+    ...services(runStore({})),
+    workspaces: { worktree, changes },
+  };
+  await mount(false);
+  await settle(() => seen?.changeFiles === 1);
+  expect(changes).toHaveBeenCalledWith('session_plan', { kind: 'run', runId: 'run_plan' });
+  expect(worktree).not.toHaveBeenCalled();
+  expect(seen?.changeFiles).toBe(1);
+  expect(seen?.changesLabel).toBe('fixed');
+  expect(seen?.chips).toContain('changes');
+
+  const noWorkspace = vi.fn(async () => ({
+    from: null,
+    to: null,
+    unavailable: 'no_workspace',
+    files: [],
+  }));
+  fixture.services = { ...services(runStore({})), workspaces: { worktree, changes: noWorkspace } };
+  await mount(false);
+  await settle(() => noWorkspace.mock.calls.length > 0 && seen?.changesLabel === null);
+  expect(seen?.chips).not.toContain('changes');
+
+  const absent = vi.fn(async () =>
+    Promise.reject(new ApiError(404, 'TARGET_NOT_FOUND', 'No worktree')),
+  );
+  fixture.services = { ...services(runStore({})), workspaces: { worktree, changes: absent } };
+  await mount(false);
+  await settle(() => absent.mock.calls.length > 0 && seen?.changesLabel === null);
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(seen?.changesLabel).toBeNull();
+  expect(seen?.chips).not.toContain('changes');
+});

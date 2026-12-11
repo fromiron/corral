@@ -1,4 +1,4 @@
-import { emptyProjection } from '@corral/core';
+import { emptyProjection, type RunProjection } from '@corral/core';
 import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import { expect, it } from 'vitest';
 import { SessionSearch } from '../src/session-search.ts';
@@ -138,6 +138,53 @@ it('does not rebuild released bodies while keeping current results and ordinary 
     expect(
       search.search({ query: 'ordinaryanswertoken', includeTranscript: true }).hits,
     ).toHaveLength(1);
+  } finally {
+    db.close();
+  }
+});
+
+it('stops indexing a model response that is not a result once its run settles, though the body stays', () => {
+  const { db, search } = transcriptFixture();
+  try {
+    const row = db.prepare("SELECT projection_json FROM runs WHERE id='run'").get() as {
+      projection_json: string;
+    };
+    const projection = JSON.parse(row.projection_json) as RunProjection;
+    projection.modelCalls.mc = {
+      modelCallId: 'mc',
+      responseRef: 'response_mc',
+    } as RunProjection['modelCalls'][string];
+    const save = (status: RunProjection['status']) => {
+      projection.status = status;
+      db.prepare("UPDATE runs SET status=?, last_seq=3, projection_json=? WHERE id='run'").run(
+        status,
+        JSON.stringify(projection),
+      );
+    };
+    save('running');
+    db.prepare('INSERT INTO artifact_texts VALUES (?,?,?)').run(
+      'run',
+      'response_mc',
+      'liveresponsetoken',
+    );
+    const event = { type: 'model.finished', runSeq: 3, payload: { responseRef: 'response_mc' } };
+    db.prepare('INSERT INTO run_events VALUES (?,?,?,?,?)').run(
+      'run',
+      3,
+      'event_mc',
+      event.type,
+      JSON.stringify(event),
+    );
+    expect(search.search({ query: 'liveresponsetoken', includeTranscript: true }).hits).toEqual([
+      expect.objectContaining({ runId: 'run', kind: 'response' }),
+    ]);
+    save('succeeded');
+    const store = new SqliteRunStore(db);
+    store.retainArtifactBodies('run', ['retired', 'current', 'response_mc']);
+    expect(store.getArtifactText('run', 'response_mc')).toBe('liveresponsetoken');
+    expect(search.search({ query: 'liveresponsetoken', includeTranscript: true }).hits).toEqual([]);
+    search.rebuild();
+    expect(search.search({ query: 'liveresponsetoken', includeTranscript: true }).hits).toEqual([]);
   } finally {
     db.close();
   }

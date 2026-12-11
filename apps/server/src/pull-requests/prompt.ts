@@ -15,9 +15,16 @@ export const PULL_REQUEST_SYSTEM_PROMPT = [
   '- title should be concise and specific',
   "- body must be markdown and include the heading '## Summary'",
   '- under Summary, provide short bullet points',
-  '- do not write a Testing or Decision section; those are added from recorded results',
+  '- do not write a Testing, Decision, Proof Brief or Corral evidence section; those are added from recorded results',
   '- never copy absolute local paths into the body; reviewers cannot open them',
 ].join('\n');
+
+const LIMITS = { commits: 12_000, diffStat: 12_000, diff: 40_000 } as const;
+
+export const promptInputCut = (input: PullRequestDraftInput) =>
+  input.commits.length > LIMITS.commits ||
+  input.diffStat.length > LIMITS.diffStat ||
+  input.diff.length > LIMITS.diff;
 
 export function pullRequestPrompt(input: PullRequestDraftInput): string {
   return [
@@ -25,13 +32,13 @@ export function pullRequestPrompt(input: PullRequestDraftInput): string {
     `Head branch: ${input.head}`,
     '',
     'Commits:',
-    limitSection(input.commits, 12_000),
+    limitSection(input.commits, LIMITS.commits),
     '',
     'Diff stat:',
-    limitSection(input.diffStat, 12_000),
+    limitSection(input.diffStat, LIMITS.diffStat),
     '',
     'Diff patch:',
-    limitSection(input.diff, 40_000),
+    limitSection(input.diff, LIMITS.diff),
     '',
     'Now write the title and body for these code changes.',
   ].join('\n');

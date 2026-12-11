@@ -198,7 +198,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
     workspaces
       .pullRequestDraft(
         sessionId,
-        { operationId: newId('pr_draft'), ...(base === into ? {} : { base }) },
+        { operationId: newId('pr_draft'), via: 'dialog', ...(base === into ? {} : { base }) },
         drafting.signal,
       )
       .then(
@@ -376,6 +376,7 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
         base: draft.base,
         repository: draft.repository,
         mergeBase: draft.mergeBase,
+        ...(draft.blockDigest ? { blockDigest: draft.blockDigest } : {}),
         ...(consent ? { proofImages: consent } : {}),
       });
     } catch (failure) {

@@ -12,20 +12,35 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { advisorRunSession } from '../../../../packages/react/src/stories/advisorRunFixture.ts';
 import { ExecutionContext, RunStatusCards } from './RunStatusCards.tsx';
 
-vi.mock('../services.tsx', () => ({ useServices: () => ({ mode: 'server', workspaces: null }) }));
+const fixture = vi.hoisted(() => ({ workspaces: null as Record<string, unknown> | null }));
+vi.mock('../services.tsx', () => ({
+  useServices: () => ({ mode: 'server', workspaces: fixture.workspaces }),
+}));
 vi.mock('./navigation.ts', () => ({ useSettingsNavigation: () => ({ link: () => ({}) }) }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
+  Link: ({
+    children,
+    to: _to,
+    params: _params,
+    search: _search,
+    ...rest
+  }: {
+    children: React.ReactNode;
+    to?: unknown;
+    params?: unknown;
+    search?: unknown;
+  }) => <span {...rest}>{children}</span>,
 }));
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of cleanup.splice(0)) await dispose();
   vi.unstubAllGlobals();
+  fixture.workspaces = null;
 });
 
 /** The cards as Run info shows them: rows of its one accordion, every row opened. */
-async function showOpen(session: RunSessionStore) {
+async function showOpen(session: RunSessionStore, sessionId: string | null = null) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -46,7 +61,7 @@ async function showOpen(session: RunSessionStore) {
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <Accordion type="multiple">
-          <RunStatusCards session={session} sessionId={null} executionId={null} />
+          <RunStatusCards session={session} sessionId={sessionId} executionId={null} />
         </Accordion>
       </IntlProvider>,
     ),
@@ -233,4 +248,39 @@ it('names the conversation’s Outrider by the one word in its context line', as
   const container = await showOpen(session);
   expect(container.textContent).toContain('Outrider');
   expect(container.textContent).not.toContain('Advisor');
+});
+
+it('counts a direct conversation’s changes although it has no worktree', async () => {
+  const worktree = vi.fn(async () => null);
+  const changes = vi.fn(async () => ({
+    from: 'a',
+    to: 'b',
+    unavailable: null,
+    files: [
+      {
+        path: 'src/direct.ts',
+        status: 'modified',
+        additions: 2,
+        deletions: 1,
+        binary: false,
+        provenance: 'external_observed',
+      },
+    ],
+  }));
+  fixture.workspaces = { worktree, changes };
+  const session = createRunSession({} as never);
+  session.setState({
+    runId: 'run_direct',
+    projection: { ...emptyProjection('run_direct'), status: 'succeeded' },
+    definition: linearCorral(['worker']),
+  });
+  const container = await showOpen(session, 'session_direct');
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  const tile = container.querySelector('[data-testid="status-changes"]');
+  expect(changes).toHaveBeenCalledWith('session_direct', { kind: 'run', runId: 'run_direct' });
+  expect(tile?.querySelector('[data-testid="run-change-summary"]')?.textContent).toBe(
+    '1 changed file · +2 −1',
+  );
+  expect(tile?.querySelector('[data-review-file="src/direct.ts"]')).not.toBeNull();
+  expect(tile?.textContent).not.toContain('No worktree');
 });

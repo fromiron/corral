@@ -37,12 +37,12 @@ test('the conversation keeps the permission chosen in the composer, starts with 
 }) => {
   await corral.open('/');
   await newConversation(page);
-  await expect(picker(page)).toContainText('Default policy');
+  await expect(picker(page)).toContainText('Auto');
   await picker(page).click();
   const checks = page
     .getByRole('option')
     .filter({ has: page.getByText('Accept edits & checks', { exact: true }) });
-  await expect(checks).toContainText('No trusted check or preview is registered');
+  await expect(checks).toContainText('No check or preview is registered');
   await checks.click();
   await requestBox(page).fill('Summarize the permission choice.');
   await page.reload();
@@ -59,9 +59,9 @@ test('the conversation keeps the permission chosen in the composer, starts with 
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
   await expect(picker(page)).toContainText('Accept edits & checks');
   await choose(page, 'Follow defaults');
-  await expect(picker(page)).toContainText('Default policy');
+  await expect(picker(page)).toContainText('Auto');
   await page.reload();
-  await expect(picker(page)).toContainText('Default policy');
+  await expect(picker(page)).toContainText('Auto');
 });
 
 test('the editor starts the saved revision with its selected permission mode', async ({

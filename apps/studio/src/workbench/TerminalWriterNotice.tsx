@@ -16,36 +16,24 @@ export const OpenTerminalContext = createContext<((terminalId: string) => void) 
 
 /**
  * An observed owner is guidance; the server still decides whether a request may start. A host
- * that shares the Paddock takes a request beside a running terminal (workbench.md 공유 개발 모드),
- * so there only a terminal whose end is unconfirmed is told.
+ * that shares the Paddock takes a request beside any terminal, unconfirmed ones included
+ * (workbench.md 공유 개발 모드), so the notice is only for a single-writer server.
  */
 export function TerminalWriterNotice({ sessionId }: { sessionId: string }) {
   const { terminals, mode, sharedDevelopment = false } = useServices();
-  return terminals && mode === 'server' ? (
-    <WriterNotice
-      sessionId={sessionId}
-      store={terminalStore(terminals)}
-      shared={sharedDevelopment}
-    />
+  return terminals && mode === 'server' && !sharedDevelopment ? (
+    <WriterNotice sessionId={sessionId} store={terminalStore(terminals)} />
   ) : null;
 }
 
-function WriterNotice({
-  sessionId,
-  store,
-  shared,
-}: {
-  sessionId: string;
-  store: TerminalStore;
-  shared: boolean;
-}) {
+function WriterNotice({ sessionId, store }: { sessionId: string; store: TerminalStore }) {
   const t = useTranslations('Terminals');
   const openTerminal = useContext(OpenTerminalContext);
   const terminal = useStore(store, (state) => {
     const terminals = state.sessions[sessionId]?.list?.terminals;
     return (
       terminals?.find((item) => item.state === 'uncertain') ??
-      (shared ? undefined : terminals?.find((item) => !['exited', 'failed'].includes(item.state)))
+      terminals?.find((item) => !['exited', 'failed'].includes(item.state))
     );
   });
   useEffect(() => {

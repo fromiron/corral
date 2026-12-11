@@ -63,7 +63,6 @@ async function fixture(page: Page, corral: Harness) {
   git('add', '.');
   git('commit', '-qm', 'Fixture');
   const binding = await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Layout fixture' });
   assert(created.ok);
   const sessionId = created.session.sessionId;

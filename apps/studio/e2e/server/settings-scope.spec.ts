@@ -5,7 +5,12 @@ test('project settings share an explicit empty state and keep their target on na
   corral,
 }) => {
   await corral.open('/settings?section=workspace');
-  for (const name of ['Folders & tools', 'MCP servers', 'Project default Harness']) {
+  for (const name of [
+    'Folders & tools',
+    'Pull requests',
+    'MCP servers',
+    'Project default Harness',
+  ]) {
     await page.getByTestId('settings-sidebar').getByRole('link', { name, exact: true }).click();
     const body = page.locator('.settings-layout');
     await expect(body.getByRole('heading', { name, exact: true })).toHaveCount(1);

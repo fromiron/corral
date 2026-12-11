@@ -1,6 +1,6 @@
-import { Button, Select } from '@corral/react/components';
+import { Button, cn, Kbd, Select, useShape } from '@corral/react/components';
 import { FolderOpen } from '@corral/react/icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../desktop/src/browser-bridge.ts';
 import type { CliPathReceipt } from '../../desktop/src/cli-path.ts';
@@ -55,6 +55,7 @@ interface DesktopBridge extends PreviewBridge {
   badge(count: number): Promise<void>;
   /** Menu commands by name; returns the unsubscribe function. */
   onCommand(callback: (id: string) => void): () => void;
+  onQuitShortcut?(callback: (hint: { state: 'down' | 'up' }) => void): () => void;
   /** The session panel's browser tab (features/browser-tab.md); absent in older shells. */
   browser?: BrowserBridge;
   editors?: EditorBridge;
@@ -85,6 +86,65 @@ export function ReopenWorkspaceButton() {
       </Button>
       {failed ? <p role="alert">{t('connectionFailed')}</p> : null}
     </>
+  );
+}
+
+const QUIT_HINT_LINGER_MS = 1200;
+let quitHintShown = false;
+let quitHintTimer: ReturnType<typeof setTimeout> | undefined;
+const quitHintListeners = new Set<() => void>();
+let stopQuitHint: (() => void) | null = null;
+
+function showQuitHint(next: boolean) {
+  if (next === quitHintShown) return;
+  quitHintShown = next;
+  for (const listener of quitHintListeners) listener();
+}
+
+function subscribeQuitHint(listener: () => void) {
+  quitHintListeners.add(listener);
+  if (quitHintListeners.size === 1)
+    stopQuitHint =
+      desktop?.onQuitShortcut?.((hint) => {
+        clearTimeout(quitHintTimer);
+        if (hint.state === 'down') showQuitHint(true);
+        else quitHintTimer = setTimeout(() => showQuitHint(false), QUIT_HINT_LINGER_MS);
+      }) ?? null;
+  return () => {
+    quitHintListeners.delete(listener);
+    if (quitHintListeners.size > 0) return;
+    clearTimeout(quitHintTimer);
+    stopQuitHint?.();
+    stopQuitHint = null;
+    quitHintShown = false;
+  };
+}
+
+const readQuitHint = () => quitHintShown;
+
+export function QuitHoldHint() {
+  const shown = useSyncExternalStore(subscribeQuitHint, readQuitHint, readQuitHint);
+  const t = useTranslations('Desktop');
+  const shape = useShape();
+  if (!shown) return null;
+  const mac = /Mac/.test(navigator.platform);
+  return (
+    <div
+      role="status"
+      className="pointer-events-none fixed inset-x-0 top-12 z-50 flex justify-center"
+    >
+      <p
+        className={cn(
+          'inline-flex items-center gap-2 bg-foreground px-3 py-2 text-background text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] shadow-lg',
+          shape.bg,
+        )}
+      >
+        {t.rich('quitHold', {
+          shortcut: mac ? '⌘Q' : 'Ctrl+Q',
+          key: (chunks) => <Kbd tone="inverse">{chunks}</Kbd>,
+        })}
+      </p>
+    </div>
   );
 }
 

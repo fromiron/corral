@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { canReadArtifactBody } from '@corral/core';
+import { type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import {
@@ -31,8 +32,14 @@ import {
   ToolCallGroup,
   type ToolCallLabels,
 } from './index.ts';
-import { ExternalTurns, type ReadSkillBody, RequestLine } from './RequestInputs.tsx';
+import {
+  ExternalTurns,
+  type ReadCheckpointContext,
+  type ReadSkillBody,
+  RequestLine,
+} from './RequestInputs.tsx';
 import { ReviewVersion } from './ReviewVersion.tsx';
+import { useReleasedWords } from './RunObservation.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { useToolBasis } from './ToolBasis.tsx';
 
@@ -48,11 +55,21 @@ export function ExecutionTranscript({
   compact = false,
   failureShown = false,
   readSkillBody,
+  readContext,
+  releasedAt = null,
+  onTimePoint,
+  callChanges,
+  onOpenCall,
 }: {
   session: RunSessionStore;
   executionId: string;
   onOpenArtifact?: (artifactVersionId: string) => void;
+  callChanges?: (toolCallId: string) => number;
+  onOpenCall?: (toolCallId: string) => void;
   readSkillBody?: ReadSkillBody;
+  readContext?: ReadCheckpointContext;
+  releasedAt?: string | null;
+  onTimePoint?: (seq: number) => void;
   /** Fold each model reply until the reader opens it. The full run page stays expanded. */
   compact?: boolean;
   /** The host already leads with why the execution failed; its end keeps only the outcome. */
@@ -82,6 +99,17 @@ export function ExecutionTranscript({
     [projection, executionId],
   );
   const labelOf = useAgentName(definition);
+  const released = useReleasedWords();
+  const current = useStore(session, (s) => s.projection);
+  const currentEvents = useStore(session, (s) => s.events);
+  const result = (ref: string) =>
+    !ref.startsWith('result_') || !onOpenArtifact
+      ? undefined
+      : releasedAt
+        ? released(releasedAt)
+        : canReadArtifactBody(current, ref, currentEvents)
+          ? null
+          : undefined;
   const criteria = useMemo(
     () => criteriaVersions(projection, definition),
     [projection, definition],
@@ -159,7 +187,9 @@ export function ExecutionTranscript({
           <ExecutionToolGroup
             key={`tools-${entry[0]?.seq}`}
             tools={entry}
+            result={result}
             {...(onOpenArtifact ? { onOpenArtifact } : {})}
+            {...(callChanges && onOpenCall ? { callChanges, onOpenCall } : {})}
           />
         ) : (
           <Entry
@@ -169,6 +199,9 @@ export function ExecutionTranscript({
             labelOf={labelOf}
             requests={requests}
             readSkillBody={readSkillBody}
+            readContext={readContext}
+            releasedAt={releasedAt}
+            onTimePoint={onTimePoint}
             {...(onOpenArtifact ? { onOpenArtifact } : {})}
             compact={compact}
             failureShown={failureShown}
@@ -255,18 +288,89 @@ function useToolLabels() {
 
 const unfinished = (tool: ToolEntry) => tool.status === 'requested' || tool.status === 'allowed';
 
+type ToolResultBody = { text: string } | 'loading' | 'kept' | 'gone';
+
+interface ToolGroupProps {
+  tools: ToolEntry[];
+  onOpenArtifact?: ((id: string) => void) | undefined;
+  /** Current owner state for unfinished calls; finished/error observations stay unchanged. */
+  activityState?: ActivityState | undefined;
+  ownBasis?: boolean;
+  result?: ((ref: string) => ReactNode | null | undefined) | undefined;
+  callChanges?: ((toolCallId: string) => number) | undefined;
+  onOpenCall?: ((toolCallId: string) => void) | undefined;
+  defaultOpenIds?: string[] | undefined;
+  body?: { of: (ref: string) => ToolResultBody; load: (ref: string) => void } | undefined;
+}
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 /** A recorded call as a kit tool call. */
-function useToolCalls(
-  tools: ToolEntry[],
-  onOpenArtifact: ((id: string) => void) | undefined,
-  activityState: ActivityState | undefined,
+function useToolCalls({
+  tools,
+  onOpenArtifact,
+  activityState,
   ownBasis = true,
-): ToolCall[] {
+  result,
+  callChanges,
+  onOpenCall,
+  body,
+}: ToolGroupProps): ToolCall[] {
   const t = useTranslations('Transcript');
+  const to = useTranslations('Observation');
+  const ta = useTranslations('Artifact');
   const basis = useToolBasis();
   return tools.map((tool) => {
-    const detailContent = ownBasis ? basis.detail(tool) : null;
+    const changed = onOpenCall ? (callChanges?.(tool.toolCallId) ?? 0) : 0;
+    const said = ownBasis ? basis.detail(tool) : null;
+    const detailContent =
+      changed && onOpenCall ? (
+        <>
+          {said}
+          <Button
+            variant="ghost"
+            onClick={() => onOpenCall(tool.toolCallId)}
+            className="justify-self-start"
+          >
+            {to('changed', { count: changed })}
+          </Button>
+        </>
+      ) : (
+        said
+      );
     const ended = tool.status === 'blocked' || tool.status === 'failed';
+    const kept = tool.resultRef ? result?.(tool.resultRef) : undefined;
+    const inline = tool.resultRef?.startsWith('result_') ? body?.of(tool.resultRef) : undefined;
+    const inlineResult =
+      typeof inline === 'object'
+        ? { result: parsed(inline.text) }
+        : inline === 'loading'
+          ? {
+              resultContent: (
+                <p role="status" className="text-caption text-muted-foreground">
+                  {ta('loading')}
+                </p>
+              ),
+            }
+          : inline === 'kept' && body
+            ? {
+                resultContent: (
+                  <Button
+                    variant="ghost"
+                    onClick={() => body.load(tool.resultRef as string)}
+                    className="font-mono"
+                  >
+                    {tool.resultRef}
+                  </Button>
+                ),
+              }
+            : null;
     const declined = tool.status === 'blocked' && tool.detail === 'approval_declined';
     return {
       id: tool.toolCallId,
@@ -286,10 +390,12 @@ function useToolCalls(
       args: tool.args,
       ...(detailContent ? { detailContent } : {}),
       ...(ended ? { error: basis.saysWhy(tool) ? null : t('toolReason.other') } : {}),
-      ...(tool.resultRef
-        ? {
-            resultContent:
-              tool.resultRef.startsWith('artv_') && onOpenArtifact ? (
+      ...(inlineResult ??
+        (tool.resultRef
+          ? {
+              resultContent: kept ? (
+                <p className="text-caption text-muted-foreground">{kept}</p>
+              ) : (tool.resultRef.startsWith('artv_') || kept === null) && onOpenArtifact ? (
                 <Button
                   variant="ghost"
                   onClick={() => onOpenArtifact(tool.resultRef as string)}
@@ -300,31 +406,30 @@ function useToolCalls(
               ) : (
                 <code className="font-mono text-caption">{tool.resultRef}</code>
               ),
-          }
-        : {}),
+            }
+          : {})),
     };
   });
 }
 
-export function ExecutionToolGroup({
-  tools,
-  onOpenArtifact,
-  activityState,
-  ownBasis = true,
-}: {
-  tools: ToolEntry[];
-  onOpenArtifact?: (id: string) => void;
-  /** Current owner state for unfinished calls; finished/error observations stay unchanged. */
-  activityState?: ActivityState;
-  ownBasis?: boolean;
-}) {
+export function ExecutionToolGroup(props: ToolGroupProps) {
+  const { tools, activityState, defaultOpenIds, body } = props;
   const labels = useToolLabels();
-  const calls = useToolCalls(tools, onOpenArtifact, activityState, ownBasis);
+  const calls = useToolCalls(props);
   return (
     <ToolCallGroup
       calls={calls}
       labels={labels}
       label={activityState && tools.some(unfinished) ? activityState.label : undefined}
+      {...(defaultOpenIds ? { defaultOpenIds } : {})}
+      {...(body
+        ? {
+            onCallOpenChange: (id: string, open: boolean) => {
+              const ref = open ? tools.find((tool) => tool.toolCallId === id)?.resultRef : null;
+              if (ref?.startsWith('result_') && body.of(ref) === 'kept') body.load(ref);
+            },
+          }
+        : {})}
     />
   );
 }
@@ -335,6 +440,9 @@ function Entry({
   labelOf,
   requests,
   readSkillBody,
+  readContext,
+  releasedAt,
+  onTimePoint,
   onOpenArtifact,
   compact = false,
   failureShown = false,
@@ -344,6 +452,9 @@ function Entry({
   labelOf: (nodeId: string) => string;
   requests: Map<string, RequestInputs>;
   readSkillBody?: ReadSkillBody | undefined;
+  readContext?: ReadCheckpointContext | undefined;
+  releasedAt: string | null;
+  onTimePoint?: ((seq: number) => void) | undefined;
   onOpenArtifact?: (id: string) => void;
   compact?: boolean;
   failureShown?: boolean;
@@ -382,20 +493,21 @@ function Entry({
           live={live}
           onOpenArtifact={onOpenArtifact}
           readSkillBody={readSkillBody}
+          readContext={readContext}
+          releasedAt={releasedAt}
+          onTimePoint={onTimePoint ? () => onTimePoint(entry.seq) : undefined}
         />
       );
     case 'reply': {
       const body = (
         <ChatMessage from="assistant">
-          {entry.bodyReleased ? (
-            <p className="text-muted-foreground">{t('retiredBody')}</p>
-          ) : entry.text ? (
+          {entry.text ? (
             <SafeMarkdown text={entry.text} />
           ) : (
             <p className="text-muted-foreground">{t(entry.live ? 'waiting' : 'emptyReply')}</p>
           )}
           {entry.live ? <p className="text-muted-foreground">{t('streaming')}</p> : null}
-          {entry.broken && !entry.bodyReleased ? <p className="text-warning">{t('gap')}</p> : null}
+          {entry.broken ? <p className="text-warning">{t('gap')}</p> : null}
         </ChatMessage>
       );
       if (!compact) return body;

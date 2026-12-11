@@ -604,7 +604,6 @@ async function commandSession(page: Page, corral: Harness) {
   const folder = await openFolderSettings(page);
   await folder.getByLabel('Path on this computer').fill(original);
   await folder.getByRole('button', { name: 'Link folder' }).click();
-  await folder.getByRole('switch', { name: /Trust this repository/ }).click();
   await closeSettings(page);
   await newConversation(page);
   const sessionId = new URL(page.url()).pathname.split('/')[2] as string;

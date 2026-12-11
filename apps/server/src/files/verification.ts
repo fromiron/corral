@@ -10,14 +10,20 @@ import {
   VerificationReport,
 } from '@corral/contracts';
 import { type ToolCancellation, ToolExecutionError, ToolRefusal } from '@corral/core';
-import { HostProcessCapacityError, spawnOwnedProcess } from '../processes/owned-process.ts';
+import {
+  HostProcessCapacityError,
+  spawnBackgroundProcess,
+  spawnOwnedProcess,
+} from '../processes/owned-process.ts';
 import { checkNamespaceGone, isolatedCheckLaunch } from './check-isolation.ts';
 import { CheckOutput } from './check-output.ts';
+import { backgroundLaunch } from './check-priority.ts';
 import { checkGitEnvironment, git, gitText } from './git.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
 
 export interface VerificationInput {
   isolation?: 'linux-bwrap';
+  priority?: 'background';
   verificationId: string;
   owner: VerificationOwner;
   sessionId: string;
@@ -59,11 +65,16 @@ export class VerificationRunner {
   constructor(options: {
     clock: Clock;
     timers: Scheduler;
+    slots?: 'background';
     spawn?: (...args: Parameters<typeof spawn>) => ChildProcess;
   }) {
     this.clock = options.clock;
     this.timers = options.timers;
-    this.spawn = options.spawn ?? (spawnOwnedProcess as typeof spawn);
+    this.spawn =
+      options.spawn ??
+      ((options.slots === 'background'
+        ? spawnBackgroundProcess
+        : spawnOwnedProcess) as typeof spawn);
   }
 
   async run(
@@ -95,7 +106,6 @@ export class VerificationRunner {
       durationMs: 0,
       startedAt,
       endedAt: null,
-      retainUntil: new Date(Date.parse(startedAt) + 7 * 86400000).toISOString(),
       output: { text: '', bytes: 0, hash: '0'.repeat(64), truncated: false },
     });
     update(report);
@@ -130,9 +140,13 @@ export class VerificationRunner {
       }
       if (cancellation.aborted) report = { ...report, state: 'cancelled' };
       else {
-        const launch = input.isolation
+        const direct = input.isolation
           ? await isolatedCheckLaunch(directory, executable, command.argv.slice(1))
           : { executable, args: command.argv.slice(1) };
+        const launch =
+          input.priority === 'background'
+            ? backgroundLaunch(direct.executable, direct.args)
+            : direct;
         await input.beforeDispatch?.();
         if (cancellation.aborted)
           throw new ToolRefusal('TARGET_TERMINAL', 'Verification was cancelled.');

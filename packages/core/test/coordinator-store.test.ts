@@ -106,6 +106,9 @@ class FailingStore implements RunStore {
     this.inner.putArtifactText(runId, id, text);
   retainArtifactBodies: RunStore['retainArtifactBodies'] = (id, retained) =>
     this.inner.retainArtifactBodies(id, retained);
+  retainedArtifactBodies: RunStore['retainedArtifactBodies'] = (id) =>
+    this.inner.retainedArtifactBodies(id);
+  listTierBBodies: RunStore['listTierBBodies'] = (id) => this.inner.listTierBBodies(id);
   putConversationTurn: RunStore['putConversationTurn'] = (id, turn) =>
     this.inner.putConversationTurn(id, turn);
   getConversationTurn: RunStore['getConversationTurn'] = (id) => this.inner.getConversationTurn(id);

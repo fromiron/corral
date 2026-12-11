@@ -33,7 +33,7 @@ function fixture() {
   let now = '2026-10-19T08:00:00.000Z',
     counter = 0;
   let permission: ResolvedPermissionMode = { mode: 'auto', source: 'builtin' };
-  let refusal: 'folder_untrusted' | 'project_missing' | null = null;
+  let refusal: 'folder_unavailable' | 'project_missing' | null = null;
   let pause: Gate | undefined;
   let busy = false;
   const active = new Set<string>();
@@ -299,7 +299,7 @@ it.each(['with_run', 'before_run'] as const)(
   },
 );
 
-it.each(['folder_untrusted', 'project_missing'] as const)(
+it.each(['folder_unavailable', 'project_missing'] as const)(
   'retains a blocked history only when the target becomes %s',
   async (reason) => {
     const s = fixture(),

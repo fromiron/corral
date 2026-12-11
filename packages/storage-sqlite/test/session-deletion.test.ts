@@ -75,8 +75,8 @@ async function seed() {
   ).run(now);
   db.prepare(
     `INSERT INTO workspace_bindings
-       (id, project_id, root_path, is_git, trusted, verify_json, created_at, updated_at)
-     VALUES ('bind_1', 'default', '/tmp/keep-repo', 1, 1, '[]', ?, ?)`,
+       (id, project_id, root_path, is_git, verify_json, created_at, updated_at)
+     VALUES ('bind_1', 'default', '/tmp/keep-repo', 1, '[]', ?, ?)`,
   ).run(now, now);
   addRun(runs, 'run_alpha', alpha.sessionId, 'succeeded');
   addRun(runs, 'run_beta', beta.sessionId, 'succeeded');
@@ -118,6 +118,28 @@ async function seed() {
     ).run(runId, `effect_media_${mark}`, `hash_${mark}`);
     db.prepare('INSERT INTO conversation_turns VALUES (?, ?)').run(runId, '{"answer":"x"}');
     db.prepare('INSERT INTO artifact_body_retention VALUES (?, ?)').run(runId, '[]');
+    db.prepare("INSERT INTO run_tool_args VALUES (?, 'tool', '{}', 0)").run(runId);
+    db.prepare(
+      "INSERT INTO run_file_reads (run_id, tool_call_id, path, content_hash, level) VALUES (?, 'tool', 'a.txt', 'h', 'observed')",
+    ).run(runId);
+    db.prepare(
+      'INSERT INTO run_observations (run_id, session_id, levels_json, tier_b_bytes, recorded_at) VALUES (?, ?, ?, 10, ?)',
+    ).run(runId, sessionId, '{}', now);
+    db.prepare('INSERT INTO session_evidence_bytes VALUES (?, 10, ?)').run(sessionId, now);
+    db.prepare(
+      "INSERT INTO evidence_releases VALUES (?, ?, ?, '[]', 10, ?, 'evidence_budget')",
+    ).run(`release_${mark}`, sessionId, runId, now);
+    db.prepare(
+      `INSERT INTO background_checks
+         (id, session_id, run_id, tree, command_id, config_revision, state, enqueued_at, updated_at)
+       VALUES (?, ?, ?, 'tree', 'check', 1, 'waiting', ?, ?)`,
+    ).run(`background_${mark}`, sessionId, runId, now, now);
+    db.prepare(
+      "INSERT INTO comparison_commands (command_id, parent_session_id, request_hash) VALUES (?, ?, 'hash')",
+    ).run(`compare_${mark}`, sessionId);
+    db.prepare(
+      'INSERT INTO comparison_members VALUES (?, 1, \'model\', ?, \'{"code":"CAPABILITY_DENIED"}\')',
+    ).run(`compare_${mark}`, sessionId);
     db.prepare('INSERT INTO execution_views VALUES (?, ?, ?)').run(runId, `exec_${mark}`, now);
     db.prepare(
       `INSERT INTO commands
@@ -321,6 +343,11 @@ it('removes one session’s rows and leaves the other session, its runs and the 
     ['conversation_turns', 'run_id'],
     ['commands', 'run_id'],
     ['execution_views', 'run_id'],
+    ['run_tool_args', 'run_id'],
+    ['run_file_reads', 'run_id'],
+    ['run_observations', 'run_id'],
+    ['evidence_releases', 'run_id'],
+    ['background_checks', 'run_id'],
   ] as const) {
     expect(count(db, `SELECT COUNT(*) AS n FROM ${table} WHERE ${column}=?`, 'run_alpha')).toBe(0);
     expect(count(db, `SELECT COUNT(*) AS n FROM ${table} WHERE ${column}=?`, 'run_beta')).toBe(1);
@@ -343,6 +370,10 @@ it('removes one session’s rows and leaves the other session, its runs and the 
     'command_operations',
     'workspace_access',
     'candidate_worktrees',
+    'session_evidence_bytes',
+    'evidence_releases',
+    'background_checks',
+    'comparison_members',
   ]) {
     expect(
       count(db, `SELECT COUNT(*) AS n FROM ${table} WHERE session_id=?`, alpha.sessionId),

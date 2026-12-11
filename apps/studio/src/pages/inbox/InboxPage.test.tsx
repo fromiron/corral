@@ -111,7 +111,7 @@ const item = (
 });
 const decisionA = item('decision', 's_a', 'Fix login', { runId: 'run_a' });
 const decisionB = item('decision', 's_b', 'Ship it', { runId: 'run_b' });
-const queuedC = item('queued', 's_c', 'Write docs', { detail: 'Private request body' });
+const terminalC = item('uncertain_terminal', 's_c', 'Write docs', { terminalId: 'pty_c' });
 const writesD = item('uncertain_write', 's_d', 'Tidy tests', { detail: '3' });
 
 const runSummary = (runId: string, sessionId: string, startedAt: string): RunSummary => ({
@@ -297,13 +297,13 @@ it('shows each group as a titled list of project, session and run number, never 
       runSummary('run_old', 's_a', '2026-11-10T00:00:00Z'),
       runSummary('run_a', 's_a', '2026-11-10T01:00:00Z'),
     ],
-    inbox: async (projectId) => (projectId === 'alpha' ? [decisionA] : [queuedC]),
+    inbox: async (projectId) => (projectId === 'alpha' ? [decisionA] : [terminalC]),
   });
   const lists = [...container.querySelectorAll<HTMLElement>('[role="list"]')];
   const name = (list: HTMLElement) =>
     document.getElementById(list.getAttribute('aria-labelledby') ?? '')?.textContent;
   // The first group is named by the state it holds.
-  expect(lists.map(name)).toEqual(['Waiting for you', 'Queued requests']);
+  expect(lists.map(name)).toEqual(['Waiting for you']);
   expect(lists[0]?.textContent).toContain('Fix login');
   // The group already says a response is waiting: a decision's row names only its run.
   const decision = lists[0]?.querySelector('[role="listitem"]');
@@ -313,11 +313,13 @@ it('shows each group as a titled list of project, session and run number, never 
   );
   expect(lists[0]?.textContent).not.toContain('Response needed');
   expect(lists[0]?.textContent).toContain('Alpha');
-  // The group names a queued request, so its row adds no line of its own.
-  expect(lists[1]?.textContent).toContain('Write docs');
-  expect(lists[1]?.querySelector('[data-slot="card-description"]')).toBeNull();
-  expect(lists[1]?.textContent).toContain('Beta');
-  expect(container.textContent).not.toContain('Private request body');
+  // The one group holds every item; a terminal's row names its kind.
+  const terminal = lists[0]?.querySelectorAll('[role="listitem"]')[1];
+  expect(terminal?.textContent).toContain('Write docs');
+  expect(terminal?.querySelector('[data-slot="card-description"]')?.textContent).toBe(
+    'Terminal exit needs checking',
+  );
+  expect(terminal?.textContent).toContain('Beta');
   // Rows open no run stores or subscriptions.
   expect(services.runFor).not.toHaveBeenCalled();
   expect(services.retainRun).not.toHaveBeenCalled();
@@ -336,12 +338,14 @@ it('names a decision whose run number is not known by its session alone, never b
 });
 
 it('names the project on each row only when the list spans more than one', async () => {
-  const one = await mount({ inbox: async () => [decisionA, queuedC] });
+  const one = await mount({ inbox: async () => [decisionA, terminalC] });
   expect(one.container.querySelector('[role="list"]')?.textContent).not.toContain('Alpha');
-  expect(one.rowButton('Write docs')?.getAttribute('aria-label')).toBe('Write docs');
+  expect(one.rowButton('Write docs')?.getAttribute('aria-label')).toBe(
+    'Write docs · Terminal exit needs checking',
+  );
   const two = await mount({
     projects: [ALPHA, BETA],
-    inbox: async (projectId) => (projectId === 'alpha' ? [decisionA] : [queuedC]),
+    inbox: async (projectId) => (projectId === 'alpha' ? [decisionA] : [terminalC]),
   });
   const rows = [...two.container.querySelectorAll<HTMLElement>('[role="listitem"]')];
   expect(rows.map((row) => row.querySelector('[data-slot="card-footer"]')?.textContent)).toEqual([
@@ -350,12 +354,14 @@ it('names the project on each row only when the list spans more than one', async
   ]);
   // Narrow, the chosen item stands in the list's place and names its project as its row did.
   await two.click(two.rowButton('Write docs'));
-  expect(two.detail()?.querySelector('header p.lg\\:hidden')?.textContent).toBe('Beta');
+  expect(two.detail()?.querySelector('header p.lg\\:hidden')?.textContent).toBe(
+    'Terminal exit needs checking · Beta',
+  );
 });
 
 it('opens one run store for the selected decision only and releases it when the selection moves', async () => {
   const { services, releases, rowButton, click } = await mount({
-    inbox: async () => [decisionA, decisionB, queuedC],
+    inbox: async () => [decisionA, decisionB, terminalC],
   });
   await click(rowButton('Fix login'));
   expect(new Set(services.runFor.mock.calls.map(([runId]) => runId))).toEqual(new Set(['run_a']));
@@ -496,7 +502,7 @@ it('heads a decision’s response area with its session and a link to that run, 
 });
 
 it('leaves the detail column empty until an item is chosen', async () => {
-  const listed = await mount({ inbox: async () => [queuedC] });
+  const listed = await mount({ inbox: async () => [terminalC] });
   // Nothing stands where the detail opens: no line says that nothing is selected.
   const list = listed.container.querySelector('[role="list"]')?.closest('section');
   const columns = list?.parentElement?.parentElement;
@@ -552,7 +558,7 @@ it('says once that the list could not be read, keeps what it last read and clear
     projects: [ALPHA, BETA],
     inbox: async (projectId) => {
       if (fails) throw new Error('offline');
-      return projectId === 'alpha' ? [decisionA] : [queuedC];
+      return projectId === 'alpha' ? [decisionA] : [terminalC];
     },
   });
   expect(rowButton('Write docs')).toBeDefined();
@@ -573,7 +579,6 @@ it('names a non-decision item fully on its row, and its detail is only the way t
     item('uncertain_write', 's_w', 'Unsure writes', { detail: '3' }),
     item('uncertain_write', 's_x', 'Garbled count', { detail: '2 files' }),
     item('uncertain_terminal', 's_t', 'Shell owner', { terminalId: 'pty_1' }),
-    queuedC,
   ];
   const { container, rowButton, detail, click } = await mount({ inbox: async () => listed });
   const shown = async (title: string) => {
@@ -612,28 +617,20 @@ it('names a non-decision item fully on its row, and its detail is only the way t
     rest: [],
     links: [['Open terminal', '/sessions/s_t?panel=terminal&terminal=pty_1']],
   });
-  expect(await shown('Write docs')).toEqual({
-    line: undefined,
-    header: 'Write docs',
-    rest: [],
-    links: [['Open conversation', '/sessions/s_c']],
-  });
-  expect(container.innerHTML).not.toContain('Private request body');
 });
 
 it('links a non-decision item to the exact screen a notification opens', async () => {
   const terminal = item('uncertain_terminal', 's_t', 'Shell owner', { terminalId: 'pty_1' });
   const { services, rowButton, detail, click } = await mount({
-    inbox: async () => [writesD, terminal, queuedC],
+    inbox: async () => [writesD, terminal],
   });
   const source = {
     getSession: async () => ({ projectId: 'alpha', archivedAt: null }),
-    inbox: async () => [writesD, terminal, queuedC],
+    inbox: async () => [writesD, terminal],
   };
   for (const [title, listed] of [
     ['Tidy tests', writesD],
     ['Shell owner', terminal],
-    ['Write docs', queuedC],
   ] as const) {
     await click(rowButton(title));
     expect(detail()?.querySelector('a')?.getAttribute('href')).toBe(
@@ -650,7 +647,7 @@ it('links a non-decision item to the exact screen a notification opens', async (
 const pausedE = item('decision', 's_e', 'Hold the release', { runId: 'run_e', detail: 'paused' });
 
 it('names a paused run on its row and offers resuming it alone, keeping it until the receipt', async () => {
-  let listed = [pausedE, queuedC];
+  let listed = [pausedE, terminalC];
   const { stores, rowButton, detail, click, buttonIn } = await mount({
     runs: [runSummary('run_e', 's_e', '2026-11-10T00:00:00Z')],
     inbox: async () => listed,
@@ -676,7 +673,7 @@ it('names a paused run on its row and offers resuming it alone, keeping it until
   expect(JSON.stringify(run?.sendCommand.mock.calls[0])).toContain('"type":"resume"');
   expect(resume?.disabled).toBe(true);
   expect(rowButton('Hold the release')).toBeDefined();
-  listed = [queuedC];
+  listed = [terminalC];
   await act(async () => {
     run?.store.setState({ projection: { ...emptyProjection('run_e'), status: 'running' } });
     run?.sent[0]?.resolve(applied('run_e'));
@@ -698,7 +695,7 @@ it('names a paused run in Korean too', async () => {
 });
 
 it('says a selected item was handled when a refresh drops it, without choosing another', async () => {
-  let listed = [queuedC, writesD];
+  let listed = [terminalC, writesD];
   const { container, rowButton, detail, click, refocus } = await mount({
     inbox: async () => listed,
   });
@@ -723,7 +720,7 @@ it('keeps the selected item in the address, replacing it as the selection change
   const navigate = addressNavigate();
   fixture.navigate = navigate as (...args: unknown[]) => void;
   fixture.search = { returnTo: '/sessions/s_a?panel=files' };
-  const listed = [decisionA, queuedC];
+  const listed = [decisionA, terminalC];
   const { rowButton, detail, click, buttonIn } = await mount({ inbox: async () => listed });
   await click(rowButton('Write docs'));
   expect(navigate).toHaveBeenLastCalledWith({
@@ -751,7 +748,7 @@ it('keeps the selected item in the address, replacing it as the selection change
 });
 
 it('opens the item the address names, as when coming Back from its target screen', async () => {
-  const listed = [decisionA, queuedC];
+  const listed = [decisionA, terminalC];
   fixture.search = { item: keyOf('alpha', listed, 1) };
   const navigate = vi.fn();
   fixture.navigate = navigate;
@@ -770,7 +767,7 @@ it('opens the item the address names, as when coming Back from its target screen
 it('clears an unknown or handled item from the address quietly and says it was handled', async () => {
   const navigate = addressNavigate();
   fixture.navigate = navigate as (...args: unknown[]) => void;
-  fixture.search = { item: keyOf('alpha', [item('queued', 's_gone', 'Gone')]) };
+  fixture.search = { item: keyOf('alpha', [item('uncertain_write', 's_gone', 'Gone')]) };
   const replies: Deferred<NeedsYouItem[]>[] = [];
   const { container, detail } = await mount({
     inbox: () => {

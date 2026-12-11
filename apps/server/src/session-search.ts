@@ -6,6 +6,7 @@ import {
   type SessionSearchResult,
   type SessionSearchSource,
   type SessionTriageView,
+  TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection, type StoredConversationTurn } from '@corral/core';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
@@ -228,8 +229,11 @@ export class SessionSearch {
             ref = event.payload.artifactVersionId;
             kind = 'artifact';
           } else if (event.type === 'model.finished') {
-            if (!event.payload.responseRef) continue;
-            ref = event.payload.responseRef;
+            const responseRef = event.payload.responseRef;
+            if (!responseRef) continue;
+            if (TERMINAL_RUN_STATUSES.has(projection.status) && !projection.artifacts[responseRef])
+              continue;
+            ref = responseRef;
             kind = 'response';
           } else if (
             event.type === 'user_input.requested' ||

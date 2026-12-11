@@ -14,7 +14,7 @@ import {
 } from '../src/index.ts';
 
 describe('model and document response lifetimes', () => {
-  it('keeps completed response text during execution and releases it after the final result settles', async () => {
+  it('keeps completed response text during execution and after the final result settles', async () => {
     const store = new InMemoryRunStore();
     const secondRequest = new Gate();
     const finish = new Gate();
@@ -51,8 +51,8 @@ describe('model and document response lifetimes', () => {
     await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
     const { projection: final } = await transport.getSnapshot(runId);
     expect(Object.values(final.modelCalls)[0]?.responseRef).toBe(ref);
-    expect(await transport.getArtifactText(runId, ref)).toBeNull();
-    expect(store.getArtifactText(runId, ref)).toBeNull();
+    expect(await transport.getArtifactText(runId, ref)).toContain('turn 1');
+    expect(store.getArtifactText(runId, ref)).toContain('turn 1');
     expect(
       await transport.getArtifactText(runId, final.output?.artifactVersionIds[0] ?? ''),
     ).toContain('turn 2');

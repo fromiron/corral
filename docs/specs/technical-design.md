@@ -208,7 +208,7 @@ Task는 역할 소유와 실행 시도 소유를 구별한다. `assignedRoleId`�
 
 ### 7.1 채택 범위
 
-기본 실행은 Pi **agent-core + pi-ai 1.3.0**을 유지한다. 역할에 바인딩된 하네스는 **coding-agent SDK 1.3.0**을 worker 안에서 사용한다. 프로젝트 자동 탐색과 내장 셸·파일 도구는 끄고, 핀 고정 리소스와 Corral broker만 제공한다. SDK provider가 받은 최종 context를 기록하고 요청마다 host permit을 받는다. agent-core는 request 준비, 도구 전후 훅, 이벤트, 취소 연결점을 제공한다. 정확한 호출 순서는 잠근 버전의 소스로 contract test한다. [S06]
+기본 실행은 Pi **agent-core + pi-ai**를 사용한다. 역할에 바인딩된 하네스는 worker 안에서 **coding-agent SDK**를 사용한다. [어댑터 의존성](../../packages/adapter-pi/package.json)에서 Pi 라이브러리의 버전을 함께 고정한다. 프로젝트 자동 탐색과 내장 셸·파일 도구는 끄고, 핀 고정 리소스와 Corral broker만 제공한다. SDK provider가 받은 최종 context를 기록하고 요청마다 host permit을 받는다. agent-core는 request 준비, 도구 전후 훅, 이벤트, 취소 연결점을 제공한다. 정확한 호출 순서는 잠근 버전의 소스로 contract test한다. [S06]
 
 broker의 `read`는 Pi가 줄 단위로 나눠 보여줄 수 있게 파일 전체 본문을 worker에 넘긴다. `edit`는 바꿀 원문을 정확히 제시하므로 같은 내용의 파일을 일부라도 읽었으면 허용하고, 파일 전체를 바꾸는 `write`와 `write_file`은 모든 범위를 읽은 뒤에만 허용한다. 읽은 뒤 파일이 바뀌면 둘 다 거부한다.
 
@@ -270,6 +270,8 @@ worker가 killed라도 원격 서비스의 실제 처리 완료 여부는 모를
 모델 호출 semaphore와 tool 호출 semaphore를 구분한다. 준비 대기 중 Task나 child 종료를 기다리는 parent가 모델 슬롯을 잡지 않는다.
 
 resident worker는 총 활성/대기 instance 12개로 제한한다. 동적 spawn/ask는 자식 worker 용량을 먼저 원자적으로 예약하고, 부족하면 전체 요청을 `RESOURCE_CAPACITY`로 거절한다. 부모를 먼저 waiting으로 바꾼 뒤 worker를 무기한 queue에 넣지 않는다. 모델 호출 permit 대기는 FIFO queue로 처리해도 되지만 resident process 용량 대기와 혼동하지 않는다. spawn batch는 용량 예약 전 일부만 생성하지 않는다. 기다리는 부모가 process 슬롯을 채워 자식을 시작할 수 없게 되는 반례를 테스트한다.
+
+호스트가 소유하는 프로세스 묶음(worker, 명령, 터미널, 언어 서버, 등록 검사)은 자리 12개를 함께 쓰고, 차면 기다리지 않고 바로 거절한다. [자동 검사](harness-contract.md#h5-등록-검사)는 이 12개를 쓰지 않고 따로 센 자리 2개만 쓴다. 자동 검사가 자리를 다 써도 12개는 그대로이고, 12개가 찬 것은 자동 검사를 막지 않는다.
 
 ### 8.2 프로토콜 도구
 

@@ -32,32 +32,20 @@ export const SharedRegistrationPreview = z.discriminatedUnion('kind', [
   }),
 ]);
 export type SharedRegistrationPreview = z.infer<typeof SharedRegistrationPreview>;
-export const TrustSharedConfig = z
-  .strictObject({
-    expectedHash: ContentHash,
-    reviewRef: Identifier.optional(),
-    decision: z.enum(['approve', 'reject']).optional(),
-  })
-  .refine((value) => !value.decision || !!value.reviewRef);
+export const TrustSharedConfig = z.strictObject({ expectedHash: ContentHash });
 export type ContentLaunchOwner =
   | { operationId: string; side?: 'base' | 'head' }
   | { runId: string; executionId: string; attemptNo: number; effectId: string };
-export interface PendingContentLaunch {
-  state: 'pending' | 'approved';
-  basisRef: string;
-  entryKey: string;
-  reviewRef: string;
-  commandId: string;
-  command: string | string[];
-  digest: string;
-  tree: string;
-  owner: ContentLaunchOwner;
-  bindingId: string;
-  sessionId: string;
-  copyGeneration: number;
+export interface ChangedInput {
+  path: string;
+  previousHash: string | null;
+  currentHash: string | null;
+  diff?: string;
+  truncated?: true;
+  noDiff?: 'binary' | 'missing';
 }
 export interface RegisteredExecutionRecord {
-  changedInputs?: { path: string; previousHash: string | null; currentHash: string | null }[];
+  changedInputs?: ChangedInput[];
   owner?: ContentLaunchOwner;
   executable?: { name: string; identityHash: string };
   tree?: string;
@@ -70,12 +58,13 @@ export interface RegisteredExecutionRecord {
   reviewedCommand: string | string[];
   launchedCommand: string | string[] | null;
 }
+export type RegisteredLaunchOutcome = 'blocked' | 'skipped_untrusted' | 'skipped';
 export type RegisteredLaunchReceipt =
   | RegisteredExecutionRecord
   | (Omit<RegisteredExecutionRecord, 'reviewRef' | 'launchedCommand'> & {
       reviewRef: null;
       launchedCommand: null;
-      outcome: 'blocked';
+      outcome: RegisteredLaunchOutcome;
     });
 export interface SharedExecutionEntry {
   id: string;
@@ -96,7 +85,6 @@ export interface SharedConfigStatus {
   trustedItems: SharedItem[];
   commands: (RegisteredCheck & { trusted: boolean; digest?: string })[];
   arms?: { id: string; label: string }[];
-  pendingLaunches?: PendingContentLaunch[];
   executions?: {
     recordId: string;
     operationId: string | null;
