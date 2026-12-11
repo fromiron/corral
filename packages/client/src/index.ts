@@ -1107,6 +1107,18 @@ export class HttpSseTransport implements RuntimeTransport {
           stop(await apiError(response));
           return;
         }
+        if (handlers.onSnapshot) {
+          try {
+            const snapshot = await this.http.json<RuntimeSnapshot>(
+              `/runs/${encodeURIComponent(runId)}/snapshot`,
+              { signal: controller.signal },
+            );
+            if (!stopped) handlers.onSnapshot(snapshot);
+          } catch (error) {
+            await response.body.cancel();
+            throw error;
+          }
+        }
         await readEvents(
           response.body,
           deliver,
@@ -1697,11 +1709,13 @@ export class RestCorralRepository implements CorralRepository {
     const kind =
       response.status === 404
         ? 'not_found'
-        : response.status === 409
-          ? 'revision_conflict'
-          : response.status === 400
-            ? 'invalid'
-            : 'storage_unavailable';
+        : error.code === 'RUN_ALREADY_ACTIVE'
+          ? 'run_active'
+          : response.status === 409
+            ? 'revision_conflict'
+            : response.status === 400
+              ? 'invalid'
+              : 'storage_unavailable';
     return { ok: false, error: kind, message: error.message };
   }
 

@@ -24,6 +24,7 @@ import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { useExternalAgents } from '../../automation.ts';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
 import type { ConversationPermission } from '../../conversationPermission.ts';
+import { type CrewSelection, savedCrew } from '../../crewSelection.ts';
 import { GitBranchPicker } from '../../GitBranchPicker.tsx';
 import { PermissionChip } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
@@ -265,32 +266,30 @@ export function WorkFolderEntry({
 export function TeamChoice({
   projectId,
   team,
-  teamMode,
+  selection,
   corrals,
-  isAuto,
   policyChosen,
   disabled,
   open,
   onOpenChange,
-  onTeamMode,
-  onTeam,
+  onSelect,
 }: {
   projectId: string;
   team: CorralSummary | null;
-  teamMode: 'none' | 'auto';
+  selection: CrewSelection;
   corrals: CorralSummary[];
-  isAuto: boolean;
   policyChosen: boolean;
   disabled: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onTeamMode: (mode: 'none' | 'auto') => void;
-  onTeam: (corralId: string) => void;
+  onSelect: (selection: CrewSelection) => void;
 }) {
   const tc = useTranslations('Composer');
+  const ts = useTranslations('Sessions');
   const router = useRouter();
   const navigate = useNavigate();
-  const folds = policyChosen && !team && teamMode === 'none';
+  const folds = policyChosen && selection === 'none';
+  const missing = selection.startsWith('corral:') && !team;
   return (
     // A saved team's name shares the tool line's squeeze with the model chip and ends in an
     // ellipsis: the kit Select's field wrapper (its direct child) may shrink with it. The short
@@ -299,7 +298,7 @@ export function TeamChoice({
       <Select
         variant="chip"
         label={tc('teamLabel')}
-        value={team ? `corral:${team.corralId}` : teamMode}
+        value={selection}
         disabled={disabled}
         open={open}
         onOpenChange={onOpenChange}
@@ -338,11 +337,7 @@ export function TeamChoice({
                 returnTo: router.state.location.href,
               },
             });
-          else if (choice.startsWith('corral:')) onTeam(choice.slice(7));
-          else {
-            onTeamMode(choice === 'auto' ? 'auto' : 'none');
-            if (!isAuto) onTeam('');
-          }
+          else onSelect(choice as CrewSelection);
         }}
         options={[
           { value: 'none', label: tc('teamNone'), hint: tc('teamNoneHint') },
@@ -351,9 +346,11 @@ export function TeamChoice({
             label: tc('teamAuto'),
             hint: tc('teamAutoHint'),
           },
-          // Each saved team names its revision, so the selected one says which it runs.
+          ...(missing
+            ? [{ value: selection, label: ts('selectedTeamUnavailable'), disabled: true }]
+            : []),
           ...corrals.map((corral, index) => ({
-            value: `corral:${corral.corralId}`,
+            value: savedCrew(corral.corralId),
             label: corral.name,
             hint: `r${corral.definitionRevision} · ${tc('teamCorralHint')}`,
             separatorBefore: index === 0,

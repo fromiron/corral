@@ -527,6 +527,8 @@ payload별 검증은 `packages/contracts`의 Zod discriminated union이 맡는�
 
 서버에 연결한 Studio는 `/health`의 작업공간 ID로 브라우저 탭의 Run 명령 복구 기록을 구분한다. `/run-modes` 조회에 실패해도 같은 기록을 사용한다. 첨부가 있는 `answer_user`는 `runId`, `commandId`, 명령 ID를 뺀 요청의 SHA-256만 저장한다. 새로 고친 뒤에는 열린 세션에서 이미 종료된 Run도 미확정 명령의 receipt를 읽는다. 같은 내용을 다시 제출해서 digest가 일치하면 기존 명령 ID를 쓴다. 답변 본문과 파일은 전송과 현재 화면의 명시적 재시도에만 쓴다.
 
+실행 SSE를 열거나 다시 연결하면 구독 등록 뒤 인증된 스냅샷에서 호출별 공개 답변 prefix와 다음 청크 번호를 읽은 다음, 같은 호출의 그 번호부터 실시간 청크를 붙인다. 답변은 호출당 최대 1,048,576 UTF-16 단위·16,384개 청크까지 보존하며 비밀 입력, 비공개 추론과 압축 요청은 포함하지 않는다. 도메인 이벤트 커서는 호출별 텍스트 커서와 독립적이다.
+
 workspace의 활성 Run은 하나지만 탭은 여러 개일 수 있다. 탭별 controlRevision 갱신과 conflict UI가 필요하다. SSE가 끊겼다고 Run을 자동 취소하지 않는다. 승인 대기 상태를 유지한다.
 
 SSE의 일반 미전송 데이터는 다음 UTF-8 frame을 포함해 1 MiB로 제한한다. 초과하면 이미 쓴 prefix를 flush하고 연결을 종료하여 재접속 cursor가 앞으로 진행한다. 단일 committed domain event가 1 MiB보다 크면 구독을 먼저 해제하고 기존 prefix를 flush한 뒤, 그 이벤트 하나를 64 KiB 이하의 UTF-8 바이트 조각으로 순차 전송한다. 각 쓰기의 완료를 기다리며, 완전한 frame을 보낸 뒤 연결을 닫는다. 10초 동안 flush되지 않는 소켓은 강제 종료한다. 다음 연결은 완전히 받은 이벤트의 cursor부터 재개한다. 기존에 저장한 큰 이벤트도 생략·축약하지 않는다.

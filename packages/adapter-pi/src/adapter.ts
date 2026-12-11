@@ -151,6 +151,7 @@ class WorkerExecution {
   private pendingSettlement: AgentSettlement | null = null;
   private transportExited = false;
   private modelDispatched = false;
+  private transportOwnsRetry = false;
   private signInFailed = false;
   private readonly uiRequests = new Map<string, AbortController>();
   private pendingCompaction: string | null = null;
@@ -211,7 +212,8 @@ class WorkerExecution {
               }
             : (this.pendingSettlement ?? {
                 outcome: 'failed',
-                ...(this.state === 'running'
+                automaticRetry: false,
+                ...(this.state === 'running' && this.modelDispatched && !this.transportOwnsRetry
                   ? { interruption: { kind: loss ?? ('adapter_worker_lost' as const) } }
                   : {}),
                 error: `the model worker stopped unexpectedly (${code === null ? 'killed' : `exit ${code}`})`,
@@ -674,6 +676,7 @@ class WorkerExecution {
         return;
       case 'prepare_request': {
         this.modelDispatched = false;
+        this.transportOwnsRetry = (frame.retryIndex ?? 0) > 0;
         this.signInFailed = false;
         try {
           if (this.resources && !('purpose' in frame)) return this.violation();
@@ -817,8 +820,14 @@ class WorkerExecution {
                 : null;
         this.pendingSettlement = {
           outcome: frame.outcome,
+          ...(frame.outcome === 'failed' && (frame.failure || frame.error)
+            ? { automaticRetry: false as const }
+            : {}),
           ...(frame.outcome === 'failed' &&
           this.modelDispatched &&
+          !this.transportOwnsRetry &&
+          failure.status !== null &&
+          failure.status < 400 &&
           ((failure.code === 'TRANSPORT' && failure.status !== null) ||
             (failure.code === 'UNKNOWN' &&
               (failure.cause === 'connection_lost' || failure.cause === 'no_answer')))

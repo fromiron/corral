@@ -17,6 +17,7 @@ import { useServices } from '../../services.tsx';
 import { useChatDensityRow } from '../../workbench/ChatView.tsx';
 import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
+import { useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 
 export function MeetingActions({
@@ -37,9 +38,11 @@ export function MeetingActions({
   const command = useTranslations('Commands');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const { archiving, setArchived } = useSessionArchive((message) => setError(message ?? ''));
+  const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const update = async (change: { title?: string; pinned?: boolean; archived?: boolean }) => {
+  const update = async (change: { title?: string; pinned?: boolean }) => {
     if (busy) return false;
     setBusy(true);
     setError('');
@@ -92,10 +95,8 @@ export function MeetingActions({
       title: command(session.archivedAt ? 'restore' : 'archive'),
       group,
       slash: session.archivedAt ? 'restore' : 'archive',
-      disabled: busy,
-      run: async () => {
-        await update({ archived: !session.archivedAt });
-      },
+      disabled: busy || archiving !== null,
+      run: toggleArchive,
     },
     ...(sessionDeletion
       ? [
@@ -159,7 +160,7 @@ export function MeetingActions({
           <MenuItem disabled={busy} onClick={() => void update({ pinned: !session.pinned })}>
             {t(session.pinned ? 'unpin' : 'pin')}
           </MenuItem>
-          <MenuItem disabled={busy} onClick={() => void update({ archived: !session.archivedAt })}>
+          <MenuItem disabled={busy || archiving !== null} onClick={() => void toggleArchive()}>
             {t(session.archivedAt ? 'restore' : 'archive')}
           </MenuItem>
           {sessionDeletion ? (

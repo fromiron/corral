@@ -19,7 +19,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
-import type { AnswerAsRequest } from '@corral/react/components';
+import { type AnswerAsRequest, Button } from '@corral/react/components';
 import { Archive, CircleHelp, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
@@ -66,6 +66,7 @@ import {
 } from '../composerMenu.ts';
 import { useConversationPermission, useGrantList } from '../conversationPermission.ts';
 import { useComposerSources } from '../conversationToolsData.ts';
+import { type CrewSelection, savedCrew, useCrewSelection } from '../crewSelection.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
@@ -181,6 +182,7 @@ function SessionComposer({
   team,
   corrals,
   runs,
+  runsListed = true,
   active,
   onViewRun,
   revealRun,
@@ -203,6 +205,7 @@ function SessionComposer({
   team: CorralSummary | null;
   corrals: CorralSummary[];
   runs: RunSummary[];
+  runsListed?: boolean;
   active: RunSummary | null;
   /** Opens a run's record, at one of its executions when given. */
   onViewRun?: (runId: string, executionId?: string) => void;
@@ -304,7 +307,6 @@ function SessionComposer({
   const {
     autoChoice,
     updateAuto,
-    updateTeam,
     autoStart,
     updateAutoStart,
     advisor,
@@ -325,11 +327,11 @@ function SessionComposer({
   });
   const isAuto = session.corralId === null;
   const missingTeam = !isAuto && !team;
-  // without a saved Corral, the lead works alone or leads the auto roster.
-  const [teamMode, setTeamMode] = useRemembered<'none' | 'auto'>(
-    `corral:team-mode:${session.sessionId}`,
-    'none',
-  );
+  const { selection, mode: teamMode, chooseCrew } = useCrewSelection(session);
+  const selectCrew = (next: CrewSelection) => {
+    setError(null);
+    void chooseCrew(next).catch((failure: Error) => setError(failed(failure.message)));
+  };
   const [teamUse, setTeamUse] = useRemembered<'roles' | 'flow'>(
     `corral:team-use:${session.sessionId}`,
     'roles',
@@ -448,6 +450,10 @@ function SessionComposer({
     ownActive: going,
     active: waitingOn,
   });
+  const joinTargetChanged = Boolean(
+    text.trim() && draft.joinRunId && draft.joinRunId !== going?.runId,
+  );
+  const confirmNewRequest = joinTargetChanged && (runsListed || ended);
   useFileReference({ reference, input, text, write, setPicked, onReferenceUsed });
   const { references, chips, missingChips } = draft;
   // Whether a send of this intent can go now, and why not. Until the run's record is read the
@@ -530,6 +536,7 @@ function SessionComposer({
     const body = text.trim();
     const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
     const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
+    if (joinTargetChanged && (!confirmNewRequest || !explicitQueue)) return;
     const typedGoal =
       services.mode === 'server'
         ? parseGoalCommand(body, [...references, ...attachments, ...images])
@@ -1239,7 +1246,10 @@ function SessionComposer({
       />
     ),
     sendDisabled:
-      busy || pinning > 0 || !text.trim() || (unavailable && !valueCommand(text, slashCommands)),
+      busy ||
+      pinning > 0 ||
+      !text.trim() ||
+      ((joinTargetChanged || unavailable) && !valueCommand(text, slashCommands)),
     send: (role) => void send({ role }),
   };
   const compose = (
@@ -1298,6 +1308,23 @@ function SessionComposer({
               onRetry={() => void send(lastPick.current)}
               onReadOnly={() => void send(lastPick.current, true)}
             />
+          ) : null}
+          {confirmNewRequest ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+              <p role="status" className="m-0 text-muted-foreground">
+                {tc('joinTargetChanged')}
+              </p>
+              <Button
+                variant="tertiary"
+                size="compact"
+                disabled={
+                  busy || Boolean(availableFor(forChoice('queue').intent, true).unavailable)
+                }
+                onClick={() => void send({ choice: 'queue' })}
+              >
+                {tc('sendJoinAsNew')}
+              </Button>
+            </div>
           ) : null}
           <ComposerNotices
             sessionId={session.sessionId}
@@ -1385,15 +1412,13 @@ function SessionComposer({
             <TeamChoice
               projectId={session.projectId}
               team={team}
-              teamMode={teamMode}
+              selection={selection}
               corrals={corrals}
-              isAuto={isAuto}
               policyChosen={permission.chosen}
               disabled={busy || Boolean(autoChoice.externalAgent)}
               open={teamOpen}
               onOpenChange={setTeamOpen}
-              onTeamMode={setTeamMode}
-              onTeam={(corralId) => void updateTeam(corralId)}
+              onSelect={selectCrew}
             />
           ) : null}
           {(intent === 'next' || intent === 'queue') && !blocked && !loading && team ? (
@@ -1516,7 +1541,7 @@ function SessionComposer({
           corrals={corrals}
           disabled={busy}
           onTeam={(corralId) => {
-            void updateTeam(corralId);
+            selectCrew(savedCrew(corralId));
             input.current?.focus();
           }}
         />

@@ -299,7 +299,7 @@ export type SessionResult =
   | { ok: true; session: WorkSession }
   | {
       ok: false;
-      error: 'not_found' | 'revision_conflict' | 'invalid' | 'storage_unavailable';
+      error: 'not_found' | 'revision_conflict' | 'run_active' | 'invalid' | 'storage_unavailable';
       message: string;
     };
 

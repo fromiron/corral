@@ -193,7 +193,7 @@
     "allProjects": "All projects",
     "newProject": "New project",
     "search": "Search…",
-    "searchSessions": "Search conversations",
+    "searchSessions": "Sidebar conversation filter",
     "newConversation": "New conversation",
     "needsYou": "Needs you",
     "needsYouCount": "{count, plural, one {# waits for you} other {# wait for you}}",
@@ -1657,7 +1657,7 @@
   },
   "CommandPalette": {
     "label": "Command palette",
-    "search": "Search commands",
+    "search": "Commands and global search",
     "placeholder": "Find commands, panes, settings, Crews, runs or conversations…",
     "results": "Commands",
     "none": "No matching commands.",
@@ -1684,7 +1684,7 @@
     "goReplay": "Open a replay file",
     "goModels": "Go to model settings",
     "shortcuts": "Keyboard shortcuts",
-    "button": "Search",
+    "button": "Commands and global search",
     "groups": {
       "create": "Create",
       "go": "Go to",
@@ -1696,8 +1696,8 @@
       "sessions": "Open a conversation"
     },
     "draftTeam": "Draft a Crew from a goal",
-    "sessionSearch": "Search conversations",
-    "sessionPlaceholder": "Find a conversation by title or purpose…",
+    "sessionSearch": "Sidebar conversation filter",
+    "sessionPlaceholder": "Filter conversations by title or purpose…",
     "scope": "Find conversations in",
     "allProjects": "All projects",
     "searchText": "Search messages and results for “{query}”",
@@ -2444,11 +2444,13 @@
     "teamLabel": "Crew",
     "noTeam": "No Crew yet",
     "create": "Start conversation",
-    "search": "Search this project’s conversations",
+    "search": "Project conversation search",
     "pinned": "Pinned",
     "pin": "Pin",
     "unpin": "Unpin",
     "archive": "Archive",
+    "archiveActive": "This conversation still has active work. Wait for it to finish before archiving.",
+    "archiveConflict": "The conversation changed. Check its current state and try again.",
     "restore": "Restore",
     "delete": "Delete",
     "deleteNamed": "Delete {title}",
@@ -2546,9 +2548,9 @@
     "intentShort": {
       "explain": "Question"
     },
-    "editTeam": "Open Crew design",
+    "editTeam": "Quick Crew edit",
+    "editFullTeam": "Full Crew editor and tests",
     "objectivePlaceholder": "A note that is not sent to agents",
-    "autoTeam": "Default chat",
     "runSettings": "Run settings",
     "autoModel": "Model",
     "autoModelNamed": "Model: {name}",
@@ -3015,6 +3017,7 @@
     },
     "openBrief": "Open Brief",
     "apply": "Apply {count, plural, one {# file} other {# files}} to the source folder",
+    "wholeWorktree": "This plan covers the entire current worktree.",
     "nothing": "Nothing to apply to the source folder.",
     "held": "Apply after the run ends.",
     "planChanged": "Things changed meanwhile, so the plan was read again. Check it, then apply again.",
@@ -3294,6 +3297,8 @@
   },
   "Composer": {
     "branchInputsUnavailable": "Some inputs are unavailable.",
+    "joinTargetChanged": "The run you were joining is no longer the current run.",
+    "sendJoinAsNew": "Send as new request",
     "advisor": {
       "name": "Outrider",
       "on": "On · {model}",
@@ -3524,7 +3529,7 @@
     },
     "teamLabel": "Crew",
     "teamNone": "No Crew",
-    "teamAuto": "Auto",
+    "teamAuto": "Auto assemble",
     "teamNoneHint": "One assistant; subagents only when asked",
     "teamAutoHint": "Assistant leading planner, researcher, writer and reviewer",
     "teamCorralHint": "Assistant leading its roles, flow as a guide",
@@ -5903,7 +5908,11 @@
     "workspace": "Workspace",
     "chat": "Chat",
     "trace": "Trace",
-    "openTrace": "Open trace"
+    "openTrace": "Open trace",
+    "viewingRun": "Viewing run #{number, number}",
+    "viewCurrentRun": "View current run #{number, number}",
+    "noRuns": "No runs yet",
+    "writeRequest": "Write a request"
   },
   "Context": {
     "previewSource": "Preview capture",
@@ -7157,6 +7166,8 @@
     },
     "timePoint": {
       "label": "A past step of this run",
+      "readOnly": "Read-only",
+      "noEvents": "No events were recorded",
       "at": "Event {seq, number} of {total, number}",
       "loading": "Reading the record: event {seq, number} so far",
       "gap": "Part of the record is missing. Showing the run up to event {seq, number}.",

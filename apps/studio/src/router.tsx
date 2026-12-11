@@ -22,7 +22,7 @@ import { ProjectsPage } from './pages/projects/ProjectsPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
 import { ReplayPage } from './pages/replay/ReplayPage.tsx';
 import { BriefReviewPage, loadBriefReview } from './pages/review/BriefReviewPage.tsx';
-import { RunPage } from './pages/run/RunPage.tsx';
+import { NoRunsPage, RunPage } from './pages/run/RunPage.tsx';
 import { SessionPage } from './pages/session/SessionPage.tsx';
 import { ScheduleSettingsPage } from './pages/settings/ScheduleSettingsPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
@@ -377,6 +377,17 @@ export const runRoute = createRoute({
   component: RunPage,
 });
 
+const runLandingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/run',
+  loader: async ({ context }) => {
+    const runs = await context.services.transport.listRuns();
+    const run = runs.toSorted((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+    if (run) throw redirect({ to: '/runs/$runId', params: { runId: run.runId }, replace: true });
+  },
+  component: NoRunsPage,
+});
+
 /**
  * Every settings screen opens one way: the settings dialog over a work page (#88). A settings
  * address lands on the page it names in `returnTo`, else Projects, with its target project, so
@@ -543,6 +554,7 @@ export function createStudioRouter(
       demoRoute,
       editorsRoute.addChildren([newEditorRoute, editorRoute]),
       runRoute,
+      runLandingRoute,
       modelSettingsRoute,
       harnessSettingsRoute,
       personalDefaultsRoute,

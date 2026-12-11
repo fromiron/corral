@@ -50,6 +50,49 @@ test('renders safe code, copies exact text, and edits a collapsed request as a n
 
 test.describe('incomplete response', () => {
   test.use({ streamTokensPerSecond: 40 });
+  test('a reloaded conversation continues its live answer across HTTP registration', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    const answer = Array.from({ length: 600 }, (_, i) => `word${i}`).join(' ');
+    corral.fake?.answerWith(answer);
+    await requestBox(page).fill('Count the words in order.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const live = page.getByTestId('live-text');
+    await expect(live).toContainText('word8');
+    const run = corral.server.coordinator.listRuns()[0]!;
+    const saved = () =>
+      Object.values(corral.server.coordinator.getSnapshot(run.runId).partialOutputs ?? {})[0]
+        ?.text ?? '';
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/runs/*/events?*', async (route) => {
+      await blocked;
+      await route.continue();
+    });
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(live).toContainText('word8');
+      const prefix = saved();
+      await expect.poll(() => saved().length).toBeGreaterThan(prefix.length + 30);
+      const marker = saved().trim().split(/\s+/).at(-2)!;
+      release();
+      await expect(live).toContainText(marker);
+      const text = await live.innerText();
+      const words = text.match(/word\d+(?=\s)/g) ?? [];
+      expect(words.length).toBeGreaterThan(8);
+      expect(words).toEqual(words.map((_, i) => `word${i}`));
+      expect(corral.server.coordinator.listRuns().map((r) => r.runId)).toEqual([run.runId]);
+      await page.screenshot({ path: test.info().outputPath('reloaded-live-answer.png') });
+    } finally {
+      release();
+      await page.unroute('**/runs/*/events?*');
+    }
+  });
   test('keeps rendered partial text after cancel, reload and server restart', async ({
     page,
     corral,

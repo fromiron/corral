@@ -41,6 +41,7 @@ import {
   Button,
   cn,
   DefaultPathLines,
+  EmptyView,
   ExecutionTranscript,
   ExecutionTree,
   FailureNotice,
@@ -102,8 +103,9 @@ import {
 } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { newConversationTarget } from '../../compareEntry.ts';
 import { useModelPrices } from '../../prices.ts';
-import { projectOfRun, setCurrentProject } from '../../projects.ts';
+import { currentProject, projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
@@ -158,6 +160,22 @@ import { loopRounds, type RoundForkPreview, RunRounds, roundWaits } from './RunR
 import { RunTimePoint } from './RunTimePoint.tsx';
 
 export type { RunDetailSearch } from '../../workbench/panels/routes.ts';
+
+export function NoRunsPage() {
+  const t = useTranslations('SessionPanel');
+  const shell = useTranslations('Shell');
+  return (
+    <EmptyView
+      title={t('noRuns')}
+      action={{
+        label: shell('newConversation'),
+        render: <Link {...newConversationTarget(currentProject())} />,
+      }}
+      className="m-4"
+      data-testid="no-runs"
+    />
+  );
+}
 
 /** One run: observed work flow, execution details and Reins. */
 export function RunPage() {
@@ -925,6 +943,34 @@ function RunWorkspace({
     search.atSeq !== undefined,
     embedded ? sessionId : null,
   );
+  const replay =
+    projection && !past && (trace || TERMINAL_RUN_STATUSES.has(projection.status)) ? (
+      <Button
+        variant="tertiary"
+        size="compact"
+        leadingIcon={Play}
+        ref={(button) => {
+          if (!button || replayFocus.current === 'entering') return;
+          if (replayFocus.current === 'returning') button.focus();
+          replayFocus.current = null;
+        }}
+        onClick={() => {
+          replayFocus.current = 'entering';
+          setPanel('closed');
+          setSteeringOpen(false);
+          setSearch({
+            atSeq: 0,
+            event: undefined,
+            execution: undefined,
+            artifact: undefined,
+            result: undefined,
+            view: undefined,
+          });
+        }}
+      >
+        {m('timePoint.replay')}
+      </Button>
+    ) : null;
   return (
     <div ref={root} className="@container flex h-full min-h-0 flex-col" data-testid="run-monitor">
       {notice}
@@ -995,7 +1041,7 @@ function RunWorkspace({
             }
           }}
           onLive={() => {
-            replayFocus.current = trace && replayFocus.current === 'inside' ? 'returning' : null;
+            replayFocus.current = replayFocus.current === 'inside' ? 'returning' : null;
             setSearch({ atSeq: undefined });
           }}
         />
@@ -1081,6 +1127,7 @@ function RunWorkspace({
                                 {summary('openTrace')}
                               </Button>
                             ) : null}
+                            {replay}
                           </>
                         ),
                         body: (
@@ -1122,23 +1169,7 @@ function RunWorkspace({
                         onOpen={openInfo}
                         failedOnly={panel === 'run' && sideShown}
                       />
-                      {trace && events.length > 0 ? (
-                        <Button
-                          variant="tertiary"
-                          leadingIcon={Play}
-                          ref={(button) => {
-                            if (!button || replayFocus.current === 'entering') return;
-                            if (replayFocus.current === 'returning') button.focus();
-                            replayFocus.current = null;
-                          }}
-                          onClick={() => {
-                            replayFocus.current = 'entering';
-                            setSearch({ atSeq: 0, event: undefined });
-                          }}
-                        >
-                          {m('timePoint.replay')}
-                        </Button>
-                      ) : null}
+                      {replay}
                       {runInfo}
                     </span>
                   )

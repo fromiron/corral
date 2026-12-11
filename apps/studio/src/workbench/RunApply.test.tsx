@@ -142,6 +142,10 @@ it('shows what stands out before the consent and keeps this run’s own files to
   expect(view.querySelector('[data-testid="apply-own"]')?.hasAttribute('hidden')).toBe(true);
   expect(view.textContent).toContain('RunResult.own{"count":1}');
   expect(view.textContent).toContain('RunResult.same{"count":1}');
+  expect(view.textContent?.indexOf('RunResult.wholeWorktree')).toBeGreaterThanOrEqual(0);
+  expect(view.textContent?.indexOf('RunResult.wholeWorktree')).toBeLessThan(
+    view.textContent?.indexOf('clash.ts') ?? 0,
+  );
   expect(applyButton(view)?.textContent).toBe('RunResult.apply{"count":3}');
   await press(named(view, 'RunResult.own'));
   expect(view.querySelector('[data-testid="apply-own"]')?.hasAttribute('hidden')).toBe(false);
@@ -424,7 +428,11 @@ const listed = (integrationId: string, state: string, runId?: string | null) => 
 it('plans the whole worktree when no run has finished, and shows its applies oldest first', async () => {
   const workspaces = {
     ...server({ ...wholeCopyPlan([planFile('own.ts')]), scope: { kind: 'whole_copy' } }),
-    integrations: vi.fn(async () => [listed('cmd_new', 'applied'), listed('cmd_old', 'applied')]),
+    integrations: vi.fn(async () => [
+      listed('cmd_new', 'applied', null),
+      listed('cmd_decision', 'applied'),
+      listed('cmd_old', 'applied', null),
+    ]),
   };
   workspaces.runIntegrationRevert.mockImplementation(async (_session, operationId) =>
     operationId === 'cmd_old'
@@ -472,7 +480,7 @@ it('offers nothing where the worktree cannot be applied, and a retry only for a 
   expect(named(failed, 'Files.retry')).toBeDefined();
 });
 
-it('keeps the applies made outside any run ahead of the finished run’s own, each still revertible', async () => {
+it('finds an earlier card’s exact apply and revert in session review alongside the other whole-worktree receipts', async () => {
   const workspaces = {
     ...server(wholeCopyPlan([])),
     runResultBundle: vi.fn(async () =>
@@ -483,6 +491,7 @@ it('keeps the applies made outside any run ahead of the finished run’s own, ea
     integrations: vi.fn(async () => [
       listed('cmd_run', 'applied', 'run_2'),
       listed('cmd_free', 'applied', null),
+      listed('cmd_past', 'applied', 'run_1'),
       listed('cmd_decision', 'applied'),
     ]),
   };
@@ -496,14 +505,27 @@ it('keeps the applies made outside any run ahead of the finished run’s own, ea
     view.remove();
   });
   await act(async () =>
-    root.render(<LatestRunApply sessionId="session" runId="run_2" held={false} changed={0} />),
+    root.render(
+      <LatestRunApply
+        sessionId="session"
+        runId="run_2"
+        held={false}
+        changed={0}
+        runNumber={(id) => (id === 'run_1' ? 1 : 2)}
+      />,
+    ),
   );
   await act(async () => {});
   expect(workspaces.runIntegration.mock.calls.map((call) => call[1]).sort()).toEqual([
     'cmd_free',
+    'cmd_past',
     'cmd_run',
   ]);
-  expect(receipts(view)).toEqual(['applied', 'applied']);
-  await press(view.querySelector<HTMLElement>('[data-testid="apply-revert"]'));
+  expect(receipts(view)).toEqual(['applied', 'applied', 'applied']);
+  const [past, free] = view.querySelectorAll<HTMLElement>('[data-testid="apply-receipt"]');
+  expect(past?.textContent).toContain('Sessions.runNumber{"number":1}');
+  await press(past?.querySelector<HTMLElement>('[data-testid="apply-revert"]'));
+  expect(workspaces.revertRunIntegration).toHaveBeenCalledWith('session', 'cmd_past');
+  await press(free?.querySelector<HTMLElement>('[data-testid="apply-revert"]'));
   expect(workspaces.revertRunIntegration).toHaveBeenCalledWith('session', 'cmd_free');
 });

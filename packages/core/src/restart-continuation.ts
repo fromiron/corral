@@ -6,8 +6,9 @@ import type {
   RunEvent,
   RunRecovery,
 } from '@corral/contracts';
-import { TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
+import { retryClass, TERMINAL_EXECUTION_STATUSES } from '@corral/contracts';
 import type { RunStore, StoredRun } from './store/run-store.ts';
+import { automaticRecoveryReason } from './retry-eligibility.ts';
 
 const CONTINUE_PROMPT =
   'Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.';
@@ -20,6 +21,7 @@ export interface InterruptedWork {
   trigger: RecoveryTrigger;
   interruptedAt: string;
   reason: RecoveryReason | null;
+  automaticReason?: RecoveryReason | null;
   stoppedChildren: StoppedChild[];
 }
 export interface RestartContinuations {
@@ -36,6 +38,7 @@ export function interruptedWork(
   events: RunEvent[],
   trigger: RecoveryTrigger,
   interruptedAt: string,
+  executionId?: string,
 ): InterruptedWork {
   const { projection: p } = source;
   const waits = new Set<string>();
@@ -62,20 +65,20 @@ export function interruptedWork(
     )
     .map(({ taskId, executionId, attemptNo }) => ({ taskId, executionId, attemptNo }));
   let reason: RecoveryReason | null = null;
-  if (
-    p.status === 'cancelling' ||
-    executions.some((e) => e.status === 'cancelling') ||
-    events.some((e) => e.type === 'cancel.requested' && e.payload.scope.kind === 'run')
-  )
-    reason = 'stop_requested';
-  else if (
-    p.status === 'awaiting_user' ||
-    p.status === 'paused' ||
-    p.status === 'pausing' ||
-    waits.size ||
-    Object.values(p.approvals).some((a) => a.status === 'pending')
-  )
-    reason = 'waiting_for_person';
+  const eligibility = retryClass({
+    cancelled:
+      p.status === 'cancelling' ||
+      executions.some((e) => e.status === 'cancelling') ||
+      events.some((e) => e.type === 'cancel.requested' && e.payload.scope.kind === 'run'),
+    waiting:
+      p.status === 'awaiting_user' ||
+      p.status === 'paused' ||
+      p.status === 'pausing' ||
+      waits.size > 0 ||
+      Object.values(p.approvals).some((a) => a.status === 'pending'),
+  });
+  if (eligibility === 'cancelled') reason = 'stop_requested';
+  else if (eligibility === 'waiting_approval') reason = 'waiting_for_person';
   else if (executions.some((e) => e.usageLimit)) reason = 'retry_owned';
   else if (
     !source.sessionId ||
@@ -86,7 +89,14 @@ export function interruptedWork(
       executions.every((e) => TERMINAL_EXECUTION_STATUSES.has(e.status)))
   )
     reason = 'unsupported_interruption';
-  return { sourceRunId: source.runId, trigger, interruptedAt, reason, stoppedChildren };
+  return {
+    sourceRunId: source.runId,
+    trigger,
+    interruptedAt,
+    reason,
+    automaticReason: reason ?? automaticRecoveryReason(source, events, trigger, executionId),
+    stoppedChildren,
+  };
 }
 
 export function continuationLimitReached(

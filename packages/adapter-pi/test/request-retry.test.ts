@@ -664,3 +664,12 @@ it('does not watch a stream whose caller turned the watch off (an Outrider revie
   expect((await out.result()).stopReason).toBe('stop');
   expect(opened).toEqual([0]);
 });
+it.each([400, 401, 403, 404, 422, 503])(
+  'keeps the observed HTTP %i status when the SDK reports a connection error',
+  async (status) => {
+    const f = providerFailure('Connection error.', { status, headers: new Headers() });
+    const { opened, result } = await runCut(() => cutBeforeStart(JSON.stringify(f)));
+    expect(opened).toEqual(status === 503 ? [0, 1] : [0]);
+    expect(result.stopReason).toBe(status === 503 ? 'stop' : 'error');
+  },
+);
