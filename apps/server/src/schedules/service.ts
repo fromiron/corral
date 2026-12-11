@@ -17,7 +17,6 @@ type BlockReason = Extract<
   | 'session_missing'
   | 'session_unavailable'
   | 'folder_unavailable'
-  | 'folder_untrusted'
   | 'content_review_required'
   | 'setup_failed'
   | 'model_unavailable'

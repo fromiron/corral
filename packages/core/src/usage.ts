@@ -93,7 +93,9 @@ export function usageTotals(p: UsageSource): UsageTotals {
       if (!stoppedBeforeAnyReceiver.has(modelCallId)) totals.unknown += 1;
     } else totals.inFlight += 1;
   }
+  const prompted = new Set(Object.values(p.modelCalls).map((call) => call.executionId));
   for (const record of Object.values(p.usage)) {
+    if (record.kind === 'external_acp' && prompted.has(record.usageId)) continue;
     if (record.kind === 'image') {
       totals.imageCalls += 1;
       if (record.costMicros === null) totals.imageCostUnknown += 1;

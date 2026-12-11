@@ -90,6 +90,8 @@ describe('reading the session address (주소와 기억)', () => {
         'brief',
         'scope',
         'runId',
+        'toolCallId',
+        'otherRunId',
         'file',
         'target',
         'corral',
@@ -99,6 +101,7 @@ describe('reading the session address (주소와 기억)', () => {
         'delegationTask',
         'respond',
         'compose',
+        'trace',
       ].sort(),
     );
   });
@@ -114,7 +117,7 @@ const state = (presentation: Presentation, over: Parameters<typeof panel>[0] = {
   panel({ tabs: [files, run('run_1')], selected: 'run:run_1', presentation, ...over });
 
 describe('the frame’s part of the address', () => {
-  it.each<Presentation>(['beside', 'maximized', 'drawer', 'withdrawn'])(
+  it.each<Presentation>(['beside', 'drawer', 'withdrawn'])(
     'writes the selected tab’s panel while the panel is open (%s)',
     (presentation) => {
       expect(panelAddress(state(presentation))).toEqual({ panel: 'run', run: 'run_1' });
@@ -234,5 +237,42 @@ describe('the whole search the frame writes', () => {
       expect('panel' in next !== 'compose' in next).toBe(true);
       expect(validateSessionSearch({ ...next })).toEqual(next);
     }
+  });
+});
+
+describe('trace in the address (트레이스)', () => {
+  it('reads trace beside panel=run and drops it anywhere else', () => {
+    expect(read({ panel: 'run', run: 'run_1', trace: true })).toEqual({
+      kind: 'panel',
+      target: { panel: 'run', run: 'run_1', trace: true },
+      bringForward: false,
+    });
+    expect(validateSessionSearch({ panel: 'files', trace: true })).toEqual({ panel: 'files' });
+    expect(validateSessionSearch({ trace: true })).toEqual({});
+    expect(validateSessionSearch({ panel: 'run', run: 'run_1', trace: 'yes' })).toEqual({
+      panel: 'run',
+      run: 'run_1',
+    });
+  });
+
+  it('writes trace for a maximized run tab', () => {
+    expect(panelAddress(state('maximized'))).toEqual({ panel: 'run', run: 'run_1', trace: true });
+  });
+
+  it('drops trace from the search when the maximize is released, keeping the tab’s own state', () => {
+    const current: SessionSearch = { panel: 'run', run: 'run_1', trace: true, execution: 'ex_1' };
+    const result = reducePanel(state('maximized'), { type: 'maximize' }, ctx());
+    expect(nextSearch(current, result)).toEqual({ panel: 'run', run: 'run_1', execution: 'ex_1' });
+  });
+
+  it('keeps trace across a change inside the tab', () => {
+    const current: SessionSearch = { panel: 'run', run: 'run_1', trace: true };
+    const result = reducePanel(state('maximized'), context, ctx());
+    expect(nextSearch(current, result, { execution: 'ex_2' })).toEqual({
+      panel: 'run',
+      run: 'run_1',
+      trace: true,
+      execution: 'ex_2',
+    });
   });
 });

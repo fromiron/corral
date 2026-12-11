@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import type { CheckQueueEntry } from '@corral/contracts';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import { CHECK_TURN_MS, checksOpen, checkTurns } from './backgroundChecks.ts';
+import type { Read } from './reading.ts';
+import { bundleCheck, resultBundle } from './runResult.fixture.ts';
+import { useRunResultBundle } from './runResultData.ts';
+
+const services = vi.hoisted(() => ({ workspaces: { runResultBundle: vi.fn() } }));
+vi.mock('../services.tsx', () => ({ useServices: () => services }));
+vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+const roots: (() => void)[] = [];
+afterEach(() => {
+  for (const unmount of roots.splice(0)) act(() => unmount());
+  vi.useRealTimers();
+  services.workspaces.runResultBundle.mockReset();
+});
+
+const queued = (state: CheckQueueEntry['state']): CheckQueueEntry => ({
+  commandId: 'command_unit',
+  name: 'unit',
+  state,
+  reason: state === 'waiting' ? 'run_live' : null,
+  attempts: 0,
+});
+
+it('turns only the row whose automatic checks are open, every three seconds, until they end', () => {
+  vi.useFakeTimers();
+  const waiting = vi.fn();
+  const settled = vi.fn();
+  const leave = [checkTurns.subscribe('a', waiting), checkTurns.subscribe('b', settled)];
+  expect(vi.getTimerCount()).toBe(0);
+  checkTurns.note('a', true);
+  checkTurns.note('b', false);
+  vi.advanceTimersByTime(CHECK_TURN_MS);
+  expect([checkTurns.read('a'), checkTurns.read('b')]).toEqual([1, 0]);
+  expect([waiting.mock.calls.length, settled.mock.calls.length]).toEqual([1, 0]);
+  vi.advanceTimersByTime(CHECK_TURN_MS);
+  expect(checkTurns.read('a')).toBe(2);
+  checkTurns.note('a', false);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(CHECK_TURN_MS * 3);
+  expect(waiting).toHaveBeenCalledTimes(2);
+  for (const stop of leave) stop();
+});
+
+it('stops turning when the waiting row leaves the screen, and a late answer for it starts nothing', () => {
+  vi.useFakeTimers();
+  const stop = checkTurns.subscribe('gone', () => {});
+  checkTurns.note('gone', true);
+  expect(vi.getTimerCount()).toBe(1);
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
+  checkTurns.note('gone', true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('counts a waiting or running automatic check as open and a skipped one as closed', () => {
+  expect(checksOpen(resultBundle({ checkQueue: [queued('skipped'), queued('waiting')] }))).toBe(
+    true,
+  );
+  expect(checksOpen(resultBundle({ checkQueue: [queued('running')] }))).toBe(true);
+  expect(checksOpen(resultBundle({ checkQueue: [queued('skipped')] }))).toBe(false);
+  expect(checksOpen(null)).toBe(false);
+});
+
+it('a result whose automatic check waits is read again until its verdict is in, and no more after', async () => {
+  vi.useFakeTimers();
+  const waiting = resultBundle({ checkQueue: [queued('waiting')] });
+  const checked = resultBundle({ checks: [bundleCheck('unit', 'pass', { match: 'end_tree' })] });
+  services.workspaces.runResultBundle.mockResolvedValueOnce(waiting).mockResolvedValue(checked);
+  const seen: { current: Read<unknown> | null } = { current: null };
+  function Probe() {
+    seen.current = useRunResultBundle('session', 'run_2');
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  roots.push(() => root.unmount());
+  act(() => root.render(<Probe />));
+  await act(async () => {});
+  expect(seen.current).toEqual({ state: 'ready', value: waiting });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHECK_TURN_MS);
+  });
+  expect(seen.current).toEqual({ state: 'ready', value: checked });
+  expect(services.workspaces.runResultBundle).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHECK_TURN_MS * 3);
+  });
+  expect(services.workspaces.runResultBundle).toHaveBeenCalledTimes(2);
+});

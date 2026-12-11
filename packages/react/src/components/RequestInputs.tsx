@@ -1,16 +1,30 @@
 import type { ExternalTurnView } from '@corral/contracts';
 import { canReadArtifactBody, type RunProjection } from '@corral/core';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { type AssembledMessage, assembledMessages } from '../run/assembled-context.ts';
 import type { RequestInputs, RequestSkill } from '../run/request-inputs.ts';
 import type { TranscriptEntry } from '../run/transcript.ts';
 import { Badge, Button, Collapse, cn, DisclosureChevron, focusRing, fontWeights } from './index.ts';
 import { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
+import { useReleasedWords } from './RunObservation.tsx';
 
 type RequestEntry = Extract<TranscriptEntry, { kind: 'request' }>;
 type Text = ReturnType<typeof useTranslations<'RequestInputs'>>;
 
 export type ReadSkillBody = (key: { resourceHash: string; entry: string }) => Promise<string>;
+export type ReadCheckpointContext = (
+  checkpointId: string,
+) => Promise<Record<string, unknown>[] | null>;
+
+type ContextRead =
+  | { state: 'loading' }
+  | { state: 'ready'; messages: AssembledMessage[] }
+  | { state: 'gone' }
+  | { state: 'failed' };
+
+const ACTION =
+  'rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-hover hover:text-foreground';
 
 const kilo = (value: number) =>
   value >= 1000 ? `${(value / 1000).toFixed(value < 100_000 ? 1 : 0)}k` : String(value);
@@ -98,6 +112,9 @@ export function RequestLine({
   live,
   onOpenArtifact,
   readSkillBody,
+  readContext,
+  releasedAt,
+  onTimePoint,
 }: {
   entry: RequestEntry;
   inputs: RequestInputs | undefined;
@@ -105,12 +122,86 @@ export function RequestLine({
   live?: RunProjection | null | undefined;
   onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
   readSkillBody?: ReadSkillBody | undefined;
+  readContext?: ReadCheckpointContext | undefined;
+  releasedAt?: string | null | undefined;
+  onTimePoint?: (() => void) | undefined;
 }) {
   const t = useTranslations('Transcript');
   const r = useTranslations('RequestInputs');
+  const released = useReleasedWords();
   const id = useId();
+  const contextId = useId();
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(false);
+  const [context, setContext] = useState<ContextRead | null>(null);
+  const asked = useRef(0);
+  const checkpointId = readContext ? entry.checkpointId : null;
+  const toggleContext = () => {
+    const ask = ++asked.current;
+    if (context || !checkpointId || !readContext) return setContext(null);
+    setContext({ state: 'loading' });
+    readContext(checkpointId).then(
+      (messages) => {
+        if (ask === asked.current)
+          setContext(
+            messages
+              ? { state: 'ready', messages: assembledMessages(messages) }
+              : { state: 'gone' },
+          );
+      },
+      () => {
+        if (ask === asked.current) setContext({ state: 'failed' });
+      },
+    );
+  };
+  const actions =
+    checkpointId || onTimePoint ? (
+      <span className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
+        {checkpointId ? (
+          releasedAt ? (
+            <span className="px-1.5 text-muted-foreground">
+              {r('assembledContext')} · <span>{released(releasedAt)}</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              aria-expanded={context !== null}
+              aria-controls={contextId}
+              onClick={toggleContext}
+              className={cn(ACTION, focusRing)}
+            >
+              {r('assembledContext')}
+            </button>
+          )
+        ) : null}
+        {onTimePoint ? (
+          <button type="button" onClick={onTimePoint} className={cn(ACTION, focusRing)}>
+            {r('timePoint')}
+          </button>
+        ) : null}
+      </span>
+    ) : null;
+  const contextPanel = context ? (
+    <section
+      id={contextId}
+      aria-label={r('assembledContext')}
+      className="mt-1 mb-2 ml-1 border-l border-border pl-3"
+    >
+      {context.state === 'loading' ? (
+        <p role="status" className="text-muted-foreground">
+          {r('contextLoading')}
+        </p>
+      ) : context.state === 'gone' ? (
+        <p className="text-muted-foreground">{r('contextGone')}</p>
+      ) : context.state === 'failed' ? (
+        <p role="alert" className="text-muted-foreground">
+          {r('contextFailed')}
+        </p>
+      ) : (
+        <AssembledContext messages={context.messages} />
+      )}
+    </section>
+  ) : null;
   const instructions = entry.directives.filter((item) => item.origin === 'user').length;
   const advices = entry.directives.filter((item) => item.origin === 'advice').length;
   const firsts = (
@@ -126,7 +217,9 @@ export function RequestLine({
           <span>{t('request', { no: entry.no })}</span>
           <ReasoningSummary call={entry} open={entry.open} />
           {firsts}
+          {actions}
         </p>
+        {contextPanel}
         {entry.no === 1 ? (
           <p>{r(projection?.mode === 'mock' ? 'noRecord.mock' : 'noRecord.runtime')}</p>
         ) : null}
@@ -135,38 +228,42 @@ export function RequestLine({
   const tokens = inputs.size.usage?.usedTokens;
   return (
     <div data-request={entry.no} className="flex flex-col text-caption">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => {
-          setOpen(!open);
-          setSeen(true);
-        }}
-        className={cn(
-          '-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-sm px-2 py-1 text-left text-muted-foreground hover:bg-hover',
-          focusRing,
-        )}
-      >
-        <span
-          className="text-foreground"
-          style={{ fontVariationSettings: open ? fontWeights.semibold : fontWeights.normal }}
+      <div className="flex flex-wrap items-center gap-x-1">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => {
+            setOpen(!open);
+            setSeen(true);
+          }}
+          className={cn(
+            '-mx-2 flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 rounded-sm px-2 py-1 text-left text-muted-foreground hover:bg-hover',
+            focusRing,
+          )}
         >
-          {t('request', { no: entry.no })}
-        </span>
-        {inputs.purpose && inputs.purpose !== 'turn' ? (
-          <span>{r(`purpose.${inputs.purpose}`)}</span>
-        ) : null}
-        <ReasoningLevelLabel call={entry} open={entry.open} />
-        {firsts}
-        {inputs.fresh.skillBodies.length > 0 ? (
-          <Badge>{r('skillBodies', { count: inputs.fresh.skillBodies.length })}</Badge>
-        ) : null}
-        <span className="ml-auto flex items-center gap-1.5 tabular-nums">
-          {tokens === undefined ? null : r('tokens', { count: kilo(tokens) })}
-          <DisclosureChevron open={open} />
-        </span>
-      </button>
+          <span
+            className="text-foreground"
+            style={{ fontVariationSettings: open ? fontWeights.semibold : fontWeights.normal }}
+          >
+            {t('request', { no: entry.no })}
+          </span>
+          {inputs.purpose && inputs.purpose !== 'turn' ? (
+            <span>{r(`purpose.${inputs.purpose}`)}</span>
+          ) : null}
+          <ReasoningLevelLabel call={entry} open={entry.open} />
+          {firsts}
+          {inputs.fresh.skillBodies.length > 0 ? (
+            <Badge>{r('skillBodies', { count: inputs.fresh.skillBodies.length })}</Badge>
+          ) : null}
+          <span className="ml-auto flex items-center gap-1.5 tabular-nums">
+            {tokens === undefined ? null : r('tokens', { count: kilo(tokens) })}
+            <DisclosureChevron open={open} />
+          </span>
+        </button>
+        {actions}
+      </div>
+      {contextPanel}
       <Collapse id={id} open={open} hideWhenClosed>
         {seen ? (
           <div className="mt-1 mb-2 ml-1 border-l border-border pl-3">
@@ -608,5 +705,51 @@ function Size({ inputs, t }: { inputs: RequestInputs; t: Text }) {
         {sentBytes === null ? null : <span>{t('sent', { size: bytes(sentBytes) })}</span>}
       </li>
     </>
+  );
+}
+
+function AssembledContext({ messages }: { messages: AssembledMessage[] }) {
+  const r = useTranslations('RequestInputs');
+  return (
+    <ol className="flex flex-col gap-2">
+      {messages.map((message) => (
+        <li key={message.key} className="flex min-w-0 flex-col gap-0.5">
+          <p
+            className="text-muted-foreground"
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
+            {message.role === 'other'
+              ? r('message.user')
+              : message.role === 'toolResult' && message.toolName
+                ? `${r('message.toolResult')} · ${message.toolName}`
+                : r(`message.${message.role}`)}
+          </p>
+          {message.parts.map((part) =>
+            part.kind === 'text' ? (
+              <p key={part.key} className="whitespace-pre-wrap break-words">
+                {part.text}
+              </p>
+            ) : part.kind === 'thinking' ? (
+              <div key={part.key} className="flex flex-col text-muted-foreground">
+                <span>{r('message.thinking')}</span>
+                <p className="whitespace-pre-wrap break-words">{part.text}</p>
+              </div>
+            ) : part.kind === 'call' ? (
+              <p
+                key={part.key}
+                className="flex flex-wrap items-baseline gap-1 text-muted-foreground"
+              >
+                <span>{r('message.toolCall')}</span>
+                <code className="font-mono">{part.name}</code>
+              </p>
+            ) : (
+              <p key={part.key} className="text-muted-foreground">
+                {r('message.image')}
+              </p>
+            ),
+          )}
+        </li>
+      ))}
+    </ol>
   );
 }

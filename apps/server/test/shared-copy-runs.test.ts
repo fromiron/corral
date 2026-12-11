@@ -63,7 +63,6 @@ async function setup() {
   const transport = new HttpSseTransport(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Writers' });
   assert(created.ok);
   const sessionId = created.session.sessionId;

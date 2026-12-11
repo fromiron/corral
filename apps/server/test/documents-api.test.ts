@@ -67,7 +67,6 @@ async function fixture() {
   const api = new WorkspacesApi(options);
   const repository = new RestCorralRepository(options);
   await api.bind('default', original);
-  await api.configure('default', { trusted: true });
   const created = await repository.createSession({
     projectId: 'default',
     title: 'Document fixture',
@@ -172,14 +171,6 @@ it('rejects wrong targets and stale hashes without hiding typed refusal codes', 
   expect(await api.readDocument(sessionId, before.path)).toMatchObject({
     content: { kind: 'text', text: initial },
   });
-  await api.configure('default', { trusted: false });
-  await expect(
-    api.changeDocument(sessionId, {
-      ...command,
-      operationId: 'document_untrusted',
-      target: before.target,
-    }),
-  ).rejects.toMatchObject({ status: 403, code: 'CAPABILITY_DENIED' });
 });
 
 it('allows JSON escaping overhead at the one MiB document boundary', async () => {

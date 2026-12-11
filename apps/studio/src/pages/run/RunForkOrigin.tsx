@@ -42,7 +42,7 @@ export function RunForkOrigin({
         variant="tertiary"
         size="compact"
         className="ml-auto"
-        render={<Link to="/compare" search={{ a: originRunId, b: runId }} />}
+        render={<Link to="/compare" search={{ runs: `${originRunId},${runId}` }} />}
       >
         {t('compareOrigin')}
       </Button>

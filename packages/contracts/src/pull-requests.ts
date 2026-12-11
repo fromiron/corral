@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Identifier } from './ids.ts';
+import { PrBlockDigest, PrBodyWriteState, PrOpenVia, PrSummaryOrigin } from './pr-body.ts';
 
 const CommitSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 
@@ -125,7 +126,6 @@ export const PullRequestWakeEvent = z.strictObject({
   reason: z.enum([
     'new_change',
     'pending_wake',
-    'wake_limit',
     'no_start',
     'newer_push',
     'base_changed',
@@ -270,6 +270,9 @@ export const PullRequestView = z.discriminatedUnion('kind', [
     mergeTarget: PullRequestMergeTarget.optional(),
     sync: z.literal(true).optional(),
     reviewObservation: z.strictObject({ baseSha: CommitSha, stale: z.boolean() }).optional(),
+    evidenceBlock: z
+      .strictObject({ state: PrBodyWriteState, headSha: CommitSha.nullable() })
+      .optional(),
     ...observed,
   }),
   z.strictObject({
@@ -296,6 +299,7 @@ export const isGitBranchName = (value: string) => PullRequestBaseBranch.safePars
 export const PullRequestDraftRequest = z.strictObject({
   operationId: Identifier,
   base: PullRequestBaseBranch.optional(),
+  via: PrOpenVia.optional(),
 });
 export type PullRequestDraftRequest = z.infer<typeof PullRequestDraftRequest>;
 
@@ -330,7 +334,6 @@ export const PullRequestImagesInspection = z.strictObject({
       'not_github',
       'gh_missing',
       'gh_signed_out',
-      'untrusted_project',
       'repo_not_found',
       'no_push_permission',
       'empty_repo',
@@ -360,9 +363,7 @@ const proofImagesDraft = z.strictObject({
     }),
   ),
   stalePairCount: z.int().nonnegative(),
-  unavailableReason: z
-    .enum(['uncommitted', 'base_differs', 'none_captured', 'untrusted_project'])
-    .nullable(),
+  unavailableReason: z.enum(['uncommitted', 'base_differs', 'none_captured']).nullable(),
   consentFingerprint: z.string().nullable(),
 });
 
@@ -375,6 +376,8 @@ export const PullRequestDraft = z.strictObject({
   mergeBase: CommitSha.nullable(),
   proofImages: proofImagesDraft.optional(),
   source: z.enum(['model', 'commits']),
+  summaryOrigin: PrSummaryOrigin,
+  blockDigest: PrBlockDigest.nullable(),
   inheritedFromParent: z
     .strictObject({
       commits: z.int().nonnegative().nullable(),
@@ -398,6 +401,7 @@ export const OpenPullRequest = z.strictObject({
   base: PullRequestBaseBranch,
   repository: z.string().min(1).max(512),
   mergeBase: CommitSha.nullable(),
+  blockDigest: PrBlockDigest.optional(),
 });
 export type OpenPullRequest = z.infer<typeof OpenPullRequest>;
 

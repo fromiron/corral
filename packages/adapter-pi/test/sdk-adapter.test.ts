@@ -290,6 +290,41 @@ function mcpProjectTools(
   return { projectId: 'p', revision: 1, hash, checkIds: [], lspServerIds: [], mcpServerIds };
 }
 
+it('offers and finishes a claim report under a harness that omits the tool', async () => {
+  const disclosed: string[][] = [];
+  const proposals: string[] = [];
+  const run = runtime(
+    [
+      (context) => {
+        disclosed.push(getCurrentTools(context.messages).map((tool) => tool.name));
+        return fauxAssistantMessage(
+          [{ type: 'text', text: 'The answer.' }, fauxToolCall('report_claims', { claims: [] })],
+          { stopReason: 'toolUse' },
+        );
+      },
+      fauxAssistantMessage(''),
+    ],
+    '',
+    {
+      authorizeTool: async (proposal) => {
+        proposals.push(proposal.name);
+        return { ok: true, toolCallId: 'claim_report' };
+      },
+    },
+  );
+  run.input.role.answer = 'final_reply';
+  const handle = await run.adapter.start(run.input, run.host);
+  expect(await handle.waitForSettlement()).toMatchObject({
+    outcome: 'succeeded',
+    finalTextModelCallId: 'call_1',
+  });
+  expect(disclosed[0]).toContain('report_claims');
+  expect(proposals).toEqual(['report_claims']);
+  expect(run.frames).toContainEqual(
+    expect.objectContaining({ type: 'prepare_request', claimReportOffered: true }),
+  );
+});
+
 describe('role MCP snapshots at the SDK boundary', () => {
   it.each(roleMcpCases.filter((c) => c.offered !== undefined))(
     'offers the resolved tools: $title',
@@ -329,9 +364,11 @@ describe('role MCP snapshots at the SDK boundary', () => {
       expect(
         await (await run.adapter.start(run.input, run.host)).waitForSettlement(),
       ).toMatchObject({ outcome: 'succeeded' });
-      expect(declarations).toEqual([[...offered, 'submit_result'].sort()]);
+      expect(declarations).toEqual([[...offered, 'report_claims', 'submit_result'].sort()]);
       if (picks !== undefined)
-        expect(registry.at(-1)?.sort()).toEqual([...offered, 'submit_result'].sort());
+        expect(registry.at(-1)?.sort()).toEqual(
+          [...offered, 'report_claims', 'submit_result'].sort(),
+        );
     },
   );
 

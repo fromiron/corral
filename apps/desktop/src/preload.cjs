@@ -67,6 +67,14 @@ contextBridge.exposeInMainWorld(
       return () => ipcRenderer.removeListener('desktop:notification', listener);
     },
     badge: (count) => ipcRenderer.invoke('desktop:badge', Number(count)),
+    onQuitShortcut: (callback) => {
+      if (typeof callback !== 'function') return () => {};
+      const listener = (_event, hint) => {
+        if (hint?.state === 'down' || hint?.state === 'up') callback({ state: hint.state });
+      };
+      ipcRenderer.on('desktop:quit-shortcut', listener);
+      return () => ipcRenderer.removeListener('desktop:quit-shortcut', listener);
+    },
     onCommand: (callback) => {
       if (typeof callback !== 'function') return () => {};
       const listener = (_event, id) => {

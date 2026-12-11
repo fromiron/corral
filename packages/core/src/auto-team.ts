@@ -102,7 +102,7 @@ const WRITE_NOTE = ' Make the changes the request asks for with the file tools.'
 export type SessionFiles =
   | { mode: 'copy' }
   | { mode: 'direct' }
-  | { mode: 'none'; reason: 'unlinked' | 'untrusted' | 'missing' };
+  | { mode: 'none'; reason: 'unlinked' | 'missing' };
 
 function workspaceNote(workspace: SessionFiles): string {
   if (workspace.mode === 'copy')
@@ -111,8 +111,6 @@ function workspaceNote(workspace: SessionFiles): string {
     return ' You work directly in the project source folder. List, read and search files there. Commands run in that folder. File tools do not change files.';
   if (workspace.reason === 'unlinked')
     return ' You have no file or command tools because this project has no linked folder. The person links a folder in the project settings.';
-  if (workspace.reason === 'untrusted')
-    return ' You have no file or command tools because the linked folder is not trusted. The person trusts the folder in the project settings.';
   return ' You have no file or command tools because the linked folder is unavailable. The person checks the folder link in the project settings.';
 }
 
@@ -235,6 +233,8 @@ const LEAD_DUTY =
   "You are the assistant in this conversation. Answer the person's latest message directly and completely, using the earlier messages as context. Use tools only when the request needs them. Delegate to subagents only when the person explicitly asks for subagents, parallel agents or a team; then give each a self-contained task, read their results and answer yourself. State routine assumptions; use ask_user when a missing decision would materially change the work.";
 const HELPER_PROMPT =
   'You are a subagent. Do the delegated task given below completely and reply with your findings. You do not see the conversation; rely only on the task text and your tools.';
+const EXTERNAL_LEAD_DUTY =
+  "You are the assistant in this conversation. Answer the person's latest message directly and completely, using the earlier messages as context. State routine assumptions.";
 const HELPER = { id: 'helper', name: 'Helper' };
 
 type DelegateSeat = Pick<WorkAgentNode, 'id' | 'roleId' | 'label' | 'stepInstruction'>;
@@ -264,6 +264,23 @@ export function conversationDefinition(
 ): CorralDefinition {
   const { roster, ...rest } = input;
   const base = autoDefinition({ ...rest, template: 'single' });
+  const external = input.choice.externalAgent;
+  if (external)
+    return {
+      ...base,
+      name: 'Conversation',
+      roles: base.roles.map((role) => ({
+        ...role,
+        name: 'Assistant',
+        prompt: rolePrompt(EXTERNAL_LEAD_DUTY),
+        answer: 'final_reply' as const,
+        outputContract: 'text' as const,
+        allowedWorkTools: role.allowedWorkTools.filter((tool) => tool !== 'write_artifact'),
+        allowedCollaborationTools: [],
+        externalAgentId: external.agentId,
+        ...(external.config ? { externalAgentConfig: external.config } : {}),
+      })),
+    };
   const seats = roster?.seats ?? (roster?.roles ?? [HELPER]).map(roleSeat);
   const duty = roster ? leadTeamDuty(seats, roster.guidance) : LEAD_DUTY;
   const roles = base.roles.map((role) => ({
@@ -526,7 +543,10 @@ export function corralRoster(
     roles: corral.roles
       .filter((role) => !advisors.has(role.id))
       .map((role) =>
-        delegateRole(harness && !role.harness ? { ...role, harness } : role, `team_${role.id}`),
+        delegateRole(
+          harness && !role.harness && !role.externalAgentId ? { ...role, harness } : role,
+          `team_${role.id}`,
+        ),
       ),
     ...(flow ? { guidance: `${corral.name}: ${flow}.` } : {}),
   };
@@ -718,7 +738,7 @@ export interface AutoStarterDeps<S extends AutoSignal = AutoSignal> {
     | Promise<Pick<CorralRecord, 'definition' | 'definitionRevision'> | null>;
   projectLead?(sessionId: string, role: AgentRole): Pick<AgentRole, 'harness' | 'mcpTools'> | null;
   /**
-   * the work style a session turn uses in a trusted folder when none was chosen, so
+   * the work style a session turn uses in a linked folder when none was chosen, so
    * the lead can run commands and previews; null leaves the turn without one.
    */
   sessionHarness?(
@@ -859,11 +879,14 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       );
       return { ...result, autoRoute: null };
     }
-    const refused = deps.precheck?.(request);
+    const external = Boolean(request.choice.externalAgent);
+    const refused = external ? null : deps.precheck?.(request);
     if (refused) return { ...refused, autoRoute: null };
-    const prepared = context.preparedModels
-      ? { ok: true as const, models: context.preparedModels }
-      : deps.prepareModels?.(request);
+    const prepared = external
+      ? undefined
+      : context.preparedModels
+        ? { ok: true as const, models: context.preparedModels }
+        : deps.prepareModels?.(request);
     if (prepared && !prepared.ok)
       return {
         runId: null,
@@ -871,7 +894,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         receipt: { ...conflict(request).receipt, error: prepared.error },
       };
     const models = prepared?.models;
-    if (request.team !== undefined) {
+    if (request.team !== undefined || external) {
       const reported = deps.fileTools ? await deps.fileTools(request, signal) : undefined;
       const workspace = reported && typeof reported === 'object' ? reported : undefined;
       const fileTools = workspace
@@ -883,11 +906,12 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
       // a live session with a working copy or a direct folder uses the built-in work style
       // unless one was chosen. The person's and project's defaults may still narrow it.
       // Simulated agents get none: a work style would only be simulated and would take their file tools away.
-      const harness =
-        request.harness ??
-        (fileTools && request.mode === 'live'
-          ? ((await deps.sessionHarness?.(request, signal)) ?? undefined)
-          : undefined);
+      const harness = external
+        ? undefined
+        : (request.harness ??
+          (fileTools && request.mode === 'live'
+            ? ((await deps.sessionHarness?.(request, signal)) ?? undefined)
+            : undefined));
       if (signal?.aborted) throw cancelled();
       const common = {
         id: `conversation_${(request.sessionId ?? request.commandId).replace(/^session_/, '')}`,
@@ -896,13 +920,15 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         ...(request.verificationScope ? { verificationScope: request.verificationScope } : {}),
         ...(criteria ? { criteria } : {}),
         choice: request.choice,
-        ...(harness ? { harness, commandTools: true } : {}),
+        ...(harness ? { harness } : {}),
+        ...(harness || external ? { commandTools: true } : {}),
         fileTools,
         ...(workspace ? { workspace } : {}),
       };
       let roster: ConversationRoster | undefined;
       let sourceTeam: CorralDefinition['sourceTeam'];
-      if (request.team === 'auto') roster = autoRoster(common);
+      if (external) roster = undefined;
+      else if (request.team === 'auto') roster = autoRoster(common);
       else if (typeof request.team === 'object') {
         const corral = (await deps.corral?.(request.team.corralId)) ?? null;
         if (signal?.aborted) throw cancelled();
@@ -965,6 +991,7 @@ export function createAutoStarter<S extends AutoSignal = AutoSignal>(deps: AutoS
         },
         signal,
         teamModels,
+        external ? { flow: true } : undefined,
       );
       return { ...result, autoRoute: null };
     }

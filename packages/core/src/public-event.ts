@@ -1,4 +1,9 @@
-import { type ProofBriefView, PublicProofBriefView, RunEvent } from '@corral/contracts';
+import {
+  ExternalToolKind,
+  type ProofBriefView,
+  PublicProofBriefView,
+  RunEvent,
+} from '@corral/contracts';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { z } from 'zod';
@@ -126,6 +131,17 @@ export function scrubRunEvents(events: RunEvent[]) {
       schema = z.toJSONSchema(shape, { io: 'input' }) as Field;
       schemas.set(event.type, schema);
     }
-    return RunEvent.parse(clean(schema, event));
+    const scrubbed = RunEvent.parse(clean(schema, event));
+    if (event.type !== 'tool.requested' || scrubbed.type !== 'tool.requested') return scrubbed;
+    const kind = ExternalToolKind.safeParse(event.payload.validatedArgs.kind);
+    if (!kind.success || event.payload.name !== `external_${kind.data}`) return scrubbed;
+    return {
+      ...scrubbed,
+      payload: {
+        ...scrubbed.payload,
+        name: event.payload.name,
+        validatedArgs: { kind: kind.data },
+      },
+    };
   });
 }

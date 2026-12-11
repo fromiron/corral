@@ -78,6 +78,7 @@ export const SETTINGS_SECTIONS = [
   'shortcuts',
   'about',
   'workspace',
+  'pull-requests',
   'models',
   'harness',
   'skills',
@@ -96,8 +97,13 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export const SETTINGS_GROUPS = [
   { id: 'app', items: ['general', 'shortcuts', 'diagnostics', 'about'] },
   { id: 'agents', items: ['models', 'harness', 'defaults', 'skills', 'hooks'] },
-  { id: 'project', items: ['workspace', 'mcp', 'project-defaults', 'schedules'] },
+  {
+    id: 'project',
+    items: ['workspace', 'pull-requests', 'mcp', 'project-defaults', 'schedules'],
+  },
 ] as const satisfies readonly { id: string; items: readonly SettingsSection[] }[];
+export const isProjectSection = (section: string) =>
+  (SETTINGS_GROUPS[2].items as readonly string[]).includes(section);
 export type SettingsOverlaySearch = { settings?: SettingsSection; settingsProject?: string };
 export function validateSettingsOverlay(search: Record<string, unknown>): SettingsOverlaySearch {
   if (!SETTINGS_SECTIONS.includes(search.settings as SettingsSection)) return {};

@@ -1,6 +1,7 @@
 import type { CriteriaMatrixBlock, MeetingHandoffReceipt } from '@corral/contracts';
 import {
   Button,
+  cn,
   fontWeights,
   Provenance,
   Table,
@@ -13,8 +14,9 @@ import {
 } from '@corral/react/components';
 import { MessageSquare } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { useTranslations } from 'use-intl';
+import type { BriefAnchor } from '../../../workbench/briefAnchor.ts';
 import { BriefBlock, NoFinding, UnavailableNotice } from './BriefBlock.tsx';
 
 export type CriterionRow = CriteriaMatrixBlock['rows'][number];
@@ -33,15 +35,29 @@ export function CriteriaMatrix({
   meetings = [],
   renderCriterionEnd,
   criterionActions,
+  anchor = null,
 }: {
   block: CriteriaMatrixBlock;
   sessionId: string;
   meetings?: readonly MeetingHandoffReceipt[];
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
   criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
+  anchor?: BriefAnchor | null;
 }) {
   const t = useTranslations('ProofBrief.criteria');
   const tp = useTranslations('Projects.column');
+  const brought = useRef<{ at: number; rows: WeakSet<HTMLElement> } | null>(null);
+  const bring = (node: HTMLElement | null) => {
+    if (!node || !anchor) return;
+    if (brought.current?.at !== anchor.at) brought.current = { at: anchor.at, rows: new WeakSet() };
+    if (brought.current.rows.has(node)) return;
+    brought.current.rows.add(node);
+    node.scrollIntoView?.({ block: 'start', inline: 'nearest' });
+  };
+  const anchored = (row: CriterionRow) =>
+    anchor?.criterion === row.index
+      ? { ref: bring, 'aria-current': 'true' as const }
+      : { ref: undefined };
   const end = (row: CriterionRow) =>
     renderCriterionEnd ? (
       renderCriterionEnd(row)
@@ -107,7 +123,12 @@ export function CriteriaMatrix({
                   </TableHeader>
                   <TableBody>
                     {block.rows.map((row) => (
-                      <TableRow key={row.index} data-criterion={row.index}>
+                      <TableRow
+                        key={row.index}
+                        data-criterion={row.index}
+                        {...anchored(row)}
+                        className={anchor?.criterion === row.index ? 'bg-selected' : undefined}
+                      >
                         {cells(row).map((cell) => (
                           <TableCell key={cell.key} className="align-top text-foreground">
                             {cell.node}
@@ -131,7 +152,11 @@ export function CriteriaMatrix({
                   <li
                     key={row.index}
                     data-criterion={row.index}
-                    className="flex min-w-0 flex-col gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0"
+                    {...anchored(row)}
+                    className={cn(
+                      'flex min-w-0 flex-col gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0',
+                      anchor?.criterion === row.index && 'bg-selected',
+                    )}
                   >
                     <dl className="m-0 flex min-w-0 flex-col gap-2">
                       {cells(row).map((cell) => (

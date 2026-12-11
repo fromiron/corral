@@ -9,9 +9,20 @@ import { ExecutionEvidence } from './ExecutionEvidence.tsx';
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: (props: { children: unknown; search?: unknown; to: string }) => (
-    <a href={props.to} data-search={JSON.stringify(props.search ?? null)}>
-      {props.children as never}
+  Link: ({
+    children,
+    search,
+    to,
+    params: _params,
+    ...rest
+  }: {
+    children: unknown;
+    search?: unknown;
+    params?: unknown;
+    to: string;
+  }) => (
+    <a {...rest} href={to} data-search={JSON.stringify(search ?? null)}>
+      {children as never}
     </a>
   ),
 }));
@@ -160,11 +171,11 @@ it('an execution leads to the files it wrote, its results and its checks', async
   expect(text).toContain('Check check_a');
   expect(text).not.toContain('check_other_run');
   expect(text).not.toContain('check_b');
-  const file = [...view.container.querySelectorAll('a')].find((a) =>
-    a.textContent?.includes('src/a.ts'),
-  );
-  expect(file?.getAttribute('href')).toBe('/sessions/$sessionId/review');
+  const file = view.container.querySelector('a[data-review-file="src/a.ts"]');
+  expect(file?.getAttribute('href')).toBe('/sessions/$sessionId');
   expect(JSON.parse(file?.getAttribute('data-search') ?? 'null')).toEqual({
+    panel: 'changes',
+    review: true,
     scope: 'run',
     runId: 'run_1',
     file: 'src/a.ts',

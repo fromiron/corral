@@ -256,11 +256,27 @@ function VisibleProbe() {
 
 /** The session conversation with its runs' rows, the tray, and optionally the run record. */
 /** A request of the session, as the tray reads it: what was written, and the run it went to. */
-type Asked = { runId: string; intent: 'next' | 'queue' | 'steer' | 'explain'; text: string };
+type Asked = {
+  runId: string | null;
+  intent: 'next' | 'queue' | 'steer' | 'explain';
+  text: string;
+  createdAt?: string;
+  state?: 'started' | 'queued' | 'sent' | 'refused' | 'undelivered' | 'dismissed';
+};
 
 async function show(
   runIds: string[],
-  { record = false, entries = [] }: { record?: boolean; entries?: Asked[] } = {},
+  {
+    record = false,
+    entries = [],
+    statuses = {},
+    answerAsRequest,
+  }: {
+    record?: boolean;
+    entries?: Asked[];
+    statuses?: Record<string, RunSummary['status']>;
+    answerAsRequest?: (requestId: string, text: string) => Promise<string | null>;
+  } = {},
 ) {
   const tray = createPendingTrayStore();
   const respond = vi.fn();
@@ -292,9 +308,10 @@ async function show(
             tray={
               <PendingTray
                 sessionId={SESSION}
-                runs={runIds.map((runId) => summary(runId))}
+                runs={runIds.map((runId) => summary(runId, statuses[runId]))}
                 entries={entries}
                 onOpenArtifact={vi.fn()}
+                {...(answerAsRequest ? { answerAsRequest } : {})}
               />
             }
             composer={<textarea aria-label="Request" />}
@@ -1844,4 +1861,128 @@ it('a required task the person cancelled puts no card in the tray and counts as 
   const { container, tray } = await show(['run_a']);
   expect(trayOf(container)).toBeNull();
   expect(tray.getState().waiting).toBe(0);
+});
+
+describe('a question left open by a restart (interrupted-work.md 기다리던 질문)', () => {
+  /** A run a server restart ended while the agent's question waited. */
+  function interruptedRun(runId: string, body: string) {
+    const projection: RunProjection = emptyProjection(runId);
+    projection.status = 'interrupted';
+    projection.startedAt = '2026-11-09T00:00:00.000Z';
+    const executionId = `exec_${runId}`;
+    projection.executions[executionId] = { ...execution(executionId), status: 'failed' };
+    projection.executionOrder.push(executionId);
+    const requestId = `q_${runId}`;
+    const store = sessionStore({
+      runId,
+      projection,
+      events: [question(runId, requestId, executionId, 1)],
+      artifactTexts: { [`body_${requestId}`]: body },
+    });
+    const sendCommand = vi.fn();
+    store.setState({ sendCommand });
+    fixture.stores[runId] = store;
+    return { requestId, sendCommand };
+  }
+  const interrupted = { run_a: 'interrupted' } as const;
+
+  it('stays in the tray and sends its answer as a new request, the question then the answer', async () => {
+    const { sendCommand } = interruptedRun('run_a', questionBody('Which layout should I keep?'));
+    const answerAsRequest = vi.fn(async () => null);
+    const { container, tray } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
+    const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
+    expect(form).not.toBeNull();
+    expect(tray.getState().waiting).toBe(1);
+    // The answer goes into a new request, which takes no files from the card.
+    expect(buttons(form, messages.Harness.answerAttachFiles)).toHaveLength(0);
+    await typeInto(form.querySelector('input') as HTMLInputElement, 'Wide');
+    await act(async () => buttons(form, messages.Harness.sendAnswer)[0]?.click());
+    expect(answerAsRequest).toHaveBeenCalledWith('q_run_a', 'Which layout should I keep?\nWide');
+    expect(sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('joins the options picked and the words written with commas', async () => {
+    interruptedRun(
+      'run_a',
+      JSON.stringify({
+        key: 'layout',
+        questions: [
+          {
+            id: 'layouts',
+            kind: 'multiple',
+            prompt: 'Which layouts should stay?',
+            options: [
+              { id: 'wide', label: 'Wide' },
+              { id: 'narrow', label: 'Narrow' },
+            ],
+            allowFreeText: true,
+          },
+        ],
+      }),
+    );
+    const answerAsRequest = vi.fn(async () => null);
+    const { container } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
+    const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
+    for (const box of form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+      await act(async () => box.click());
+    await typeInto(form.querySelector('input:not([type])') as HTMLInputElement, 'and a sidebar');
+    await act(async () => buttons(form, messages.Harness.sendAnswer)[0]?.click());
+    expect(answerAsRequest).toHaveBeenCalledWith(
+      'q_run_a',
+      'Which layouts should stay?\nWide, Narrow, and a sidebar',
+    );
+  });
+
+  it('says why an answer was refused and keeps what was written', async () => {
+    interruptedRun('run_a', questionBody('Which layout should I keep?'));
+    const answerAsRequest = vi.fn(async () => 'The conversation is archived.');
+    const { container } = await show(['run_a'], { statuses: interrupted, answerAsRequest });
+    const form = trayOf(container)?.querySelector('form') as HTMLFormElement;
+    await typeInto(form.querySelector('input') as HTMLInputElement, 'Wide');
+    await act(async () => buttons(form, messages.Harness.sendAnswer)[0]?.click());
+    expect(form.textContent).toContain('The conversation is archived.');
+    expect((form.querySelector('input') as HTMLInputElement).value).toBe('Wide');
+  });
+
+  it('goes once the conversation accepts a request sent after the question, and not before', async () => {
+    const asked = (createdAt: string, state: Asked['state']): Asked => ({
+      runId: null,
+      intent: 'queue',
+      text: 'Use the wide one',
+      createdAt,
+      state,
+    });
+    const cases: [Asked[], boolean][] = [
+      // A request queued before the agent asked, or one the server refused, leaves it.
+      [[asked('2026-11-08T23:59:00.000Z', 'queued')], true],
+      [[asked('2026-11-09T00:05:00.000Z', 'refused')], true],
+      [[asked('2026-11-09T00:05:00.000Z', 'dismissed')], true],
+      // Any request accepted after it (this card's answer, or another) ends it.
+      [[asked('2026-11-09T00:05:00.000Z', 'queued')], false],
+      [[{ ...asked('2026-11-09T00:05:00.000Z', 'started'), runId: 'run_b' }], false],
+    ];
+    for (const [entries, shown] of cases) {
+      interruptedRun('run_a', questionBody('Which layout should I keep?'));
+      const { container } = await show(['run_a'], {
+        statuses: interrupted,
+        entries,
+        answerAsRequest: vi.fn(async () => null),
+      });
+      expect(Boolean(trayOf(container)?.querySelector('form'))).toBe(shown);
+      for (const dispose of cleanup.splice(0)) await dispose();
+    }
+  });
+
+  it('is not there once a later run follows, nor where nothing can send a request', async () => {
+    interruptedRun('run_a', questionBody('Which layout should I keep?'));
+    waitingRun('run_b');
+    const later = await show(['run_a', 'run_b'], {
+      statuses: { ...interrupted, run_b: 'succeeded' },
+      answerAsRequest: vi.fn(async () => null),
+    });
+    expect(trayOf(later.container)).toBeNull();
+    for (const dispose of cleanup.splice(0)) await dispose();
+    const meeting = await show(['run_a'], { statuses: interrupted });
+    expect(trayOf(meeting.container)).toBeNull();
+  });
 });

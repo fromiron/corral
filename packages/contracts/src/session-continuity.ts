@@ -1,7 +1,8 @@
 import { z } from 'zod';
+import type { ExternalAgent } from './acp-registry.ts';
 import type { RunLimits } from './definition.ts';
 import type { CommandError } from './errors.ts';
-import { ContentHash, PermissionMode } from './harness.ts';
+import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { RunStatus } from './states.ts';
 
@@ -18,7 +19,7 @@ export interface NeedsYouItem {
   projectId: string;
   sessionId: string;
   sessionTitle: string;
-  kind: 'decision' | 'queued' | 'uncertain_write' | 'uncertain_terminal';
+  kind: 'decision' | 'uncertain_write' | 'uncertain_terminal';
   runId: string | null;
   detail: string | null;
   terminalId?: string;
@@ -112,30 +113,28 @@ export const SubSessionRequest = z.strictObject({
 });
 export type SubSessionRequest = z.infer<typeof SubSessionRequest>;
 
-export const CompareLaunchRequest = z.strictObject({
-  commandId: Identifier,
-  prompt: z.string().trim().min(1).max(20_000),
-  modelProfiles: z
-    .tuple([Identifier, Identifier])
-    .refine(([a, b]) => a !== b, 'choose two different models'),
-  mode: z.enum(['mock', 'live']),
-  permissionMode: PermissionMode.optional(),
-});
-export type CompareLaunchRequest = z.infer<typeof CompareLaunchRequest>;
+export type ComparisonExternalAgent = Pick<ExternalAgent, 'agentId' | 'name' | 'preset'> & {
+  modelId: string | null;
+};
 
 export interface ComparisonOrigin {
   commandId: string;
-  side: 0 | 1;
+  side: number;
   modelProfile: string;
   promptHash: string;
+  externalAgent?: ComparisonExternalAgent;
 }
 
-export type CompareLaunchSide = { sessionId: string; modelProfile: string } & (
+export type CompareLaunchSide = {
+  sessionId: string;
+  modelProfile: string;
+  externalAgent?: ComparisonExternalAgent;
+} & (
   | { runId: string; error?: never; entryError?: CommandError }
   | { runId: null; error: CommandError; entryError?: never }
 );
 export interface CompareLaunchResult {
-  sides: [CompareLaunchSide, CompareLaunchSide];
+  sides: CompareLaunchSide[];
 }
 export const BranchedFrom = z.strictObject({
   runId: Identifier,

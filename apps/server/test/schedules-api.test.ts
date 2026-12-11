@@ -113,7 +113,6 @@ async function setup(question = false) {
   };
   const files = new WorkspacesApi({ baseUrl: server.url, fetch: auth });
   await files.bind('default', original);
-  await files.configure('default', { trusted: true });
   return {
     root,
     original,
@@ -272,28 +271,8 @@ it('continues with the fixed conversation’s current model and gives new conver
   });
 }, 60_000);
 
-it('an untrusted folder, unreviewed setup and unavailable model produce no fresh conversation, pending approval or inbox row', async () => {
-  const s = await setup(),
-    sc = await s.ok('/schedules', 'POST', base),
-    path = '/schedules/' + sc.id + '/run';
-  await s.files.configure('default', { trusted: false });
-  expect(await s.ok(path, 'POST', { expectedRevision: 1, commandId: 'untrusted' })).toMatchObject({
-    outcome: 'blocked',
-    reason: 'folder_untrusted',
-    sessionId: null,
-    runId: null,
-  });
-  await s.files.configure('default', {
-    trusted: true,
-    setupRevision: 0,
-    setupCommand: 'node setup.cjs',
-  });
-  expect(await s.ok(path, 'POST', { expectedRevision: 1, commandId: 'review' })).toMatchObject({
-    outcome: 'blocked',
-    reason: 'content_review_required',
-    sessionId: null,
-    runId: null,
-  });
+it('an unavailable model produces no fresh conversation, pending approval or inbox row', async () => {
+  const s = await setup();
   const bad = await s.ok('/schedules', 'POST', {
     ...base,
     destination: { kind: 'new', target: 'direct' },
@@ -314,7 +293,6 @@ it('an untrusted folder, unreviewed setup and unavailable model produce no fresh
   expect(await s.ok('/sessions?projectId=default&view=titles')).toEqual([]);
   expect(s.server.coordinator.listRuns()).toEqual([]);
   expect(await s.ok('/projects/default/inbox')).toEqual([]);
-  expect(existsSync(join(s.original, 'ran-setup'))).toBe(false);
 }, 60_000);
 
 it('keeps an archived project occurrence in schedule history without creating a conversation', async () => {
@@ -341,13 +319,12 @@ it('keeps an archived project occurrence in schedule history without creating a 
   expect(s.server.coordinator.listRuns()).toEqual([]);
 });
 
-it('fires on the injected clock, runs the reviewed setup in its copy and keeps a changed setup out of the next Run', async () => {
+it('fires on the injected clock, runs an unreviewed setup in its copy and keeps a changed setup out of the next Run', async () => {
   const s = await setup();
   await s.files.configure('default', { setupRevision: 0, setupCommand: 'node setup.cjs' });
   const reviewPath = '/projects/default/shared-config';
   const review = async () =>
     s.ok(reviewPath + '/trust', 'POST', { expectedHash: (await s.ok(reviewPath)).diskHash });
-  await review();
   const sc = await s.ok('/schedules', 'POST', base);
   const path = '/schedules/' + sc.id;
   const dueAt = sc.nextAt;

@@ -18,12 +18,12 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | 서버 재시작·일시 장애 뒤 이어지는 작업과 원래 실행의 기록 | [features/interrupted-work.md](features/interrupted-work.md) |
 | 정해진 시각에 요청을 되풀이해 보내기와 회차 기록 | [features/scheduled-runs.md](features/scheduled-runs.md) |
 | 사용 한도로 실패한 요청을 한도가 풀린 뒤 다시 보내기 | [features/usage-limit-resend.md](features/usage-limit-resend.md) |
-| 명령 한 번에 비밀 환경 변수 전달 | [features/secret-requests.md](features/secret-requests.md) |
+| 대화의 명령에 비밀 환경 변수 전달 | [features/secret-requests.md](features/secret-requests.md) |
 | 공급자 인계·로컬 CLI 대화 가져오기 | [features/provider-handoff-import.md](features/provider-handoff-import.md) |
 | Paddock에서 갈라 나온 서브세션·목록의 가족·부모에 합치기 | [features/sub-sessions.md](features/sub-sessions.md) |
 | 새 Paddock마다 한 번 도는 준비 명령·기다리는 요청·중지와 다시 준비 | [features/paddock-setup.md](features/paddock-setup.md) |
 | 서버·CLI·데스크톱의 시작 실패 안내·손상된 설정과 DB·CLI 인자와 포트 | [features/startup-failures.md](features/startup-failures.md) |
-| GitHub 풀 리퀘스트 열기·찾기·상태(gh) | [features/pull-requests.md](features/pull-requests.md) |
+| GitHub 풀 리퀘스트 열기·찾기·상태(gh)·공개 본문의 Corral 블록과 설정 | [features/pull-requests.md](features/pull-requests.md) |
 | 대화·PR 참조 고정, 제안한 첨부와 실린 첨부, 읽기 전용 곁질문, 프롬프트 보관함, 비교 검색 | [features/transparent-context.md](features/transparent-context.md) |
 | 세션 화면의 틀·패널의 탭·폭·서랍·주소와 기억·실행 조작의 자리 | [features/session-panel.md](features/session-panel.md) |
 | 행·카드·탭의 오른쪽 버튼 메뉴, 여는 길과 시스템 메뉴가 남는 자리 | [features/context-menu.md](features/context-menu.md) |
@@ -33,7 +33,7 @@ Corral은 명세 우선(spec-driven)으로 개발한다. **이 디렉터리가 �
 | Outrider 역할과 조언 | [팀 공통 자문](features/shared-outrider.md), [자동 관찰](features/advisor.md) |
 | 채팅 위젯·현황 카드·Todo·모델 생성 인터랙티브 미리보기 | [chat-widgets-contract.md](chat-widgets-contract.md), [격리 캔버스](features/interactive-canvas.md) |
 | Desktop·명령·preview | [desktop-contract.md](desktop-contract.md) |
-| 개인 하네스·Skill·MCP·확장 | [harness-contract.md](harness-contract.md), [ACP 에이전트 등록·읽기 전용 검토·중개 쓰기](features/acp-adapter.md) |
+| 개인 하네스·Skill·MCP·확장 | [harness-contract.md](harness-contract.md), [ACP 에이전트 등록·대화 드라이버·권한 요청](features/acp-adapter.md) |
 | 모델·추론·리소스 | [models-and-resources.md](models-and-resources.md) |
 | 공급자 연결·자동 모델 목록·엔드포인트 모델 가져오기 | [features/model-connections.md](features/model-connections.md) |
 | 관리형 LLM 요청·컨텍스트·캐시·정산 | [llm-runtime.md](llm-runtime.md) |

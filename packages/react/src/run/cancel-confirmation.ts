@@ -1,4 +1,6 @@
+import { isCrewFlow } from '@corral/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { RunSessionState, RunSessionStore, SessionCommand } from './session.ts';
 
 const CHANGED = 'corral:cancel-confirmation-changed';
 const keyOf = (runId: string) => `corral:cancel-confirmation:${runId}`;
@@ -23,6 +25,25 @@ export function askCancelConfirmation(runId: string): void {
   } catch {
     // Storage may be unavailable; the holders keep what they show.
   }
+}
+
+export const RUN_CANCEL: SessionCommand = {
+  type: 'cancel',
+  payload: { scope: { kind: 'run' }, reason: 'User cancelled the run' },
+};
+
+export function stopAsks(
+  state: Pick<RunSessionState, 'runId' | 'definition'>,
+  runId: string | null,
+): boolean {
+  return !runId || state.runId !== runId || !state.definition || isCrewFlow(state.definition);
+}
+
+export function stopFromCommand(session: RunSessionStore, runId: string): void {
+  const state = session.getState();
+  if (stopAsks(state, runId)) askCancelConfirmation(runId);
+  else if (state.pendingCommandIds.length === 0 && state.projection?.status !== 'cancelling')
+    void state.sendCommand(RUN_CANCEL).catch(() => undefined);
 }
 
 /** Lets the run's pending confirmation go from outside a holder; nothing is sent. */

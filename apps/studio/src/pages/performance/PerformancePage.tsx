@@ -54,7 +54,8 @@ const historicalExecutions = Object.values(snapshot.projection.executions).filte
 ).length;
 
 function PaintObserver() {
-  const seq = useStore(session, (state) => state.projection?.lastSeq ?? 0);
+  const projection = useStore(session, (state) => state.projection);
+  const seq = projection?.lastSeq ?? 0;
   useLayoutEffect(() => {
     const batch = [...pending].filter(([eventSeq]) => eventSeq <= seq);
     for (const [eventSeq] of batch) pending.delete(eventSeq);
@@ -62,7 +63,11 @@ function PaintObserver() {
       for (const [, eventId] of batch) visible.push({ eventId, at: Date.now() });
     });
   }, [seq]);
-  return <span data-testid="performance-seq">{seq}</span>;
+  return (
+    <span data-testid="performance-seq" data-executions={projection?.executionOrder.length ?? 0}>
+      {seq}
+    </span>
+  );
 }
 
 export default function PerformancePage() {

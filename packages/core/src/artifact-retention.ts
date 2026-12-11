@@ -1,11 +1,33 @@
 import {
   type CorralDefinition,
+  type RunEvent,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { CompiledPlan } from './compiler/index.ts';
 import { carriedSources, forkSteps } from './fork.ts';
+import { questionsLeftOpen } from './interactions.ts';
 import type { RunProjection } from './projection.ts';
+
+export const TIER_B_BODY_PREFIXES = [
+  'result_',
+  'runtime_',
+  'manifest_',
+  'ctx_',
+  'branch_',
+  'resumed_',
+  'step_',
+] as const;
+
+export function isTierBBody(id: string): boolean {
+  return TIER_B_BODY_PREFIXES.some((prefix) => id.startsWith(prefix));
+}
+
+export function responseIds(projection: RunProjection): string[] {
+  return Object.values(projection.modelCalls).flatMap((call) =>
+    call.responseRef ? [call.responseRef] : [],
+  );
+}
 
 export function defaultEvidenceIds(projection: RunProjection): string[] {
   return Object.values(projection.workflowDefaults ?? {}).flatMap((d) =>
@@ -13,7 +35,11 @@ export function defaultEvidenceIds(projection: RunProjection): string[] {
   );
 }
 
-export function canReadArtifactBody(projection: RunProjection | null, id: string): boolean {
+export function canReadArtifactBody(
+  projection: RunProjection | null,
+  id: string,
+  events?: readonly RunEvent[],
+): boolean {
   if (!projection) return false;
   const artifact = projection.artifacts[id];
   if (artifact?.bodyAvailable === false) return false;
@@ -21,7 +47,10 @@ export function canReadArtifactBody(projection: RunProjection | null, id: string
     return (
       (!!artifact && !!projection.output?.artifactVersionIds.includes(id)) ||
       stepResultIds(projection).includes(id) ||
-      defaultEvidenceIds(projection).includes(id)
+      defaultEvidenceIds(projection).includes(id) ||
+      responseIds(projection).includes(id) ||
+      Object.values(projection.toolCalls).some((call) => call.resultRef === id) ||
+      openQuestionBodies(events ?? [], projection).includes(id)
     );
   if (!artifact) return true; // Caller validates operational refs (criteria, tool payloads, images).
   if (projection.output?.artifactVersionIds.includes(id)) return true;
@@ -54,6 +83,13 @@ export function canReadArtifactBody(projection: RunProjection | null, id: string
   return !Object.values(projection.artifacts).some(
     (other) => other.artifactId === artifact.artifactId && other.version > artifact.version,
   );
+}
+
+export function openQuestionBodies(
+  events: readonly RunEvent[],
+  projection: RunProjection,
+): string[] {
+  return questionsLeftOpen(events, projection).map((event) => event.payload.bodyRef);
 }
 
 export function canReleaseArtifactBodies(projection: RunProjection): boolean {

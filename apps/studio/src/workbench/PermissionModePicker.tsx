@@ -9,7 +9,7 @@ import type { ConversationPermission } from './conversationPermission.ts';
 
 const MODES = ['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto'] as const;
 
-export async function hasTrustedCheck(harnesses: HarnessApi, projectId: string) {
+export async function hasUsableCheck(harnesses: HarnessApi, projectId: string) {
   const config = await harnesses.projectTools(projectId);
   if (config?.previewServices?.length) return true;
   for (const check of config?.checks ?? [])
@@ -26,7 +26,7 @@ function useModeOptions(projectId: string | undefined, harnesses: HarnessApi | n
     if (!open || !projectId) return;
     setEmptyProject(null);
     try {
-      if (harnesses && (await hasTrustedCheck(harnesses, projectId))) return;
+      if (harnesses && (await hasUsableCheck(harnesses, projectId))) return;
       if (request === generation.current) setEmptyProject(projectId);
     } catch {
       if (request === generation.current) setEmptyProject(null);

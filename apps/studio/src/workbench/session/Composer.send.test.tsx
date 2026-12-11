@@ -126,16 +126,23 @@ function projection(
   return value;
 }
 
-function definition() {
+/**
+ * A conversation turn: the Writer leads and calls the Review. A Crew flow runs both in order.
+ */
+function definition(review: 'callable' | 'scheduled' = 'callable') {
   const corral = linearCorral(['writer', 'review']);
   return {
     ...corral,
-    nodes: corral.nodes.map((node) => ({
-      ...node,
-      label: node.id === 'writer' ? 'Writer' : node.id === 'review' ? 'Review' : node.label,
-    })),
+    nodes: corral.nodes.map((node) =>
+      node.id === 'writer'
+        ? { ...node, label: 'Writer' }
+        : node.id === 'review' && node.type === 'agent'
+          ? { ...node, label: 'Review', invocation: review }
+          : node,
+    ),
   };
 }
+const crewFlow = () => definition('scheduled');
 
 type RunState = {
   runId: string;
@@ -159,6 +166,7 @@ async function mount({
   branchDraft,
   folder,
   workspaces = null,
+  automation,
   models = null,
   harnesses = null,
   permission = null,
@@ -176,6 +184,7 @@ async function mount({
   folder?: FolderState;
   /** The server's files and images; none in a browser demo. */
   workspaces?: Record<string, unknown> | null;
+  automation?: Record<string, unknown>;
   /** The server's model settings; none unless a test reads them. */
   models?: Record<string, unknown> | null;
   harnesses?: Record<string, unknown> | null;
@@ -285,6 +294,7 @@ async function mount({
     live: true,
     workspaceId: 'host',
     workspaces,
+    automation,
     startAuto,
     models,
     harnesses,
@@ -1437,7 +1447,7 @@ describe('the composer', () => {
 });
 
 // composer-flow.md "활동 바": with nothing written while the run goes, Send's place is Stop, which
-// asks first only while two or more executions work.
+// asks first only for a Crew flow: a conversation turn stops at once.
 describe('Stop in Send’s place', () => {
   const stop = (container: HTMLElement) =>
     container.querySelector<HTMLButtonElement>('[data-testid="composer-stop"]');
@@ -1487,7 +1497,7 @@ describe('Stop in Send’s place', () => {
     });
   };
 
-  it('stops a run with one working execution at once', async () => {
+  it('stops a conversation turn at once', async () => {
     const f = await mount();
     expect(stop(f.container)?.getAttribute('aria-label')).toBe(messages.Activity.stop);
     // What a send would do is not read out on Stop.
@@ -1500,12 +1510,26 @@ describe('Stop in Send’s place', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it('stops a conversation turn whose lead has called a helper at once, beside its Outrider', async () => {
+    const advised = projection({
+      exec_writer: 'active',
+      exec_review: 'active',
+      exec_adv: 'active',
+    });
+    (advised.executions.exec_adv as unknown as { advisor: true }).advisor = true;
+    const f = await mount({ runState: { projection: advised } });
+    await act(async () => stop(f.container)?.click());
+    expect(cancels(f.sendCommand)).toHaveLength(1);
+    expect(cancels(f.sendCommand)[0]?.[0]).toMatchObject({ runId: 'run_live', type: 'cancel' });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
   // composer-flow.md "활동 바": a stop given as a command (the palette, `/stop`, the shortcut)
-  // always asks, though Stop itself would not with one working execution.
+  // asks when Stop itself would, and only then.
   it.each(['shortcut', 'slash'] as const)(
-    'a stop given as a command (%s) asks with one working execution too, and sends nothing until confirmed',
+    'a stop given as a command (%s) stops a conversation turn at once while its helper works',
     async (way) => {
-      const f = await mount();
+      const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
       if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
       else {
         await f.type('/stop');
@@ -1513,6 +1537,26 @@ describe('Stop in Send’s place', () => {
           node.textContent?.includes('/stop'),
         );
         expect(option).toBeDefined();
+        await act(async () => {
+          option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+        });
+      }
+      expect(cancels(f.sendCommand)).toHaveLength(1);
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    },
+  );
+
+  it.each(['stop', 'shortcut', 'slash'] as const)(
+    'asked by %s, a Crew flow with one working execution sends nothing until confirmed',
+    async (way) => {
+      const f = await mount({ runState: { definition: crewFlow() } });
+      if (way === 'stop') await act(async () => stop(f.container)?.click());
+      else if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
+      else {
+        await f.type('/stop');
+        const option = [...document.querySelectorAll('[role="option"]')].find((node) =>
+          node.textContent?.includes('/stop'),
+        );
         await act(async () => {
           option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
         });
@@ -1528,7 +1572,10 @@ describe('Stop in Send’s place', () => {
   it.each(['stop', 'shortcut', 'slash'] as const)(
     'asked by %s, it puts the first focus on Keep running, keeps the run on Enter there and sends nothing, with Stop the run one Tab away',
     async (way) => {
-      const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
+      const f = await mount({
+        executions: { exec_writer: 'active', exec_review: 'active' },
+        runState: { definition: crewFlow() },
+      });
       const ask = async () => {
         if (way === 'stop') await act(async () => stop(f.container)?.click());
         else if (way === 'shortcut') await act(async () => void runShortcut('run.stop'));
@@ -1561,7 +1608,10 @@ describe('Stop in Send’s place', () => {
   it('a confirmation that comes back after a reload asks again with the focus on Keep running', async () => {
     window.sessionStorage.setItem('corral:cancel-confirmation:run_live', 'pending');
     try {
-      const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
+      const f = await mount({
+        executions: { exec_writer: 'active', exec_review: 'active' },
+        runState: { definition: crewFlow() },
+      });
       await act(async () => {});
       expect(asked()).toBe(messages.Reins.cancelRunQuestion);
       await until(() => document.activeElement === keepButton());
@@ -1570,13 +1620,6 @@ describe('Stop in Send’s place', () => {
     } finally {
       window.sessionStorage.removeItem('corral:cancel-confirmation:run_live');
     }
-  });
-
-  it('asks first while two executions work, and sends nothing until confirmed', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'active' } });
-    await act(async () => stop(f.container)?.click());
-    expect(cancels(f.sendCommand)).toHaveLength(0);
-    expect(asked()).toBe(messages.Reins.cancelRunQuestion);
   });
 
   it('is not there while nothing runs', async () => {
@@ -1592,14 +1635,7 @@ describe('Stop in Send’s place', () => {
     expect(f.container.querySelector('button[aria-label="Send"]')).toBeNull();
   });
 
-  it('counts only executions still open: one working beside one done stops at once', async () => {
-    const f = await mount({ executions: { exec_writer: 'active', exec_review: 'succeeded' } });
-    await act(async () => stop(f.container)?.click());
-    expect(cancels(f.sendCommand)).toHaveLength(1);
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-  });
-
-  it('asks first while it is not known yet how many executions work', async () => {
+  it('asks first while the run’s definition is not read yet', async () => {
     const f = await mount({
       runState: {
         runId: 'run_other',
@@ -2836,13 +2872,13 @@ it('retains the comparison draft and exposes both Runs while an entry still need
     [...document.querySelectorAll<HTMLButtonElement>('button')].find(
       (item) => item.textContent === label || item.ariaLabel === label,
     );
-  const open = button('Compare two models');
+  const open = button('Compare models');
   expect(open).toBeDefined();
   await act(async () => open?.click());
-  await act(async () => button('Start both runs')?.click());
+  await act(async () => button('Start 2 runs')?.click());
   expect(document.body.textContent).toContain('Model is offline');
   expect(container.querySelector('textarea')?.value).toBe('Compare this outgoing prompt');
-  await act(async () => button('Start both runs')?.click());
+  await act(async () => button('Start 2 runs')?.click());
   expect(compareLaunch.mock.calls[1]).toEqual(compareLaunch.mock.calls[0]);
   expect(
     [...document.querySelectorAll('a')].find((link) => link.textContent === 'Open comparison'),
@@ -2851,6 +2887,142 @@ it('retains the comparison draft and exposes both Runs while an entry still need
   await act(async () => button('Retry saving entries')?.click());
   expect(compareLaunch.mock.calls[2]).toEqual(compareLaunch.mock.calls[0]);
   expect(button('Retry saving entries')).toBeUndefined();
+});
+
+it('starts a comparison on three model rows, one model twice, and sends the draft’s attachment along', async () => {
+  fixture.profiles = ['model-a', 'model-b'].map((profileId) => ({
+    profileId,
+    label: profileId,
+    available: true,
+    reasoningCapabilities: null,
+    provider: 'openai',
+  }));
+  const attachment: TextAttachment = createTextAttachment('notes.md', 'text/markdown', 'notes');
+  writeComposerDraft('session', {
+    text: 'Compare with these notes',
+    intent: null,
+    target: null,
+    targetLabel: null,
+    references: [],
+    attachments: [attachment],
+  });
+  const compareLaunch = vi.fn().mockResolvedValue({
+    sides: [
+      { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
+      { sessionId: 'child_b', runId: 'run_b', modelProfile: 'model-b' },
+      { sessionId: 'child_c', runId: 'run_c', modelProfile: 'model-a' },
+    ],
+  });
+  await mount({
+    active: null,
+    executions: {},
+    workspaces: { compareLaunch, worktree: async () => null },
+  });
+  const button = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.textContent === label || item.ariaLabel === label,
+    );
+  await act(async () => button('Compare models')?.click());
+  expect(document.querySelector('[role="dialog"] [data-slot="banner"]')).toBeNull();
+  expect(document.querySelectorAll('[data-compare-model]')).toHaveLength(2);
+  await act(async () => button('Add a model')?.click());
+  expect(document.querySelectorAll('[data-compare-model]')).toHaveLength(3);
+  await act(async () => button('Start 3 runs')?.click());
+  expect(compareLaunch).toHaveBeenCalledWith(
+    'session',
+    expect.objectContaining({
+      prompt: 'Compare with these notes',
+      modelProfiles: ['model-a', 'model-b', 'model-a'],
+      references: [attachment],
+    }),
+  );
+  expect(
+    [...document.querySelectorAll('a')].find((link) => link.textContent === 'Open comparison'),
+  ).toBeDefined();
+});
+
+it('retries the same mixed comparison after reload even if the ACP catalog is no longer listed', async () => {
+  fixture.profiles = ['model-a', 'model-b'].map((profileId) => ({
+    profileId,
+    label: profileId,
+    available: true,
+    reasoningCapabilities: null,
+  }));
+  const externalAgent = {
+    agentId: 'agent_codex',
+    config: { model: { configId: 'model-choice', value: 'codex-model' } },
+  };
+  const compareLaunch = vi.fn().mockRejectedValueOnce(new Error('The connection was lost.'));
+  compareLaunch.mockResolvedValueOnce({
+    sides: [
+      { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
+      { sessionId: 'child_b', runId: 'run_b', modelProfile: 'model-b' },
+      { sessionId: 'child_c', runId: 'run_c', modelProfile: 'model-a' },
+    ],
+  });
+  const layout = {
+    active: null,
+    executions: {},
+    workspaces: { compareLaunch, worktree: async () => null },
+  };
+  const { type } = await mount({
+    ...layout,
+    automation: {
+      externalAgents: async () => ({
+        presets: [],
+        agents: [
+          {
+            agentId: externalAgent.agentId,
+            name: 'Codex ACP fixture',
+            observed: {
+              catalog: {
+                modelConfigId: 'model-choice',
+                models: [{ modelId: 'codex-model', name: 'Codex Fixture Model' }],
+              },
+            },
+          },
+        ],
+      }),
+    },
+  });
+  const prompt = 'Compare a request with Codex ACP';
+  const button = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.textContent === label || item.ariaLabel === label,
+    );
+  await type(prompt);
+  await act(async () => button('Compare models')?.click());
+  await act(async () => button('Add a model')?.click());
+  const thirdModel = document.querySelector<HTMLButtonElement>('button[aria-label^="Model 3:"]');
+  expect(thirdModel).toBeDefined();
+  await act(async () => thirdModel?.click());
+  expect(thirdModel?.getAttribute('aria-expanded')).toBe('true');
+  await act(async () => (await pickerOption('Codex Fixture Model')).click());
+  await act(async () => button('Start 3 runs')?.click());
+  expect(compareLaunch.mock.calls[0]).toEqual([
+    'session',
+    {
+      commandId: expect.any(String),
+      prompt,
+      mode: 'live',
+      choices: [
+        { modelProfile: 'model-a' },
+        { modelProfile: 'model-b' },
+        { modelProfile: 'model-a', externalAgent },
+      ],
+    },
+  ]);
+  expect(document.body.textContent).toContain('The connection was lost.');
+
+  await disposals.pop()?.();
+  const reopened = await mount(layout);
+  expect(reopened.box().value).toBe(prompt);
+  await act(async () => button('Compare models')?.click());
+  await act(async () => button('Start 3 runs')?.click());
+  expect(compareLaunch.mock.calls[1]).toEqual(compareLaunch.mock.calls[0]);
+  expect(
+    [...document.querySelectorAll('a')].some((link) => link.textContent === 'Open comparison'),
+  ).toBe(true);
 });
 
 describe('where the run works', () => {

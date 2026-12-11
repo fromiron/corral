@@ -19,14 +19,17 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
+import type { AnswerAsRequest } from '@corral/react/components';
 import { Archive, CircleHelp, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
   type ClipboardEvent,
+  type Ref,
   useCallback,
   useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
 } from 'react';
@@ -92,6 +95,7 @@ import { ComposerHeader, ComposerStatus, PreRun } from './ComposerStatus.tsx';
 import { AdvisorControl, openAdvisorControl } from './composer/AdvisorControl.tsx';
 import { AsideCard, useAside } from './composer/AsideCard.tsx';
 import { AdmissionFailed, useWorktreeAdmission } from './composer/admission.tsx';
+import { useAnswerSender } from './composer/answerSend.ts';
 import { composerAvailability, requestTextLimit } from './composer/availability.ts';
 import { CompareLaunch } from './composer/CompareLaunch.tsx';
 import {
@@ -144,7 +148,7 @@ import { useSteerTargets } from './composer/useRunState.ts';
 import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
 import { useSettledAppearance } from './settle.ts';
-import { useActiveExecutionCount, useCommandSending } from './useActivity.ts';
+import { useCommandSending, useStopAsks } from './useActivity.ts';
 
 const GOAL_COMMAND = 'composer:goal';
 
@@ -192,6 +196,7 @@ function SessionComposer({
   onWorkFolder,
   folder = UNKNOWN_FOLDER,
   onFolderAction,
+  answerRef,
 }: {
   branchDraft?: ConversationBranchDraft;
   session: WorkSession;
@@ -222,8 +227,9 @@ function SessionComposer({
   onWorkFolder?: () => void;
   /** Whether this session's agent can read and change files. Unknown hides the notice. */
   folder?: FolderState;
-  /** The one next step, when the notice has one: link, trust, or check the folder. */
+  /** The one next step, when the notice has one: link or check the folder. */
   onFolderAction?: () => void;
+  answerRef?: Ref<AnswerAsRequest>;
 }) {
   useShortcutBindings();
   const t = useTranslations('Sessions');
@@ -603,6 +609,7 @@ function SessionComposer({
   const tRefusal = useTranslations('Refusal');
   const tBrowser = useTranslations('Browser');
   const tAnnotate = useTranslations('Annotate');
+  const tHarness = useTranslations('Harness');
   const notes = useNoteSender({
     services,
     sessionId: session.sessionId,
@@ -618,6 +625,19 @@ function SessionComposer({
     imageFailed: tc('imageFailed'),
     imageLimit: tBrowser('noteImageLimit'),
   });
+  const answers = useAnswerSender({
+    sessionId: session.sessionId,
+    sendDeps: () => ({ ...startDeps, team, ownActive, runMode }),
+    how: (role) => forKey(role),
+    unavailable: (sendIntent, explicitQueue) =>
+      Boolean(availableFor(sendIntent, explicitQueue).unavailable) || admits(sendIntent),
+    steerTarget: () => steerTarget,
+    advisorConfirmed: async () => !advisorUnknown || (await recheckAdvisor()),
+    refusalText: (kind) => tRefusal(kind),
+    advisorUnconfirmed: tc('advisor.unconfirmedSend'),
+    unconfirmed: tHarness('answerUnconfirmed'),
+  });
+  useImperativeHandle(answerRef, () => answers, [answers]);
   const collector = useNoteCollector({
     services,
     sessionId: session.sessionId,
@@ -652,10 +672,6 @@ function SessionComposer({
   const backToInput = () => backToInputOf(input);
 
   const routeStop = useContext(StopCommandContext);
-  const requestStop = () => {
-    if (routeStop?.()) return;
-    setConfirmStop(ownActive !== null);
-  };
   // A run command the run refused or whose answer was lost: the activity bar's line says so, where
   // it says a refused decision, until the next press. A lost answer goes once the run changes state
   // or ends: whatever it was, the run has moved on. The refusal of a run no longer going is said
@@ -696,13 +712,15 @@ function SessionComposer({
     if (runGone && !commandFailed.lost) setError(commandFailed.text);
     setCommandFailed(null);
   }
-  // Stop asks first while two or more executions work, or while how many is not known yet: one
-  // stop then ends them all.
-  const activeExecutions = useActiveExecutionCount(going?.runId ?? null);
+  const stopAsksFirst = useStopAsks(going?.runId ?? null);
   const stopRun = () => {
-    if (!ownActive) return;
-    if (activeExecutions === null || activeExecutions >= 2) setConfirmStop(true);
+    if (!ownActive || ownActive.status === 'cancelling') return;
+    if (stopAsksFirst) setConfirmStop(true);
     else void runCommand(runDeps, 'cancel', ownActive.runId);
+  };
+  const requestStop = () => {
+    if (routeStop?.()) return;
+    stopRun();
   };
   // A run command on its way: Stop waits for its receipt, as the run record's controls do.
   const commandSending = useCommandSending(going?.runId ?? null);
@@ -1171,6 +1189,7 @@ function SessionComposer({
     intent,
     showModel: Boolean(isAuto || team) && !teamFlow,
     browserMode: services.mode === 'browser',
+    externalAgents: isAuto && !team && services.mode === 'server',
     autoChoice,
     profiles,
     busy,
@@ -1370,7 +1389,7 @@ function SessionComposer({
               corrals={corrals}
               isAuto={isAuto}
               policyChosen={permission.chosen}
-              disabled={busy}
+              disabled={busy || Boolean(autoChoice.externalAgent)}
               open={teamOpen}
               onOpenChange={setTeamOpen}
               onTeamMode={setTeamMode}
@@ -1406,13 +1425,8 @@ function SessionComposer({
               <CompareLaunch
                 sessionId={session.sessionId}
                 prompt={text.trim()}
-                withAttachments={Boolean(
-                  attachments.length ||
-                    images.length ||
-                    picked.length ||
-                    references.length ||
-                    missingChips.length,
-                )}
+                references={[...references, ...attachments, ...images]}
+                unresolved={missingChips.length > 0}
                 profiles={profiles}
                 preferred={autoChoice.modelProfile}
                 permissionMode={permission.chosen ? (permission.mode ?? undefined) : undefined}

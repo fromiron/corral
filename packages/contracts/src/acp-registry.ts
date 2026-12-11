@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { AcpRegistryInstallation } from './acp-registry-install.ts';
 import { Identifier } from './ids.ts';
 export const AgentPreset = z.enum(['codex-acp', 'claude-code-acp', 'agy-acp', 'custom']);
+export type AgentPreset = z.infer<typeof AgentPreset>;
 export const AgentCommand = z
   .array(
     z
@@ -14,29 +16,82 @@ export const AgentCommand = z
 const name = z.string().trim().min(1).max(100);
 const acpText = z.string().min(1).max(200);
 const acpId = z.string().min(1).max(100);
+export const AcpProtocolPreference = z.enum(['v1', 'auto', 'v2']);
+export type AcpProtocolPreference = z.infer<typeof AcpProtocolPreference>;
+export const AcpProtocolVersion = z.union([z.literal(1), z.literal(2)]);
+export type AcpProtocolVersion = z.infer<typeof AcpProtocolVersion>;
+const environmentName = z
+  .string()
+  .max(128)
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/);
+const environmentValue = z
+  .string()
+  .max(8192)
+  .refine((value) => !value.includes('\0'))
+  .nullable();
+const environmentEntry = z.strictObject({ name: environmentName, value: environmentValue });
+const uniqueNames = (entries: readonly { name: string }[]) =>
+  new Set(entries.map((entry) => entry.name)).size === entries.length;
+export const ExternalAgentEnvironment = z.array(environmentEntry).max(64).refine(uniqueNames);
+export type ExternalAgentEnvironment = z.infer<typeof ExternalAgentEnvironment>;
+const customModels = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .refine((value) => !value.includes('\0')),
+  )
+  .max(64)
+  .refine((models) => new Set(models).size === models.length);
 export const RegisterExternalAgent = z
-  .strictObject({ name: name.optional(), preset: AgentPreset, command: AgentCommand.optional() })
+  .strictObject({
+    name: name.optional(),
+    preset: AgentPreset,
+    command: AgentCommand.optional(),
+    environment: ExternalAgentEnvironment.optional(),
+    customModels: customModels.optional(),
+    protocolPreference: AcpProtocolPreference.optional(),
+  })
   .refine((v) => (v.preset === 'custom' ? !!v.command : !v.command));
 export type RegisterExternalAgent = z.infer<typeof RegisterExternalAgent>;
-export const UpdateExternalAgent = z.strictObject({ command: AgentCommand });
+export const UpdateExternalAgent = z
+  .strictObject({
+    command: AgentCommand.optional(),
+    environment: z
+      .array(environmentEntry.partial({ value: true }))
+      .max(64)
+      .refine(uniqueNames)
+      .optional(),
+    customModels: customModels.optional(),
+    protocolPreference: AcpProtocolPreference.optional(),
+  })
+  .refine(
+    ({ command, environment, customModels, protocolPreference }) =>
+      !!(command || environment || customModels || protocolPreference),
+  );
+export type UpdateExternalAgent = z.infer<typeof UpdateExternalAgent>;
 export const ExternalAgent = z.strictObject({
   agentId: Identifier,
   name,
   preset: AgentPreset,
   command: AgentCommand,
+  environment: ExternalAgentEnvironment.optional(),
+  customModels: customModels.optional(),
+  installation: AcpRegistryInstallation.optional(),
   protocol: z.literal('acp-v1'),
-  accessLevel: z.enum(['read_only', 'brokered_write', 'write_denied']),
+  protocolPreference: AcpProtocolPreference.optional(),
   probeState: z.enum([
     'not_checked',
     'ready',
     'not_found',
     'handshake_failed',
     'unsupported_version',
-    'isolation_unavailable',
   ]),
   detectedVersion: z.string().nullable(),
+  detectedProtocolVersion: AcpProtocolVersion.nullable().optional(),
   authMethods: z.enum(['none', 'advertised']).nullable().default(null),
-  writeCheckPassed: z.strictObject({ version: z.string(), checkedAt: z.iso.datetime() }).nullable(),
   lastCheckedAt: z.iso.datetime().nullable(),
   diagnostics: z.string().nullable(),
 });
@@ -53,22 +108,6 @@ export const ExternalAgentConfig = z
     message: 'model and reasoning must set different ACP options',
   });
 export type ExternalAgentConfig = z.infer<typeof ExternalAgentConfig>;
-
-const EXTERNAL_WRITE_TOOLS = [
-  'write_file',
-  'delete_file',
-  'move_file',
-  'run_command',
-  'write',
-  'edit',
-  'edit_hashline',
-];
-export const requiresExternalWriter = (role: {
-  outputContract?: string | undefined;
-  allowedWorkTools: readonly string[];
-}) =>
-  (role.outputContract !== undefined && role.outputContract !== 'review') ||
-  role.allowedWorkTools.some((tool) => EXTERNAL_WRITE_TOOLS.includes(tool));
 
 export const AcpConfigOption = z.strictObject({
   id: acpId,
@@ -96,7 +135,6 @@ export const CatalogWarning = z.strictObject({
 export type CatalogWarning = z.infer<typeof CatalogWarning>;
 export const CatalogFailure = z.enum([
   'not_found',
-  'isolation_unavailable',
   'handshake_failed',
   'unsupported_version',
   'auth_required',
@@ -121,6 +159,7 @@ export const ExternalAgentCatalog = z.strictObject({
   state: z.enum(['not_queried', 'reported', 'unsupported', 'failed']),
   observedAt: z.iso.datetime().nullable(),
   agentVersion: z.string().max(64).nullable(),
+  protocolVersion: AcpProtocolVersion.nullable().optional(),
   modelConfigId: acpId.nullable(),
   defaultModelId: acpText.nullable(),
   models: z.array(ExternalAgentCatalogModel).max(200),
@@ -137,7 +176,13 @@ export const ExternalAgentObserved = z.strictObject({
   runnable: z.enum(['unknown', 'ready', 'blocked']),
 });
 export type ExternalAgentObserved = z.infer<typeof ExternalAgentObserved>;
-export const ExternalAgentView = ExternalAgent.extend({ observed: ExternalAgentObserved });
+export const ExternalAgentView = ExternalAgent.omit({ environment: true }).extend({
+  environment: z
+    .array(z.strictObject({ name: environmentName, kind: z.enum(['set', 'unset']) }))
+    .max(64)
+    .optional(),
+  observed: ExternalAgentObserved,
+});
 export type ExternalAgentView = z.infer<typeof ExternalAgentView>;
 
 export interface ExternalAgentList {
@@ -147,4 +192,8 @@ export interface ExternalAgentList {
     name: string;
     command: string[];
   }[];
+}
+
+export interface ExternalAgentLogin {
+  url: string | null;
 }

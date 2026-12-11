@@ -67,6 +67,17 @@ describe('a connection row says one thing', () => {
         provider({ login: { state: 'failed', authUrl: null, userCode: null, error: 'x' } }),
       ),
     ).toMatchObject({ kind: 'action', cause: 'signInFailed', action: 'signInAgain' });
+    // A stored sign-in the provider no longer accepts is not connected, whatever its expiry says.
+    expect(
+      connectionState(
+        provider({ signedIn: true, method: 'oauth', modelCount: 10, signInFailed: true }),
+      ),
+    ).toMatchObject({
+      kind: 'action',
+      status: 'error',
+      cause: 'signInExpired',
+      action: 'signInAgain',
+    });
     expect(
       connectionState(
         provider({ login: { state: 'waiting', authUrl: null, userCode: null, error: null } }),

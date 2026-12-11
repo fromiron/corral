@@ -226,6 +226,68 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "externalAgent": {
+              "type": "object",
+              "properties": {
+                "agentId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                },
+                "config": {
+                  "type": "object",
+                  "properties": {
+                    "model": {
+                      "type": "object",
+                      "properties": {
+                        "configId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "configId",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "reasoning": {
+                      "type": "object",
+                      "properties": {
+                        "configId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      },
+                      "required": [
+                        "configId",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "model"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "agentId"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

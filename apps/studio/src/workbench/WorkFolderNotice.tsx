@@ -7,7 +7,7 @@ import { useServices } from '../services.tsx';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 /** What the composer can say about this session's files. A failed lookup stays unknown. */
-export type FolderAccess = 'unknown' | 'unlinked' | 'untrusted' | 'missing' | 'direct' | 'copy';
+export type FolderAccess = 'unknown' | 'unlinked' | 'missing' | 'direct' | 'copy';
 
 export interface FolderState {
   access: FolderAccess;
@@ -51,7 +51,6 @@ export function useFolderAccess(
         if (usable) settle('copy', binding);
         else if (!binding) settle('unlinked');
         else if (binding.missing) settle('missing', binding);
-        else if (!binding.trusted) settle('untrusted', binding);
         else settle('direct', binding);
       } catch {
         if (current && request === version) settle('unknown');

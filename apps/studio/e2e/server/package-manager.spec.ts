@@ -74,9 +74,6 @@ test('reviewed packages install trusted, preserve plain text metadata, and keep 
   await folder.getByLabel('Path on this computer').fill(repository);
   await folder.getByRole('button', { name: 'Link folder' }).click();
   await expect(folder).toContainText('no uncommitted changes');
-  const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-  await trust.click();
-  await expect(trust).toBeChecked();
   await page.goto(`${corral.server.url}/settings/hooks?projectId=default`);
   const packages = page.getByRole('region', { name: 'Packages', exact: true });
   const adding = page.getByRole('dialog', { name: 'Add package', exact: true });

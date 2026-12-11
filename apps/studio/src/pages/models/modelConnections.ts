@@ -21,6 +21,7 @@ export type ConnectionCause =
   | 'notConnected'
   | 'signingIn'
   | 'signInFailed'
+  | 'signInExpired'
   | 'addressChanged'
   | 'permissions'
   | 'needsKey'
@@ -51,6 +52,8 @@ export function connectionState(provider: ProviderAuthView): ConnectionState {
   if (login?.state === 'failed')
     return { kind: 'action', status: 'error', cause: 'signInFailed', action: 'signInAgain' };
   if (login) return { kind: 'action', status: 'connecting', cause: 'signingIn', action: null };
+  if (provider.signInFailed)
+    return { kind: 'action', status: 'error', cause: 'signInExpired', action: 'signInAgain' };
   if (provider.endpoint && provider.endpointChanged)
     return {
       kind: 'action',

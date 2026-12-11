@@ -49,10 +49,10 @@ async function mount(locale: 'en' | 'ko', failure: unknown, onChangePolicy?: () 
   return container;
 }
 
-const untrusted = new ApiError(
+const folderNeeded = new ApiError(
   403,
   'REPOSITORY_TRUST_REQUIRED',
-  'trust the repository before configuring tools',
+  'review the repository content before configuring tools',
   { recovery: { kind: 'review_repository_trust' } },
 );
 const strict = new ApiError(
@@ -68,11 +68,11 @@ it.each([
   ['en', en],
   ['ko', ko],
 ] as const)(
-  'an untrusted folder says so and leads to the folder settings (%s)',
+  'a refusal that needs the folder says so and leads to the folder settings (%s)',
   async (locale, catalog) => {
-    const container = await mount(locale, untrusted);
+    const container = await mount(locale, folderNeeded);
     expect(container.textContent).toContain(catalog.Errors.trust);
-    expect(container.textContent).not.toMatch(/trust the repository|REPOSITORY_TRUST_REQUIRED/);
+    expect(container.textContent).not.toMatch(/review the repository|REPOSITORY_TRUST_REQUIRED/);
     const link = container.querySelector('a');
     expect(link?.getAttribute('href')).toBe('/settings/workspace');
     expect(link?.textContent).toBe(catalog.Errors.actions.openFolderSettings);

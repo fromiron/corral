@@ -2,6 +2,7 @@ import {
   type AgentRole,
   type ConversationTurn,
   type CorralDefinition,
+  type ExternalAgent,
   type ImportedCliHistory,
   isWorkAgent,
   type ModelProfileSnapshot,
@@ -25,6 +26,7 @@ export type ExternalContinuationTarget = (
 ) => {
   id: string;
   label: string;
+  preset?: ExternalAgent['preset'];
 } | null;
 
 export function continuationTarget(
@@ -50,7 +52,7 @@ export function continuationTarget(
   if (!node || !isWorkAgent(node)) return;
   const role = definition.roles.find((role) => role.id === node.roleId);
   if (!role) return;
-  const agent =
+  const agent: ReturnType<ExternalContinuationTarget> =
     external?.(role, mode) ??
     (role.externalAgentId ? { id: role.externalAgentId, label: role.externalAgentId } : null);
   if (agent)
@@ -58,6 +60,7 @@ export function continuationTarget(
       kind: 'external_acp',
       key: agent.id,
       nodeId: node.id,
+      ...(agent.preset ? { externalAgentPreset: agent.preset } : {}),
       label: safeLabel(
         role.externalAgentConfig
           ? `${agent.label} · ${role.externalAgentConfig.model.value}`

@@ -114,7 +114,6 @@ it('deletes a session only after the confirmed copy generation, and a repeat is 
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Gone' });
   const other = await repository.createSession({ projectId: 'default', title: 'Stays' });
   assert(created.ok && other.ok);

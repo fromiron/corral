@@ -35,8 +35,12 @@ export function RunPanel({
   selected = true,
   activeTabbed,
   onOpenRun,
+  trace = false,
+  onOpenTrace,
 }: {
   runId: string;
+  trace?: boolean;
+  onOpenTrace?: (() => void) | undefined;
   runs: RunSummary[];
   /** The session's run still going, as the composer reads it; null when none goes. */
   active: RunSummary | null;
@@ -78,6 +82,8 @@ export function RunPanel({
           sessionId={shown?.sessionId ?? null}
           conversationOperable={operable}
           tabSelected={selected}
+          trace={trace}
+          onOpenTrace={onOpenTrace}
           runId={runId}
           request={
             entries.find((entry) => entry.runId === runId && entry.intent !== 'steer')?.text ?? null

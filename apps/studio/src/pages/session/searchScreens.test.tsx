@@ -273,7 +273,7 @@ it('opens a direct-folder match at its line with the current read-only bytes', a
   const bound = await api.binding(world.projectId);
   assert(bound);
   vi.spyOn(api, 'worktree').mockResolvedValue(null);
-  vi.spyOn(api, 'binding').mockResolvedValue({ ...bound, trusted: true, missing: false });
+  vi.spyOn(api, 'binding').mockResolvedValue({ ...bound, missing: false });
   localStorage.setItem('corral:work-place:' + world.sessionId, JSON.stringify('direct'));
   const source = vi.spyOn(api, 'readFile').mockResolvedValue({
     path: 'notes.md',

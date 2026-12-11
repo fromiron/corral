@@ -143,7 +143,7 @@ function runtime(
 }
 
 it('a fork of an omitted-mode source keeps legacy even when its target now defaults to auto', async () => {
-  const r = runtime({ permissionDefaults: () => ({ kind: 'worktree' }) });
+  const r = runtime({ permissionDefaults: () => ({}) });
   r.save('old', 1, linearCorral(['a', 'b'], 'old'));
   const source = await r.run('old', 1);
   await r.wait(source, finished);
@@ -290,12 +290,7 @@ describe('fork', () => {
     expect(snapshot?.definition.roles.find((role) => role.id === 'b_role')?.prompt).toBe(
       'Act as an edited b.',
     );
-    // The source run is unchanged; only its body lifetime ends, a later run having succeeded.
-    const after = r.events(source);
-    expect(after.slice(0, sourceEvents.length)).toEqual(sourceEvents);
-    expect(after.slice(sourceEvents.length).map((e) => e.type)).toEqual([
-      'artifact.content_released',
-    ]);
+    expect(r.events(source)).toEqual(sourceEvents);
   });
 
   it('forks again from a forked run, copying results the fork carried', async () => {
@@ -429,7 +424,7 @@ describe('fork', () => {
     expect(receipt.error?.code).toBe('TARGET_NOT_FOUND');
   });
 
-  it('keeps step results until a later run in the session succeeds', async () => {
+  it('keeps step results after a later run in the session succeeds, so the earlier run can be forked', async () => {
     const r = runtime();
     r.save('abc', 1, abc());
     const source = await r.run('abc', 1);
@@ -438,12 +433,9 @@ describe('fork', () => {
 
     const later = await r.run('abc', 1);
     expect((await r.wait(later, finished)).status).toBe('succeeded');
-    expect(r.coordinator.getArtifactText(source, aVersion ?? '')).toBeNull();
+    expect(r.coordinator.getArtifactText(source, aVersion ?? '')).toBeTruthy();
     const { receipt } = await r.start('abc', 1, { forkFrom: { runId: source, nodeId: 'b' } });
-    expect(receipt.error?.code).toBe('TARGET_NOT_FOUND');
-    // The later run itself can still be forked.
-    const { receipt: fresh } = await r.start('abc', 1, { forkFrom: { runId: later, nodeId: 'b' } });
-    expect(fresh.error ?? null).toBeNull();
+    expect(receipt.error ?? null).toBeNull();
   });
 
   it('refuses an unfinished run and a run of another session', async () => {
@@ -1128,29 +1120,10 @@ describe('fork with the files from then', () => {
 
     const source = await r.run('abc', 1, { sessionId: 'session_release' });
     await r.wait(source, finished);
-    const later = await r.run('abc', 1, { sessionId: 'session_release' });
-    expect((await r.wait(later, finished)).status).toBe('succeeded');
+    r.store.retainArtifactBodies(source, []);
     expect(
       r.coordinator.stepStartFork(filesForkBody('abc', source, 'b', 'session_release')),
     ).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
-  });
-
-  it('keeps the origin bodies while a branch conversation forked from it exists', async () => {
-    const r = runtime({ files: paddock().files });
-    r.save('abc', 1, abc());
-    const source = await r.run('abc', 1);
-    const done = await r.wait(source, finished);
-    const kept = [...submitted(done, 'a'), ...(done.output?.artifactVersionIds ?? [])];
-    expect(kept.length).toBeGreaterThan(1);
-    r.store.addForkBranch(source, 'session_branch');
-    const later = await r.run('abc', 1);
-    expect((await r.wait(later, finished)).status).toBe('succeeded');
-    for (const id of kept) expect(r.coordinator.getArtifactText(source, id)).toBeTruthy();
-
-    r.store.deleteForkBranchSession('session_branch');
-    const last = await r.run('abc', 1);
-    expect((await r.wait(last, finished)).status).toBe('succeeded');
-    for (const id of kept) expect(r.coordinator.getArtifactText(source, id)).toBeNull();
   });
 });
 

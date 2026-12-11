@@ -2,12 +2,22 @@ import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
 const maxHostProcesses = 12;
+const maxBackgroundProcesses = 2;
 const controlType = 'corral:process-capacity';
 let activeProcesses = 0;
+let activeBackgroundProcesses = 0;
 const reservations = new Map<number, HostProcessReservation>();
 
 export function hasOwnedProcessReservations(): boolean {
   return activeProcesses > 0;
+}
+
+export function hasBackgroundProcessReservations(): boolean {
+  return activeBackgroundProcesses > 0;
+}
+
+export function backgroundProcessSlotsFree(): number {
+  return maxBackgroundProcesses - activeBackgroundProcesses;
 }
 
 export type HostProcessReservation = { releaseConfirmed(): void };
@@ -38,6 +48,30 @@ export function restoreHostProcessGroupReservation(): HostProcessReservation {
       if (!held) return;
       held = false;
       activeProcesses -= 1;
+    },
+  };
+}
+
+export class BackgroundProcessCapacityError extends Error {
+  readonly code = 'background_process_capacity';
+  readonly limit = maxBackgroundProcesses;
+
+  constructor() {
+    super(`Background process capacity reached (${maxBackgroundProcesses} active process groups)`);
+    this.name = 'BackgroundProcessCapacityError';
+  }
+}
+
+export function reserveBackgroundProcessGroup(): HostProcessReservation {
+  if (activeBackgroundProcesses >= maxBackgroundProcesses)
+    throw new BackgroundProcessCapacityError();
+  activeBackgroundProcesses += 1;
+  let held = true;
+  return {
+    releaseConfirmed() {
+      if (!held) return;
+      held = false;
+      activeBackgroundProcesses -= 1;
     },
   };
 }

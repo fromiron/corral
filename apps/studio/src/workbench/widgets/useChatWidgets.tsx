@@ -37,6 +37,7 @@ import { useServices } from '../../services.tsx';
 import { type CompactReason, compactRefusal, compactTarget } from '../compactTarget.ts';
 import { useQuestionNotice } from '../questionNotice.ts';
 import { readRunView } from '../readRunView.ts';
+import { isAbsent } from '../runResult.ts';
 import { type AttachedReference, attachedReferences } from './attachedReferences.ts';
 import { contextCalls } from './contextCalls.ts';
 import {
@@ -243,39 +244,34 @@ function useChatWidgetState(
       if (pending) return;
       pending = true;
       void workspaces
-        .worktree(sessionId)
-        .then((tree) => {
+        .changes(sessionId, { kind: 'run', runId: presentationRunId })
+        .then((value) => {
           if (!current) return;
-          if (!tree || tree.missing) {
+          if (value.unavailable === 'no_workspace') {
             setChanges(null);
             return;
           }
-          return workspaces
-            .changes(sessionId, { kind: 'run', runId: presentationRunId })
-            .then((value) => {
-              if (!current) return;
-              const uncounted = value.files.filter(
-                (file) => file.additions == null || file.deletions == null,
-              ).length;
-              const additions = value.files.reduce((sum, file) => sum + (file.additions ?? 0), 0);
-              const deletions = value.files.reduce((sum, file) => sum + (file.deletions ?? 0), 0);
-              const lines = additions + deletions;
-              setChanges(
-                changesPresentation({
-                  baselineApplied: true,
-                  provisional: live,
-                  state: value.unavailable ? 'unavailable' : 'ready',
-                  files: value.files.length,
-                  lines: uncounted ? null : lines,
-                  additions: uncounted ? null : additions,
-                  deletions: uncounted ? null : deletions,
-                  uncounted,
-                }),
-              );
-            });
+          const uncounted = value.files.filter(
+            (file) => file.additions == null || file.deletions == null,
+          ).length;
+          const additions = value.files.reduce((sum, file) => sum + (file.additions ?? 0), 0);
+          const deletions = value.files.reduce((sum, file) => sum + (file.deletions ?? 0), 0);
+          const lines = additions + deletions;
+          setChanges(
+            changesPresentation({
+              baselineApplied: true,
+              provisional: live,
+              state: value.unavailable ? 'unavailable' : 'ready',
+              files: value.files.length,
+              lines: uncounted ? null : lines,
+              additions: uncounted ? null : additions,
+              deletions: uncounted ? null : deletions,
+              uncounted,
+            }),
+          );
         })
-        .catch(() => {
-          if (current) setChanges({ kind: 'error' });
+        .catch((cause: unknown) => {
+          if (current) setChanges(isAbsent(cause) ? null : { kind: 'error' });
         })
         .finally(() => {
           pending = false;

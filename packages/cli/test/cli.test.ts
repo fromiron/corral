@@ -382,7 +382,7 @@ describe('CLI command/query parity', () => {
     const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
     const run = new SqliteRunStore(db).listRuns()[0];
     expect(new SqliteRunStore(db).getRun(run!.runId)?.snapshot).toMatchObject({
-      permissionMode: 'legacy',
+      permissionMode: 'auto',
       permissionModeSource: 'builtin',
     });
     db.close();
@@ -648,7 +648,7 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     try {
       preferences
         .prepare(
-          "UPDATE personal_permission_setting SET permission_mode='auto',permission_revision=1 WHERE id=1",
+          "UPDATE personal_permission_setting SET permission_mode='accept_edits',permission_revision=1 WHERE id=1",
         )
         .run();
       preferences
@@ -669,8 +669,8 @@ describe('headless exec and eval (roadmap Core-③)', () => {
     const db = openReadOnlyDatabase(join(cwd, '.corral', 'corral.db'));
     try {
       expect(new SqliteRunStore(db).getRun(result.runId)?.snapshot).toMatchObject({
-        permissionMode: 'legacy',
-        permissionModeSource: 'builtin',
+        permissionMode: 'accept_edits',
+        permissionModeSource: 'personal',
       });
     } finally {
       db.close();

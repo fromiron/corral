@@ -15,6 +15,7 @@ import {
   type RunSessionState,
   type RunSessionStore,
   runPresence,
+  stopAsks,
   toolTarget,
 } from '@corral/react';
 import { callLine, waitingToolPlan } from '@corral/react/components';
@@ -410,20 +411,10 @@ function flowEnded(projection: RunProjection, waiting: number): boolean {
 }
 const ENDED_TASKS = new Set(['completed', 'failed', 'cancelled']);
 
-/**
- * How many of the running run's current executions are still open; null until its record is read.
- * An advisor is not counted: with its last review alone left, Stop stops the run without asking.
- */
-export function useActiveExecutionCount(runId: string | null): number | null {
+export function useStopAsks(runId: string | null): boolean {
   const { runFor } = useServices();
   const store = runId ? runFor(runId) : EMPTY_STORE;
-  return useStore(store, (state) =>
-    runId && state.runId === runId && state.projection?.runId === runId
-      ? currentAgentExecutions(state.projection).filter(
-          (execution) => !TERMINAL_EXECUTION_STATUSES.has(execution.status) && !execution.advisor,
-        ).length
-      : null,
-  );
+  return useStore(store, (state) => stopAsks(state, runId));
 }
 
 /** A command to the run is being sent and has no receipt yet. */

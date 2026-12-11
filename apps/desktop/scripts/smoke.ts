@@ -227,17 +227,32 @@ try {
       return { response: 0, checkboxChecked: false };
     };
   });
-  const closeWindow = () =>
-    application?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
-  await closeWindow();
-  await expect
-    .poll(() =>
-      application?.evaluate(
-        () => (globalThis as unknown as { confirmationCount: number }).confirmationCount,
-      ),
-    )
-    .toBe(1);
-  assert.equal(application.process().exitCode, null, 'Keep running does not close the app');
+  const quitKey = (type: 'keyDown' | 'keyUp') =>
+    application?.evaluate(({ BrowserWindow }, type) => {
+      const modifiers = [process.platform === 'darwin' ? 'meta' : 'control'] as (
+        | 'meta'
+        | 'control'
+      )[];
+      BrowserWindow.getAllWindows()[0]?.webContents.sendInputEvent({
+        type,
+        keyCode: 'Q',
+        modifiers,
+      });
+    }, type);
+  await quitKey('keyDown');
+  await expect(
+    page.getByRole('status').filter({ hasText: 'or press it twice to quit' }),
+  ).toBeVisible();
+  await quitKey('keyUp');
+  await page.waitForTimeout(2000);
+  assert.equal(application.process().exitCode, null, 'one press does not quit while a run goes');
+  assert.equal(
+    await application.evaluate(
+      () => (globalThis as unknown as { confirmationCount: number }).confirmationCount,
+    ),
+    0,
+    'the quit shortcut asks nothing',
+  );
   await resume.click();
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 30000 });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -304,7 +319,7 @@ try {
   mkdirSync(join(desktop, 'release'), { recursive: true });
   await page.screenshot({ path: join(desktop, 'release/desktop-smoke.png') });
   const closed = application.waitForEvent('close');
-  await closeWindow();
+  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
   await closed;
   console.log('Launching isolated app');
   application = await launch();
@@ -358,13 +373,10 @@ try {
   await restored.getByRole('combobox', { name: 'Request', exact: true }).fill('Quit while paused');
   await restored.getByRole('button', { name: 'Send', exact: true }).click();
   await pauseActiveRun(restored);
-  await application.evaluate(({ dialog }) => {
-    dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
-  });
   const stopped = application.waitForEvent('close');
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
   await stopped;
-  console.log('Active-run quit accepted; checking failed startup');
+  console.log('Active-run quit without asking; checking failed startup');
   const stateFile = join(data, 'desktop.json');
   const state = JSON.parse(readFileSync(stateFile, 'utf8'));
   const blocked = join(data, 'blocked-workspace');
@@ -454,7 +466,7 @@ try {
     .toBe(true);
   assert.deepEqual(errors, []);
   console.log(
-    'DW-07 passed: isolated desktop, SQLite history, draft/theme/route, single instance, quit decisions, renderer/sidecar recovery, startup retry and workspace reopening; no host Node/pnpm.',
+    'DW-07 passed: isolated desktop, SQLite history, draft/theme/route, single instance, quit while runs go, renderer/sidecar recovery, startup retry and workspace reopening; no host Node/pnpm.',
   );
 } finally {
   console.log('Cleaning up isolated app');

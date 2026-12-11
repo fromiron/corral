@@ -1,17 +1,123 @@
 // @vitest-environment jsdom
+import type { RunEvidence } from '@corral/contracts';
+import type { RunProjection } from '@corral/core';
+import type { RunSessionStore } from '@corral/react';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createStore } from 'zustand/vanilla';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { projectionWith } from '../../../../packages/react/src/stories/fixtures.tsx';
+import { RunCounts } from './RunCounts.tsx';
 import { RunViews } from './RunViews.tsx';
 import { shownRunView } from './shownRunView.ts';
+
+const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of cleanup.splice(0)) await dispose();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
+  fixture.services = {};
+});
+
+it('raises the run’s counts as it goes on, and stops reading its evidence once it ended', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = () => undefined;
+      unobserve = () => undefined;
+      disconnect = () => undefined;
+    },
+  );
+  const observed = { level: 'observed' } as const;
+  const evidence = (readsAtLeast: number, failed: number): RunEvidence => ({
+    runId: 'run_story',
+    levels: {
+      modelRequests: observed,
+      context: observed,
+      reasoning: observed,
+      tools: observed,
+      toolArgs: observed,
+      commands: observed,
+      fileWrites: observed,
+      fileReads: observed,
+    },
+    counts: { readsAtLeast, commands: failed, failed },
+    reads: [],
+    commands: [],
+    retention: { tierB: 'kept', releasedAt: null },
+  });
+  const answers = [evidence(1, 0), evidence(2, 1), evidence(2, 1)];
+  const runEvidence = vi.fn(async (runId: string) => {
+    expect(runId).toBe('run_story');
+    return answers.shift() ?? evidence(9, 9);
+  });
+  fixture.services = { workspaces: { runEvidence } };
+  const call = (modelCallId: string) => ({ modelCallId }) as never;
+  const tool = (toolCallId: string) =>
+    ({
+      toolCallId,
+      executionId: 'exec_1',
+      name: 'read_file',
+      status: 'requested',
+      phase: 'finished',
+      reason: null,
+    }) as never;
+  const session = createStore(() => ({
+    runId: 'run_story',
+    projection: projectionWith({ modelCalls: { call_1: call('call_1') } }),
+    events: [],
+  })) as unknown as RunSessionStore;
+  const advance = (change: Partial<RunProjection>) =>
+    act(async () =>
+      session.setState({
+        projection: { ...(session.getState().projection as RunProjection), ...change },
+      }),
+    );
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <RunViews
+          visible
+          views={[{ id: 'flow', label: 'Workflow', render: () => null }]}
+          trailing={<RunCounts session={session} runId="run_story" onOpen={() => undefined} />}
+        />
+      </IntlProvider>,
+    ),
+  );
+  const group = () =>
+    container.querySelector('[role="group"][aria-label="What this run did"]')?.textContent;
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(group()).toBe('Read 1 · Commands none · Model requests 1');
+  await advance({
+    modelCalls: { call_1: call('call_1'), call_2: call('call_2') },
+    toolCalls: { tool_1: tool('tool_1') },
+  });
+  expect(group()).toBe('Read 1 · Commands none · Model requests 2');
+  expect(runEvidence).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(runEvidence).toHaveBeenCalledTimes(2);
+  expect(group()).toBe('Read 2 · Commands 1 · Failed 1 · Model requests 2');
+  await advance({ status: 'succeeded' });
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(runEvidence).toHaveBeenCalledTimes(3);
+  await advance({ toolCalls: { tool_1: tool('tool_1'), tool_2: tool('tool_2') } });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(runEvidence).toHaveBeenCalledTimes(3);
 });
 
 it('waits for a hidden workspace to have size, then preserves the initialized view on return', async () => {

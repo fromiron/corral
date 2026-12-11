@@ -22,7 +22,6 @@ export type PullRequestWatchChange =
   | { kind: 'checks_failed'; failed: WatchedCheck[] }
   | { kind: 'conflicting' };
 
-export const PULL_REQUEST_WAKE_LIMIT = 3;
 const LISTED_ITEMS = 10;
 
 export function evaluatePullRequestWatch(

@@ -1,7 +1,7 @@
 import type { PullRequestDraft } from '@corral/contracts';
 import { Checkbox, cn, focusRing } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
-import { PROOF_HEADING, useImageReason } from './pullRequestImages.ts';
+import { PROOF_HEADING } from './pullRequestImages.ts';
 
 export type ProofImages = NonNullable<PullRequestDraft['proofImages']>;
 type Pair = ProofImages['eligiblePairs'][number];
@@ -26,15 +26,12 @@ export function PullRequestCaptures({
 }) {
   const t = useTranslations('PullRequests');
   const ti = useTranslations('PullRequestImages');
-  const reason = useImageReason();
   if (!images?.configured || images.unavailableReason === 'none_captured') return null;
   const caption = 'text-caption text-muted-foreground';
   if (images.unavailableReason)
     return (
       <p data-pull-request-captures={images.unavailableReason} className={caption}>
-        {images.unavailableReason === 'untrusted_project'
-          ? reason('untrusted_project', null)
-          : t(`dialog.captures.unavailable.${images.unavailableReason}`)}
+        {t(`dialog.captures.unavailable.${images.unavailableReason}`)}
       </p>
     );
   const count = images.eligiblePairs.length;

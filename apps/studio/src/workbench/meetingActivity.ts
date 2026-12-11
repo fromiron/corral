@@ -3,22 +3,18 @@ import { startedAnswer } from './meetingTimeline.ts';
 
 // What a meeting's activity bar says (workbench.md, the meeting's composer;
 // features/composer-flow.md "활동 바"): read from the meeting's view and from what is on screen.
-// The closed line says the first of: a continue card out of view, an answer running out of view,
-// the last replies' count once nothing runs. It says nothing a row on screen already says.
+// The closed line says the first of: an answer running out of view, the last replies' count once
+// nothing runs. It says nothing a row on screen already says.
 
 type Answer = MeetingView['rounds'][number]['answers'][number];
 
 /** An answer that is not a reply (as the answer rows say it). */
 const FAILED = new Set<Answer['status']>(['failed', 'refused', 'interrupted', 'not_started']);
 
-/** The continue card's place on screen, as `data-presence-label`. */
-export const HOLD_LABEL = 'meeting:hold';
 /** A running answer's row on screen, as `data-presence-label`. */
 export const answerLabel = (runId: string) => `run:${runId}` as const;
 
 export type MeetingLine =
-  /** The continue card waits out of view. */
-  | { kind: 'hold'; waiting: number }
   /** An answer runs out of view: who answers. */
   | {
       kind: 'answering';
@@ -76,7 +72,6 @@ export function meetingLine(
       .filter((participantId) => !answering.has(participantId)),
   );
   const count = open ? 0 : people.size;
-  if (view.hold && !visible.has(HOLD_LABEL)) return { kind: 'hold', waiting: count };
   const unseen = open
     ? undefined
     : running.find((answer) => answer.runId && !visible.has(answerLabel(answer.runId)));

@@ -37,6 +37,7 @@ export function liveRuntime(
     onWorkerFrame?: (frame: unknown) => void;
     /** The provider wait the Coordinator holds before a model slot. */
     retryAfterMs?: () => number;
+    credentials?: () => Promise<string>;
   } = {},
 ) {
   const faux = createFauxCore(
@@ -56,7 +57,7 @@ export function liveRuntime(
     },
     credentials: async (model) => {
       credentialCalls.push(`${model.provider}/${model.modelId}`);
-      return ACCESS_TOKEN;
+      return options.credentials ? options.credentials() : ACCESS_TOKEN;
     },
   });
   const clock = new FakeClock();

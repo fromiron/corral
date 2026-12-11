@@ -2,12 +2,10 @@ import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it } from 'vitest';
-import { ExternalAccess } from '../src/components/ExternalAccess.tsx';
 import { Provenance } from '../src/components/Provenance.tsx';
 import { TrustMark } from '../src/components/TrustMark.tsx';
 import { Badge } from '../src/components/ui/badge.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
-import ko from '../src/messages/ko.json' with { type: 'json' };
 
 const wrap = (node: ReactNode, messages: typeof en = en) =>
   render(
@@ -59,25 +57,6 @@ describe('TrustMark', () => {
     expect(text(mark)).toBe('Could not be read');
     expect(mark?.className).toContain('text-destructive');
     expect(mark?.querySelector('svg')).toBeNull();
-  });
-});
-
-describe('ExternalAccess', () => {
-  it.each([
-    ['read_only', 'Read-only review', 'lucide-eye', 'gray'],
-    ['brokered_write', 'Writes through Corral', 'lucide-shield-check', 'gray'],
-    ['write_denied', 'Write unavailable', 'lucide-shield-off', 'amber'],
-  ] as const)('marks %s as "%s"', (level, label, icon, color) => {
-    const mark = wrap(<ExternalAccess level={level} />).querySelector(`[data-access="${level}"]`);
-    expect(text(mark)).toBe(label);
-    expect(mark?.querySelector(`svg.${icon}`)).not.toBeNull();
-    expect(mark?.getAttribute('style')).toBe(tint(color));
-  });
-
-  it('never calls a brokered write verified in Korean', () => {
-    const mark = wrap(<ExternalAccess level="brokered_write" />, ko as typeof en);
-    expect(text(mark)).toBe('Corral 경유 쓰기');
-    expect(text(mark)).not.toContain('검증됨');
   });
 });
 

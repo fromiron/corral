@@ -41,7 +41,6 @@ import { useStagedCommitMessage } from './commitMessageData.ts';
 import { documentStore } from './documents/store.ts';
 import { GitAuthorField, type GitAuthorRead, useGitAuthor } from './GitAuthorField.tsx';
 import { GitConflicts } from './GitConflicts.tsx';
-import { GitHistoryBrowser, type HistoryMode } from './GitHistoryBrowser.tsx';
 import { GitHunks } from './GitHunks.tsx';
 import { GitSequence } from './GitSequence.tsx';
 import { branchLabel } from './gitBrowseData.ts';
@@ -171,8 +170,8 @@ const typingElsewhere = () => {
 };
 
 /**
- * User Git observations are separate from Corral's internal snapshot comparisons. In a trusted
- * session copy the same view stages, unstages and commits with a receipt.
+ * User Git observations are separate from Corral's internal snapshot comparisons. In a session
+ * copy the same view stages, unstages and commits with a receipt.
  */
 export function GitPanel({
   sessionId,
@@ -218,7 +217,7 @@ export function GitPanel({
   } | null>(null);
   const hasCopy = copied?.sessionId === sessionId ? copied.present : null;
   const source = chosen ?? (hasCopy === false ? 'project' : 'session');
-  const [trusted, setTrusted] = useState(false);
+  const [linked, setLinked] = useState(false);
   const [unlinked, setUnlinked] = useState(false);
   const [busy, setBusy] = useState<Pending | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<Pending | null>(null);
@@ -262,9 +261,9 @@ export function GitPanel({
     void workspaces.binding(projectId).then(
       (binding) => {
         if (!live) return;
-        setTrusted(Boolean(binding?.trusted));
+        setLinked(binding !== null);
         setUnlinked(binding === null);
-        if (binding?.trusted)
+        if (binding)
           void authorApi.read().then(
             (value) => live && setAuthorRead({ projectId, value }),
             () => {},
@@ -272,7 +271,7 @@ export function GitPanel({
       },
       () => {
         if (!live) return;
-        setTrusted(false);
+        setLinked(false);
         setUnlinked(false);
       },
     );
@@ -614,14 +613,11 @@ export function GitPanel({
   };
   const conflicts = status?.entries.filter((entry) => entry.kind === 'unmerged') ?? [];
   const writable =
-    trusted &&
+    linked &&
     source === 'session' &&
     status?.target.kind === 'session' &&
     Boolean(workspaces?.gitChange);
   const staged = status?.entries.filter((entry) => belongs(entry, 'staged')) ?? [];
-  const [history, setHistory] = useState<HistoryMode>('working');
-  const historyAvailable = Boolean(workspaces?.gitCommits && workspaces?.gitComparison);
-  const working = !historyAvailable || history === 'working';
   const [branchName, setBranchName] = useState('');
   const [rewriting, setRewriting] = useState<Rewriting | null>(null);
   const [asking, setAsking] = useState<PushAsk | null>(null);
@@ -802,7 +798,11 @@ export function GitPanel({
     say(null);
     let proposed: string | undefined;
     try {
-      proposed = await generate({ operationId: crypto.randomUUID(), target, expect });
+      proposed = await generate({
+        operationId: `message_${crypto.randomUUID().replaceAll('-', '')}`,
+        target,
+        expect,
+      });
     } catch {
       say({ area: 'action', failed: 'stateChanged' });
       setRevision((value) => value + 1);
@@ -1295,99 +1295,86 @@ export function GitPanel({
             </div>
           ) : null}
           {notice('changes')}
-          {historyAvailable && query ? (
-            <GitHistoryBrowser
-              key={JSON.stringify(query.scope)}
-              scope={query.scope}
-              mode={history}
-              onMode={setHistory}
-            />
-          ) : null}
-          {working && !status.entries.length ? (
+          {!status.entries.length ? (
             <p className="text-caption text-muted-foreground">{t('noChanges')}</p>
           ) : null}
-          {working &&
-            sides.map((side) => {
-              const entries = status.entries.filter((entry) => belongs(entry, side));
-              return (
-                <section
-                  key={side}
-                  aria-labelledby={`${id}-${side}`}
-                  className="flex flex-col gap-1"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3
-                      id={`${id}-${side}`}
-                      className="text-caption"
-                      style={{ fontVariationSettings: fontWeights.semibold }}
+          {sides.map((side) => {
+            const entries = status.entries.filter((entry) => belongs(entry, side));
+            return (
+              <section key={side} aria-labelledby={`${id}-${side}`} className="flex flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h3
+                    id={`${id}-${side}`}
+                    className="text-caption"
+                    style={{ fontVariationSettings: fontWeights.semibold }}
+                  >
+                    {t(side)} · {entries.length}
+                  </h3>
+                  {writable && entries.length > 1 ? (
+                    <Button
+                      variant="ghost"
+                      disabled={Boolean(busy || unconfirmed)}
+                      onClick={() =>
+                        void change({
+                          kind: side === 'staged' ? 'unstage' : 'stage',
+                          paths: entries.map((entry) => entry.path),
+                        })
+                      }
                     >
-                      {t(side)} · {entries.length}
-                    </h3>
-                    {writable && entries.length > 1 ? (
+                      {t(side === 'staged' ? 'unstageAll' : 'stageAll')}
+                    </Button>
+                  ) : null}
+                </div>
+                <ul className="flex flex-col gap-0.5">
+                  {entries.map((entry) => (
+                    <li key={entry.path} className="flex items-start gap-1">
                       <Button
-                        variant="ghost"
-                        disabled={Boolean(busy || unconfirmed)}
-                        onClick={() =>
-                          void change({
-                            kind: side === 'staged' ? 'unstage' : 'stage',
-                            paths: entries.map((entry) => entry.path),
-                          })
+                        variant={
+                          selected?.side === side && selected.path === entry.path
+                            ? 'secondary'
+                            : 'ghost'
                         }
+                        data-git-side={side}
+                        data-path={entry.path}
+                        aria-pressed={selected?.side === side && selected.path === entry.path}
+                        onClick={() => setSelection({ query, side, path: entry.path })}
+                        className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-x-2 whitespace-normal py-1.5 text-left"
                       >
-                        {t(side === 'staged' ? 'unstageAll' : 'stageAll')}
+                        <span className="whitespace-pre-wrap break-all font-mono">
+                          {entry.originalPath ? `${entry.originalPath} → ` : ''}
+                          {entry.path}
+                        </span>
+                        <span className="text-muted-foreground">
+                          {side === 'staged' ? entry.indexStatus : entry.worktreeStatus}
+                          {entry.submodule ? ` · ${t('submodule')}` : ''}
+                        </span>
                       </Button>
-                    ) : null}
-                  </div>
-                  <ul className="flex flex-col gap-0.5">
-                    {entries.map((entry) => (
-                      <li key={entry.path} className="flex items-start gap-1">
+                      {writable ? (
                         <Button
-                          variant={
-                            selected?.side === side && selected.path === entry.path
-                              ? 'secondary'
-                              : 'ghost'
+                          size="icon"
+                          variant="ghost"
+                          aria-label={t(side === 'staged' ? 'unstage' : 'stage', {
+                            path: entry.path,
+                          })}
+                          title={t(side === 'staged' ? 'unstage' : 'stage', { path: entry.path })}
+                          disabled={Boolean(busy || unconfirmed)}
+                          onClick={() =>
+                            void change({
+                              kind: side === 'staged' ? 'unstage' : 'stage',
+                              paths: [entry.path],
+                            })
                           }
-                          data-git-side={side}
-                          data-path={entry.path}
-                          aria-pressed={selected?.side === side && selected.path === entry.path}
-                          onClick={() => setSelection({ query, side, path: entry.path })}
-                          className="h-auto min-w-0 flex-1 flex-wrap justify-start gap-x-2 whitespace-normal py-1.5 text-left"
                         >
-                          <span className="whitespace-pre-wrap break-all font-mono">
-                            {entry.originalPath ? `${entry.originalPath} → ` : ''}
-                            {entry.path}
-                          </span>
-                          <span className="text-muted-foreground">
-                            {side === 'staged' ? entry.indexStatus : entry.worktreeStatus}
-                            {entry.submodule ? ` · ${t('submodule')}` : ''}
-                          </span>
+                          {side === 'staged' ? <Minus /> : <Plus />}
                         </Button>
-                        {writable ? (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            aria-label={t(side === 'staged' ? 'unstage' : 'stage', {
-                              path: entry.path,
-                            })}
-                            title={t(side === 'staged' ? 'unstage' : 'stage', { path: entry.path })}
-                            disabled={Boolean(busy || unconfirmed)}
-                            onClick={() =>
-                              void change({
-                                kind: side === 'staged' ? 'unstage' : 'stage',
-                                paths: [entry.path],
-                              })
-                            }
-                          >
-                            {side === 'staged' ? <Minus /> : <Plus />}
-                          </Button>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              );
-            })}
-          {working && conflicts.length ? (
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+          {conflicts.length ? (
             <section aria-labelledby={`${id}-conflicts`} className="flex flex-col gap-1">
               <h3
                 id={`${id}-conflicts`}
@@ -1424,7 +1411,7 @@ export function GitPanel({
               )}
             </section>
           ) : null}
-          {working && selected ? (
+          {selected ? (
             <section
               aria-label={t(`comparison.${selected.side}`)}
               className="flex min-w-0 flex-col gap-2"

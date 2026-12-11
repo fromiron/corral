@@ -800,9 +800,6 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     run('commit', '-q', '-m', 'base');
     const base = run('rev-parse', 'HEAD^{tree}');
     expect((await s.send('PUT', '/projects/default/workspace', { path: dir })).status).toBe(201);
-    expect((await s.send('PATCH', '/projects/default/workspace', { trusted: true })).status).toBe(
-      200,
-    );
     const sessionId = await s.session('Review');
     expect((await s.send('POST', `/sessions/${sessionId}/worktree`)).status).toBeLessThan(300);
     const search = (from: string, to: string) =>

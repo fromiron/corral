@@ -31,12 +31,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       id: msg.id,
       result: {
         protocolVersion: 1,
-        agentInfo: { name: 'fixture', version: '2.0.0' },
+        agentInfo: { name: 'fixture', version: process.env.ACP_FIXTURE_VERSION ?? '2.0.0' },
         agentCapabilities: {},
       },
     });
   else if (msg.method === 'session/new') {
-    if (msg.params.cwd !== '/tmp/home' || process.env.HOME !== '/tmp/home') process.exit(6);
+    if (msg.params.cwd !== process.cwd() || process.env.HOME === '/tmp/home') process.exit(6);
     process.stdout.write(
       frame({
         id: msg.id,

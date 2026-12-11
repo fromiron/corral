@@ -45,7 +45,6 @@ async function setup(io?: ConstructorParameters<typeof WorkspaceService>[0]['io'
     ...(io ? { io } : {}),
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   await service.createWorktree('session_1', 'default');
   const copy = service.copyOf('session_1');
   if (!copy) throw new Error('managed worktree was not created');

@@ -102,7 +102,6 @@ function seeder(db: Db) {
         durationMs: 10,
         startedAt: at(minute),
         endedAt: ['queued', 'running'].includes(state) ? null : at(minute),
-        retainUntil: at(minute + 7 * 24 * 60),
         output: { text: output, bytes: output.length, hash: '0'.repeat(64), truncated: false },
       });
       const column = ['queued', 'running'].includes(state)
@@ -437,10 +436,6 @@ describe('session evidence', () => {
     seed.write('s', 3);
     const decision = seed.decision('s', 4, 'approved');
     seed.integration('s', 5, 'applying', decision);
-    // Retention would blank an expired output when the session's check list is read.
-    db.prepare(
-      `UPDATE verifications SET report_json = json_set(report_json, '$.retainUntil', ?)`,
-    ).run(at(0));
 
     const before = snapshot(db);
     const version = db.pragma('data_version', { simple: true });

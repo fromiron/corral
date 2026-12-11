@@ -77,7 +77,6 @@ async function setup(live = true, modelProfiles: readonly ProfileConfig[] = FAKE
   const api = new WorkspacesApi(options),
     repo = new RestCorralRepository(options);
   await api.bind('default', original);
-  await api.configure('default', { trusted: true });
   const created = await repo.createSession({ projectId: 'default', title: 'Commit' });
   assert(created.ok);
   const sid = created.session.sessionId;

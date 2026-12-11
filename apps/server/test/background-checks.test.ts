@@ -1,0 +1,606 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import type { AgentHost, RegisteredCheck, RunResultBundle } from '@corral/contracts';
+import { openDatabase } from '@corral/storage-sqlite';
+import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { afterEach, expect, it, vi } from 'vitest';
+import { WorkspaceService } from '../src/files/service.ts';
+import { startCorralServer } from '../src/index.ts';
+
+vi.setConfig({ testTimeout: 300_000, hookTimeout: 120_000 });
+
+const WAIT = { timeout: 10_000, interval: 50 };
+const LOW_PRIORITY = { timeout: 90_000, interval: 100 };
+const stamp = '2026-12-01T00:00:00.000Z';
+const token = 'background-checks-test-0123456789abcdef';
+const live = { aborted: false, onCancel: () => () => {} };
+
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  for (const close of cleanups.splice(0).reverse()) await close();
+});
+
+interface QueueRow {
+  id: string;
+  session_id: string;
+  run_id: string | null;
+  tree: string;
+  command_id: string;
+  state: string;
+  reason: string | null;
+  verification_id: string | null;
+  attempts: number;
+}
+
+function repository(directory: string, files: Record<string, string>) {
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...args],
+      { cwd: directory },
+    );
+  mkdirSync(directory);
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(directory, 'base.txt'), 'initial\n');
+  for (const [path, contents] of Object.entries(files))
+    writeFileSync(join(directory, path), contents);
+  git('add', '.');
+  git('commit', '-qm', 'base');
+}
+
+const check = (id: string, script: string): RegisteredCheck => ({
+  id,
+  name: id[0]!.toUpperCase() + id.slice(1),
+  argv: [process.execPath, script],
+  timeoutMs: 60_000,
+});
+
+async function setup(
+  files: Record<string, string> | ((root: string) => Record<string, string>) = {},
+  worktree = true,
+) {
+  const root = mkdtempSync(join(tmpdir(), 'corral-background-checks-'));
+  const original = join(root, 'original');
+  const workspace = join(root, 'workspace');
+  const copies = join(root, 'copies');
+  repository(original, typeof files === 'function' ? files(root) : files);
+  let during: (host: AgentHost) => Promise<unknown> | void = () => {};
+  const agents = () =>
+    new ScriptedAgentAdapter({
+      turns: 1,
+      collaborate: false,
+      script: async (_input, host) => {
+        const permit = await host.prepareModelRequest();
+        await host.modelRequestDispatched?.(permit.modelCallId);
+        await during(host);
+        await host.observe({
+          kind: 'model_completed',
+          modelCallId: permit.modelCallId,
+          text: 'finished',
+          usage: { inputTokens: null, outputTokens: 1 },
+        });
+        return { outcome: 'succeeded', finalTextModelCallId: permit.modelCallId };
+      },
+    });
+  const bind = vi.spyOn(WorkspaceService.prototype, 'bind');
+  const open = () =>
+    startCorralServer({
+      workspace,
+      worktreeRoot: copies,
+      bootstrapToken: token,
+      port: 0,
+      clock: new FakeClock(stamp),
+      ids: new SequentialIdFactory(),
+      agents: agents(),
+    });
+  let server = await open();
+  const db = openDatabase(join(workspace, '.corral', 'corral.db'));
+  cleanups.push(async () => {
+    db.close();
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const login = async () => {
+    const response = await fetch(server.url + '/api/v1/session', {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    assert(response.ok);
+    const call: typeof fetch = (url, init = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set('origin', server.url);
+      headers.set('cookie', response.headers.get('set-cookie')!.split(';')[0]!);
+      headers.set('x-corral-csrf', response.headers.get('x-corral-csrf')!);
+      return fetch(url, { ...init, headers });
+    };
+    return call;
+  };
+  let call = await login();
+  const options = () => ({ baseUrl: server.url, fetch: call });
+  let ws = new WorkspacesApi(options());
+  const repo = new RestCorralRepository(options());
+  await ws.bind('default', original);
+  const files_ = bind.mock.contexts[0];
+  bind.mockRestore();
+  assert(files_ instanceof WorkspaceService);
+  const session = async (projectId: string) => {
+    const created = await repo.createSession({ projectId, title: 'Checked' });
+    assert(created.ok);
+    const sessionId = created.session.sessionId;
+    const view = worktree ? await ws.createWorktree(sessionId) : null;
+    return { sessionId, copy: view ? join(copies, view.bindingId, sessionId) : null };
+  };
+  const first = await session('default');
+  let serial = 0;
+  const start = async (action: typeof during, sessionId = first.sessionId) => {
+    during = action;
+    const response = await call(server.url + '/api/v1/runs/auto', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        schemaVersion: '0.1',
+        commandId: 'cmd_checked_' + ++serial,
+        sessionId,
+        brief: 'request ' + serial,
+        choice: { modelProfile: 'model-a' },
+        mode: 'mock',
+        team: 'none',
+        permissionMode: 'auto',
+      }),
+    });
+    expect(response.status).toBe(201);
+    return ((await response.json()) as { runId: string }).runId;
+  };
+  const ended = async (runId: string, sessionId = first.sessionId) => {
+    await vi.waitFor(
+      () => expect(server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+      WAIT,
+    );
+    if (worktree)
+      await vi.waitFor(
+        async () =>
+          expect(await ws.runSnapshots(sessionId)).toContainEqual({
+            runId,
+            phase: 'end',
+            tree: expect.any(String),
+          }),
+        WAIT,
+      );
+    return runId;
+  };
+  const finishRun = async (
+    edits: Record<string, string> = {},
+    target: { sessionId: string; copy: string | null } = first,
+  ) =>
+    ended(
+      await start(() => {
+        for (const [path, contents] of Object.entries(edits))
+          writeFileSync(join(target.copy ?? original, path), contents);
+      }, target.sessionId),
+      target.sessionId,
+    );
+  const bundle = async (runId: string, sessionId = first.sessionId) => {
+    const response = await call(
+      server.url + '/api/v1/sessions/' + sessionId + '/runs/' + runId + '/result-bundle',
+    );
+    expect(response.status).toBe(200);
+    return (await response.json()) as RunResultBundle;
+  };
+  const queue = () =>
+    db.prepare<[], QueueRow>('SELECT * FROM background_checks ORDER BY rowid').all();
+  const reports = () =>
+    db
+      .prepare<
+        [],
+        {
+          id: string;
+          command_id: string;
+          state: string;
+          ended_at: string | null;
+          owner: string | null;
+        }
+      >(
+        "SELECT id,command_id,state,ended_at,json_extract(report_json,'$.owner.kind') owner FROM verifications ORDER BY rowid",
+      )
+      .all();
+  return {
+    root,
+    original,
+    db,
+    repo,
+    get ws() {
+      return ws;
+    },
+    get server() {
+      return server;
+    },
+    files: files_,
+    ...first,
+    session,
+    start,
+    ended,
+    finishRun,
+    bundle,
+    queue,
+    reports,
+    register: (checks: RegisteredCheck[], projectId = 'default') =>
+      ws.configure(projectId, { verifyCommands: checks }),
+    async reopen(between: () => void = () => {}) {
+      await server.close();
+      between();
+      server = await open();
+      call = await login();
+      ws = new WorkspacesApi(options());
+    },
+  };
+}
+
+it('a run end leaves an automatic report on its end tree that never qualifies for the run end', async () => {
+  const s = await setup({ 'check.cjs': "console.log('checked')\n" });
+  await s.register([check('unit', 'check.cjs')]);
+  const run = await s.finishRun({ 'one.txt': 'first' });
+  await vi.waitFor(async () => expect((await s.bundle(run)).checks).toHaveLength(1), LOW_PRIORITY);
+  const result = await s.bundle(run);
+  assert(result.changes.kind === 'snapshot');
+  expect(result.checks).toMatchObject([
+    {
+      commandId: 'unit',
+      name: 'Unit',
+      tree: result.changes.to,
+      state: 'completed',
+      verdict: 'pass',
+      match: 'end_tree',
+      matchesFinalTree: true,
+      qualifiesForRunEnd: false,
+    },
+  ]);
+  expect(result.checkQueue).toEqual([]);
+  const report = s.db
+    .prepare<[string], { owner: string }>(
+      "SELECT json_extract(report_json,'$.owner') owner FROM verifications WHERE id=?",
+    )
+    .get(result.checks[0]!.verificationId);
+  expect(JSON.parse(report!.owner)).toEqual({ kind: 'background', runId: run });
+  expect(s.queue()).toMatchObject([
+    {
+      session_id: s.sessionId,
+      run_id: run,
+      tree: result.changes.to,
+      command_id: 'unit',
+      state: 'done',
+      verification_id: result.checks[0]!.verificationId,
+      attempts: 0,
+    },
+  ]);
+  expect(await s.ws.verifications(s.sessionId)).toMatchObject([
+    { verificationId: result.checks[0]!.verificationId, state: 'passed' },
+  ]);
+});
+
+it('a run started in another project stops the automatic check without waiting for its cleanup, and its own command and check still run', async () => {
+  const s = await setup((root) => ({
+    'fast.cjs': "console.log('fast')\n",
+    'hold.cjs': [
+      "const { spawn } = require('node:child_process');",
+      "const fs = require('node:fs');",
+      'const mark = ' + JSON.stringify(join(root, 'held')) + ';',
+      'if (fs.existsSync(mark)) process.exit(0);',
+      "fs.writeFileSync(mark, '');",
+      "const escaped = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {",
+      '  detached: true,',
+      "  stdio: ['ignore', 'inherit', 'inherit'],",
+      '});',
+      'fs.writeFileSync(' + JSON.stringify(join(root, 'escaped.pid')) + ', String(escaped.pid));',
+      'setInterval(() => {}, 1000);',
+    ].join('\n'),
+  }));
+  const pid = join(s.root, 'escaped.pid');
+  cleanups.push(() => {
+    if (existsSync(pid)) {
+      try {
+        process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL');
+      } catch {}
+    }
+  });
+  await s.register([check('fast', 'fast.cjs'), check('hold', 'hold.cjs')]);
+  const row = (id: string) => s.queue().find((entry) => entry.command_id === id);
+  const other = await s.repo.createProject({ name: 'Elsewhere' });
+  assert(other.ok);
+  const second = join(s.root, 'second');
+  repository(second, {});
+  await s.ws.bind(other.project.projectId, second);
+  await s.ws.configure(other.project.projectId, {
+    verifyCommands: [
+      { id: 'quick', name: 'Quick', argv: [process.execPath, '--version'], timeoutMs: 30_000 },
+    ],
+  });
+  const elsewhere = await s.session(other.project.projectId);
+
+  const first = await s.finishRun();
+  await vi.waitFor(() => {
+    expect(existsSync(pid)).toBe(true);
+    expect(row('fast')).toMatchObject({ state: 'done' });
+  }, LOW_PRIORITY);
+  const attempt = s.reports().find((report) => report.command_id === 'hold');
+  expect(attempt).toMatchObject({ state: 'running', owner: 'background' });
+  expect(row('hold')).toMatchObject({
+    run_id: first,
+    state: 'running',
+    verification_id: attempt!.id,
+  });
+
+  const entered = new Gate();
+  const release = new Gate();
+  cleanups.push(() => release.open());
+  const run = await s.start(async () => {
+    entered.open();
+    await release.wait();
+  }, elsewhere.sessionId);
+  await vi.waitFor(
+    () =>
+      expect(row('hold')).toMatchObject({
+        state: 'waiting',
+        reason: 'run_live',
+        attempts: 1,
+        verification_id: null,
+      }),
+    WAIT,
+  );
+  expect(s.reports().find((report) => report.id === attempt!.id)).toMatchObject({
+    state: 'running',
+    ended_at: null,
+  });
+  expect((await s.bundle(first)).checkQueue).toEqual([
+    { commandId: 'hold', name: 'Hold', state: 'waiting', reason: 'run_live', attempts: 1 },
+  ]);
+  const evidence = await s.ws.sessionEvidence('default');
+  expect(evidence.find((entry) => entry.sessionId === s.sessionId)?.check).toMatchObject({
+    name: 'Fast',
+    verdict: 'pass',
+  });
+
+  await entered.wait();
+  const executionId = Object.keys(s.server.coordinator.getSnapshot(run).projection.executions)[0];
+  assert(executionId);
+  const command = {
+    runId: run,
+    executionId,
+    attemptNo: 1,
+    effectId: 'agent_command',
+    request: { command: 'printf ran' },
+  };
+  const ran = await s.files.runCommand(
+    command,
+    await s.files.planCommand(command, live),
+    null,
+    live,
+  );
+  expect(ran.exitCode).toBe(0);
+  const config = s.files.projectTools.latest(other.project.projectId);
+  assert(config);
+  const agentCheck = {
+    runId: run,
+    executionId,
+    attemptNo: 1,
+    effectId: 'agent_check',
+    selection: {
+      projectId: other.project.projectId,
+      revision: config.revision,
+      hash: config.hash,
+      checkIds: ['quick'],
+      lspServerIds: [],
+    },
+    commandId: 'quick',
+  };
+  expect(
+    await s.files.runCheck(agentCheck, await s.files.planCheck(agentCheck, live), null, live),
+  ).toMatchObject({ state: 'completed', verdict: 'pass' });
+
+  release.open();
+  await s.ended(run, elsewhere.sessionId);
+  await vi.waitFor(
+    () => expect(row('hold')).toMatchObject({ state: 'done', attempts: 1 }),
+    LOW_PRIORITY,
+  );
+  const again = row('hold')!;
+  expect(again.verification_id).not.toBe(attempt!.id);
+  expect((await s.bundle(first)).checks).toMatchObject([
+    { commandId: 'fast', verdict: 'pass', match: 'end_tree' },
+    { verificationId: again.verification_id, verdict: 'pass', match: 'end_tree' },
+  ]);
+  const listed = (await s.ws.verifications(s.sessionId)).map((view) => view.verificationId);
+  expect(listed.sort()).toEqual([row('fast')!.verification_id, again.verification_id].sort());
+});
+
+it('starts no automatic check while a run is live, then runs it when the last run ends', async () => {
+  const s = await setup({ 'check.cjs': "console.log('checked')\n" });
+  await s.register([check('unit', 'check.cjs')]);
+  const busy = await s.session('default');
+  const entered = new Gate();
+  const release = new Gate();
+  cleanups.push(() => release.open());
+  const held = await s.start(async () => {
+    entered.open();
+    await release.wait();
+  }, busy.sessionId);
+  await entered.wait();
+  const run = await s.ended(await s.start(() => writeFileSync(join(s.copy!, 'one.txt'), 'first')));
+  await vi.waitFor(
+    async () =>
+      expect((await s.bundle(run)).checkQueue).toEqual([
+        { commandId: 'unit', name: 'Unit', state: 'waiting', reason: 'run_live', attempts: 0 },
+      ]),
+    WAIT,
+  );
+  expect(s.reports()).toEqual([]);
+  expect((await s.bundle(run)).checks).toEqual([]);
+  release.open();
+  await s.ended(held, busy.sessionId);
+  await vi.waitFor(
+    async () => expect((await s.bundle(run)).checks).toMatchObject([{ verdict: 'pass' }]),
+    LOW_PRIORITY,
+  );
+  expect((await s.bundle(run)).checkQueue).toEqual([]);
+});
+
+it('skips an automatic check whose repository entry the run changed, starts no process and asks no one', async () => {
+  const s = await setup({ 'check.cjs': "console.log('checked')\n" });
+  await s.register([check('unit', 'check.cjs')]);
+  const run = await s.finishRun({ 'check.cjs': "console.log('rewritten by the run')\n" });
+  await vi.waitFor(
+    async () =>
+      expect((await s.bundle(run)).checkQueue).toEqual([
+        {
+          commandId: 'unit',
+          name: 'Unit',
+          state: 'skipped',
+          reason: 'untrusted_content',
+          attempts: 0,
+        },
+      ]),
+    WAIT,
+  );
+  expect(s.reports()).toEqual([]);
+  expect((await s.bundle(run)).checks).toEqual([]);
+  expect(s.server.coordinator.getSnapshot(run).projection.status).toBe('succeeded');
+  expect(await s.ws.inbox('default')).toEqual([]);
+  const records = s.db
+    .prepare<[], { outcome: string }>(
+      "SELECT json_extract(evidence_json,'$.outcome') outcome FROM registered_launch_records",
+    )
+    .all();
+  expect(records).toEqual([{ outcome: 'skipped' }]);
+});
+
+it('uses the agent’s finished check on the same tree instead of running the check again', async () => {
+  const s = await setup({ 'check.cjs': "console.log('checked')\n" });
+  await s.register([check('unit', 'check.cjs')]);
+  const project = s.files.sharedConfig.projectScope('default');
+  assert(project);
+  s.files.sharedConfig.trustScope(project, s.files.sharedConfig.view(project).diskHash!);
+  const entered = new Gate();
+  const release = new Gate();
+  cleanups.push(() => release.open());
+  const run = await s.start(async () => {
+    writeFileSync(join(s.copy!, 'one.txt'), 'first');
+    entered.open();
+    await release.wait();
+  });
+  await entered.wait();
+  const executionId = Object.keys(s.server.coordinator.getSnapshot(run).projection.executions)[0];
+  const config = s.files.projectTools.latest('default');
+  assert(executionId && config);
+  const agentCheck = {
+    runId: run,
+    executionId,
+    attemptNo: 1,
+    effectId: 'agent_check',
+    selection: {
+      projectId: 'default',
+      revision: config.revision,
+      hash: config.hash,
+      checkIds: ['unit'],
+      lspServerIds: [],
+    },
+    commandId: 'unit',
+  };
+  const report = await s.files.runCheck(
+    agentCheck,
+    await s.files.planCheck(agentCheck, live),
+    null,
+    live,
+  );
+  expect(report).toMatchObject({ state: 'completed', verdict: 'pass' });
+  release.open();
+  await s.ended(run);
+  await vi.waitFor(
+    () =>
+      expect(s.queue()).toMatchObject([
+        { state: 'done', verification_id: report.verificationId, attempts: 0 },
+      ]),
+    WAIT,
+  );
+  expect(s.reports()).toMatchObject([{ id: report.verificationId, owner: 'execution' }]);
+  const result = await s.bundle(run);
+  expect(result.checks).toMatchObject([{ verificationId: report.verificationId, match: 'run' }]);
+  expect(result.checkQueue).toEqual([]);
+});
+
+it('ends a run with the status, end time and events of a run that has no automatic check', async () => {
+  const facts = async (checked: boolean) => {
+    const s = await setup({ 'check.cjs': "console.log('checked')\n" });
+    if (checked) await s.register([check('unit', 'check.cjs')]);
+    const run = await s.finishRun({ 'one.txt': 'first' });
+    if (checked)
+      await vi.waitFor(
+        async () => expect((await s.bundle(run)).checks).toHaveLength(1),
+        LOW_PRIORITY,
+      );
+    const { status, endedAt, lastSeq } = s.server.coordinator.getSnapshot(run).projection;
+    const events = s.db
+      .prepare<[string], { n: number }>('SELECT COUNT(*) n FROM run_events WHERE run_id=?')
+      .get(run);
+    return { status, endedAt, lastSeq, events: events?.n };
+  };
+  const checked = await facts(true);
+  expect(checked.status).toBe('succeeded');
+  expect(checked.endedAt).toEqual(expect.any(String));
+  expect(checked).toEqual(await facts(false));
+});
+
+it('records a run in the linked folder as skipped for direct mode and starts no process', async () => {
+  const s = await setup({ 'check.cjs': "console.log('checked')\n" }, false);
+  await s.register([check('unit', 'check.cjs')]);
+  const run = await s.finishRun({ 'one.txt': 'first' });
+  await vi.waitFor(
+    async () =>
+      expect((await s.bundle(run)).checkQueue).toEqual([
+        { commandId: 'unit', name: 'Unit', state: 'skipped', reason: 'direct_mode', attempts: 0 },
+      ]),
+    WAIT,
+  );
+  expect(s.reports()).toEqual([]);
+});
+
+it('after a restart a check that was running waits again, runs, and the interrupted attempt is not a result', async () => {
+  const s = await setup({ 'check.cjs': "console.log('checked')\n" });
+  await s.register([check('unit', 'check.cjs')]);
+  const run = await s.finishRun({ 'one.txt': 'first' });
+  await vi.waitFor(() => expect(s.queue()).toMatchObject([{ state: 'done' }]), LOW_PRIORITY);
+  const [done] = s.reports();
+  await s.reopen(() => {
+    s.db
+      .prepare(
+        "UPDATE verifications SET state='running',ended_at=NULL,report_json=json_set(report_json,'$.state','running','$.verdict','not_evaluated','$.endedAt',NULL) WHERE id=?",
+      )
+      .run(done!.id);
+    s.db.prepare("UPDATE background_checks SET state='running'").run();
+  });
+  await vi.waitFor(
+    () => expect(s.queue()).toMatchObject([{ state: 'done', attempts: 1 }]),
+    LOW_PRIORITY,
+  );
+  const [row] = s.queue();
+  expect(row!.verification_id).not.toBe(done!.id);
+  expect((await s.bundle(run)).checks).toMatchObject([
+    { verificationId: row!.verification_id, verdict: 'pass' },
+  ]);
+  expect((await s.ws.verifications(s.sessionId)).map((view) => view.verificationId)).toEqual([
+    row!.verification_id,
+  ]);
+});
+
+it('closing for an update stops a running automatic check and leaves it waiting', async () => {
+  const s = await setup({ 'wait.cjs': 'setInterval(() => {}, 1000);\n' });
+  await s.register([check('wait', 'wait.cjs')]);
+  await s.finishRun({ 'one.txt': 'first' });
+  await vi.waitFor(() => expect(s.queue()).toMatchObject([{ state: 'running' }]), WAIT);
+  await vi.waitFor(async () => expect(await s.server.closeIfIdle()).toBe(true), LOW_PRIORITY);
+  expect(s.queue()).toMatchObject([{ state: 'waiting', verification_id: null }]);
+  expect(s.queue()[0]!.attempts).toBeGreaterThanOrEqual(1);
+});

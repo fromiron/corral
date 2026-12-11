@@ -21,6 +21,7 @@ import {
   projectionPresence,
   RunDisplayProvider,
   type RunSessionStore,
+  type TraceCall,
   takesInstruction,
   useAgentName,
   useRunDisplay,
@@ -49,6 +50,10 @@ import {
   MenuSeparator,
   MenuTrigger,
   MetaDot,
+  ObservationLine,
+  type ObservationSection,
+  ObservedCommands,
+  ObservedReads,
   PresenceBadge,
   primaryWorkPlan,
   QuestionsPanel,
@@ -63,6 +68,7 @@ import {
   RunResults,
   SettingsPatchPanel,
   Switch,
+  sharedObservation,
   TabItem,
   TabPanel,
   Tabs,
@@ -98,6 +104,7 @@ import { projectOfRun, setCurrentProject } from '../../projects.ts';
 import { runRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
+import { callChanges, commandCall } from '../../workbench/callChanges.ts';
 import { ExecutionEvidence } from '../../workbench/ExecutionEvidence.tsx';
 import { ExportReplayButton } from '../../workbench/ExportReplayButton.tsx';
 import { MessageBranch } from '../../workbench/MessageBranch.tsx';
@@ -107,17 +114,21 @@ import { panelKey } from '../../workbench/panels/registry.ts';
 import type { RunDetailSearch } from '../../workbench/panels/routes.ts';
 import { RunPlanStrip } from '../../workbench/RunActivity.tsx';
 import { breakpointSteps } from '../../workbench/RunBreakpoints.tsx';
+import { RunCounts } from '../../workbench/RunCounts.tsx';
 import { RunCriteria } from '../../workbench/RunCriteria.tsx';
 import { useRecoveryRecord } from '../../workbench/RunRecoveryRecord.tsx';
 import { RunResponseArea } from '../../workbench/RunResponseArea.tsx';
 import { RunResultVersions } from '../../workbench/RunResultVersions.tsx';
 import { ExecutionContext, RunStatusCards } from '../../workbench/RunStatusCards.tsx';
+import { RunSummary, TraceCallDetail } from '../../workbench/RunSummary.tsx';
 import { RunTimeChart } from '../../workbench/RunTimeChart.tsx';
 import { RuntimeRecovery } from '../../workbench/RuntimeRecovery.tsx';
 import { RunViews } from '../../workbench/RunViews.tsx';
 import { holderKind } from '../../workbench/refusal.ts';
+import { useRunEvidence } from '../../workbench/runEvidence.ts';
 import { runFlowChecks } from '../../workbench/runFlowChecks.ts';
 import { useRespondInConversation } from '../../workbench/session/PendingTray.tsx';
+import { TraceCompare } from '../../workbench/TraceCompare.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
 import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
@@ -161,6 +172,8 @@ export function RunDetail({
   lead = null,
   conversationOperable,
   tabSelected = true,
+  trace = false,
+  onOpenTrace,
 }: {
   sessionId?: string | null;
   /** The request that started the run, when the caller knows it: the run's title. */
@@ -177,6 +190,8 @@ export function RunDetail({
    */
   conversationOperable?: boolean;
   tabSelected?: boolean;
+  trace?: boolean;
+  onOpenTrace?: (() => void) | undefined;
 }) {
   const t = useTranslations('RunPage');
   const shell = useTranslations('Shell');
@@ -258,6 +273,8 @@ export function RunDetail({
       setSearch={setSearch}
       embedded={embedded}
       tabSelected={tabSelected}
+      trace={trace}
+      onOpenTrace={onOpenTrace}
       conversation={
         conversationOperable === undefined ? null : conversationOperable ? 'operable' : 'covered'
       }
@@ -281,6 +298,8 @@ function RunWorkspace({
   setSearch,
   embedded,
   tabSelected,
+  trace,
+  onOpenTrace,
   request,
   lead,
   notice,
@@ -298,10 +317,13 @@ function RunWorkspace({
   setSearch: (patch: RunDetailSearch, options?: { replace?: boolean }) => void;
   embedded: boolean;
   tabSelected: boolean;
+  trace: boolean;
+  onOpenTrace: (() => void) | undefined;
   notice?: ReactNode;
 }) {
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
+  const summary = useTranslations('RunSummary');
   const recovery = useTranslations('RuntimeRecovery');
   const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
@@ -320,6 +342,11 @@ function RunWorkspace({
   const streamError = useStore(session, (s) => s.streamError);
   const events = useStore(session, (s) => s.events);
   const past = useRunPast(session, search.atSeq);
+  const evidenceRead = useRunEvidence(session, runId);
+  const evidence = evidenceRead?.state === 'ready' ? evidenceRead.evidence : null;
+  const sharedState = evidence ? sharedObservation(evidence) : null;
+  const releasedAt =
+    evidence?.retention.tierB === 'released' ? evidence.retention.releasedAt : null;
   const shown = past ? past.snapshot.projection : projection;
   const shownEvents = past ? past.snapshot.events : events;
   const replayRecord = past?.snapshot.events.at(-1);
@@ -398,9 +425,10 @@ function RunWorkspace({
     (zoom: number) => setFittedDisplay(zoom < READABLE_MAP_ZOOM ? 'list' : 'map'),
     [],
   );
-  const [panel, setPanel] = useState<'closed' | 'selection' | 'approval' | 'run'>(
+  const [panel, setPanel] = useState<'closed' | 'selection' | 'approval' | 'run' | 'call'>(
     execution ? 'selection' : 'closed',
   );
+  const [call, setCall] = useState<TraceCall | null>(null);
   const [steeringId, setSteeringId] = useState<string | null>(null);
   const [steeringOpen, setSteeringOpen] = useState(false);
   if (search.event !== addressedEvent) {
@@ -413,6 +441,19 @@ function RunWorkspace({
   }
   const eventSeq = search.event
     ? events.find((event) => event.eventId === search.event)?.runSeq
+    : undefined;
+  const viewAt = (atSeq: number) => {
+    setView('flow');
+    setSearch({ atSeq, event: undefined }, past ? { replace: true } : undefined);
+  };
+  const navigate = useNavigate();
+  const openCall = sessionId
+    ? (toolCallId: string) =>
+        void navigate({
+          to: '/sessions/$sessionId/review',
+          params: { sessionId },
+          search: { scope: 'call', runId, toolCallId },
+        })
     : undefined;
   const openRecord = (eventId: string) =>
     setSearch({
@@ -428,6 +469,8 @@ function RunWorkspace({
   const body = useRef<HTMLDivElement>(null);
   const wide = useContainerAtLeast(body, 640 + 360);
   const [detail, setDetail] = useState('overview');
+  const [infoOpen, setInfoOpen] = useState<string[]>([]);
+  const observation = useTranslations('Observation');
   const trigger = useRef<HTMLElement | null>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const response = useRef<HTMLDivElement>(null);
@@ -479,6 +522,13 @@ function RunWorkspace({
   // Beside an operable conversation the response area never shows: the conversation's needed-now
   // tray answers there (features/execution-monitor.md).
   const operable = conversation === 'operable';
+  const [viewsBeside, setViewsBeside] = useState(false);
+  if (trace && viewsBeside) setViewsBeside(false);
+  const snapshot = operable && !viewsBeside && search.atSeq === undefined && !search.event;
+  const showView = (id: string) => {
+    setView(id);
+    if (operable) setViewsBeside(true);
+  };
   const sideShown =
     !documentOpen &&
     !steeringOpen &&
@@ -530,7 +580,10 @@ function RunWorkspace({
       const record = root.current;
       (
         record?.querySelector<HTMLElement>('[data-run-title]') ??
-        record?.querySelector<HTMLElement>('[data-run-view-row] [role="tab"][aria-selected="true"]')
+        record?.querySelector<HTMLElement>(
+          '[data-run-view-row]:not([hidden]) [role="tab"][aria-selected="true"]',
+        ) ??
+        detailsButton.current
       )?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
@@ -638,6 +691,13 @@ function RunWorkspace({
     setSearch({ result: id, view: undefined, artifact: undefined });
     requestAnimationFrame(() => documentPane.current?.focus({ preventScroll: true }));
   };
+  const chooseCall = (chosen: TraceCall, origin = activeElement()) => {
+    rememberTrigger(origin);
+    setSteeringOpen(false);
+    setCall(chosen);
+    setPanel('call');
+    requestAnimationFrame(() => detailPane.current?.focus({ preventScroll: true }));
+  };
   const closeDocument = () => {
     setSearch({ artifact: undefined, result: undefined, view: undefined });
     requestAnimationFrame(() => {
@@ -716,6 +776,23 @@ function RunWorkspace({
       <span className="@max-[36rem]/run-views:sr-only">{m('runInfo')}</span>
     </Button>
   );
+  const openInfo = (section: ObservationSection) => {
+    rememberTrigger();
+    setSteeringOpen(false);
+    setSearch({ artifact: undefined, result: undefined, view: undefined });
+    setPanel('run');
+    setDetail(section === 'usage' ? 'usage' : 'overview');
+    if (section !== 'usage')
+      setInfoOpen((open) => (open.includes(section) ? open : [...open, section]));
+    requestAnimationFrame(() => {
+      const target =
+        section === 'usage'
+          ? detailPane.current?.querySelector<HTMLElement>('[data-run-usage]')
+          : detailPane.current?.querySelector<HTMLElement>(`[data-run-info="${section}"] button`);
+      target?.scrollIntoView({ block: 'nearest' });
+      (target ?? detailPane.current)?.focus({ preventScroll: true });
+    });
+  };
   const respond = () => {
     if (respondElsewhere) {
       respondElsewhere();
@@ -786,6 +863,7 @@ function RunWorkspace({
           session={session}
           atSeq={search.atSeq}
           history={past.history}
+          active={tabSelected}
           onMove={(atSeq) => setSearch({ atSeq }, { replace: true })}
           onLive={() => setSearch({ atSeq: undefined })}
         />
@@ -816,7 +894,7 @@ function RunWorkspace({
                   runId={runId}
                   sessionId={sessionId}
                   onReviewEffects={() => {
-                    setView('events');
+                    showView('events');
                     setSearch({
                       view: undefined,
                       execution: undefined,
@@ -835,14 +913,79 @@ function RunWorkspace({
             <RunDisplayProvider snapshot={past?.snapshot ?? null}>
               <RunViews
                 {...(past ? {} : { runId })}
-                view={view}
+                view={view ?? (trace ? 'summary' : 'flow')}
                 onViewChange={(id) => {
-                  setView(id);
+                  showView(id);
                   if (search.event && id !== 'events')
                     setSearch({ event: undefined }, { replace: true });
                 }}
-                visible={!documentOpen && !steeringOpen && (wide || !sideShown)}
-                trailing={runInfo}
+                visible={!snapshot && !documentOpen && !steeringOpen && (wide || !sideShown)}
+                cover={
+                  snapshot
+                    ? {
+                        row: (
+                          <>
+                            <RunCounts session={session} runId={runId} onOpen={openInfo} />
+                            {runInfo}
+                            {onOpenTrace ? (
+                              <Button
+                                variant="secondary"
+                                className="ml-auto shrink-0"
+                                data-testid="open-trace"
+                                onClick={onOpenTrace}
+                              >
+                                {summary('openTrace')}
+                              </Button>
+                            ) : null}
+                          </>
+                        ),
+                        body: (
+                          <RunSummary
+                            compact
+                            projection={projection}
+                            events={events}
+                            definition={definition}
+                            prices={prices}
+                            selectedExecution={execution}
+                            onSelectExecution={chooseExecution}
+                            onOpenUsage={() => openInfo('usage')}
+                          >
+                            <RunResultVersions
+                              bare
+                              session={session}
+                              onOpenResult={openResult}
+                              onOpenArtifact={openArtifact}
+                            />
+                          </RunSummary>
+                        ),
+                      }
+                    : undefined
+                }
+                trailing={
+                  past ? (
+                    runInfo
+                  ) : (
+                    <span className="flex items-center gap-2">
+                      <RunCounts
+                        session={session}
+                        runId={runId}
+                        onOpen={openInfo}
+                        failedOnly={panel === 'run' && sideShown}
+                      />
+                      {trace && events.length > 0 ? (
+                        <Button
+                          variant="tertiary"
+                          size="compact"
+                          leadingIcon={Play}
+                          onClick={() => setSearch({ atSeq: 0, event: undefined })}
+                        >
+                          {m('timePoint.replay')}
+                        </Button>
+                      ) : null}
+                      {runInfo}
+                    </span>
+                  )
+                }
                 // A result or a step result is read under the view row, Results shown as chosen;
                 // choosing a view, Results included, closes it and shows that view. Without room
                 // for both, the side the reading covered closes too, so the chosen view shows.
@@ -870,6 +1013,11 @@ function RunWorkspace({
                       className="min-h-0 flex-1 overflow-auto p-6 outline-none"
                       aria-label={m('results')}
                     >
+                      {snapshot && documentOpen && !artifact ? (
+                        <Button variant="ghost" className="mb-3 -ml-2" onClick={closeDocument}>
+                          {m('backToWork')}
+                        </Button>
+                      ) : null}
                       {documentOpen ? (
                         artifact ? (
                           <ArtifactViewer
@@ -893,6 +1041,30 @@ function RunWorkspace({
                   ),
                 }}
                 views={[
+                  {
+                    id: 'summary',
+                    label: m('summary'),
+                    testId: 'run-summary-tab',
+                    render: () => (
+                      <RunSummary
+                        projection={shown}
+                        events={shownEvents}
+                        definition={definition}
+                        prices={prices}
+                        {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
+                        selectedExecution={execution}
+                        selectedCall={panel === 'call' && sideShown ? (call?.callId ?? null) : null}
+                        onSelectExecution={chooseExecution}
+                        onSelectCall={chooseCall}
+                        onOpenUsage={() => openInfo('usage')}
+                        actions={
+                          trace && sessionId && !past ? (
+                            <TraceCompare sessionId={sessionId} runId={runId} />
+                          ) : null
+                        }
+                      />
+                    ),
+                  },
                   {
                     id: 'flow',
                     label: m('flow'),
@@ -1055,13 +1227,7 @@ function RunWorkspace({
                             if (search.event && seq !== eventSeq)
                               setSearch({ event: undefined }, { replace: true });
                           }}
-                          onViewAt={(atSeq) => {
-                            setView('flow');
-                            setSearch(
-                              { atSeq, event: undefined },
-                              past ? { replace: true } : undefined,
-                            );
-                          }}
+                          onViewAt={viewAt}
                           onOpenExecution={(id) => chooseExecution(id)}
                           onOpenArtifact={(id) => openArtifact(id)}
                         />
@@ -1130,11 +1296,15 @@ function RunWorkspace({
                   >
                     {panel === 'run'
                       ? m('runInfo')
-                      : (selected?.nodeLabel ??
-                        (listedNodeId && definition.nodes.some((node) => node.id === listedNodeId)
-                          ? nameOf(listedNodeId)
-                          : null) ??
-                        m('details'))}
+                      : panel === 'call' && call
+                        ? call.kind === 'model'
+                          ? summary('modelRequest')
+                          : (call.name ?? summary('toolCall'))
+                        : (selected?.nodeLabel ??
+                          (listedNodeId && definition.nodes.some((node) => node.id === listedNodeId)
+                            ? nameOf(listedNodeId)
+                            : null) ??
+                          m('details'))}
                   </h2>
                   {panel === 'selection' && execution && shown?.executions[execution] ? (
                     <div className="text-caption text-muted-foreground">
@@ -1214,9 +1384,20 @@ function RunWorkspace({
                         definition={definition}
                         request={request}
                         beside={operable}
+                        modelRequestsUnobserved={
+                          evidence?.levels.modelRequests.level === 'unobserved'
+                        }
                       />
+                      {past || !sharedState ? null : (
+                        <ObservationLine observation={sharedState} data-run-info="reads" />
+                      )}
                       {/* Run info's parts open independently, as one kind of row. */}
-                      <Accordion type="multiple" className="w-full">
+                      <Accordion
+                        type="multiple"
+                        className="w-full"
+                        value={infoOpen}
+                        onValueChange={setInfoOpen}
+                      >
                         <RunCriteria
                           session={session}
                           sessionId={sessionId}
@@ -1237,6 +1418,33 @@ function RunWorkspace({
                             </AccordionContent>
                           </AccordionItem>
                         ) : null}
+                        {past || !evidence || sharedState ? null : (
+                          <>
+                            <AccordionItem value="reads" data-run-info="reads">
+                              <AccordionTrigger>{observation('sections.reads')}</AccordionTrigger>
+                              <AccordionContent>
+                                <ObservedReads evidence={evidence} />
+                              </AccordionContent>
+                            </AccordionItem>
+                            <AccordionItem value="commands" data-run-info="commands">
+                              <AccordionTrigger>
+                                {observation('sections.commands')}
+                              </AccordionTrigger>
+                              <AccordionContent>
+                                <ObservedCommands
+                                  evidence={evidence}
+                                  {...(openCall && projection
+                                    ? {
+                                        callOf: (command) =>
+                                          commandCall(projection.toolCalls, command),
+                                        onOpenCall: openCall,
+                                      }
+                                    : {})}
+                                />
+                              </AccordionContent>
+                            </AccordionItem>
+                          </>
+                        )}
                         {past ? null : (
                           <>
                             <AccordionItem value="settings">
@@ -1263,6 +1471,25 @@ function RunWorkspace({
                       <UsageInspector session={session} prices={prices} headed={false} />
                     </TabPanel>
                   </Tabs>
+                ) : null}
+                {panel === 'call' && call && shown ? (
+                  <TraceCallDetail
+                    call={call}
+                    projection={shown}
+                    definition={definition}
+                    onOpenExecution={() => chooseExecution(call.executionId)}
+                    onOpenRecord={
+                      call.eventId ? () => openRecord(call.eventId as string) : undefined
+                    }
+                    failure={
+                      call.failed && call.kind === 'tool' && shown.toolCalls[call.callId] ? (
+                        <FailureNotice
+                          code={shown.toolCalls[call.callId]?.errorCode}
+                          message={shown.toolCalls[call.callId]?.reason ?? ''}
+                        />
+                      ) : null
+                    }
+                  />
                 ) : null}
                 {panel === 'selection' && selected && sessionId && !past ? (
                   <ExecutionEvidence
@@ -1303,6 +1530,21 @@ function RunWorkspace({
                         executionId={selected.executionId}
                         onOpenArtifact={openArtifact}
                         failureShown={Boolean(failedError)}
+                        releasedAt={releasedAt}
+                        onTimePoint={viewAt}
+                        {...(openCall
+                          ? {
+                              callChanges: (toolCallId: string) =>
+                                callChanges(shown?.toolCalls[toolCallId], evidence),
+                              onOpenCall: openCall,
+                            }
+                          : {})}
+                        {...(workspaces
+                          ? {
+                              readContext: (checkpointId: string) =>
+                                workspaces.runtimeCheckpointContext(runId, checkpointId),
+                            }
+                          : {})}
                         {...(harnesses
                           ? {
                               readSkillBody: (key) =>
@@ -1644,14 +1886,17 @@ function RunFacts({
   definition,
   request,
   beside,
+  modelRequestsUnobserved,
 }: {
   session: RunSessionStore;
   definition: CorralDefinition;
   request: string | null;
   beside: boolean;
+  modelRequestsUnobserved: boolean;
 }) {
   const t = useTranslations('RunPage');
   const tr = useTranslations('Run');
+  const observation = useTranslations('Observation');
   const format = useFormatter();
   const projection = useRunDisplay(session, (s) => s.projection);
   const events = useRunDisplay(session, (s) => s.events);
@@ -1672,7 +1917,7 @@ function RunFacts({
   const tasks = Object.values(projection.tasks);
   const calls = Object.values(projection.toolCalls);
   const requests = Object.values(projection.modelCalls);
-  const inFlight = requests.filter((c) => !c.finished).length;
+  const inFlight = modelRequestsUnobserved ? 0 : requests.filter((c) => !c.finished).length;
   const ended = TERMINAL_RUN_STATUSES.has(projection.status);
   const loops = definition.nodes.flatMap((node) => {
     if (node.type !== 'loop' || !projection.loopIterations[node.id]?.length) return [];
@@ -1774,7 +2019,11 @@ function RunFacts({
           })}
         </span>
         <span>{t('stats.toolCalls', { count: calls.length })}</span>
-        <span>{t('stats.modelRequests', { count: requests.length })}</span>
+        <span>
+          {modelRequestsUnobserved
+            ? `${observation('modelRequests')} ${observation('unobserved')}`
+            : t('stats.modelRequests', { count: requests.length })}
+        </span>
       </p>
       {beside ? null : <RunPermission events={events} className="text-foreground" />}
       <MetaLine items={progress} />

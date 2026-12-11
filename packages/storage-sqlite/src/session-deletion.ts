@@ -341,9 +341,6 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
   db.prepare(
     'DELETE FROM execution_review_versions WHERE scope_key IN (SELECT scope_key FROM execution_review_scopes WHERE session_id=?)',
   ).run(sessionId);
-  db.prepare(
-    "DELETE FROM execution_review_launches WHERE json_extract(launch_json,'$.sessionId')=?",
-  ).run(sessionId);
   db.prepare('DELETE FROM execution_review_scopes WHERE session_id=?').run(sessionId);
   db.prepare('DELETE FROM registered_launch_records WHERE session_id=?').run(sessionId);
   db.prepare('DELETE FROM command_operations WHERE session_id=?').run(sessionId);

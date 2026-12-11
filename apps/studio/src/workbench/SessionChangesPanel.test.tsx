@@ -444,8 +444,8 @@ it('shows the working copy setup once, whichever sub-view is open, while there i
   expect(view.selected()).toBe('Review.tabReview');
   expect(view.container.querySelector('[data-testid="proof-brief-panel"]')).toBeNull();
   expect(setups()).toBe(2);
-  // The review has nothing to compare, so it does not show an empty state of its own.
-  expect(view.container.querySelector('textarea')).toBeNull();
+  // A direct conversation has a review too: it reads what the conversation kept, under the setup.
+  expect(view.container.querySelector('textarea[aria-label="review draft"]')).not.toBeNull();
   for (const tab of ['Git.title', 'Checks.title']) {
     await view.choose(tab);
     expect(setups()).toBe(2);

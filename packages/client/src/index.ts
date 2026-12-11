@@ -1,4 +1,5 @@
 import type {
+  AcpRegistryCatalog,
   CheckpointRestore,
   CheckpointRestorePlan,
   ComparisonSearch,
@@ -17,6 +18,7 @@ import type {
   DocumentCommand,
   DocumentOperation,
   ExternalAgentList,
+  ExternalAgentLogin,
   ExternalAgentView,
   FileBrowseScope,
   FileCheckpoint,
@@ -48,9 +50,9 @@ import type {
   GitStatus,
   GitWriteCommand,
   HarnessProposal,
+  InstallAcpRegistryAgent,
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
-  MeetingContinueRequest,
   MeetingDecisionVersion,
   MeetingDecisionWithdrawal,
   MeetingHandoffReceipt,
@@ -60,6 +62,8 @@ import type {
   MeetingWithdrawDecisionRequest,
   NeedsYouItem,
   OpenPullRequest,
+  PrBodySettings,
+  PrBodySettingsView,
   ProfileContextOverrides,
   ProfileContextPolicy,
   ProfileContextResolution,
@@ -206,7 +210,6 @@ import {
   type HarnessPublish,
   type HarnessResource,
   type HarnessResourceView,
-  Identifier,
   LibraryAgent,
   type LspProposal,
   type LspProposalSummary,
@@ -323,8 +326,6 @@ export class ApiError extends Error {
   readonly owner?: CommandError['owner'];
   readonly reason?: string;
   readonly recovery?: CommandError['recovery'];
-  readonly reviewRef?: string;
-  readonly operationId?: string;
 
   constructor(
     status: number,
@@ -335,8 +336,6 @@ export class ApiError extends Error {
       owner?: CommandError['owner'];
       reason?: string;
       recovery?: CommandError['recovery'];
-      reviewRef?: string;
-      operationId?: string;
     } = {},
   ) {
     super(message);
@@ -346,8 +345,6 @@ export class ApiError extends Error {
     this.owner = options.owner;
     this.reason = options.reason;
     this.recovery = options.recovery;
-    this.reviewRef = options.reviewRef;
-    this.operationId = options.operationId;
   }
 }
 
@@ -508,8 +505,6 @@ async function apiError(response: Response): Promise<ApiError> {
         owner?: unknown;
         reason?: unknown;
         recovery?: unknown;
-        reviewRef?: unknown;
-        operationId?: unknown;
       };
       receipt?: {
         error?: {
@@ -518,8 +513,6 @@ async function apiError(response: Response): Promise<ApiError> {
           owner?: unknown;
           reason?: unknown;
           recovery?: unknown;
-          reviewRef?: unknown;
-          operationId?: unknown;
         };
       };
     };
@@ -531,8 +524,6 @@ async function apiError(response: Response): Promise<ApiError> {
       {
         retryAfterMs: retryAfterMs(response),
         recovery: CommandError.shape.recovery.safeParse(error?.recovery).data,
-        reviewRef: Identifier.safeParse(error?.reviewRef).data,
-        operationId: Identifier.safeParse(error?.operationId).data,
         owner: CommandError.shape.owner.safeParse(error?.owner).data,
         reason: typeof error?.reason === 'string' ? error.reason : undefined,
       },
@@ -553,8 +544,6 @@ export interface MeetingsClient {
   sendQueued(sessionId: string): Promise<MeetingResult>;
   dropQueued(sessionId: string): Promise<MeetingResult>;
   editQueued(sessionId: string, message: QueuedMeetingMessage): Promise<MeetingResult>;
-  /** Continues a held mention chain; a lost receipt is sent again with the same command. */
-  continueChain(sessionId: string, request: MeetingContinueRequest): Promise<MeetingResult>;
   adopt(
     sessionId: string,
     request: MeetingAdoptDecisionRequest,
@@ -602,9 +591,6 @@ export class MeetingsApi implements MeetingsClient {
   }
   editQueued(sessionId: string, message: QueuedMeetingMessage) {
     return this.write(`${this.path(sessionId)}/queued`, 'PATCH', message);
-  }
-  continueChain(sessionId: string, request: MeetingContinueRequest) {
-    return this.write(`${this.path(sessionId)}/continue`, 'POST', request);
   }
   adopt(sessionId: string, request: MeetingAdoptDecisionRequest) {
     return this.write<{ decision: MeetingDecisionVersion }>(
@@ -1206,7 +1192,10 @@ async function readSse(
         checkFrameSize(block, allowLargeDomain);
         buffer = buffer.slice(end + 2);
         const frame = parseFrame(block);
-        if (frame) await receive(frame);
+        if (frame) {
+          const rendered = receive(frame);
+          if (rendered) await rendered;
+        }
         end = buffer.indexOf('\n\n');
       }
       checkFrameSize(buffer, allowLargeDomain);
@@ -1787,6 +1776,7 @@ export interface ProviderAuthView {
   endpointChanged: boolean;
   subscription: boolean;
   expiresAt: string | null;
+  signInFailed: boolean;
   login: LoginView | null;
   /** Where the sign-in comes from: Corral's own, or the Codex CLI login read only. */
   source: 'corral' | 'codex-cli' | 'environment' | null;
@@ -2453,18 +2443,6 @@ export class HarnessApi {
       `/harness/projects/${encodeURIComponent(projectId)}/${kind === 'check' ? 'checks' : 'lsp-servers'}/${encodeURIComponent(commandId)}/launch`,
     );
   }
-  trustProjectTool(
-    projectId: string,
-    kind: 'check' | 'lsp',
-    commandId: string,
-    fingerprint: string,
-    trusted: boolean,
-  ): Promise<{ fingerprint: string; trustedAt: string | null }> {
-    return this.http.json(
-      `/harness/projects/${encodeURIComponent(projectId)}/${kind === 'check' ? 'checks' : 'lsp-servers'}/${encodeURIComponent(commandId)}/trust`,
-      { method: 'PUT', body: JSON.stringify({ fingerprint, trusted }) },
-    );
-  }
   profiles(): Promise<HarnessProfileRevision[]> {
     return this.http.json('/harness/profiles');
   }
@@ -2557,7 +2535,6 @@ export interface WorkspaceBindingView {
   projectId: string;
   path: string;
   isGit: boolean;
-  trusted: boolean;
   verifyCommands: VerifyCommand[];
   setupCommand: string | null;
   setupRevision: number;
@@ -2593,7 +2570,6 @@ export interface PaddockSetup {
     | 'command_timeout'
     | 'launch_failed'
     | 'stopped'
-    | 'trust_revoked'
     | 'interrupted'
     | 'interrupted_unconfirmed'
     | null;
@@ -2665,7 +2641,11 @@ export interface CopyRemovalPlan {
 export type ChangeScopeQuery =
   | { kind: 'session' }
   | { kind: 'review' }
-  | { kind: 'run'; runId: string };
+  | { kind: 'run'; runId: string }
+  | { kind: 'call'; runId: string; toolCallId: string }
+  | { kind: 'runs'; runId: string; otherRunId: string }
+  | { kind: 'commit'; commit: string }
+  | { kind: 'branch'; baseRef: string };
 
 export interface FileChangeView {
   path: string;
@@ -2674,7 +2654,7 @@ export interface FileChangeView {
   deletions: number | null;
   binary: boolean;
   /** `mixed`: Corral changed the file and something else changed it afterwards. */
-  provenance: 'managed_agent' | 'mixed' | 'external_observed';
+  provenance: 'managed_agent' | 'mixed' | 'external_observed' | 'pulled_in' | 'unknown';
   beforeBlob: string | null;
   afterBlob: string | null;
   runs?: string[];
@@ -2686,6 +2666,7 @@ export interface ChangeSetView {
   to: string | null;
   unavailable: string | null;
   files: FileChangeView[];
+  hashOnly?: { path: string; beforeHash: string | null; afterHash: string | null }[];
   runs?: string[];
   reviewComparison?: {
     copyGeneration: number;
@@ -3055,16 +3036,12 @@ export class ProjectAutomationApi {
   trustReviewSharedConfig(
     sessionId: string,
     expectedHash: string,
-    launch?: { reviewRef: string; decision?: 'approve' | 'reject' },
     armId?: string,
   ): Promise<import('@corral/contracts').SharedConfigStatus> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/shared-config/trust${armId ? `?armId=${encodeURIComponent(armId)}` : ''}`,
       'POST',
-      {
-        expectedHash,
-        ...launch,
-      },
+      { expectedHash },
     );
   }
   prImages(
@@ -3082,6 +3059,12 @@ export class ProjectAutomationApi {
     projectId: string,
   ): Promise<{ config: PullRequestImagesConfig; inspection: PullRequestImagesInspection }> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/pr-images/check`, 'POST', {});
+  }
+  prBody(projectId: string): Promise<PrBodySettingsView> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-body`);
+  }
+  savePrBody(projectId: string, settings: PrBodySettings): Promise<PrBodySettingsView> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/pr-body`, 'PUT', settings);
   }
   sharedConfig(projectId: string): Promise<SharedConfigStatus> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config`);
@@ -3138,17 +3121,32 @@ export class ProjectAutomationApi {
   externalAgents(): Promise<ExternalAgentList> {
     return this.send(`/external-agents`);
   }
+  externalAgentRegistry(): Promise<AcpRegistryCatalog> {
+    return this.send(`/external-agents/registry`);
+  }
+  installExternalAgent(input: InstallAcpRegistryAgent): Promise<ExternalAgentView> {
+    return this.send(`/external-agents/registry/install`, 'POST', input);
+  }
   registerExternalAgent(input: RegisterExternalAgent): Promise<ExternalAgentView> {
     return this.send(`/external-agents`, 'POST', input);
   }
   updateExternalAgent(agentId: string, command: string[]): Promise<ExternalAgentView> {
-    return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'PATCH', { command });
+    return this.configureExternalAgent(agentId, { command });
+  }
+  configureExternalAgent(
+    agentId: string,
+    input: import('@corral/contracts').UpdateExternalAgent,
+  ): Promise<ExternalAgentView> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'PATCH', input);
   }
   removeExternalAgent(agentId: string): Promise<{ removed: boolean }> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}`, 'DELETE');
   }
   checkExternalAgent(agentId: string): Promise<ExternalAgentView> {
     return this.send(`/external-agents/${encodeURIComponent(agentId)}/check`, 'POST', {});
+  }
+  loginExternalAgent(agentId: string): Promise<ExternalAgentLogin> {
+    return this.send(`/external-agents/${encodeURIComponent(agentId)}/login`, 'POST', {});
   }
   discoverExternalAgentCatalog(agentId: string): Promise<ExternalAgentView> {
     return this.send(
@@ -3717,7 +3715,6 @@ export class WorkspacesApi {
   async configure(
     projectId: string,
     change: {
-      trusted?: boolean;
       verifyCommands?: VerifyCommand[];
       setupCommand?: string | null;
       setupRevision?: number;
@@ -3754,6 +3751,9 @@ export class WorkspacesApi {
   ): Promise<import('@corral/contracts').CompareLaunchResult> {
     return this.send(`/sessions/${encodeURIComponent(parentId)}/compare-launch`, 'POST', request);
   }
+  attemptGroups?(sessionId: string): Promise<import('@corral/contracts').AttemptGroup[]> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/attempt-groups`);
+  }
   parentMerge(sessionId: string): Promise<ParentMerge> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/parent-merge`);
   }
@@ -3767,6 +3767,12 @@ export class WorkspacesApi {
     input: import('@corral/contracts').SetPullRequestWatch,
   ): Promise<import('@corral/contracts').PullRequestCommentWatch> {
     return this.send(`${this.s(sessionId)}/pull-request/watch`, 'PUT', input);
+  }
+  addPullRequestEvidenceBlock?(
+    sessionId: string,
+    number: number,
+  ): Promise<{ state: import('@corral/contracts').PrBodyWriteState }> {
+    return this.send(`${this.s(sessionId)}/pull-request/evidence-block`, 'POST', { number });
   }
   pullRequest(sessionId: string, remote: boolean): Promise<PullRequestView> {
     return this.send(
@@ -3881,10 +3887,9 @@ export class WorkspacesApi {
     );
   }
   changes(sessionId: string, scope: ChangeScopeQuery, group?: 'run'): Promise<ChangeSetView> {
-    const query =
-      scope.kind === 'run'
-        ? `scope=run&runId=${encodeURIComponent(scope.runId)}`
-        : `scope=${scope.kind}${group ? `&group=${group}` : ''}`;
+    const { kind, ...params } = scope;
+    const query = new URLSearchParams({ scope: kind, ...params });
+    if (group && Object.keys(params).length === 0) query.set('group', group);
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/changes?${query}`);
   }
   hunks(
@@ -3932,6 +3937,23 @@ export class WorkspacesApi {
   }
   runtimeCheckpoints(runId: string): Promise<import('@corral/contracts').RuntimeCheckpointView[]> {
     return this.send(`/runs/${encodeURIComponent(runId)}/runtime-checkpoints`);
+  }
+  async runtimeCheckpointContext(
+    runId: string,
+    checkpointId: string,
+  ): Promise<Record<string, unknown>[] | null> {
+    const response = await this.http.request(
+      `/runs/${encodeURIComponent(runId)}/runtime-checkpoints/${encodeURIComponent(checkpointId)}/context`,
+    );
+    if (response.status === 404) return null;
+    if (!response.ok) throw await apiError(response);
+    const body = (await response.json()) as
+      | { bodyAvailable: true; context: { messages: Record<string, unknown>[] } }
+      | { bodyAvailable: false };
+    return body.bodyAvailable ? body.context.messages : null;
+  }
+  runEvidence(runId: string): Promise<import('@corral/contracts').RunEvidence> {
+    return this.send(`/runs/${encodeURIComponent(runId)}/evidence`);
   }
   resumeRuntime(
     request: import('@corral/contracts').ResumeRuntimeRequest,

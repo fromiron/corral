@@ -190,9 +190,6 @@ async function prepareSession(page: Page, capability: CapabilityFixture) {
   const folder = await openFolderSettings(page);
   await folder.getByLabel('Path on this computer').fill(capability.source);
   await folder.getByRole('button', { name: 'Link folder', exact: true }).click();
-  const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-  await trust.click();
-  await expect(trust).toBeChecked();
   await closeSettings(page);
 
   await page.goto(`${capability.server.url}/settings/harness?projectId=default`);
@@ -582,7 +579,7 @@ test('a session writer and another session’s writer keep separate controls', a
     };
   });
   const first = await prepareSession(page, capability);
-  // Without a team, the lead works in the session default of the trusted folder.
+  // Without a team, the lead works in the session default of the linked folder.
   await selectSessionTeam(page, 'No Crew');
   await requestBox(page).fill(
     'Hold A: run node command-write.mjs, then wait while I inspect the independent controls.',

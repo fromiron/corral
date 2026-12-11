@@ -122,3 +122,33 @@ it('returns confirmed settings after save, cross-tab updates, conflicts and late
     vi.resetAllMocks();
   }
 });
+
+it('reports the built-in auto default in the in-browser demo, where no server resolves it', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const scope = { kind: 'conversation', sessionId: 'demo_session', simulated: true } as const;
+  let query!: ReturnType<typeof usePermissionSetting<typeof scope>>;
+  function ReadSetting() {
+    query = usePermissionSetting(scope);
+    return null;
+  }
+  try {
+    await act(async () => root.render(<ReadSetting />));
+    expect(query.value).toMatchObject({
+      permissionMode: null,
+      default: { mode: 'auto', source: 'builtin' },
+      effective: { mode: 'auto', source: 'builtin' },
+    });
+    await act(async () => {
+      await query.save('ask');
+    });
+    expect(query.value?.effective).toEqual({ mode: 'ask', source: 'conversation' });
+    await act(async () => {
+      await query.save(null);
+    });
+    expect(query.value?.effective).toEqual({ mode: 'auto', source: 'builtin' });
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

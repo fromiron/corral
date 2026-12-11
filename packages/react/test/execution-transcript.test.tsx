@@ -110,8 +110,7 @@ describe('buildTranscript (UX-A3)', () => {
     expect(question?.kind === 'question' && question.status).toBe('answered');
     expect(question?.kind === 'question' && question.answer).toContain('Reply 1 from respond');
     const reply = entries.find((e) => e.kind === 'reply');
-    expect(reply?.kind === 'reply' && reply.bodyReleased).toBe(true);
-    expect(reply?.kind === 'reply' && reply.text).toBe('');
+    expect(reply?.kind === 'reply' && reply.text).toBe('Reply 1 from write.');
     const tools = entries.flatMap((e) => (e.kind === 'tool' ? [`${e.name}:${e.status}`] : []));
     expect(tools).toEqual(
       expect.arrayContaining(['write_artifact:finished', 'submit_result:finished']),
@@ -138,6 +137,95 @@ describe('buildTranscript (UX-A3)', () => {
       true,
     );
     expect(buildTranscript(state.events, state.projection, state.streams, 'exec_9999')).toEqual([]);
+  });
+
+  it('gives each request the last checkpoint its execution and attempt kept before it, and none after a skip', async () => {
+    const { state, writer } = await collaborationRun();
+    const attemptNo = state.projection?.executions[writer]?.attemptNo ?? 1;
+    const requests = state.events.filter(
+      (event) => event.type === 'model.request_prepared' && event.payload.executionId === writer,
+    );
+    const [first, second] = requests;
+    if (!first || !second) throw new Error('two requests expected');
+    const checkpoint = (
+      checkpointId: string,
+      executionId: string,
+      attempt: number,
+      runSeq: number,
+    ) =>
+      ({
+        eventId: `event_${checkpointId}`,
+        runId: first.runId,
+        runSeq,
+        type: 'runtime.checkpoint_created',
+        payload: {
+          checkpointId,
+          executionId,
+          attemptNo: attempt,
+          manifestRef: `manifest_${checkpointId}`,
+          manifestHash: 'a'.repeat(64),
+          contextRef: `ctx_${checkpointId}`,
+          contextBytes: 10,
+          contextHash: 'b'.repeat(64),
+          tree: null,
+        },
+      }) as unknown as (typeof state.events)[number];
+    const events = state.events.flatMap((event) =>
+      event === first
+        ? [checkpoint('checkpoint_1', writer, attemptNo, first.runSeq), event]
+        : event === second
+          ? [
+              checkpoint('checkpoint_2', writer, attemptNo, second.runSeq),
+              checkpoint('checkpoint_other', 'exec_other', attemptNo, second.runSeq),
+              checkpoint('checkpoint_retry', writer, attemptNo + 1, second.runSeq),
+              event,
+              checkpoint('checkpoint_after', writer, attemptNo, second.runSeq),
+            ]
+          : [event],
+    );
+    const entries = buildTranscript(events, state.projection, state.streams, writer);
+    expect(
+      entries.flatMap((entry) => (entry.kind === 'request' ? [entry.checkpointId] : [])),
+    ).toEqual(['checkpoint_1', 'checkpoint_2']);
+    expect(
+      buildTranscript(state.events, state.projection, state.streams, writer).flatMap((entry) =>
+        entry.kind === 'request' ? [entry.checkpointId] : [],
+      ),
+    ).toEqual([null, null]);
+    const skipped = {
+      eventId: 'event_skipped',
+      runId: first.runId,
+      runSeq: second.runSeq,
+      type: 'runtime.checkpoint_skipped',
+      payload: { executionId: writer, reason: 'capacity' },
+    } as unknown as (typeof state.events)[number];
+    const afterSkip = state.events.flatMap((event) =>
+      event === first
+        ? [checkpoint('checkpoint_1', writer, attemptNo, first.runSeq), event]
+        : event === second
+          ? [skipped, event]
+          : [event],
+    );
+    expect(
+      buildTranscript(afterSkip, state.projection, state.streams, writer).flatMap((entry) =>
+        entry.kind === 'request' ? [entry.checkpointId] : [],
+      ),
+    ).toEqual(['checkpoint_1', null]);
+  });
+
+  it('ties observation-only context to its own request', async () => {
+    const { state, writer } = await collaborationRun();
+    const events = state.events.map((event) =>
+      event.type === 'model.request_prepared' && event.payload.executionId === writer
+        ? { ...event, payload: { ...event.payload, observedContextBytes: 256 } }
+        : event,
+    );
+    const entries = buildTranscript(events, state.projection, state.streams, writer);
+    const requests = entries.filter((entry) => entry.kind === 'request');
+    expect(requests).toHaveLength(2);
+    expect(requests.map((entry) => entry.checkpointId)).toEqual(
+      requests.map((entry) => entry.modelCallId),
+    );
   });
 });
 
@@ -168,29 +256,16 @@ describe('ExecutionTranscript (UX-A3)', () => {
     holdWriter.open();
     session.getState().dispose();
   });
-  it('labels released responses and ignores a stale cached body', async () => {
+  it('shows a settled run’s kept replies, never as released', async () => {
     const { session, writer } = await collaborationRun();
-    const call = Object.values(session.getState().projection?.modelCalls ?? {}).find(
-      (call) => call.executionId === writer,
-    );
-    if (!call) throw new Error('fixture has no writer response');
-    session.setState({
-      streams: {
-        [call.modelCallId]: {
-          text: 'Retired cached response',
-          next: 1,
-          broken: false,
-          completed: true,
-        },
-      },
-    });
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <ExecutionTranscript session={session} executionId={writer} />
       </IntlProvider>,
     );
-    expect(screen.getAllByText(messages.Transcript.retiredBody)).toHaveLength(2);
-    expect(screen.queryByText('Retired cached response')).toBeNull();
+    await act(async () => {});
+    expect(await screen.findByText('Reply 1 from write.')).toBeTruthy();
+    expect(screen.getByText(/^Reply 2 from write\./)).toBeTruthy();
     expect(screen.queryByText(messages.Transcript.emptyReply)).toBeNull();
     expect(screen.queryByText(messages.Transcript.waiting)).toBeNull();
   });
@@ -220,7 +295,7 @@ describe('ExecutionTranscript (UX-A3)', () => {
     expect(instruction.textContent).toContain('You');
     expect(instruction.textContent).toContain('Cite the vendor docs.');
     expect(instruction.textContent).toContain('Included in a model request');
-    expect(log.textContent).toContain(messages.Transcript.retiredBody);
+    expect(log.textContent).toContain('Reply 2 from write.');
     expect(log.textContent).toContain('Asked Source Responder');
   });
 
@@ -298,6 +373,143 @@ describe('ExecutionTranscript (UX-A3)', () => {
     // No call shows how long it took; the timeline answers that.
     for (const button of screen.getAllByRole('button', { name: /write_artifact|Used \d+ tools?/ }))
       expect(button.textContent).not.toMatch(/\d(ms|\.\ds)\b/);
+  });
+
+  it('a call that changed files opens that call’s changes from its opened card', async () => {
+    const { session, writer } = await collaborationRun();
+    const toolCallId = Object.values(session.getState().projection?.toolCalls ?? {}).find(
+      (call) => call.executionId === writer && call.name === 'write_artifact',
+    )?.toolCallId;
+    if (!toolCallId) throw new Error('no writer tool');
+    const opened: string[] = [];
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ExecutionTranscript
+          session={session}
+          executionId={writer}
+          callChanges={(id) => (id === toolCallId ? 2 : 0)}
+          onOpenCall={(id) => opened.push(id)}
+        />
+      </IntlProvider>,
+    );
+    const card = screen.getAllByRole('button', { name: /write_artifact/ })[0] as HTMLElement;
+    await act(async () => card.click());
+    const links = screen.getAllByRole('button', { name: '2 files changed' });
+    expect(links).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /^0 files changed|^1 file changed/ })).toBeNull();
+    await act(async () => (links[0] as HTMLElement).click());
+    expect(opened).toEqual([toolCallId]);
+  });
+
+  it('opens a kept tool result from its row, and says when the storage limit released it', async () => {
+    const { session, writer } = await collaborationRun();
+    const base = session.getState();
+    const projection = base.projection;
+    if (!projection) throw new Error('no projection');
+    const events = base.events.map((event) =>
+      event.type === 'tool.finished' &&
+      projection.toolCalls[event.payload.toolCallId]?.executionId === writer
+        ? {
+            ...event,
+            payload: { ...event.payload, resultRef: `result_${event.payload.toolCallId}` },
+          }
+        : event,
+    );
+    const toolCallId = Object.values(projection.toolCalls).find(
+      (call) => call.executionId === writer && call.name === 'write_artifact',
+    )?.toolCallId;
+    if (!toolCallId) throw new Error('no writer tool');
+    const opened: string[] = [];
+    session.setState({
+      events,
+      projection: {
+        ...projection,
+        status: 'running',
+        executions: {
+          ...projection.executions,
+          [writer]: Object.assign({}, projection.executions[writer], {
+            status: 'running' as const,
+          }),
+        },
+      },
+    });
+    const view = render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ExecutionTranscript
+          session={session}
+          executionId={writer}
+          onOpenArtifact={(id) => opened.push(id)}
+        />
+      </IntlProvider>,
+    );
+    const card = screen.getAllByRole('button', { name: /write_artifact/ })[0] as HTMLElement;
+    await act(async () => card.click());
+    await act(async () =>
+      (screen.getByRole('button', { name: `result_${toolCallId}` }) as HTMLElement).click(),
+    );
+    expect(opened).toEqual([`result_${toolCallId}`]);
+    view.unmount();
+    session.setState({ events, projection });
+    render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <ExecutionTranscript
+          session={session}
+          executionId={writer}
+          onOpenArtifact={(id) => opened.push(id)}
+          releasedAt="2026-12-01T09:00:00Z"
+        />
+      </IntlProvider>,
+    );
+    const again = screen.getAllByRole('button', { name: /write_artifact/ })[0] as HTMLElement;
+    await act(async () => again.click());
+    expect(screen.queryByRole('button', { name: `result_${toolCallId}` })).toBeNull();
+    expect(
+      screen.getAllByText('Released at the storage limit · Dec 1, 2026').length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('leaves a question id in a tool row as text, never a released body or an open button', async () => {
+    const { session, writer } = await collaborationRun();
+    const base = session.getState();
+    const projection = base.projection;
+    if (!projection) throw new Error('no projection');
+    const call = Object.values(projection.toolCalls).find(
+      (entry) => entry.executionId === writer && entry.name === 'write_artifact',
+    );
+    if (!call) throw new Error('no writer tool');
+    const questionId = 'q_0042';
+    session.setState({
+      events: base.events.map((event) =>
+        event.type === 'tool.finished' && event.payload.toolCallId === call.toolCallId
+          ? { ...event, payload: { ...event.payload, resultRef: questionId } }
+          : event,
+      ),
+      projection: {
+        ...projection,
+        toolCalls: {
+          ...projection.toolCalls,
+          [call.toolCallId]: { ...call, resultRef: questionId },
+        },
+      },
+    });
+    for (const releasedAt of [null, '2026-12-01T09:00:00Z']) {
+      const view = render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <ExecutionTranscript
+            session={session}
+            executionId={writer}
+            onOpenArtifact={() => undefined}
+            releasedAt={releasedAt}
+          />
+        </IntlProvider>,
+      );
+      const card = screen.getAllByRole('button', { name: /write_artifact/ })[0] as HTMLElement;
+      await act(async () => card.click());
+      expect(screen.getAllByText(questionId).length).toBeGreaterThan(0);
+      expect(screen.queryByRole('button', { name: questionId })).toBeNull();
+      expect(screen.queryByText(/Released at the storage limit/)).toBeNull();
+      view.unmount();
+    }
   });
 });
 

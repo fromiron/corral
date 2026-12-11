@@ -18,11 +18,10 @@ import { newCommandId } from '../../sessionActions.ts';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
 import { sessionRunMode } from '../../workbench/autoChoice.ts';
 import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
-import { MeetingContinue } from '../../workbench/MeetingContinue.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
 import {
   answerOrder,
-  continuedOrder,
+  chainLimitOrder,
   roundOrder,
   startedAnswer,
   stopLines,
@@ -54,9 +53,6 @@ import { MeetingMessage } from './MeetingMessage.tsx';
 
 type Round = MeetingView['rounds'][number];
 type Answer = Round['answers'][number];
-
-const lastContinue = (view: MeetingView) =>
-  view.rounds.findLast((round) => round.continued)?.commandId;
 
 const UNSETTLED = new Set(['waiting', 'running']);
 const sealed = (round: Round) =>
@@ -307,20 +303,21 @@ export function MeetingPage({
         (notes.points.length > 0 ||
           notes.raised.length > 0 ||
           Object.values(notes.counts).some((count) => count > 0));
+      const limit = chainLimitOrder(round, index);
       return [
-        ...(round.continued
-          ? [
+        ...(limit === null
+          ? []
+          : [
               {
-                id: `${round.roundId}:continued`,
-                order: continuedOrder(round, index),
+                id: `${round.roundId}:chain-limit`,
+                order: limit,
                 content: (
                   <p role="status" className="mb-5 text-caption text-muted-foreground">
-                    {t('continued')}
+                    {t('chainLimit')}
                   </p>
                 ),
               },
-            ]
-          : []),
+            ]),
         ...(round.message === null
           ? []
           : [
@@ -465,31 +462,15 @@ export function MeetingPage({
             header={<ArchivedSessionNotice session={session} />}
             items={items}
             tray={
-              <>
-                {view.hold ? (
-                  <div data-pending-tray className="pb-4">
-                    <MeetingContinue
-                      // A hold is where the chain stopped and the continue before it: held again
-                      // at the same place after a continue, it is a new card with a new command.
-                      key={`${view.hold.after}/${lastContinue(view) ?? ''}`}
-                      hold={view.hold}
-                      continueChain={(commandId) =>
-                        meetings.continueChain(sessionId, { commandId })
-                      }
-                      onSettled={refresh}
-                    />
-                  </div>
-                ) : null}
-                {board ? null : (
-                  <DecisionStrip
-                    trail={trail}
-                    fresh={unseen}
-                    onJump={jump}
-                    onOpenBoard={() => openBoard()}
-                    onExpand={anchored && !railOpen ? dockRail : undefined}
-                  />
-                )}
-              </>
+              board ? null : (
+                <DecisionStrip
+                  trail={trail}
+                  fresh={unseen}
+                  onJump={jump}
+                  onOpenBoard={() => openBoard()}
+                  onExpand={anchored && !railOpen ? dockRail : undefined}
+                />
+              )
             }
             composer={
               <Composer

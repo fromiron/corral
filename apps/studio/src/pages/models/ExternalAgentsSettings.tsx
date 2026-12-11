@@ -1,7 +1,9 @@
 import type {
+  AcpRegistryCatalog,
   ExternalAgent,
   ExternalAgentList,
   ExternalAgentView,
+  InstallAcpRegistryAgent,
   RegisterExternalAgent,
 } from '@corral/contracts';
 import {
@@ -12,18 +14,20 @@ import {
   Badge,
   Button,
   type Connection,
-  ExternalAccess,
   Provenance,
   providerMark,
   Textarea,
 } from '@corral/react/components';
 import { type FormEvent, type ReactNode, useState } from 'react';
-import { useFormatter, useTranslations } from 'use-intl';
+import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { failureText, runnerCause, useExternalAgents } from '../../workbench/automation.ts';
+import { failureText, useExternalAgents } from '../../workbench/automation.ts';
+import { externalCatalogModels } from '../../workbench/externalModelOptions.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
+import { readExternalAgentsAgain } from '../../workbench/workspaceEvents.ts';
 import { SettingsFormDialog } from '../settings/SettingsPage.tsx';
+import { AgentConfigurationDialog } from './AgentConfigurationDialog.tsx';
 
 const MARK = {
   'agy-acp': 'google',
@@ -42,16 +46,6 @@ export const argvOf = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-const provenWrite = (agent: ExternalAgent) =>
-  agent.accessLevel === 'brokered_write' &&
-  agent.writeCheckPassed &&
-  agent.writeCheckPassed.version === agent.detectedVersion
-    ? agent.writeCheckPassed
-    : null;
-
-const shownAccess = (agent: ExternalAgent): ExternalAgent['accessLevel'] =>
-  agent.accessLevel === 'brokered_write' && !provenWrite(agent) ? 'read_only' : agent.accessLevel;
-
 export const allObserved = ({ observed }: ExternalAgentView) =>
   observed.binary === 'found' &&
   (observed.auth === 'accepted' || observed.auth === 'not_required') &&
@@ -60,6 +54,8 @@ export const allObserved = ({ observed }: ExternalAgentView) =>
 
 const asksForModels = ({ observed }: ExternalAgentView) =>
   observed.catalog.state === 'not_queried' || observed.catalog.state === 'failed';
+
+const signsIn = (agent: ExternalAgentView) => agent.authMethods === 'advertised';
 
 const failedObservation = ({ observed }: ExternalAgentView) => ({
   binary: observed.binary === 'missing',
@@ -81,7 +77,7 @@ function useObservedWords() {
   });
 }
 
-export type AgentWork = 'check' | 'discover' | 'remove';
+export type AgentWork = 'check' | 'discover' | 'signIn' | 'remove';
 export interface AgentConnections {
   rows: Connection[];
   presets: ExternalAgentList['presets'];
@@ -89,6 +85,11 @@ export interface AgentConnections {
   busy: ReadonlyMap<string, AgentWork>;
   errors: Record<string, string>;
   register: (input: RegisterExternalAgent) => Promise<ExternalAgentView>;
+  registry?: {
+    list: () => Promise<AcpRegistryCatalog>;
+    install: (input: InstallAcpRegistryAgent) => Promise<ExternalAgentView>;
+  };
+  check: (agentId: string) => void;
   discover: (agentId: string) => void;
   editor: ReactNode;
 }
@@ -97,14 +98,17 @@ export function useExternalAgentConnections(): AgentConnections | null {
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
   const ts = useTranslations('SettingsDialog');
-  const { automation } = useServices();
+  const { automation, mode } = useServices();
   const runTask = useSettingsTask('external-agents');
   const words = useObservedWords();
-  const [tick, setTick] = useState(0);
-  const read = useExternalAgents(String(tick));
-  const [editing, setEditing] = useState<ExternalAgentView | null>(null);
+  const read = useExternalAgents();
+  const [editing, setEditing] = useState<{
+    agent: ExternalAgentView;
+    kind: 'command' | 'configure';
+  } | null>(null);
   const [busy, setBusy] = useState<ReadonlyMap<string, AgentWork>>(() => new Map());
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [signInPages, setSignInPages] = useState<Record<string, string>>({});
   const list = 'value' in read ? read.value : undefined;
   if (!automation || !list) return null;
   const act = async (agentId: string, work: AgentWork, action: () => Promise<unknown>) => {
@@ -126,13 +130,19 @@ export function useExternalAgentConnections(): AgentConnections | null {
         next.delete(agentId);
         return next;
       });
-      setTick((value) => value + 1);
+      readExternalAgentsAgain();
     }
   };
   const check = (agentId: string) =>
     act(agentId, 'check', () => automation.checkExternalAgent(agentId));
   const discover = (agentId: string) =>
     void act(agentId, 'discover', () => automation.discoverExternalAgentCatalog(agentId));
+  const signIn = (agentId: string) =>
+    void act(agentId, 'signIn', async () => {
+      const { url } = await automation.loginExternalAgent(agentId);
+      setSignInPages(({ [agentId]: _, ...rest }) => (url ? { ...rest, [agentId]: url } : rest));
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    });
   const rows: Connection[] = list.agents.map((agent) => {
     const said = words(agent);
     const work = busy.get(agent.agentId);
@@ -140,11 +150,13 @@ export function useExternalAgentConnections(): AgentConnections | null {
     const next =
       agent.probeState === 'not_checked'
         ? 'check'
-        : runnerCause(agent)
+        : agent.probeState !== 'ready'
           ? 'checkAgain'
-          : asksForModels(agent)
-            ? 'discover'
-            : null;
+          : signsIn(agent) && agent.observed.auth === 'required'
+            ? 'signIn'
+            : asksForModels(agent)
+              ? 'discover'
+              : null;
     const label = next && t(next);
     const logo = agentMark(agent.preset);
     const failed = failedObservation(agent);
@@ -171,7 +183,12 @@ export function useExternalAgentConnections(): AgentConnections | null {
             label,
             name: tc('actionNamed', { action: label, name: agent.name }),
             loading: working,
-            run: () => (next === 'discover' ? discover(agent.agentId) : void check(agent.agentId)),
+            run: () =>
+              next === 'discover'
+                ? discover(agent.agentId)
+                : next === 'signIn'
+                  ? signIn(agent.agentId)
+                  : void check(agent.agentId),
           }
         : null,
       details: (
@@ -181,7 +198,10 @@ export function useExternalAgentConnections(): AgentConnections | null {
           error={errors[agent.agentId] ?? null}
           onCheck={() => void check(agent.agentId)}
           onDiscover={() => discover(agent.agentId)}
-          onEdit={() => setEditing(agent)}
+          signInPage={signInPages[agent.agentId] ?? null}
+          onSignIn={() => signIn(agent.agentId)}
+          onEdit={() => setEditing({ agent, kind: 'command' })}
+          onConfigure={() => setEditing({ agent, kind: 'configure' })}
           onRemove={() =>
             void act(agent.agentId, 'remove', () => automation.removeExternalAgent(agent.agentId))
           }
@@ -195,24 +215,55 @@ export function useExternalAgentConnections(): AgentConnections | null {
     agents: list.agents,
     busy,
     errors,
+    check: (agentId) => void check(agentId),
     discover,
     register: async (input) => {
       const agent = await runTask(() => automation.registerExternalAgent(input));
       await check(agent.agentId);
       return agent;
     },
-    editor: editing ? (
-      <AgentCommandDialog
-        agent={editing}
-        onClose={() => setEditing(null)}
-        onSubmit={async (command) => {
-          const agentId = editing.agentId;
-          await runTask(() => automation.updateExternalAgent(agentId, command));
-          setEditing(null);
-          await check(agentId);
-        }}
-      />
-    ) : null,
+    ...(mode === 'server'
+      ? {
+          registry: {
+            list: () => automation.externalAgentRegistry(),
+            install: async (input) => {
+              const agent = await runTask(
+                () => automation.installExternalAgent(input),
+                `install:${input.id}:${input.version}`,
+              );
+              readExternalAgentsAgain();
+              return agent;
+            },
+          },
+        }
+      : {}),
+    editor:
+      editing?.kind === 'configure' ? (
+        <AgentConfigurationDialog
+          key={editing.agent.agentId}
+          agent={editing.agent}
+          onClose={() => setEditing(null)}
+          onSubmit={async (patch) => {
+            const { agentId } = editing.agent;
+            await runTask(() => automation.configureExternalAgent(agentId, patch), agentId);
+            if (patch.protocolPreference !== undefined)
+              setSignInPages(({ [agentId]: _, ...rest }) => rest);
+            readExternalAgentsAgain();
+            setEditing(null);
+          }}
+        />
+      ) : editing ? (
+        <AgentCommandDialog
+          agent={editing.agent}
+          onClose={() => setEditing(null)}
+          onSubmit={async (command) => {
+            const { agentId } = editing.agent;
+            await runTask(() => automation.updateExternalAgent(agentId, command));
+            setEditing(null);
+            await check(agentId);
+          }}
+        />
+      ) : null,
   };
 }
 
@@ -234,6 +285,7 @@ export function AgentObservations({ agent }: { agent: ExternalAgentView }) {
 export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?: AgentWork }) {
   const t = useTranslations('ExternalAgents');
   const catalog = agent.observed.catalog;
+  const customModels = externalCatalogModels(agent).filter((model) => model.userConfigured);
   const confirmed = (modelId: string, configId: string | null, value: string) =>
     catalog.confirmed.find(
       (seen) => seen.modelId === modelId && seen.configId === configId && seen.value === value,
@@ -336,6 +388,19 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
           </ul>
         </>
       ) : null}
+      {customModels.length ? (
+        <ul aria-label={t('customModels')} className="m-0 grid list-none gap-1.5 p-0">
+          {customModels.map((model) => (
+            <li key={model.modelId} className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="break-all text-body">{model.modelId}</span>
+              <Badge color="gray">{t('customModelSource')}</Badge>
+              {confirmed(model.modelId, catalog.modelConfigId ?? 'model', model.modelId) ? (
+                <span className="text-caption text-muted-foreground">{t('confirmedShort')}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {[...notes.values()].map((warning) => (
         <p key={warning.code} className="m-0 text-caption text-warning">
           {warning.code === 'restore_failed'
@@ -353,7 +418,10 @@ function AgentDetails({
   error,
   onCheck,
   onDiscover,
+  signInPage,
+  onSignIn,
   onEdit,
+  onConfigure,
   onRemove,
 }: {
   agent: ExternalAgentView;
@@ -361,44 +429,36 @@ function AgentDetails({
   error: string | null;
   onCheck: () => void;
   onDiscover: () => void;
+  signInPage: string | null;
+  onSignIn: () => void;
   onEdit: () => void;
+  onConfigure: () => void;
   onRemove: () => void;
 }) {
   const busy = work !== undefined;
   const t = useTranslations('ExternalAgents');
   const tc = useTranslations('Connections');
   const tr = useTranslations('Refusal');
-  const format = useFormatter();
-  const written = provenWrite(agent);
-  const runnable = runnerCause(agent) === null;
-  const detail =
-    agent.accessLevel === 'write_denied'
-      ? t('accessDetail.denied')
-      : written
-        ? t('accessDetail.write', {
-            version: written.version,
-            date: format.dateTime(new Date(written.checkedAt), { dateStyle: 'medium' }),
-          })
-        : agent.accessLevel === 'brokered_write'
-          ? t('accessDetail.unproven', { version: agent.detectedVersion ?? '' })
-          : t('accessDetail.read');
   return (
     <div
       className="grid gap-3 pt-1"
       aria-busy={busy || undefined}
       data-external-agent={agent.agentId}
     >
-      {runnable ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <ExternalAccess level={shownAccess(agent)} />
-          <p className="m-0 min-w-0 text-caption text-muted-foreground">{detail}</p>
-        </div>
-      ) : null}
       <p className="m-0 text-caption text-muted-foreground">{t('unobserved')}</p>
       <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-2 text-caption">
-        <code className="break-all">{agent.command.join(' ')}</code>
+        {agent.installation ? (
+          <span>{t('registryInstalled', { version: agent.installation.version })}</span>
+        ) : (
+          <code className="break-all">{agent.command.join(' ')}</code>
+        )}
         {agent.detectedVersion ? (
           <span className="font-mono text-muted-foreground">{agent.detectedVersion}</span>
+        ) : null}
+        {agent.detectedProtocolVersion ? (
+          <span className="text-muted-foreground">
+            {t('protocol.detected', { version: agent.detectedProtocolVersion })}
+          </span>
         ) : null}
       </p>
       <AgentCatalog agent={agent} work={work} />
@@ -426,11 +486,33 @@ function AgentDetails({
         <Button variant="tertiary" size="compact" disabled={busy} onClick={onCheck}>
           {t('checkInstall')}
         </Button>
-        {agent.preset === 'custom' ? (
+        {!signsIn(agent) ? null : signInPage ? (
+          <Button
+            variant="tertiary"
+            size="compact"
+            render={<a href={signInPage} target="_blank" rel="noopener noreferrer" />}
+          >
+            {t('signIn')}
+          </Button>
+        ) : (
+          <Button
+            variant="tertiary"
+            size="compact"
+            loading={work === 'signIn'}
+            disabled={busy}
+            onClick={onSignIn}
+          >
+            {t('signIn')}
+          </Button>
+        )}
+        {agent.preset === 'custom' && !agent.installation ? (
           <Button variant="tertiary" size="compact" disabled={busy} onClick={onEdit}>
             {t('editCommand')}
           </Button>
         ) : null}
+        <Button variant="tertiary" size="compact" disabled={busy} onClick={onConfigure}>
+          {t('configure')}
+        </Button>
         <Button
           variant="ghost"
           tone="destructive"
@@ -508,7 +590,6 @@ export function AgentRegisterFace({
           {argv.join(' ')}
         </code>
       ) : null}
-      <p className="m-0 text-caption text-muted-foreground">{t('launchHint')}</p>
       {error ? (
         <p role="alert" className="m-0 text-body text-danger">
           {error}
@@ -528,6 +609,7 @@ export function AgentFoundFace({
   agent,
   work,
   error,
+  onCheck,
   onDiscover,
   onDone,
   doneLabel,
@@ -535,6 +617,7 @@ export function AgentFoundFace({
   agent: ExternalAgentView | undefined;
   work: AgentWork | undefined;
   error: string | null;
+  onCheck: () => void;
   onDiscover: () => void;
   onDone: () => void;
   doneLabel: string;
@@ -558,6 +641,16 @@ export function AgentFoundFace({
         </p>
       ) : null}
       <div className="flex items-center justify-end gap-2">
+        {agent?.installation && agent.probeState === 'not_checked' ? (
+          <Button
+            variant="tertiary"
+            loading={work === 'check'}
+            disabled={work !== undefined}
+            onClick={onCheck}
+          >
+            {t('checkInstall')}
+          </Button>
+        ) : null}
         {agent ? (
           <Button
             variant="tertiary"
@@ -581,7 +674,7 @@ function AgentCommandDialog({
   onClose,
   onSubmit,
 }: {
-  agent: ExternalAgent;
+  agent: Pick<ExternalAgentView, 'command'>;
   onClose: () => void;
   onSubmit: (command: string[]) => Promise<void>;
 }) {
@@ -628,7 +721,6 @@ function AgentCommandDialog({
           {argv.join(' ')}
         </code>
       ) : null}
-      <p className="text-caption text-muted-foreground">{t('launchHint')}</p>
     </SettingsFormDialog>
   );
 }

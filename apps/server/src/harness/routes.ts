@@ -39,7 +39,6 @@ const safeErrors = new Set([
   'unknown or duplicate skill name',
   'package contains no supported skills or extensions',
   'selected project tool is not registered',
-  'trust the repository before inspecting tools',
   'no such registered tool',
   'MCP launch requires current fingerprint trust',
   'Sign in to the configured MCP server again.',
@@ -67,13 +66,7 @@ const safeErrors = new Set([
 ]);
 
 const configurationRefusals = new Map<string, Pick<CommandError, 'code' | 'recovery'>>([
-  [
-    'trust the repository before configuring tools',
-    {
-      code: 'REPOSITORY_TRUST_REQUIRED',
-      recovery: { kind: 'review_repository_trust' },
-    },
-  ],
+  ['link a folder before configuring tools', { code: 'CAPABILITY_DENIED' }],
   [
     'MCP requires trusted-native policy',
     {
@@ -95,7 +88,6 @@ async function action(reply: FastifyReply, work: () => unknown) {
           code: error.code,
           message: error.message,
           recovery: { kind: 'review_repository_trust' },
-          ...(error.launch ? { reviewRef: error.launch.reviewRef } : {}),
         },
       });
     const message = error instanceof Error ? error.message : '';
@@ -461,22 +453,6 @@ export function registerHarnessRoutes(
             Identifier.parse(request.params.commandId),
           ),
         ),
-    );
-    app.put<CheckParams>(
-      `${prefix}/projects/:projectId/${segment}/:commandId/trust`,
-      (request, reply) =>
-        action(reply, () => {
-          const input = z
-            .strictObject({ fingerprint: ContentHash, trusted: z.boolean() })
-            .parse(request.body);
-          return files.trustProjectTool(
-            Identifier.parse(request.params.projectId),
-            kind,
-            Identifier.parse(request.params.commandId),
-            input.fingerprint,
-            input.trusted,
-          );
-        }),
     );
   }
   app.get<CheckParams>(

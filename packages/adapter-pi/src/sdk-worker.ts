@@ -24,6 +24,7 @@ import {
   type AssistantMessageEvent,
   type Context,
   createAssistantMessageEventStream,
+  getCurrentTools,
   type JsonObject,
   type Model,
   normalizeContext,
@@ -97,6 +98,8 @@ import {
 import { normalizeUsage } from './usage.ts';
 import type { WorkerDeps } from './worker.ts';
 import {
+  hasResourcePathParameters,
+  isClaimReportReply,
   parametersOf,
   parentQuestionsText,
   promptSections,
@@ -261,6 +264,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
     };
     let completionAccepted = false;
     let finalReplyModelCallId: string | undefined;
+    let claimReplyModelCallId: string | undefined;
     let compactionCalls: string[] | null = null;
     let notifications = Promise.resolve();
     let reported = false;
@@ -342,6 +346,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         allowModelNetwork: false,
         refreshOnCreate: false,
       });
+      const toolAllowed = (name: string) =>
+        start.harness.allowedTools.includes(name) ||
+        (name === 'report_claims' && start.tools.includes(name));
       let purpose: ModelRequestRecord['purpose'] = 'turn';
       let nativeDepth = 0;
       const skillBodies = new Map(
@@ -420,10 +427,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         if (session && supportsFixedToolDeclarations(model)) {
           const catalog = session
             .getAllTools()
-            .filter(
-              (tool) =>
-                tool.exposure !== 'hidden' && start.harness.allowedTools.includes(tool.name),
-            );
+            .filter((tool) => tool.exposure !== 'hidden' && toolAllowed(tool.name));
           const policy = toolDeclarationPolicy(
             model,
             catalog,
@@ -534,7 +538,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               if (requestPurpose === 'turn' || requestPurpose === 'retry') {
                 const saved = await call({
                   type: 'checkpoint_context',
-                  value: checkpointContext(requestContext, 'pi-sdk'),
+                  ...checkpointContext(requestContext, 'pi-sdk'),
                 });
                 if (saved.type !== 'runtime_checkpoint')
                   throw new Error('runtime checkpoint refused');
@@ -550,6 +554,11 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                         protectedSections.find((section) => section.name === 'corral_state')?.text,
                       ),
                     }),
+                ...(getCurrentTools(requestContext.messages).some(
+                  (tool) => tool.name === 'report_claims',
+                )
+                  ? { claimReportOffered: true }
+                  : {}),
                 ...record,
               });
             };
@@ -700,14 +709,17 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               out.push(proxyEvent(event));
             }
             const answer = await stream.result();
-            // the latest clean reply without a tool call is a final-reply role's answer.
+            const finalReply = start.role.answer === 'final_reply';
             finalReplyModelCallId =
-              start.role.answer === 'final_reply' &&
+              finalReply &&
               answer.stopReason === 'stop' &&
-              textOf(answer).trim() &&
               !answer.content.some((part) => part.type === 'toolCall')
-                ? modelCallId
+                ? textOf(answer).trim()
+                  ? modelCallId
+                  : claimReplyModelCallId
                 : undefined;
+            claimReplyModelCallId =
+              finalReply && isClaimReportReply(answer) ? modelCallId : undefined;
             if (!observed) {
               text.end(!unfinished(answer));
               report(answer);
@@ -945,7 +957,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           parameters:
             name === 'lsp_query' || name === 'run_check'
               ? brokerParameters(name, start.harness.projectTools)
-              : parametersOf(name, start),
+              : parametersOf(name, start, 'provider'),
           executionMode: 'sequential',
           execute: async (piCallId, args) => {
             const auth = takeAuthorization(piCallId, args);
@@ -967,7 +979,11 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         };
       });
       const register = (tool: ToolDefinition, source: string) => {
-        descriptors.set(tool.name, describeTool(tool, source));
+        const descriptorTool =
+          source === 'corral' && hasResourcePathParameters(tool.name)
+            ? { ...tool, parameters: parametersOf(tool.name, start) }
+            : tool;
+        descriptors.set(tool.name, describeTool(descriptorTool, source));
         schemas.set(tool.name, {
           name: tool.name,
           description: tool.description,
@@ -1262,11 +1278,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               });
               pi.on('before_agent_start', (event) => {
                 pi.setActiveTools(
-                  pi
-                    .getActiveTools()
-                    .filter(
-                      (name) => descriptors.has(name) && start.harness.allowedTools.includes(name),
-                    ),
+                  pi.getActiveTools().filter((name) => descriptors.has(name) && toolAllowed(name)),
                 );
                 for (const section of promptSections(start))
                   event.systemPromptOptions.sections[section.name] = section.text;
@@ -1559,9 +1571,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       });
       await notifications;
       if (requiredExtensionFailed) throw new Error('required extension initialization failed');
-      session.setActiveToolsByName(
-        session.getActiveToolNames().filter((name) => start.harness.allowedTools.includes(name)),
-      );
+      session.setActiveToolsByName(session.getActiveToolNames().filter(toolAllowed));
       failureCode = 'policy_denied';
       // A registered foreign provider could bypass the permit. Never select it implicitly.
       if (session.model?.provider !== 'corral') throw new Error('extension replaced the model');
@@ -1736,7 +1746,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       if (!cancelled && !completionAccepted && last?.stopReason === 'stop' && lastPrepared)
         await call({
           type: 'checkpoint_context',
-          value: checkpointContext(
+          ...checkpointContext(
             {
               messages: [
                 ...lastPrepared.messages,

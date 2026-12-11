@@ -106,7 +106,6 @@ async function fixture(
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   const binding = await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const copies: { sessionId: string; path: string; prefix: string; generation: number }[] = [];
   for (const name of ['A', 'B']) {
     const created = await repository.createSession({ projectId: 'default', title: `Git ${name}` });
@@ -1229,7 +1228,7 @@ it('reviews and stages one real index hunk through the scoped HTTP boundary', as
   expect((await f.request(`${a.prefix}/conflict?target=broken`)).status).toBe(400);
 });
 
-it('merges only the observed checked session push and leaves branch deletion to its own command', async () => {
+it('merges the observed head and leaves branch deletion, which needs this copy’s own push, to its own command', async () => {
   let branch = '',
     head = '',
     base = '',
@@ -1342,11 +1341,8 @@ it('merges only the observed checked session push and leaves branch deletion to 
     [state, siblingState] = ['OPEN', 'OPEN'];
     return read;
   };
-  expect(await view()).not.toHaveProperty('mergeTarget');
+  expect(await view()).toMatchObject({ mergeTarget: target });
   expect(await mergedElsewhere()).not.toHaveProperty('deleteTarget');
-  expect
-    .soft((await request('merge', 'no_push')).body)
-    .toMatchObject({ error: { reason: 'head_not_pushed' } });
   const status = await f.status(copy.prefix);
   assert(status.target.kind === 'session');
   const { kind: _kind, ...workspace } = status.target;
@@ -1362,7 +1358,7 @@ it('merges only the observed checked session push and leaves branch deletion to 
   });
   expect(noOp).toMatchObject({ state: 'succeeded' });
   expect(noOp.result).not.toHaveProperty('pushed');
-  expect(await view()).not.toHaveProperty('mergeTarget');
+  expect(await mergedElsewhere()).not.toHaveProperty('deleteTarget');
   git(copy.path, 'commit', '--allow-empty', '-qm', 'A new session push');
   head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
   target.head.commit = head;
@@ -1436,6 +1432,125 @@ it('merges only the observed checked session push and leaves branch deletion to 
   expect((await request('delete-branch', 'delete_once')).body).toEqual({ number, branch });
   expect((await request('delete-branch', 'delete_once')).body).toEqual({ number, branch });
   expect(writes).toHaveLength(2);
+});
+
+it('offers a merge with no checks and without this copy’s push, and none while a check fails or runs', async () => {
+  let branch = '',
+    head = '',
+    base = '';
+  let checks: unknown[] = [];
+  const writes: string[][] = [];
+  const number = 14,
+    repository = 'acme/widgets',
+    url = 'https://github.com/acme/widgets/pull/14';
+  const pr = () => ({
+    number,
+    url,
+    state: 'OPEN',
+    title: 'Pushed by the agent',
+    isDraft: false,
+    headRefName: branch,
+    headRefOid: head,
+    baseRefName: 'main',
+    baseRefOid: base,
+    headRepositoryOwner: { login: 'acme' },
+    headRepository: { name: 'widgets' },
+    mergeable: 'MERGEABLE',
+    statusCheckRollup: checks,
+    updatedAt: '2026-01-01T00:00:00Z',
+  });
+  const f = await fixture(
+    {
+      clock: new FakeClock(),
+      gh: async (args) => {
+        if (args[1] === 'list') return { code: 0, stdout: JSON.stringify([pr()]) };
+        if (args[1] === 'view' && args[0] === 'pr')
+          return { code: 0, stdout: JSON.stringify(pr()) };
+        if (args.includes('PUT')) {
+          writes.push(args);
+          return { code: 0, stdout: 'c'.repeat(40) };
+        }
+        return { code: 1, stdout: '' };
+      },
+    },
+    true,
+  );
+  const copy = f.copies[0]!;
+  git(f.original, 'remote', 'add', 'origin', 'git@github.com:acme/widgets.git');
+  git(f.original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git(f.original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  base = git(f.original, 'rev-parse', 'HEAD').toString().trim();
+  git(copy.path, 'commit', '--allow-empty', '-qm', 'Pushed from a shell');
+  head = git(copy.path, 'rev-parse', 'HEAD').toString().trim();
+  branch = git(copy.path, 'branch', '--show-current').toString().trim();
+  const target = {
+    repository,
+    number,
+    copyGeneration: copy.generation,
+    head: { branch, commit: head },
+    base: { branch: 'main', commit: base },
+  };
+  const merge = async (operationId: string) => {
+    const res = await f.call(
+      `${f.server.url}/api/v1/sessions/${copy.sessionId}/pull-request/merge`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operationId, target }),
+      },
+    );
+    return { status: res.status, body: await res.json() };
+  };
+  const view = () => f.workspaces.pullRequest(copy.sessionId, true);
+  expect.soft(await view()).toMatchObject({ kind: 'open', mergeTarget: target });
+  const blocking = [
+    { __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS', conclusion: '' },
+    { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' },
+    { __typename: 'StatusContext', context: 'ci/build', state: 'PENDING' },
+  ];
+  for (const [index, check] of blocking.entries()) {
+    checks = [
+      { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+      check,
+    ];
+    expect.soft(await view()).not.toHaveProperty('mergeTarget');
+    expect
+      .soft(await merge(`blocked_${index}`))
+      .toMatchObject({ status: 403, body: { error: { reason: 'checks_not_passed' } } });
+  }
+  checks = [
+    {
+      __typename: 'CheckRun',
+      name: 'test',
+      workflowName: 'CI',
+      status: 'COMPLETED',
+      conclusion: 'CANCELLED',
+      startedAt: '2026-01-01T00:00:00Z',
+      completedAt: '2026-01-01T00:01:00Z',
+    },
+    {
+      __typename: 'CheckRun',
+      name: 'test',
+      workflowName: 'CI',
+      status: 'COMPLETED',
+      conclusion: 'SUCCESS',
+      startedAt: '2026-01-01T00:01:00Z',
+      completedAt: '2026-01-01T00:04:00Z',
+    },
+    { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SKIPPED' },
+  ];
+  expect.soft(await view()).toMatchObject({
+    pr: { checks: { passed: 2, failed: 0, pending: 0 } },
+    mergeTarget: target,
+  });
+  expect(writes).toEqual([]);
+  checks = [];
+  expect(await merge('unchecked')).toEqual({
+    status: 200,
+    body: { number, url, mergeCommit: 'c'.repeat(40) },
+  });
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toContain(`sha=${head}`);
 });
 
 it('lists branch candidates and pins a new copy and its apply baseline to the selected history', async () => {

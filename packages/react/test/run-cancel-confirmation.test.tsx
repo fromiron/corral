@@ -1,3 +1,4 @@
+import { linearCorral } from '@corral/testkit';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
@@ -18,10 +19,13 @@ const mount = (
   status: 'running' | 'cancelled' = 'running',
   /** The run tab head's bar: the confirmation opens in a popover beside the stop. */
   head = false,
+  /** The run's definition as read; none read yet by default. */
+  definition: ReturnType<typeof linearCorral> | null = null,
 ) => {
   const sendCommand = vi.fn(async () => ({ status: 'applied' }) as never);
   const session = sessionStore({
     runId,
+    definition,
     projection: { ...projectionWith({}), runId, status },
     sendCommand,
   });
@@ -107,6 +111,28 @@ it('keep running and an ended run clear a pending confirmation', () => {
   view.unmount();
   mount('finished');
   expect(confirmation()).toBeNull();
+});
+
+// composer-flow.md "활동 바": a whole-run stop asks only for a Crew flow; a conversation turn stops
+// at once, from the run screen and from the run tab head alike.
+it.each([
+  ['the run screen', false],
+  ['the run tab head', true],
+] as const)('%s stops a one-step run at once and asks for a Crew flow', async (_where, head) => {
+  const turn = mount('turn', 'running', head, linearCorral(['writer']));
+  fireEvent.click(stopControl(turn.container));
+  await act(async () => {});
+  expect(confirmation()).toBeNull();
+  expect(turn.sendCommand).toHaveBeenCalledWith({
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'User cancelled the run' },
+  });
+  turn.unmount();
+  const crew = mount('crew', 'running', head, linearCorral(['writer', 'review']));
+  fireEvent.click(stopControl(crew.container));
+  await act(async () => {});
+  expect(screen.getByText(notSent)).toBeTruthy();
+  expect(crew.sendCommand).not.toHaveBeenCalled();
 });
 
 it('confirmations in multiple surfaces clear together', () => {

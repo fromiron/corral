@@ -285,7 +285,7 @@ it('blocks an unowned reply at the final owner check without inventing a started
 });
 
 it.each([
-  ['tool.pre_boundary', 'REPOSITORY_TRUST_REQUIRED', 'trust_required'],
+  ['tool.pre_boundary', 'REPOSITORY_TRUST_REQUIRED', 'skipped_untrusted'],
   ['tool.authorize', 'SCHEMA_INVALID', 'invalid_arguments'],
 ] as const)('keeps a private %s diagnostic on the agent response', async (stage, code, reason) => {
   const detail = 'private execution exec_private at /private/path';

@@ -1,25 +1,24 @@
-import type {
-  ExternalAgentList,
-  ExternalAgentObserved,
-  ExternalAgentView,
-  RegressionEval,
-  SharedScenarioLaunch,
+import {
+  DEFAULT_PR_BODY_SETTINGS,
+  type ExternalAgentList,
+  type ExternalAgentObserved,
+  type ExternalAgentView,
+  type RegressionEval,
+  type SharedScenarioLaunch,
 } from '@corral/contracts';
 import { ABSENT, type ProjectAutomationClient } from '../workbench/automation.ts';
 
 const PRESETS: ExternalAgentList['presets'] = [
   { preset: 'codex-acp', name: 'Codex ACP', command: ['codex-acp'] },
   { preset: 'claude-code-acp', name: 'Claude Code ACP', command: ['claude-agent-acp'] },
-  { preset: 'agy-acp', name: 'Antigravity ACP', command: ['agy', 'acp'] },
+  { preset: 'agy-acp', name: 'Antigravity', command: ['agy', 'acp'] },
 ];
 
 const UNCHECKED = {
   protocol: 'acp-v1',
-  accessLevel: 'read_only',
   probeState: 'not_checked',
   detectedVersion: null,
   authMethods: null,
-  writeCheckPassed: null,
   lastCheckedAt: null,
   diagnostics: null,
 } as const;
@@ -75,6 +74,8 @@ export function createDemoAutomation({
     editHarnessProposal: needsServer('Harness proposals'),
     applyHarnessProposal: needsServer('Harness proposals'),
     dismissHarnessProposal: needsServer('Harness proposals'),
+    prBody: async () => ({ settings: DEFAULT_PR_BODY_SETTINGS }),
+    savePrBody: needsServer('Pull requests'),
     prImages: async () => ({ config: { mode: 'off' }, originRepository: null }),
     savePrImages: needsServer('Captures in pull requests'),
     checkPrImages: needsServer('Captures in pull requests'),
@@ -114,6 +115,29 @@ export function createDemoAutomation({
     },
     updateExternalAgent: async (agentId, command) =>
       replace({ ...find(agentId), command, ...UNCHECKED, observed: OBSERVED }),
+    configureExternalAgent: async (agentId, input) => {
+      const agent = find(agentId);
+      return replace({
+        ...agent,
+        ...(input.command ? { command: input.command, ...UNCHECKED, observed: OBSERVED } : {}),
+        ...(input.environment
+          ? {
+              environment: input.environment.map(({ name, value }) => ({
+                name,
+                kind:
+                  value === null
+                    ? 'unset'
+                    : value === undefined
+                      ? (agent.environment?.find((entry) => entry.name === name)?.kind ?? 'set')
+                      : 'set',
+              })),
+            }
+          : {}),
+        ...(input.customModels ? { customModels: input.customModels } : {}),
+      });
+    },
+    externalAgentRegistry: async () => ({ agents: [] }),
+    installExternalAgent: needsServer('ACP Registry installation'),
     removeExternalAgent: async (agentId) => {
       find(agentId);
       agents = agents.filter((item) => item.agentId !== agentId);
@@ -124,11 +148,11 @@ export function createDemoAutomation({
         ...find(agentId),
         ...UNCHECKED,
         probeState: 'not_found',
-        accessLevel: 'write_denied',
         lastCheckedAt: now(),
         diagnostics: 'not found',
         observed: { ...find(agentId).observed, binary: 'missing', runnable: 'blocked' },
       }),
+    loginExternalAgent: needsServer('External agent sign-in'),
     discoverExternalAgentCatalog: async (agentId) => {
       const agent = find(agentId);
       return replace({

@@ -18,6 +18,7 @@ import {
 import {
   type ChangeOrigin,
   type FileImage,
+  OBSERVATION_KEYS,
   RecipeStopReason,
   type RunIntegrationReceipt,
   type RunIntegrationRevert,
@@ -37,6 +38,7 @@ import {
   rankFuzzy,
   type ToolCancellation,
   ToolRefusal,
+  usageTotals,
 } from '@corral/core';
 import { diffLines } from '@corral/react/diff';
 
@@ -109,7 +111,6 @@ const EXAMPLE_FOLDER: [string, string][] = [
 interface Binding {
   bindingId: string;
   projectId: string;
-  trusted: boolean;
   head: Files;
   folder: Files;
 }
@@ -181,7 +182,6 @@ export class DemoWorkspace implements FileTools {
       projectId,
       path: 'demo://example-repo',
       isGit: true,
-      trusted: b.trusted,
       verifyCommands: [],
       setupCommand: null,
       setupRevision: 0,
@@ -197,19 +197,17 @@ export class DemoWorkspace implements FileTools {
       this.bindings.set(projectId, {
         bindingId: this.id('binding'),
         projectId,
-        trusted: false,
         head: new Map(EXAMPLE_FOLDER),
         folder: new Map(EXAMPLE_FOLDER),
       });
     return this.binding(projectId) as WorkspaceBindingView;
   }
 
-  configure(projectId: string, change: { trusted?: boolean; verifyCommands?: unknown[] }) {
+  configure(projectId: string, change: { verifyCommands?: unknown[] }) {
     const b = this.bindings.get(projectId);
     if (!b) throw new Error('this project has no folder');
     if (change.verifyCommands?.length)
       throw new Error('checks run commands on a computer; they need the local server');
-    if (change.trusted !== undefined) b.trusted = change.trusted;
     return this.binding(projectId);
   }
 
@@ -240,7 +238,6 @@ export class DemoWorkspace implements FileTools {
   createWorktree(sessionId: string, projectId: string): WorktreeView {
     const b = this.bindings.get(projectId);
     if (!b) throw new Error('link a folder to the project first');
-    if (!b.trusted) throw new Error('trust the repository before making copies');
     if (this.copies.has(sessionId)) throw new Error('this session already has a working copy');
     const files = new Map(b.head);
     const copyGeneration = (this.copyGenerations.get(sessionId) ?? 0) + 1;
@@ -859,6 +856,7 @@ export class DemoWorkspace implements FileTools {
       projection.status === 'failed' && projection.statusReason?.startsWith('review_recipe:')
         ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
         : null;
+    const usage = usageTotals(projection);
     return {
       sessionId,
       runId,
@@ -867,6 +865,7 @@ export class DemoWorkspace implements FileTools {
       target: entry?.target ?? null,
       lineage: [],
       reviewComparison: null,
+      ownerUnconfirmed: false,
       changes:
         entry?.start && entry.end
           ? {
@@ -904,6 +903,22 @@ export class DemoWorkspace implements FileTools {
           personRead: false,
         };
       }),
+      observation: Object.fromEntries(
+        OBSERVATION_KEYS.map((key) => [
+          key,
+          {
+            level: ['modelRequests', 'context', 'reasoning'].includes(key)
+              ? 'unobserved'
+              : 'observed',
+          },
+        ]),
+      ) as RunResultBundle['observation'],
+      retention: { tierB: 'kept', releasedAt: null },
+      checkQueue: [],
+      claimReport: 'not_offered',
+      claims: [],
+      group: null,
+      usage: { requests: usage.requests, outputTokens: usage.outputTokens, unknown: usage.unknown },
     };
   }
 

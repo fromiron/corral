@@ -148,7 +148,7 @@ export function registerPreviewRoutes(
         code: 'CAPABILITY_DENIED',
         message:
           'path' in input.data
-            ? 'Preview requires a supported file in a trusted session working copy.'
+            ? 'Preview requires a supported file in a session working copy.'
             : 'The service is unavailable or its socket ownership could not be confirmed.',
       });
     }

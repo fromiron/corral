@@ -211,7 +211,6 @@ for (const locale of ['en', 'ko'] as const) {
         await setup.click();
         await expect(page).toHaveURL(/panel=changes/);
         expect((await api(page, `/sessions/${session.sessionId}/worktree`)).worktree).toBeNull();
-        expect((await api(page, '/projects/default/workspace')).binding.trusted).toBe(false);
       } finally {
         rmSync(folder, { recursive: true, force: true });
       }

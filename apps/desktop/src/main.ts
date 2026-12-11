@@ -41,6 +41,7 @@ import type { EditorId } from './editor-bridge.ts';
 import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
 import {
   type DesktopRun,
+  makeQuitShortcutHandler,
   openServerLog,
   RunSleepBlocker,
   runRoute,
@@ -214,7 +215,13 @@ function refreshTray() {
               },
             },
             {
-              label: ko ? '실행 중지…' : 'Stop the run…',
+              label: run.crew
+                ? ko
+                  ? '실행 중지…'
+                  : 'Stop the run…'
+                : ko
+                  ? '실행 중지'
+                  : 'Stop the run',
               enabled: run.status !== 'cancelling',
               click: () => void cancelTrayRun(run),
             },
@@ -231,17 +238,19 @@ function refreshTray() {
 }
 
 async function cancelTrayRun(run: DesktopRun) {
-  showWindow();
+  if (run.crew) showWindow();
   if (!window || !child?.connected) return;
-  const answer = await dialog.showMessageBox(window, {
-    type: 'question',
-    message: korean() ? '이 실행을 중지할까요?' : 'Stop this run?',
-    detail: run.title ?? '',
-    buttons: korean() ? ['계속 실행', '실행 중지'] : ['Keep running', 'Stop the run'],
-    defaultId: 0,
-    cancelId: 0,
-  });
-  if (answer.response !== 1) return;
+  if (run.crew) {
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question',
+      message: korean() ? '이 실행을 중지할까요?' : 'Stop this run?',
+      detail: run.title ?? '',
+      buttons: korean() ? ['계속 실행', '실행 중지'] : ['Keep running', 'Stop the run'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (answer.response !== 1) return;
+  }
   try {
     await sidecarRequest({
       type: 'cancel-run',
@@ -341,31 +350,14 @@ async function activeRuns(): Promise<number | null> {
   });
 }
 
-async function confirmStop(nextWorkspace?: string): Promise<boolean> {
-  const active = await activeRuns();
-  if (!window || (active === 0 && !nextWorkspace)) return true;
+async function confirmSwitch(nextWorkspace: string): Promise<boolean> {
+  if (!window) return true;
   const ko = korean();
   const result = await dialog.showMessageBox(window, {
     type: 'question',
-    message: nextWorkspace
-      ? ko
-        ? '다른 데이터 폴더로 전환할까요?'
-        : 'Switch data folder?'
-      : ko
-        ? '진행 중인 실행을 중단할까요?'
-        : 'Stop the current runs?',
-    detail: nextWorkspace
-      ? `${ko ? '앱 서버를 다시 시작합니다. 기존 데이터는 유지됩니다.' : 'The app server will restart. Existing data is kept.'}${active !== 0 ? (ko ? ' 진행 중인 실행은 중단되며 자동 재개하지 않습니다.' : ' Active runs will stop and will not resume automatically.') : ''}\n\n${nextWorkspace}`
-      : ko
-        ? '진행 중인 실행이 중단될 수 있습니다. 기록은 보존되며 다음에 자동 재개하지 않습니다.'
-        : 'Active runs will be interrupted. Their history is kept; they will not resume automatically.',
-    buttons: nextWorkspace
-      ? ko
-        ? ['취소', '전환']
-        : ['Cancel', 'Switch']
-      : ko
-        ? ['계속 실행', '중단하고 계속']
-        : ['Keep running', 'Stop and continue'],
+    message: ko ? '다른 데이터 폴더로 전환할까요?' : 'Switch data folder?',
+    detail: `${ko ? '앱 서버를 다시 시작합니다. 기존 데이터는 유지됩니다.' : 'The app server will restart. Existing data is kept.'}\n\n${nextWorkspace}`,
+    buttons: ko ? ['취소', '전환'] : ['Cancel', 'Switch'],
     defaultId: 0,
     cancelId: 0,
   });
@@ -629,11 +621,6 @@ async function quit() {
     }
     discardEdits = true;
   }
-  if (!(await confirmStop())) {
-    closing = false;
-    discardEdits = false;
-    return;
-  }
   persist();
   if (!(await stopServer())) {
     closing = false;
@@ -675,7 +662,7 @@ async function openWorkspaceAt(path: string) {
       });
       return;
     }
-    if (!(await confirmStop(path))) return;
+    if (!(await confirmSwitch(path))) return;
     if (!(await stopServer())) return;
     saved.workspace = path;
     saved.recent = recentWorkspaces(saved.recent, path);
@@ -1071,7 +1058,17 @@ else {
     contents.on('will-prevent-unload', (event) => {
       if ((allowQuit || cleanupFailed) && discardEdits) event.preventDefault();
     });
-    contents.on('before-input-event', (_event, input) => {
+    const quitShortcut = makeQuitShortcutHandler({
+      platform: process.platform,
+      getMode: async () => ((await activeRuns()) ? 'hold' : 'direct'),
+      notify: (hint) => {
+        if (!contents.isDestroyed()) contents.send('desktop:quit-shortcut', hint);
+      },
+      concealWindow: () => window?.hide(),
+      quit: () => void quit(),
+    });
+    contents.on('before-input-event', (event, input) => {
+      if (!capturingShortcut && !input.isComposing) quitShortcut(event, input);
       contents.setIgnoreMenuShortcuts(
         capturingShortcut || input.isComposing || (input.control && input.alt),
       );
@@ -1372,7 +1369,6 @@ else {
       if (switching || closing) return;
       switching = true;
       try {
-        if (!(await confirmStop())) return;
         if (!(await stopServer())) return;
         await startServer();
       } finally {

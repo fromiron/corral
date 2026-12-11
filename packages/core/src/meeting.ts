@@ -9,7 +9,6 @@ import {
   type MeetingAnswerView,
   MeetingBoardRequest,
   type MeetingConfig,
-  MeetingContinueRequest,
   type MeetingRound,
   MeetingRoundRequest,
   type MeetingRunOrigin,
@@ -86,7 +85,7 @@ export type MeetingResult =
       message: string;
     };
 
-/** Mention rounds that may follow one another before the person is asked whether to continue. */
+/** Mention rounds that may follow one another with no message from the person. */
 const CHAIN_LIMIT = 8;
 const TOOK_TURN = new Set<MeetingAnswerView['status']>([
   'answered',
@@ -266,22 +265,26 @@ function nextOrder(meeting: MeetingState) {
   );
 }
 
-/**
- * Where the current mention chain is counted from: the person's latest message, or their latest
- * choice to continue. 0 when neither exists.
- */
+/** Where the current mention chain is counted from: the person's latest message, else 0. */
 function chainStart(meeting: MeetingState) {
   return Math.max(
     0,
-    meeting.rounds.findLastIndex((round) => round.message !== null || Boolean(round.continued)),
+    meeting.rounds.findLastIndex((round) => round.message !== null),
   );
 }
 
-/** Participant-mention rounds since the chain start; a continued round counts as the first. */
+/** Participant-mention rounds since the chain start. */
 function chainLength(meeting: MeetingState) {
   return meeting.rounds
     .slice(chainStart(meeting))
     .filter((round) => round.kind === 'mention' && round.message === null).length;
+}
+
+function stoppedChain(meeting: MeetingState) {
+  const chain = meeting.rounds.slice(chainStart(meeting));
+  return chain.some((round) => round.chainLimit) && !chain.some((round) => round.stoppedAt)
+    ? chain
+    : null;
 }
 
 export class MeetingService {
@@ -346,7 +349,6 @@ export class MeetingService {
       minutes: session.meeting.minutes ?? [],
       decisions: session.meeting.decisions ?? [],
       decisionWithdrawals: session.meeting.decisionWithdrawals ?? [],
-      ...(session.meeting.hold ? { hold: session.meeting.hold } : {}),
       rebuttal: rounds.some((round) => round.active) ? null : this.nextRebuttal(session.meeting),
     };
   }
@@ -530,12 +532,7 @@ export class MeetingService {
         if (item.roundId === roundId || (current && (await this.roundView(sessionId, item)).active))
           active.push(item);
       }
-      // Stopping the current chain ends its hold; a late stop of an earlier message does not.
-      const { hold: _hold, ...released } = session.meeting;
-      const meeting =
-        session.meeting.rounds.indexOf(round) >= chainStart(session.meeting)
-          ? released
-          : session.meeting;
+      const { meeting } = session;
       const saved = await this.save(
         session,
         {
@@ -551,43 +548,6 @@ export class MeetingService {
       if (active.some((item) => item.roundId === noting?.roundId)) noting?.stop.cancel();
       for (const item of active) await this.cancelAnswers(item.roundId, item.answers);
       return { ok: true, outcome: 'updated', roundId };
-    });
-  }
-
-  /**
-   * Continues a held mention chain: every mention in the current chain that was not followed yet
-   * is followed, and the chain is counted again from the first round this starts, which carries
-   * the command. Without a hold nothing changes; the same command resumes once.
-   */
-  continueChain(sessionId: string, input: MeetingContinueRequest): Promise<MeetingResult> {
-    return this.locked(sessionId, async () => {
-      const parsed = MeetingContinueRequest.safeParse(input);
-      if (!parsed.success) return err('invalid', 'The continue request is not valid.');
-      const { commandId } = parsed.data;
-      const session = await this.deps.repository.getSession(sessionId);
-      if (!session?.meeting) return err('not_found', `Meeting ${sessionId} does not exist.`);
-      const previous = session.meeting.rounds.find(
-        (round) => round.continued && round.commandId === commandId,
-      );
-      if (previous) return { ok: true, outcome: 'started', roundId: previous.roundId };
-      const { hold, ...released } = session.meeting;
-      if (!hold) return { ok: true, outcome: 'updated' };
-      // A round already following a mention is skipped by followMentions' replyTo check.
-      const chain = session.meeting.rounds.slice(chainStart(session.meeting));
-      let result: Extract<MeetingResult, { ok: true }> | null = null;
-      for (const round of chain) {
-        for (const answer of round.answers) {
-          const started = await this.followMentions(
-            sessionId,
-            { round, answer },
-            result ? undefined : commandId,
-          );
-          if (!started.ok) return result ?? started;
-          if (started.outcome === 'started') result ??= started;
-        }
-      }
-      if (result) return result;
-      return this.save(session, released, { ok: true, outcome: 'updated' });
     });
   }
 
@@ -980,12 +940,11 @@ export class MeetingService {
         detail: null,
       })),
     };
-    // A person's message, or their choice to continue, ends a held chain and restarts its count.
-    const { hold: _hold, ...released } = meeting;
+    const carried = spec.message !== null ? stoppedChain(meeting) : null;
     const recorded = await this.save(
       session,
       {
-        ...(spec.message !== null || spec.continued ? released : meeting),
+        ...meeting,
         rounds: [
           ...meeting.rounds.map((past) => ({
             ...past,
@@ -1003,16 +962,20 @@ export class MeetingService {
     if (!recorded.ok) return recorded;
     this.answering.add(`${session.sessionId}/${round.roundId}`);
     const watching = this.watchers.has(session.sessionId);
-    if (watching && !round.blind) return recorded;
-    const first = await this.startNext(
-      session.sessionId,
-      round.blind ? round.roundId : undefined,
-    ).catch(() => err('storage_unavailable', 'The conversation could not be prepared.'));
-    if (!first.ok) {
-      this.answering.delete(`${session.sessionId}/${round.roundId}`);
-      return first;
+    if (!watching || round.blind) {
+      const first = await this.startNext(
+        session.sessionId,
+        round.blind ? round.roundId : undefined,
+      ).catch(() => err('storage_unavailable', 'The conversation could not be prepared.'));
+      if (!first.ok) {
+        this.answering.delete(`${session.sessionId}/${round.roundId}`);
+        return first;
+      }
+      if (!watching) this.watch(session.sessionId, first.speaker);
     }
-    if (!watching) this.watch(session.sessionId, first.speaker);
+    for (const past of carried ?? [])
+      for (const answer of past.answers)
+        await this.followMentions(session.sessionId, { round: past, answer }, true);
     return recorded;
   }
 
@@ -1177,13 +1140,13 @@ export class MeetingService {
 
   /**
    * Only a completed participant message can request another chat reply. After CHAIN_LIMIT mention
-   * rounds with no message from the person, the meeting holds instead. `continued` is the command
-   * of the person's choice to continue: it follows the held mentions and restarts the count.
+   * rounds with no message from the person, the meeting stops and records why on the source round.
+   * `carried`: the person's next message carries a stopped chain's mentions on.
    */
   private async followMentions(
     sessionId: string,
     speaker: Speaker,
-    continued?: string,
+    carried = false,
   ): Promise<MeetingResult> {
     const session = await this.deps.repository.getSession(sessionId);
     if (!session?.meeting) return err('not_found', 'The meeting no longer exists.');
@@ -1196,7 +1159,7 @@ export class MeetingService {
       !source.mode ||
       source.kind === 'secretary' ||
       source.blind ||
-      meeting.rounds.slice(index + 1).some((item) => item.message !== null) ||
+      (!carried && meeting.rounds.slice(index + 1).some((item) => item.message !== null)) ||
       meeting.rounds.some(
         (item) =>
           item.replyTo?.roundId === source.roundId &&
@@ -1211,18 +1174,23 @@ export class MeetingService {
       mentionsIn(text, meeting.config, false, this.deps.modelNames) ?? []
     ).filter((id) => id !== speaker.answer.participantId && id !== SECRETARY_ID);
     if (!participantIds.length) return { ok: true, outcome: 'updated' };
-    // The first hold stays: `after` shows where the chain stopped, and continue reads the chain.
-    if (!continued && chainLength(meeting) >= CHAIN_LIMIT)
-      return meeting.hold
+    if (!carried && chainLength(meeting) >= CHAIN_LIMIT)
+      return meeting.rounds.slice(chainStart(meeting)).some((round) => round.chainLimit)
         ? { ok: true, outcome: 'updated' }
         : this.save(
             session,
-            { ...meeting, hold: { kind: 'chain', after: source.roundId } },
+            {
+              ...meeting,
+              rounds: meeting.rounds.map((round) =>
+                round === source
+                  ? { ...round, chainLimit: { participantId: speaker.answer.participantId } }
+                  : round,
+              ),
+            },
             { ok: true, outcome: 'updated' },
           );
     return this.start(session, {
-      commandId: continued ?? this.deps.newRoundId(),
-      ...(continued ? { continued: true } : {}),
+      commandId: this.deps.newRoundId(),
       mode: source.mode,
       kind: 'mention',
       message: null,

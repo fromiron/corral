@@ -2,7 +2,6 @@ import type { EffectiveHarnessSnapshot } from '@corral/contracts';
 import { type EditorDraft, type EditorStore } from '@corral/react';
 import {
   Button,
-  Checkbox,
   Dialog,
   DialogContent,
   DialogTitle,
@@ -52,7 +51,6 @@ export function MarkdownAgentImport({
   const [modelProfile, setModel] = useState('');
   const [mappings, setMappings] = useState<Record<string, string>>({});
   const [fileError, setFileError] = useState('');
-  const [confirmed, setConfirmed] = useState(false);
   const [status, setStatus] = useState('');
   const candidate = useMemo(() => parseMarkdownAgent(source), [source]);
   const [catalog, setCatalog] = useState<SkillCatalog | 'failed' | null>(null);
@@ -142,14 +140,12 @@ export function MarkdownAgentImport({
   }
   const importedRole = preview?.definition.roles.at(-1);
   const close = () => {
-    setConfirmed(false);
     setStatus('');
     onClose();
   };
   const updateSource = (value: string) => {
     setSource(value);
     setMappings({});
-    setConfirmed(false);
     setFileError('');
   };
   return (
@@ -250,10 +246,7 @@ export function MarkdownAgentImport({
               <Select
                 label={text('Parent agent', '위임하는 부모 에이전트')}
                 value={parentNodeId}
-                onValueChange={(value) => {
-                  setParent(value);
-                  setConfirmed(false);
-                }}
+                onValueChange={setParent}
                 options={[
                   { value: '', label: text('Choose a parent', '부모 선택') },
                   ...parents.map((node) => ({ value: node.id, label: node.label })),
@@ -296,10 +289,7 @@ export function MarkdownAgentImport({
                 label={text('Connected model profile', '연결된 모델 프로필')}
                 value={modelProfile}
                 placeholder={text('Map to a connected model', '연결된 모델에 매핑')}
-                onValueChange={(value) => {
-                  setModel(value);
-                  setConfirmed(false);
-                }}
+                onValueChange={setModel}
                 options={profileChoices(available, {
                   profiles: tc('modelPicker.profiles'),
                   unavailable: tc('modelPicker.unavailable'),
@@ -331,10 +321,9 @@ export function MarkdownAgentImport({
                     <Select
                       label={`${tool} ${text('mapping', '매핑')}`}
                       value={Object.hasOwn(mappings, tool) ? (mappings[tool] ?? '') : ''}
-                      onValueChange={(value) => {
-                        setMappings((previous) => ({ ...previous, [tool]: value }));
-                        setConfirmed(false);
-                      }}
+                      onValueChange={(value) =>
+                        setMappings((previous) => ({ ...previous, [tool]: value }))
+                      }
                       options={[
                         { value: '', label: text('Choose a mapping', '매핑 선택') },
                         ...targets.map((target) => ({
@@ -416,11 +405,6 @@ export function MarkdownAgentImport({
                 '위임과 부모 질문이 허용됩니다 (부모: spawn_subagents / await_tasks / ask / reply, 자식: ask).',
               )}
             </p>
-            <Checkbox
-              checked={confirmed}
-              onToggle={() => setConfirmed(!confirmed)}
-              label={text('I reviewed the mapping', '매핑을 검토했습니다')}
-            />
             {fileError || error ? (
               <p role="alert" className="whitespace-pre-wrap text-caption text-danger">
                 {fileError || error}
@@ -430,10 +414,10 @@ export function MarkdownAgentImport({
               variant="primary"
               size="compact"
               type="button"
-              disabled={!preview || !confirmed || !!fileError}
+              disabled={!preview || !!fileError}
               className="self-end"
               onClick={() => {
-                if (!preview || !confirmed) return;
+                if (!preview) return;
                 editor.getState().applyDraft(preview);
                 editor.getState().select(`import_${suffix}`);
                 setSuffix(crypto.randomUUID());

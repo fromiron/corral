@@ -22,7 +22,7 @@ One change moves through five steps. Each step keeps a link to the one before it
 ### 1. Decide in a meeting
 
 - **Answer blind.** With **Blind round** on, one message goes to every participant at once, each on its own model. No participant reads the others' answers in that round.
-- **Read the code first.** In a linked and trusted folder, participants may list and read files before they answer. They cannot change anything, and an answer names only the files it actually read.
+- **Read the code first.** In a linked folder, participants may list and read files before they answer. They cannot change anything, and an answer names only the files it actually read.
 - **A typed board.** When the round is done, **Ask secretary to summarize** has the secretary write the minutes, and the whiteboard sorts them into cards: issues, positions, agreements, dissent, unverified facts and decision candidates. A cancelled or failed answer never counts as agreement.
 - **Work the cards.** **Pin passage** quotes an answer, **Group as alternatives** sets cards side by side, **Ask for a challenge** has chosen participants argue against one card, and **Adopt as…** or **Reject** moves a card into the decision draft. A rejected card stays on record as a rejected alternative.
 - **Versioned decisions.** **Adopt decision** saves the draft as the next decision version (Decision v1, v2…). Each adopted line keeps a link to its source card, and the decision keeps the dissent that remains.
@@ -37,8 +37,8 @@ One change moves through five steps. Each step keeps a link to the one before it
 
 ### 3. Run it in a worktree and steer it
 
-- **A worktree per conversation.** On a linked and trusted Git folder, sending a request first makes the conversation's [worktree](#terms) and runs the project's setup command, so the run changes files without touching your source folder. Choose **Read only** to let a run read the folder where it is.
-- **`Accept edits & checks`.** Beside Ask, Accept edits and Auto, this permission mode lets a run edit files, run the project's trusted registered checks and use this conversation's worktree preview without asking. Any other command still asks first.
+- **A worktree per conversation.** On a linked Git folder, sending a request first makes the conversation's [worktree](#terms) and runs the project's setup command, so the run changes files without touching your source folder. Choose **Read only** to let a run read the folder where it is.
+- **`Accept edits & checks`.** Beside Ask, Accept edits and Auto, this permission mode lets a run edit files, run the project's registered checks and use this conversation's worktree preview without asking. Any other command still asks first.
 - **Build and break across providers.** Each role can run on a model from a different provider. The **Build and break** template builds the change, has another role try it in a browser preview the way a user would, and lets a third judge from what the preview showed, for up to three rounds.
 - **Steer with [Reins](#terms).** The run record shows each step, tool call and model request as it happens. Pause, resume or **Stop the run**, cancel or restart one step, and send a message that **Join**s the current step, **Interrupt**s it, or waits as the **Next request**. A breakpoint stops a run before a step so you can read its input and change its settings.
 - **Fork from the past.** On a finished Crew run, **Run again from here** on a step, or **Fork from Round *n* (files from then)** on a loop round, opens a sub-session with the files of that moment. The original stays as it was, and the two runs can be compared side by side.
@@ -52,7 +52,7 @@ The **Brief** in the **Changes** tab is laid out to be read in about a minute. I
 
 - **Completion criteria.** Each criterion lists its review findings, the challenge findings linked to it and the checks those findings cite. A criterion adopted in a meeting opens its meeting card, or its first dissent card while dissent remains. There is no automatic pass column.
 - **Checks.** Each registered check's latest completed result on Base and on Head, new failures first, then fixes. A side with no result says *not run*.
-- **Visual comparison.** For a visual scenario registered in a trusted project, Corral unpacks Base and Head into disposable copies, starts each service on its own loopback port, captures the same route, viewport and theme in a real browser, and measures the share of pixels that differ. If any step cannot be confirmed, the Brief records why and shows no image pair.
+- **Visual comparison.** For a visual scenario registered in a project, Corral unpacks Base and Head into disposable copies, starts each service on its own loopback port, captures the same route, viewport and theme in a real browser, and measures the share of pixels that differ. If any step cannot be confirmed, the Brief records why and shows no image pair.
 - **Charts and diagrams.** Data charts, metric comparisons and diagrams are drawn in the current theme's colors. A diagram node opens its file at that line only after Corral has checked the file and line in that tree.
 
 Every block says where it came from: **Observed · `<sha>`** for a record Corral checked against that tree, **Stale** when the files changed since, and **Agent summary** for a model's own account.
@@ -79,7 +79,7 @@ What a run taught can go back into the harness without a model call:
 - **Start with a request.** A conversation needs no team, template or folder first. Leave it on Auto, or choose a Crew when the work calls for a team.
 - **Compose Crews.** A Crew opens in Team composition, a list of who does what and whose result each step takes. Draft one with AI from a goal, or start from templates for feature work, bug fixes, refactoring, performance, build and break, adversarial review, technical decisions and research.
 - **Keep the tools beside the conversation.** A side panel holds a browser tab you can annotate, open files, changes and results, with a terminal in the bottom dock.
-- **Share setup through the repository.** A project's `.corral/` folder can hold Crews (`crews/*.json`), skills (`skills/<name>/SKILL.md`), checks (`checks.json`) and visual scenarios (`scenarios.json`). Nothing loads until you choose **Review and trust** in the project's **Folders & tools** settings, read each definition and command, and trust that exact version. Trusting runs nothing: each check or scenario still needs its own launch trust, and a later change to the folder asks for a new review. From a checkout, `pnpm corral config inspect <dir>` inspects the folder, `pnpm corral verify <dir> --list` lists its checks, `pnpm corral verify <dir> --check <id> --trust-hash <hash>` runs one only when the hash matches the folder, `pnpm corral proof <run-id> --db <path>` prints a run's recorded proof, and `pnpm corral eval list <dir>` lists saved regression evals.
+- **Share setup through the repository.** A project's `.corral/` folder can hold Crews (`crews/*.json`), skills (`skills/<name>/SKILL.md`), checks (`checks.json`) and visual scenarios (`scenarios.json`). Nothing loads until you choose **Review and trust** in the project's **Folders & tools** settings, read each definition and command, and trust that exact version. Trusting runs nothing, and a later change to the folder asks for a new review. From a checkout, `pnpm corral config inspect <dir>` inspects the folder, `pnpm corral verify <dir> --list` lists its checks, `pnpm corral verify <dir> --check <id> --trust-hash <hash>` runs one only when the hash matches the folder, `pnpm corral proof <run-id> --db <path>` prints a run's recorded proof, and `pnpm corral eval list <dir>` lists saved regression evals.
 - **Bring your own models.** Sign in with a subscription (ChatGPT, Claude, GitHub Copilot and others), enter an API key, or use an OpenAI-compatible endpoint such as Ollama, LM Studio or OpenRouter. Credentials stay in your user configuration folder, outside the workspace.
 
 ## Terms
@@ -126,7 +126,7 @@ Without a desktop session bus, in a container or under `xvfb-run` for example, t
 1. Open Corral. It starts its own local server, so Node.js is not needed.
 2. Open **Settings → Models**, then choose **Add connection** on the **Connections** tab. [Model connections](docs/guides/models.md) covers each sign-in method.
 3. Start a **New conversation** and type a request, or open a **New meeting** to decide with several models first. To work as a team, open **Library → Templates** and start a conversation from a template.
-4. To let a run change files, choose **Set up a worktree** in the conversation's **Changes** tab. The setup view it opens shows one next step at a time: link the project's source folder, trust it, then make the worktree. Once the folder is linked and trusted, sending a request can also make the worktree for you. A worktree needs a Git repository; Git is installed separately.
+4. To let a run change files, choose **Set up a worktree** in the conversation's **Changes** tab. The setup view it opens shows one next step at a time: link the project's source folder, then make the worktree. Once the folder is linked, sending a request can also make the worktree for you. A worktree needs a Git repository; Git is installed separately.
 
 The [quickstart](docs/guides/quickstart.md) walks through each step, from a meeting to a pull request.
 
@@ -138,7 +138,7 @@ The [quickstart](docs/guides/quickstart.md) walks through each step, from a meet
 - Releases have no update feed; download new versions from Releases. The desktop app can check for updates only when a release owner builds it against their own HTTPS feed and publishes its update manifests, as the [desktop guide](apps/desktop/README.md) and the [release guide](docs/guides/release.md) describe.
 - Data stored by one alpha may not open in the next.
 - Pull requests work only with repositories on github.com, through the GitHub CLI (`gh`).
-- Meeting participants read code only in a linked and trusted folder.
+- Meeting participants read code only in a linked folder.
 - External agents need Linux with bubblewrap. They run with no network and an empty home folder, so an agent that calls a hosted model or needs its own sign-in cannot answer from there yet. The Codex reviewer server option, the one path that gives an agent network access, is not set by the desktop app or `pnpm serve`.
 - Interactive previews run only in the desktop app, where the isolated window can start.
 - Most specs under `docs/specs`, and the testing, release and evaluation guides, are written in Korean.

@@ -35,7 +35,6 @@ it.each(['before', 'after'] as const)(
     const finish = new Gate();
     try {
       await service.bind('default', original);
-      await service.configure('default', { trusted: true });
       db.exec(`INSERT INTO work_sessions
         (id,project_id,corral_id,title,objective,pinned,revision,created_at,updated_at,entries_json)
         VALUES('session_one','default',NULL,'Example','',0,1,'x','x','[]');

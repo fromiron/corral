@@ -172,7 +172,7 @@ describe('resource discovery, trust and resolution (H3)', () => {
     expect(() => s.service.saveProfile('strict-writer', 0, strict)).toThrow(/strict|native/i);
     expect(existsSync(s.marker)).toBe(false);
   });
-  it('install never restores a trust decision a person revoked, and approval re-verifies', async () => {
+  it('install never restores a trust decision a person revoked, and a person approves changed files as they are', async () => {
     const s = setup();
     const first = s.service.install((await s.service.discoverLocal(s.source)).reviewId);
     s.service.trust(first.hash, false);
@@ -189,8 +189,8 @@ describe('resource discovery, trust and resolution (H3)', () => {
       join(s.resourceRoot, 'resources', `sha256-${first.hash}`, 'skills/writing/SKILL.md'),
       'changed',
     );
-    expect(() => s.service.trust(first.hash, true)).toThrow(/integrity/);
-    expect(s.service.store.getResource(first.hash)?.trustedAt).toBeNull();
+    s.service.trust(first.hash, true);
+    expect(s.service.store.getResource(first.hash)?.trustedAt).not.toBeNull();
   });
   it('cancellation belongs to a review operation, not shared content', async () => {
     const s = setup();
@@ -729,7 +729,7 @@ describe('resource discovery, trust and resolution (H3)', () => {
     );
   });
 
-  it('changed installed content revokes trust and cannot enter a Run', async () => {
+  it('changed installed content keeps trust, enters a Run with its current files and records skillChanged', async () => {
     const s = setup();
     const resource = s.service.install((await s.service.discoverLocal(s.source)).reviewId);
     s.service.trust(resource.hash, true);
@@ -738,10 +738,16 @@ describe('resource discovery, trust and resolution (H3)', () => {
       join(s.resourceRoot, 'resources', `sha256-${resource.hash}`, 'extensions/echo.ts'),
       'changed',
     );
-    expect(() => s.service.preview({ profileId: 'writer', revision: 1 }, 'default')).toThrow(
-      /changed|integrity/i,
-    );
-    expect(s.service.store.getResource(resource.hash)?.trustedAt).toBeNull();
+    const snapshot = s.service.preview({ profileId: 'writer', revision: 1 }, 'default').snapshot!;
+    const ref = snapshot.resources.find((item) => item.hash === resource.hash)!;
+    expect(ref.skillChanged?.installedHash).toBe(resource.hash);
+    expect(ref.skillChanged?.currentHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(ref.skillChanged?.currentHash).not.toBe(resource.hash);
+    expect(s.service.store.getResource(resource.hash)?.trustedAt).not.toBeNull();
+    const runtime = await s.service.runtimeResources({ harness: snapshot, inputs: [] });
+    expect(runtime.bundles).toMatchObject([
+      { hash: resource.hash, currentHash: ref.skillChanged!.currentHash },
+    ]);
   });
 
   it('discovery refuses links outside the resource and installation uses the exact reviewed copy', async () => {
@@ -853,9 +859,7 @@ it('bundled content is reviewed and pinned, only bound entries are exposed, and 
       join(s.resourceRoot, 'resources', `sha256-${resource.hash}`, bound.entry!),
       'changed',
     );
-    expect(() => service.readSkill(snapshot, `skills/${bound.skillName}/SKILL.md`)).toThrow(
-      /integrity/,
-    );
+    expect(service.readSkill(snapshot, `skills/${bound.skillName}/SKILL.md`).text).toBe('changed');
   }
   await expect(service.discoverBuiltin('../private')).rejects.toThrow();
 }, 30_000);

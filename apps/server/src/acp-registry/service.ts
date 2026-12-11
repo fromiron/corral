@@ -1,30 +1,51 @@
+import type { ChildProcess } from 'node:child_process';
 import {
   ACP_PRESETS,
+  type AcpLogin,
   type CatalogConnect,
   type CatalogDiscovery,
   discoverAcpCatalog,
+  loginAcpAgent,
+  mergeAgentEnvironment,
   resolveAcpExecutable,
 } from '@corral/adapter-acp';
 import {
   type AcpConfigSetting,
+  type AcpProtocolPreference,
   ExternalAgent,
   ExternalAgentConfig,
+  type ExternalAgentEnvironment,
   type ExternalAgentList,
+  type ExternalAgentLogin,
   type ExternalAgentView,
+  InstallAcpRegistryAgent,
   RegisterExternalAgent,
-  requiresExternalWriter,
   UpdateExternalAgent,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
 import { catalogKey, ExternalAgentCatalogCache, observedOf } from './catalog.ts';
-import { type AgentProber, probeAgent } from './probe.ts';
+import { type AgentProber, type ProbeResult, probeAgent } from './probe.ts';
+import type { RegistryInstaller } from './registry-install.ts';
 
-export type ExternalWriteCheck = (
-  agentId: string,
-  command: readonly string[],
-) => ExternalAgent['writeCheckPassed'];
-export type CatalogDiscoverer = (command: readonly string[]) => Promise<CatalogDiscovery>;
+type AgentCommand = readonly string[];
+type RegistrationOptions = ExternalAgent['environment'];
+type AgentOperation<T> = (
+  command: AgentCommand,
+  environment?: RegistrationOptions,
+  protocolPreference?: AcpProtocolPreference,
+) => Promise<T>;
+export type AgentLogin = AgentOperation<AcpLogin>;
+export const agentLogin =
+  (killGroup?: (child: ChildProcess) => void): AgentLogin =>
+  ([command, ...args], environment, protocolPreference) =>
+    command
+      ? loginAcpAgent(
+          { id: 'login', command, args, protocolPreference },
+          { killGroup, environment },
+        )
+      : Promise.resolve({ status: 'not_found' });
+export type CatalogDiscoverer = AgentOperation<CatalogDiscovery>;
 export interface ExternalAgentCatalogProvider {
   id: string;
   bind(command: readonly string[]): CatalogConnect | undefined;
@@ -35,11 +56,11 @@ export const catalogBinding =
 
 export const catalogDiscoverer =
   (provider?: ExternalAgentCatalogProvider): CatalogDiscoverer =>
-  ([command, ...args]) =>
+  ([command, ...args], environment, protocolPreference) =>
     command
       ? discoverAcpCatalog(
-          { id: 'catalog', command, args },
-          { connect: provider?.bind([command, ...args]) },
+          { id: 'catalog', command, args, protocolPreference },
+          { connect: provider?.bind([command, ...args]), environment },
         )
       : Promise.resolve({
           status: 'failed',
@@ -49,9 +70,9 @@ export const catalogDiscoverer =
         });
 
 const names = {
+  'agy-acp': 'Antigravity',
   'codex-acp': 'Codex ACP',
   'claude-code-acp': 'Claude Code ACP',
-  'agy-acp': 'Antigravity ACP',
 };
 const presets: ExternalAgentList['presets'] = (
   Object.keys(ACP_PRESETS) as (keyof typeof ACP_PRESETS)[]
@@ -62,44 +83,75 @@ const presets: ExternalAgentList['presets'] = (
 type BindingRole = {
   externalAgentId?: string;
   externalAgentConfig?: ExternalAgentConfig;
-  allowedWorkTools: readonly string[];
-  outputContract?: string;
 };
-export const requiresWriter = requiresExternalWriter;
 const unchecked = {
-  accessLevel: 'read_only',
   probeState: 'not_checked',
   detectedVersion: null,
+  detectedProtocolVersion: null,
   authMethods: null,
-  writeCheckPassed: null,
   lastCheckedAt: null,
   diagnostics: null,
 } as const;
+
+const invocationOf = ({ command, environment, protocolPreference }: ExternalAgent) =>
+  JSON.stringify([command, environment ?? [], protocolPreference ?? 'v1']);
+
+const invokeAgent = <T>(
+  start: AgentOperation<T>,
+  { command, environment, protocolPreference }: ExternalAgent,
+): Promise<T> => {
+  const overrides = environment?.length ? environment : undefined;
+  if (protocolPreference && protocolPreference !== 'v1')
+    return start(command, overrides, protocolPreference);
+  return overrides ? start(command, overrides) : start(command);
+};
+
+function resolveEnvironment(
+  entries: NonNullable<UpdateExternalAgent['environment']>,
+  current: RegistrationOptions,
+): ExternalAgentEnvironment {
+  const keyOf = (name: string) => (process.platform === 'win32' ? name.toUpperCase() : name);
+  const existing = new Map(current?.map((entry) => [keyOf(entry.name), entry.value]));
+  const seen = new Set<string>();
+  return entries.map(({ name, value }) => {
+    const key = keyOf(name);
+    const resolved = value === undefined ? existing.get(key) : value;
+    if (resolved === undefined || seen.has(key))
+      throw new FeatureError(400, 'SCHEMA_INVALID', 'Invalid external agent environment edit');
+    seen.add(key);
+    return { name, value: resolved };
+  });
+}
 export class AgentRegistry {
+  private readonly installer: RegistryInstaller | undefined;
+  private readonly installing = new Map<string, Promise<ExternalAgentView>>();
   private readonly db: Db;
   private readonly id: () => string;
   private readonly now: () => string;
   private readonly probe: AgentProber;
-  private readonly writeCheck?: ExternalWriteCheck;
   private readonly catalog: ExternalAgentCatalogCache;
   private readonly discover: CatalogDiscoverer;
   private readonly workspace: string;
   private readonly binding: (command: readonly string[]) => string;
   private readonly discovering = new Map<string, Promise<CatalogDiscovery>>();
+  private readonly startLogin: AgentLogin;
+  private readonly logins = new Map<string, Extract<AcpLogin, { status: 'started' }>>();
   constructor(
     db: Db,
     id: () => string,
     now: () => string,
     probe: AgentProber = probeAgent,
-    writeCheck?: ExternalWriteCheck,
     catalog: {
       cache?: ExternalAgentCatalogCache;
       discover?: CatalogDiscoverer;
       workspace?: string;
       binding?: (command: readonly string[]) => string;
+      login?: AgentLogin;
+      installer?: RegistryInstaller;
     } = {},
   ) {
-    this.writeCheck = writeCheck;
+    this.installer = catalog.installer;
+    this.startLogin = catalog.login ?? agentLogin();
     this.db = db;
     this.id = id;
     this.now = now;
@@ -109,28 +161,50 @@ export class AgentRegistry {
     this.workspace = catalog.workspace ?? '';
     this.binding = catalog.binding ?? catalogBinding();
   }
-  catalogKey(executable: string, command: readonly string[]) {
+  catalogKey(
+    executable: string,
+    command: AgentCommand,
+    environment?: RegistrationOptions,
+    protocolPreference?: AcpProtocolPreference,
+  ) {
     return catalogKey({
       workspace: this.workspace,
       executable,
       args: command.slice(1),
       binding: this.binding(command),
+      environment,
+      protocolPreference,
     });
   }
-  private async keyOf(command: readonly string[]) {
+  private async keyOf({ command, environment, protocolPreference }: ExternalAgent) {
     const [name = ''] = command;
-    return this.catalogKey((await resolveAcpExecutable(name)) ?? `unresolved:${name}`, command);
+    const executable = await resolveAcpExecutable(name, mergeAgentEnvironment(environment));
+    return this.catalogKey(
+      executable ?? `unresolved:${name}`,
+      command,
+      environment,
+      protocolPreference,
+    );
   }
   private async view(agent: ExternalAgent): Promise<ExternalAgentView> {
+    const { environment, ...visible } = agent;
     return {
-      ...agent,
-      observed: observedOf(agent, this.catalog.read(await this.keyOf(agent.command))),
+      ...visible,
+      ...(environment
+        ? {
+            environment: environment.map(({ name, value }) => ({
+              name,
+              kind: value === null ? 'unset' : 'set',
+            })),
+          }
+        : {}),
+      observed: observedOf(agent, this.catalog.read(await this.keyOf(agent))),
     };
   }
   async list(): Promise<ExternalAgentList> {
-    const rows = this.db.prepare('SELECT agent_json FROM external_agents ORDER BY rowid').all() as {
-      agent_json: string;
-    }[];
+    const rows = this.db
+      .prepare<[], { agent_json: string }>('SELECT agent_json FROM external_agents ORDER BY rowid')
+      .all();
     return {
       agents: await Promise.all(
         rows.map((r) => this.view(ExternalAgent.parse(JSON.parse(r.agent_json)))),
@@ -140,8 +214,10 @@ export class AgentRegistry {
   }
   private find(id: string) {
     const row = this.db
-      .prepare('SELECT agent_json FROM external_agents WHERE agent_id=?')
-      .get(id) as { agent_json: string } | undefined;
+      .prepare<[string], { agent_json: string }>(
+        'SELECT agent_json FROM external_agents WHERE agent_id=?',
+      )
+      .get(id);
     return row
       ? { agent: ExternalAgent.parse(JSON.parse(row.agent_json)), raw: row.agent_json }
       : null;
@@ -154,7 +230,7 @@ export class AgentRegistry {
   get(id: string) {
     return this.read(id).agent;
   }
-  admit(role: BindingRole, requireReady: boolean) {
+  admit(role: BindingRole) {
     if (!role.externalAgentId) {
       if (role.externalAgentConfig)
         throw new FeatureError(403, 'CAPABILITY_DENIED', 'ACP settings need an external agent');
@@ -169,26 +245,7 @@ export class AgentRegistry {
         'CAPABILITY_DENIED',
         'ACP model and reasoning settings must name different options',
       );
-    if (role.externalAgentConfig && requiresWriter(role))
-      throw new FeatureError(
-        403,
-        'CAPABILITY_DENIED',
-        'ACP model settings are available for review roles only',
-      );
-    const agent = this.get(role.externalAgentId);
-    if (requireReady && agent.probeState !== 'ready')
-      throw new FeatureError(409, 'CAPABILITY_DENIED', 'External agent is not ready');
-    const writable =
-      agent.accessLevel === 'brokered_write' &&
-      agent.detectedVersion !== null &&
-      agent.writeCheckPassed?.version === agent.detectedVersion;
-    if (!writable && requiresWriter(role))
-      throw new FeatureError(
-        403,
-        'CAPABILITY_DENIED',
-        'External agent has no passed write check for this version',
-      );
-    return agent;
+    return this.get(role.externalAgentId);
   }
   register(raw: unknown) {
     const input = RegisterExternalAgent.parse(raw),
@@ -198,6 +255,11 @@ export class AgentRegistry {
       preset: input.preset,
       name: input.name ?? preset?.name ?? 'Custom ACP',
       command: input.command ?? preset?.command,
+      ...(input.environment
+        ? { environment: resolveEnvironment(input.environment, undefined) }
+        : {}),
+      ...(input.customModels ? { customModels: input.customModels } : {}),
+      ...(input.protocolPreference ? { protocolPreference: input.protocolPreference } : {}),
       protocol: 'acp-v1',
       ...unchecked,
     });
@@ -216,15 +278,29 @@ export class AgentRegistry {
   }
   update(id: string, raw: unknown) {
     const old = this.read(id);
-    if (old.agent.preset !== 'custom') throw conflict('Only custom agent commands can be edited');
-    return this.replace(old, { ...old.agent, ...UpdateExternalAgent.parse(raw), ...unchecked });
+    const { command, environment, customModels, protocolPreference } =
+      UpdateExternalAgent.parse(raw);
+    if (command && (old.agent.preset !== 'custom' || old.agent.installation))
+      throw conflict('Only custom agent commands can be edited');
+    const updated: ExternalAgent = {
+      ...old.agent,
+      ...(command ? { command } : {}),
+      ...(environment
+        ? { environment: resolveEnvironment(environment, old.agent.environment) }
+        : {}),
+      ...(customModels ? { customModels } : {}),
+      ...(protocolPreference ? { protocolPreference } : {}),
+    };
+    const changed = invocationOf(updated) !== invocationOf(old.agent);
+    return this.replace(old, changed ? { ...updated, ...unchecked } : updated);
   }
   async discoverCatalog(id: string): Promise<ExternalAgentView> {
-    const { command } = this.get(id);
-    const key = await this.keyOf(command);
+    const agent = this.get(id);
+    const args = invocationOf(agent);
+    const key = await this.keyOf(agent);
     let work = this.discovering.get(key);
     if (!work) {
-      work = this.discover(command)
+      work = invokeAgent(this.discover, agent)
         .catch(
           (): CatalogDiscovery => ({
             status: 'failed',
@@ -242,47 +318,124 @@ export class AgentRegistry {
     }
     await work;
     const current = this.find(id)?.agent;
-    if (!current || JSON.stringify(current.command) !== JSON.stringify(command))
+    if (!current || invocationOf(current) !== args)
       throw conflict('External agent registration changed during discovery');
     return this.view(current);
   }
   confirmSetting(key: string, modelId: string | null, setting: AcpConfigSetting) {
     this.catalog.confirm(key, { modelId, ...setting, at: this.now() });
   }
+  async login(id: string): Promise<ExternalAgentLogin> {
+    const agent = this.get(id);
+    await this.logins.get(id)?.cancel();
+    const login = await invokeAgent(this.startLogin, agent);
+    if (login.status !== 'started')
+      throw new FeatureError(
+        403,
+        'CAPABILITY_DENIED',
+        login.status === 'no_method'
+          ? 'External agent advertised no sign-in method'
+          : login.status === 'not_found'
+            ? 'External agent executable was not found'
+            : 'External agent did not answer as an ACP agent',
+      );
+    this.logins.set(id, login);
+    void login.finished.then(() => {
+      if (this.logins.get(id) === login) this.logins.delete(id);
+    });
+    return { url: login.url };
+  }
+  async close() {
+    const open = [...this.logins.values()];
+    this.logins.clear();
+    await Promise.all(open.map((login) => login.cancel()));
+  }
   remove(id: string) {
     this.get(id);
     this.db.prepare('DELETE FROM external_agents WHERE agent_id=?').run(id);
     return { removed: true };
   }
+  listRegistry() {
+    return this.registryInstaller().list();
+  }
+  async installRegistry(raw: unknown): Promise<ExternalAgentView> {
+    const input = InstallAcpRegistryAgent.parse(raw);
+    const existing = this.installed(input);
+    if (existing) return this.view(existing);
+    const key = `${input.id}@${input.version}`;
+    const pending = this.installing.get(key);
+    if (pending) return pending;
+    const installer = this.registryInstaller();
+    const work = installer
+      .install(input)
+      .then(({ installation, name, command, environment }) => {
+        if (installation.id !== input.id || installation.version !== input.version)
+          throw conflict('The installed ACP Registry release changed');
+        const registered = this.db
+          .transaction(() => {
+            const previous = this.installed(input);
+            if (previous) return previous;
+            const agent = ExternalAgent.parse({
+              agentId: this.id(),
+              name,
+              preset: 'custom',
+              command,
+              installation,
+              ...(environment
+                ? {
+                    environment: Object.entries(environment).map(([name, value]) => ({
+                      name,
+                      value,
+                    })),
+                  }
+                : {}),
+              protocol: 'acp-v1',
+              ...unchecked,
+            });
+            this.db
+              .prepare('INSERT INTO external_agents VALUES(?,?)')
+              .run(agent.agentId, JSON.stringify(agent));
+            return agent;
+          })
+          .immediate();
+        return this.view(registered);
+      })
+      .finally(() => this.installing.delete(key));
+    this.installing.set(key, work);
+    return work;
+  }
+  private registryInstaller() {
+    if (!this.installer)
+      throw new FeatureError(403, 'CAPABILITY_DENIED', 'ACP Registry installation is unavailable');
+    return this.installer;
+  }
+  private installed({ id, version }: InstallAcpRegistryAgent) {
+    const row = this.db
+      .prepare<[string, string], { agent_json: string }>(`
+      SELECT agent_json FROM external_agents
+      WHERE json_extract(agent_json,'$.installation.id') = ?
+        AND json_extract(agent_json,'$.installation.version') = ?
+      ORDER BY rowid LIMIT 1
+    `)
+      .get(id, version);
+    return row ? ExternalAgent.parse(JSON.parse(row.agent_json)) : null;
+  }
   async check(id: string) {
     const stored = this.read(id);
     const old = stored.agent;
-    const evidence = this.writeCheck ? this.writeCheck(id, old.command) : old.writeCheckPassed;
-    const result = await this.probe(old.command, evidence).catch(() => ({
+    const result: ProbeResult = await invokeAgent(this.probe, old).catch(() => ({
       probeState: 'handshake_failed' as const,
-      accessLevel: 'write_denied' as const,
       detectedVersion: null,
     }));
     const version = result.detectedVersion;
-    const proof =
-      result.probeState === 'ready' &&
-      result.accessLevel === 'brokered_write' &&
-      evidence?.version === version
-        ? evidence
-        : null;
     return this.replace(stored, {
       ...old,
       ...unchecked,
-      writeCheckPassed: proof,
       probeState: result.probeState,
-      accessLevel: proof
-        ? 'brokered_write'
-        : result.probeState === 'ready' &&
-            (result.accessLevel === undefined || result.accessLevel === 'read_only')
-          ? 'read_only'
-          : 'write_denied',
       detectedVersion:
         typeof version === 'string' && /^[\w.+-]{1,64}$/.test(version) ? version : null,
+      detectedProtocolVersion:
+        result.probeState === 'ready' ? (result.detectedProtocolVersion ?? null) : null,
       authMethods: result.probeState === 'ready' ? (result.authMethods ?? null) : null,
       lastCheckedAt: this.now(),
       diagnostics: result.probeState === 'ready' ? null : result.probeState.replaceAll('_', ' '),

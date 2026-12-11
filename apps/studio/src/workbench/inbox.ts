@@ -6,7 +6,6 @@ type Kind = NeedsYouItem['kind'];
 
 export const INBOX_GROUPS = [
   { id: 'response', kinds: ['decision', 'uncertain_write', 'uncertain_terminal'] },
-  { id: 'waiting', kinds: ['queued'] },
 ] as const satisfies readonly { id: string; kinds: readonly Kind[] }[];
 
 export type InboxGroupId = (typeof INBOX_GROUPS)[number]['id'];
@@ -20,7 +19,7 @@ export interface InboxEntry {
 
 /**
  * Keys carry project, kind, session, run and terminal, so a refresh can never point a selection
- * at another run or row. Repeats (one per queued request) are told apart by their order.
+ * at another run or row. Repeats are told apart by their order.
  */
 export function inboxEntries(projectId: string, items: readonly NeedsYouItem[]): InboxEntry[] {
   const seen = new Map<string, number>();

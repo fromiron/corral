@@ -141,6 +141,7 @@ export type HarnessToolsUpdate = z.infer<typeof HarnessToolsUpdate>;
 /** References only: no local paths, skill text, credentials or extension error messages. */
 export const HarnessResourceRef = z.strictObject({
   hash: ContentHash,
+  skillChanged: z.strictObject({ installedHash: ContentHash, currentHash: ContentHash }).optional(),
   name: z.string().min(1).max(100),
   version: z.string().min(1).max(100),
   kind: z.enum(['skill', 'extension']),

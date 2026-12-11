@@ -240,7 +240,6 @@ describe('approval result lines and cards without identifiers', () => {
       configRevision: 2,
       fingerprint: 'a'.repeat(64),
       tree: 'b'.repeat(40),
-      trusted: false,
     };
     const { container } = show(
       {

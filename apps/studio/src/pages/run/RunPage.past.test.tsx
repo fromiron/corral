@@ -122,6 +122,7 @@ async function mount(
   runId: string,
   events: readonly RunEvent[],
   search: RunDetailSearch = { view: 'run' },
+  trace = false,
 ) {
   const transport = {
     listRuns: async () => [],
@@ -152,6 +153,7 @@ async function mount(
       <RunDetail
         runId={runId}
         search={selection}
+        trace={trace}
         setSearch={(patch, options) => {
           navigations.push({ patch, options });
           setSelection((current) => ({ ...current, ...patch }));
@@ -257,6 +259,64 @@ it('viewing the run at an event is the event’s own action and opens the work f
     patch: { atSeq: historyStops(records, cut).next },
     options: { replace: true },
   });
+});
+
+it('opens the Trace replay at the beginning and advances only while playing', async () => {
+  const { runId, records } = await recorded();
+  const started = records.find((event) => event.type === 'run.started');
+  if (!started) throw new Error('missing run start');
+  const screen = await mount(runId, records, {}, true);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await screen.press('Replay run');
+    expect(screen.navigations).toEqual([
+      { patch: { atSeq: 0, event: undefined }, options: undefined },
+    ]);
+    expect(screen.tab('Summary')?.getAttribute('aria-selected')).toBe('true');
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(screen.navigations).toHaveLength(1);
+
+    await screen.press('Play replay');
+    expect(screen.point()?.querySelector('[aria-label="Pause replay"]')).not.toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(screen.navigations.at(-1)).toEqual({
+      patch: { atSeq: started.runSeq },
+      options: { replace: true },
+    });
+
+    await screen.press('Pause replay');
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.navigations).toHaveLength(2);
+
+    await screen.press('Play replay');
+    await screen.press('Next step');
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.navigations).toHaveLength(3);
+    expect(screen.point()?.querySelector('[aria-label="Play replay"]')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('finishes at the prefix captured when playback started even when more events arrive', async () => {
+  const { runId, records, second } = await recorded();
+  const recordedEnd = second.seq - 1;
+  const screen = await mount(runId, records.slice(0, recordedEnd), { atSeq: recordedEnd - 1 });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await screen.press('Play replay');
+    await screen.feed(records);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(screen.navigations).toEqual([
+      { patch: { atSeq: recordedEnd }, options: { replace: true } },
+    ]);
+    expect(screen.point()?.querySelector('[aria-label="Play replay"]')).not.toBeNull();
+    expect(screen.card(second.id)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(screen.navigations).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('a past step offers no command of its own, and what waits now can still be answered', async () => {

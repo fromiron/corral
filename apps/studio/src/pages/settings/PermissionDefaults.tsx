@@ -10,7 +10,7 @@ import { Check, CircleHelp, ListChecks, Pencil, Shield, Terminal } from '@corral
 import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { hasTrustedCheck } from '../../workbench/PermissionModePicker.tsx';
+import { hasUsableCheck } from '../../workbench/PermissionModePicker.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { usePermissionSetting } from '../../workbench/usePermissionSetting.ts';
 
@@ -93,8 +93,8 @@ function Defaults({ projectId }: { projectId?: string }) {
     projectId ? { kind: 'project', projectId } : { kind: 'personal' },
   );
   const { harnesses } = useServices();
-  const checks = useReading(`trusted-checks:${projectId ?? ''}`, '', async () =>
-    projectId && harnesses ? hasTrustedCheck(harnesses, projectId) : true,
+  const checks = useReading(`usable-checks:${projectId ?? ''}`, '', async () =>
+    projectId && harnesses ? hasUsableCheck(harnesses, projectId) : true,
   );
   const unchecked = checks.state === 'ready' && !checks.value;
   const [pending, setPending] = useState<string | null>(null);

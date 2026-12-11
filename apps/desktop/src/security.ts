@@ -216,8 +216,7 @@ export function notificationTarget(value: unknown): {
   if (Object.hasOwn(value, 'terminalId')) return null;
   if ((kind === 'decision' || kind === 'completion') && identifier(runId))
     return { kind, sessionId, runId };
-  if ((kind === 'queued' || kind === 'uncertain_write') && runId === null)
-    return { kind, sessionId, runId };
+  if (kind === 'uncertain_write' && runId === null) return { kind, sessionId, runId };
   return null;
 }
 

@@ -37,7 +37,6 @@ it.skipIf(process.platform !== 'linux')(
     let closeStream = () => {};
     try {
       await service.bind('default', original);
-      await service.configure('default', { trusted: true });
       await service.createWorktree('session', 'default');
       const document = await service.readDocument('session', 'a.txt');
       const create = {

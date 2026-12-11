@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { attemptCost } from '../src/run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../src/run/cost.ts';
 import { projectionWith } from '../src/stories/fixtures.tsx';
 
@@ -87,6 +88,25 @@ describe('estimateRunCost', () => {
       subscriptionCalls: 1,
       simulated: true,
     });
+  });
+
+  it.each([
+    ['missing profile', {}],
+    ['placeholder profile', { external: snapshot('external', 'mock') }],
+  ])('leaves the cost of a live ACP turn with %s unknown', (_, modelProfiles) => {
+    const p = projectionWith({
+      mode: 'live',
+      modelProfiles,
+      modelCalls: {
+        c: call('c', 'external', null, {
+          inputTokens: 100,
+          outputTokens: 20,
+          cachedInputTokens: null,
+        }),
+      },
+    });
+    expect(attemptCost(p, prices)).toEqual({ basis: 'unknown', usd: null });
+    expect(estimateRunCost(p, prices)).toMatchObject({ unknownCalls: 1, simulated: false });
   });
 });
 

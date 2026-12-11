@@ -11,7 +11,9 @@ import {
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
+  ReportClaimsArgs,
   ResourcePath,
+  RunCommandArgs,
   type RunEvent,
   type RunLimits,
   TERMINAL_EXECUTION_STATUSES,
@@ -76,6 +78,7 @@ export interface ToolGateView extends ModelGateView {
   pendingChildContinuation?: boolean;
   /** the Coordinator itself publishes a plain-text answer for this execution. */
   hostAnswer?: boolean;
+  externalClaims?: boolean;
   harnessRead?: boolean;
   descriptor?: import('@corral/contracts').ToolDescriptor;
   proposal: ToolProposal;
@@ -279,6 +282,17 @@ const roleAllowlist: Gate<ToolGateView> = {
       ? ADVISOR_COLLABORATION_TOOLS
       : input.role.allowedCollaborationTools;
     const allow: GateDecision = { kind: 'allow' };
+    if (proposal.name === 'report_claims') {
+      if (
+        input.meeting ||
+        (input.role.externalAgentId && !view.externalClaims) ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('claim reporting is unavailable for this execution');
+      return ReportClaimsArgs.safeParse(args).success
+        ? allow
+        : refuse('SCHEMA_INVALID', 'invalid claim report');
+    }
     if (
       (proposal.name === 'spawn_subagents' && args.mode === 'items') ||
       (input.item && ['spawn_subagents', 'ask'].includes(proposal.name))
@@ -332,7 +346,7 @@ const roleAllowlist: Gate<ToolGateView> = {
     // publishing a final reply is the Coordinator's act, not a tool the work style offers.
     const hostPublishes =
       view.hostAnswer === true &&
-      input.role.answer === 'final_reply' &&
+      (input.role.answer === 'final_reply' || Boolean(input.role.externalAgentId)) &&
       (proposal.name === 'write_artifact' || proposal.name === 'submit_result');
     // An advisor starts without its role's work style; none of it applies.
     const harness = advisor ? undefined : input.harness;
@@ -355,9 +369,13 @@ const roleAllowlist: Gate<ToolGateView> = {
         input.taskBrief?.taskScope === 'review_only'
       )
         return denied('role may not launch trusted worktree commands');
-      return CommandProposalArgs.safeParse(args).success
-        ? allow
-        : refuse('SCHEMA_INVALID', 'invalid worktree command');
+      if (CommandProposalArgs.safeParse(args).success) return allow;
+      return refuse(
+        'SCHEMA_INVALID',
+        RunCommandArgs.safeParse(args).success
+          ? 'renewSecretEnvVars may only name variables also listed in requiredSecretEnvVars'
+          : 'invalid worktree command',
+      );
     }
     if (['preview_file', 'preview_app', 'preview_action'].includes(proposal.name)) {
       if (
@@ -538,8 +556,6 @@ const roleAllowlist: Gate<ToolGateView> = {
           ? allow
           : refuse('SCHEMA_INVALID', 'invalid user questions');
       case 'write_artifact': {
-        // A final-reply role's answer is published by the Coordinator, never by the model.
-        const hostPublishes = view.hostAnswer === true && input.role.answer === 'final_reply';
         if (!input.role.allowedWorkTools.includes('write_artifact') && !hostPublishes) {
           return denied('role may not write artifacts');
         }
@@ -548,10 +564,7 @@ const roleAllowlist: Gate<ToolGateView> = {
           : refuse('SCHEMA_INVALID', 'text must be a string');
       }
       case 'submit_result': {
-        if (
-          !input.role.allowedCollaborationTools.includes('submit_result') &&
-          !(view.hostAnswer === true && input.role.answer === 'final_reply')
-        ) {
+        if (!input.role.allowedCollaborationTools.includes('submit_result') && !hostPublishes) {
           return denied('role may not submit results');
         }
         if (view.pendingChildContinuation)

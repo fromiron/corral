@@ -38,12 +38,12 @@ import {
 // it, the answer goes, and the run works on to its end. A draft typed before the approval is in
 // the request box all along. No item or session row already on screen moves, the input line does
 // not move, and no target's state name is on screen twice.
-// Held responses as in pending-tray.spec.ts; the working copy and the trusted folder as there.
+// Held responses as in pending-tray.spec.ts; the working copy and the linked folder as there.
 
 const SCENE = 'awaiting';
 const DRAFT = 'A draft kept while the run waits';
 
-/** A conversation in a linked, trusted Git folder with its working copy, so a command asks. */
+/** A conversation in a linked Git folder with its working copy, so a command asks. */
 async function commandSession(page: Page, corral: Harness) {
   const original = mkdtempSync(join(tmpdir(), 'corral-awaiting-'));
   const git = (...args: string[]) =>
@@ -56,9 +56,6 @@ async function commandSession(page: Page, corral: Harness) {
   const folder = await openFolderSettings(page);
   await folder.getByLabel('Path on this computer').fill(original);
   await folder.getByRole('button', { name: 'Link folder' }).click();
-  const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-  await trust.click();
-  await expect(trust).toBeChecked();
   await closeSettings(page);
   await newConversation(page);
   const sessionId = new URL(page.url()).pathname.split('/')[2] as string;

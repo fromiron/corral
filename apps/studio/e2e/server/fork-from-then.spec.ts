@@ -36,7 +36,6 @@ test('a step and a request run again with the files from then in branch conversa
           return response.json();
         };
         await call('PUT', '/projects/default/workspace', { path: source });
-        await call('PATCH', '/projects/default/workspace', { trusted: true });
         const saved = await call('POST', '/corrals', { definition });
         const { session } = await call('POST', '/sessions', {
           projectId: 'default',
@@ -65,6 +64,8 @@ test('a step and a request run again with the files from then in branch conversa
     appendFileSync(join(copyOf(started.sessionId), 'notes.md'), 'edited after the run\n');
 
     await corral.open(`/runs/${started.runId}`);
+    await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+    await page.getByRole('tab', { name: 'Workflow', exact: true }).click();
     await expect(page.getByTestId('run-work-flow')).toBeVisible();
     await page
       .getByTestId('run-monitor')
@@ -92,7 +93,11 @@ test('a step and a request run again with the files from then in branch conversa
     );
 
     await origin.getByRole('link', { name: 'Compare with the original', exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/compare\\?a=${started.runId}&b=${forked}`));
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === '/compare' &&
+        url.searchParams.get('runs') === `${started.runId},${forked}`,
+    );
     await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'View changes', exact: true })).toHaveCount(2);
 
@@ -114,11 +119,13 @@ test('a step and a request run again with the files from then in branch conversa
       if (!response.ok) throw new Error(`entry: ${response.status}`);
     }, started);
     await corral.open(`/sessions/${started.sessionId}`);
-    const again = page
+    const message = page
       .getByTestId('chat-timeline')
-      .getByRole('button', { name: 'Run this request again' })
+      .getByRole('article')
+      .filter({ hasText: 'Summarize the notes.' })
       .first();
-    await again.hover({ force: true });
+    const again = message.getByRole('button', { name: 'Run this request again' });
+    await message.getByText('Summarize the notes.', { exact: true }).hover();
     await again.click();
     await page.getByRole('menuitem', { name: /^With the files from then/ }).click();
     await expect

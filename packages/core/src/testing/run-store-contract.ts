@@ -98,6 +98,37 @@ export function describeRunStoreContract(
       expect(() => store.putArtifactText(run.runId, 'artv_final', 'late')).toThrow();
     });
 
+    it('lists tool-result and context bodies with their UTF-8 sizes and remembers what settlement kept', () => {
+      const store = makeStore();
+      const run = newRun();
+      const other = newRun('run_store_2');
+      store.insertRun(run);
+      store.insertRun(other);
+      store.putArtifactText(run.runId, 'result_call_1', 'é');
+      store.putArtifactText(run.runId, 'ctx_abc', '{"a":1}');
+      store.putArtifactText(run.runId, 'runtime_cp_1', 'state');
+      store.putArtifactText(run.runId, 'manifest_cp_1', 'm');
+      store.putArtifactText(run.runId, 'response_call_1', 'answer');
+      store.putArtifactText(run.runId, 'resultant', 'not a tool result');
+      store.putArtifactText(other.runId, 'result_call_2', 'other run');
+      const listed = (runId: string) =>
+        [...store.listTierBBodies(runId)].sort((a, b) => a.id.localeCompare(b.id));
+      expect(listed(run.runId)).toEqual([
+        { id: 'ctx_abc', bytes: 7 },
+        { id: 'manifest_cp_1', bytes: 1 },
+        { id: 'result_call_1', bytes: 2 },
+        { id: 'runtime_cp_1', bytes: 5 },
+      ]);
+      expect(store.retainedArtifactBodies(run.runId)).toBeNull();
+      store.retainArtifactBodies(run.runId, ['response_call_1', 'ctx_abc']);
+      expect([...(store.retainedArtifactBodies(run.runId) ?? [])].sort()).toEqual([
+        'ctx_abc',
+        'response_call_1',
+      ]);
+      expect(listed(run.runId)).toEqual([{ id: 'ctx_abc', bytes: 7 }]);
+      expect(listed(other.runId)).toEqual([{ id: 'result_call_2', bytes: 9 }]);
+    });
+
     it('keeps nothing from a transaction that throws', () => {
       const store = makeStore();
       const run = newRun();

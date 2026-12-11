@@ -9,7 +9,7 @@ import { lastRunSucceeded } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
-test('registers and selects a language server, runs an SDK query under the content review and can revoke its launch trust', async ({
+test('registers and selects a language server and runs an SDK query under the content review', async ({
   page,
   corral,
 }) => {
@@ -38,8 +38,6 @@ test('registers and selects a language server, runs an SDK query under the conte
     writeFileSync(join(source, 'main.ts'), 'const n = 1;\n');
     git('add', '.');
     git('commit', '-qm', 'fixture');
-    // Set up from a page that does not read the folder's shared config: between linking and
-    // trusting, that read is refused.
     await corral.open('/settings/harness?projectId=default');
     await page.evaluate(async (source) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
@@ -53,7 +51,6 @@ test('registers and selects a language server, runs an SDK query under the conte
         return r.json();
       };
       await call('/projects/default/workspace', { path: source }, 'PUT');
-      await call('/projects/default/workspace', { trusted: true }, 'PATCH');
     }, source);
     await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
     await page.getByRole('button', { name: 'Add language server', exact: true }).click();
@@ -136,9 +133,7 @@ test('registers and selects a language server, runs an SDK query under the conte
     await expect(lastRunSucceeded(page)).toBeVisible();
     await page.goto(`${corral.server.url}/settings?section=workspace&projectId=default`);
     await page.getByRole('button', { name: 'Fixture server typescript', exact: true }).click();
-    await expect(
-      page.getByRole('button', { name: 'Revoke launch trust', exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText(/^SHA-256 [0-9a-f]{64}$/)).toBeVisible({ timeout: 10_000 });
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(source, { recursive: true, force: true });

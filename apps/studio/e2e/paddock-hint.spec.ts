@@ -76,10 +76,9 @@ test('the Changes pane explains the worktree after its title, with and without o
   await explainsAfter(page, empty);
   expect(await icons(page)).toEqual({ paddock: 1 });
 
-  // A trusted example folder, then a worktree made from the pane.
+  // A linked example folder, then a worktree made from the pane.
   const dialog = await openSettings(page, 'Folders & tools');
   await dialog.getByRole('button', { name: en.Files.linkExample, exact: true }).click();
-  await dialog.getByRole('switch', { name: en.Files.trust, exact: true }).click();
   await dialog.getByRole('button', { name: 'Close settings', exact: true }).click();
   await page.getByRole('button', { name: /^Make a worktree from / }).click();
   await openChangesView(page, 'Git');

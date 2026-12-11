@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -87,6 +87,7 @@ const entry = {
   no: 2,
   open: false,
   directives: [{ directiveId: 'dir_1', text: 'Shorter.', origin: 'user' as const }],
+  checkpointId: null,
 };
 
 function show(value: RequestInputs | undefined, read = vi.fn(async () => BODY)) {
@@ -160,5 +161,83 @@ describe('RequestLine', () => {
     show(undefined);
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.getByText('Request 2')).toBeVisible();
+  });
+});
+
+const assembled = (messages: Record<string, unknown>[]) => messages;
+
+function actions(
+  props: Partial<Parameters<typeof RequestLine>[0]>,
+  checkpointId: string | null,
+  value: RequestInputs | undefined = undefined,
+) {
+  render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <RequestLine entry={{ ...entry, checkpointId }} inputs={value} projection={null} {...props} />
+    </IntlProvider>,
+  );
+}
+
+describe('RequestLine actions', () => {
+  it('opens the context assembled for the request and its point in the run from beside the line', async () => {
+    const user = userEvent.setup();
+    const readContext = vi.fn(async () =>
+      assembled([
+        { role: 'user', content: 'Summarize the notes.' },
+        {
+          role: 'assistant',
+          content: [
+            { type: 'thinking', thinking: 'The notes come first.' },
+            { type: 'text', text: 'Reading them.' },
+            {
+              type: 'toolCall',
+              id: 'call_read',
+              name: 'read_file',
+              arguments: { path: 'notes.md' },
+            },
+          ],
+        },
+        {
+          role: 'toolResult',
+          toolCallId: 'call_read',
+          toolName: 'read_file',
+          content: [{ type: 'text', text: 'The notes, in full.' }],
+          isError: false,
+        },
+      ]),
+    );
+    const onTimePoint = vi.fn();
+    actions({ readContext, onTimePoint }, 'checkpoint_2', inputs(BODY_HASH));
+    expect(readContext).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Assembled context' }));
+    expect(readContext).toHaveBeenCalledWith('checkpoint_2');
+    const context = await screen.findByRole('region', { name: 'Assembled context' });
+    await waitFor(() => expect(within(context).getByText('Summarize the notes.')).toBeVisible());
+    expect(within(context).getByText('The notes come first.')).toBeVisible();
+    expect(within(context).getByText('Reading them.')).toBeVisible();
+    expect(within(context).getByText('read_file')).toBeVisible();
+    expect(within(context).getByText('The notes, in full.')).toBeVisible();
+    expect(screen.queryByText('Instructions')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'This point' }));
+    expect(onTimePoint).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no assembled context without a checkpoint before the request, even on a line without a record', () => {
+    actions({ readContext: vi.fn(), onTimePoint: vi.fn() }, null);
+    expect(screen.queryByRole('button', { name: 'Assembled context' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'This point' })).toBeVisible();
+  });
+
+  it('says when the storage limit released the context, and when its text is no longer kept', async () => {
+    const user = userEvent.setup();
+    const readContext = vi.fn(async () => null);
+    actions({ readContext, releasedAt: '2026-12-01T09:00:00Z' }, 'checkpoint_2');
+    expect(screen.getByText('Released at the storage limit · Dec 1, 2026')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Assembled context' })).toBeNull();
+    expect(readContext).not.toHaveBeenCalled();
+    cleanup();
+    actions({ readContext }, 'checkpoint_2');
+    await user.click(screen.getByRole('button', { name: 'Assembled context' }));
+    await waitFor(() => expect(screen.getByText('This text is no longer kept.')).toBeVisible());
   });
 });

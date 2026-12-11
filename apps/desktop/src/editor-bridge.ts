@@ -9,7 +9,6 @@ export const EDITOR_NAMES = {
 export type EditorId = keyof typeof EDITOR_NAMES;
 
 export type EditorLaunchFailure =
-  | 'untrusted_project'
   | 'worktree_missing'
   | 'generation_mismatch'
   | 'editor_unavailable'

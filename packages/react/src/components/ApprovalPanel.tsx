@@ -740,14 +740,7 @@ export function ApprovalPanel({
             )}
             <div className={compact ? 'flex min-w-0 flex-col gap-2 px-3 pb-2' : requestCard.body}>
               {approval.tool?.purpose === 'tool' ? (
-                <>
-                  <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
-                  {approval.tool.restorePointUnavailable ? (
-                    <p data-no-restore-point="" className="text-warning">
-                      {t(`noRestorePoint.${approval.tool.restorePointUnavailable}`)}
-                    </p>
-                  ) : null}
-                </>
+                <PermissionDetails plan={toolPlans[approval.tool.bodyRef]} />
               ) : approval.tool ? (
                 <div className="flex min-w-0 flex-col gap-1">
                   {checkPlans[approval.tool.bodyRef] ? (

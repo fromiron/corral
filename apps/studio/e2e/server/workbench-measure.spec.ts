@@ -88,7 +88,6 @@ test('[§11] workbench timings and accessibility on a fixed workload', async ({ 
 
     await corral.open('/');
     await api(page, '/projects/default/workspace', 'PUT', { path: original });
-    await api(page, '/projects/default/workspace', 'PATCH', { trusted: true });
     const a = await api(page, '/sessions', 'POST', { projectId: 'default', title: 'Session A' });
     await api(page, '/sessions', 'POST', { projectId: 'default', title: 'Session B' });
     const sessionA = a.session.sessionId as string;

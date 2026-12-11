@@ -258,3 +258,99 @@ it('says the named skills were not checked when the skill library cannot be read
   expect(text).toContain('Skills not checked, not attached: break-it, ghost');
   expect(text).not.toContain('Skills: break-it');
 });
+
+// The import shows what it maps; adding the agent waits on no box ticked to say it was read.
+it('adds the agent once its mapping is complete, with the mapping still on screen and nothing to tick', async () => {
+  fixture.services = { harnesses: null };
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  disposals.push(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const editor = createEditorStore(draftFromDefinition(definition));
+  const onClose = vi.fn();
+  const profiles = [
+    {
+      profileId: 'connected',
+      source: 'connection' as const,
+      provider: 'openai',
+      providerName: 'OpenAI',
+      modelId: 'gpt-6',
+      modelName: 'GPT-6',
+      label: 'OpenAI · GPT-6',
+      available: true,
+    },
+  ];
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <MarkdownAgentImport
+          editor={editor}
+          profiles={profiles}
+          projectId="project"
+          open
+          onClose={onClose}
+          finalFocus={createRef()}
+        />
+      </IntlProvider>,
+    ),
+  );
+  const textarea = document.querySelector('textarea');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      textarea,
+      '---\nname: explorer\ndescription: Inspect source\ntools: [ask_user]\n---\nReport.',
+    );
+    textarea?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () =>
+    document.querySelector<HTMLElement>('[role="combobox"][aria-label="Parent agent"]')?.click(),
+  );
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  const parent = [
+    ...([...document.querySelectorAll('[data-slot="select-popup"]')]
+      .at(-1)
+      ?.querySelectorAll<HTMLElement>('[role="option"]') ?? []),
+  ].find((option) => option.textContent === 'Parent');
+  await act(async () => parent?.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 300)));
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-slot="model-picker-trigger"][aria-label^="Connected model profile"]',
+      )
+      ?.click(),
+  );
+  const model = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (option) => option.getAttribute('aria-label') === 'GPT-6',
+  );
+  await act(async () => model?.click());
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain('Delegation and parent questions will be allowed');
+  expect(dialog?.querySelector('[role="checkbox"], input[type="checkbox"]')).toBeNull();
+  const add = [...(dialog?.querySelectorAll('button') ?? [])].find(
+    (button) => button.textContent === 'Add to Crew',
+  );
+  expect(add?.disabled).toBe(false);
+  await act(async () => add?.click());
+  expect(editor.getState().draft.definition.nodes.some((node) => node.label === 'explorer')).toBe(
+    true,
+  );
+  expect(onClose).toHaveBeenCalled();
+});

@@ -3,7 +3,8 @@ import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { useAgentName } from '../run/advisor.ts';
-import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
+import type { ModelPrices } from '../run/cost.ts';
+import { useRunCostText } from '../run/cost-text.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { usageByAgent } from '../run/usage-by-agent.ts';
@@ -45,6 +46,7 @@ export function UsageInspector({
   const definition = useStore(session, (s) => s.definition);
   // A conversation's own Outrider is named by the one word, never by its stored name.
   const nameOf = useAgentName(definition);
+  const costText = useRunCostText();
   if (!projection || !definition) return null;
   const totals = usageTotals(projection);
   // Read as the Overview's usage detail reads it (chat-widgets-contract.md).
@@ -57,27 +59,6 @@ export function UsageInspector({
       minimumFractionDigits: 2,
       maximumFractionDigits: 6,
     });
-  // Roadmap 15: list prices for API-key calls; a subscription or unknown usage is said so.
-  const costText = () => {
-    if (!prices) return '';
-    const estimate = estimateRunCost(projection, prices);
-    const parts: string[] = [];
-    if (estimate.pricedCalls > 0) {
-      parts.push(
-        t('costEstimate', {
-          usd: format.number(estimate.usd, {
-            style: 'currency',
-            currency: 'USD',
-            maximumFractionDigits: estimate.usd < 1 ? 4 : 2,
-          }),
-        }),
-      );
-    }
-    if (estimate.subscriptionCalls > 0) parts.push(t('costSubscription'));
-    if (estimate.unknownCalls > 0) parts.push(t('costUnknown', { count: estimate.unknownCalls }));
-    if (parts.length === 0) parts.push(estimate.simulated ? t('costSimulated') : t('costNone'));
-    return parts.join(' · ');
-  };
   const roleOf = (executionId: string) => {
     const nodeId = projection.executions[executionId]?.nodeId;
     return nodeId && definition.nodes.some((node) => node.id === nodeId)
@@ -173,7 +154,7 @@ export function UsageInspector({
         ) : null}
         {prices ? (
           <p data-testid="cost-estimate" className="text-muted-foreground">
-            {costText()}
+            {costText(projection, prices)}
           </p>
         ) : null}
         {agents.length ? (

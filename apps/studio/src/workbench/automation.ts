@@ -1,9 +1,9 @@
 import { ApiError, type ProjectAutomationApi } from '@corral/client';
-import type { ExternalAgent, ExternalAgentList, SharedConfigStatus } from '@corral/contracts';
+import type { ExternalAgentList, SharedConfigStatus } from '@corral/contracts';
 import type { TrustState } from '@corral/react/components';
 import { useServices } from '../services.tsx';
 import { type Read, useReading } from './reading.ts';
-import { useSharedConfigVersion } from './workspaceEvents.ts';
+import { useExternalAgentsVersion, useSharedConfigVersion } from './workspaceEvents.ts';
 
 export type ProjectAutomationClient = Pick<
   ProjectAutomationApi,
@@ -22,9 +22,15 @@ export type ProjectAutomationClient = Pick<
   | 'externalAgents'
   | 'registerExternalAgent'
   | 'updateExternalAgent'
+  | 'configureExternalAgent'
+  | 'externalAgentRegistry'
+  | 'installExternalAgent'
   | 'removeExternalAgent'
   | 'checkExternalAgent'
+  | 'loginExternalAgent'
   | 'discoverExternalAgentCatalog'
+  | 'prBody'
+  | 'savePrBody'
   | 'prImages'
   | 'savePrImages'
   | 'checkPrImages'
@@ -51,30 +57,12 @@ export function useSharedConfig(projectId: string, version: string): Read<Shared
   );
 }
 
-export function useExternalAgents(version = ''): Read<ExternalAgentList> {
+export function useExternalAgents(): Read<ExternalAgentList> {
   const { automation } = useServices();
-  return useReading('external-agents', version, () =>
+  const saved = useExternalAgentsVersion();
+  return useReading('external-agents', String(saved), () =>
     automation ? automation.externalAgents() : Promise.resolve({ agents: [], presets: [] }),
   );
-}
-
-export type RunnerCause = 'notChecked' | 'notFound' | 'handshake' | 'version' | 'isolation';
-
-export function runnerCause(agent: Pick<ExternalAgent, 'probeState'>): RunnerCause | null {
-  switch (agent.probeState) {
-    case 'ready':
-      return null;
-    case 'not_checked':
-      return 'notChecked';
-    case 'not_found':
-      return 'notFound';
-    case 'handshake_failed':
-      return 'handshake';
-    case 'unsupported_version':
-      return 'version';
-    case 'isolation_unavailable':
-      return 'isolation';
-  }
 }
 
 export const ABSENT: SharedConfigStatus = {

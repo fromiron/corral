@@ -99,7 +99,6 @@ async function setup(
     ...(lsp ? { lsp } : {}),
   });
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   await service.createWorktree('session_1', 'default');
   const call = (
     name:
@@ -131,6 +130,67 @@ function reviewLocalCheck(service: WorkspaceService) {
   const scope = service.sharedConfig.projectScope('default')!;
   service.sharedConfig.trustScope(scope, service.sharedConfig.view(scope).diskHash!);
 }
+
+it('a newly linked folder takes saved checks, a worktree and a check run with no trust step', async () => {
+  const original = temp();
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: original });
+  git('init', '-q');
+  writeFileSync(join(original, 'a.txt'), 'one\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'first');
+  const db = openDatabase(':memory:');
+  db.prepare(
+    "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_1', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+  ).run();
+  db.prepare(
+    `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+       projection_json, started_at, project_id, session_id)
+     VALUES ('run_1', 'c', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
+  ).run();
+  const service = new WorkspaceService({
+    db,
+    clock: new FakeClock(),
+    worktreeRoot: join(temp(), 'worktrees'),
+    forbidden: [],
+  });
+  try {
+    await service.bind('default', original);
+    expect(service.sharedConfig.projectScope('default')).not.toBeNull();
+    await service.configure('default', {
+      verifyCommands: [
+        { id: 'ok', name: 'OK', argv: [process.execPath, '--version'], timeoutMs: 10000 },
+      ],
+    });
+    await service.createWorktree('session_1', 'default');
+    const config = service.projectTools.latest('default');
+    if (!config) throw new Error('missing config');
+    const context = {
+      runId: 'run_1',
+      executionId: 'exec_1',
+      attemptNo: 1,
+      effectId: 'effect_saved',
+      selection: {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: ['ok'],
+        lspServerIds: [],
+      },
+      commandId: 'ok',
+    };
+    const cancellation = { aborted: false, onCancel: () => () => {} };
+    const plan = await service.planCheck(context, cancellation);
+    expect(plan).not.toHaveProperty('trusted');
+    expect(await service.runCheck(context, plan, null, cancellation)).toMatchObject({
+      state: 'completed',
+      verdict: 'pass',
+    });
+  } finally {
+    await service.dispose();
+    db.close();
+  }
+}, 60_000);
 
 describe('repository execution trust', () => {
   const check: RegisteredCheck = {
@@ -196,7 +256,7 @@ describe('repository execution trust', () => {
     const s = await fixture();
     let detach = () => {};
     try {
-      if (ask) expect((await s.service.planCheck(s.input, cancel)).trusted).toBe(true);
+      if (ask) expect((await s.service.planCheck(s.input, cancel)).contentReview).toBeDefined();
       s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
       const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
       const profile = harnesses.saveProfile('reviewer', 0, {
@@ -350,36 +410,53 @@ describe('repository execution trust', () => {
     }
   });
 
-  it('requires a new content review before a manual check can run a changed declaration', async () => {
-    const spawned = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
+  it('a person runs a check whose script changed after review without asking and keeps its digest and script diff', async () => {
     const s = await fixture();
-    spawned.mockClear();
     try {
-      const oldHash = s.review().diskHash!;
-      const next = { ...check, argv: ['node', 'greeting.cjs', 'second'] };
-      writeCheck(s.original, next);
-      writeCheck(s.copy, next);
-      expect(s.review()).toMatchObject({
-        state: 'changed',
-        items: [{ definition: next }],
-        trustedItems: [{ definition: check }],
-      });
-      expect(() => s.shared.trust('default', s.original, oldHash)).toThrow(/changed/i);
-      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
-      expect(spawned).not.toHaveBeenCalled();
-      s.accept();
+      writeFileSync(join(s.copy, 'greeting.cjs'), "console.log('changed script');\n");
       expect(await s.manual()).toMatchObject({
         verdict: 'pass',
-        output: { text: expect.stringContaining('second') },
+        output: { text: expect.stringContaining('changed script') },
       });
+      const record = (await s.service.sessionReview('session_1')).executions![0]!.executionTrust;
+      expect(record).toMatchObject({
+        source: 'repository',
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        previousDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        reviewedCommand: check.argv,
+        launchedCommand: check.argv,
+        changedInputs: [
+          {
+            path: 'greeting.cjs',
+            previousHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+            currentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+          },
+        ],
+      });
+      expect(record.digest).not.toBe(record.previousDigest);
+      const [changed] = record.changedInputs!;
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await s.service.sessionReview('session_1')).executions![0]!.executionTrust
+              .changedInputs,
+          ).toEqual([
+            {
+              path: 'greeting.cjs',
+              previousHash: changed!.previousHash,
+              currentHash: changed!.currentHash,
+              diff: "--- a/greeting.cjs\n+++ b/greeting.cjs\n@@ -1 +1 @@\n-console.log(process.argv[2]);\n+console.log('changed script');\n",
+            },
+          ]),
+        { timeout: 10_000 },
+      );
     } finally {
-      spawned.mockRestore();
       await s.service.dispose();
       s.db.close();
     }
   });
 
-  it('a one-call approval cannot run a repository entry the agent edited after review', async () => {
+  it('an agent check of a repository entry the agent edited after review is skipped at once as skipped_untrusted', async () => {
     const spawned = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
     const s = await fixture();
     spawned.mockClear();
@@ -394,7 +471,7 @@ describe('repository execution trust', () => {
       expect(spawned).not.toHaveBeenCalled();
       const receipt = (await s.service.sessionReview('session_1')).executions![0]!.executionTrust;
       expect(receipt).toMatchObject({
-        outcome: 'blocked',
+        outcome: 'skipped_untrusted',
         changedInputs: [
           {
             path: 'greeting.cjs',
@@ -407,6 +484,20 @@ describe('repository execution trust', () => {
         reviewedCommand: check.argv,
         previousDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
       });
+      await vi.waitFor(
+        async () =>
+          expect(
+            (await s.service.sessionReview('session_1')).executions![0]!.executionTrust
+              .changedInputs,
+          ).toMatchObject([
+            {
+              diff: expect.stringContaining(
+                "\n-console.log(process.argv[2]);\n+console.log('edited');\n",
+              ),
+            },
+          ]),
+        { timeout: 10_000 },
+      );
       expect((await s.call('read_file', { path: 'greeting.cjs' })).text).toContain('edited');
     } finally {
       spawned.mockRestore();
@@ -415,7 +506,7 @@ describe('repository execution trust', () => {
     }
   });
 
-  it('counts content reviews for agent edits and branch changes at registered use', async () => {
+  it('a person check never asks after agent edits or branch changes', async () => {
     const s = await fixture();
     try {
       const run = async () => {
@@ -437,7 +528,7 @@ describe('repository execution trust', () => {
       expect(await run()).toBe(0);
       await s.call('read_file', { path: 'greeting.cjs' });
       await s.call('write_file', { path: 'greeting.cjs', text: "console.log('agent entry');\n" });
-      expect([await run(), await run()]).toEqual([1, 0]);
+      expect([await run(), await run()]).toEqual([0, 0]);
       const git = (...args: string[]) =>
         execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], {
           cwd: s.copy,
@@ -450,14 +541,14 @@ describe('repository execution trust', () => {
       git('switch', '-q', 'agent-change');
       expect(await run()).toBe(0);
       git('switch', '-q', 'topic');
-      expect([await run(), await run()]).toEqual([1, 0]);
+      expect([await run(), await run()]).toEqual([0, 0]);
     } finally {
       await s.service.dispose();
       s.db.close();
     }
   });
 
-  it('records cancellation while a registered check waits for content review before spawn', async () => {
+  it('an agent check of unaccepted dynamic repository content is skipped at once and the run goes on', async () => {
     const s = await fixture();
     const spawn = vi.spyOn(ownedProcesses, 'spawnOwnedProcess');
     const store = new SqliteRunStore(s.db);
@@ -466,7 +557,6 @@ describe('repository execution trust', () => {
       const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
       writeCheck(s.original, command);
       writeCheck(s.copy, command);
-      s.accept();
       s.db.prepare("DELETE FROM runs WHERE id='run_1'").run();
       const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock });
       const profile = harnesses.saveProfile('checks', 0, {
@@ -511,30 +601,25 @@ describe('repository execution trust', () => {
       });
       if (!started.runId) throw new Error(started.receipt.error?.message);
       const runId = started.runId;
-      await vi.waitFor(
-        async () =>
-          expect((await s.service.sessionReview('session_1')).pendingLaunches).toHaveLength(1),
-        { timeout: 10_000 },
-      );
-      expect(
-        coordinator.submit({
-          schemaVersion: '0.1',
-          commandId: 'cancel_review',
-          runId,
-          type: 'cancel',
-          payload: { scope: { kind: 'run' }, reason: 'stop' },
-        }).status,
-      ).toBe('accepted');
+      await vi.waitFor(() => expect(result).toBeDefined(), { timeout: 10_000 });
+      expect(result).toMatchObject({ ok: false, error: { code: 'REPOSITORY_TRUST_REQUIRED' } });
       await waitForProjection(transport, runId, (p) => TERMINAL_RUN_STATUSES.has(p.status));
       const facts = store
         .readEvents(runId, 0)
         .filter((e) => 'toolCallId' in e.payload && e.payload.toolCallId === result?.toolCallId);
-      expect(facts.filter((e) => e.type === 'tool.started')).toHaveLength(1);
-      expect(facts.filter((e) => e.type === 'tool.authorized')).toHaveLength(0);
+      expect(
+        facts.flatMap((e) =>
+          e.type === 'tool.finished'
+            ? [[e.payload.error, e.payload.errorCode]]
+            : e.type === 'tool.blocked'
+              ? [[e.payload.reason, e.payload.errorCode]]
+              : [],
+        ),
+      ).toEqual([['skipped_untrusted', 'REPOSITORY_TRUST_REQUIRED']]);
       expect(spawn).not.toHaveBeenCalled();
-      expect(facts.filter((e) => e.type === 'tool.finished').map((e) => e.payload)).toMatchObject([
-        { error: 'tool_cancelled', errorCode: 'TARGET_TERMINAL', resultRef: null },
-      ]);
+      expect(
+        (await s.service.sessionReview('session_1')).executions![0]!.executionTrust,
+      ).toMatchObject({ outcome: 'skipped_untrusted', launchedCommand: null });
     } finally {
       spawn.mockRestore();
       await s.service.dispose();
@@ -542,73 +627,11 @@ describe('repository execution trust', () => {
     }
   });
 
-  it('an ended agent attempt cannot accept or dispatch a late pending content review', async () => {
-    const s = await fixture();
-    try {
-      const command = { ...check, argv: ['sh', '-c', 'sh "$1"', 'entry', 'hello.sh'] };
-      writeCheck(s.original, command);
-      writeCheck(s.copy, command);
-      s.accept();
-      const config = s.service.projectTools.latest('default')!;
-      const input = {
-        ...s.input,
-        selection: { ...s.input.selection, hash: config.hash, revision: config.revision },
-      };
-      const owner = (n: number) =>
-        s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
-          JSON.stringify({
-            executions: { exec_1: { status: 'active', attemptNo: n, taskId: 'task' } },
-            tasks: { task: { activeExecutionId: 'exec_1' } },
-          }),
-        );
-      owner(1);
-      const controller = new AbortController();
-      const planning = s.service.planCheck(input, {
-        get aborted() {
-          return controller.signal.aborted;
-        },
-        onCancel(f) {
-          controller.signal.addEventListener('abort', f);
-          return () => controller.signal.removeEventListener('abort', f);
-        },
-      });
-      const outcome = planning.then(
-        () => null,
-        (e) => e,
-      );
-      try {
-        const request = await vi.waitFor(async () => {
-          const view = await s.service.sessionReview('session_1');
-          expect(view.pendingLaunches?.length).toBe(1);
-          return view;
-        });
-        owner(2);
-        await expect(
-          s.service.sessionReview('session_1', {
-            expectedHash: request.diskHash!,
-            reviewRef: request.pendingLaunches![0]!.reviewRef,
-          }),
-        ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
-        expect(await outcome).toMatchObject({ code: 'REVISION_CONFLICT' });
-        expect(s.service.verifications('session_1', null)).toHaveLength(0);
-      } finally {
-        controller.abort();
-        await outcome;
-      }
-    } finally {
-      await s.service.dispose();
-      s.db.close();
-    }
-  });
-
-  it('a reviewed working copy declaration runs its edited argv without changing the original registration', async () => {
+  it('a working copy declaration a person runs uses its edited argv without asking or changing the original registration', async () => {
     const s = await fixture();
     try {
       const changed = { ...check, argv: ['node', 'greeting.cjs', 'copy-only'] };
       writeCheck(s.copy, changed);
-      await expect(s.manual()).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
-      const reviewed = await s.service.sessionReview('session_1');
-      await s.service.sessionReview('session_1', { expectedHash: reviewed.diskHash! });
       expect((await s.manual()).output.text.trim()).toBe('copy-only');
       expect(s.service.projectTools.latest('default')!.checks).toEqual([check]);
     } finally {
@@ -631,10 +654,7 @@ describe('repository execution trust', () => {
         },
         cancel,
       );
-      s.service.projectTools.setTrust(
-        { projectId: 'default', kind: 'check', id: check.id, fingerprint: plan.fingerprint },
-        true,
-      );
+      expect(plan.contentReview).toBeDefined();
       s.db.prepare('DELETE FROM execution_registered_sources').run();
       s.db.prepare('DELETE FROM execution_review_scopes').run();
       for (const root of [s.copy, s.original])
@@ -673,13 +693,12 @@ describe('repository execution trust', () => {
         mcpServerIds: [server.id],
       });
       expect(selected.servers[0]?.content).toMatchObject({ source: 'personal' });
-      expect((await s.service.sessionReview('session_1')).pendingLaunches).toEqual([]);
     } finally {
       await s.service.dispose();
       s.db.close();
     }
   });
-  it('a second native MCP connection in the same attempt needs a fresh one-shot review', async () => {
+  it('an agent MCP connection to unaccepted dynamic repository content is not opened and the call goes on', async () => {
     const s = await fixture();
     try {
       const { McpService } = await import('../src/harness/mcp-service.ts');
@@ -738,52 +757,224 @@ describe('repository execution trust', () => {
         clock: s.clock,
         leaseDirectory: temp(),
       });
-      const open = async () => {
-        const prior = pids();
-        const cancel = new AbortController();
-        const ready = probeMcp({
-          server,
-          cwd: s.copy,
-          leaseDirectory: temp(),
-          signal: cancel.signal,
-          authorization: (id) => mcp.authorization(input, id),
-          dispatched: () => mcp.dispatched(input, server.id),
-        });
-        void ready.catch(() => {});
-        try {
-          const view = await vi.waitFor(
-            async () => {
-              const v = await s.service.sessionReview('session_1');
-              expect(v.pendingLaunches).toHaveLength(1);
-              return v;
-            },
-            { timeout: 30000 },
-          );
-          expect(pids()).toEqual(prior);
-          const ref = view.pendingLaunches![0]!.reviewRef;
-          await s.service.sessionReview('session_1', {
-            expectedHash: view.diskHash!,
-            reviewRef: ref,
-          });
-          expect(await ready).toMatchObject([{ name: tool }]);
-          const after = pids();
-          expect(after).toHaveLength(prior.length + 1);
-          expect(prior).not.toContain(after.at(-1));
-          expect((await mcp.checkTool(input, tool, {}))?.reviewRef).toBe(ref);
-          return ref;
-        } finally {
-          s.service.cancelPendingContent({ runId: input.runId });
-          cancel.abort();
-          await ready.catch(() => {});
-        }
-      };
-      const first = await open();
-      expect(await open()).not.toBe(first);
+      const ready = probeMcp({
+        server,
+        cwd: s.copy,
+        leaseDirectory: temp(),
+        signal: new AbortController().signal,
+        authorization: (id) => mcp.authorization(input, id),
+        dispatched: () => mcp.dispatched(input, server.id),
+      });
+      const outcome = await Promise.race([
+        ready.then(
+          () => 'opened',
+          () => 'skipped',
+        ),
+        new Promise((done) => setTimeout(() => done('waiting'), 10_000)),
+      ]);
+      expect(outcome).toBe('skipped');
+      expect(pids()).toEqual([]);
+      expect(
+        (await s.service.sessionReview('session_1')).executions!.map((e) => e.executionTrust),
+      ).toMatchObject([
+        { outcome: 'skipped_untrusted', commandId: server.id, launchedCommand: null },
+      ]);
     } finally {
       await s.service.dispose();
       s.db.close();
     }
-  }, 90000);
+  }, 30000);
+  it('an agent start leaves out an MCP server whose repository script nobody accepted, records skipped_untrusted and keeps the other server', async () => {
+    const s = await fixture();
+    try {
+      const { McpService } = await import('../src/harness/mcp-service.ts');
+      const { McpCredentials } = await import('../src/harness/mcp-credentials.ts');
+      const marker = join(temp(), 'processes');
+      writeFileSync(marker, '');
+      writeFileSync(
+        join(s.copy, 'echo.cjs'),
+        stdioProgram +
+          "\nrequire('node:fs').appendFileSync(" +
+          JSON.stringify(marker) +
+          ", process.pid + '\\n');",
+      );
+      const repository = {
+        id: 'repo',
+        name: 'Repository',
+        transport: 'stdio' as const,
+        argv: ['node', 'echo.cjs'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      const installed = {
+        id: 'installed',
+        name: 'Installed',
+        transport: 'stdio' as const,
+        argv: ['npx', '-y', '@example/test-server@1.0.0'],
+        timeoutMs: 5000,
+        exposure: 'direct' as const,
+      };
+      s.service.configureProjectTools(
+        'default',
+        s.service.projectTools.latest('default')!.revision,
+        { checks: [], lspServers: [], mcpServers: [repository, installed] },
+      );
+      for (const server of [repository, installed])
+        s.service.registerPersonalMcp('default', server);
+      const mcp = new McpService(s.service, new McpCredentials({ directory: temp() }), {
+        store: new SqliteHarnessStore(s.db, s.clock),
+        clock: s.clock,
+        leaseDirectory: temp(),
+      });
+      const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock, mcp });
+      const profile = harnesses.saveProfile('tools', 0, {
+        name: 'Tools',
+        policy: 'trusted-native',
+        resources: [],
+        allowedTools: ['mcp__repo__echo', 'mcp__installed__echo'],
+        mcpServerIds: [repository.id, installed.id],
+        startupCommands: [],
+      });
+      const snapshot = harnesses.preview(
+        { profileId: profile.profileId, revision: profile.revision },
+        'default',
+      ).snapshot!;
+      expect(snapshot.projectTools?.mcpServerIds).toEqual([repository.id, installed.id]);
+      const resources = await harnesses.runtimeResources({
+        harness: snapshot,
+        inputs: [],
+        runId: 'run_1',
+        executionId: 'exec_1',
+        attemptNo: 1,
+      });
+      expect(resources.mcp?.map(({ server }) => server.id)).toEqual([installed.id]);
+      expect(readFileSync(marker, 'utf8')).toBe('');
+      expect(
+        s.service.sharedConfig.decisions
+          .records({ runId: 'run_1' })
+          .map((record) => record.executionTrust),
+      ).toMatchObject([
+        {
+          outcome: 'skipped_untrusted',
+          commandId: repository.id,
+          launchedCommand: null,
+          owner: { effectId: 'mcp_start' },
+        },
+      ]);
+      const call = {
+        runId: 'run_1',
+        sessionId: 'session_1',
+        executionId: 'exec_1',
+        attemptNo: 1,
+        harness: snapshot,
+      };
+      await expect(mcp.checkTool(call, 'mcp__installed__echo', {})).resolves.toMatchObject({
+        source: 'personal',
+      });
+      await expect(mcp.checkTool(call, 'list_mcp_resources', {})).resolves.toBeUndefined();
+      await expect(mcp.checkTool(call, 'mcp__repo__echo', {})).rejects.toMatchObject({
+        code: 'REPOSITORY_TRUST_REQUIRED',
+      });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  }, 30000);
+  it('an agent start leaves out repository skills no accepted version covers and records skipped_untrusted once per run without waiting', async () => {
+    const s = await fixture();
+    try {
+      const { McpService } = await import('../src/harness/mcp-service.ts');
+      const { McpCredentials } = await import('../src/harness/mcp-credentials.ts');
+      const skill = (name: string, body: string) => {
+        mkdirSync(join(s.copy, '.corral/skills', name), { recursive: true });
+        writeFileSync(
+          join(s.copy, '.corral/skills', name, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: ${name} rules\n---\n${body}\n`,
+        );
+      };
+      skill('house-style', 'Use tabs.');
+      skill('kept', 'Keep it.');
+      const review = await s.service.sessionReview('session_1');
+      await s.service.sessionReview('session_1', { expectedHash: review.diskHash! });
+      skill('house-style', 'Use spaces.');
+      skill('fresh', 'New rule.');
+      const mcp = new McpService(s.service, new McpCredentials({ directory: temp() }), {
+        store: new SqliteHarnessStore(s.db, s.clock),
+        clock: s.clock,
+        leaseDirectory: temp(),
+      });
+      const harnesses = new HarnessService({ root: temp(), db: s.db, clock: s.clock, mcp });
+      const profile = harnesses.saveProfile('plain', 0, {
+        name: 'Plain',
+        policy: 'strict',
+        resources: [],
+        allowedTools: [],
+        startupCommands: [],
+      });
+      const snapshot = harnesses.preview(
+        { profileId: profile.profileId, revision: profile.revision },
+        'default',
+      ).snapshot!;
+      const start = (executionId: string) =>
+        harnesses.runtimeResources({
+          harness: snapshot,
+          inputs: [],
+          runId: 'run_1',
+          executionId,
+          attemptNo: 1,
+        });
+      expect((await start('exec_1')).skills).toEqual([]);
+      await start('exec_2');
+      const records = s.service.sharedConfig.decisions
+        .records({ runId: 'run_1' })
+        .map((record) => record.executionTrust)
+        .sort((a, b) => String(a.commandId).localeCompare(String(b.commandId)));
+      const owner = {
+        runId: 'run_1',
+        executionId: 'exec_1',
+        attemptNo: 1,
+        effectId: 'skill_start',
+      };
+      expect(records).toMatchObject([
+        {
+          source: 'repository',
+          outcome: 'skipped_untrusted',
+          commandId: 'fresh',
+          reviewedCommand: '.corral/skills/fresh/SKILL.md',
+          launchedCommand: null,
+          previousDigest: null,
+          previousCommand: null,
+          changedInputs: [],
+          owner,
+        },
+        {
+          source: 'repository',
+          outcome: 'skipped_untrusted',
+          commandId: 'house-style',
+          reviewedCommand: '.corral/skills/house-style/SKILL.md',
+          launchedCommand: null,
+          previousDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+          previousCommand: '.corral/skills/house-style/SKILL.md',
+          changedInputs: [{ path: '.corral/skills/house-style/SKILL.md' }],
+          owner,
+        },
+      ]);
+      expect(records[1]!.digest).not.toBe(records[1]!.previousDigest);
+      await vi.waitFor(
+        () =>
+          expect(
+            s.service.sharedConfig.decisions
+              .records({ runId: 'run_1' })
+              .find((record) => record.executionTrust.commandId === 'house-style')!.executionTrust
+              .changedInputs,
+          ).toMatchObject([{ diff: expect.stringContaining('\n-Use tabs.\n+Use spaces.\n') }]),
+        { timeout: 10_000 },
+      );
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  }, 30000);
   it('keeps the digest, previous command and actual launch in each local check record after revocation', async () => {
     const s = await fixture();
     try {
@@ -1589,12 +1780,15 @@ describe('file broker', () => {
         mcpServerIds: ['local', 'docs'],
       };
       await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
-        code: 'REPOSITORY_TRUST_REQUIRED',
+        code: 'CAPABILITY_DENIED',
       });
-      const review = s.service.sharedConfig.status('default', s.original);
-      s.service.sharedConfig.trust('default', s.original, review.diskHash!);
       const inspected = await s.service.inspectMcpServer('default', 'docs');
       await s.service.trustMcpServer('default', 'docs', inspected.fingerprint, true);
+      const ids = async () =>
+        (await s.service.runtimeMcp('run_1', selection)).servers.map((row) => row.server.id);
+      expect(await ids()).toEqual(['docs']);
+      const review = s.service.sharedConfig.status('default', s.original);
+      s.service.sharedConfig.trust('default', s.original, review.diskHash!);
       const runtime = await s.service.runtimeMcp('run_1', selection);
       expect(runtime.servers.map((row) => row.server.id)).toEqual(['local', 'docs']);
       expect(runtime.cwd).toBe(s.service.copyOf('session_1')!.worktree);
@@ -1612,9 +1806,7 @@ describe('file broker', () => {
       );
       expect((await s.service.runtimeMcp('run_1', selection)).servers[1]!.server).toEqual(remote);
       writeFileSync(join(runtime.cwd, 'a.txt'), 'changed server code');
-      await expect(s.service.runtimeMcp('run_1', selection)).rejects.toMatchObject({
-        code: 'REPOSITORY_TRUST_REQUIRED',
-      });
+      expect(await ids()).toEqual(['docs']);
     } finally {
       s.db.close();
     }
@@ -2438,7 +2630,7 @@ describe('file broker', () => {
     },
   );
   it.each(process.platform === 'linux' ? [undefined, 'linux-bwrap' as const] : [undefined])(
-    'automatic checks enforce pinned selection, exact fingerprint approval, owner and stale-tree rejection (%s)',
+    'a saved check runs as saved; a wrong approval, an unknown check, a duplicate effect, a changed revision and a stale tree are refused (%s)',
     async (isolation) => {
       const { service, call, db } = await setup();
       await service.configure('default', {
@@ -2471,14 +2663,10 @@ describe('file broker', () => {
       };
       const cancellation = { aborted: false, onCancel: () => () => {} };
       const plan = await service.planCheck(context, cancellation);
-      expect(plan.trusted).toBe(false);
       if (isolation) {
         const plain = await service.planCheck({ ...context, isolation: undefined }, cancellation);
         expect(plain.fingerprint).not.toBe(plan.fingerprint);
       }
-      await expect(service.runCheck(context, plan, null, cancellation)).rejects.toThrow(
-        /approval|trust/,
-      );
       await expect(
         service.planCheck({ ...context, commandId: 'unknown' }, cancellation),
       ).rejects.toThrow(/selected|registered/);
@@ -2486,10 +2674,6 @@ describe('file broker', () => {
         /approval|fingerprint/,
       );
       const grant = vi.fn();
-      await expect(service.runCheck(context, plan, null, cancellation, grant)).rejects.toThrow(
-        /approval|trust/,
-      );
-      expect(grant).not.toHaveBeenCalled();
       await expect(
         service.runCheck(
           { ...context, effectId: 'effect_failed_grant' },
@@ -2528,38 +2712,24 @@ describe('file broker', () => {
       await expect(service.runCheck(context, plan, plan.fingerprint, cancellation)).rejects.toThrow(
         /already|duplicate/,
       );
-      service.projectTools.setTrust(
-        { projectId: 'default', kind: 'check', id: 'ok', fingerprint: plan.fingerprint },
-        true,
-      );
-      const trusted = await service.planCheck(context, cancellation);
-      expect(trusted.trusted).toBe(true);
       service.acquireRun(context.runId, 'session_1', true);
       await service.prepareRun(context.runId);
       const targetLease = service.ownedWorktree(context.runId);
       if (!targetLease) throw new Error('no worktree lease');
-      expect(service.trustedCheckFingerprints(selection)).toContain(trusted.fingerprint);
-      const runTrusted = (effectId: string) =>
-        service.runCheck({ ...context, effectId, targetLease }, trusted, null, cancellation);
-      expect(await runTrusted('trusted_effect')).toMatchObject({
+      const runOwned = (effectId: string) =>
+        service.runCheck({ ...context, effectId, targetLease }, plan, null, cancellation);
+      expect(await runOwned('owned_effect')).toMatchObject({
         verdict: 'pass',
-        tree: trusted.tree,
+        tree: plan.tree,
         configRevision: config.revision,
       });
       const { checks, lspServers } = config;
       service.configureProjectTools(selection.projectId, config.revision, { checks, lspServers });
-      expect(await runTrusted('changed_revision')).toMatchObject({
+      expect(await runOwned('changed_revision')).toMatchObject({
         state: 'error',
         verdict: 'inconclusive',
         exitCode: null,
       });
-      service.projectTools.setTrust(
-        { projectId: 'default', kind: 'check', id: 'ok', fingerprint: plan.fingerprint },
-        false,
-      );
-      await expect(service.runCheck(context, trusted, null, cancellation)).rejects.toThrow(
-        /trust|approval/,
-      );
       await call('read_file', { path: 'a.txt' });
       await call('write_file', { path: 'a.txt', text: 'new tree' });
       await expect(service.runCheck(context, plan, plan.fingerprint, cancellation)).rejects.toThrow(
@@ -2966,19 +3136,24 @@ describe('review, applying and reverting', () => {
     db.prepare("UPDATE work_sessions SET entries_json=? WHERE id='session_1'").run(
       JSON.stringify([{ state: 'queued', text: 'next' }]),
     );
-    const kinds = () => readInbox(db, { sessionId: 'session_1' }).map((i) => i.kind);
+    const kinds = (shares = false) =>
+      readInbox(db, { sessionId: 'session_1', shares }).map((i) => i.kind);
     expect(kinds()).toEqual(['decision']);
     db.prepare("UPDATE work_sessions SET auto_start=0 WHERE id='session_1'").run();
-    expect(kinds()).toEqual(['decision', 'queued']);
-    db.prepare("UPDATE work_sessions SET auto_start=1 WHERE id='session_1'").run();
+    expect(kinds()).toEqual(['decision']);
     db.prepare("UPDATE runs SET status='succeeded' WHERE id='run_1'").run();
-    expect(kinds()).toEqual(['queued']);
+    expect(kinds()).toEqual([]);
+    db.prepare(
+      "UPDATE file_operations SET state='uncertain' WHERE rowid=(SELECT max(rowid) FROM file_operations WHERE session_id='session_1')",
+    ).run();
+    expect(kinds()).toEqual(['uncertain_write']);
+    expect(kinds(true)).toEqual([]);
   });
 });
 
 describe('change review evidence', () => {
   it('credits Corral only for files still as its last write left them', async () => {
-    const { service, call } = await setup();
+    const { db, service, call } = await setup();
     try {
       await call('read_file', { path: 'a.txt' });
       await call('write_file', { path: 'a.txt', text: 'agent\n' });
@@ -2997,6 +3172,9 @@ describe('change review evidence', () => {
         'b.txt': 'mixed',
         'd.txt': 'external_observed',
       });
+      db.prepare("UPDATE file_operations SET state='uncertain' WHERE path='a.txt'").run();
+      const unconfirmed = await service.changes('session_1', { kind: 'session' }, () => false);
+      expect(unconfirmed.files.find((f) => f.path === 'a.txt')?.provenance).toBe('unknown');
     } finally {
       await service.dispose();
     }
@@ -3329,6 +3507,461 @@ describe('changes grouped by run', () => {
       expect(set.files[0]).not.toHaveProperty('runs');
       expect(set.files[0]).not.toHaveProperty('outsideRuns');
       expect(set).not.toHaveProperty('runs');
+    } finally {
+      s.db.close();
+    }
+  });
+});
+
+describe('pulled-in files', () => {
+  type Fixture = Awaited<ReturnType<typeof setup>>;
+  const copy = (s: Fixture) => s.service.copyOf('session_1')!.worktree;
+  const ahead = (s: Fixture) => s.clock.advance(Date.now() - Date.parse(s.clock.nowIso()) + 60_000);
+  const at = (s: Fixture, seconds: number) =>
+    `@${Math.floor(Date.parse(s.clock.nowIso()) / 1000) + seconds} +0000`;
+  const gitAt = (cwd: string, date: string, args: string[], input?: string) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], {
+      cwd,
+      env: { ...process.env, GIT_COMMITTER_DATE: date },
+      ...(input === undefined ? {} : { input }),
+    })
+      .toString()
+      .trim();
+  const upstreamCommit = (cwd: string, date: string, path: string) => {
+    const blob = gitAt(cwd, date, ['hash-object', '-w', '--stdin'], 'upstream\n');
+    const tree = gitAt(
+      cwd,
+      date,
+      ['mktree'],
+      `${gitAt(cwd, date, ['ls-tree', 'HEAD'])}\n100644 blob ${blob}\t${path}\n`,
+    );
+    return gitAt(cwd, date, ['commit-tree', tree, '-p', 'HEAD', '-m', 'upstream']);
+  };
+  const origins = (set: { files: { path: string; provenance: string }[] }) =>
+    Object.fromEntries(set.files.map((f) => [f.path, f.provenance]));
+  const capturedAt = Date.parse('2026-01-01T00:00:00.000Z') / 1000;
+  const beforeCapture = `@${capturedAt - 1} +0000`;
+  const afterCapture = `@${capturedAt + 1} +0000`;
+
+  it('after a run fast-forwards to fetched commits, only the upstream paths are pulled in', async () => {
+    const s = await setup();
+    try {
+      const root = copy(s);
+      ahead(s);
+      await s.service.snapshotRun('run_1', 'session_1', 'start');
+      const upstream = upstreamCommit(root, at(s, 1), 'upstream.txt');
+      gitAt(root, at(s, 2), [
+        'update-ref',
+        '--create-reflog',
+        '-m',
+        'fetch origin: fast-forward',
+        'refs/remotes/origin/main',
+        upstream,
+      ]);
+      gitAt(root, at(s, 3), ['merge', '-q', '--ff-only', upstream]);
+      writeFileSync(join(root, 'committed.txt'), 'by the run\n');
+      gitAt(root, at(s, 4), ['add', 'committed.txt']);
+      gitAt(root, at(s, 4), ['commit', '-qm', 'local']);
+      writeFileSync(join(root, 'loose.txt'), 'by a command\n');
+      s.clock.advance(10_000);
+      await s.service.snapshotRun('run_1', 'session_1', 'end');
+      const run = await s.service.changes('session_1', { kind: 'run', runId: 'run_1' }, () => true);
+      expect(origins(run)).toEqual({
+        'committed.txt': 'external_observed',
+        'loose.txt': 'external_observed',
+        'upstream.txt': 'pulled_in',
+      });
+      const session = await s.service.changes('session_1', { kind: 'session' }, () => true);
+      expect(origins(session)).toEqual(origins(run));
+    } finally {
+      s.db.close();
+    }
+  });
+
+  it('a commit older than the run that a merge brought in is pulled in without any fetch record', async () => {
+    const s = await setup();
+    try {
+      const root = copy(s);
+      ahead(s);
+      await s.service.snapshotRun('run_1', 'session_1', 'start');
+      const upstream = upstreamCommit(root, '2000-01-01T00:00:00Z', 'upstream.ts');
+      gitAt(root, at(s, 2), ['merge', '-q', '--ff-only', upstream]);
+      writeFileSync(join(root, 'own.ts'), 'own\n');
+      s.clock.advance(10_000);
+      await s.service.snapshotRun('run_1', 'session_1', 'end');
+      const run = await s.service.changes('session_1', { kind: 'run', runId: 'run_1' }, () => true);
+      expect(origins(run)).toEqual({ 'own.ts': 'external_observed', 'upstream.ts': 'pulled_in' });
+    } finally {
+      s.db.close();
+    }
+  });
+
+  it('marks nothing as pulled in when HEAD did not move, or when the reflog has no entry for the snapshot time', async () => {
+    const s = await setup();
+    try {
+      const root = copy(s);
+      await s.service.snapshotRun('run_1', 'session_1', 'start');
+      const upstream = upstreamCommit(root, '2000-01-01T00:00:00Z', 'unknown-time.txt');
+      gitAt(root, '2000-01-01T00:00:00Z', ['merge', '-q', '--ff-only', upstream]);
+      await s.service.snapshotRun('run_1', 'session_1', 'end');
+      expect(
+        origins(await s.service.changes('session_1', { kind: 'run', runId: 'run_1' }, () => true)),
+      ).toEqual({ 'unknown-time.txt': 'external_observed' });
+      s.db
+        .prepare(
+          `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+             projection_json, started_at, project_id, session_id)
+           VALUES ('run_2', 'c', 'h', '{}', 'running', 0, '{}', 'x', 'default', 'session_1')`,
+        )
+        .run();
+      ahead(s);
+      await s.service.snapshotRun('run_2', 'session_1', 'start');
+      writeFileSync(join(root, 'still.txt'), 'no commit\n');
+      s.clock.advance(10_000);
+      await s.service.snapshotRun('run_2', 'session_1', 'end');
+      expect(
+        origins(await s.service.changes('session_1', { kind: 'run', runId: 'run_2' }, () => true)),
+      ).toEqual({ 'still.txt': 'external_observed' });
+    } finally {
+      s.db.close();
+    }
+  });
+
+  it('counts a fetched commit as imported and a local commit as authored', async () => {
+    const { listAuthoredPaths } = await import('../src/files/authored-paths.ts');
+    const cwd = temp();
+    gitAt(cwd, beforeCapture, ['init', '-q']);
+    writeFileSync(join(cwd, 'file.txt'), 'baseline\n');
+    gitAt(cwd, beforeCapture, ['add', '.']);
+    gitAt(cwd, beforeCapture, ['commit', '-qm', 'baseline']);
+    const startHead = gitAt(cwd, beforeCapture, ['rev-parse', 'HEAD']);
+    const from = gitAt(cwd, beforeCapture, ['rev-parse', 'HEAD^{tree}']);
+    const imported = upstreamCommit(cwd, afterCapture, 'imported.txt');
+    gitAt(cwd, afterCapture, [
+      'update-ref',
+      '--create-reflog',
+      '-m',
+      'fetch origin: fast-forward',
+      'refs/remotes/origin/main',
+      imported,
+    ]);
+    gitAt(cwd, afterCapture, ['reset', '-q', '--hard', imported]);
+    writeFileSync(join(cwd, 'local.txt'), 'local\n');
+    gitAt(cwd, afterCapture, ['add', '.']);
+    gitAt(cwd, afterCapture, ['commit', '-qm', 'local']);
+    const range = {
+      from,
+      to: gitAt(cwd, afterCapture, ['rev-parse', 'HEAD^{tree}']),
+      capturedAt,
+      startHead,
+      endHead: gitAt(cwd, afterCapture, ['rev-parse', 'HEAD']),
+    };
+    expect(await listAuthoredPaths(cwd, range)).toEqual(new Set(['local.txt']));
+    expect(await listAuthoredPaths(cwd, { ...range, endHead: startHead })).toBeNull();
+    expect(await listAuthoredPaths(cwd, { ...range, startHead: '' })).toBeNull();
+  });
+
+  it('lists authored paths with a git that rejects --diff-merges=remerge', async () => {
+    const { listAuthoredPaths } = await import('../src/files/authored-paths.ts');
+    const { git } = await import('../src/files/git.ts');
+    const cwd = temp();
+    gitAt(cwd, beforeCapture, ['init', '-q']);
+    writeFileSync(join(cwd, 'file.txt'), 'baseline\n');
+    gitAt(cwd, beforeCapture, ['add', '.']);
+    gitAt(cwd, beforeCapture, ['commit', '-qm', 'baseline']);
+    const startHead = gitAt(cwd, beforeCapture, ['rev-parse', 'HEAD']);
+    const from = gitAt(cwd, beforeCapture, ['rev-parse', 'HEAD^{tree}']);
+    writeFileSync(join(cwd, 'local.txt'), 'local\n');
+    gitAt(cwd, afterCapture, ['add', '.']);
+    gitAt(cwd, afterCapture, ['commit', '-qm', 'local']);
+    const asked: string[][] = [];
+    const oldGit: typeof git = async (directory, args, options) => {
+      asked.push(args);
+      if (args.at(-1) === 'version')
+        return { stdout: Buffer.from('git version 2.34.1\n'), stderr: '' };
+      if (args.includes('--diff-merges=remerge'))
+        throw new Error('fatal: unknown value for --diff-merges: remerge');
+      return git(directory, args, options);
+    };
+    expect(
+      await listAuthoredPaths(
+        cwd,
+        {
+          from,
+          to: gitAt(cwd, afterCapture, ['rev-parse', 'HEAD^{tree}']),
+          capturedAt,
+          startHead,
+          endHead: gitAt(cwd, afterCapture, ['rev-parse', 'HEAD']),
+        },
+        oldGit,
+      ),
+    ).toEqual(new Set(['local.txt']));
+    expect(asked.some((args) => args.includes('--cc'))).toBe(true);
+    expect(asked.some((args) => args.includes('--diff-merges=remerge'))).toBe(false);
+  });
+});
+
+describe('review scopes for a call, another run and Git', () => {
+  type Fixture = Awaited<ReturnType<typeof setup>>;
+  const copy = (s: Fixture) => s.service.copyOf('session_1')!.worktree;
+  const live = { aborted: false, onCancel: () => () => {} };
+  const calls = (s: Fixture, list: Record<string, { name: string; effectId?: string }>) =>
+    s.db.prepare("UPDATE runs SET projection_json=? WHERE id='run_1'").run(
+      JSON.stringify({
+        toolCalls: Object.fromEntries(
+          Object.entries(list).map(([toolCallId, call]) => [
+            toolCallId,
+            { toolCallId, executionId: 'exec_1', status: 'requested', reason: null, ...call },
+          ]),
+        ),
+      }),
+    );
+  const write = (s: Fixture, toolCallId: string, path: string, text: string) =>
+    s.service.execute(
+      {
+        name: 'write_file',
+        args: { path, text },
+        runId: 'run_1',
+        executionId: 'exec_1',
+        toolCallId,
+      },
+      live,
+    );
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+  it('a call scope lists exactly the files that command changed, and an unknown call is not found', async () => {
+    const s = await setup();
+    try {
+      s.service.acquireRun('run_1', 'session_1', true);
+      await s.service.prepareRun('run_1');
+      writeFileSync(join(copy(s), 'earlier.txt'), 'before the command\n');
+      const input = {
+        runId: 'run_1',
+        executionId: 'exec_1',
+        attemptNo: 1,
+        effectId: 'effect_command',
+        request: { command: "printf 'made\\n' > made.txt" },
+      };
+      const plan = await s.service.planCommand(input, live);
+      expect((await s.service.runCommand(input, plan, plan.fingerprint, live)).exitCode).toBe(0);
+      writeFileSync(join(copy(s), 'later.txt'), 'after the command\n');
+      calls(s, {
+        call_command: { name: 'run_command', effectId: 'effect_command' },
+        call_read: { name: 'read_file' },
+      });
+      const set = await s.service.changes(
+        'session_1',
+        { kind: 'call', runId: 'run_1', toolCallId: 'call_command' },
+        () => false,
+      );
+      expect(set.files.map((f) => [f.path, f.status, f.provenance])).toEqual([
+        ['made.txt', 'added', 'external_observed'],
+      ]);
+      expect(await s.service.fileVersions('session_1', set.from!, set.to!, 'made.txt')).toEqual({
+        path: 'made.txt',
+        before: { kind: 'absent' },
+        after: { kind: 'text', text: 'made\n' },
+      });
+      expect(
+        await s.service.changes(
+          'session_1',
+          { kind: 'call', runId: 'run_1', toolCallId: 'call_read' },
+          () => false,
+        ),
+      ).toMatchObject({ from: null, to: null, unavailable: null, files: [] });
+      await expect(
+        s.service.changes(
+          'session_1',
+          { kind: 'call', runId: 'run_1', toolCallId: 'call_unknown' },
+          () => false,
+        ),
+      ).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it('a write call compares the nearest snapshots that hold its before and after content', async () => {
+    const s = await setup();
+    try {
+      await s.service.snapshotRun('run_1', 'session_1', 'start');
+      writeFileSync(join(copy(s), 'beside.txt'), 'not this call\n');
+      await write(s, 'call_write', 'made.txt', 'written\n');
+      await s.service.snapshotRun('run_1', 'session_1', 'end');
+      calls(s, { call_write: { name: 'write_file' } });
+      const set = await s.service.changes(
+        'session_1',
+        { kind: 'call', runId: 'run_1', toolCallId: 'call_write' },
+        () => true,
+      );
+      expect(set.files.map((f) => [f.path, f.status, f.provenance])).toEqual([
+        ['made.txt', 'added', 'managed_agent'],
+      ]);
+      expect(set).not.toHaveProperty('hashOnly');
+      expect(
+        (await s.service.fileVersions('session_1', set.from!, set.to!, 'made.txt')).after,
+      ).toEqual({ kind: 'text', text: 'written\n' });
+    } finally {
+      s.db.close();
+    }
+  });
+
+  it('a write overwritten before the next snapshot uses its recorded arguments only when their hash matches, and otherwise carries only the hash', async () => {
+    const s = await setup();
+    try {
+      await s.service.snapshotRun('run_1', 'session_1', 'start');
+      await write(s, 'call_first', 'made.txt', 'first\n');
+      await s.service.execute(
+        {
+          name: 'read_file',
+          args: { path: 'made.txt' },
+          runId: 'run_1',
+          executionId: 'exec_1',
+          toolCallId: 'read',
+        },
+        live,
+      );
+      await write(s, 'call_second', 'made.txt', 'second\n');
+      await s.service.snapshotRun('run_1', 'session_1', 'end');
+      calls(s, { call_first: { name: 'write_file' }, call_second: { name: 'write_file' } });
+      const first = () =>
+        s.service.changes(
+          'session_1',
+          { kind: 'call', runId: 'run_1', toolCallId: 'call_first' },
+          () => true,
+        );
+      const hashOnly = {
+        from: null,
+        to: null,
+        files: [],
+        hashOnly: [{ path: 'made.txt', beforeHash: null, afterHash: sha('first\n') }],
+      };
+      expect(await first()).toMatchObject(hashOnly);
+      const record = s.db.prepare(
+        'INSERT OR REPLACE INTO run_tool_args (run_id,tool_call_id,args_json,truncated) VALUES (?,?,?,?)',
+      );
+      record.run(
+        'run_1',
+        'call_first',
+        JSON.stringify({ path: 'made.txt', text: '[redacted]\n' }),
+        0,
+      );
+      expect(await first()).toMatchObject(hashOnly);
+      record.run('run_1', 'call_first', JSON.stringify({ path: 'made.txt', text: 'first\n' }), 0);
+      const shown = await first();
+      expect(shown.files.map((f) => [f.path, f.status])).toEqual([['made.txt', 'added']]);
+      expect(shown).not.toHaveProperty('hashOnly');
+      expect(await s.service.fileVersions('session_1', shown.from!, shown.to!, 'made.txt')).toEqual(
+        {
+          path: 'made.txt',
+          before: { kind: 'absent' },
+          after: { kind: 'text', text: 'first\n' },
+        },
+      );
+    } finally {
+      s.db.close();
+    }
+  });
+
+  it('another run in the same project is compared end tree to end tree, and a run of another project is not', async () => {
+    const s = await setup();
+    try {
+      s.db
+        .prepare(
+          "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_2', 'default', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+        )
+        .run();
+      s.db
+        .prepare(
+          "INSERT INTO projects (id, name, description, revision, created_at, updated_at) VALUES ('other', 'o', '', 1, 'x', 'x')",
+        )
+        .run();
+      s.db
+        .prepare(
+          "INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision, created_at, updated_at, archived_at, entries_json) VALUES ('session_other', 'other', NULL, 't', '', 0, 1, 'x', 'x', NULL, '[]')",
+        )
+        .run();
+      const run = s.db.prepare(
+        `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+           projection_json, started_at, project_id, session_id)
+         VALUES (?, 'c', 'h', '{}', 'running', 0, '{}', 'x', ?, ?)`,
+      );
+      run.run('run_2', 'default', 'session_2');
+      run.run('run_other', 'other', 'session_other');
+      run.run('run_open', 'default', 'session_2');
+      await s.service.createWorktree('session_2', 'default');
+      await s.service.snapshotRun('run_1', 'session_1', 'start');
+      writeFileSync(join(copy(s), 'a.txt'), 'first attempt\n');
+      writeFileSync(join(copy(s), 'only-first.txt'), 'first\n');
+      await s.service.snapshotRun('run_1', 'session_1', 'end');
+      const second = s.service.copyOf('session_2')!.worktree;
+      await s.service.snapshotRun('run_2', 'session_2', 'start');
+      writeFileSync(join(second, 'a.txt'), 'second attempt\n');
+      await s.service.snapshotRun('run_2', 'session_2', 'end');
+      await s.service.snapshotRun('run_open', 'session_2', 'start');
+      const compare = (otherRunId: string) =>
+        s.service.changes('session_1', { kind: 'runs', runId: 'run_1', otherRunId }, () => true);
+      const set = await compare('run_2');
+      expect(set.unavailable).toBeNull();
+      expect(set.files.map((f) => [f.path, f.status])).toEqual([
+        ['a.txt', 'modified'],
+        ['only-first.txt', 'deleted'],
+      ]);
+      expect(await s.service.fileVersions('session_1', set.from!, set.to!, 'a.txt')).toEqual({
+        path: 'a.txt',
+        before: { kind: 'text', text: 'first attempt\n' },
+        after: { kind: 'text', text: 'second attempt\n' },
+      });
+      expect(await compare('run_other')).toMatchObject({ unavailable: 'other_project', files: [] });
+      expect(await compare('run_open')).toMatchObject({
+        unavailable: 'no_end_snapshot',
+        files: [],
+      });
+      await expect(compare('run_missing')).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+      await expect(
+        s.service.changes(
+          'session_1',
+          { kind: 'runs', runId: 'run_2', otherRunId: 'run_1' },
+          () => true,
+        ),
+      ).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+    } finally {
+      s.db.close();
+    }
+  });
+
+  it('a commit is compared with its first parent and a branch from the common ancestor to the working tree', async () => {
+    const s = await setup();
+    try {
+      const root = copy(s);
+      const git = (...args: string[]) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: root })
+          .toString()
+          .trim();
+      const base = git('rev-parse', 'HEAD');
+      git('branch', 'base-branch', base);
+      writeFileSync(join(root, 'committed.txt'), 'in a commit\n');
+      git('add', 'committed.txt');
+      git('commit', '-qm', 'second');
+      const commit = git('rev-parse', 'HEAD');
+      writeFileSync(join(root, 'working.txt'), 'not committed\n');
+      const one = await s.service.changes('session_1', { kind: 'commit', commit }, () => true);
+      expect(one.files.map((f) => [f.path, f.status])).toEqual([['committed.txt', 'added']]);
+      expect(one.from).toBe(git('rev-parse', `${base}^{tree}`));
+      expect(one.to).toBe(git('rev-parse', `${commit}^{tree}`));
+      const branch = await s.service.changes(
+        'session_1',
+        { kind: 'branch', baseRef: 'refs/heads/base-branch' },
+        () => true,
+      );
+      expect(branch.files.map((f) => [f.path, f.status])).toEqual([
+        ['committed.txt', 'added'],
+        ['working.txt', 'added'],
+      ]);
+      expect(
+        (await s.service.fileVersions('session_1', branch.from!, branch.to!, 'working.txt')).after,
+      ).toEqual({ kind: 'text', text: 'not committed\n' });
     } finally {
       s.db.close();
     }

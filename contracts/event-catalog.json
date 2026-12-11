@@ -116,7 +116,7 @@
   },
   {
     "type": "secret.injected",
-    "requiredContent": "requestId,envSlots,outcome,injected",
+    "requiredContent": "envSlots,outcome,injected",
     "status": "implemented"
   },
   {
@@ -392,6 +392,11 @@
   {
     "type": "runtime.checkpoint_skipped",
     "requiredContent": "executionId,capacity reason",
+    "status": "payload_schema_to_implement"
+  },
+  {
+    "type": "external.permission_answered",
+    "requiredContent": "executionId,toolCallId,kind,basis,outcome,mode",
     "status": "payload_schema_to_implement"
   }
 ]

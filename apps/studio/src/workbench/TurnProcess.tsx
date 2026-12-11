@@ -40,7 +40,7 @@ import {
   useSize,
   useToolBasis,
 } from '@corral/react/components';
-import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { type ComponentProps, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
@@ -84,6 +84,9 @@ const TOGGLE_LINE = `${HEAD_LINE} rounded-sm hover:text-foreground has-[button:f
 const HEAD_LEAD = 'flex h-full max-w-full min-w-0 items-center gap-1.5';
 const ENDED_SHORT = new Set<Presence['kind']>(['failed', 'cancelled']);
 const ENDED = new Set<Presence['kind']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
+const ROW_ACTION =
+  'cursor-pointer rounded-sm px-1.5 py-0.5 text-muted-foreground hover:bg-hover hover:text-foreground';
+type ToolBody = ComponentProps<typeof ExecutionToolGroup>['body'];
 function useElapsed(from: string | null, to: string | null, active: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -105,6 +108,8 @@ function StepDetails({
   detail,
   target,
   mark,
+  actions,
+  onOpen,
   children,
 }: {
   step: string;
@@ -114,46 +119,85 @@ function StepDetails({
   /** What the description's state words speak of, when they name a state. */
   target?: `execution:${string}`;
   mark?: ReactNode;
+  actions?: ReactNode;
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   const t = useTranslations('Turn');
   const size = useSize();
   const [open, setOpen] = useState(false);
   const id = useId();
+  const opener = (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-controls={id}
+      aria-label={t('stepDetails', {
+        step: [step, description, detail].filter(Boolean).join(' · '),
+      })}
+      onClick={() => {
+        if (!open) onOpen?.();
+        setOpen(!open);
+      }}
+      className={cn(
+        size.type.body,
+        'flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-muted-foreground after:absolute after:inset-0 hover:text-foreground',
+        focusRing,
+      )}
+    >
+      {mark ? (
+        <span className="inline-flex min-w-0 items-center gap-1">
+          {mark}
+          {detail}
+        </span>
+      ) : description ? (
+        <span className="min-w-0">
+          <span data-presence-label={target}>{description}</span>
+          {detail ? ` · ${detail}` : null}
+        </span>
+      ) : null}
+      <DisclosureChevron open={open} size={12} className="text-current" />
+    </button>
+  );
   return (
     <>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={id}
-        aria-label={t('stepDetails', {
-          step: [step, description, detail].filter(Boolean).join(' · '),
-        })}
-        onClick={() => setOpen((value) => !value)}
-        className={cn(
-          size.type.body,
-          'flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-muted-foreground after:absolute after:inset-0 hover:text-foreground',
-          focusRing,
-        )}
-      >
-        {mark ? (
-          <span className="inline-flex min-w-0 items-center gap-1">
-            {mark}
-            {detail}
+      {actions ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+          {opener}
+          <span className="relative -mr-1.5 ml-auto flex shrink-0 items-center gap-1">
+            {actions}
           </span>
-        ) : description ? (
-          <span className="min-w-0">
-            <span data-presence-label={target}>{description}</span>
-            {detail ? ` · ${detail}` : null}
-          </span>
-        ) : null}
-        <DisclosureChevron open={open} size={12} className="text-current" />
-      </button>
+        </div>
+      ) : (
+        opener
+      )}
       {/* Above the row's hit area, so the details' own controls stay reachable. */}
       <Collapse id={id} open={open} hideWhenClosed className="relative">
         <div className="pt-1">{children}</div>
       </Collapse>
     </>
+  );
+}
+
+function RowAction({
+  step,
+  onClick,
+  children,
+}: {
+  step: string;
+  onClick: () => void;
+  children: string;
+}) {
+  const size = useSize();
+  return (
+    <button
+      type="button"
+      aria-label={`${step} · ${children}`}
+      onClick={onClick}
+      className={cn(size.type.body, ROW_ACTION, focusRing)}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -232,6 +276,10 @@ export function TurnProcess({
   definition = null,
   readSkillBody,
   onOpenArtifact,
+  onTimePoint,
+  callChanges,
+  onOpenCall,
+  toolBody,
   process: given,
   label,
   open,
@@ -250,6 +298,10 @@ export function TurnProcess({
   definition?: CorralDefinition | null;
   readSkillBody?: ReadSkillBody | undefined;
   onOpenArtifact?: ((artifactVersionId: string) => void) | undefined;
+  onTimePoint?: ((seq: number) => void) | undefined;
+  callChanges?: ((toolCallId: string) => number) | undefined;
+  onOpenCall?: ((toolCallId: string) => void) | undefined;
+  toolBody?: ToolBody;
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
   streams: RunSessionState['streams'];
@@ -278,6 +330,8 @@ export function TurnProcess({
   const t = useTranslations('Turn');
   const tp = useTranslations('Presence');
   const tt = useTranslations('Transcript');
+  const tr = useTranslations('RequestInputs');
+  const to = useTranslations('Observation');
   const basis = useToolBasis();
   // A bare status's presence; an execution's, when the status is one, knows whether it is an
   // advisor (its wait for a message is watching).
@@ -519,7 +573,17 @@ export function TurnProcess({
                   className="turn-process-row"
                 >
                   <ReasoningLevelLabel call={row.call} open={row.open} />
-                  <StepDetails step={label} description={modelDescription(row)}>
+                  <StepDetails
+                    step={label}
+                    description={modelDescription(row)}
+                    actions={
+                      onTimePoint ? (
+                        <RowAction step={label} onClick={() => onTimePoint(row.seq)}>
+                          {tr('timePoint')}
+                        </RowAction>
+                      ) : undefined
+                    }
+                  >
                     {carried.get(row.id)?.recorded ? (
                       <RequestCarried
                         call={row.call}
@@ -547,6 +611,7 @@ export function TurnProcess({
                 asking &&
                 ASKS.has(row.name) &&
                 (row.status === 'requested' || row.status === 'allowed');
+              const changed = onOpenCall ? (callChanges?.(row.id) ?? 0) : 0;
               return (
                 <ThinkingStep
                   key={`tool:${row.id}`}
@@ -570,6 +635,18 @@ export function TurnProcess({
                       ]
                         .filter(Boolean)
                         .join(' · ')}
+                      actions={
+                        changed && onOpenCall ? (
+                          <RowAction step={label} onClick={() => onOpenCall(row.id)}>
+                            {to('changed', { count: changed })}
+                          </RowAction>
+                        ) : undefined
+                      }
+                      onOpen={() => {
+                        const ref = row.resultRef;
+                        if (ref?.startsWith('result_') && toolBody?.of(ref) === 'kept')
+                          toolBody.load(ref);
+                      }}
                     >
                       <div className={cn(size.type.body, 'empty:hidden pb-1.5')}>
                         {basis.detail(row)}
@@ -578,6 +655,9 @@ export function TurnProcess({
                         tools={[row]}
                         activityState={activityState(row.active)}
                         ownBasis={false}
+                        onOpenArtifact={onOpenArtifact}
+                        defaultOpenIds={[row.id]}
+                        body={toolBody}
                       />
                     </StepDetails>
                   )}
@@ -614,6 +694,10 @@ export function TurnProcess({
                       <ExecutionToolGroup
                         tools={row.tools}
                         activityState={activityState(row.active, row.status, row.id)}
+                        onOpenArtifact={onOpenArtifact}
+                        callChanges={callChanges}
+                        onOpenCall={onOpenCall}
+                        body={toolBody}
                       />
                     </StepDetails>
                   ) : (

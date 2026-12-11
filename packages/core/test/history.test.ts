@@ -220,7 +220,7 @@ describe('record archives', () => {
     const archive = exportRunArchive(store, runId, { privateTranscript: true });
     if (archive.visibility !== 'private') throw new Error('private archive expected');
     expect(archive.formatVersion).toBe(3);
-    expect(store.getArtifactText(runId, ref)).toBeNull();
+    expect(store.getArtifactText(runId, ref)).toBeTruthy();
     expect(archive.artifacts).not.toHaveProperty(ref);
     expect(archive.unavailableBodyRefs).toContain(ref);
     const output = store.getRun(runId)?.projection.output?.artifactVersionIds[0];

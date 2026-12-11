@@ -57,6 +57,7 @@ import { Link, useNavigate, useRouter, useRouterState } from '@tanstack/react-ro
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ComponentProps,
+  type CSSProperties,
   type KeyboardEvent,
   memo,
   useEffect,
@@ -295,6 +296,7 @@ export function sidebarRowHeights(compact: boolean) {
     : { project: 32, session: 44, empty: 28 };
 }
 const SESSION_ROW = { default: 'h-11', compact: 'h-9' } as const;
+const UNDO_GUTTER = { '--row-gutter': '6rem', '--row-gutter-hover': '6rem' } as CSSProperties;
 
 /** Tab or Escape out of a row menu puts focus back on that row's trigger (workbench.md). */
 function returnFocusOnClose(
@@ -379,20 +381,31 @@ export const Sidebar = memo(function Sidebar({
     const result: (
       | { kind: 'project'; project: ProjectSummary }
       | { kind: 'session'; session: WorkSession; depth: number }
-      | { kind: 'empty'; id: string }
+      | { kind: 'empty'; id: string; settled: number }
     )[] = [];
+    const settled = new Map<string, number>();
+    for (const session of currentSessions)
+      if (session.triage?.settled)
+        settled.set(session.projectId, (settled.get(session.projectId) ?? 0) + 1);
+    const opened = (id: string) =>
+      path === `/sessions/${id}` || path.startsWith(`/sessions/${id}/`);
     for (const { project, sessions } of projectSessions(
       model.projects,
       currentSessions,
-      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision,
+      (s) => receipts?.get(s.sessionId)?.undoRevision === s.revision || opened(s.sessionId),
     )) {
       result.push({ kind: 'project', project });
       if (collapsed?.[project.projectId] === true) continue;
       for (const { session, depth } of sessions) result.push({ kind: 'session', session, depth });
-      if (!sessions.length) result.push({ kind: 'empty', id: project.projectId });
+      if (!sessions.length)
+        result.push({
+          kind: 'empty',
+          id: project.projectId,
+          settled: settled.get(project.projectId) ?? 0,
+        });
     }
     return result;
-  }, [model.projects, currentSessions, collapsed, receipts]);
+  }, [model.projects, currentSessions, collapsed, receipts, path]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
@@ -986,7 +999,18 @@ export const Sidebar = memo(function Sidebar({
                                   'flex items-center px-2 text-muted-foreground',
                                 )}
                               >
-                                <span data-sidebar-guide-line="">{tw('noSessions')}</span>
+                                {row.settled ? (
+                                  <Link
+                                    to="/projects/$projectId"
+                                    params={{ projectId: row.id }}
+                                    data-sidebar-guide-line=""
+                                    className="hover:text-foreground"
+                                  >
+                                    {tw('settledOnly', { count: row.settled })}
+                                  </Link>
+                                ) : (
+                                  <span data-sidebar-guide-line="">{tw('noSessions')}</span>
+                                )}
                               </li>
                             );
                           const session = row.session;
@@ -1041,10 +1065,10 @@ export const Sidebar = memo(function Sidebar({
                                   SESSION_ROW[size.variant],
                                   'items-start py-1 [&>svg]:mt-0.5',
                                   workspaces &&
-                                    (retained
-                                      ? 'pr-24'
-                                      : 'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16'),
+                                    !retained &&
+                                    'group-hover/menu-sub-item:pr-16 group-focus-within/menu-sub-item:pr-16',
                                 )}
+                                style={workspaces && retained ? UNDO_GUTTER : undefined}
                                 icon={session.meeting ? Users : MessageCircle}
                                 render={
                                   <Link

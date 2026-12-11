@@ -75,7 +75,7 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await expect(model).not.toContainText('Not specified');
   await expect(
     page.getByRole('combobox', { name: 'Permissions in this conversation', exact: true }),
-  ).toContainText('Default policy');
+  ).toContainText('Auto');
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
   for (const label of ['Check scope']) {
     await expect(page.getByRole('combobox', { name: label, exact: true })).toBeHidden();
@@ -338,7 +338,7 @@ test('on a narrow composer the default policy leaves its mark, and a chosen poli
       const name = chip.querySelector('[data-slot="model-picker-name"]');
       return name ? name.scrollWidth <= name.clientWidth + 1 : false;
     });
-  await expect(policy.getByText('Default policy', { exact: true })).toBeVisible();
+  await expect(policy.getByText('Auto', { exact: true })).toBeVisible();
   await expect(policy.locator('[data-policy-mark]')).toBeHidden();
 
   corral.fake?.answerWith('Hello.');
@@ -346,7 +346,7 @@ test('on a narrow composer the default policy leaves its mark, and a chosen poli
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
   await openPanelTab(page, 'Results');
-  await expect(policy.getByText('Default policy', { exact: true })).toBeHidden();
+  await expect(policy.getByText('Auto', { exact: true })).toBeHidden();
   await expect(policy.locator('[data-policy-mark]')).toBeVisible();
   await expect(teamChip(page).getByText('No Crew', { exact: true })).toBeVisible();
   expect(await nameWhole()).toBe(true);

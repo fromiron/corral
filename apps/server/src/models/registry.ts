@@ -157,6 +157,7 @@ export interface ProviderAuthView {
   subscription: boolean;
   /** When the current access token stops working; refreshed before requests. */
   expiresAt: string | null;
+  signInFailed: boolean;
   login: LoginView | null;
   /**
    * Where the sign-in comes from: Corral's own store, the Codex CLI login read only,
@@ -279,6 +280,7 @@ export class ModelRegistry implements ModelResolver {
   private readonly logins = new Map<string, PendingLogin>();
   /** The newest status check per provider; an older one that finishes later is dropped. */
   private readonly statusChecks = new Map<string, number>();
+  private readonly signInFailures = new Set<string>();
   private readonly pendingStatusChecks = new Map<string, Promise<void>>();
   /** Every connection model id of every known provider, connected or not. */
   private connectionIds: Map<string, { provider: string; model: string }> | null = null;
@@ -694,7 +696,9 @@ export class ModelRegistry implements ModelResolver {
     let auth: Awaited<ReturnType<Models['getAuth']>>;
     try {
       auth = await this.models.getAuth(resolved);
+      this.signInFailures.delete(model.provider);
     } catch {
+      this.signInFailures.add(model.provider);
       // The provider's message can include request details; keep ours.
       if (sourceAware(this.options.credentials)?.sourceOf(model.provider) === 'codex-cli') {
         // Corral never refreshes a borrowed login; Codex does that itself.
@@ -1339,6 +1343,7 @@ export class ModelRegistry implements ModelResolver {
         endpointChanged: status?.endpointChanged ?? false,
         subscription: status?.method === 'oauth' && this.subscription(providerId),
         expiresAt: status?.expires ? new Date(Math.max(status.expires, now)).toISOString() : null,
+        signInFailed: this.signInFailures.has(providerId),
         login: login ? { ...login.view } : null,
         source: sourceOf(status, () => layered?.sourceOf(providerId) ?? 'corral'),
         permissionsOk:
@@ -1542,6 +1547,7 @@ export class ModelRegistry implements ModelResolver {
   }
 
   private credentialChanged(providerId: string) {
+    this.signInFailures.delete(providerId);
     this.credentialEpochs.set(providerId, (this.credentialEpochs.get(providerId) ?? 0) + 1);
   }
 

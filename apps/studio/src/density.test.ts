@@ -15,6 +15,7 @@ const panels: Record<string, string[]> = {
     'apps/studio/src/workbench/SessionChangesPanel.tsx',
     'apps/studio/src/pages/changes/ReviewPage.tsx',
     'apps/studio/src/pages/changes/FileDiff.tsx',
+    'packages/react/src/components/FileChangeRow.tsx',
     'apps/studio/src/pages/changes/CommentsPanel.tsx',
     'apps/studio/src/pages/changes/DecisionPanel.tsx',
     'apps/studio/src/workbench/GitPanel.tsx',
@@ -73,6 +74,7 @@ const panels: Record<string, string[]> = {
   ],
   runs: [
     'apps/studio/src/pages/run/RunPage.tsx',
+    'apps/studio/src/workbench/RunSummary.tsx',
     'apps/studio/src/workbench/RunTaskTimeline.tsx',
     'apps/studio/src/workbench/RunTimeChart.tsx',
     'apps/studio/src/workbench/RunStatusCards.tsx',
@@ -169,7 +171,7 @@ const panels: Record<string, string[]> = {
  */
 const keptSmall: { file: string; near: RegExp }[] = [
   // A file row's provenance badge: the kit DiffReview's file rows carry compact badges.
-  { file: 'apps/studio/src/pages/changes/FileDiff.tsx', near: /provenance\./ },
+  { file: 'packages/react/src/components/FileChangeRow.tsx', near: /provenance\./ },
   // The target chip in the quick open field: the kit CommandMenu keeps its field chips compact.
   { file: 'apps/studio/src/workbench/QuickOpen.tsx', near: /id=\{targetId\}/ },
   // The run header's actions and the run side panel's close: the kit AgentRun screen keeps its

@@ -14,6 +14,7 @@ export const VerificationOwner = z.discriminatedUnion('kind', [
     attemptNo: z.int().min(1),
     effectId: Identifier,
   }),
+  z.strictObject({ kind: z.literal('background'), runId: Identifier }),
 ]);
 export type VerificationOwner = z.infer<typeof VerificationOwner>;
 export const CheckPlan = z
@@ -30,7 +31,6 @@ export const CheckPlan = z
     configRevision: z.int().min(1),
     fingerprint: ContentHash,
     tree: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-    trusted: z.boolean(),
     contentReview: ExecutionContentEvidence.optional(),
   })
   .refine(
@@ -70,7 +70,6 @@ export const VerificationReport = z.strictObject({
   durationMs: z.number().min(0),
   startedAt: z.iso.datetime(),
   endedAt: z.iso.datetime().nullable(),
-  retainUntil: z.iso.datetime(),
   output: z.strictObject({
     text: z.string().max(65536),
     bytes: z.int().min(0),

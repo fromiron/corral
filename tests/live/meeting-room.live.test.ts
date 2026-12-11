@@ -207,7 +207,6 @@ it.skipIf(process.env.CORRAL_MEETING_LIVE !== '1')(
         };
       });
       await api('PUT', '/projects/default/workspace', { path: repository });
-      await api('PATCH', '/projects/default/workspace', { trusted: true });
       const target = await api<{ session: { sessionId: string } }>('POST', '/sessions', {
         projectId: 'default',
         title: 'Meeting live work',

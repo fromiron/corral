@@ -6,7 +6,6 @@ import {
   activityBar,
   closePanel,
   closeSettings,
-  confirmStop,
   maximizePanel,
   openFolderSettings,
   openPanelTab,
@@ -204,7 +203,7 @@ test.describe('viewed and active execution', () => {
     }
   });
 
-  test('the stop shortcut confirms the active run while viewing an older execution record', async ({
+  test('the stop shortcut stops the active run while viewing an older execution record', async ({
     page,
     corral,
   }) => {
@@ -241,11 +240,9 @@ test.describe('viewed and active execution', () => {
         const command = request.postDataJSON() as { runId: string; type: string };
         if (command.type === 'cancel') cancellations.push(command);
       });
+      // A conversation turn: the shortcut stops it without asking.
       await page.keyboard.press('ControlOrMeta+.');
-      await expect(stopConfirmation(page)).toBeVisible();
-      expect(cancellations).toEqual([]);
-      expect(corral.server.coordinator.getSnapshot(second.runId).projection.status).toBe('running');
-      await confirmStop(page);
+      await expect(stopConfirmation(page)).toHaveCount(0);
       await expect
         .poll(() => cancellations.map((command) => command.runId))
         .toEqual([second.runId]);

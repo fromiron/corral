@@ -4,15 +4,20 @@ import {
   type AgentCheckpoint,
   AgentCheckpoints,
   Button,
+  FileChangeRow,
   fontWeights,
   Input,
   Switch,
 } from '@corral/react/components';
+import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { WORKSPACE_CHANGED } from '../pages/FilesViews.tsx';
 import { useServices } from '../services.tsx';
 import { unchangedCheckpoints } from './fileReviewPresentation.ts';
+import { reviewSessionSearch } from './panels/routes.ts';
+
+const PLAN_STATUSES = ['added', 'modified', 'deleted', 'type_changed'] as const;
 
 const listed = (item: FileCheckpoint) => item.kind !== 'step_start' && item.state !== 'expired';
 
@@ -299,10 +304,26 @@ export function CheckpointPanel({
           <p className="font-mono">
             {(plan.currentTree ?? plan.expectedTree).slice(0, 8)} → {plan.targetTree.slice(0, 8)}
           </p>
-          <ul className="max-h-40 overflow-y-auto">
+          <ul className="m-0 flex max-h-40 list-none flex-col gap-0.5 overflow-y-auto p-0">
             {plan.files.map((file) => (
-              <li key={file.path}>
-                {file.status} · {file.path}
+              <li key={file.path} className="min-w-0">
+                <FileChangeRow
+                  file={{
+                    path: file.path,
+                    status: PLAN_STATUSES.find((status) => status === file.status) ?? 'modified',
+                    additions: null,
+                    deletions: null,
+                    binary: false,
+                  }}
+                  data-review-file={file.path}
+                  render={
+                    <Link
+                      to="/sessions/$sessionId"
+                      params={{ sessionId }}
+                      search={reviewSessionSearch({ scope: 'session', file: file.path })}
+                    />
+                  }
+                />
               </li>
             ))}
           </ul>

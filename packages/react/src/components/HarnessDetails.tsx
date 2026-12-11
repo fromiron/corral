@@ -1,10 +1,13 @@
 import type { EffectiveHarnessSnapshot, RoleSkillRef } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { Bot } from '../icons.ts';
 import { roleName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { fontWeights } from './index.ts';
+import { dashedOutline, Mark, transparentFill } from './Provenance.tsx';
+import { Badge } from './ui/badge.tsx';
 
 type Resource = EffectiveHarnessSnapshot['resources'][number];
 
@@ -26,9 +29,9 @@ export function HarnessDetails({
       .filter((event) => event.type === 'tool.requested')
       .map((event) => [event.payload.toolCallId, event.payload.name]),
   );
-  const native = events
-    .filter((event) => event.type === 'tool.started')
-    .filter((event) => event.payload.management === 'unmanaged_native');
+  const started = events.filter((event) => event.type === 'tool.started');
+  const native = started.filter((event) => event.payload.management === 'unmanaged_native');
+  const reported = started.filter((event) => event.payload.management === 'driver_reported');
   const loads = events.filter(
     (event) =>
       event.type === 'harness.loaded' ||
@@ -36,7 +39,8 @@ export function HarnessDetails({
       event.type === 'harness.load_failed',
   );
   const uiHistory = events.filter((event) => event.type.startsWith('extension.ui_'));
-  if (!harnesses && !loads.length && !native.length && !uiHistory.length) return null;
+  if (!harnesses && !loads.length && !native.length && !reported.length && !uiHistory.length)
+    return null;
   const resourceRow = (resource: Resource, index: number) => {
     const key = `${resource.hash}:${resource.entry ?? index}`;
     const evidence = (
@@ -170,6 +174,34 @@ export function HarnessDetails({
             {event.payload.executionId}
           </p>
         ))}
+        {reported.length ? (
+          <details data-testid="agent-reported-tools">
+            <summary className="cursor-pointer text-caption">
+              <Badge
+                color="gray"
+                data-provenance="driver_reported"
+                className={dashedOutline}
+                style={transparentFill}
+              >
+                <Mark icon={Bot}>
+                  <span>{t('agentReported')}</span>
+                </Mark>
+              </Badge>{' '}
+              {reported.length}
+            </summary>
+            <ul className="text-caption">
+              {reported.map((event) => (
+                <li key={event.eventId}>
+                  {(tools.get(event.payload.toolCallId) ?? event.payload.toolCallId).replace(
+                    /^external_/,
+                    '',
+                  )}{' '}
+                  · {event.payload.executionId}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
       </div>
     </details>
   );

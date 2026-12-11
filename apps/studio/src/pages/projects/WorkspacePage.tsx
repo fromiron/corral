@@ -125,14 +125,11 @@ export function WorkspacePage() {
   const inbox = useProjectInbox(projectId);
   const inboxItems = inbox.items;
   const folder = useFolder(projectId);
-  // Roadmap 16: two runs picked for comparison, oldest choice dropped past two.
   const [picked, setPicked] = useState<string[]>([]);
   const tc = useTranslations('Compare');
   const pick = (runId: string, on: boolean) =>
     setPicked(
-      on
-        ? [...picked.filter((id) => id !== runId), runId].slice(-2)
-        : picked.filter((id) => id !== runId),
+      on ? [...picked.filter((id) => id !== runId), runId] : picked.filter((id) => id !== runId),
     );
   const { newSession } = workspaceRoute.useSearch();
   const [meeting, setMeeting] = useState(false);
@@ -148,16 +145,14 @@ export function WorkspacePage() {
         <h2 id="runs-heading" className="sr-only">
           {t('runsHeading')}
         </h2>
-        {picked.length === 2 ? (
+        {picked.length >= 2 ? (
           <Button
             variant="tertiary"
             size="compact"
             className="ml-auto"
-            onClick={() =>
-              void navigate({ to: '/compare', search: { a: picked[0], b: picked[1] } })
-            }
+            onClick={() => void navigate({ to: '/compare', search: { runs: picked.join(',') } })}
           >
-            {tc('choose', { count: 2 })}
+            {tc('choose', { count: picked.length })}
           </Button>
         ) : null}
       </div>
@@ -407,7 +402,7 @@ function useFolder(projectId: string): Folder {
   }, [workspaces, projectId]);
   useEffect(() => {
     void reload();
-    // Linking, unlinking or trusting in the settings dialog changes what this shows.
+    // Linking or unlinking in the settings dialog changes what this shows.
     const changed = () => void reload();
     window.addEventListener(WORKSPACE_CHANGED, changed);
     return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
@@ -417,7 +412,7 @@ function useFolder(projectId: string): Folder {
 
 function folderState(folder: Folder) {
   if (folder.state !== 'ready') return folder.state === 'failed' ? 'unknown' : folder.state;
-  return folder.binding.missing ? 'missing' : !folder.binding.trusted ? 'untrusted' : 'ready';
+  return folder.binding.missing ? 'missing' : 'ready';
 }
 
 const FOLDER_TONE = {
@@ -425,7 +420,6 @@ const FOLDER_TONE = {
   none: 'gray',
   unknown: 'gray',
   missing: 'red',
-  untrusted: 'amber',
   ready: 'green',
 } as const;
 

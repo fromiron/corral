@@ -48,7 +48,6 @@ it('leaves no copy and no stray branch when the start state cannot be restored',
   });
   try {
     await service.bind('default', original);
-    await service.configure('default', { trusted: true });
     await service.createWorktree('parent', 'default');
     writeFileSync(join(service.copyOf('parent')!.worktree, 'a.txt'), 'changed\n');
     const branches = git(original, 'branch', '--list', 'corral/*');

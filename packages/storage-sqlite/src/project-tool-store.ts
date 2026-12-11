@@ -5,7 +5,6 @@ import {
   Identifier,
   ProjectToolConfig,
   ProjectToolConfigRevision,
-  ProjectToolTrustTarget,
 } from '@corral/contracts';
 import type { Db } from './database.ts';
 
@@ -99,31 +98,5 @@ export class SqliteProjectToolStore {
         .run(projectId, next.revision, JSON.stringify(next));
       return next;
     })();
-  }
-
-  trust(raw: ProjectToolTrustTarget): string | null {
-    const target = ProjectToolTrustTarget.parse(raw);
-    const row = this.db
-      .prepare(
-        'SELECT trusted_at FROM project_tool_trust WHERE project_id = ? AND kind = ? AND tool_id = ? AND fingerprint = ?',
-      )
-      .get(target.projectId, target.kind, target.id, target.fingerprint) as
-      | { trusted_at: string | null }
-      | undefined;
-    return row?.trusted_at ?? null;
-  }
-
-  setTrust(raw: ProjectToolTrustTarget, trusted: boolean): void {
-    const target = ProjectToolTrustTarget.parse(raw);
-    this.db
-      .prepare(`INSERT INTO project_tool_trust (project_id, kind, tool_id, fingerprint, trusted_at) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (project_id, kind, tool_id, fingerprint) DO UPDATE SET trusted_at = excluded.trusted_at`)
-      .run(
-        target.projectId,
-        target.kind,
-        target.id,
-        target.fingerprint,
-        trusted ? this.clock.nowIso() : null,
-      );
   }
 }

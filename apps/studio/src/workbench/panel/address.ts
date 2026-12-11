@@ -33,6 +33,7 @@ export type PanelAddress =
       readonly target?: 'original';
       readonly corral?: string;
       readonly browser?: string;
+      readonly trace?: true;
     }
   | { readonly compose: true };
 
@@ -51,6 +52,8 @@ export const FRAME_PARAMS = [
   'brief',
   'scope',
   'runId',
+  'toolCallId',
+  'otherRunId',
   'file',
   'target',
   'corral',
@@ -60,6 +63,7 @@ export const FRAME_PARAMS = [
   'delegationTask',
   'respond',
   'compose',
+  'trace',
 ] as const;
 
 export function readAddress(search: SessionSearch): AddressCase {
@@ -80,7 +84,12 @@ export function readAddress(search: SessionSearch): AddressCase {
 export function panelTarget(search: SessionSearch): PanelTarget | null {
   const { panel } = search;
   if (!panel) return null;
-  if (panel === 'run' && search.run) return { panel, run: search.run };
+  if (panel === 'run')
+    return {
+      panel,
+      ...(search.run ? { run: search.run } : {}),
+      ...(search.trace ? { trace: true as const } : {}),
+    };
   if (panel === 'terminal' && search.terminal) return { panel, terminal: search.terminal };
   if (panel === 'document' && search.file)
     return {
@@ -101,7 +110,12 @@ export function panelTarget(search: SessionSearch): PanelTarget | null {
 export function panelAddress(state: PanelState, fronts?: PanelFronts): PanelAddress {
   const tab = selectedTab(state);
   if (state.presentation === 'closed' || !tab) return { compose: true };
-  if (tab.kind === 'run') return { panel: 'run', run: tab.runId };
+  if (tab.kind === 'run')
+    return {
+      panel: 'run',
+      run: tab.runId,
+      ...(state.presentation === 'maximized' ? { trace: true as const } : {}),
+    };
   if (tab.kind === 'terminal') return { panel: 'terminal', terminal: tab.terminalId };
   if (tab.kind === 'document')
     return {
@@ -129,6 +143,8 @@ export const TAB_PARAMS = [
   'brief',
   'scope',
   'runId',
+  'toolCallId',
+  'otherRunId',
   'file',
 ] as const satisfies readonly (keyof SessionSearch)[];
 

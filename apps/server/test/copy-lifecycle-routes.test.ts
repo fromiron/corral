@@ -67,7 +67,6 @@ async function setup() {
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Copy' });
   assert(created.ok);
   const sessionId = created.session.sessionId;
@@ -96,7 +95,7 @@ it('archiving keeps the copy, and a removal for an old generation is refused ove
   expect(existsSync(join(root, 'copies'))).toBe(true);
 });
 
-it('only gives the desktop host the trusted current copy, with no fallback to the original', async () => {
+it('only gives the desktop host the current copy, with no fallback to the original', async () => {
   const { root, server, call, workspaces, sessionId, copy } = await setup();
   const path = realpathSync.native(join(root, 'copies', copy.bindingId, sessionId));
   const resolveTarget = () =>
@@ -105,9 +104,6 @@ it('only gives the desktop host the trusted current copy, with no fallback to th
   const response = await call(`${server.url}/api/v1/sessions/${sessionId}/worktree`);
   expect(response.ok).toBe(true);
   expect(await response.json()).toEqual({ worktree: copy });
-  await workspaces.configure('default', { trusted: false });
-  await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'untrusted_project' });
-  await workspaces.configure('default', { trusted: true });
   await workspaces.removeWorktree(sessionId, copy.copyGeneration);
   await expect(resolveTarget()).resolves.toEqual({ ok: false, reason: 'worktree_missing' });
   const replacement = await workspaces.createWorktree(sessionId);
@@ -142,7 +138,6 @@ it('refuses both desktop actions after a different binding reuses the same gener
   await workspaces.removeWorktree(sessionId, copy.copyGeneration);
   await workspaces.unbind('default');
   await workspaces.bind('default', nextRepository);
-  await workspaces.configure('default', { trusted: true });
   const nextCopy = await workspaces.createWorktree(sessionId);
   expect(copy.copyGeneration).toBe(1);
   expect(nextCopy.copyGeneration).toBe(copy.copyGeneration);

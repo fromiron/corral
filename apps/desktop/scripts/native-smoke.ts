@@ -196,22 +196,16 @@ try {
   }, original);
   await folder.getByRole('button', { name: 'Choose folder…', exact: true }).click();
   await expect(folder.getByText(original, { exact: true })).toBeVisible();
-  await folder.getByRole('button', { name: 'Link folder', exact: true }).click();
-  const trust = folder.getByRole('switch', { name: /Trust this repository/ });
-  const trustResponse = page.waitForResponse(
+  const linkResponse = page.waitForResponse(
     (response) =>
-      response.request().method() === 'PATCH' &&
+      response.request().method() === 'PUT' &&
       response.url().endsWith('/projects/default/workspace'),
   );
-  const [trustedResponse] = await Promise.all([
-    trustResponse,
-    (async () => {
-      await trust.focus();
-      await trust.press('Space');
-    })(),
+  const [linkedResponse] = await Promise.all([
+    linkResponse,
+    folder.getByRole('button', { name: 'Link folder', exact: true }).click(),
   ]);
-  assert.equal(trustedResponse.status(), 200);
-  await expect(trust).toBeChecked({ timeout: 30000 });
+  assert.equal(linkedResponse.status(), 201);
   await closeSettings(page);
   await teamFromTemplate(page);
   await startSession(page, 'Native package validation');

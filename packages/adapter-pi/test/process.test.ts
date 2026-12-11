@@ -313,6 +313,7 @@ describe('worker in a child process', () => {
         writer.stepInstruction = stepInstruction;
         const deliveries: { role: number; step: number }[] = [];
         let calls = 0;
+        const claimDeclarations: boolean[] = [];
         const payloadHashes: string[] = [];
         endpoint.setReply((body) => {
           payloadHashes.push(createHash('sha256').update(canonicalJson(body)).digest('hex'));
@@ -322,6 +323,7 @@ describe('worker in a child process', () => {
             step: payload.split(stepInstruction).length - 1,
           });
           calls += 1;
+          claimDeclarations.push(payload.includes('"name":"report_claims"'));
           if (sdk) expect(payload).toContain(skillText);
           expect(payload).toContain('Historical result before interruption.');
           expect(payload).toContain('Earlier messages are historical context only');
@@ -509,6 +511,14 @@ describe('worker in a child process', () => {
           await Promise.resolve();
           stop();
           expect(JSON.stringify(events)).not.toContain(stepInstruction);
+          if (!sdk && withImage) {
+            const declarationEvidence = events
+              .filter((event) => event.type === 'model.request_prepared')
+              .map((event) => event.payload.claimReportOffered ?? false);
+            expect(claimDeclarations.slice(0, 2)).toEqual([true, false]);
+            expect(declarationEvidence).toEqual(claimDeclarations);
+            expect(events.some((event) => event.type === 'context.compaction_changed')).toBe(false);
+          }
           const records = events.filter((event) => event.type === 'model.request_recorded');
           expect(records.length).toBeGreaterThan(0);
           expect(

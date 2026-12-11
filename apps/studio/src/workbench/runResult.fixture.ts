@@ -1,10 +1,11 @@
-import type {
-  ChangeOrigin,
-  RunIntegrationReceipt,
-  RunIntegrationRevert,
-  RunResultBundle,
-  WholeCopyPlan,
-  WholeCopyPlanFile,
+import {
+  type ChangeOrigin,
+  OBSERVATION_KEYS,
+  type RunIntegrationReceipt,
+  type RunIntegrationRevert,
+  type RunResultBundle,
+  type WholeCopyPlan,
+  type WholeCopyPlanFile,
 } from '@corral/contracts';
 
 const tree = (letter: string) => letter.repeat(40);
@@ -53,6 +54,7 @@ export function resultBundle(more: Partial<RunResultBundle> = {}): RunResultBund
     target: null,
     lineage: [],
     reviewComparison: null,
+    ownerUnconfirmed: false,
     changes: {
       kind: 'snapshot',
       from: tree('a'),
@@ -90,6 +92,15 @@ export function resultBundle(more: Partial<RunResultBundle> = {}): RunResultBund
     recipeStopReason: null,
     sessionReview: null,
     advice: [],
+    observation: Object.fromEntries(
+      OBSERVATION_KEYS.map((key) => [key, { level: 'observed' }]),
+    ) as RunResultBundle['observation'],
+    retention: { tierB: 'kept', releasedAt: null },
+    checkQueue: [],
+    claimReport: 'not_offered',
+    claims: [],
+    group: null,
+    usage: { requests: 1, outputTokens: 100, unknown: 0 },
     ...more,
   };
 }

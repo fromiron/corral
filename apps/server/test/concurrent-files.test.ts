@@ -5,7 +5,6 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexReviewer } from '@corral/adapter-acp';
 import { recoverSdkWorkers, sdkProcessChannel } from '@corral/adapter-pi';
 import {
   type AgentAdapter,
@@ -22,7 +21,6 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { expect, it, vi } from 'vitest';
-import * as acpPeer from '../../../packages/adapter-acp/src/reviewer.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkspaceAccessStore } from '../src/files/workspace-access.ts';
 import { ImageStore } from '../src/images.ts';
@@ -57,7 +55,6 @@ async function setup(setupEnded?: (sessionId: string) => void) {
   });
   const cancel = { aborted: false, onCancel: () => () => {} };
   await service.bind('default', original);
-  await service.configure('default', { trusted: true });
   for (const id of ['s1', 's2']) {
     addSession(db, id);
     await service.createWorktree(id, 'default');
@@ -245,30 +242,27 @@ it('resumes the original child after setup waits and after reopening the databas
   }
 });
 
-it('requires the original ACP reviewer to settle after its binding is removed from a Run with a Pi continuation', async () => {
+it('requires the original external reviewer to settle after its binding is removed from a Run with a Pi continuation', async () => {
   const { db, root, service } = await setup();
   const reviewing = new Gate();
   const exit = new Gate();
-  const peer = vi.spyOn(acpPeer, 'runReview').mockImplementationOnce(async () => {
-    reviewing.open();
-    return {
-      result: exit.wait().then(() => {
-        throw new Error('reviewer exited');
-      }),
-      terminationMode: 'normal',
-      cancel: async () => exit.open(),
-    };
-  });
   const pi = new ScriptedAgentAdapter({ turns: 1 });
   const team = linearCorral(['writer', 'reviewer']);
   const reviewerRole = team.roles.find((role) => role.id === 'reviewer_role');
   assert(reviewerRole);
   reviewerRole.outputContract = 'review';
-  const reviewer = codexReviewer({
-    roleId: reviewerRole.id,
-    command: 'fixture',
-    snapshot: async () => [],
-  });
+  const reviewer: AgentAdapter = {
+    start: async (_input, host) => {
+      host.reportExternalTurn?.({ inputTokens: null, outputTokens: null, totalTokens: null });
+      reviewing.open();
+      const settled = exit.wait().then(() => ({
+        outcome: 'failed' as const,
+        error: 'reviewer exited',
+        terminationMode: 'normal' as const,
+      }));
+      return { cancel: async () => exit.open(), waitForSettlement: () => settled };
+    },
+  };
   const original = branchHost(db, service, 'original', {
     start: (input, host) => (input.role.id === reviewerRole.id ? reviewer : pi).start(input, host),
   });
@@ -348,7 +342,6 @@ it('requires the original ACP reviewer to settle after its binding is removed fr
   } finally {
     exit.open();
     await original.finish(sourceId);
-    peer.mockRestore();
     await service.dispose();
     db.close();
     rmSync(root, { recursive: true, force: true });

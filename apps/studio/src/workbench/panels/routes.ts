@@ -31,12 +31,15 @@ export interface SessionSearch extends RunDetailSearch, ReviewSearch {
   /** With `panel=browser`: the browser tab's ID, never the page's address. */
   browser?: string | undefined;
   merge?: string | undefined;
+  trace?: true | undefined;
   card?: string | undefined;
   item?: string | undefined;
 }
 export interface ReviewSearch {
-  scope?: 'session' | 'review' | 'run' | 'git';
+  scope?: 'session' | 'review' | 'run' | 'call' | 'runs' | 'git';
   runId?: string;
+  toolCallId?: string;
+  otherRunId?: string;
   file?: string;
 }
 export interface EditorSearch {
@@ -77,6 +80,7 @@ export function validateSessionSearch(search: Record<string, unknown>): SessionS
   )
     out.browser = search.browser;
   if (out.panel === 'run' && search.respond === true) out.respond = true;
+  if (out.panel === 'run' && search.trace === true) out.trace = true;
   if (text(search.delegationRun) && text(search.delegationTask)) {
     out.delegationRun = text(search.delegationRun);
     out.delegationTask = text(search.delegationTask);
@@ -122,10 +126,14 @@ export function validateReviewSearch(search: Record<string, unknown>): ReviewSea
     ...(search.scope === 'session' ||
     search.scope === 'review' ||
     search.scope === 'run' ||
+    search.scope === 'call' ||
+    search.scope === 'runs' ||
     search.scope === 'git'
       ? { scope: search.scope }
       : {}),
     ...(typeof search.runId === 'string' ? { runId: search.runId } : {}),
+    ...(typeof search.toolCallId === 'string' ? { toolCallId: search.toolCallId } : {}),
+    ...(typeof search.otherRunId === 'string' ? { otherRunId: search.otherRunId } : {}),
     ...(typeof search.file === 'string' ? { file: search.file } : {}),
   };
 }
@@ -180,7 +188,9 @@ export function patchSessionSearch(
         }
       : {}),
     ...patch,
-    ...('panel' in patch && patch.panel !== 'run' ? { atSeq: undefined, event: undefined } : {}),
+    ...('panel' in patch && patch.panel !== 'run'
+      ? { atSeq: undefined, event: undefined, trace: undefined }
+      : {}),
     ...(patch.panel !== undefined ? { compose: undefined } : {}),
     ...(patch.view === 'results' ? { artifact: undefined } : {}),
   });

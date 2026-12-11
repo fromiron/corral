@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
 import type { WorkSession } from '@corral/core';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -80,7 +81,12 @@ async function mount({ noCopy = false } = {}) {
     entries: [],
   };
   fixture.session = session;
-  const changes = vi.fn(async () => ({
+  let copy = noCopy ? null : { missing: false };
+  const changes = vi.fn(async () => {
+    if (!copy) throw new ApiError(404, 'TARGET_NOT_FOUND', 'this session has no working copy');
+    return changed;
+  });
+  const changed = {
     from: null,
     to: null,
     files: [
@@ -95,8 +101,7 @@ async function mount({ noCopy = false } = {}) {
         afterBlob: 'after',
       },
     ],
-  }));
-  let copy = noCopy ? null : { missing: false };
+  };
   fixture.services = {
     mode: 'browser',
     live: false,

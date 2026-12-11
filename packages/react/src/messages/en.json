@@ -16,14 +16,20 @@
     "history": "Imported conversation",
     "provenance": "Imported · not observed by Corral",
     "unobserved": "Not observed by Corral",
-    "source": { "claude_code": "Claude Code", "codex": "Codex" },
+    "source": {
+      "claude_code": "Claude Code",
+      "codex": "Codex"
+    },
     "importedAt": "Imported {time}",
     "truncated": "{count, plural, one {# earlier message omitted} other {# earlier messages omitted}}",
     "showMessages": "{count, plural, one {Read # message} other {Read # messages}}",
     "reading": "Reading imported messages…",
     "readFailed": "Could not load the imported conversation.",
     "retry": "Retry",
-    "role": { "user": "User", "assistant": "Assistant" }
+    "role": {
+      "user": "User",
+      "assistant": "Assistant"
+    }
   },
   "ProviderHandoff": {
     "title": "Provider Handoff",
@@ -414,14 +420,11 @@
       "recipeOnly": "A Loop with a review recipe ends at the recipe’s attempts."
     },
     "runBy": "Run by",
-    "runByReviewOnly": "Review roles only",
-    "runByUnavailable": "Unavailable: {cause}",
     "externalLimits": "An external agent runs this role.",
     "agentModel": "Agent model",
     "agentReasoning": "Agent reasoning",
     "agentDefault": "Agent default",
-    "agentValueUnavailable": "{value} (not reported)",
-    "runByExternalHint": "{access} · {area}"
+    "agentValueUnavailable": "{value} (not reported)"
   },
   "InteractiveCanvas": {
     "banner": "Generated interactive preview (not verification evidence)",
@@ -863,8 +866,7 @@
       "loading": "Checking the source folder…",
       "none": "No source folder",
       "missing": "Source folder missing",
-      "untrusted": "Source folder not trusted",
-      "ready": "Source folder trusted",
+      "ready": "Source folder linked",
       "unknown": "Source folder status unavailable",
       "settings": "Open Folders & tools"
     },
@@ -1218,13 +1220,13 @@
     "checkHeading": "Approve check launch",
     "checkScope": "{execution} · attempt {attempt} · config r{revision} · {fingerprint} · tree {tree}",
     "checkIdentity": "Check identity and fingerprint",
-    "checkOnce": "Runs this registered command once in a frozen copy. Future launches need their own permission unless you trust the fingerprint in project settings.",
+    "checkOnce": "Runs this registered command once in a frozen copy.",
     "checkUnavailable": "Check details could not be verified. Dismiss this request and try again.",
     "checkLoading": "Loading the exact check command…",
     "approveCheck": "Run this check once",
     "rejectCheck": "Decline this check",
     "lspHeading": "Approve language server launch",
-    "lspOnce": "Runs this query once in the worktree. A language server is native code with access to this computer; it is not sandboxed. Future launches need permission unless you trust the fingerprint in project settings.",
+    "lspOnce": "Runs this query once in the worktree. A language server is native code with access to this computer; it is not sandboxed.",
     "approveLsp": "Run this query once",
     "rejectLsp": "Decline this query",
     "toolHeading": "Tool permission",
@@ -1276,10 +1278,6 @@
       "doneContinue": "Continued with the current worktree"
     },
     "doneToolConversation": "Allowed for this conversation: {call}",
-    "noRestorePoint": {
-      "git_unavailable": "Git is not available, so this call runs without a restore point.",
-      "capture_limit": "The folder is larger than a restore point can capture, so this call runs without a restore point."
-    },
     "refusedAs": {
       "APPROVAL_STALE": "This request had already closed. Nothing was applied.",
       "STALE_CONTROL_REVISION": "The run changed in the meantime. Check the card and answer again.",
@@ -1292,8 +1290,7 @@
     "title": "Needs you",
     "back": "Back",
     "groups": {
-      "response": "Waiting for you",
-      "waiting": "Queued requests"
+      "response": "Waiting for you"
     },
     "kind": {
       "uncertain_write": "File writes with unknown outcome",
@@ -1543,8 +1540,7 @@
     },
     "toolReason": {
       "other": "This call did not run to the end."
-    },
-    "retiredBody": "Response body is no longer retained."
+    }
   },
   "Events": {
     "runStartedMock": "Run started (simulated agents)",
@@ -1713,7 +1709,6 @@
     "prReviewUnread": "Could not read PR #{number}. Check the number and that gh is installed and signed in, then try again.",
     "prReviewComparison": "Comparison unavailable: the PR's commits or the commit it branched from could not be confirmed. Try again in a moment.",
     "prReviewNotGithub": "This project's {remote} remote is not a GitHub repository, so its PRs cannot be opened here. Set {remote} to the GitHub repository, then try again.",
-    "prReviewUntrusted": "This project is not trusted yet. Trust it in the project settings, then open the PR again.",
     "prReviewNoFolder": "No folder is linked to this project. Link one, then open the PR again.",
     "prReviewFailed": "Could not open PR #{number} for review.",
     "prReviewGhMissing": "GitHub CLI (gh) is not installed, so PR #{number} could not be read. Install gh, then open it again.",
@@ -2195,18 +2190,19 @@
     }
   },
   "Compare": {
-    "launch": "Compare two models",
-    "launchDescription": "Send the same draft to two models in separate sub-sessions.",
-    "firstModel": "First model",
-    "secondModel": "Second model",
-    "launchStart": "Start both runs",
+    "launchDescription": "Send the same draft to each model in its own sub-session.",
+    "launchModel": "Model {index, number}",
+    "launchAdd": "Add a model",
+    "launchRemove": "Remove model {index, number}",
+    "launchRoleReference": "A comparison can’t carry an agent mention. Remove it to start.",
+    "launchUnresolved": "A reference couldn’t be found. Remove it to start.",
+    "launchStart": "Start {count, number} runs",
     "launchStarting": "Starting runs…",
     "launchStarted": "{model} started.",
     "launchEntryError": "{model} started. The session entry could not be saved.",
     "launchRetryEntries": "Retry saving entries",
     "launchRecoveryUnavailable": "The comparison ID could not be saved. Check browser storage and try again.",
     "launchRefused": "{model} could not start. {message}",
-    "launchTextOnly": "Remove the draft’s attachments and references to compare its text.",
     "launchPromptLimit": "Use a draft with up to 20,000 characters.",
     "launchUnconfirmed": "The start could not be confirmed. Retry to check the same request.",
     "launchOpen": "Open comparison",
@@ -2239,10 +2235,10 @@
     "choose": "Compare {count} runs",
     "select": "Select run {runId} to compare",
     "back": "Back to project home",
-    "chooseRuns": "Choose two runs",
-    "empty": "Two runs aren’t chosen yet",
+    "chooseRuns": "Choose runs",
+    "empty": "Runs to compare aren’t chosen yet",
     "unnamedRun": "Run",
-    "loading": "Reading the two runs",
+    "loading": "Reading the runs",
     "readFailed": "The runs could not be read.",
     "retry": "Try again",
     "released": "Released",
@@ -2659,12 +2655,8 @@
     "pathLabel": "Path on this computer",
     "link": "Link folder",
     "unlink": "Unlink",
-    "notGit": "Not a Git repository. It can be trusted so a conversation can read it and run commands. A worktree still needs Git.",
+    "notGit": "Not a Git repository. A conversation reads it and runs commands in it. A worktree needs Git.",
     "gitStatus": "{branch} at {head} · {changed, plural, =0 {no uncommitted changes} one {# uncommitted change} other {# uncommitted changes}}",
-    "trust": "Trust this repository",
-    "trustHint": "Worktrees and checks run this repository's Git filters and your commands on this computer. Trust is not isolation; only trust code you would run yourself.",
-    "trustFolderSwitch": "Trust this folder",
-    "trustFolderHint": "A conversation reads this folder and runs commands in it on this computer. Trust is not isolation; only trust code you would run yourself.",
     "checksHeading": "Checks",
     "checksHint": "Commands run without a shell in a conversation's worktree, only when you press Run. One per line: name = command and arguments.",
     "saveChecks": "Save checks",
@@ -2674,9 +2666,7 @@
     "saveSetup": "Save setup command",
     "copyHeading": "Worktree",
     "noFolder": "Link a project source folder to give this conversation a worktree.",
-    "notTrusted": "Trust the source folder first.",
     "notGitCopy": "Worktrees are made only in Git repositories. This folder is not one.",
-    "openTrust": "Open trust settings",
     "openFolderSettings": "Open Folders & tools",
     "create": "Make a worktree from {head}",
     "createHint": "{changed, plural, one {The source folder’s # uncommitted change is not included.} other {The source folder’s # uncommitted changes are not included.}}",
@@ -2711,12 +2701,21 @@
     "provenance": {
       "managed_agent": "Corral",
       "external_observed": "Changed by a command or outside Corral",
-      "mixed": "Written by Corral, then changed by a command or outside Corral"
+      "mixed": "Written by Corral, then changed by a command or outside Corral",
+      "unknown": "Changed while a write or process had not confirmed it ended",
+      "pulled_in": "Changed only by upstream commits a command pulled in"
     },
     "provenanceMark": {
       "external_observed": "Command or outside",
-      "mixed": "Changed after Corral"
+      "mixed": "Changed after Corral",
+      "unknown": "Write unconfirmed",
+      "pulled_in": "Pulled in"
     },
+    "originMark": {
+      "inherited": "From parent",
+      "unknown": "Origin unknown"
+    },
+    "pulledIn": "Pulled in {count, number}",
     "outsideRuns": "Outside runs",
     "compareRun": "Compare this run only",
     "compareRunNamed": "Compare {run} only",
@@ -2782,7 +2781,6 @@
     "cancelCheck": "Stop check",
     "checkEvidence": "Execution evidence",
     "checkFingerprint": "Config r{revision} · fingerprint {hash} · tree {tree}",
-    "checkRetention": "Output kept until {date}",
     "checkCleanupUnknown": "Process cleanup could not be confirmed. This result cannot establish a pass.",
     "checkReportState": {
       "queued": "Queued",
@@ -2934,11 +2932,13 @@
   },
   "RunResult": {
     "readFailed": "The result could not be read.",
+    "ownerUnconfirmed": "Write unconfirmed",
     "checks": {
       "fail": "{count, plural, one {# check failed} other {# checks failed}}",
       "open": "{count, plural, one {# check without a verdict} other {# checks without a verdict}}",
       "running": "Checking",
-      "pass": "{count, plural, one {# check passed} other {# checks passed}}"
+      "pass": "{count, plural, one {# check passed} other {# checks passed}}",
+      "waiting": "{count, plural, one {# check waiting} other {# checks waiting}}"
     },
     "criteria": "{count, plural, one {# criterion} other {# criteria}}",
     "captures": "{count, plural, one {# capture pair} other {# capture pairs}}",
@@ -2969,7 +2969,6 @@
       "open": "PR #{number}",
       "review": "PR #{number}: review changed",
       "remarks": "PR #{number}: new comments",
-      "wakes_stopped": "PR #{number}: automatic wakes stopped",
       "no_start": "PR #{number}: no request to wake the agent with"
     },
     "conversation": {
@@ -2984,19 +2983,17 @@
     },
     "more": "{count, number} more",
     "unread": "Changes cannot be read",
-    "direct": "This run changed the source folder directly.",
-    "incomplete": "Some paths are left out because their observation was not continuous.",
     "review": "A PR review worktree is not applied to the source folder.",
     "unavailable": {
       "snapshot_missing": "This run has no start and end record, so its changes cannot be compared.",
-      "copy_replaced": "The worktree was made again since this run, so its changes cannot be read.",
-      "direct_evidence_missing": "There is no record of the files this run's commands changed."
+      "copy_replaced": "The worktree was made again since this run, so its changes cannot be read."
     },
     "tone": {
       "pass": "Passed",
       "fail": "Failed",
       "open": "No verdict",
-      "running": "Checking"
+      "running": "Checking",
+      "waiting": "Waiting"
     },
     "earlier": "Earlier content",
     "required": "{count, number} required",
@@ -3113,6 +3110,7 @@
     "allProjects": "All projects",
     "models": "Models",
     "noSessions": "No conversations yet.",
+    "settledOnly": "{count, plural, one {# settled conversation} other {# settled conversations}}",
     "areas": "Workbench area",
     "areaSidebar": "Conversations",
     "areaMain": "Work",
@@ -3147,6 +3145,7 @@
     "failed": "Run failed"
   },
   "Desktop": {
+    "quitHold": "Hold <key>{shortcut}</key> or press it twice to quit",
     "cliSource": "App package: {path}",
     "cliCommand": "corral command",
     "addToPath": "Add to PATH",
@@ -3171,7 +3170,6 @@
       "open": "Open in {editor}",
       "choose": "Choose a local editor",
       "reveal": "Reveal in file manager",
-      "untrusted_project": "Trust this project and try again.",
       "worktree_missing": "The worktree is unavailable. Check the worktree setup.",
       "generation_mismatch": "The worktree changed. Refresh this conversation.",
       "editor_unavailable": "This editor is unavailable. Choose another editor.",
@@ -3462,8 +3460,8 @@
     "unsupportedReasoning": "Unsupported",
     "reasoningUnsupportedHint": "This model does not support the requested reasoning policy. Choose a supported effort before sending a new request.",
     "permissionMode": {
-      "emptyHint": "No trusted check or preview is registered, so this asks like Accept edits.",
-      "accept_checksHint": "Also runs trusted registered checks and this conversation's worktree preview without asking. Asks before any other command.",
+      "emptyHint": "No check or preview is registered, so this asks like Accept edits.",
+      "accept_checksHint": "Also runs registered checks and this conversation's worktree preview without asking. Asks before any other command.",
       "accept_checks": "Accept edits & checks",
       "fieldLabel": "Permissions",
       "label": "Permissions for next request",
@@ -3532,13 +3530,13 @@
       "worktreeHint": "Makes a worktree when you send. The project source folder stays untouched.",
       "setup": "Runs the setup command first",
       "lastTime": "last time {duration}",
-      "needsRepo": "Needs a trusted Git repository.",
+      "needsRepo": "Needs a Git repository.",
       "direct": "Source folder",
       "making": "Making the worktree…",
       "openOutput": "Open output",
       "tryAgain": "Try again",
       "createFailed": "Couldn't make the worktree: {message}",
-      "setupFailed": "{reason, select, command_failed {The setup command failed (exit {code}).} command_timeout {The setup command ran past 30 minutes.} stopped {Setup was stopped.} trust_revoked {Setup stopped when trust was turned off.} launch_failed {The setup command could not start.} other {Setup did not finish.}}",
+      "setupFailed": "{reason, select, command_failed {The setup command failed (exit {code}).} command_timeout {The setup command ran past 30 minutes.} stopped {Setup was stopped.} launch_failed {The setup command could not start.} other {Setup did not finish.}}",
       "removeFailed": "Couldn't take away the worktree: {message}",
       "directHint": "Works in the project source folder itself. File tools only read it; commands can change it.",
       "sendDirect": "Send to the source folder"
@@ -3764,6 +3762,7 @@
     "librarySkills": "Other usable skills · {count}",
     "loaded": "Loaded",
     "unmanaged": "Unmanaged native execution",
+    "agentReported": "Agent-reported",
     "extensionUi": "Extension needs your input",
     "extensionNotice": "Extension",
     "noProgress": "No new files, results or review progress in the last {count} replies. The run goes on.",
@@ -3803,13 +3802,12 @@
     "unregisteredCheck": "Unregistered check: {id}",
     "noProjectChecks": "No checks are registered for this project.",
     "projectChecks": "Registered checks",
-    "checkTrustHint": "Review the exact command before trusting its launch. It runs native code on this computer. A changed executable, script or lockfile requires another approval.",
     "reviewCheck": "Review launch for {name}",
     "trustCheck": "Trust this launch",
     "revokeCheckTrust": "Revoke launch trust",
     "projectTools": "Project tools",
     "projectLsp": "Language servers",
-    "lspSetupHint": "Corral does not install servers or run shell commands. Launch trust is separate from selecting a server.",
+    "lspSetupHint": "Corral does not install servers or run shell commands.",
     "noProjectLsp": "No language servers are registered for this project.",
     "addLsp": "Add language server",
     "readingLaunch": "Reading the command…",
@@ -3953,11 +3951,11 @@
     "maxRepairs": "Maximum repairs after the first attempt",
     "limitsHint": "The first generation counts as an attempt. The smaller attempt/repair limit wins. Approval cannot extend these limits.",
     "checks": "Checks before review",
-    "checksHint": "Select the same checks in the candidate role’s Harness. Each launch still requires its own trust or approval.",
+    "checksHint": "Select the same checks in the candidate role’s Harness.",
     "missingCheck": "Unregistered check: {id}",
     "files": "Protected criteria files",
     "filesHint": "Optional: one project-relative path per line. Pinning copies the current hashes from the project source folder. The run’s worktree must match; these files cannot be changed by agent file tools.",
-    "filesNeedServer": "Criteria files require a local server and a trusted project source folder.",
+    "filesNeedServer": "Criteria files require a local server and a linked project source folder.",
     "invalid": "Check the candidate, reviewer and limits before pinning.",
     "changed": "The recipe or criteria changed while saving. Review the current settings and try again.",
     "loadFailed": "Could not load registered checks.",
@@ -4096,7 +4094,7 @@
     "conflict": "Project settings changed. Review and add again.",
     "failed": "Could not add the server.",
     "retry": "The result is unknown. Retry the same addition.",
-    "folder": "Trust the project folder first.",
+    "folder": "Link the project folder first.",
     "rolesFailed": "Could not read the project’s team roles.",
     "ready": "Ready for the next run",
     "saved": "Saved",
@@ -4106,7 +4104,7 @@
     "default": "Project default",
     "noDefault": "No project default",
     "noGrants": "No tools granted",
-    "reviewed": "Reviewed launch",
+    "launched": "Launched content",
     "working_copy": "Worktree",
     "direct_folder": "Source folder",
     "pastSaved": "Saved at the time",
@@ -4123,7 +4121,7 @@
     },
     "reason": {
       "needs_sign_in": "Sign-in required",
-      "needs_content_review": "Execution content needs review",
+      "needs_content_review": "Launch content is invalid",
       "workspace_unavailable": "Workspace unavailable",
       "discovery_failed": "Could not list tools",
       "no_tools": "The server listed no tools",
@@ -4131,7 +4129,7 @@
     },
     "action": {
       "needs_sign_in": "Sign in",
-      "needs_content_review": "Review content",
+      "needs_content_review": "Test again",
       "workspace_unavailable": "Open folder settings",
       "discovery_failed": "Test again",
       "no_tools": "Test again",
@@ -4504,6 +4502,7 @@
     "agents": "Agent configuration",
     "project": "Project",
     "projectFolder": "Folders & tools",
+    "pullRequests": "Pull requests",
     "settingsFor": "Settings for",
     "onThisPage": "On this page",
     "chooseProject": "Choose a project",
@@ -4838,7 +4837,6 @@
       "session_missing": "The conversation is gone. Choose another in Edit.",
       "session_unavailable": "The conversation could not take it. Choose another in Edit.",
       "folder_unavailable": "The folder could not be reached.",
-      "folder_untrusted": "The folder is not trusted. Trust it in Folders & tools.",
       "content_review_required": "The run’s content needs a review first.",
       "setup_failed": "Preparing the folder failed.",
       "model_unavailable": "The model was not available.",
@@ -4907,7 +4905,6 @@
       "resources_changed": "The pinned Harness resources changed.",
       "files_changed_or_uncertain": "Files changed or a file operation is unconfirmed.",
       "checkpoint_corrupt": "Checkpoint integrity could not be verified.",
-      "content_released": "The Run's kept text was released when it ended, so it cannot continue from this checkpoint. Send a new request instead.",
       "already_resumed": "This Run already has a continuation."
     },
     "manualVerification": "Manual verification required",
@@ -4937,8 +4934,7 @@
       "browser": "Browser demo",
       "noProject": "No project selected",
       "unbound": "Not linked",
-      "trusted": "Linked · trusted",
-      "untrusted": "Linked · not trusted",
+      "linked": "Linked",
       "missing": "Folder missing",
       "builtIn": "Built-in",
       "fff": "FFF"
@@ -5337,7 +5333,7 @@
     "loading": "Opening preview…",
     "title": "File preview",
     "source": "Source",
-    "unavailable": "Previews require a trusted worktree.",
+    "unavailable": "Previews require a worktree.",
     "staticOnly": "Static preview. Scripts do not run.",
     "service": "Local app",
     "operation": "Running command",
@@ -5586,7 +5582,7 @@
     "refresh": "Refresh terminals",
     "shell": "Shell",
     "create": "New terminal",
-    "unavailable": "Create a trusted worktree in Changes before opening a terminal. An available shell is also required.",
+    "unavailable": "Create a worktree in Changes before opening a terminal. An available shell is also required.",
     "createPending": "Terminal creation is unconfirmed. Check the original request before creating another terminal.",
     "checkCreate": "Check creation result",
     "retryCreate": "Retry original creation request",
@@ -5894,7 +5890,11 @@
     "tabPosition": "{label}: {n} of {count}",
     "dockTabs": "Bottom dock tabs",
     "dockHeight": "Bottom dock height",
-    "terminalTab": "Terminal {number}"
+    "terminalTab": "Terminal {number}",
+    "workspace": "Workspace",
+    "chat": "Chat",
+    "trace": "Trace",
+    "openTrace": "Open trace"
   },
   "Context": {
     "previewSource": "Preview capture",
@@ -6110,9 +6110,7 @@
     "current": "Current",
     "output": "Output",
     "draftFix": "Draft a fix request",
-    "openProjectTools": "Open Folders & tools",
-    "needsReview": "Execution content needs review",
-    "review": "Review content"
+    "openProjectTools": "Open Folders & tools"
   },
   "Materials": {
     "heading": "Instructions & memory",
@@ -6728,15 +6726,7 @@
         "analysis_off": "Meeting analysis is off, so every participant allowed to answer does."
       }
     },
-    "hold": {
-      "heading": "Replies paused",
-      "title": "The participants have been mentioning each other, one reply after another.",
-      "region": "Continue the replies",
-      "continue": "Continue",
-      "continued": "Continued",
-      "refused": "Not continued: {message}"
-    },
-    "continued": "You continued the replies here.",
+    "chainLimit": "The participants mentioned each other eight times in a row, so the replies stopped.",
     "activity": {
       "waiting": "{count} waiting to speak",
       "replies": "{count, plural, one {# reply} other {# replies}}",
@@ -7159,8 +7149,12 @@
       "gap": "Part of the record is missing. Showing the run up to event {seq, number}.",
       "previous": "Previous step",
       "next": "Next step",
+      "replay": "Replay run",
+      "play": "Play replay",
+      "pause": "Pause replay",
       "live": "Back to live"
-    }
+    },
+    "summary": "Summary"
   },
   "Failure": {
     "cancelled": "This step was cancelled.",
@@ -7209,7 +7203,7 @@
     "archiveRetired": "This archive uses a retired format and cannot be imported.",
     "graph": "The crew's setup has a problem, so it did not start. Open the crew to check it.",
     "denied": "That is not allowed here.",
-    "trust": "Trust this folder first, then set up its tools.",
+    "trust": "Link the project folder and review its content first.",
     "mcpPolicy": "MCP servers work only in a Harness with the Trusted native extensions policy.",
     "gitAuthor": "There is no Git author to commit as. Enter a name and email.",
     "prRead": "Could not read pull requests from GitHub.",
@@ -7774,7 +7768,7 @@
   },
   "GitClone": {
     "title": "Clone Git repository",
-    "intro": "Clone into a new folder, then link it to the project. Cloning does not grant trust or execute repository code.",
+    "intro": "Clone into a new folder, then link it to the project. Cloning does not execute repository code.",
     "source": "Repository URL",
     "destination": "Absolute path of new folder",
     "start": "Start clone",
@@ -7821,6 +7815,7 @@
       "notConnected": "Not connected",
       "signingIn": "Signing in",
       "signInFailed": "Sign-in didn’t finish",
+      "signInExpired": "Sign-in expired",
       "addressChanged": "Address changed",
       "permissions": "Login file not private",
       "needsKey": "Needs a key",
@@ -7887,6 +7882,13 @@
     "search": "Search providers",
     "providers": "Providers",
     "noMatch": "No provider matches “{query}”.",
+    "modelProviders": "Model providers",
+    "agents": {
+      "title": "ACP agents",
+      "search": "Search ACP agents",
+      "noMatch": "No ACP agent matches “{query}”.",
+      "auth": "Each agent manages its own account and sign-in."
+    },
     "address": "OpenAI-compatible address",
     "addressHint": "Ollama, LM Studio, vLLM and other servers",
     "connected": "Connected",
@@ -8079,9 +8081,8 @@
       "sending": "Sending…",
       "error": {
         "changed": "The reviewed PR changed.",
-        "notPushed": "This Worktree has no confirmed push for that PR head.",
         "notMergeable": "GitHub cannot merge this PR.",
-        "checks": "The PR checks have not all passed.",
+        "checks": "A PR check failed or is still running.",
         "child": "Another open PR still uses this branch.",
         "keep": "This branch cannot be deleted.",
         "failed": "The request failed.",
@@ -8132,6 +8133,12 @@
         "session_archived": "Stopped when the conversation was archived"
       }
     },
+    "addEvidenceBlock": "Add evidence block",
+    "bodyState": {
+      "section_removed": "Evidence block removed",
+      "body_write_denied": "Body edit denied",
+      "edited_listener": "Body edits rerun CI"
+    },
     "wakes": {
       "button": "Wake log {count}",
       "title": "Wake log",
@@ -8143,7 +8150,6 @@
       "reason": {
         "new_change": "New failure or conflict",
         "pending_wake": "A wake was already waiting",
-        "wake_limit": "Woke three times in a row",
         "no_start": "No start choice to wake with",
         "newer_push": "The head moved",
         "pr_closed": "The PR is no longer open",
@@ -8262,6 +8268,20 @@
       "openSession": "Open session: {title}"
     }
   },
+  "PullRequestBody": {
+    "parts": {
+      "attempts": "Attempts",
+      "files": "File origins",
+      "claims": "Claims",
+      "howItRan": "How it ran",
+      "summaryOrigin": "Summary origin"
+    },
+    "rewriteOnNewHead": "Rewrite on each new head",
+    "reportCommit": "Evidence report commit",
+    "route": "How the PR is opened",
+    "saveFailed": "Couldn't save.",
+    "retry": "Try again"
+  },
   "PullRequestImages": {
     "title": "Captures in pull requests",
     "modes": {
@@ -8291,13 +8311,25 @@
       "not_github": "Enter a GitHub repository as {example} or its URL.",
       "gh_missing": "Install the GitHub CLI (gh) to upload captures.",
       "gh_signed_out": "Run {command} in a terminal, then try again.",
-      "untrusted_project": "Trust the project source folder to upload captures.",
       "repo_not_found": "GitHub has no repository by that name, or this GitHub sign-in cannot see it.",
       "no_push_permission": "This GitHub sign-in cannot push to the repository.",
       "unreadable": "GitHub's answer could not be read. Check again later."
     }
   },
   "RequestInputs": {
+    "assembledContext": "Assembled context",
+    "timePoint": "This point",
+    "contextGone": "This text is no longer kept.",
+    "contextFailed": "The assembled context could not be read.",
+    "contextLoading": "Reading…",
+    "message": {
+      "user": "User",
+      "assistant": "Model",
+      "toolResult": "Tool result",
+      "thinking": "Thinking",
+      "toolCall": "Tool call",
+      "image": "Image"
+    },
     "external": {
       "label": "External agent unobserved area",
       "attempt": "Attempt {attempt}",
@@ -8457,17 +8489,6 @@
       "cancel": "Not now",
       "moved": "The folder changed again while you were reading. Review the new version."
     },
-    "launch": {
-      "check": {
-        "title": "Review the check command",
-        "submit": "Run this once"
-      },
-      "mcp": {
-        "title": "Review the server command",
-        "submit": "Start this once"
-      },
-      "moved": "This launch is no longer waiting for review. Try again to review the current command."
-    },
     "loaded": "Loaded {hash}.",
     "revoked": "Shared config is no longer loaded.",
     "readFailed": "Shared config could not be read: {message}",
@@ -8529,35 +8550,57 @@
   "ExternalAgents": {
     "custom": "Custom command",
     "command": "Command, one argument per line",
-    "launchHint": "Corral runs this command on this computer with a read-only copy of the files, without your home folder.",
     "check": "Check",
     "checkAgain": "Check again",
     "checkInstall": "Check install",
+    "signIn": "Sign in",
     "editCommand": "Edit command",
-    "cause": {
-      "notChecked": "Not checked yet",
-      "notFound": "Not found on this computer",
-      "handshake": "Did not answer as an ACP agent",
-      "version": "Unsupported ACP version",
-      "isolation": "Isolation unavailable here"
+    "configure": "Configure agent",
+    "configureNamed": "Configure {name}",
+    "configurationSaveFailed": "Could not save the agent configuration.",
+    "invalidConfiguration": "Check the variable names, values and model IDs. Use each variable name once.",
+    "protocol": {
+      "label": "ACP protocol",
+      "v1": "ACP v1",
+      "auto": "Auto negotiate (v2 Preview)",
+      "autoHint": "Tries v2 first and uses v1 if the agent reports v1 support.",
+      "v2": "ACP v2 (Preview)",
+      "detected": "Detected protocol · ACP v{version}"
     },
-    "access": {
-      "read": "Read-only review",
-      "write": "Writes through Corral",
-      "denied": "Write unavailable"
+    "environment": "Environment overrides",
+    "environmentVariable": "Variable {number}",
+    "environmentMode": "Override for {variable}",
+    "environmentSet": "Set value",
+    "environmentUnset": "Unset inherited value",
+    "environmentValue": "Value for {variable}",
+    "environmentKeep": "Keep the saved value",
+    "environmentAdd": "Add variable",
+    "environmentRemove": "Remove override",
+    "environmentRemoveNamed": "Remove override for {variable}",
+    "customModels": "Custom models",
+    "customModelsInput": "Custom model IDs, one per line",
+    "customModelGroup": "External agents · User-configured",
+    "customModelSource": "User-configured",
+    "registryName": "ACP Registry",
+    "registryHint": "Find and install an external agent",
+    "registrySearch": "Search ACP Registry",
+    "registryLoading": "Loading the Registry…",
+    "registryFailed": "Could not load the Registry. {reason}",
+    "registryRetry": "Retry",
+    "registryEmpty": "No Registry agents are available for this host.",
+    "registryRelease": "{version} · {distribution}",
+    "registryIntegrity": {
+      "sha256": "SHA-256 checked before installation",
+      "registry": "Package manager verifies the package"
     },
-    "accessDetail": {
-      "read": "Reads a fixed copy of the files. It cannot write.",
-      "write": "Every file write goes through Corral, which records it and can refuse it. Write check passed for {version} on {date}.",
-      "denied": "This agent writes files without going through Corral, so Corral does not let it write. It can still review.",
-      "unproven": "No write check has passed for {version}, so it stays read-only."
-    },
+    "registryInstall": "Install",
+    "registryInstalled": "ACP Registry · {version}",
     "unobserved": "Corral does not see this agent's model requests, provider cost or per-call permits.",
     "usedBy": "Used by {roles}",
-    "uncertain": "The connection to {agent} dropped. Its last writes are not confirmed.",
     "directory": "External agent · ACP",
     "kind": "External agent",
     "group": "External agents",
+    "reportedGroup": "External agents · Agent-reported",
     "register": "Add",
     "observedLabel": {
       "binary": "Install",
@@ -8594,7 +8637,6 @@
     "discovering": "Asking the agent for its models…",
     "failure": {
       "not_found": "Not found on this computer. Install it or fix the command, then ask again.",
-      "isolation_unavailable": "Isolation is unavailable here, so Corral did not start the agent.",
       "handshake_failed": "The agent did not answer as an ACP agent. Check it, then ask again.",
       "unsupported_version": "The agent speaks another ACP version.",
       "auth_required": "The agent asked for sign-in. Sign in with the agent, then ask again.",
@@ -8605,7 +8647,7 @@
     "defaultModel": "Default",
     "optionsUnread": "Options not read",
     "optionsIncomplete": "Options may be incomplete",
-    "noModelList": "This agent reported no model list. It runs on its own default.",
+    "noModelList": "This agent reported no model list.",
     "restoreFailed": "Could not set the agent back to {model}.",
     "teardownUnconfirmed": "Corral could not confirm that the discovery process stopped.",
     "confirmedShort": "Confirmed on a Corral run",
@@ -8751,7 +8793,7 @@
   "SecretRequest": {
     "title": "Secret value request",
     "titleOf": "{role} · Secret value request",
-    "notice": "Passed to this command once. Not kept in the conversation and erased when the command ends. The command can read this value.",
+    "notice": "Kept for this conversation for about 24 hours and passed to each command that needs it. Not saved in the conversation record. Commands can read this value.",
     "value": "Value",
     "show": "Show value",
     "decline": "Decline",
@@ -8818,6 +8860,7 @@
       "approval_declined": "Declined by you",
       "mode_restricted": "Not available in this run's mode",
       "trust_required": "Needs trust first",
+      "skipped_untrusted": "Skipped: repository content not trusted",
       "needs_working_copy": "Needs a worktree",
       "invalid_arguments": "The arguments were not valid",
       "tool_refused": "Not allowed",
@@ -8836,11 +8879,221 @@
     }
   },
   "PermissionDefaults": {
-    "personalTitle": "Permissions for new conversations in trusted projects",
-    "projectTitle": "Permissions for new conversations in this project, when trusted",
+    "personalTitle": "Permissions for new conversations",
+    "projectTitle": "Permissions for new conversations in this project",
     "corral": "Corral default",
     "unread": "Could not read the default.",
     "reload": "Read again",
     "saveFailed": "Could not save the default."
+  },
+  "Observation": {
+    "label": "What this run did",
+    "reads": "Read",
+    "commands": "Commands",
+    "failed": "Failed",
+    "modelRequests": "Model requests",
+    "modelRequestsUnobserved": "Model requests not observed",
+    "atLeast": "≥{count}",
+    "none": "none",
+    "unobserved": "not observed",
+    "unavailable": "not recorded · {reason}",
+    "allUnobserved": "Not observed",
+    "readsAtLeastName": "at least {count} files read",
+    "reason": {
+      "queue_full": "queue full",
+      "disk_floor": "low disk space",
+      "budget": "storage limit",
+      "writer_failed": "writing failed",
+      "finalizer_failed": "finishing failed",
+      "server_restart": "server restarted",
+      "not_recorded": "nothing was written",
+      "checkpoint_skipped": "checkpoint skipped",
+      "checkpoint_only": "from checkpoints only",
+      "shell_commands": "shell commands"
+    },
+    "sections": {
+      "reads": "Files read",
+      "commands": "Commands"
+    },
+    "noneLine": "None",
+    "unobservedLine": "Not observed",
+    "unavailableLine": "Not recorded · {reason}",
+    "partial": "partly observed",
+    "unrecordedReads": "Unrecorded reads: shell commands {count}",
+    "exit": "exit {code}",
+    "noExit": "no exit code",
+    "seconds": "{value} s",
+    "changed": "{count, plural, one {# file changed} other {# files changed}}",
+    "released": "Released at the storage limit · {date}"
+  },
+  "Attempts": {
+    "launch": "Compare models",
+    "heading": "{count, plural, one {# attempt} other {# attempts}}",
+    "open": "Open comparison",
+    "same": "Same for all",
+    "differentStart": "Different start",
+    "differentEnvironment": "Different environment",
+    "repeat": "Repeat {index, number} of {total, number}",
+    "once": "Once",
+    "running": "Running",
+    "notStarted": "Not started",
+    "endUnconfirmed": "End not confirmed",
+    "tokensAtLeast": "≥ {total, number} · {unknown, number} unknown",
+    "cost": {
+      "reported": "{cost} reported",
+      "estimated": "{cost} estimated",
+      "subscription": "Subscription",
+      "unknown": "Unknown"
+    },
+    "waitedOnPerson": "{time} waiting on you",
+    "compareFiles": "Compare files",
+    "column": {
+      "attempt": "Attempt",
+      "status": "Status",
+      "files": "Files",
+      "checks": "Checks",
+      "claims": "Claims",
+      "tokens": "Tokens",
+      "cost": "Cost",
+      "time": "Time",
+      "model": "Model",
+      "tokensCost": "Tokens · cost"
+    },
+    "origin": {
+      "multi_model": "Several models",
+      "rerun": "Ran again",
+      "fork": "Fork",
+      "goal_round": "Goal rounds",
+      "restart_continuation": "Continued after a restart"
+    },
+    "round": "Round {index, number}",
+    "find": "Find an attempt",
+    "repeats": "{count, number} repeats",
+    "tokenRange": "{min}–{max}",
+    "filesChanged": "{count, plural, one {# file} other {# files}}",
+    "lines": "+{additions, number} −{deletions, number}",
+    "select": "Choose {name} to compare",
+    "between": "Changes from round {from, number} to round {to, number}",
+    "shared": {
+      "start": "Start files",
+      "definition": "Definition",
+      "inputs": "Inputs"
+    }
+  },
+  "CheckQueue": {
+    "waiting": "Waiting",
+    "running": "Checking",
+    "skipped": "Not checked · {reason}",
+    "passed": "{passed, number}/{total, number} passed",
+    "failed": "{count, number} failed",
+    "reason": {
+      "run_live": "waiting for running work to end",
+      "slots_held": "waiting for a check slot",
+      "untrusted_content": "repository content changed",
+      "fingerprint_unavailable": "environment could not be read",
+      "direct_mode": "works in the source folder",
+      "copy_unavailable": "no copy to check in",
+      "start_failed": "could not start"
+    }
+  },
+  "Claims": {
+    "empty": "No claims",
+    "backed": "Backed {count, number}",
+    "unbacked": "Unbacked {count, number}",
+    "contradicted": "Contradicted {count, number}",
+    "notCheckable": "Couldn't check {count, number}",
+    "missing": "No report",
+    "unavailable": "Report unreadable",
+    "notOffered": "No report tool",
+    "kind": {
+      "tests": "Tests",
+      "build": "Build",
+      "files": "Files",
+      "behavior": "Behavior",
+      "other": "Other"
+    }
+  },
+  "ReviewScope": {
+    "conversation": "Conversation",
+    "call": "Call",
+    "git": "Git",
+    "commit": "Commit",
+    "branch": "Branch vs base",
+    "otherRun": "Other run",
+    "noFileCompare": "No file comparison · {reason}",
+    "reason": {
+      "other_project": "another project",
+      "other_store": "a different store",
+      "no_end_snapshot": "no end snapshot"
+    },
+    "hashOnly": "No snapshot for this write · {hash}",
+    "compareOther": "Compare with another run"
+  },
+  "DirectSnapshot": {
+    "outside": "Outside the snapshots",
+    "partial": "{count, plural, one {# write} other {# writes}} outside the snapshots",
+    "noSnapshot": "No snapshot · {reason}",
+    "reason": {
+      "no_command": "no command ran",
+      "git_unavailable": "Git unavailable",
+      "capture_limit": "capture limit",
+      "not_confirmed": "cleanup not confirmed"
+    }
+  },
+  "RunSummary": {
+    "steps": "Steps",
+    "criticalPath": "Observed critical path · {duration}",
+    "onCriticalPath": "On critical path",
+    "waitChildren": "Waiting for children",
+    "waitMessage": "Waiting for a message",
+    "waitApproval": "Waiting for approval",
+    "waitPaused": "Paused",
+    "waitDuration": "{reason} · {duration}",
+    "repeatedWaits": "{count, plural, one {# repeated wait request} other {# repeated wait requests}}",
+    "axis": "Elapsed time",
+    "modelRequest": "Model request",
+    "toolCall": "Tool call",
+    "expandCalls": "{count, plural, one {# call} other {# calls}} of {name}",
+    "failedCalls": "{count, plural, one {# failed call} other {# failed calls}}",
+    "noSteps": "No steps yet",
+    "context": "Context",
+    "contextShare": "{used} of {window} · {share}",
+    "contextTokens": "{tokens} tokens",
+    "contextEstimate": "~{tokens}",
+    "notRecorded": "Not recorded",
+    "noUsage": "No usage recorded",
+    "input": "Input",
+    "cached": "Cached",
+    "output": "Output",
+    "notReported": "Not reported",
+    "usageDetails": "View in Run info",
+    "openTrace": "Open trace",
+    "call": {
+      "started": "Started",
+      "duration": "Duration",
+      "execution": "Execution",
+      "status": "Status",
+      "openExecution": "Open execution",
+      "openRecord": "Open in Events"
+    },
+    "seconds": "{value}s",
+    "milliseconds": "{value}ms"
+  },
+  "TraceProviderUsage": {
+    "heading": "Provider metrics",
+    "providerUnknown": "Unknown provider",
+    "externalUnobserved": "Provider metrics are unobserved for external agents.",
+    "simulation": "Provider metrics are unavailable for a simulated run.",
+    "finishedCalls": "{count, plural, one {# finished request} other {# finished requests}}",
+    "firstText": "Avg. time to first text",
+    "outputRate": "Observed output rate",
+    "cacheRead": "Cached input tokens",
+    "cacheWrite": "Cache write tokens",
+    "cacheShare": "Cached share",
+    "reasoning": "Reasoning tokens",
+    "notReported": "Not reported",
+    "coverage": "{reported} of {total} requests",
+    "milliseconds": "{value} ms",
+    "tokensPerSecond": "{value} tokens/s"
   }
 }

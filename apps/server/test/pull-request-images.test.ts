@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   hasProofBriefHeading,
+  PR_BLOCK_END,
+  PR_BLOCK_START,
+  type PrBlockInput,
   type ProofBriefView,
   PullRequestImagesBranch,
   type PullRequestImagesConfig,
@@ -27,7 +30,6 @@ const tip = sha('tip'),
   tree = sha('tree');
 function github() {
   const state = {
-    trusted: true,
     push: true,
     empty: false,
     visibility: 'private',
@@ -89,7 +91,7 @@ function fixture(
     db,
     gh: wrap(g.gh),
     now: () => new Date(0).toISOString(),
-    project: async () => ({ trusted: g.state.trusted, originRepository: 'acme/widgets' }),
+    project: async () => ({ originRepository: 'acme/widgets' }),
   });
   images.save('default', config);
   return { ...g, images, db };
@@ -111,7 +113,7 @@ it('rejects invalid Git branch refs', () => {
   ])
     expect(PullRequestImagesBranch.safeParse(value).success, value).toBe(false);
 });
-it('replays migration 0059 on a 0058 database and cascades config without changing tool or trust records', () => {
+it('replays migration 0059 on a 0058 database and cascades config without changing tool records', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pr-images-db'));
   close.push(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, 'db');
@@ -132,9 +134,6 @@ it('replays migration 0059 on a 0058 database and cascades config without changi
   old
     .prepare("INSERT INTO project_tool_revisions VALUES ('default',1,?)")
     .run(JSON.stringify({ checks: [] }));
-  old
-    .prepare("INSERT INTO project_tool_trust VALUES ('default','check','build',?,?)")
-    .run(sha('existing'), new Date(0).toISOString());
   old.close();
   const reopened = openDatabase(path);
   close.push(() => reopened.close());
@@ -148,10 +147,7 @@ it('replays migration 0059 on a 0058 database and cascades config without changi
     project: async () => null,
   });
   expect(images.config('default')).toEqual({ mode: 'off' });
-  const snapshot = () =>
-    ['project_tool_trust', 'project_tool_revisions'].map((t) =>
-      reopened.prepare('SELECT * FROM ' + t).all(),
-    );
+  const snapshot = () => reopened.prepare('SELECT * FROM project_tool_revisions').all();
   const before = snapshot();
   images.save('default', {
     mode: 'dedicated_repo',
@@ -200,8 +196,6 @@ it.each(['same_repo_branch', 'dedicated_repo'] as const)(
       f.images.save('default', { mode: 'same_repo_branch', branch });
       await rejected('unmarked_conflict');
     }
-    f.state.trusted = false;
-    await rejected('untrusted_project');
     expect(f.writes).toEqual([]);
   },
 );
@@ -334,7 +328,7 @@ async function sessionFixture(extra: (root: string) => Partial<PullRequestDeps> 
       db,
       gh,
       now: () => '',
-      project: async () => ({ trusted: g.state.trusted, originRepository: 'acme/widgets' }),
+      project: async () => ({ originRepository: 'acme/widgets' }),
     });
     const service = new PullRequestService({
       copyOf: () => ({ worktree: root, root, copyGeneration: 1 }),
@@ -342,7 +336,33 @@ async function sessionFixture(extra: (root: string) => Partial<PullRequestDeps> 
       gh,
       now: () => '2026-12-07T09:30:00.000Z',
       draft: async () => null,
-      evidence: async () => ({ proof, decision: null, registered: [], runsNewestFirst: [] }),
+      evidence: async () => ({ proof, decision: null }),
+      blockInput: (): PrBlockInput => ({
+        v: 1,
+        asOf: new Date(0).toISOString(),
+        testing: { state: 'ready', value: { tree: head, checks: [] } },
+        proofBrief: {
+          state: 'ready',
+          value: {
+            brief: { baseTree: base, headTree: head },
+            comparison: { baseTree: base, headTree: head },
+            criteria: {
+              count: 0,
+              reviewFindings: 0,
+              counterFindings: 0,
+              status: { kind: 'observed' },
+            },
+            checks: [],
+            visual: { status: { kind: 'observed' }, scenarios: [], pairs: [] },
+            captures: null,
+          },
+        },
+        attempt: { state: 'missing', reason: 'no_group' },
+        files: { state: 'missing', reason: 'not_recorded' },
+        claims: { state: 'missing', reason: 'not_reported' },
+        howItRan: { state: 'missing', reason: 'not_recorded' },
+        summaryOrigin: null,
+      }),
       images,
       projectOf: async () => 'default',
       imageSize: async () => state.size,
@@ -366,6 +386,7 @@ async function sessionFixture(extra: (root: string) => Partial<PullRequestDeps> 
     mergeBase: d.mergeBase,
     title: d.title,
     body: d.body,
+    ...(d.blockDigest ? { blockDigest: d.blockDigest } : {}),
     operationId: 'open',
     proofImages: {
       consentFingerprint: d.proofImages!.consentFingerprint!,
@@ -579,10 +600,17 @@ it('preserves fenced headings around the rewritten section', async () => {
   const f = await sessionFixture();
   const before = '~~~md\n## Proof Brief\nmanual example\n~~~\n';
   const after = '## Notes\nKeep me.';
-  const body = before + '## Proof Brief\nold content\n```\n## Fake section\n```\n' + after;
+  const body =
+    before +
+    PR_BLOCK_START +
+    '\n## Proof Brief\nold content\n```\n## Fake section\n```\n' +
+    PR_BLOCK_END +
+    '\n' +
+    after;
   expect(await f.service.open('s', { ...f.request, body })).toMatchObject({ ok: true });
-  expect(f.state.body.startsWith(before)).toBe(true);
-  expect(f.state.body.endsWith(after)).toBe(true);
+  expect(f.state.body.startsWith(before + PR_BLOCK_START + '\n## Proof Brief\n')).toBe(true);
+  expect(f.state.body.endsWith('\n' + PR_BLOCK_END + '\n' + after)).toBe(true);
+  expect(f.state.body).toContain('| Base (');
   expect(f.state.body).not.toContain('Fake section');
 });
 
@@ -684,13 +712,12 @@ it.each([
   expect(f.writes.some((w) => w.path.startsWith('/git/refs'))).toBe(false);
 });
 
-it.each(['uncommitted', 'base_differs', 'untrusted_project'] as const)(
+it.each(['uncommitted', 'base_differs'] as const)(
   'explains %s when opening with previously eligible captures',
   async (reason) => {
     const f = await sessionFixture();
     if (reason === 'uncommitted') f.proof.headTree = sha('dirty');
     if (reason === 'base_differs') f.proof.baseTree = sha('different');
-    if (reason === 'untrusted_project') f.githubState.trusted = false;
     expect(await f.service.open('s', f.request)).toMatchObject({ ok: false, reason });
     expect(f.writes).toHaveLength(0);
   },
@@ -698,7 +725,7 @@ it.each(['uncommitted', 'base_differs', 'untrusted_project'] as const)(
 
 it('rejects an oversize input even when rewriting the Proof Brief would shrink it', async () => {
   const f = await sessionFixture();
-  f.request.body = '## Proof Brief\n' + '한'.repeat(21846);
+  f.request.body = PR_BLOCK_START + '\n## Proof Brief\n' + '한'.repeat(21846) + '\n' + PR_BLOCK_END;
   expect(await f.service.open('s', f.request)).toMatchObject({
     ok: false,
     code: 'SCHEMA_INVALID',

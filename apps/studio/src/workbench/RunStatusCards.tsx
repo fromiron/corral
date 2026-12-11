@@ -216,19 +216,19 @@ export function RunStatusCards({
         <AccordionTrigger>{t('changes')}</AccordionTrigger>
         <AccordionContent>
           <div className="text-caption">
-            {sessionId && copy ? (
-              <>
-                <p className="mb-2 text-muted-foreground">
+            {sessionId && workspaces ? (
+              <RunChanges
+                key={`${projection.runId}:${projection.status}`}
+                sessionId={sessionId}
+                runId={projection.runId}
+                absent={<p>{t('noCopy')}</p>}
+              >
+                <p className="text-muted-foreground">
                   {t(TERMINAL_RUN_STATUSES.has(projection.status) ? 'fixedRun' : 'changesSoFar')}
                 </p>
-                <RunChanges
-                  key={`${projection.runId}:${projection.status}`}
-                  sessionId={sessionId}
-                  runId={projection.runId}
-                />
-              </>
+              </RunChanges>
             ) : (
-              <p>{t(copy === null && sessionId ? 'unknownCopy' : 'noCopy')}</p>
+              <p>{t('noCopy')}</p>
             )}
           </div>
         </AccordionContent>

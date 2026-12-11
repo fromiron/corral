@@ -17,9 +17,11 @@ import {
 } from '@corral/react/components';
 import { Archive, AtSign, FolderOpen, Plus, Users } from '@corral/react/icons';
 import { useNavigate, useRouter } from '@tanstack/react-router';
+import type { ComponentProps } from 'react';
 import { useTranslations } from 'use-intl';
 import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
+import { useExternalAgents } from '../../automation.ts';
 import { FOLD_CHIP, FOLD_MARK } from '../../chipFold.ts';
 import type { ConversationPermission } from '../../conversationPermission.ts';
 import { GitBranchPicker } from '../../GitBranchPicker.tsx';
@@ -388,11 +390,17 @@ export function TeamUse({
   );
 }
 
+function ExternalAgentModelMenu(props: ComponentProps<typeof AutoModelMenu>) {
+  const agents = useExternalAgents().value?.agents;
+  return <AutoModelMenu {...props} {...(agents ? { agents } : {})} />;
+}
+
 /** The request's settings: the model chip and the permission mode. */
 export function RequestTools({
   intent,
   showModel,
   browserMode,
+  externalAgents,
   autoChoice,
   profiles,
   busy,
@@ -410,6 +418,7 @@ export function RequestTools({
   /** The session runs auto or with a saved team. */
   showModel: boolean;
   browserMode: boolean;
+  externalAgents: boolean;
   autoChoice: AutoModelChoice;
   profiles: ProfileInfo[] | null;
   busy: boolean;
@@ -425,11 +434,12 @@ export function RequestTools({
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
+  const ModelMenu = externalAgents ? ExternalAgentModelMenu : AutoModelMenu;
   return (
     <>
       {showModel && (intent === 'next' || intent === 'queue') && (profiles || browserMode) ? (
         profiles ? (
-          <AutoModelMenu
+          <ModelMenu
             value={autoChoice}
             profiles={profiles}
             showReasoning={intent === 'next' || intent === 'queue'}

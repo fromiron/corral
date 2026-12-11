@@ -63,35 +63,11 @@ const receipt: ProjectMcpAddReceipt = {
   previousDefault: base,
   projectDefault: { ...base, revision: 2, binding: role.binding },
 };
-const reviewCommand = ['node', 'reviewed-entry.js'];
-const pinnedTree = 'e'.repeat(40);
 const scopedReview = {
   state: 'trusted',
   diskHash: 'c'.repeat(64),
   trustedHash: 'c'.repeat(64),
   entries: { 'mcp:docs': { dynamic: true, valid: true } },
-  pendingLaunches: [
-    {
-      reviewRef: 'wrong-ref',
-      sessionId: 's1',
-      entryKey: 'mcp:docs',
-      command: 'other program',
-      tree: 'other tree',
-      owner: { operationId: 'other' },
-      state: 'pending',
-    },
-    {
-      reviewRef: 'exact-ref',
-      sessionId: 's1',
-      entryKey: 'mcp:docs',
-      command: reviewCommand,
-      tree: pinnedTree,
-      owner: { operationId: 'pending-probe' },
-      commandId: 'docs',
-      digest: 'd'.repeat(64),
-      state: 'pending',
-    },
-  ],
 };
 const automation = {
   sharedConfig: vi.fn(async () => scopedReview),
@@ -338,75 +314,26 @@ async function pressNamed(label: string, scope: ParentNode = document) {
   expect(b, label).toBeTruthy();
   await act(async () => b?.click());
 }
-async function savedReview() {
+it('tests a saved server with invalid launch content again in place, with no review or conversation choice', async () => {
+  navigation.returnTo = '/projects/p1';
   navigation.item = 'docs';
   api.projectTools.mockResolvedValue(SAVED);
   api.mcpAddReceipts.mockResolvedValue({
     receipts: [{ ...receipt, state: 'saved', reason: 'needs_content_review' }],
   });
-  api.addProjectMcp.mockRejectedValueOnce(
-    new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'content review', {
-      reviewRef: 'exact-ref',
-      recovery: { kind: 'review_repository_trust' },
-    }),
-  );
   const view = await open();
-  await pressNamed('Review content', view);
-  return view;
-}
-it('reviews only the returned launch reference and pinned tree, then resumes the same saved addition', async () => {
-  const view = await savedReview();
-  const dialog = document.querySelector('[role=dialog]');
-  expect(dialog?.textContent).toContain('reviewed-entry.js');
-  expect(dialog?.textContent).toContain(pinnedTree);
-  expect(dialog?.textContent).not.toContain('pending-probe');
-  expect(dialog?.textContent).not.toContain('other program');
-  expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();
-  expect(dialog?.textContent).toContain(messages.SharedConfig.launch.mcp.title);
-  expect(dialog?.textContent).not.toContain(messages.SharedConfig.dialog.trust);
-  await pressNamed(messages.SharedConfig.launch.mcp.submit, dialog ?? document);
-  expect(automation.trustReviewSharedConfig).toHaveBeenCalledExactlyOnceWith('s1', 'c'.repeat(64), {
-    reviewRef: 'exact-ref',
-    decision: 'approve',
-  });
-  expect(api.addProjectMcp.mock.calls).toHaveLength(2);
-  expect(api.addProjectMcp.mock.calls[0]).toEqual(api.addProjectMcp.mock.calls[1]);
-  expect(api.addProjectMcp.mock.calls[1]?.[1].resumeOperationId).toBe(receipt.commandId);
-  expect(view.textContent).toContain('Ready for the next run');
-});
-it('refuses to substitute another pending launch when the returned review reference is gone', async () => {
-  automation.reviewSharedConfig.mockResolvedValue({
-    ...scopedReview,
-    pendingLaunches: [scopedReview.pendingLaunches[0]!],
-  });
-  await savedReview();
-  const dialog = document.querySelector('[role=dialog]');
-  expect(dialog?.textContent).toContain(messages.SharedConfig.launch.moved);
-  const approve = [...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
-    (b) => b.textContent === messages.SharedConfig.launch.mcp.submit,
-  );
-  expect(approve?.disabled).toBe(true);
+  expect(view.textContent).toContain(messages.ProjectMcpAdd.reason.needs_content_review);
+  await pressNamed(messages.ProjectMcpAdd.action.needs_content_review, view);
+  expect(view.querySelector('[role=combobox][aria-label="Conversation"]')).toBeNull();
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+  expect(automation.sharedConfig).not.toHaveBeenCalled();
   expect(automation.trustReviewSharedConfig).not.toHaveBeenCalled();
   expect(api.addProjectMcp).toHaveBeenCalledTimes(1);
-});
-
-it('asks for a conversation only after reviewing a saved dynamic server from Project settings', async () => {
-  navigation.returnTo = '/projects/p1';
-  const view = await savedReview();
-  expect(api.addProjectMcp).not.toHaveBeenCalled();
-  const selector = view.querySelector<HTMLElement>('[role=combobox][aria-label="Conversation"]');
-  expect(selector).toBeTruthy();
-  await act(async () => selector?.click());
-  const option = [...document.querySelectorAll<HTMLElement>('[role=option]')].find(
-    (o) => o.textContent?.trim() === 'Direct conversation',
-  );
-  expect(option).toBeTruthy();
-  await act(async () => option?.click());
   expect(api.addProjectMcp.mock.calls[0]?.[1]).toMatchObject({
-    sessionId: 's1',
     resumeOperationId: receipt.commandId,
   });
-  expect(document.querySelector('[role=dialog]')?.textContent).toContain(pinnedTree);
+  expect(api.addProjectMcp.mock.calls[0]?.[1]).not.toHaveProperty('sessionId');
+  expect(view.textContent).toContain('Ready for the next run');
 });
 
 it('sends a named server and qualified project role, with the strict policy change beside the role before Add', async () => {
@@ -463,7 +390,7 @@ it('saves with zero roles and requires a new submit when a preview revision conf
   expect(second?.[1].roles).toEqual([]);
   expect(second?.[1].commandId).not.toBe(first?.[1].commandId);
 });
-it('routes folder trust back to the folder settings without writing the MCP addition', async () => {
+it('routes a missing folder back to the folder settings without writing the MCP addition', async () => {
   api.previewMcpAdd.mockRejectedValueOnce(
     new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'folder', {
       recovery: { kind: 'review_repository_trust' },
@@ -476,7 +403,7 @@ it('routes folder trust back to the folder settings without writing the MCP addi
     'https://docs.example/mcp',
   );
   const d = document.querySelector<HTMLElement>('[role=dialog]')!;
-  expect(d.textContent).toContain('Trust the project folder first.');
+  expect(d.textContent).toContain('Link the project folder first.');
   expect([...d.querySelectorAll('button')].find((b) => b.textContent === 'Add')?.disabled).toBe(
     true,
   );

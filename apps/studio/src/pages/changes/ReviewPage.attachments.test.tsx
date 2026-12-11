@@ -51,7 +51,6 @@ function result(sessionId = 'session'): VerificationResultView {
       durationMs: 10,
       startedAt: date,
       endedAt: date,
-      retainUntil: date,
       output: { text: 'RAW_PRIVATE_OUTPUT', hash, bytes: 18, truncated: true },
     },
   };

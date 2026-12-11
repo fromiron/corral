@@ -19,7 +19,7 @@ import { expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
 
-it('transmits a one-shot value through authenticated HTTP without retaining output or answer data', async () => {
+it('transmits a value through authenticated HTTP, passes it again in the conversation without a card, and retains no output or answer data', async () => {
   const root = mkdtempSync(join(tmpdir(), 'corral-secret-request-'));
   const workspace = join(root, 'workspace');
   mkdirSync(join(workspace, '.corral'), { recursive: true });
@@ -74,7 +74,6 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
     git('add', '.');
     git('commit', '-qm', 'initial');
     await json('/projects/default/workspace', { path: original }, 'PUT');
-    await json('/projects/default/workspace', { trusted: true }, 'PATCH');
     const { session } = await json('/sessions', { projectId: 'default', title: 'One-use command' });
 
     await json(
@@ -97,6 +96,10 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
       process.platform === 'win32'
         ? 'if (!$env:SECRET_VAR) { exit 5 }; echo $env:SECRET_VAR; echo http://127.0.0.1:5173; New-Item emitted -ItemType File | Out-Null; while (!(Test-Path release)) {Start-Sleep -Milliseconds 50}'
         : 'test -n "$SECRET_VAR" || exit 5; echo "$SECRET_VAR"; echo http://127.0.0.1:5173; touch emitted; while [ ! -f release ]; do sleep 0.05; done';
+    const again =
+      process.platform === 'win32'
+        ? 'if (!$env:SECRET_VAR) { exit 5 }; echo $env:SECRET_VAR'
+        : 'test -n "$SECRET_VAR" || exit 5; echo "$SECRET_VAR"';
     fake.setResponses([
       fauxAssistantMessage('{"template":"single","reason":"Direct answer."}'),
       fauxAssistantMessage(
@@ -111,10 +114,20 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
       ),
       async () => {
         await nextTurn.wait();
-        return fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Done.' })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [
+            fauxToolCall('run_command', {
+              command: again,
+              requiredSecretEnvVars: ['SECRET_VAR'],
+              reason: 'Check the service again.',
+            }),
+          ],
+          { stopReason: 'toolUse' },
+        );
       },
+      fauxAssistantMessage([fauxToolCall('write_artifact', { text: 'Done.' })], {
+        stopReason: 'toolUse',
+      }),
       (context) =>
         fauxAssistantMessage(
           [
@@ -247,6 +260,19 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
       journal.close();
       nextTurn.open();
     }
+    const settledOrAsked = await vi.waitFor(
+      () => {
+        const projection = server.coordinator.getSnapshot(runId).projection;
+        if (
+          Object.keys(projection.approvals).length === 1 &&
+          !['succeeded', 'failed', 'cancelled'].includes(projection.status)
+        )
+          throw new Error('the second command has not finished');
+        return projection;
+      },
+      { timeout: 10000 },
+    );
+    expect(Object.keys(settledOrAsked.approvals)).toEqual([request.requestId]);
     const done = await waitForProjection(
       new HttpSseTransport({ baseUrl: server.url, fetch: call }),
       runId,
@@ -265,6 +291,23 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
       nextOffset: 0,
       truncated: false,
     });
+    const operations = (await json(`/sessions/${session.sessionId}/processes`)) as {
+      id: string;
+    }[];
+    expect(operations).toHaveLength(2);
+    for (const { id } of operations) {
+      expect(await json(`/sessions/${session.sessionId}/processes/${id}`)).toEqual({
+        operationId: id,
+        state: 'completed',
+        exitCode: 0,
+        cleanupConfirmed: true,
+      });
+      expect(await json(`/sessions/${session.sessionId}/processes/${id}/output`)).toEqual({
+        text: '',
+        nextOffset: 0,
+        truncated: false,
+      });
+    }
     expect(
       (await json('/sessions/search', { query: value, includeTranscript: true })).hits,
     ).toEqual([]);
@@ -272,7 +315,9 @@ it('transmits a one-shot value through authenticated HTTP without retaining outp
     const db = new DatabaseSync(join(workspace, '.corral', 'corral.db'), { readOnly: true });
     try {
       const events = JSON.stringify(db.prepare('SELECT * FROM run_events').all());
-      expect(events).toContain('secret.injected');
+      expect(
+        db.prepare("SELECT count(*) AS n FROM run_events WHERE type='secret.injected'").get()?.n,
+      ).toBe(2);
       expect(events).not.toContain('user_input.requested');
       expect(events).not.toContain('user_input.answered');
       for (const data of [

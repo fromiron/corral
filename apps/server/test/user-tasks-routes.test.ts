@@ -78,7 +78,6 @@ it('a task started over HTTP is previewed through its owned port, then stopped',
   const repository = new RestCorralRepository(options);
   const workspaces = new WorkspacesApi(options);
   await workspaces.bind('default', original);
-  await workspaces.configure('default', { trusted: true });
   const created = await repository.createSession({ projectId: 'default', title: 'Tasks' });
   assert(created.ok);
   const sessionId = created.session.sessionId;

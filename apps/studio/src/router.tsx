@@ -487,14 +487,12 @@ export const modelSettingsRoute = createRoute({
   component: ModelSettingsPage,
 });
 
-/** Two runs side by side. */
+/** Runs side by side. */
 export const compareRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/compare',
-  validateSearch: (search: Record<string, unknown>): { a?: string; b?: string } => ({
-    ...(typeof search.a === 'string' ? { a: search.a } : {}),
-    ...(typeof search.b === 'string' ? { b: search.b } : {}),
-  }),
+  validateSearch: (search: Record<string, unknown>): { runs?: string } =>
+    typeof search.runs === 'string' ? { runs: search.runs } : {},
   component: ComparePage,
 });
 

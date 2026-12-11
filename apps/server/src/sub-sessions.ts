@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import {
+  type AutoModelChoice,
   type Clock,
   type CompareLaunchRequest,
+  type CompareLaunchSide,
+  type ComparisonExternalAgent,
   type ComparisonOrigin,
   canonicalJson,
   type MeetingHandoffOrigin,
@@ -182,7 +185,7 @@ function insert(
   request: SubSessionRequest,
   requestHash: string,
   fork?: ForkOrigin,
-  comparison?: ComparisonOrigin,
+  comparison?: { origin: ComparisonOrigin; choice: AutoModelChoice },
 ): string {
   const id = subSessionId(request.commandId);
   const created = planSessionCreate(
@@ -209,11 +212,11 @@ function insert(
       session.title,
       session.createdAt,
       session.updatedAt,
-      comparison ? canonicalJson({ modelProfile: comparison.modelProfile }) : parent.auto_json,
+      comparison ? canonicalJson(comparison.choice) : parent.auto_json,
       Number(session.autoTitle),
       parentId,
       request.delegationOrigin ? canonicalJson(request.delegationOrigin) : null,
-      comparison ? canonicalJson(comparison) : null,
+      comparison ? canonicalJson(comparison.origin) : null,
     );
     db.prepare('INSERT INTO sub_session_commands VALUES (?, ?, ?, ?, ?)').run(
       request.commandId,
@@ -222,12 +225,6 @@ function insert(
       id,
       session.createdAt,
     );
-    if (fork)
-      db.prepare('INSERT INTO fork_branches VALUES (?, ?, ?)').run(
-        fork.runId,
-        id,
-        session.createdAt,
-      );
     if (fork?.message) recordMessageBranch(db, fork, fork.message, id, session.createdAt);
   })();
   return id;
@@ -235,7 +232,36 @@ function insert(
 
 const subSessionId = (commandId: string) => `session_sub_${digest(commandId).slice(0, 32)}`;
 
+export const comparisonSideCommand = (commandId: string, side: number) =>
+  `compare_${digest(`${commandId}:${side}`).slice(0, 40)}`;
+
+const PUT_COMPARISON_MEMBER = `INSERT INTO comparison_members(command_id,side,model_profile,session_id,refusal_json)
+  VALUES (?, ?, ?, (SELECT id FROM work_sessions WHERE id=?), ?)
+  ON CONFLICT(command_id,side) DO UPDATE SET model_profile=excluded.model_profile,
+    session_id=excluded.session_id, refusal_json=excluded.refusal_json`;
+
+export function recordComparisonMembers(
+  db: Db,
+  commandId: string,
+  sides: readonly CompareLaunchSide[],
+): boolean {
+  try {
+    const put = db.prepare(PUT_COMPARISON_MEMBER);
+    db.transaction(() => {
+      for (const [side, { modelProfile, sessionId, error }] of sides.entries())
+        put.run(commandId, side, modelProfile, sessionId, error ? canonicalJson(error) : null);
+    })();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 type ComparisonSource = Awaited<ReturnType<WorkspaceService['comparisonSource']>>;
+type PreparedComparison = {
+  models: Record<string, ModelProfileSnapshot>;
+  agents: ReadonlyMap<string, Omit<ComparisonExternalAgent, 'modelId'>>;
+};
 
 export async function openComparison(
   db: Db,
@@ -243,7 +269,7 @@ export async function openComparison(
   files: WorkspaceService,
   parentId: string,
   request: CompareLaunchRequest,
-  prepareModels: () => Record<string, ModelProfileSnapshot>,
+  prepareChoices: (choices: readonly AutoModelChoice[]) => PreparedComparison,
   permission: (worktree: boolean) => ResolvedPermissionMode,
 ) {
   const requestHash = digest(canonicalJson({ parentId, ...request }));
@@ -255,36 +281,42 @@ export async function openComparison(
       throw new WorkspaceError('REVISION_CONFLICT', 'the comparison command changed');
     return row;
   };
-  const sideOf = (side: 0 | 1) => {
-    const commandId = `compare_${digest(`${request.commandId}:${side}`).slice(0, 40)}`;
+  const choices: AutoModelChoice[] =
+    'choices' in request
+      ? request.choices
+      : request.modelProfiles.map((modelProfile) => ({ modelProfile }));
+  const sides = choices.map((choice, side) => {
+    const commandId = comparisonSideCommand(request.commandId, side);
+    return { side, commandId, sessionId: subSessionId(commandId), choice };
+  });
+  const stored = (prior: { source_json: string | null }) => {
+    const originOf = db.prepare<[string], { comparison_origin_json: string | null }>(
+      'SELECT comparison_origin_json FROM work_sessions WHERE id=?',
+    );
     return {
-      side,
-      commandId,
-      sessionId: subSessionId(commandId),
-      modelProfile: request.modelProfiles[side],
-    };
-  };
-  const sides = [sideOf(0), sideOf(1)] as const;
-  const prior = read();
-  if (prior)
-    return {
-      sides,
+      sides: sides.map((side) => {
+        const json =
+          side.choice.externalAgent && originOf.get(side.sessionId)?.comparison_origin_json;
+        const externalAgent = json
+          ? (JSON.parse(json) as ComparisonOrigin).externalAgent
+          : undefined;
+        return { ...side, externalAgent };
+      }),
       source: JSON.parse(prior.source_json ?? 'null') as ComparisonSource,
+      models: undefined,
       created: false,
     };
+  };
+  const prior = read();
+  if (prior) return stored(prior);
   const parent = readParent(db, parentId);
   if (parent.meeting_json)
     throw new WorkspaceError('CAPABILITY_DENIED', 'a meeting cannot launch a comparison');
-  const models = prepareModels();
+  const { models, agents } = prepareChoices(choices);
   const source = await files.comparisonSource(parentId, parent.project_id);
   return db.transaction(() => {
     const recorded = read();
-    if (recorded)
-      return {
-        sides,
-        source: JSON.parse(recorded.source_json ?? 'null') as ComparisonSource,
-        created: false,
-      };
+    if (recorded) return stored(recorded);
     readParent(db, parentId);
     db.prepare(
       'INSERT INTO comparison_commands(command_id,parent_session_id,request_hash,source_json,permission_json) VALUES (?, ?, ?, ?, ?)',
@@ -299,14 +331,38 @@ export async function openComparison(
       .slice(0, 60)
       .join('');
     const promptHash = digest(request.prompt);
-    for (const { side, commandId, modelProfile } of sides)
-      insert(db, clock, parentId, parent, { commandId, title }, requestHash, undefined, {
-        commandId: request.commandId,
-        side,
-        modelProfile,
-        promptHash,
-      });
-    return { sides, source, models, created: true };
+    const member = db.prepare(PUT_COMPARISON_MEMBER);
+    const described = sides.map((side) => {
+      const selection = side.choice.externalAgent;
+      const agent = selection && agents.get(selection.agentId);
+      const externalAgent =
+        selection && agent
+          ? { ...agent, modelId: selection.config?.model.value ?? null }
+          : undefined;
+      const { modelProfile } = side.choice;
+      insert(
+        db,
+        clock,
+        parentId,
+        parent,
+        { commandId: side.commandId, title },
+        requestHash,
+        undefined,
+        {
+          origin: {
+            commandId: request.commandId,
+            side: side.side,
+            modelProfile,
+            promptHash,
+            ...(externalAgent ? { externalAgent } : {}),
+          },
+          choice: side.choice,
+        },
+      );
+      member.run(request.commandId, side.side, modelProfile, side.sessionId, null);
+      return { ...side, externalAgent };
+    });
+    return { sides: described, source, models, created: true };
   })();
 }
 

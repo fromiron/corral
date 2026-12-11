@@ -10,7 +10,6 @@ const REASONS = new Set([
   'not_github',
   'gh_missing',
   'gh_signed_out',
-  'untrusted_project',
   'repo_not_found',
   'no_push_permission',
   'unreadable',

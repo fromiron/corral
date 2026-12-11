@@ -72,7 +72,6 @@ const UNBROKEN = `/home/someone/${'x'.repeat(230)}`;
 it('a linked folder with a long unbroken path wraps whole in its block instead of pushing the unlink button out of the row', async () => {
   fixture.binding = {
     path: UNBROKEN,
-    trusted: false,
     missing: true,
     isGit: false,
     status: null,
@@ -92,6 +91,30 @@ it('a linked folder with a long unbroken path wraps whole in its block instead o
     expect(block?.classList.contains('min-w-0')).toBe(true);
     expect(block?.classList.contains('wrap-anywhere')).toBe(true);
     expect(block?.classList.contains('break-all')).toBe(false);
+  } finally {
+    await unmount();
+  }
+});
+
+it('a newly linked folder takes its checks with no trust step', async () => {
+  fixture.binding = {
+    path: '/folder',
+    missing: false,
+    isGit: true,
+    status: { branch: 'main', head: 'abc', changed: 0 },
+    verifyCommands: [],
+    setupCommand: null,
+    setupRevision: 0,
+  };
+  const { container, unmount } = await render();
+  try {
+    expect(container.querySelector('[role="switch"]')).toBeNull();
+    expect(
+      container.querySelector(`textarea[aria-label="${messages.Files.checksHeading}"]`),
+    ).not.toBeNull();
+    expect(
+      container.querySelector(`textarea[aria-label="${messages.Files.setupHeading}"]`),
+    ).not.toBeNull();
   } finally {
     await unmount();
   }

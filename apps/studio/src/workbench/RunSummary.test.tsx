@@ -1,0 +1,335 @@
+// @vitest-environment jsdom
+import type { RunEvent } from '@corral/contracts';
+import { emptyProjection, type RunProjection } from '@corral/core';
+import { linearCorral } from '@corral/testkit';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
+import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { RunSummary } from './RunSummary.tsx';
+
+const RUN = 'run_summary';
+const START = Date.parse('2026-10-15T00:00:00.000Z');
+let seq = 0;
+/** A record read only for its time and ids. */
+const record = (type: string, payload: Record<string, unknown>, ms: number) =>
+  ({
+    eventId: `evt_${++seq}`,
+    runId: RUN,
+    runSeq: seq,
+    recordedAt: new Date(START + ms).toISOString(),
+    type,
+    payload,
+  }) as unknown as RunEvent;
+
+const created = (executionId: string, nodeId: string, ms: number) =>
+  record(
+    'execution.created',
+    { executionId, nodeId, taskId: `task_${executionId}`, attemptNo: 1, iterationId: null },
+    ms,
+  );
+const tool = (toolCallId: string, from: number, to: number) => [
+  record('tool.started', { executionId: 'helper', toolCallId }, from),
+  record('tool.finished', { executionId: 'helper', toolCallId, error: null }, to),
+];
+
+/** A lead whose one request reported its usage, and a helper it delegated to whose bash failed. */
+const events = [
+  created('lead', 'lead', 0),
+  record('execution.state_changed', { executionId: 'lead', to: 'active', activity: null }, 0),
+  record(
+    'effect.admitted',
+    { effectId: 'eff_plan', kind: 'model_request', scope: 'lead', modelCallId: 'call_plan' },
+    100,
+  ),
+  record('effect.dispatch_observed', { effectId: 'eff_plan' }, 100),
+  record(
+    'model.request_recorded',
+    { modelCallId: 'call_plan', contextUsage: { completeness: 'complete', usedTokens: 50_000 } },
+    100,
+  ),
+  record('model.finished', { executionId: 'lead', modelCallId: 'call_plan' }, 900),
+  created('helper', 'writer', 1000),
+  record('execution.state_changed', { executionId: 'helper', to: 'active', activity: null }, 1000),
+  ...tool('tool_read', 1100, 1400),
+  ...tool('tool_bash', 1500, 2500),
+  record('execution.settled', { executionId: 'helper', outcome: 'failed' }, 3000),
+  record('execution.settled', { executionId: 'lead', outcome: 'succeeded' }, 5000),
+];
+
+const execution = (
+  executionId: string,
+  nodeId: string,
+  status: 'succeeded' | 'failed',
+  over: Record<string, unknown> = {},
+) => ({
+  executionId,
+  nodeId,
+  taskId: `task_${executionId}`,
+  attemptNo: 1,
+  parentExecutionId: null,
+  previousExecutionId: null,
+  depth: 0,
+  iterationId: null,
+  modelProfile: 'model-a',
+  configRevision: 0,
+  criteriaVersionId: null,
+  status,
+  activity: null,
+  waitingOn: null,
+  modelCallIds: [],
+  error: null,
+  ...over,
+});
+const modelCall = (modelCallId: string, executionId: string, usage: unknown) => ({
+  modelCallId,
+  executionId,
+  contextSnapshotId: 'ctx',
+  profile: 'model-a',
+  configRevision: 0,
+  directiveIds: [],
+  inputArtifactVersionIds: [],
+  finished: true,
+  usage,
+  rawUsage: null,
+  certainty: usage ? 'reported' : 'unknown',
+});
+const toolCall = (toolCallId: string, name: string, phase: 'finished' | 'failed') => ({
+  toolCallId,
+  executionId: 'helper',
+  name,
+  status: 'requested',
+  phase,
+  reason: null,
+});
+
+const projection = (over: Record<string, unknown> = {}) =>
+  ({
+    ...emptyProjection(RUN),
+    status: 'failed',
+    executionOrder: ['lead', 'helper'],
+    executions: {
+      lead: execution('lead', 'lead', 'succeeded'),
+      helper: execution('helper', 'writer', 'failed', {
+        parentExecutionId: 'lead',
+        depth: 1,
+        modelProfile: 'model-b',
+        error: 'bash exited with 1',
+      }),
+    },
+    tasks: { task_helper: { label: 'Draft the notes' } },
+    toolCalls: {
+      tool_read: toolCall('tool_read', 'read', 'finished'),
+      tool_bash: toolCall('tool_bash', 'bash', 'failed'),
+    },
+    modelCalls: {
+      call_plan: modelCall('call_plan', 'lead', {
+        inputTokens: 1000,
+        cachedInputTokens: 400,
+        outputTokens: 200,
+      }),
+      call_quiet: modelCall('call_quiet', 'helper', null),
+    },
+    modelProfiles: { 'model-a': { contextWindow: 200_000 } },
+    ...over,
+  }) as unknown as RunProjection;
+
+const roots: (() => void)[] = [];
+afterEach(() => {
+  for (const unmount of roots.splice(0)) act(unmount);
+});
+
+function show(over: { compact?: boolean; projection?: RunProjection; events?: RunEvent[] } = {}) {
+  const onSelectExecution = vi.fn();
+  const onSelectCall = vi.fn();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  act(() =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <RunSummary
+          projection={over.projection ?? projection()}
+          events={over.events ?? events}
+          definition={linearCorral(['lead', 'writer'])}
+          compact={over.compact ?? false}
+          onSelectExecution={onSelectExecution}
+          onSelectCall={onSelectCall}
+          onOpenUsage={() => {}}
+        />
+      </IntlProvider>,
+    ),
+  );
+  roots.push(() => {
+    root.unmount();
+    container.remove();
+  });
+  const step = (id: string) => container.querySelector<HTMLElement>(`[data-trace-step="${id}"]`);
+  return { container, step, onSelectExecution, onSelectCall };
+}
+
+it('lists each execution under the one that delegated it, a failed one with its recorded reason', () => {
+  const { container, step, onSelectExecution } = show();
+  expect(
+    [...container.querySelectorAll('[data-trace-step]')].map((row) =>
+      row.getAttribute('data-trace-step'),
+    ),
+  ).toEqual(['lead', 'helper']);
+  expect(step('helper')?.textContent).toContain('Draft the notes');
+  expect(step('helper')?.textContent).toContain('bash exited with 1');
+  expect(step('lead')?.textContent).not.toContain('bash exited with 1');
+  act(() => step('lead')?.querySelector<HTMLElement>('button[aria-pressed]')?.click());
+  expect(onSelectExecution).toHaveBeenCalledWith('lead');
+});
+
+it('opens a step with a failed call from the start, and a chosen call is not an execution choice', () => {
+  const { step, onSelectExecution, onSelectCall } = show();
+  expect(step('helper')?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe(
+    'true',
+  );
+  expect(step('lead')?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe(
+    'false',
+  );
+  expect(
+    [...(step('helper')?.querySelectorAll('[data-trace-call]') ?? [])].map((row) =>
+      row.getAttribute('data-trace-call'),
+    ),
+  ).toEqual(['tool_read', 'tool_bash']);
+  expect(step('lead')?.querySelector('[data-trace-call]')).toBeNull();
+  act(() =>
+    step('helper')?.querySelector<HTMLElement>('[data-trace-call="tool_bash"] button')?.click(),
+  );
+  expect(onSelectCall).toHaveBeenCalledWith(
+    expect.objectContaining({ callId: 'tool_bash', name: 'bash', failed: true, durationMs: 1000 }),
+  );
+  expect(onSelectExecution).not.toHaveBeenCalled();
+});
+
+it('keeps the snapshot to executions: no calls and nothing to expand', () => {
+  const { container } = show({ compact: true });
+  expect(container.querySelectorAll('[data-trace-step]')).toHaveLength(2);
+  expect(container.querySelector('[aria-expanded]')).toBeNull();
+  expect(container.querySelector('[data-trace-call]')).toBeNull();
+});
+
+it('shows closed waits and repeated waits for the same work, leaving an open wait out', () => {
+  const request = (toolCallId: string, taskIds: string[], from: number) => [
+    record(
+      'tool.requested',
+      { executionId: 'helper', toolCallId, name: 'await_tasks', validatedArgs: { taskIds } },
+      from,
+    ),
+    ...tool(toolCallId, from + 1, from + 5),
+  ];
+  const waiting = (to: string, ms: number) =>
+    record('execution.state_changed', { executionId: 'helper', to, activity: null }, ms);
+  const history = [
+    created('helper', 'writer', 0),
+    waiting('active', 0),
+    ...request('await_a', ['task_a', 'task_b'], 30),
+    ...request('await_b', ['task_b', 'task_a'], 40),
+    ...request('await_c', ['task_c'], 50),
+    waiting('waiting_children', 1000),
+    waiting('active', 3000),
+    waiting('waiting_approval', 4000),
+    record('approval.requested', {}, 6500),
+  ];
+  const { step } = show({ events: history });
+  const waits = step('helper')?.querySelector('[data-trace-waits]')?.textContent;
+  expect(waits).toContain('Waiting for children');
+  expect(waits).toContain('2.0s');
+  expect(waits).toContain('1 repeated wait request');
+  expect(waits).not.toContain('Waiting for approval');
+  expect(
+    show({ compact: true, events: history }).step('helper')?.querySelector('[data-trace-waits]'),
+  ).toBeNull();
+});
+
+it('counts matching completed waits when the run withheld their arguments', () => {
+  const request = (toolCallId: string, hash: string, from: number) => [
+    record(
+      'tool.requested',
+      {
+        executionId: 'helper',
+        toolCallId,
+        name: 'await_tasks',
+        validatedArgs: { hash, bytes: 32 },
+      },
+      from,
+    ),
+    ...tool(toolCallId, from + 1, from + 5),
+  ];
+  const { step } = show({
+    events: [
+      created('helper', 'writer', 0),
+      ...request('await_a', 'a'.repeat(64), 30),
+      ...request('await_b', 'b'.repeat(64), 40),
+      ...request('await_c', 'a'.repeat(64), 50),
+    ],
+  });
+  expect(step('helper')?.textContent).toContain('1 repeated wait request');
+});
+
+it('marks the exact linked attempts in the critical path and leaves independent work unmarked', () => {
+  const attempt = (id: string, nodeId: string, start: number, end: number, previous?: string) => [
+    record(
+      'execution.created',
+      {
+        executionId: id,
+        nodeId,
+        taskId: `task_${nodeId}`,
+        attemptNo: previous ? 2 : 1,
+        iterationId: null,
+        previousExecutionId: previous ?? null,
+        parentExecutionId: null,
+      },
+      start,
+    ),
+    record('execution.state_changed', { executionId: id, to: 'active', activity: null }, start),
+    record('execution.settled', { executionId: id, outcome: 'succeeded' }, end),
+  ];
+  const history = [
+    ...attempt('lead', 'lead', 0, 2000),
+    ...attempt('lead_again', 'lead', 2400, 4400, 'lead'),
+    ...attempt('helper', 'writer', 4500, 12_000),
+  ].map((event, index) => ({ ...event, runSeq: index + 1 }));
+  const { container, step } = show({ events: history });
+  expect(container.querySelector('[data-trace-critical-path]')?.textContent).toContain('4.0s');
+  expect(step('lead')?.textContent).toContain('On critical path');
+  expect(step('lead_again')?.textContent).toContain('On critical path');
+  expect(step('helper')?.textContent).not.toContain('On critical path');
+});
+
+it('draws a context share only for a recorded size with a known window', () => {
+  const { container } = show();
+  const lead = container.querySelector('[data-trace-context="lead"]');
+  expect(lead?.textContent).toContain('25%');
+  expect(lead?.querySelector('[data-context-share]')?.getAttribute('data-context-share')).toBe(
+    '25',
+  );
+  const writer = container.querySelector('[data-trace-context="writer"]');
+  expect(writer?.textContent).toContain(messages.RunSummary.notRecorded);
+  expect(writer?.querySelector('[data-context-share]')).toBeNull();
+});
+
+it('totals reported usage and never shows an unreported call as zero', () => {
+  const { container } = show();
+  const part = (key: string) =>
+    container.querySelector(`[data-trace-usage="${key}"] dd`)?.textContent;
+  expect(part('input')).toBe('1,000');
+  expect(part('cached')).toBe('400 (40%)');
+  expect(part('output')).toBe('200');
+  const writer = container.querySelector('[data-trace-usage-agent="writer"]');
+  expect(writer?.textContent).toContain(messages.RunSummary.notReported);
+  expect(writer?.textContent).not.toMatch(/\b0\b/);
+});
+
+it('says a run without steps or model requests in one title each', () => {
+  const { container } = show({ events: [], projection: projection({ modelCalls: {} }) });
+  expect(container.querySelector('[data-trace-step]')).toBeNull();
+  expect(container.textContent).toContain(messages.RunSummary.noSteps);
+  expect(container.querySelector('[data-testid="trace-usage"]')?.textContent).toBe(
+    messages.RunSummary.noUsage,
+  );
+});

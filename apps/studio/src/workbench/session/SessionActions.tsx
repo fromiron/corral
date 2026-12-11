@@ -73,6 +73,7 @@ export function SessionActions({
   onPanel,
   panelToggle,
   dockToggle,
+  traceToggle = null,
   onEditTeam,
   canOpenSubSession = false,
   activeCopy = null,
@@ -94,6 +95,12 @@ export function SessionActions({
    * conversation has no tab open and nothing it could open (features/session-panel.md).
    */
   panelToggle: { pressed: boolean; onToggle: () => void } | null;
+  traceToggle?: {
+    chat: boolean;
+    trace: boolean;
+    onChat: () => void;
+    onTrace: () => void;
+  } | null;
   /**
    * The bottom dock under the conversation and the panel: pressed while it is open (withdrawn
    * included). Its dot says a running terminal, or one whose end needs confirming, is off
@@ -336,6 +343,17 @@ export function SessionActions({
           } satisfies AppCommand,
         ]
       : []),
+    ...(traceToggle
+      ? [
+          {
+            id: 'panel:trace',
+            title: tpanel('openTrace'),
+            group: panelGroup,
+            keywords: ['trace', '트레이스', '실행 기록', 'waterfall', '폭포'],
+            run: traceToggle.onTrace,
+          } satisfies AppCommand,
+        ]
+      : []),
     ...(dockToggle
       ? [
           {
@@ -479,6 +497,30 @@ export function SessionActions({
           <FileDiff />
           {tw('sessionChangeCount', { count: changeCount })}
         </Button>
+      ) : null}
+      {traceToggle ? (
+        <fieldset
+          aria-label={tpanel('workspace')}
+          data-session-workspace=""
+          className="flex items-center gap-0.5"
+        >
+          <Button
+            variant={traceToggle.chat ? 'secondary' : 'ghost'}
+            size="compact"
+            aria-pressed={traceToggle.chat}
+            onClick={traceToggle.onChat}
+          >
+            {tpanel('chat')}
+          </Button>
+          <Button
+            variant={traceToggle.trace ? 'secondary' : 'ghost'}
+            size="compact"
+            aria-pressed={traceToggle.trace}
+            onClick={traceToggle.onTrace}
+          >
+            {tpanel('trace')}
+          </Button>
+        </fieldset>
       ) : null}
       {/* The bottom dock's button never folds into the menu, in any panel state. */}
       {dockToggle ? (

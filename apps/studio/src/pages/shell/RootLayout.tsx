@@ -29,7 +29,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useTranslations } from 'use-intl';
 import { CommandLayer } from '../../CommandPalette.tsx';
 import { OPEN_PALETTE, useRegisterCommands } from '../../commandRegistry.ts';
-import { desktop, onTopbarDoubleClick, ReopenWorkspaceButton } from '../../desktop.tsx';
+import {
+  desktop,
+  onTopbarDoubleClick,
+  QuitHoldHint,
+  ReopenWorkspaceButton,
+} from '../../desktop.tsx';
 import { useServices } from '../../services.tsx';
 import { SESSION_MISSING, ServerUnreachable } from '../../sessionConnection.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
@@ -488,6 +493,7 @@ function RootFrame() {
                 fallbackFocus={sidebarTrigger}
               />
               <NewMeetingHost />
+              <QuitHoldHint />
               {overlay && overlaySearch.settings ? (
                 <SettingsDialog section={overlaySearch.settings} inbox={sidebar.inbox} />
               ) : null}

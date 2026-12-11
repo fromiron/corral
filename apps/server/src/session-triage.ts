@@ -36,11 +36,13 @@ export class SessionTriage {
   private readonly clock: Clock;
   private readonly undoable = new Map<string, SessionRow>();
   private readonly verifyMerge?: VerifyMerge;
+  private readonly shares: boolean;
 
-  constructor(db: Db, clock: Clock, verifyMerge?: VerifyMerge) {
+  constructor(db: Db, clock: Clock, verifyMerge?: VerifyMerge, shares = false) {
     this.db = db;
     this.clock = clock;
     this.verifyMerge = verifyMerge;
+    this.shares = shares;
   }
 
   private row(id: string) {
@@ -134,7 +136,7 @@ export class SessionTriage {
           AND (json_extract(entry.value,'$.pullRequest.number') IS NULL OR json_extract(entry.value,'$.state')='queued')
         UNION ALL SELECT json_extract(round.value,'$.createdAt'), 'activity'
           FROM work_sessions s, json_each(s.meeting_json,'$.rounds') round WHERE s.id=@id
-        UNION ALL SELECT at, kind FROM (${inboxQuery()})
+        UNION ALL SELECT at, kind FROM (${inboxQuery({ shares: this.shares })})
           WHERE kind IN ('uncertain_write','uncertain_terminal')
         UNION ALL SELECT created_at, CASE decision WHEN 'approved' THEN 'approval' ELSE 'attention' END
           FROM ${effectiveReviewDecisions} WHERE session_id=@id
@@ -154,7 +156,7 @@ export class SessionTriage {
       SELECT 1 FROM runs WHERE session_id=? AND status NOT IN ('succeeded','failed','cancelled','interrupted') LIMIT 1
     `)
       .get(id);
-    return Boolean(active) || readInbox(this.db, { sessionId: id }).length > 0;
+    return Boolean(active) || readInbox(this.db, { sessionId: id, shares: this.shares }).length > 0;
   }
 
   private save(

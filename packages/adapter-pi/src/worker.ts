@@ -16,6 +16,7 @@ import {
   type AssistantMessage,
   type Context,
   createAssistantMessageEventStream,
+  getCurrentTools,
   type Message,
   type Model,
   normalizeContext,
@@ -68,6 +69,7 @@ import { normalizeUsage } from './usage.ts';
 import {
   adviseArguments,
   directiveText,
+  isClaimReportReply,
   parametersOf,
   parentQuestionsText,
   promptSections,
@@ -273,6 +275,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     let completionAccepted = false;
     let attemptedTools = false;
     let finalTextModelCallId: string | undefined;
+    let claimReplyModelCallId: string | undefined;
     const meter = new ContextMeter();
     let lastPrepared: Context | undefined;
     let measuredContext: ReturnType<typeof inspectContext> | null = null;
@@ -297,8 +300,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       label: name,
       description: TOOL_TEXT[name],
       parameters: intents
-        ? withIntent(name, parametersOf(name, start), intentTools)
-        : parametersOf(name, start),
+        ? withIntent(name, parametersOf(name, start, 'provider'), intentTools)
+        : parametersOf(name, start, 'provider'),
       executionMode: 'sequential',
       ...(name === 'advise' ? { prepareArguments: adviseArguments as never } : {}),
       // Runs only after the host authorized this call; the host records tool.started.
@@ -377,7 +380,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const placed = new Set(directives.keys());
         const saved = await call({
           type: 'checkpoint_context',
-          value: checkpointContext(preparedContext, 'pi-core'),
+          ...checkpointContext(preparedContext, 'pi-core'),
         });
         if (saved.type !== 'runtime_checkpoint') throw new Error('runtime checkpoint refused');
         preparedContext = pruneToolResults(preparedContext);
@@ -386,6 +389,34 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           model.contextWindow - (start.compaction?.reserveTokens ?? budget.requestHeadroom);
         const commandId = pendingCompaction;
         pendingCompaction = null;
+        const threshold = automaticCompactionThresholdFor({ hardLimit });
+        let inputTokens = meter.measure(preparedContext, model).tokens;
+        if (
+          !commandId &&
+          !forceCompaction &&
+          inputTokens > threshold &&
+          getCurrentTools(preparedContext.messages).some((tool) => tool.name === 'report_claims')
+        ) {
+          const withoutClaimTool = {
+            ...preparedContext,
+            ...(preparedContext.tools
+              ? { tools: preparedContext.tools.filter((tool) => tool.name !== 'report_claims') }
+              : {}),
+            messages: preparedContext.messages.map((message) =>
+              message.role === 'system' && message.toolsAdded
+                ? {
+                    ...message,
+                    toolsAdded: message.toolsAdded.filter((tool) => tool.name !== 'report_claims'),
+                  }
+                : message,
+            ),
+          };
+          const withoutClaimToolTokens = meter.measure(withoutClaimTool, model).tokens;
+          if (withoutClaimToolTokens <= threshold) {
+            preparedContext = withoutClaimTool;
+            inputTokens = withoutClaimToolTokens;
+          }
+        }
         const beforeHash = createHash('sha256')
           .update(canonicalJson(JSON.parse(JSON.stringify(preparedContext.messages))))
           .digest('hex');
@@ -400,12 +431,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             report: { ...owner, phase: 'started', beforeHash, modelCallIds: [] },
           });
         try {
-          if (
-            owner ||
-            forceCompaction ||
-            meter.measure(preparedContext, model).tokens >
-              automaticCompactionThresholdFor({ hardLimit })
-          ) {
+          if (owner || forceCompaction || inputTokens > threshold) {
             if (!owner) {
               owner = {
                 commandId: `compaction.${++automaticCompactions}.${start.executionId}`,
@@ -544,6 +570,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           type: 'prepare_request',
           logicalRequestId,
           retryIndex,
+          ...(getCurrentTools(preparedContext.messages).some(
+            (tool) => tool.name === 'report_claims',
+          )
+            ? { claimReportOffered: true }
+            : {}),
           presentQuestionIds: presentQuestionIds(
             protectedSections.find((section) => section.name === 'corral_state')?.text,
           ),
@@ -901,12 +932,18 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               start.tools.includes(part.name)
             ),
         );
+        const finalReply = start.role.answer === 'final_reply';
+        const hasText = Boolean(textOf(message).trim());
         finalTextModelCallId =
-          message.stopReason === 'stop' &&
-          textOf(message).trim() &&
-          (start.role.answer === 'final_reply' || !attemptedTools)
-            ? permit.modelCallId
+          message.stopReason === 'stop' && (finalReply || !attemptedTools)
+            ? hasText
+              ? permit.modelCallId
+              : finalReply && !message.content.some((part) => part.type === 'toolCall')
+                ? claimReplyModelCallId
+                : undefined
             : undefined;
+        claimReplyModelCallId =
+          finalReply && isClaimReportReply(message) ? permit.modelCallId : undefined;
         const { usage, rawUsage } = normalizeUsage(message);
         const cut =
           latest?.cut === true &&
@@ -983,7 +1020,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     if (!cancelled && !completionAccepted && last?.stopReason === 'stop' && lastPrepared)
       await call({
         type: 'checkpoint_context',
-        value: checkpointContext({ messages: [...lastPrepared.messages, last] }, 'pi-core'),
+        ...checkpointContext({ messages: [...lastPrepared.messages, last] }, 'pi-core'),
       });
     if (pendingCompaction && !cancelled)
       await call({

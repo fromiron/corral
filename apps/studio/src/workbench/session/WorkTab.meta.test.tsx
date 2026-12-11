@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
+import type { AttemptGroup } from '@corral/contracts';
 import type { DirectiveView, RunSummary, SessionEntry, WorkSession } from '@corral/core';
 import { emptyProjection } from '@corral/core';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { readDelegationReturn, rememberDelegationReturn } from '../delegationReturn.ts';
+import { bundleCheck, resultBundle } from '../runResult.fixture.ts';
+import { RunChain } from './AttemptGroups.tsx';
 import type { RunRecord, SteerRecord } from './entryMeta.ts';
 import type { WatchedExpiry } from './runRecords.ts';
 import { WorkTab } from './WorkTab.tsx';
@@ -33,14 +36,28 @@ const fixture = vi.hoisted(() => ({
   watched: new Map<string, WatchedExpiry>(),
   options: null as null | { started: () => number; onWatchedExpiry: () => void },
   search: {} as Record<string, string>,
+  workspaces: null as null | Record<string, unknown>,
+  transport: null as null | Record<string, unknown>,
 }));
 vi.mock('../../services.tsx', () => ({
   useServices: () => ({
     runFor: () => ({ getState: () => ({ open: async () => {} }) }),
     sessionFor: () => ({ getState: () => ({ open: async () => {} }) }),
     retainRun: () => () => {},
-    workspaces: null,
+    workspaces: fixture.workspaces,
+    transport: fixture.transport,
   }),
+}));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({
+    children,
+    to,
+    search,
+  }: {
+    children: ReactNode;
+    to: string;
+    search?: Record<string, string>;
+  }) => <a href={`${to}${search ? `?${new URLSearchParams(search)}` : ''}`}>{children}</a>,
 }));
 vi.mock('./runRecords.ts', () => ({
   useRunRecords: (
@@ -94,6 +111,8 @@ beforeEach(() => {
   fixture.watched.clear();
   fixture.options = null;
   fixture.search = {};
+  fixture.workspaces = null;
+  fixture.transport = null;
 });
 afterEach(() => {
   for (const dispose of cleanup.splice(0)) act(dispose);
@@ -412,4 +431,170 @@ it('a request’s run missing from the run list is on its way until two later re
     } as unknown as RunSummary,
   ]);
   expect(fixture.cards.get('request')?.arriving).toBe(false);
+});
+
+it('draws one attempt group row, a row per model, where a three-model send was made', async () => {
+  const member = (index: number, runId: string | null, modelProfile: string) => ({
+    index,
+    sessionId: `child_${index}`,
+    runId,
+    modelProfile,
+    status: runId ? ('started' as const) : ('not_started' as const),
+    error: runId
+      ? null
+      : { code: 'CAPABILITY_DENIED' as const, message: 'the setup command failed' },
+  });
+  const group: AttemptGroup = {
+    groupId: 'multi_model:cmd_compare',
+    origin: 'multi_model',
+    relation: 'alternatives',
+    createdAt: '2026-11-09T00:01:00Z',
+    requestHash: null,
+    startTree: null,
+    members: [
+      member(0, 'run_a', 'model-a'),
+      member(1, 'run_b', 'model-a'),
+      member(2, null, 'model-b'),
+    ],
+  };
+  const summary = (runId: string, sessionId: string, status: string) => ({
+    runId,
+    sessionId,
+    status,
+    corralId: 'team',
+    projectId: 'project',
+    startedAt: '2026-11-09T00:01:00Z',
+  });
+  const runResultBundle = vi.fn(async (sessionId: string, runId: string) =>
+    resultBundle({
+      sessionId,
+      runId,
+      checks: [bundleCheck('unit', 'pass')],
+      usage: { requests: 1, outputTokens: 1200, unknown: 0 },
+    }),
+  );
+  fixture.workspaces = { attemptGroups: async () => [group], runResultBundle };
+  fixture.transport = {
+    getSnapshot: async (runId: string) => ({ projection: emptyProjection(runId) }),
+    listRuns: async () => [
+      summary('run_a', 'child_0', 'succeeded'),
+      summary('run_b', 'child_1', 'running'),
+    ],
+  };
+  const { container } = await show([entry('before', { intent: 'next', runId: 'run_before' })]);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const groups = container.querySelectorAll('[data-testid="attempt-group"]');
+  expect(groups).toHaveLength(1);
+  const shown = groups[0] as HTMLElement;
+  const rows = [...shown.querySelectorAll('[data-attempt]')];
+  expect(rows.map((row) => row.getAttribute('data-attempt'))).toEqual(['2', 'run_a', 'run_b']);
+  expect(rows[0]?.textContent).toContain(messages.Attempts.notStarted);
+  expect(rows[0]?.textContent).toContain('the setup command failed');
+  expect(rows[1]?.textContent).toContain('Repeat 1 of 2');
+  expect(rows[1]?.textContent).toContain('1/1 passed');
+  expect(rows[1]?.textContent).toContain('1,200');
+  expect(rows[2]?.textContent).toContain('Repeat 2 of 2');
+  expect(rows[2]?.textContent).toContain(messages.Attempts.running);
+  expect(rows[2]?.textContent).toContain(messages.CheckQueue.waiting);
+  expect(runResultBundle.mock.calls.map(([, runId]) => runId)).toEqual(['run_a']);
+  expect(shown.textContent).toContain('3 attempts');
+  expect(
+    [...shown.querySelectorAll('a')]
+      .find((link) => link.textContent === messages.Attempts.open)
+      ?.getAttribute('href'),
+  ).toBe('/compare?runs=run_a%2Crun_b');
+});
+
+it('keeps the ACP side apart from repeats of its fallback Pi profile in the parent conversation', async () => {
+  const ids = ['run_a', 'run_acp', 'run_b'];
+  const start = '2026-11-09T00:01:00Z';
+  const group: AttemptGroup = {
+    groupId: 'multi_model:mixed',
+    origin: 'multi_model',
+    relation: 'alternatives',
+    createdAt: start,
+    requestHash: null,
+    startTree: null,
+    members: ids.map((runId, index) => ({
+      index,
+      sessionId: `child_${index}`,
+      runId,
+      modelProfile: 'model-a',
+      status: 'started',
+      error: null,
+      ...(runId === 'run_acp'
+        ? {
+            externalAgent: {
+              agentId: 'agent_codex',
+              name: 'Codex ACP',
+              modelId: 'gpt-code',
+              preset: 'codex-acp' as const,
+            },
+          }
+        : {}),
+    })),
+  };
+  fixture.workspaces = { attemptGroups: async () => [group] };
+  fixture.transport = {
+    listRuns: async () =>
+      group.members.map(({ runId, sessionId }) => ({
+        runId,
+        sessionId,
+        status: 'running',
+        corralId: 'team',
+        projectId: 'project',
+        startedAt: start,
+      })),
+  };
+  const { container } = await show([]);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  const shown = container.querySelector('[data-testid="attempt-group"]');
+  const row = (id: string) => shown?.querySelector(`[data-attempt="${id}"]`)?.textContent;
+  expect(row('run_a')).toContain('Repeat 1 of 2');
+  expect(row('run_acp')).toContain('gpt-code · Codex ACP');
+  expect(row('run_acp')).toContain('Model requests not observed');
+  expect(row('run_acp')).not.toContain('Repeat');
+  expect(row('run_b')).toContain('Repeat 2 of 2');
+});
+
+it('draws goal rounds as a chain whose arrows open the changes between neighbouring rounds', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  cleanup.push(() => {
+    root.unmount();
+    container.remove();
+  });
+  const group: AttemptGroup = {
+    groupId: 'goal_round:session_meta:goal_1',
+    origin: 'goal_round',
+    relation: 'sequence',
+    createdAt: '2026-11-09T00:01:00Z',
+    requestHash: null,
+    startTree: null,
+    members: ['run_1', 'run_2', 'run_3'].map((runId, index) => ({
+      index,
+      sessionId: 'session_meta',
+      runId,
+      modelProfile: null,
+      status: 'started' as const,
+      error: null,
+    })),
+  };
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <RunChain group={group} runId="run_2" />
+      </IntlProvider>,
+    ),
+  );
+  const chain = container.querySelector('[data-testid="run-chain"]');
+  expect(chain?.textContent).toBe('Round 1→2→3');
+  expect(chain?.querySelector('[aria-current="step"]')?.textContent).toBe('2');
+  expect(
+    [...(chain?.querySelectorAll('a') ?? [])].map((link) => link.getAttribute('href')),
+  ).toEqual([
+    '/sessions/$sessionId/review?scope=runs&runId=run_1&otherRunId=run_2',
+    '/sessions/$sessionId/review?scope=runs&runId=run_2&otherRunId=run_3',
+  ]);
 });

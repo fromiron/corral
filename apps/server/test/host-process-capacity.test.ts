@@ -12,8 +12,14 @@ import { LspRunner } from '../src/files/lsp.ts';
 import { killProcessGroup, processGroupGone } from '../src/files/process-group.ts';
 import { VerificationRunner } from '../src/files/verification.ts';
 import {
+  BackgroundProcessCapacityError,
   HostProcessCapacityError,
+  hasBackgroundProcessReservations,
+  hasOwnedProcessReservations,
   ownedProcessStarted,
+  reserveBackgroundProcessGroup,
+  reserveHostProcessGroup,
+  spawnBackgroundProcess,
   spawnOwnedProcess,
 } from '../src/processes/owned-process.ts';
 import { CommandRuntime } from '../src/processes/runtime.ts';
@@ -183,6 +189,29 @@ it('shares twelve host slots across real commands, registered checks and languag
   children.push(replacement);
   expect(await ownedProcessStarted(replacement)).toBe(true);
 }, 120000);
+
+it('keeps all twelve host slots while both background slots are held, and frees a background slot only after its group is gone', async () => {
+  const child = spawnBackgroundProcess(process.execPath, ['-e', 'setInterval(()=>{},1000)']);
+  children.push(child);
+  expect(await ownedProcessStarted(child)).toBe(true);
+  expect(hasOwnedProcessReservations()).toBe(false);
+  const second = reserveBackgroundProcessGroup();
+  expect(() => reserveBackgroundProcessGroup()).toThrow(BackgroundProcessCapacityError);
+  expect(() => spawnBackgroundProcess(process.execPath, ['-e', ''])).toThrow(
+    BackgroundProcessCapacityError,
+  );
+  const host = Array.from({ length: 12 }, () => reserveHostProcessGroup());
+  expect(() => reserveHostProcessGroup()).toThrow(HostProcessCapacityError);
+  for (const reservation of host) reservation.releaseConfirmed();
+  expect(hasOwnedProcessReservations()).toBe(false);
+  second.releaseConfirmed();
+  expect(hasBackgroundProcessReservations()).toBe(true);
+  const closed = once(child, 'close');
+  killProcessGroup(child);
+  await closed;
+  expect(await processGroupGone(child.pid as number, timers)).toBe(true);
+  expect(hasBackgroundProcessReservations()).toBe(false);
+}, 60000);
 
 it.skipIf(process.platform !== 'win32')(
   'retains an unknown native Job cleanup reservation after its owner crashes',

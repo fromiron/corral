@@ -21,6 +21,8 @@ import type {
   RunReference,
   RunStatus,
 } from '@corral/contracts';
+import { utf8ToBytes } from '@noble/hashes/utils.js';
+import { isTierBBody } from '../artifact-retention.ts';
 import type { RunProjection } from '../projection.ts';
 
 // Where committed run facts live. One commit = one transaction that writes
@@ -40,7 +42,6 @@ export interface RunSnapshot {
   imageProfiles?: Record<string, ImageGenerationProfile>;
   permissionMode: PermissionMode;
   permissionModeSource: PermissionModeSource;
-  trustedCheckFingerprints?: string[];
   recoveryOf?: import('@corral/contracts').RecoveryOf;
   resumedFrom?: ResumedFrom;
   branchedFrom?: BranchedFrom;
@@ -56,6 +57,7 @@ export interface RunSnapshot {
   models: Record<string, ModelProfileSnapshot>;
   /** Role IDs to pinned harnesses; absent for legacy runs. */
   harnesses?: Record<string, EffectiveHarnessSnapshot>;
+  externalMcpSelections?: Record<string, NonNullable<EffectiveHarnessSnapshot['projectTools']>>;
   /** The session project's checks the run's check Decisions run; absent when it has none. */
   checks?: NonNullable<EffectiveHarnessSnapshot['projectTools']>;
   /** The auto choice the definition came from; absent for chosen teams. */
@@ -164,6 +166,8 @@ export interface RunStore {
 
   /** End body ownership. Later writes to discarded IDs are refused. */
   retainArtifactBodies(runId: string, retainedIds: readonly string[]): void;
+  retainedArtifactBodies(runId: string): readonly string[] | null;
+  listTierBBodies(runId: string): { id: string; bytes: number }[];
   putConversationTurn(runId: string, turn: StoredConversationTurn): void;
   getConversationTurn(runId: string): StoredConversationTurn | null;
   getRun(runId: string): StoredRun | null;
@@ -173,7 +177,6 @@ export interface RunStore {
   getCommand(scope: string, commandId: string): StoredCommand | null;
   getArtifactText(runId: string, artifactVersionId: string): string | null;
   getArtifactBinary?(runId: string, artifactVersionId: string): Uint8Array | null;
-  hasForkBranch?(runId: string): boolean;
 }
 
 /** Store for tests and the in-browser runtime. Rolls back by restoring a copy on failure. */
@@ -184,7 +187,6 @@ export class InMemoryRunStore implements RunStore {
   private artifacts = new Map<string, string>();
   private retainedBodies = new Map<string, readonly string[]>();
   private conversationTurns = new Map<string, StoredConversationTurn>();
-  private forkBranches = new Map<string, Set<string>>();
   private conversationGrants = new Map<
     string,
     { grant: StoredConversationGrant; state: 'active' | GrantRetirement }
@@ -292,21 +294,6 @@ export class InMemoryRunStore implements RunStore {
     this.artifacts.set(key, text);
   }
 
-  addForkBranch(originRunId: string, sessionId: string) {
-    this.forkBranches.set(
-      originRunId,
-      new Set([...(this.forkBranches.get(originRunId) ?? []), sessionId]),
-    );
-  }
-
-  deleteForkBranchSession(sessionId: string) {
-    for (const sessions of this.forkBranches.values()) sessions.delete(sessionId);
-  }
-
-  hasForkBranch(runId: string): boolean {
-    return (this.forkBranches.get(runId)?.size ?? 0) > 0;
-  }
-
   retainArtifactBodies(runId: string, retainedIds: readonly string[]) {
     const previous = this.retainedBodies.get(runId);
     const before = previous ? new Set(previous) : null;
@@ -317,6 +304,20 @@ export class InMemoryRunStore implements RunStore {
       if (key.startsWith(`${runId}\u0000`) && !keep.has(key.slice(runId.length + 1)))
         this.artifacts.delete(key);
     }
+  }
+
+  retainedArtifactBodies(runId: string): readonly string[] | null {
+    return this.retainedBodies.get(runId) ?? null;
+  }
+
+  listTierBBodies(runId: string): { id: string; bytes: number }[] {
+    const prefix = `${runId}\u0000`;
+    return [...this.artifacts]
+      .filter(([key]) => key.startsWith(prefix) && isTierBBody(key.slice(prefix.length)))
+      .map(([key, text]) => ({
+        id: key.slice(prefix.length),
+        bytes: utf8ToBytes(text).length,
+      }));
   }
 
   putConversationTurn(runId: string, turn: StoredConversationTurn) {

@@ -7,6 +7,8 @@ import {
   PreviewActionArgs,
   PreviewAppArgs,
   PreviewFileArgs,
+  ReportClaimsArgs,
+  ResourcePath,
   RunCommandArgs,
   UserInputRequest,
   WorkPlanUpdate,
@@ -29,15 +31,17 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
   generate_image:
     'Generate an image with the configured image profile through Corral. This is a billed external operation subject to approval and the run budget. Returns an immutable image artifactVersionId; submit that version with submit_result. For reference-based generation, supply authorized generated image artifactVersionIds in references; never supply arbitrary URLs or filesystem paths. Use read_artifact to inspect generated pixels when your model supports image input. Do not substitute URLs, prose, or base64 text for an actual generated artifact.',
   run_command:
-    'Execute a shell command in the session working copy through Corral. cwd is relative to that copy, never an arbitrary host path. Corral checks the exact command, shell and cwd and may require approval. To start a registered preview service, supply only its previewServiceId. Use mode foreground for commands that finish, or mode service for a long-running run-owned server. A service report with state running confirms startup, not successful completion or verification; it is stopped when its run pauses, is cancelled, or ends, and the person can stop it from process controls. Read state, exitCode, timedOut and cleanupConfirmed in the returned report; a failed or cancelled command is not successful verification. Use run_check for registered frozen-copy checks.',
+    'Execute a shell command in the session working copy through Corral. cwd is relative to that copy, never an arbitrary host path. Corral checks the exact command, shell and cwd and may require approval. To start a registered preview service, supply only its previewServiceId. Use mode foreground for commands that finish, or mode service for a long-running run-owned server. A service report with state running confirms startup, not successful completion or verification; it is stopped when its run pauses, is cancelled, or ends, and the person can stop it from process controls. Read state, exitCode, timedOut and cleanupConfirmed in the returned report; a failed or cancelled command is not successful verification. Use run_check for registered frozen-copy checks. When a command needs a secret only the person has, such as an API key, token or password, name its environment variables in requiredSecretEnvVars and say why in reason: the person enters the values on a private card. A value is kept for this conversation for about 24 hours, and a later call naming the same variable reuses the kept value without a card, even when it was wrong. When the person says a value was wrong or mistyped, or a command fails because of one, call again with the variable in both requiredSecretEnvVars and renewSecretEnvVars: only then does the card ask again, and the new value replaces the kept one. Never ask for a secret value with ask_user or in your reply.',
   read_hashline:
     'Read a UTF-8 working-copy file with its version-1 Hashline tag and numbered lines. offset and limit use one-based lines. A truncated result supplies nextOffset; read subsequent ranges before editing unseen lines. Pass the exact returned tag to edit_hashline. Read again after every edit or external file change.',
   edit_hashline:
     'Apply version-1 Hashline operations to a file read by this execution, using its exact tag. PUT N.=M: followed by lines prefixed with + replaces inclusive lines; PUT <N: or PUT >N: inserts before or after a line; PUT >$: appends. CUT N.=M removes inclusive lines. REM deletes the file; MV "relative/path" renames it. REM and MV must be the only operation and need a complete read. Coordinates refer to the original read. Create new files with write_file first. Corral validates the tag, observed lines and destination before changing files. Stale or unseen content is refused; read again instead of guessing a tag. Call read_hashline again after each successful edit before making another edit; a returned tag alone is not read evidence.',
   update_plan:
     'Record a checklist for your execution, or the team when you are its designated planner. Each item has only id, title and status. Use the returned revision for the next update and the current criteriaVersionId. At most one item is in progress. Mark an item completed when its step is done. A completed plan does not submit or finish the task.',
+  report_claims:
+    'Optionally record short claims before your final reply. Cite command operation IDs, check verification IDs or changed repository-relative paths. A report does not finish the task.',
   ask_user:
-    'Ask the person 1–4 structured questions and wait for their answers. Recommendations never authorize an action. Use stable key and question/option IDs. Use ask for another agent.',
+    'Ask the person 1–4 structured questions and wait for their answers. Recommendations never authorize an action. Use stable key and question/option IDs. Use ask for another agent. Never ask for a secret value such as an API key, token or password; run_command requiredSecretEnvVars asks for it on a private card.',
   search:
     'Search registered documents, or explicitly choose Brave for an enabled live run. Returns registered source references.',
   read_document:
@@ -66,17 +70,43 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
     'Give the role under review one piece of advice. severity: nit is worth fixing but does no harm; concern could make the result wrong; blocker means the current direction must not go on, and it cuts the role’s response. note says what is wrong and why, in at most 1000 characters. Corral tells you whether it was delivered or why it was dropped. Do not call it when you have nothing to add.',
 };
 
+export function hasResourcePathParameters(
+  name: string,
+): name is 'preview_file' | 'run_command' | 'edit_hashline' {
+  return name === 'preview_file' || name === 'run_command' || name === 'edit_hashline';
+}
+
+function parametersWithResourcePaths(schema: z.ZodType, target: 'contract' | 'provider') {
+  if (target === 'contract')
+    return Type.Unsafe(z.toJSONSchema(schema, { target: 'draft-07', io: 'input' }));
+  return Type.Unsafe(
+    z.toJSONSchema(schema, {
+      target: 'draft-07',
+      io: 'input',
+      override: ({ zodSchema, jsonSchema }) => {
+        if (zodSchema === ResourcePath && typeof jsonSchema.pattern === 'string') {
+          jsonSchema.pattern = jsonSchema.pattern.replace(
+            '\\p{Cc}',
+            '\\u0000-\\u001f\\u007f-\\u009f',
+          );
+        }
+      },
+    }),
+  );
+}
+
 /** Question IDs come from the assigned question or the host's pending child questions. */
 export function parametersOf(
   name: WorkerTool,
   start: Pick<PromptStart, 'delegateTo' | 'askTo'> &
     Partial<Pick<PromptStart, 'assignment' | 'replyToChildren'>>,
+  target: 'contract' | 'provider' = 'contract',
 ) {
   const node = (targets: { nodeId: string }[]) =>
     Type.Union(targets.map((t) => Type.Literal(t.nodeId)));
   switch (name) {
     case 'preview_file':
-      return Type.Unsafe(z.toJSONSchema(PreviewFileArgs, { target: 'draft-07', io: 'input' }));
+      return parametersWithResourcePaths(PreviewFileArgs, target);
     case 'preview_app':
       return Type.Unsafe(z.toJSONSchema(PreviewAppArgs, { target: 'draft-07', io: 'input' }));
     case 'preview_action':
@@ -84,16 +114,14 @@ export function parametersOf(
     case 'generate_image':
       return Type.Unsafe(z.toJSONSchema(GenerateImageArgs, { target: 'draft-07', io: 'input' }));
     case 'run_command':
-      return Type.Unsafe(
-        z.toJSONSchema(
-          RunCommandArgs.partial({ command: true }).extend({
-            previewServiceId: Identifier.optional(),
-          }),
-          { target: 'draft-07', io: 'input' },
-        ),
+      return parametersWithResourcePaths(
+        RunCommandArgs.partial({ command: true }).extend({
+          previewServiceId: Identifier.optional(),
+        }),
+        target,
       );
     case 'edit_hashline':
-      return Type.Unsafe(z.toJSONSchema(HashlineEditInput, { target: 'draft-07', io: 'input' }));
+      return parametersWithResourcePaths(HashlineEditInput, target);
     case 'read_hashline':
       return Type.Object(
         {
@@ -105,6 +133,8 @@ export function parametersOf(
       );
     case 'update_plan':
       return Type.Unsafe(z.toJSONSchema(WorkPlanUpdate, { target: 'draft-07', io: 'input' }));
+    case 'report_claims':
+      return Type.Unsafe(z.toJSONSchema(ReportClaimsArgs, { target: 'draft-07', io: 'input' }));
     case 'ask_user':
       return Type.Unsafe(z.toJSONSchema(UserInputRequest, { target: 'draft-07', io: 'input' }));
     case 'search':
@@ -559,6 +589,16 @@ export function replyCompletesAssignment(
 /** A response that ended in an error or abort is not an answer, whatever text it showed. */
 export function unfinished(message: Pick<AssistantMessage, 'stopReason'>): boolean {
   return message.stopReason === 'error' || message.stopReason === 'aborted';
+}
+
+export function isClaimReportReply(message: AssistantMessage): boolean {
+  const calls = message.content.filter((part) => part.type === 'toolCall');
+  return (
+    message.stopReason === 'toolUse' &&
+    Boolean(textOf(message).trim()) &&
+    calls.length > 0 &&
+    calls.every((part) => part.name === 'report_claims')
+  );
 }
 
 export function textOf(message: AssistantMessage): string {

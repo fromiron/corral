@@ -6,7 +6,11 @@ import { DesktopAbout, DesktopWorkspace, desktop } from '../../desktop.tsx';
 import { LOCALES, useLocale } from '../../locale.tsx';
 import { useServices } from '../../services.tsx';
 import { formatChord, sendKeyLabel } from '../../shortcuts.ts';
-import { type SettingsSection, useSettingsNavigation } from '../../workbench/navigation.ts';
+import {
+  isProjectSection,
+  type SettingsSection,
+  useSettingsNavigation,
+} from '../../workbench/navigation.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
 import { useSettingsSectionLabel } from '../../workbench/SettingsNavigation.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
@@ -14,7 +18,6 @@ import { WorkFolderSection } from '../FilesViews.tsx';
 import { AppearanceSettings, type ThemeListFocus } from './AppearanceSettings.tsx';
 import { PermissionDefaults } from './PermissionDefaults.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
-import { PullRequestImagesSettings } from './PullRequestImagesSettings.tsx';
 import { RecoverySettingsRow } from './RecoverySettingsRow.tsx';
 import { RunNotificationSettingsRow } from './RunNotificationSettingsRow.tsx';
 import { SettingsFormDialog } from './SettingsRow.tsx';
@@ -51,8 +54,7 @@ export function SettingsLayout({
   const { projectId } = useSettingsNavigation();
   const n = useTranslations('Navigation');
   const label = useSettingsSectionLabel();
-  const projectSection = ['workspace', 'mcp', 'project-defaults', 'schedules'].includes(active);
-  const needsProject = projectSection && !projectId;
+  const needsProject = isProjectSection(active) && !projectId;
   return (
     <div className="settings-layout flex h-full min-h-0 flex-col" data-settings-section={active}>
       {/* Narrow screens name the section in the dialog's own selector above. */}
@@ -226,9 +228,6 @@ export function SettingsPage({
               <WorktreeReclaimSettings key={`reclaim:${project}`} projectId={project} />
               <div {...target('shared-config')}>
                 <SharedConfigSettings key={`shared:${project}`} projectId={project} />
-              </div>
-              <div {...target('pr-images')}>
-                <PullRequestImagesSettings key={`pr-images:${project}`} projectId={project} />
               </div>
               <WorkspaceToolSettings key={`tools:${project}`} projectId={project} />
             </>
