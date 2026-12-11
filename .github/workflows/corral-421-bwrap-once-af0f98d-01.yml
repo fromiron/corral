@@ -1,0 +1,83 @@
+name: 'Corral #421: bubblewrap check once'
+run-name: 'Corral #421: five bubblewrap fixtures on af0f98d'
+
+'on':
+  push:
+    branches: ['codex/verify-421-bwrap-once-af0f98d-01']
+    paths: ['.github/workflows/corral-421-bwrap-once-af0f98d-01.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  exact-candidate:
+    if: github.repository == 'fromiron/corral' && github.event_name == 'push' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CORRAL_CANDIDATE_SHA: 'af0f98d90ae2eb6977238a5a57cba6dec825a96c'
+      CORRAL_CANDIDATE_TREE: '5935cc8c9b289811a59e06e9f77fa2d910b418e5'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - name: Check out the reviewed candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 'af0f98d90ae2eb6977238a5a57cba6dec825a96c'
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify the exact candidate and tree
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CORRAL_CANDIDATE_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$CORRAL_CANDIDATE_TREE"
+          git show -s --format='Candidate %H, tree %T'
+      - name: Use stock Ubuntu bubblewrap
+        shell: bash
+        run: |
+          if [ ! -x /usr/bin/bwrap ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          /usr/bin/bwrap --version
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          cache: false
+          run_install: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install locked dependencies without persistent cache
+        shell: bash
+        run: pnpm install --frozen-lockfile
+      - name: Require Corral's unchanged isolation preflight
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { isolatedChecksAvailable } from './apps/server/src/files/check-isolation.ts';
+          if (!isolatedChecksAvailable()) {
+            console.error('::error::Corral bubblewrap isolation did not start on stock ubuntu-24.04. No fixtures were run. No host policy was changed.');
+            process.exit(1);
+          }
+          console.log('Corral bubblewrap isolation preflight passed without changing host policy.');
+          NODE
+      - name: Run exactly the five existing local fixtures
+        shell: bash
+        run: |
+          pattern='(?:namespace cleanup owns detached descendants \(cancel=false\)|namespace cleanup owns detached descendants \(cancel=true\)|isolated snapshot checkout and status never execute repository filters on the host|isolated checks cannot read the host, Git administration or inherited secrets|a saved check runs as saved; a wrong approval, an unknown check, a duplicate effect, a changed revision and a stale tree are refused \(linux-bwrap\))$'
+          report="$RUNNER_TEMP/corral-421-five.json"
+          node node_modules/vitest/vitest.mjs run --project server --maxWorkers=1 \
+            --reporter=default --reporter=json --outputFile="$report" --testNamePattern="$pattern" \
+            apps/server/test/verification-runner.test.ts apps/server/test/files.test.ts
+          node --input-type=module - "$report" <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const expected = ["namespace cleanup owns detached descendants (cancel=false)","namespace cleanup owns detached descendants (cancel=true)","isolated snapshot checkout and status never execute repository filters on the host","isolated checks cannot read the host, Git administration or inherited secrets","a saved check runs as saved; a wrong approval, an unknown check, a duplicate effect, a changed revision and a stale tree are refused (linux-bwrap)"];
+          const observed = report.testResults.flatMap(result => result.assertionResults)
+            .filter(test => test.status === 'passed').map(test => test.title).sort();
+          assert.deepEqual(observed, expected.sort());
+          assert.equal(report.numFailedTests, 0);
+          assert.equal(report.numPassedTests, 5);
+          console.log('Exact local bubblewrap fixtures: 5 passed; all other tests were filtered out.');
+          NODE
