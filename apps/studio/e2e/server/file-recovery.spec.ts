@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { RunIntegrationReceipt, WholeCopyPlan } from '@corral/contracts';
 import type { Page } from '@playwright/test';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
@@ -31,6 +32,7 @@ for (const locale of ['en', 'ko'] as const) {
     page,
     corral,
   }) => {
+    test.setTimeout(120_000);
     const m = locale === 'en' ? en : ko;
     const original = mkdtempSync(join(tmpdir(), 'corral-e2e-recovery-'));
     try {
@@ -56,7 +58,7 @@ for (const locale of ['en', 'ko'] as const) {
       });
       const sessionId = session.sessionId as string;
       await api(page, `/sessions/${sessionId}/worktree`, 'POST');
-      for (const [index, path] of ['a.txt', 'b.txt'].entries()) {
+      const save = async (path: string, index: number) => {
         const document = await api(page, `/sessions/${sessionId}/worktree/document?path=${path}`);
         await api(page, `/sessions/${sessionId}/worktree/documents`, 'POST', {
           kind: 'save',
@@ -67,27 +69,97 @@ for (const locale of ['en', 'ko'] as const) {
           text: 'applied\n',
           editVersion: 1,
         });
-      }
-      // The apply is planned for a finished run: the worktree as a whole, with what the person
-      // changed outside the run set apart in the plan.
+      };
+      await save('a.txt', 1);
       await page.goto(`${corral.server.url}/sessions/${sessionId}`);
-      await page
-        .getByRole('combobox', { name: m.Sessions.requestLabel, exact: true })
-        .fill('Say hello');
-      await page.getByRole('button', { name: m.Sessions.send, exact: true }).click();
-      await expect(page.getByTestId('chat-timeline').getByTestId('run-result-line')).toBeVisible({
-        timeout: 20_000,
-      });
+      const results = page.getByTestId('chat-timeline').getByTestId('run-result-line');
+      const send = async (request: string, count: number) => {
+        await page
+          .getByRole('combobox', { name: m.Sessions.requestLabel, exact: true })
+          .fill(request);
+        await page.getByRole('button', { name: m.Sessions.send, exact: true }).click();
+        await expect(results).toHaveCount(count, { timeout: 20_000 });
+      };
+      await send('Say hello', 1);
+      const firstRun = corral.server.coordinator.listRuns()[0]!.runId;
+      await save('b.txt', 2);
+      await send('Say hello again', 2);
+      const readPlan = (runId: string): Promise<WholeCopyPlan> =>
+        page
+          .waitForResponse((response) => {
+            const url = new URL(response.url());
+            return (
+              url.pathname.endsWith('/integration-plan') &&
+              url.searchParams.get('runId') === runId &&
+              response.ok()
+            );
+          })
+          .then((response) => response.json());
+      const historical = readPlan(firstRun);
+      await results.first().press('Enter');
+      const historyPlan = await historical;
+      const chat = page.getByTestId('chat-timeline').getByTestId('run-apply').first();
+      await expect(chat).toContainText(m.RunResult.wholeWorktree);
+      await expect(chat.getByTestId('apply-plan')).toContainText('b.txt');
+      for (const width of [1440, 1080, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(chat.getByTestId('apply-original')).toBeVisible();
+        await chat.screenshot({
+          path: test.info().outputPath(`whole-worktree-${locale}-${width}.png`),
+        });
+      }
+      await page.setViewportSize({ width: 1080, height: 900 });
+      const latestRun = corral.server.coordinator.listRuns()[0]!.runId;
+      const currentCard = readPlan(latestRun);
+      await results.last().press('Enter');
+      const currentPlan = await currentCard;
+      const latest = readPlan(latestRun);
       await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
+      const reviewPlan = await latest;
+      expect(reviewPlan).toEqual(currentPlan);
+      expect(reviewPlan).toMatchObject({
+        target: historyPlan.target,
+        original: historyPlan.original,
+        sourceIdentity: historyPlan.sourceIdentity,
+        copyTree: historyPlan.copyTree,
+        originalsHash: historyPlan.originalsHash,
+        baseline: historyPlan.baseline,
+      });
+      const changes = (plan: WholeCopyPlan) =>
+        plan.files.map(({ origins: _origins, ...file }) => file);
+      expect(changes(reviewPlan)).toEqual(changes(historyPlan));
       const applying = page.getByTestId('run-apply');
+      await expect(applying).toContainText(m.RunResult.wholeWorktree);
       const plan = applying.getByTestId('apply-plan');
       await expect(plan).toContainText('a.txt');
       await expect(plan).toContainText('b.txt');
       await expect(plan).toContainText(m.RunResult.origin.person);
-      await applying.getByTestId('apply-original').click();
+      const fromChat = locale === 'en';
+      if (fromChat) {
+        await page.goto(`${corral.server.url}/sessions/${sessionId}`);
+        await results.first().press('Enter');
+      }
+      const button = (fromChat ? chat : applying).getByTestId('apply-original');
+      const stored = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' &&
+          new URL(response.url()).pathname.endsWith('/integrations') &&
+          response.ok(),
+      );
+      await button.press('Enter');
+      const sent = await stored;
+      const approved: RunIntegrationReceipt = await sent.json();
+      expect(approved.approval.planDigest).toBe((fromChat ? historyPlan : reviewPlan).planDigest);
+      expect(approved.operationId).toBe(sent.request().postDataJSON().operationId);
+      await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
       const receipt = applying.getByTestId('apply-receipt').first();
       await expect(receipt).toHaveAttribute('data-state', 'applied');
+      if (fromChat) await expect(receipt).toContainText('Run #1');
+      expect(
+        await api(page, `/sessions/${sessionId}/integrations/${approved.operationId}`),
+      ).toEqual(approved);
       expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('applied\n');
+      expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('applied\n');
       writeFileSync(join(original, 'b.txt'), 'external edit\n');
       // Reverting asks nothing first: what it could not put back is left as it is and named.
       await receipt.getByRole('button', { name: m.Review.revert, exact: true }).click();

@@ -66,6 +66,7 @@ import {
 } from '../composerMenu.ts';
 import { useConversationPermission, useGrantList } from '../conversationPermission.ts';
 import { useComposerSources } from '../conversationToolsData.ts';
+import { type CrewSelection, savedCrew, useCrewSelection } from '../crewSelection.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
 import { StopCommandContext } from '../panel/runHeadControls.ts';
@@ -304,7 +305,6 @@ function SessionComposer({
   const {
     autoChoice,
     updateAuto,
-    updateTeam,
     autoStart,
     updateAutoStart,
     advisor,
@@ -325,11 +325,11 @@ function SessionComposer({
   });
   const isAuto = session.corralId === null;
   const missingTeam = !isAuto && !team;
-  // without a saved Corral, the lead works alone or leads the auto roster.
-  const [teamMode, setTeamMode] = useRemembered<'none' | 'auto'>(
-    `corral:team-mode:${session.sessionId}`,
-    'none',
-  );
+  const { selection, mode: teamMode, chooseCrew } = useCrewSelection(session);
+  const selectCrew = (next: CrewSelection) => {
+    setError(null);
+    void chooseCrew(next).catch((failure: Error) => setError(failed(failure.message)));
+  };
   const [teamUse, setTeamUse] = useRemembered<'roles' | 'flow'>(
     `corral:team-use:${session.sessionId}`,
     'roles',
@@ -1385,15 +1385,13 @@ function SessionComposer({
             <TeamChoice
               projectId={session.projectId}
               team={team}
-              teamMode={teamMode}
+              selection={selection}
               corrals={corrals}
-              isAuto={isAuto}
               policyChosen={permission.chosen}
               disabled={busy || Boolean(autoChoice.externalAgent)}
               open={teamOpen}
               onOpenChange={setTeamOpen}
-              onTeamMode={setTeamMode}
-              onTeam={(corralId) => void updateTeam(corralId)}
+              onSelect={selectCrew}
             />
           ) : null}
           {(intent === 'next' || intent === 'queue') && !blocked && !loading && team ? (
@@ -1516,7 +1514,7 @@ function SessionComposer({
           corrals={corrals}
           disabled={busy}
           onTeam={(corralId) => {
-            void updateTeam(corralId);
+            selectCrew(savedCrew(corralId));
             input.current?.focus();
           }}
         />

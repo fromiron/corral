@@ -61,6 +61,18 @@ export function useProjectsVersion(): number {
   return useSyncExternalStore(subscribe, () => version);
 }
 
+export function libraryProject(
+  projects: readonly ProjectSummary[],
+  requested: unknown,
+  remembered: string,
+) {
+  return (
+    projects.find((project) => project.projectId === requested) ??
+    projects.find((project) => project.projectId === remembered) ??
+    projects[0]
+  );
+}
+
 /**
  * A run's project: as recorded at start; else (in-browser runs) its session's, then its
  * Corral's; else the default project.

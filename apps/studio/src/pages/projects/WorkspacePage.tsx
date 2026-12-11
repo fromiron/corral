@@ -68,6 +68,7 @@ import { workspaceRoute } from '../../router.tsx';
 import { useServices } from '../../services.tsx';
 import { createFromTemplate, useTemplateText, WORKSPACE_TEMPLATES } from '../../templates.ts';
 import { CriteriaField } from '../../workbench/CriteriaField.tsx';
+import { rememberCrewMode } from '../../workbench/crewSelection.ts';
 import { rememberEditorView } from '../../workbench/editorView.ts';
 import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
 import { useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
@@ -85,6 +86,7 @@ import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
+import { useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { readCriteria } from '../../workbench/sessionCriteria.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
 import {
@@ -241,6 +243,8 @@ export function WorkspacePage() {
               counts={{ sessions: sessions.filter((x) => !x.archivedAt).length, runs: runs.length }}
               sessions={
                 <SessionList
+                  projectId={projectId}
+                  folder={folder}
                   sessions={sessions}
                   runs={runs}
                   inbox={inbox}
@@ -601,6 +605,7 @@ function ProjectMenu({
 
 /** The team select's value for starting without a team; the draft keeps it as ''. */
 const AUTO_TEAM = 'auto:';
+const NO_TEAM = 'none:';
 
 /**
  * Starts a conversation at once; its menu opens the name, purpose and team first, remembered for
@@ -620,6 +625,7 @@ function NewConversation({
 }) {
   const t = useTranslations('Sessions');
   const tw = useTranslations('Workspace');
+  const tc = useTranslations('Composer');
   const templateText = useTemplateText();
   const { repository } = useServices();
   const { sendKey } = usePreferences();
@@ -651,9 +657,12 @@ function NewConversation({
   const suggested = WORKSPACE_TEMPLATES.filter((id) => id !== 'blank');
   const isSuggested = (value: string) =>
     value.startsWith('template:') && suggested.includes(value.slice(9) as never);
-  // without a chosen team ('') the session starts in auto mode.
   const chooseTeam = (available: CorralSummary[]) =>
-    available.some((c) => c.corralId === corralId) || isSuggested(corralId) ? corralId : '';
+    available.some((c) => c.corralId === corralId) ||
+    isSuggested(corralId) ||
+    corralId === AUTO_TEAM
+      ? corralId
+      : '';
   const team = chooseTeam(corrals);
   const hasDetails = Boolean(title || objective || corralId || criteria.trim());
   // Saved details show on the way back to them while the form is closed: the name, else the
@@ -664,6 +673,7 @@ function NewConversation({
     objective.trim().split('\n')[0]?.trim() ||
     criteria.trim().split('\n')[0]?.trim() ||
     corrals.find((c) => c.corralId === team)?.name ||
+    (team === AUTO_TEAM ? tc('teamAuto') : '') ||
     (isSuggested(team) ? tw('suggestedTeam', { name: tw(`template.${team.slice(9)}.name`) }) : '');
   useEffect(() => {
     active.current = true;
@@ -716,9 +726,10 @@ function NewConversation({
         autoTitle: !title.trim() && !objective.trim(),
         objective,
         ...(sentCriteria.length ? { criteria: sentCriteria } : {}),
-        corralId: teamId || null,
+        corralId: teamId && teamId !== AUTO_TEAM ? teamId : null,
       });
       if (!result.ok) return setError(result.message);
+      if (teamId === AUTO_TEAM) rememberCrewMode(result.session.sessionId, 'auto');
       writeDraft(result.session.sessionId, objective);
       projectsChanged();
       // A completed background creation must not dismiss the person's settings or retarget work.
@@ -821,12 +832,13 @@ function NewConversation({
                   disabled={saving}
                   label={t('teamLabel')}
                   // The select reads '' as nothing chosen; no team is a choice of its own.
-                  value={team || AUTO_TEAM}
+                  value={team || NO_TEAM}
                   onValueChange={(value) => {
-                    if (!creating.current) edit({ corralId: value === AUTO_TEAM ? '' : value });
+                    if (!creating.current) edit({ corralId: value === NO_TEAM ? '' : value });
                   }}
                   options={[
-                    { value: AUTO_TEAM, label: t('autoTeam') },
+                    { value: NO_TEAM, label: tc('teamNone') },
+                    { value: AUTO_TEAM, label: tc('teamAuto') },
                     ...corrals.map((c) => ({ value: c.corralId, label: c.name })),
                     ...suggested.map((id) => ({
                       value: `template:${id}`,
@@ -1102,6 +1114,8 @@ const START_COLLAPSED: readonly SessionGroupId[] = ['cancelled', 'empty', 'settl
  * `startSlot` (null in an archived project) and, when no model is ready, the way to one.
  */
 function SessionList({
+  projectId,
+  folder,
   sessions,
   runs,
   inbox,
@@ -1109,6 +1123,8 @@ function SessionList({
   onShowArchived,
   startSlot,
 }: {
+  projectId: string;
+  folder: Folder;
   sessions: WorkSession[];
   runs: RunSummary[];
   inbox: ProjectInbox;
@@ -1118,8 +1134,10 @@ function SessionList({
 }) {
   const t = useTranslations('Sessions');
   const replay = useTranslations('ReplayArchive');
+  const tp = useTranslations('Projects');
+  const tf = useTranslations('Workspace.folder');
   const navigation = useSettingsNavigation();
-  const { mode, live, models } = useServices();
+  const { mode, live, models, workspaces, sessionDeletion } = useServices();
   const profiles = useModelProfiles();
   const needsModel =
     mode === 'server' &&
@@ -1130,31 +1148,11 @@ function SessionList({
   const id = useId();
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [archiving, setArchiving] = useState<string | null>(null);
-  const { repository, sessionDeletion } = useServices();
+  const { archiving, setArchived } = useSessionArchive(setError);
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (state) => state.location.pathname });
   const [deleting, setDeleting] = useState<WorkSession | null>(null);
-  const setArchived = async (session: WorkSession, archived: boolean) => {
-    setArchiving(session.sessionId);
-    setError(null);
-    try {
-      const current = await repository.getSession(session.sessionId);
-      if (!current) throw new Error(t('listSessionUnavailable'));
-      const result = await repository.updateSession(session.sessionId, {
-        archived,
-        expectedRevision: current.revision,
-      });
-      if (!result.ok) return setError(result.message);
-      projectsChanged();
-      await router.invalidate();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setArchiving(null);
-    }
-  };
   const needle = query.trim().toLowerCase();
   // While searching every group opens; what is closed then lasts only until the search ends.
   const searching = needle !== '';
@@ -1206,6 +1204,31 @@ function SessionList({
         : inbox.evidenceFailed
           ? 'evidenceLoadFailed'
           : null;
+  const entryActions = (
+    <>
+      {needsModel && startSlot ? (
+        <Button variant="tertiary" size="compact" render={<Link {...navigation.link('models')} />}>
+          {t('connectModel')}
+        </Button>
+      ) : null}
+      <Button
+        variant="ghost"
+        size="compact"
+        render={<Link to="/replay" search={{ sample: true }} />}
+      >
+        {replay('sampleEntry')}
+      </Button>
+      {startSlot && workspaces ? (
+        <Button
+          variant="tertiary"
+          size="compact"
+          render={<Link {...navigation.link('workspace', projectId)} />}
+        >
+          {folder.state === 'ready' && !folder.binding.missing ? tf('settings') : tp('linkAgain')}
+        </Button>
+      ) : null}
+    </>
+  );
   return (
     <section aria-labelledby="sessions-heading" className="flex flex-col gap-2">
       <h2 id="sessions-heading" className="sr-only">
@@ -1224,6 +1247,7 @@ function SessionList({
               onChange={setQuery}
             />
           </InputGroup>
+          {entryActions}
         </div>
       ) : null}
       {loadFailed ? (
@@ -1248,24 +1272,10 @@ function SessionList({
         <EmptyState
           title={t('emptyTitle')}
           action={
-            startSlot ? (
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <div ref={startSlot} className="contents" />
-                {needsModel ? (
-                  <>
-                    <Button variant="tertiary" render={<Link {...navigation.link('models')} />}>
-                      {t('connectModel')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      render={<Link to="/replay" search={{ sample: true }} />}
-                    >
-                      {replay('sampleEntry')}
-                    </Button>
-                  </>
-                ) : null}
-              </div>
-            ) : undefined
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {startSlot ? <div ref={startSlot} className="contents" /> : null}
+              {entryActions}
+            </div>
           }
         />
       ) : groups.length === 0 ? (
@@ -1305,7 +1315,9 @@ function SessionList({
                     pinSlot={pinSlot}
                     archivable={Boolean(row.session.archivedAt) || row.empty}
                     archiving={archiving !== null}
-                    onArchive={(session) => void setArchived(session, !session.archivedAt)}
+                    onArchive={(session) =>
+                      void setArchived(session.sessionId, !session.archivedAt)
+                    }
                     onDelete={
                       sessionDeletion
                         ? (session) => {

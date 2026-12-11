@@ -112,6 +112,20 @@ it("leaves the team's name and revision to the session menu, not the top bar", a
   expect(line?.textContent).toContain('Research brief · r3');
 });
 
+it('shows the remembered automatic Crew in the header when there is no saved Crew', async () => {
+  localStorage.setItem('corral:team-mode:session', JSON.stringify('auto'));
+  try {
+    const { actionsMenu } = await mountCriteria({ corralId: null });
+    await act(async () => actionsMenu?.click());
+    const choice = menuItems().find((row) =>
+      row.textContent?.startsWith(messages.Sessions.chooseTeam),
+    );
+    expect(choice?.textContent).toContain(messages.Composer.teamAuto);
+  } finally {
+    localStorage.removeItem('corral:team-mode:session');
+  }
+});
+
 it('offers /plan to open the Crew plan tab by name, and marks each pane’s `/` command with an icon', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
@@ -344,7 +358,7 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
           <SessionActions
             session={current}
             corrals={[team]}
-            team={team}
+            team={current.corralId ? team : null}
             changes={null}
             panel={undefined}
             onPanel={vi.fn()}

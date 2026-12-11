@@ -603,6 +603,14 @@ export class MeetingService {
       await (this.watchers.get(sessionId) ?? this.notes.get(sessionId));
   }
 
+  hasActiveWork(sessionId: string): boolean {
+    return (
+      this.watchers.has(sessionId) ||
+      this.notes.has(sessionId) ||
+      [...this.answering].some((key) => key.startsWith(`${sessionId}/`))
+    );
+  }
+
   // ── internals ──────────────────────────────────────────────────────────────
 
   private locked<T>(sessionId: string, work: () => Promise<T>): Promise<T> {

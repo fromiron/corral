@@ -120,7 +120,7 @@ export function createSessionQueue(deps: SessionQueueDeps) {
   const pass = async (sessionId: string, resendOnly = false): Promise<void> => {
     if (open(sessionId)) return;
     const session = await deps.repository.getSession(sessionId);
-    if (!session || session.meeting || open(sessionId)) return;
+    if (!session || session.archivedAt || session.meeting || open(sessionId)) return;
     const latest = conversationRun(deps.runs(), sessionId);
     const entry = queuedEntriesInStartOrder(session).find(
       (item) =>

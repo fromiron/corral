@@ -246,3 +246,55 @@ it('refuses a late conflict at the record step and permits a newly confirmed del
   expect((await repository.getSession(sessionId))?.title).toBe('Late start');
   expect((await remove()).status).toBe(204);
 });
+
+it.each(['running', 'awaiting_user'])(
+  'protects a %s run from session archive and permits restore after it ends',
+  async (status) => {
+    const { root, server, call, repository } = await signedIn('corral-session-archive-');
+    const created = await repository.createSession({
+      projectId: 'default',
+      title: 'Active conversation',
+    });
+    assert(created.ok);
+    const { sessionId, revision } = created.session;
+    const db = new Database(join(root, 'workspace', '.corral', 'corral.db'));
+    try {
+      db.prepare(
+        `INSERT INTO runs (id, corral_id, definition_hash, snapshot_json, status, last_seq,
+        projection_json, started_at, project_id, session_id)
+       VALUES ('run_open', 'corral', 'hash', '{}', ?, 0, '{}', '2026-11-12', 'default', ?)`,
+      ).run(status, sessionId);
+      const archive = (expectedRevision: number) =>
+        call(`${server.url}/api/v1/sessions/${sessionId}`, {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ archived: true, expectedRevision }),
+        });
+      const refused = await archive(revision);
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({ error: { code: 'RUN_ALREADY_ACTIVE' } });
+      expect(await repository.getSession(sessionId)).toMatchObject({ archivedAt: null, revision });
+      expect(await (await archive(revision + 1)).json()).toMatchObject({
+        error: { code: 'REVISION_CONFLICT' },
+      });
+      expect(
+        db
+          .prepare("UPDATE runs SET status='succeeded' WHERE id='run_open' AND status=?")
+          .run(status),
+      ).toMatchObject({ changes: 1 });
+      expect((await archive(revision)).status).toBe(200);
+      const archived = await repository.getSession(sessionId);
+      expect(archived?.archivedAt).toBeTruthy();
+      assert(archived);
+      expect(
+        await repository.updateSession(sessionId, {
+          archived: false,
+          expectedRevision: archived.revision,
+        }),
+      ).toMatchObject({ ok: true });
+      expect(await repository.getSession(sessionId)).toMatchObject({ archivedAt: null });
+    } finally {
+      db.close();
+    }
+  },
+);

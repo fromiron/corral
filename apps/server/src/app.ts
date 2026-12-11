@@ -2325,9 +2325,10 @@ async function createCorralServer(
     if (forkFrom && 'files' in forkFrom && !coordinator.hasStartCommand(parsed.data.commandId))
       return startStepStartFork(parsed.data, forkFrom, reply);
     const resend = coordinator.hasStartCommand(parsed.data.commandId);
+    const session =
+      parsed.data.sessionId && !resend ? await corrals.getSession(parsed.data.sessionId) : null;
     // a run joins a session of its Corral's project only.
     if (parsed.data.sessionId && !resend) {
-      const session = await corrals.getSession(parsed.data.sessionId);
       if (session?.meeting)
         return reply.code(403).send({
           runId: null,
@@ -2345,6 +2346,10 @@ async function createCorralServer(
         });
       }
     }
+    if (sessionArchiveChanged(session) && !coordinator.hasStartCommand(parsed.data.commandId))
+      return reply
+        .code(409)
+        .send({ runId: null, receipt: refusedStart(parsed.data, archiveChanged) });
     const setup =
       parsed.data.sessionId && !resend ? files.setupHolder(parsed.data.sessionId) : null;
     if (setup)
@@ -2489,8 +2494,8 @@ async function createCorralServer(
         'Meeting start commands belong to the meeting service.',
       );
     const resend = coordinator.hasStartCommand(body.commandId);
+    const session = resend ? null : await corrals.getSession(body.sessionId);
     if (!resend) {
-      const session = await corrals.getSession(body.sessionId);
       if (!session) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
       if (session.meeting)
         return fail(
@@ -2514,6 +2519,8 @@ async function createCorralServer(
       return reply.code(code).send(asked);
     }
     const explainTree = resend ? null : await files.currentTree(body.sessionId);
+    if (sessionArchiveChanged(session) && !coordinator.hasStartCommand(body.commandId))
+      return reply.code(409).send({ runId: null, receipt: refusedStart(body, archiveChanged) });
     const result = coordinator.startRun({
       schemaVersion: SCHEMA_VERSION,
       commandId: body.commandId,
@@ -2536,10 +2543,17 @@ async function createCorralServer(
   const handoffStarts = new Map<
     string,
     {
+      sessionId: string;
       controller: AbortController;
       meetingHandoff?: import('@corral/contracts').MeetingHandoffOrigin;
     }
   >();
+  const archiveChanged: CommandError = {
+    code: 'REVISION_CONFLICT',
+    message: 'The conversation archive state changed before the request started.',
+  };
+  const sessionArchiveChanged = (before: WorkSession | null) =>
+    before && corrals.session(before.sessionId)?.archivedAt !== before.archivedAt;
   const activeSessionRun = (sessionId: string) =>
     coordinator
       .listRuns()
@@ -2710,7 +2724,11 @@ async function createCorralServer(
     previous: recordedAuto,
     start: async (input) => {
       const controller = new AbortController();
-      handoffStarts.set(input.commandId, { controller, meetingHandoff: input.meetingHandoff });
+      handoffStarts.set(input.commandId, {
+        sessionId: input.sessionId,
+        controller,
+        meetingHandoff: input.meetingHandoff,
+      });
       try {
         if (input.execution.kind === 'auto' && !input.definition)
           return await autoStarter.start(
@@ -2828,6 +2846,8 @@ async function createCorralServer(
     if (!resend) {
       const session = corrals.session(body.sessionId);
       if (!session) return { ok: false, code: 'TARGET_NOT_FOUND', message: 'no such session' };
+      if (queued && session.archivedAt)
+        return { ok: false, code: 'TARGET_TERMINAL', message: 'The conversation was archived.' };
       const queueEntry = queued
         ? session.entries.find((entry) => entry.entryId === queued.entryId)
         : session.entries.find(
@@ -4636,6 +4656,7 @@ async function createCorralServer(
   // ── Work sessions ───────────────────────────────────────────────────
   const sessionReply = (reply: FastifyReply, result: SessionResult, created: boolean) => {
     if (result.ok) return reply.code(created ? 201 : 200).send(result);
+    if (result.error === 'run_active') return fail(reply, 'RUN_ALREADY_ACTIVE', result.message);
     const code: ErrorCode =
       result.error === 'not_found'
         ? 'TARGET_NOT_FOUND'
@@ -4800,9 +4821,17 @@ async function createCorralServer(
     async (request, reply) => {
       const body = parse(UpdateSession, request, reply);
       if (!body) return reply;
-      const saved = await corrals.updateSession(request.params.sessionId, body);
-      if (saved.ok && body.autoStart === true)
-        void sessionQueue?.onAutoStartOn(request.params.sessionId);
+      const { sessionId } = request.params;
+      const saved = await corrals.updateSession(
+        sessionId,
+        body,
+        () =>
+          meetings.hasActiveWork(sessionId) ||
+          [...autoRequests.values()].some((request) => request.sessionId === sessionId) ||
+          [...handoffStarts.values()].some((request) => request.sessionId === sessionId),
+      );
+      if (saved.ok && body.archived === false) void sessionQueue?.onEntryQueued(sessionId);
+      else if (saved.ok && body.autoStart === true) void sessionQueue?.onAutoStartOn(sessionId);
       return sessionReply(reply, saved, false);
     },
   );

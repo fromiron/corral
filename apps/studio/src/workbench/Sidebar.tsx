@@ -102,6 +102,7 @@ import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
+import { useSessionArchive } from './sessionArchive.ts';
 import { sessionLiveStates, sessionRunOpen, uncertainSessionTerminal } from './sessionList.ts';
 import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
@@ -531,10 +532,7 @@ export const Sidebar = memo(function Sidebar({
     if (hasActive) virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
-  const update = async (
-    session: WorkSession,
-    patch: { title?: string; pinned?: boolean; archived?: boolean },
-  ) => {
+  const update = async (session: WorkSession, patch: { title?: string; pinned?: boolean }) => {
     setBusy(true);
     setError(null);
     try {
@@ -557,6 +555,7 @@ export const Sidebar = memo(function Sidebar({
       setBusy(false);
     }
   };
+  const { archiving, setArchived } = useSessionArchive(setError);
 
   const projectItems = (projectId: string) => (
     <>
@@ -590,7 +589,10 @@ export const Sidebar = memo(function Sidebar({
       <MenuItem disabled={busy} onClick={() => void update(session, { pinned: !session.pinned })}>
         {session.pinned ? ts('unpin') : ts('pin')}
       </MenuItem>
-      <MenuItem disabled={busy || working} onClick={() => void update(session, { archived: true })}>
+      <MenuItem
+        disabled={busy || archiving !== null}
+        onClick={() => void setArchived(session.sessionId, true)}
+      >
         {ts('archive')}
       </MenuItem>
       {sessionDeletion ? (
@@ -744,7 +746,7 @@ export const Sidebar = memo(function Sidebar({
             shortcut={null}
             aria-label={shell('searchSessions')}
             aria-haspopup="dialog"
-            placeholder={shell('search')}
+            placeholder={shell('searchSessions')}
             onClick={() => openPalette({ mode: 'sessions', query: '' })}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
