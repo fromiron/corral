@@ -626,13 +626,14 @@ describe('worker lifecycle and protocol checks', () => {
     expect(result).toEqual({
       outcome: 'failed',
       error: 'the model worker reported a request failure',
+      automaticRetry: false,
     });
     expect(JSON.stringify(result)).not.toMatch(/opaque-provider-secret|private-user-text|\/home\//);
   });
 
   it.each([
-    ['Connection error.', 'TRANSPORT'],
-    ['fetch failed', 'TRANSPORT'],
+    ['Connection error.', 'CONNECTION_LOST'],
+    ['fetch failed', 'CONNECTION_LOST'],
     [
       JSON.stringify({
         code: 'SERVER',
@@ -695,6 +696,7 @@ describe('worker lifecycle and protocol checks', () => {
     expect(result).toEqual({
       outcome: 'failed',
       error: `the model request failed: ${cause}`,
+      automaticRetry: false,
     });
     expect(JSON.stringify(result)).not.toMatch(/opaque-provider-secret|private-user-text|\/home\//);
   });
@@ -850,6 +852,13 @@ describe('worker lifecycle and protocol checks', () => {
       const handle = await adapter.start(startInput(), recordingHost().host);
       pair.worker.send({ type: 'ready', protocolVersion: PROTOCOL_VERSION });
       await tick();
+      pair.worker.send({
+        type: 'request_dispatched',
+        protocolVersion: PROTOCOL_VERSION,
+        executionId: 'exec_1',
+        modelCallId: 'call_1',
+      });
+      await tick();
       exit(9, confirmed, 'host_slot_lost');
       const settlement = await handle.waitForSettlement();
       if (confirmed) expect(settlement.interruption?.kind).toBe('host_slot_lost');
@@ -917,7 +926,7 @@ describe('worker lifecycle and protocol checks', () => {
     expect(await handle.waitForSettlement()).toEqual({
       outcome: 'failed',
       error: 'the model worker stopped unexpectedly (exit 0)',
-      interruption: { kind: 'adapter_worker_lost' },
+      automaticRetry: false,
     });
   });
 

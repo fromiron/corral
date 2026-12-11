@@ -1107,6 +1107,18 @@ export class HttpSseTransport implements RuntimeTransport {
           stop(await apiError(response));
           return;
         }
+        if (handlers.onSnapshot) {
+          try {
+            const snapshot = await this.http.json<RuntimeSnapshot>(
+              `/runs/${encodeURIComponent(runId)}/snapshot`,
+              { signal: controller.signal },
+            );
+            if (!stopped) handlers.onSnapshot(snapshot);
+          } catch (error) {
+            await response.body.cancel();
+            throw error;
+          }
+        }
         await readEvents(
           response.body,
           deliver,

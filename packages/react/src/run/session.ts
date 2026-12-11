@@ -290,6 +290,7 @@ export function createRunSession(
           void loadOutput(runId, event.payload.artifactVersionIds, version);
       }
       unsubscribe = transport.subscribe(runId, restored.at(-1)?.runSeq ?? 0, {
+        onSnapshot: (snapshot) => applyPartialSnapshot(snapshot, version),
         onEvent: (event: RunEvent) => {
           pending.push(event);
           if (!scheduled) {

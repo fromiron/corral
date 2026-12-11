@@ -76,3 +76,4 @@ export * from './web-evidence.ts';
 export * from './work-plan.ts';
 export * from './workbench.ts';
 export * from './workspace-ref.ts';
+export { retryClass } from './retry-class.ts';
