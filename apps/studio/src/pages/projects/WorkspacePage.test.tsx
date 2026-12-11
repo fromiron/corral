@@ -478,7 +478,7 @@ it('keeps New conversation out of the header on every tab while nothing is liste
   expect(header()).toHaveLength(1);
 });
 
-it('puts the way to a model beside the start, and nothing in an archived project', async () => {
+it('puts the setup actions beside the start and keeps the sample in an archived project', async () => {
   fixture.data = { ...fixture.data, sessions: [] };
   fixture.services = { ...fixture.services, live: true, models: {} };
   const first = await render();
@@ -491,6 +491,7 @@ it('puts the way to a model beside the start, and nothing in an archived project
     messages.Workspace.newConversationMenu,
     messages.Sessions.connectModel,
     messages.ReplayArchive.sampleEntry,
+    messages.Workspace.folder.settings,
   ]);
   for (const dispose of disposals.splice(0)) await dispose();
   fixture.data = {
@@ -498,8 +499,23 @@ it('puts the way to a model beside the start, and nothing in an archived project
     project: { ...project, archivedAt: '2026-11-11T00:00:00.000Z' },
   };
   const { container } = await render();
-  expect(emptyBox(container)?.querySelectorAll('button, a')).toHaveLength(0);
+  expect(
+    [...(emptyBox(container)?.querySelectorAll('button, a') ?? [])].map((node) => node.textContent),
+  ).toEqual([messages.ReplayArchive.sampleEntry]);
   expect(named(container, 'New conversation')).toHaveLength(0);
+});
+
+it('keeps the connection, sample and workspace settings actions when conversations exist', async () => {
+  fixture.services = { ...fixture.services, live: true, models: {} };
+  const { container } = await render();
+  const links = [...container.querySelectorAll<HTMLAnchorElement>('[role="tabpanel"] a')];
+  expect(
+    links.find((link) => link.textContent === messages.Sessions.connectModel)?.search,
+  ).toContain('settings=models');
+  expect(
+    links.find((link) => link.textContent === messages.ReplayArchive.sampleEntry)?.href,
+  ).toContain('/replay?sample=true');
+  expect(links.some((link) => link.search.includes('settings=workspace'))).toBe(true);
 });
 
 it('opens the newest empty conversation instead of making another', async () => {
@@ -510,6 +526,7 @@ it('opens the newest empty conversation instead of making another', async () => 
     ...extra,
   });
   const later = '2026-11-12T00:00:00.000Z';
+  localStorage.setItem('corral:team-mode:session_auto', JSON.stringify('auto'));
   const listSessions = vi.fn(async () => [
     blank('session_old', '2026-11-11T00:00:00.000Z'),
     blank('session_empty', '2026-11-11T12:00:00.000Z'),
@@ -522,6 +539,7 @@ it('opens the newest empty conversation instead of making another', async () => 
     blank('session_child', later, { parentSessionId: 'session_old' }),
     blank('session_purpose', later, { objective: 'Ship it' }),
     blank('session_team', later, { corralId: 'team_1' }),
+    blank('session_auto', later),
     blank('session_criteria', later, { criteria: ['Tests pass'] }),
     // A conversation someone named is not empty, even without a request.
     { ...session('session_named', 'Plan'), updatedAt: later },
@@ -1626,7 +1644,7 @@ it('shows the default team choice by its own name when no team is chosen', async
     document.querySelector<HTMLElement>(
       `[role="combobox"][aria-label="${messages.Sessions.teamLabel}"]`,
     );
-  expect(team()?.textContent).toContain(messages.Sessions.autoTeam);
+  expect(team()?.textContent).toContain(messages.Composer.teamNone);
   expect(team()?.textContent).not.toContain(messages.Select.placeholder);
   // Choosing a team and then the default again stores no team, as before.
   const choose = async (label: string) => {
@@ -1644,9 +1662,12 @@ it('shows the default team choice by its own name when no team is chosen', async
   await choose('Review team');
   expect(stored()).toBe('corral_review');
   expect(team()?.textContent).toContain('Review team');
-  await choose(messages.Sessions.autoTeam);
+  await choose(messages.Composer.teamAuto);
+  expect(stored()).toBe('auto:');
+  expect(team()?.textContent).toContain(messages.Composer.teamAuto);
+  await choose(messages.Composer.teamNone);
   expect(stored()).toBe('');
-  expect(team()?.textContent).toContain(messages.Sessions.autoTeam);
+  expect(team()?.textContent).toContain(messages.Composer.teamNone);
 });
 
 it('keeps the typed criteria when the conversation could not be created', async () => {

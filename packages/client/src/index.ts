@@ -1709,11 +1709,13 @@ export class RestCorralRepository implements CorralRepository {
     const kind =
       response.status === 404
         ? 'not_found'
-        : response.status === 409
-          ? 'revision_conflict'
-          : response.status === 400
-            ? 'invalid'
-            : 'storage_unavailable';
+        : error.code === 'RUN_ALREADY_ACTIVE'
+          ? 'run_active'
+          : response.status === 409
+            ? 'revision_conflict'
+            : response.status === 400
+              ? 'invalid'
+              : 'storage_unavailable';
     return { ok: false, error: kind, message: error.message };
   }
 

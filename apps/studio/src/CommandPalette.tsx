@@ -47,7 +47,7 @@ import {
 import { rankCommands } from './commands.ts';
 import { newConversationTarget } from './compareEntry.ts';
 import { desktop } from './desktop.tsx';
-import { currentProject, projectName } from './projects.ts';
+import { currentProject, libraryProject, projectName } from './projects.ts';
 import { useServices } from './services.tsx';
 import {
   bindingError,
@@ -466,10 +466,17 @@ export function Palette({
   const format = useFormatter();
   const navigate = useNavigate();
   const services = useServices();
+  const location = useRouterState({ select: (state) => state.location });
   const [query, setQuery] = useState(initialQuery);
   // Inside a project, session search starts there; anywhere else it starts on all projects.
   const here = projectId ?? currentProject();
   const hereProject = projects.find((project) => project.projectId === here);
+  const inLibrary = location.pathname.startsWith('/library/');
+  const crewProject = inLibrary
+    ? libraryProject(projects, location.search.project, currentProject())
+    : hereProject;
+  const crewTarget = crewProject?.projectId ?? here;
+  const canCreateCrew = !crewProject?.archivedAt && (!inLibrary || Boolean(crewProject));
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
   const searchAll = scope === 'all' || !hereProject;
   const [highlighted, setHighlighted] = useState<string | null>(null);
@@ -603,7 +610,8 @@ export function Palette({
         run: () =>
           navigate({
             to: '/corrals/new/edit',
-            search: id === 'blank' ? { project: here } : { project: here, template: id },
+            search:
+              id === 'blank' ? { project: crewTarget } : { project: crewTarget, template: id },
           }),
       }),
     );
@@ -623,7 +631,8 @@ export function Palette({
       title: t('draftTeam'),
       group: t('groups.create'),
       keywords: ['goal', 'team', 'draft', '목표', '팀', '초안'],
-      run: () => navigate({ to: '/corrals/new/edit', search: { project: here, assistant: 1 } }),
+      run: () =>
+        navigate({ to: '/corrals/new/edit', search: { project: crewTarget, assistant: 1 } }),
     };
     const go: AppCommand[] = [
       {
@@ -703,7 +712,7 @@ export function Palette({
       ...dynamic,
       ...go,
       ...meeting,
-      ...(hereProject?.archivedAt ? [] : [draftTeam, ...fromTemplate]),
+      ...(canCreateCrew ? [draftTeam, ...fromTemplate] : []),
       ...(help ? [{ ...help, run: onHelp }] : []),
     ];
   }, [
@@ -711,6 +720,8 @@ export function Palette({
     sessionCommands,
     here,
     hereProject,
+    canCreateCrew,
+    crewTarget,
     dynamic,
     pullRequestsIn,
     registered,

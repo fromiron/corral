@@ -426,6 +426,7 @@ function Editor({
     shouldBlockFn: async ({ current, next }) => {
       if (
         inSession ||
+        (fromSession && next.pathname === `/sessions/${encodeURIComponent(fromSession)}`) ||
         (current.pathname === '/corrals/new/edit' &&
           next.pathname === `/corrals/${corralId}/edit` &&
           workingCopy.getState().saved.record) ||
