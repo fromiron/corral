@@ -9055,6 +9055,7 @@
     "toolCall": "Tool call",
     "expandCalls": "{count, plural, one {# call} other {# calls}} of {name}",
     "failedCalls": "{count, plural, one {# failed call} other {# failed calls}}",
+    "openFirstFailure": "Inspect first failed call",
     "noSteps": "No steps yet",
     "context": "Context",
     "contextShare": "{used} of {window} · {share}",

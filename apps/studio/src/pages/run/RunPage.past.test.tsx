@@ -278,7 +278,10 @@ it('opens the Trace replay at the beginning and advances only while playing', as
 
     await screen.press('Play replay');
     expect(screen.point()?.querySelector('[aria-label="Pause replay"]')).not.toBeNull();
+    const summary = screen.tab('Summary');
+    summary?.focus();
     await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(document.activeElement).toBe(summary);
     expect(screen.navigations.at(-1)).toEqual({
       patch: { atSeq: started.runSeq },
       options: { replace: true },
@@ -295,6 +298,22 @@ it('opens the Trace replay at the beginning and advances only while playing', as
     expect(screen.point()?.querySelector('[aria-label="Play replay"]')).not.toBeNull();
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it('opening a replay link and receiving new records leave focus where the person put it', async () => {
+  const { runId, records, second } = await recorded();
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  try {
+    outside.focus();
+    const screen = await mount(runId, records.slice(0, second.seq), { atSeq: 0 }, true);
+    expect(screen.point()?.querySelector('[aria-label="Play replay"]')).not.toBeNull();
+    expect(document.activeElement).toBe(outside);
+    await screen.feed(records);
+    expect(document.activeElement).toBe(outside);
+  } finally {
+    outside.remove();
   }
 });
 

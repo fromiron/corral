@@ -113,13 +113,15 @@ export function RunSummary({
   actions,
   children,
 }: RunSummaryProps) {
+  const t = useTranslations('RunSummary');
+  const presence = useTranslations('Presence.state');
   const trace = useMemo(
     () => (projection ? runTrace(projection, events) : null),
     [projection, events],
   );
   const context = useMemo(
-    () => (projection ? contextByAgent(projection, events) : []),
-    [projection, events],
+    () => (!compact && projection ? contextByAgent(projection, events) : []),
+    [compact, projection, events],
   );
   const critical = useMemo(() => (compact ? null : criticalPath(events)), [compact, events]);
   const live = projection ? !TERMINAL_RUN_STATUSES.has(projection.status) : false;
@@ -127,6 +129,7 @@ export function RunSummary({
   const growing = replayAt === undefined && live && !held;
   const now = useNow(1000, growing);
   if (!projection) return null;
+  const failures = trace?.failures;
   const horizon = trace
     ? Math.max(
         trace.endMs,
@@ -142,6 +145,26 @@ export function RunSummary({
         compact ? 'px-1 py-2' : 'max-w-[1200px] px-2 py-3 @min-[40rem]:px-6 @min-[40rem]:py-5',
       )}
     >
+      {failures ? (
+        <div
+          data-trace-failures=""
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3"
+        >
+          <p className="text-body">
+            {projection.status === 'succeeded' ? `${presence('succeeded')} · ` : null}
+            <span className="text-danger">{t('failedCalls', { count: failures.count })}</span>
+          </p>
+          {onSelectCall ? (
+            <Button
+              variant="tertiary"
+              trailingIcon={ChevronRight}
+              onClick={() => onSelectCall(failures.first)}
+            >
+              {t('openFirstFailure')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <TraceSteps
         trace={trace}
         critical={critical}
@@ -155,17 +178,19 @@ export function RunSummary({
         onSelectCall={onSelectCall}
         actions={actions}
       />
-      <div className="grid items-start gap-4 @min-[52rem]/summary:grid-cols-2">
-        <TraceContext rows={context} definition={definition} />
-        <TraceUsage
-          projection={projection}
-          definition={definition}
-          prices={prices}
-          onOpenUsage={onOpenUsage}
-        />
-      </div>
       {!compact ? (
-        <TraceProviderUsage projection={projection} definition={definition} trace={trace} />
+        <>
+          <div className="grid items-start gap-4 @min-[52rem]/summary:grid-cols-2">
+            <TraceContext rows={context} definition={definition} />
+            <TraceUsage
+              projection={projection}
+              definition={definition}
+              prices={prices}
+              onOpenUsage={onOpenUsage}
+            />
+          </div>
+          <TraceProviderUsage projection={projection} definition={definition} trace={trace} />
+        </>
       ) : null}
       {children ? <div className={compact ? 'px-3' : undefined}>{children}</div> : null}
     </div>

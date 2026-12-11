@@ -206,9 +206,67 @@ it('opens a step with a failed call from the start, and a chosen call is not an 
   expect(onSelectExecution).not.toHaveBeenCalled();
 });
 
+it.each([true, false])(
+  'opens the earliest recorded failure, independent of task order (compact: %s)',
+  (compact) => {
+    const failures = {
+      parent: { ...toolCall('parent', 'read', 'failed'), executionId: 'lead' },
+      child: toolCall('child', 'read', 'failed'),
+    };
+    const history = [
+      created('lead', 'lead', 0),
+      record('tool.started', { executionId: 'lead', toolCallId: 'parent' }, 100),
+      created('helper', 'writer', 200),
+      record('tool.started', { executionId: 'helper', toolCallId: 'child' }, 300),
+      record('tool.finished', { executionId: 'helper', toolCallId: 'child' }, 400),
+      record('tool.finished', { executionId: 'lead', toolCallId: 'parent' }, 400),
+    ];
+    const { container, onSelectCall, onSelectExecution } = show({
+      compact,
+      projection: projection({ status: 'succeeded', toolCalls: failures }),
+      events: history,
+    });
+    const summary = container.querySelector('[data-trace-failures]');
+    expect(summary?.textContent).toContain('Completed · 2 failed calls');
+    act(() => summary?.querySelector('button')?.click());
+    expect(onSelectCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callId: 'child',
+        executionId: 'helper',
+        eventId: history[4]?.eventId,
+      }),
+    );
+    expect(onSelectExecution).not.toHaveBeenCalled();
+  },
+);
+
+it('does not advertise a failure before it finishes or when its effect was cancelled', () => {
+  const beforeFailure = events.slice(
+    0,
+    events.findIndex(
+      (event) => event.type === 'tool.finished' && event.payload.toolCallId === 'tool_bash',
+    ),
+  );
+  expect(
+    show({ events: beforeFailure }).container.querySelector('[data-trace-failures]'),
+  ).toBeNull();
+  expect(
+    show({
+      projection: projection({
+        toolCalls: {
+          tool_bash: { ...toolCall('tool_bash', 'bash', 'failed'), effectId: 'eff_bash' },
+        },
+        effects: { eff_bash: { outcome: 'cancelled' } },
+      }),
+    }).container.querySelector('[data-trace-failures]'),
+  ).toBeNull();
+});
+
 it('keeps the snapshot to executions: no calls and nothing to expand', () => {
   const { container } = show({ compact: true });
   expect(container.querySelectorAll('[data-trace-step]')).toHaveLength(2);
+  expect(container.querySelector('[data-testid="trace-context"]')).toBeNull();
+  expect(container.querySelector('[data-testid="trace-usage"]')).toBeNull();
   expect(container.querySelector('[aria-expanded]')).toBeNull();
   expect(container.querySelector('[data-trace-call]')).toBeNull();
 });

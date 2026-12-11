@@ -472,6 +472,7 @@ function RunWorkspace({
   const [infoOpen, setInfoOpen] = useState<string[]>([]);
   const observation = useTranslations('Observation');
   const trigger = useRef<HTMLElement | null>(null);
+  const replayFocus = useRef<'entering' | 'inside' | 'returning' | null>(null);
   const detailsButton = useRef<HTMLButtonElement>(null);
   const response = useRef<HTMLDivElement>(null);
   const detailPane = useRef<HTMLElement>(null);
@@ -865,7 +866,16 @@ function RunWorkspace({
           history={past.history}
           active={tabSelected}
           onMove={(atSeq) => setSearch({ atSeq }, { replace: true })}
-          onLive={() => setSearch({ atSeq: undefined })}
+          playRef={(button) => {
+            if (button && replayFocus.current === 'entering') {
+              replayFocus.current = 'inside';
+              button.focus();
+            }
+          }}
+          onLive={() => {
+            replayFocus.current = trace && replayFocus.current === 'inside' ? 'returning' : null;
+            setSearch({ atSeq: undefined });
+          }}
         />
       ) : null}
       <div ref={body} className="flex min-h-0 flex-1">
@@ -948,6 +958,7 @@ function RunWorkspace({
                             prices={prices}
                             selectedExecution={execution}
                             onSelectExecution={chooseExecution}
+                            onSelectCall={chooseCall}
                             onOpenUsage={() => openInfo('usage')}
                           >
                             <RunResultVersions
@@ -976,7 +987,15 @@ function RunWorkspace({
                         <Button
                           variant="tertiary"
                           leadingIcon={Play}
-                          onClick={() => setSearch({ atSeq: 0, event: undefined })}
+                          ref={(button) => {
+                            if (!button || replayFocus.current === 'entering') return;
+                            if (replayFocus.current === 'returning') button.focus();
+                            replayFocus.current = null;
+                          }}
+                          onClick={() => {
+                            replayFocus.current = 'entering';
+                            setSearch({ atSeq: 0, event: undefined });
+                          }}
                         >
                           {m('timePoint.replay')}
                         </Button>

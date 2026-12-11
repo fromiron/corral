@@ -67,9 +67,10 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
   const run = corral.server.coordinator.listRuns()[0];
   assert(run);
-  const failed = Object.values(
+  const failedCalls = Object.values(
     corral.server.coordinator.getSnapshot(run.runId).projection.toolCalls,
-  ).find((tool) => tool.errorCode === 'TARGET_NOT_FOUND');
+  ).filter((tool) => tool.phase === 'failed');
+  const failed = failedCalls.find((tool) => tool.errorCode === 'TARGET_NOT_FOUND');
   assert(failed);
   // chat-widgets-contract: a completed run's failed-steps notice shows once, in its turn, beside
   // those steps; nothing above the input repeats it or counts the steps as items to answer.
@@ -91,7 +92,26 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(step.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // The run record keeps the same reasons on the execution that failed.
   await openPanelTab(page, 'Runs');
+  const summaryFailures = page.locator('[data-trace-failures]:visible');
+  const firstFailure = summaryFailures.getByRole('button', { name: 'Inspect first failed call' });
+  const failureText = `Completed · ${failedCalls.length} failed calls`;
+  await expect(summaryFailures).toContainText(failureText);
+  await expect(page.getByTestId('trace-context')).not.toBeVisible();
+  await firstFailure.press('Enter');
+  const callDetail = page.getByTestId('trace-call');
+  await expect(callDetail).toContainText('The requested file, folder, or target is unavailable.');
+  const callId = await callDetail.getAttribute('data-trace-call-detail');
+  assert(callId);
+  expect(failedCalls.map((item) => item.toolCallId)).toContain(callId);
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await expect(firstFailure).toBeFocused();
   await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+  await expect(summaryFailures).toContainText(failureText);
+  await expect(page.getByTestId('trace-context')).toBeVisible();
+  await firstFailure.click();
+  await expect(callDetail).toHaveAttribute('data-trace-call-detail', callId);
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await expect(firstFailure).toBeFocused();
   await page
     .getByTestId('run-monitor')
     .getByRole('tablist', { name: 'Run views', exact: true })

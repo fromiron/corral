@@ -9055,6 +9055,7 @@
     "toolCall": "도구 호출",
     "expandCalls": "{name}의 호출 {count}개",
     "failedCalls": "실패한 호출 {count}개",
+    "openFirstFailure": "첫 실패 호출 보기",
     "noSteps": "아직 단계 없음",
     "context": "컨텍스트",
     "contextShare": "{window} 중 {used} · {share}",

@@ -42,7 +42,7 @@ const created = (
   executionId: string,
   nodeId: string,
   ms: number,
-  extra: { parent?: string; attempt?: number; previous?: string } = {},
+  extra: { parent?: string; attempt?: number; previous?: string; taskId?: string } = {},
 ) =>
   event(
     seq,
@@ -50,7 +50,7 @@ const created = (
     {
       executionId,
       nodeId,
-      taskId: `task_${nodeId}`,
+      taskId: extra.taskId ?? `task_${nodeId}`,
       attemptNo: extra.attempt ?? 1,
       previousExecutionId: extra.previous,
       parentExecutionId: extra.parent ?? null,
@@ -486,6 +486,78 @@ const assigned = (
   attemptNo: number,
   ms: number,
 ) => event(seq, 'task.attempt_assigned', { taskId, executionId, attemptNo }, ms);
+
+it.each([
+  ['Sources for part 1', 'Sources for part 2', 'Sources for part 1', 'Sources for part 2'],
+  ['Review sources', 'Review sources', '1. Review sources', '2. Review sources'],
+  [undefined, undefined, '1. helper', '2. helper'],
+] as const)(
+  'identifies sibling tasks (%s, %s) across both timeline views and retries',
+  (a, b, first, second) => {
+    const extra: RunEvent[] = [];
+    const record = (id: string, label: string | undefined, exec: string, start: number) => {
+      extra.push(
+        event(
+          extra.length + 9,
+          'task.created',
+          {
+            taskId: id,
+            nodeId: 'helper',
+            roleId: 'role',
+            contract: 'text',
+            dependsOnTaskIds: [],
+            ...(label ? { label } : {}),
+          },
+          start,
+        ),
+        created(extra.length + 10, exec, 'helper', start, { taskId: id, parent: 'exec_lead' }),
+        assigned(extra.length + 11, id, exec, 1, start),
+        settled(extra.length + 12, exec, 'failed', start + 50),
+      );
+    };
+    record('secret_z', a, 'exec_one', 10_000);
+    record('secret_a', b, 'exec_two', 11_000);
+    extra.push(
+      created(17, 'exec_retry', 'helper', 12_000, {
+        taskId: 'secret_z',
+        parent: 'exec_lead',
+        attempt: 2,
+        previous: 'exec_one',
+      }),
+      assigned(18, 'secret_z', 'exec_retry', 2, 12_000),
+    );
+    const { container, onSelect } = show(undefined, true, undefined, extra);
+    for (const [id, label] of [
+      ['exec_one', first],
+      ['exec_two', second],
+      ['exec_retry', first],
+    ]) {
+      const button = container.querySelector<HTMLButtonElement>(`[data-execution-id="${id}"]`);
+      expect(button?.querySelector('[data-lane-label]')?.textContent).toContain(label);
+      expect(button?.getAttribute('aria-label')).toContain(label);
+      expect(button?.getAttribute('aria-label')).not.toContain('secret_');
+    }
+    expect(
+      container.querySelector('[data-execution-id="exec_retry"]')?.getAttribute('aria-label'),
+    ).toContain('Attempt 2');
+    act(() =>
+      [...container.querySelectorAll<HTMLElement>('[role="tab"]')]
+        .find((el) => el.textContent?.includes('By task'))
+        ?.click(),
+    );
+    for (const [id, label, execution] of [
+      ['secret_z', first, 'exec_retry'],
+      ['secret_a', second, 'exec_two'],
+    ]) {
+      const row = container.querySelector(`[data-task-id="${id}"]`);
+      expect(row?.textContent).toContain(label);
+      const button = row?.querySelector('button');
+      expect(button?.getAttribute('aria-label')).toContain(label);
+      act(() => button?.click());
+      expect(onSelect).toHaveBeenLastCalledWith(execution);
+    }
+  },
+);
 
 /** Three tasks: the writer's finished after a retry, the lead's is open, a review never started. */
 function taskFixture(
