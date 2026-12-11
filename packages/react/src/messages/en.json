@@ -8610,7 +8610,7 @@
     },
     "registryInstall": "Install",
     "registryInstalled": "ACP Registry · {version}",
-    "unobserved": "This agent runs under the Corral server’s operating system account and can access files outside the working copy. Corral cannot observe the agent’s own model requests, provider costs or per-call permissions.",
+    "unobserved": "This agent runs under the Corral server’s operating system account and can access files outside the worktree. Corral cannot observe the agent’s own model requests, provider costs or per-call permissions.",
     "usedBy": "Used by {roles}",
     "directory": "External agent · ACP",
     "kind": "External agent",
