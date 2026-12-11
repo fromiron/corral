@@ -17,6 +17,7 @@ const fixture = vi.hoisted(() => ({ services: {}, search: { runs: 'first,second'
 vi.mock('../../router.tsx', () => ({
   compareRoute: {
     useSearch: () => fixture.search,
+    useNavigate: () => vi.fn(),
     useLoaderData: () => ({ group: null, projectId: 'p' }),
   },
 }));

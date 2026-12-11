@@ -9,12 +9,14 @@ import {
   useAgentName,
   useRunCostText,
 } from '@corral/react';
-import { Button, EmptyView, Meter, toneColor } from '@corral/react/components';
+import { Button, EmptyView, fontWeights, Meter, toneColor } from '@corral/react/components';
 import { LayoutGrid } from '@corral/react/icons';
 import { useId, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { TraceProviderUsage } from './TraceProviderUsage.tsx';
 import { traceRoleTones } from './trace-role.ts';
+
+const semibold = { fontVariationSettings: fontWeights.semibold };
 
 function AgentKey({ name, color }: { name: string; color: string }) {
   return (
@@ -56,7 +58,7 @@ export function TraceContext({
         data-testid="trace-context"
         className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border py-2 text-caption"
       >
-        <h3 id={heading} className="font-medium text-foreground">
+        <h3 id={heading} className="text-foreground" style={semibold}>
           {t('context')}
         </h3>
         <span>{t('notRecorded')}</span>
@@ -77,7 +79,7 @@ export function TraceContext({
       className="@container/context min-w-0 border-t border-border py-2.5"
     >
       <header className="mb-1 flex items-center justify-between gap-2 text-caption text-muted-foreground">
-        <h3 id={heading} className="font-medium text-foreground">
+        <h3 id={heading} className="text-foreground" style={semibold}>
           {t('context')}
         </h3>
         {sharedWindow !== null && (
@@ -198,7 +200,7 @@ export function TraceUsage({
       className="@container/trace-usage min-w-0"
     >
       <header className="mb-1 flex min-h-7 items-center justify-between gap-2">
-        <h3 id={heading} className="text-caption font-medium text-muted-foreground">
+        <h3 id={heading} className="text-caption text-muted-foreground" style={semibold}>
           {usage('heading')}
         </h3>
         <Button variant="ghost" size="compact" onClick={onOpenUsage}>
