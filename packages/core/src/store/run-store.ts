@@ -115,6 +115,11 @@ export interface StoredConversationTurn extends ConversationTurn {
   artifactVersionId: string | null;
 }
 
+export interface StoredConversationSummary {
+  summary: import('@corral/contracts').ConversationSummary;
+  ledger: import('@corral/contracts').ConversationLedger;
+}
+
 export interface DraftConversationContext {
   turns: StoredConversationTurn[];
   results: {
@@ -170,6 +175,10 @@ export interface RunStore {
   listTierBBodies(runId: string): { id: string; bytes: number }[];
   putConversationTurn(runId: string, turn: StoredConversationTurn): void;
   getConversationTurn(runId: string): StoredConversationTurn | null;
+  getConversationSummary(runId: string, scopeHash: string): StoredConversationSummary | null;
+  putConversationSummary(runId: string, scopeHash: string, value: StoredConversationSummary): void;
+  getConversationFiles(runId: string): StoredConversationSummary['ledger']['files'];
+  putConversationFiles(runId: string, files: StoredConversationSummary['ledger']['files']): void;
   getRun(runId: string): StoredRun | null;
   /** Newest first. */
   listRuns(): RunSummary[];
@@ -187,6 +196,8 @@ export class InMemoryRunStore implements RunStore {
   private artifacts = new Map<string, string>();
   private retainedBodies = new Map<string, readonly string[]>();
   private conversationTurns = new Map<string, StoredConversationTurn>();
+  private conversationSummaries = new Map<string, StoredConversationSummary>();
+  private conversationFiles = new Map<string, StoredConversationSummary['ledger']['files']>();
   private conversationGrants = new Map<
     string,
     { grant: StoredConversationGrant; state: 'active' | GrantRetirement }
@@ -203,6 +214,8 @@ export class InMemoryRunStore implements RunStore {
       artifacts: new Map(this.artifacts),
       retainedBodies: new Map(this.retainedBodies),
       conversationTurns: new Map(this.conversationTurns),
+      conversationSummaries: new Map(this.conversationSummaries),
+      conversationFiles: new Map(this.conversationFiles),
     };
     this.depth += 1;
     try {
@@ -318,6 +331,25 @@ export class InMemoryRunStore implements RunStore {
         id: key.slice(prefix.length),
         bytes: utf8ToBytes(text).length,
       }));
+  }
+
+  getConversationSummary(runId: string, scopeHash: string) {
+    return this.conversationSummaries.get(`${runId}/${scopeHash}`) ?? null;
+  }
+
+  getConversationFiles(runId: string) {
+    return this.conversationFiles.get(runId) ?? [];
+  }
+
+  putConversationFiles(runId: string, files: StoredConversationSummary['ledger']['files']) {
+    if (!this.conversationFiles.has(runId))
+      this.conversationFiles.set(runId, JSON.parse(JSON.stringify(files)));
+  }
+
+  putConversationSummary(runId: string, scopeHash: string, value: StoredConversationSummary) {
+    const key = `${runId}/${scopeHash}`;
+    if (!this.conversationSummaries.has(key))
+      this.conversationSummaries.set(key, JSON.parse(JSON.stringify(value)));
   }
 
   putConversationTurn(runId: string, turn: StoredConversationTurn) {

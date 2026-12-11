@@ -81,6 +81,10 @@ class CountingAdapter implements AgentAdapter {
 /** A RunStore whose writes start failing on demand: a full disk, or a process that died. */
 class FailingStore implements RunStore {
   readonly inner = new InMemoryRunStore();
+  getConversationSummary = this.inner.getConversationSummary.bind(this.inner);
+  putConversationSummary = this.inner.putConversationSummary.bind(this.inner);
+  getConversationFiles = this.inner.getConversationFiles.bind(this.inner);
+  putConversationFiles = this.inner.putConversationFiles.bind(this.inner);
   listConversationGrants = this.inner.listConversationGrants.bind(this.inner);
   putConversationGrant = this.inner.putConversationGrant.bind(this.inner);
   retireConversationGrant = this.inner.retireConversationGrant.bind(this.inner);
