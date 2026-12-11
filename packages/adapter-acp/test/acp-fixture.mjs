@@ -73,6 +73,17 @@ async function prompt(sessionId, text) {
         status: arg === 'fails' ? 'failed' : 'completed',
         rawOutput: { text: 'raw output' },
       });
+    } else if (command === 'tool-open') {
+      update(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'quiet-tool',
+        kind: 'read',
+        title: 'Read',
+        status: kind,
+      });
+    } else if (command === 'terminal-wait') {
+      const opened = await ask('terminal/create', { sessionId, command: 'node' });
+      await ask('terminal/wait_for_exit', { sessionId, terminalId: opened.result?.terminalId });
     } else if (command === 'permit' || command === 'permit-once') {
       const toolCallId = `call-${++calls}`;
       const reply = await ask('session/request_permission', {
@@ -215,16 +226,35 @@ async function v2Prompt(message) {
       subject: { type: 'tool_call', toolCall: { toolCallId } },
     });
   }
-  update(sessionId, {
-    sessionUpdate: 'agent_message_chunk',
-    messageId: 'answer',
-    content: content('draft'),
-  });
-  update(sessionId, {
-    sessionUpdate: 'agent_message',
-    messageId: 'answer',
-    content: [content('final answer')],
-  });
+  if (text.includes('@v2-messages')) {
+    const chunk = (messageId, text) =>
+      update(sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        messageId,
+        content: content(text),
+      });
+    const replace = (messageId, text) =>
+      update(sessionId, { sessionUpdate: 'agent_message', messageId, content: [content(text)] });
+    chunk('notice', 'Checking files.');
+    chunk('answer', 'All checks');
+    chunk('answer', ' passed.');
+    replace('notice', 'Checked the files.');
+    replace('answer', 'All checks passed.');
+    if (text.includes('@v2-clear')) {
+      update(sessionId, { sessionUpdate: 'agent_message', messageId: 'answer', content: null });
+    }
+  } else {
+    update(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      messageId: 'answer',
+      content: content('draft'),
+    });
+    update(sessionId, {
+      sessionUpdate: 'agent_message',
+      messageId: 'answer',
+      content: [content('final answer')],
+    });
+  }
   state(sessionId, 'idle', {
     stopReason: text.includes('@v2-error') ? 'error' : 'end_turn',
     usage: { inputTokens: 3, outputTokens: 5 },

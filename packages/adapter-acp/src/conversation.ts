@@ -54,6 +54,7 @@ import {
   withUnknownChangedPaths,
 } from './runtime-model.ts';
 import {
+  type AcpProcessGroup,
   AcpRefusal,
   AcpWorkerLost,
   type AgentConnection,
@@ -84,6 +85,7 @@ export interface AcpConversationOptions {
   readonly config?: ExternalAgentConfig | undefined;
   readonly onSession?: ((session: AcpSessionRecord) => void) | undefined;
   readonly onConfigConfirmed?: ((config: ExternalAgentConfig) => void) | undefined;
+  readonly processGroup?: AcpProcessGroup | undefined;
   readonly killGroup?: ((child: ChildProcess) => void) | undefined;
   readonly startupTimeoutMs?: number | undefined;
   readonly cancelGraceMs?: number | undefined;
@@ -155,7 +157,6 @@ interface Turn {
     | {
         watchdog: ReturnType<typeof antigravityPromptWatchdog> | undefined;
         terminals: ReturnType<typeof acpTerminalPrompt> | undefined;
-        readonly toolWaits: Map<string, () => void>;
         readonly v2?: ReturnType<typeof v2PromptState>;
       }
     | undefined;
@@ -163,6 +164,8 @@ interface Turn {
 
 function v2PromptState() {
   const messages = new Map<string, string>();
+  let latestId: string | undefined;
+  let streamedId: string | undefined;
   let streamed = '';
   let started = false;
   let ended = false;
@@ -183,20 +186,50 @@ function v2PromptState() {
         finish(update);
       } else if (previous === 'idle') started = true;
     },
+    get answer() {
+      return latestId === undefined ? '' : (messages.get(latestId) ?? '');
+    },
+    progressText() {
+      const maxChars = 65_536;
+      let progress = '';
+      for (const [id, text] of messages) {
+        if (id === latestId || !text) continue;
+        const prefix = progress ? '\n\n' : '';
+        if (progress.length + prefix.length + text.length > maxChars)
+          return (
+            (progress + prefix + text.slice(0, maxChars))
+              .slice(0, maxChars - 1)
+              .replace(/[\uD800-\uDBFF]$/u, '') + '…'
+          );
+        progress += prefix + text;
+      }
+      return progress;
+    },
     message(update: Record<string, unknown>) {
       if (typeof update.messageId !== 'string' || !update.messageId) return;
       const id = update.messageId;
       const content = update.content;
+      let text: string;
       if (update.sessionUpdate === 'agent_message_chunk') {
-        const text = acpContentBlockDisplayText(content);
-        if (text !== undefined) messages.set(id, (messages.get(id) ?? '') + text);
-      } else if (content === null) messages.set(id, '');
-      else if (Array.isArray(content))
-        messages.set(id, content.map(acpContentBlockDisplayText).join(''));
-      const text = [...messages.values()].join('');
-      const delta = text.startsWith(streamed) ? text.slice(streamed.length) : '';
-      if (delta) streamed = text;
-      return { text, delta };
+        const chunk = acpContentBlockDisplayText(content);
+        if (chunk === undefined) return;
+        text = (messages.get(id) ?? '') + chunk;
+      } else if (content === null) text = '';
+      else if (Array.isArray(content)) text = content.map(acpContentBlockDisplayText).join('');
+      else return;
+      if (!messages.has(id)) latestId = id;
+      messages.set(id, text);
+      if (id !== latestId || !text) return '';
+      if (id !== streamedId) {
+        const prefix = streamedId === undefined ? '' : '\n\n';
+        streamedId = id;
+        streamed = text;
+        return prefix + text;
+      }
+      if (!text.startsWith(streamed)) return '';
+      const delta = text.slice(streamed.length);
+      streamed = text;
+      return delta;
     },
   };
 }
@@ -236,7 +269,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
   const agent = registerAcpAgent(options.agent);
   const protocolPreference = options.protocolPreference ?? agent.protocolPreference;
   const startupTimeout = options.startupTimeoutMs ?? STARTUP_TIMEOUT_MS;
-  const cancelGrace = options.cancelGraceMs ?? 10_000;
+  const cancelGrace = Math.min(options.cancelGraceMs ?? 8_000, 8_000);
   const antigravity = options.preset === 'agy-acp';
   let connection: AgentConnection | undefined;
   let bridge: AcpMcpBridge | undefined;
@@ -384,15 +417,14 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         update?.sessionUpdate === 'agent_message' ||
         update?.sessionUpdate === 'agent_message_chunk'
       ) {
-        const message = v2.message(update);
-        if (!message || !turn.modelCallId) return;
+        const delta = v2.message(update);
+        if (delta === undefined || !turn.modelCallId) return;
         watchdog?.touch();
-        turn.text = message.text;
-        if (message.delta)
+        if (delta)
           turn.host.streamText({
             modelCallId: turn.modelCallId,
             chunkIndex: turn.chunks++,
-            text: message.delta,
+            text: delta,
           });
         return;
       }
@@ -414,16 +446,6 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             ? event.toolCall
             : mergeToolCallState(toolCalls.get(event.toolCall.toolCallId), event.toolCall);
         toolCalls.set(merged.toolCallId, merged);
-        if (watchdog && turn?.prompt) {
-          const waits = turn.prompt.toolWaits;
-          const id = merged.toolCallId;
-          if (merged.status === 'pending' || merged.status === 'inProgress') {
-            if (!waits.has(id)) waits.set(id, watchdog.pause());
-          } else if (merged.status === 'completed' || merged.status === 'failed') {
-            waits.get(id)?.();
-            waits.delete(id);
-          }
-        }
         if (turn) reportToolCall(turn, merged);
       } else if (event._tag === 'ContentDelta' && turn?.modelCallId) {
         turn.text += event.text;
@@ -436,15 +458,23 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     }
   };
 
-  const untilCancelled = <T>(
+  const awaitDecision = async <T>(
     answer: Promise<T>,
-    cancellation: DecisionCancellation,
-  ): Promise<T | { outcome: 'cancelled' }> =>
-    new Promise((resolve) => {
-      const cancelled = { outcome: 'cancelled' as const };
-      const stop = cancellation.onCancel(() => resolve(cancelled));
-      answer.then(resolve, () => resolve(cancelled)).finally(stop);
-    });
+    active: Turn,
+  ): Promise<T | { outcome: 'cancelled' }> => {
+    const release = active.prompt?.watchdog?.pause();
+    let stop: (() => void) | undefined;
+    try {
+      return await new Promise<T | { outcome: 'cancelled' }>((resolve) => {
+        const cancelled = () => resolve({ outcome: 'cancelled' });
+        stop = active.cancellation.onCancel(cancelled);
+        answer.then(resolve, cancelled);
+      });
+    } finally {
+      stop?.();
+      release?.();
+    }
+  };
 
   const answerPermission = async (params: unknown) => {
     const payload = unknownRecord(params);
@@ -487,9 +517,9 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       const question = antigravityPermissionQuestion(params, `acp_question_${++questions}`);
       const ask = active.host.askExternalQuestion;
       if (!question || !ask) return CANCELLED;
-      const answered = await untilCancelled(
+      const answered = await awaitDecision(
         ask.call(active.host, question.request, active.cancellation),
-        active.cancellation,
+        active,
       );
       return answered.outcome === 'answered'
         ? (question.respond(answered.answers) ?? CANCELLED)
@@ -530,7 +560,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       version === 1 &&
       kind === 'execute' &&
       parseAcpTerminalLaunch(request.toolCall.rawInput, options.cwd);
-    const decided = await untilCancelled(
+    const decided = await awaitDecision(
       answer.call(
         active.host,
         {
@@ -549,7 +579,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           : acpPermissionPolicy(options.cwd, request.toolCall),
         active.cancellation,
       ),
-      active.cancellation,
+      active,
     );
     if (
       decided.outcome === 'cancelled' ||
@@ -570,9 +600,9 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       typeof payload.message === 'string' ? payload.message : '',
     );
     if (!card) return { action: 'decline' };
-    const answered = await untilCancelled(
+    const answered = await awaitDecision(
       ask.call(active.host, card.request, active.cancellation),
-      active.cancellation,
+      active,
     );
     return answered.outcome === 'answered' ? card.respond(answered.answers) : { action: 'cancel' };
   };
@@ -590,16 +620,13 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       if (method === 'elicitation/create') return { action: 'decline' };
       throw new AcpRefusal(-32602, 'No active ACP prompt');
     }
-    const release = prompt.watchdog?.pause();
-    try {
-      if (method === 'session/request_permission') return await answerPermission(params);
-      if (method === 'elicitation/create') return await answerElicitation(params);
-      if (isAcpTerminalMethod(method) && prompt.terminals && !active?.cancellation.aborted)
-        return await prompt.terminals.request(method, params);
-      throw new AcpRefusal(-32601, 'Method not found');
-    } finally {
-      release?.();
+    if (method === 'session/request_permission') return answerPermission(params);
+    if (method === 'elicitation/create') return answerElicitation(params);
+    if (isAcpTerminalMethod(method) && prompt.terminals && !active?.cancellation.aborted) {
+      prompt.watchdog?.touch();
+      return prompt.terminals.request(method, params);
     }
+    throw new AcpRefusal(-32601, 'Method not found');
   };
 
   const adopt = (
@@ -708,6 +735,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
               cwd: options.cwd,
               env,
               killGroup: options.killGroup,
+              processGroup: options.processGroup,
             },
             {
               onRequest: (method, params) =>
@@ -887,7 +915,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
               })
             : undefined;
         const v2 = version === 2 ? v2PromptState() : undefined;
-        active.prompt = { watchdog, terminals, toolWaits: new Map(), ...(v2 ? { v2 } : {}) };
+        active.prompt = { watchdog, terminals, ...(v2 ? { v2 } : {}) };
         let unsubscribe: (() => void) | undefined;
         const disconnect =
           v2 &&
@@ -906,12 +934,15 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
               ])
             : acknowledgement;
         let grace: ReturnType<typeof setTimeout> | undefined;
+        let forced: Promise<TerminationMode> | undefined;
         state.cancelPrompt = () => {
           if (grace) return;
           asks.cancel();
           active.mcpAbort.abort();
           peer.notify('session/cancel', { sessionId: id });
-          grace = setTimeout(() => peer.kill(), cancelGrace);
+          grace = setTimeout(() => {
+            forced = peer.forceClose();
+          }, cancelGrace);
         };
         if (state.cancelled) state.cancelPrompt();
         const completion = prompt.then(
@@ -932,11 +963,21 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
             asks.cancel();
             active.mcpAbort.abort();
             watchdog?.close();
+            if (forced) {
+              terminationMode = await forced;
+              connection = undefined;
+              sessionId = undefined;
+            }
             await terminals?.close();
           }
         })();
         const cut = grace !== undefined;
         state.cancelPrompt = undefined;
+        if ('error' in outcome && !forced && !peer.alive) {
+          terminationMode = await (cut ? peer.forceClose() : peer.close());
+          connection = undefined;
+          sessionId = undefined;
+        }
         await active.reports;
         const usage = parseTurnUsage('result' in outcome ? outcome.result.usage : undefined);
         if ('result' in outcome) host.reportExternalTurn?.(usage);
@@ -946,20 +987,20 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           timedOut ||
           v2Stop === 'error' ||
           ('error' in outcome && !(cut && (state.cancelled || state.interrupted)));
+        const progressText = v2?.progressText();
         await host.observe({
           kind: 'model_completed',
           modelCallId: permit.modelCallId,
-          text: active.text,
+          text: v2?.answer ?? active.text,
+          ...(progressText ? { progressText } : {}),
           usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens },
           ...(lost ? { failed: true } : cut && !state.cancelled ? { interrupted: true } : {}),
         });
         active.modelCallId = null;
+        if (terminationMode === 'unconfirmed') {
+          return { outcome: 'failed', error: 'termination_unconfirmed', terminationMode };
+        }
         if ('error' in outcome) {
-          if (!peer.alive) {
-            terminationMode = await peer.close();
-            connection = undefined;
-            sessionId = undefined;
-          }
           if (lost) throw outcome.error;
         } else if (timedOut) {
           throw new AcpWorkerLost('Antigravity prompt timed out');
@@ -969,8 +1010,11 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       }
     } catch (error) {
       return {
-        outcome: state.cancelled ? 'cancelled' : 'failed',
-        error: 'ACP turn did not complete',
+        outcome: state.cancelled && terminationMode !== 'unconfirmed' ? 'cancelled' : 'failed',
+        error:
+          terminationMode === 'unconfirmed'
+            ? 'termination_unconfirmed'
+            : 'ACP turn did not complete',
         ...(!state.cancelled && error instanceof AcpWorkerLost
           ? { interruption: { kind: 'adapter_worker_lost' as const } }
           : {}),

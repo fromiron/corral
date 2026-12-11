@@ -4709,7 +4709,7 @@ export class Coordinator {
     }
     this.wake(run);
     const ids = [...affected];
-    // The adapter forces shutdown after 10s, then has 10s to confirm process exit.
+    // Adapters must stop and confirm their workers within this outer deadline.
     const cancelTimeout = this.timers.after(10_000, () => {
       const unsettled = ids.filter((id) => {
         const execution = run.projection.executions[id];
@@ -13438,6 +13438,10 @@ export class Coordinator {
           late || observation.interrupted || observation.failed
             ? null
             : `response_${observation.modelCallId}`;
+        const progressRef =
+          responseRef && observation.progressText
+            ? `progress_${observation.modelCallId}`
+            : undefined;
         const outputTiming =
           responseRef &&
           observation.text.trim() &&
@@ -13486,6 +13490,7 @@ export class Coordinator {
             payload: {
               ...usage,
               responseRef,
+              ...(progressRef ? { progressRef } : {}),
               ...(outputTiming ? { outputTiming } : {}),
               ...(observation.interrupted ? { interrupted: true as const } : {}),
             },
@@ -13520,6 +13525,8 @@ export class Coordinator {
           });
         this.commit(run, drafts, () => {
           if (responseRef) this.store.putArtifactText(run.runId, responseRef, observation.text);
+          if (progressRef && observation.progressText)
+            this.store.putArtifactText(run.runId, progressRef, observation.progressText);
           if (warningRef) this.store.putArtifactText(run.runId, warningRef, warning);
         });
         // A review that used its requests ends here; the advisor asks for the next one.

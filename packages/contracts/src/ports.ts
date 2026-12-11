@@ -218,6 +218,7 @@ export type AgentObservation = {
   kind: 'model_completed';
   modelCallId: string;
   text: string;
+  progressText?: string;
   usage: ModelUsage;
   /** Provider usage exactly as reported, when available. */
   rawUsage?: Record<string, unknown>;

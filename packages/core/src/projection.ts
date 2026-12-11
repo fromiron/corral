@@ -110,6 +110,7 @@ export interface ModelCallView {
   outputTiming?: EventPayload<'model.finished'>['outputTiming'];
   /** Committed response text, available after reconnect even without an output artifact. */
   responseRef?: string | null;
+  progressRef?: string;
   /** Cut by an interrupt: the response is interrupted output, not an answer. */
   interrupted?: true;
 }
@@ -645,6 +646,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         certainty: event.payload.certainty,
         ...(event.payload.outputTiming ? { outputTiming: event.payload.outputTiming } : {}),
         responseRef: event.payload.responseRef,
+        ...(event.payload.progressRef ? { progressRef: event.payload.progressRef } : {}),
         ...(event.payload.interrupted ? { interrupted: true as const } : {}),
       });
     }

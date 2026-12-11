@@ -12,7 +12,7 @@ import {
 } from '@corral/client';
 import { type CompareLaunchResult, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { externalTurnViews, InProcessTransport, waitForProjection } from '@corral/core';
-import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { openDatabase, SqliteEvidenceStore, SqliteRunStore } from '@corral/storage-sqlite';
 import { linearCorral, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/app.ts';
@@ -351,6 +351,59 @@ it.each([
   },
 );
 
+it('recovers the same single-writer copy after a deaf ACP worker is confirmed stopped', async () => {
+  const agent = await f.registerFixture();
+  const otherSession = await f.session(true);
+  const api = f.transport();
+  const start = (sessionId: string, brief: string) =>
+    api.startAuto({
+      commandId: `cmd_${crypto.randomUUID()}`,
+      sessionId,
+      brief,
+      choice: { modelProfile: 'model-a', externalAgent: { agentId: agent.agentId } },
+      mode: 'live',
+    });
+  const first = await start(f.sessionId, '@deaf');
+  if (!first.runId) throw new Error(JSON.stringify(first.receipt.error));
+  const runId = first.runId;
+  await vi.waitFor(
+    () => expect(f.log().some((entry) => entry.event === 'prompt')).toBe(true),
+    wait,
+  );
+  const pid = Number(f.log().find((entry) => entry.event === 'spawn')?.pid);
+  const receipt = await api.sendCommand({
+    schemaVersion: '0.1',
+    commandId: 'stop_deaf_worker',
+    runId,
+    type: 'cancel',
+    payload: { scope: { kind: 'run' }, reason: 'Stop' },
+  });
+  expect(receipt.error).toBeUndefined();
+  const early = await start(f.sessionId, '@say same copy before confirmation');
+  expect(early.receipt.error?.code).toBe('RUN_ALREADY_ACTIVE');
+  const other = await start(otherSession, '@say independent');
+  expect((await f.finish(other)).status).toBe('succeeded');
+  const stopped = await f.finish(first);
+  await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), wait);
+  const retry = await start(f.sessionId, '@say same copy');
+  expect(retry.runId, JSON.stringify(retry.receipt.error)).not.toBeNull();
+  expect((await f.finish(retry)).status).toBe('succeeded');
+  expect(stopped.status).toBe('cancelled');
+  const events = new SqliteRunStore(f.db).readEvents(runId, 0);
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'execution.settled',
+      payload: expect.objectContaining({ outcome: 'cancelled', terminationMode: 'forced' }),
+    }),
+  );
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'cancel.confirmed',
+      payload: expect.objectContaining({ forced: true }),
+    }),
+  );
+});
+
 it('sends the next request of a conversation to the same process and ACP session, and loads the stored session after a restart', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
   const agent = await f.registerFixture();
@@ -436,6 +489,51 @@ it('reopens when the ACP preference changes and resumes the resulting v2 session
   expect(events('resume').map((entry) => entry.sessionId)).toEqual([v2SessionId]);
   expect(events('new')).toHaveLength(2);
   expect(events('prompt').at(-1)?.sessionId).toBe(v2SessionId);
+});
+
+it('keeps earlier ACP v2 messages only in run-scoped Trace detail across restart', async () => {
+  vi.stubEnv('ACP_FIXTURE_CAPS', 'v2');
+  const agent = await f.registerFixture();
+  await f.api().configureExternalAgent(agent.agentId, { protocolPreference: 'v2' });
+  const transport = f.transport();
+  const started = await transport.startAuto({
+    commandId: 'cmd_progress',
+    sessionId: f.sessionId,
+    brief: '@v2-messages',
+    mode: 'live',
+    choice: { modelProfile: 'model-a', externalAgent: { agentId: agent.agentId } },
+  });
+  if (!started.runId) throw new Error(JSON.stringify(started.receipt.error));
+  const p = await waitForProjection(transport, started.runId, (r) =>
+    TERMINAL_RUN_STATUSES.has(r.status),
+  );
+  expect(p.status).toBe('succeeded');
+  const [call] = Object.values(p.modelCalls);
+  if (!call?.responseRef) throw new Error('Expected a completed ACP call');
+  expect(await transport.getArtifactText(p.runId, call.responseRef)).toBe('All checks passed.');
+  expect((await transport.getConversationTurn(p.runId))?.answer).toBe('All checks passed.');
+  const submitted = Object.values(p.tasks).flatMap((t) => t.submittedArtifactVersionIds);
+  expect(submitted).toHaveLength(1);
+  if (!submitted[0]) throw new Error('Expected a submitted answer');
+  expect(await transport.getArtifactText(p.runId, submitted[0])).toBe('All checks passed.');
+  if (!call.progressRef) throw new Error('Expected private progress detail');
+  expect(p.artifacts[call.progressRef]).toBeUndefined();
+  await f.restart();
+  expect(await f.transport().getArtifactText(p.runId, call.progressRef)).toBe('Checked the files.');
+  expect(await f.transport().getArtifactText('run_other', call.progressRef)).toBeNull();
+  expect(JSON.stringify(await f.files().exportRunArchive(p.runId))).not.toContain(
+    'Checked the files.',
+  );
+  const archive = await f.request(`/runs/${p.runId}/export`, {
+    method: 'POST',
+    body: JSON.stringify({ privateTranscript: true }),
+  });
+  expect(archive.status).toBe(200);
+  expect(JSON.stringify(await archive.json())).not.toContain('Checked the files.');
+  const evidence = new SqliteEvidenceStore(f.db);
+  evidence.release({ runId: p.runId, sessionId: f.sessionId, bytes: 0 }, new Date().toISOString());
+  expect(await f.transport().getArtifactText(p.runId, call.progressRef)).toBeNull();
+  expect(await f.transport().getArtifactText(p.runId, call.responseRef)).toBe('All checks passed.');
 });
 
 it('keeps raw tool input and output, thought text and absolute paths out of the public record', async () => {

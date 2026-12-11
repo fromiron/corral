@@ -1075,6 +1075,7 @@ export const ModelFinished = event(
     executionId: Identifier,
     modelCallId: Identifier,
     responseRef: Identifier.nullable(),
+    progressRef: Identifier.optional(),
     rawUsage: z.record(z.string(), z.unknown()).nullable(),
     normalizedUsage: NormalizedUsage,
     certainty: z.enum(['reported', 'estimated', 'unknown']),
@@ -1085,7 +1086,12 @@ export const ModelFinished = event(
 );
 export const ModelUsageReconciled = event(
   'model.usage_reconciled',
-  ModelFinished.shape.payload.omit({ responseRef: true, interrupted: true, outputTiming: true }),
+  ModelFinished.shape.payload.omit({
+    responseRef: true,
+    progressRef: true,
+    interrupted: true,
+    outputTiming: true,
+  }),
 );
 /**
  * Usage spent outside the run's model calls: a team chooser call or an image generation.

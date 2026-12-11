@@ -9085,6 +9085,7 @@
     "usageDetails": "실행 정보에서 보기",
     "openTrace": "트레이스 열기",
     "call": {
+      "progressMessages": "진행 안내",
       "started": "시작",
       "duration": "걸린 시간",
       "execution": "실행 단위",

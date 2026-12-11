@@ -9085,6 +9085,7 @@
     "usageDetails": "View in Run info",
     "openTrace": "Open trace",
     "call": {
+      "progressMessages": "Progress messages",
       "started": "Started",
       "duration": "Duration",
       "execution": "Execution",

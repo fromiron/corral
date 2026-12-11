@@ -53,6 +53,14 @@ function openAntigravity(extra: { antigravityIdleMs?: number } = {}) {
   };
 }
 
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { resolve, promise };
+}
+
 function input(text: string, executionId = 'turn-1'): AgentStartInput {
   return {
     executionId,
@@ -137,31 +145,90 @@ it('presents an Antigravity question to the question handler and returns its sel
   });
 });
 
-it('retires a quiet Antigravity worker and starts a fresh process for the next turn', async () => {
-  const { conversation, wire } = openAntigravity({ antigravityIdleMs: 100 });
-  const handle = await conversation.adapter.start(input('@deaf'), hostWith());
-  let failure: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const result = await Promise.race([
-      handle.waitForSettlement(),
-      new Promise<never>((_resolve, reject) => {
-        failure = setTimeout(() => reject(new Error('Quiet Antigravity worker did not end')), 2000);
+it.each(['@deaf', '@tool-open pending\n@deaf', '@tool-open in_progress\n@deaf', '@terminal-wait'])(
+  'retires and replaces a quiet Antigravity worker after %s',
+  async (script) => {
+    const { conversation, wire } = openAntigravity({ antigravityIdleMs: 150 });
+    const exited = gate();
+    const waitForExit = vi.fn(async () => {
+      await exited.promise;
+      return { exitCode: 1, signal: null };
+    });
+    const tools = vi.fn(async () => {});
+    const handle = await conversation.adapter.start(
+      input(script),
+      hostWith({
+        reportExternalTool: tools,
+        startExternalTerminal: async () => ({
+          output: () => ({ output: '', truncated: false }),
+          waitForExit,
+          kill: async () => exited.resolve(),
+        }),
       }),
-    ]);
-    expect(result.outcome).toBe('failed');
-  } finally {
-    clearTimeout(failure);
-  }
-  const next = await conversation.adapter.start(input('@say recovered', 'turn-2'), hostWith());
-  expect((await next.waitForSettlement()).outcome).toBe('succeeded');
-  expect(
-    new Set(
-      wire()
-        .filter((message) => message.event === 'spawn')
-        .map((message) => message.pid),
-    ).size,
-  ).toBe(2);
-});
+    );
+    let failure: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        handle.waitForSettlement(),
+        new Promise<never>((_resolve, reject) => {
+          failure = setTimeout(
+            () => reject(new Error('Quiet Antigravity worker did not end')),
+            2000,
+          );
+        }),
+      ]);
+      expect(result).toMatchObject({
+        outcome: 'failed',
+        interruption: { kind: 'adapter_worker_lost' },
+      });
+      if (script.includes('tool-open'))
+        expect(tools).toHaveBeenCalledWith(expect.objectContaining({ toolCallId: 'quiet-tool' }));
+      if (script === '@terminal-wait') expect(waitForExit).toHaveBeenCalledOnce();
+    } finally {
+      clearTimeout(failure);
+    }
+    const next = await conversation.adapter.start(input('@say recovered', 'turn-2'), hostWith());
+    expect((await next.waitForSettlement()).outcome).toBe('succeeded');
+    expect(
+      new Set(
+        wire()
+          .filter((message) => message.event === 'spawn')
+          .map((message) => message.pid),
+      ).size,
+    ).toBe(2);
+  },
+);
+
+it.each(['@permit execute echo fixture', '@native-question', '@elicit form'])(
+  'keeps a real %s request open beyond the quiet timeout',
+  async (script) => {
+    const { conversation, wire } = openAntigravity({ antigravityIdleMs: 150 });
+    const asked = gate();
+    const answer = gate();
+    const waitForPerson = async () => {
+      asked.resolve();
+      await answer.promise;
+    };
+    const handle = await conversation.adapter.start(
+      input(script),
+      hostWith({
+        answerExternalPermission: async () => {
+          await waitForPerson();
+          return { outcome: 'allowed', optionId: 'a1', basis: 'person', mode: 'ask' };
+        },
+        askExternalQuestion: async () => {
+          await waitForPerson();
+          return { outcome: 'answered', answers: [{ questionId: 'q1', optionIds: ['o2'] }] };
+        },
+      }),
+    );
+    await asked.promise;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    answer.resolve();
+    expect((await handle.waitForSettlement()).outcome).toBe('succeeded');
+    expect(wire().filter((message) => message.event === 'spawn')).toHaveLength(1);
+  },
+);
 
 it('uses the compatible Default mode when Antigravity does not offer native Auto', () => {
   const olderModes = {

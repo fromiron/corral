@@ -1,7 +1,14 @@
 import type { CorralDefinition, RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { runTrace, type TraceCall, useAgentName } from '@corral/react';
-import { Button, cn } from '@corral/react/components';
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Button,
+  cn,
+} from '@corral/react/components';
 import { Ban, Check, CircleAlert } from '@corral/react/icons';
 import { type ReactNode, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -42,6 +49,12 @@ export function traceOutputRef(projection: RunProjection | null, call: TraceCall
   return model?.executionId === call.executionId ? (model.responseRef ?? null) : null;
 }
 
+export function traceProgressRef(projection: RunProjection | null, call: TraceCall | null) {
+  if (!projection || call?.kind !== 'model') return null;
+  const model = projection.modelCalls[call.callId];
+  return model?.executionId === call.executionId ? (model.progressRef ?? null) : null;
+}
+
 const recordedText = (value: unknown) =>
   typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 
@@ -79,6 +92,7 @@ export function TraceCallInspector({
   onOpenRecord,
   failure,
   output,
+  progressText,
   changes,
 }: {
   call: TraceCall;
@@ -89,6 +103,7 @@ export function TraceCallInspector({
   onOpenRecord: (() => void) | undefined;
   failure?: ReactNode;
   output: CallOutput | null;
+  progressText?: string | undefined;
   changes: EvidenceAction | null;
 }) {
   const t = useTranslations('RunSummary');
@@ -228,6 +243,20 @@ export function TraceCallInspector({
         <Button variant="secondary" className="justify-self-start" onClick={changes.open}>
           {changes.name}
         </Button>
+      ) : null}
+      {progressText ? (
+        <Accordion data-trace-progress className="min-w-0" collapsible>
+          <AccordionItem value="progress">
+            <AccordionTrigger className="text-caption text-muted-foreground">
+              {t('call.progressMessages')}
+            </AccordionTrigger>
+            <AccordionContent>
+              <p className="max-h-48 overflow-auto whitespace-pre-wrap wrap-anywhere text-body">
+                {progressText}
+              </p>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       ) : null}
       {output ? (
         <section data-trace-output className="grid min-w-0 gap-1.5">
