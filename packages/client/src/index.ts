@@ -2721,6 +2721,7 @@ export interface VerificationResultView {
 export interface FileOperationView {
   id: string;
   run_id: string;
+  tool_call_id?: string | null;
   /** The execution whose broker call wrote it; absent from older servers. */
   execution_id?: string;
   kind: string;
@@ -4071,8 +4072,12 @@ export class WorkspacesApi {
       operationId,
     });
   }
-  fileOperations(sessionId: string): Promise<FileOperationView[]> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/file-operations`);
+  fileOperations(
+    sessionId: string,
+    filter?: { runId: string; toolCallId?: string },
+  ): Promise<FileOperationView[]> {
+    const query = filter ? `?${new URLSearchParams(filter)}` : '';
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/file-operations${query}`);
   }
 
   // comments, decisions, applying, reverting, inbox.

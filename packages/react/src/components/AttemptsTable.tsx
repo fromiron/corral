@@ -1,4 +1,9 @@
-import { type RunResultBundle, type RunUsage, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import {
+  type ChecksRollup,
+  type RunResultBundle,
+  type RunUsage,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
 import { Fragment, type ReactNode, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { fontWeights } from '../lib/font-weight.ts';
@@ -95,6 +100,7 @@ export function AttemptsTable({
   const t = useTranslations('Attempts');
   const tc = useTranslations('Compare');
   const tq = useTranslations('CheckQueue');
+  const tv = useTranslations('RunVerdict');
   const tl = useTranslations('Claims');
   const to = useTranslations('Observation');
   const word = usePresenceWord();
@@ -193,6 +199,8 @@ export function AttemptsTable({
     if (column === 'checks') {
       if (item.status === null) return '—';
       const checks = attemptChecks(bundle, live(item));
+      if (bundle?.verdict?.checks.kind === 'unconfigured' && checks.kind === 'not_checked')
+        return tv('unconfigured');
       if (checks.kind === 'waiting') return tq('waiting');
       if (checks.kind === 'no_record') return bundle ? tc('noRecord') : '—';
       if (checks.kind === 'not_checked') return tc('verdict.none');
@@ -348,13 +356,41 @@ export function AttemptsTable({
   const fold = (key: string, members: Placed[]) => {
     const groupId = attempts.find((item) => item.modelKey === key)?.id ?? key;
     const expanded = open.includes(groupId);
-    const passed = members.filter((item) => {
-      const checks = attemptChecks(item.bundle, live(item));
-      return checks.kind === 'counts' && checks.passed === checks.total;
-    }).length;
+    const results = members.map((item): ChecksRollup | null => {
+      if (item.bundle?.verdict) return item.bundle.verdict.checks;
+      const check = attemptChecks(item.bundle, live(item));
+      if (check.kind === 'counts')
+        return {
+          kind: 'evaluated',
+          passed: check.passed,
+          evaluatedTotal: check.total,
+          unconfiguredSiblings: 0,
+        };
+      if (check.kind === 'not_checked' || check.kind === 'skipped') return { kind: 'not_run' };
+      return null;
+    });
+    const evaluated = results.filter((check) => check?.kind === 'evaluated');
+    const unconfigured = results.filter((check) => check?.kind === 'unconfigured').length;
+    const passed = evaluated.filter((check) => check.passed === check.evaluatedTotal).length;
+    const withoutResults =
+      results.some((check) => check?.kind === 'running') || members.some(live)
+        ? tq('waiting')
+        : unconfigured === members.length
+          ? tv('unconfigured')
+          : results.some((check) => check === null)
+            ? tc('noRecord')
+            : tv('notRun');
+    const groupChecks = evaluated.length
+      ? [
+          tq('passed', { passed, total: evaluated.length }),
+          unconfigured ? tv('unconfiguredSiblings', { count: unconfigured }) : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : withoutResults;
     const totals = members.flatMap((item) => (item.usage ? [item.usage.outputTokens] : []));
     const summary: Partial<Record<Column, ReactNode>> = {
-      checks: tq('passed', { passed, total: members.length }),
+      checks: groupChecks,
       tokens: tokenCell(
         totals.length
           ? t('tokenRange', {

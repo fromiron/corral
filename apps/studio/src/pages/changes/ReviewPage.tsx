@@ -1,9 +1,4 @@
-import type {
-  ChangeScopeQuery,
-  ChangeSetView,
-  FileOperationView,
-  ReviewCommentView,
-} from '@corral/client';
+import type { ChangeScopeQuery, ChangeSetView, ReviewCommentView } from '@corral/client';
 import {
   type CheckpointRestore,
   TERMINAL_RUN_STATUSES,
@@ -947,7 +942,18 @@ export function ReviewContent({
                       )}
                     />
                   ) : null}
-                  <Operations sessionId={session.sessionId} />
+                  {shown && (
+                    <Operations
+                      key={readFor}
+                      session={session}
+                      runNumber={runNumber}
+                      runId={
+                        scope?.kind === 'run' || scope?.kind === 'call' ? scope.runId : undefined
+                      }
+                      toolCallId={scope?.kind === 'call' ? scope.toolCallId : undefined}
+                      version={version}
+                    />
+                  )}
                 </div>
               </aside>
             ) : null}
@@ -971,42 +977,46 @@ function sameChanges(a: ChangeSetView, b: ChangeSetView) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-function Operations({ sessionId }: { sessionId: string }) {
+function Operations({
+  session,
+  runNumber,
+  runId,
+  toolCallId,
+  version,
+}: {
+  session: WorkSession;
+  runNumber: (runId: string) => number;
+  runId?: string | undefined;
+  toolCallId?: string | undefined;
+  version: number;
+}) {
   const t = useTranslations('Files');
+  const ts = useTranslations('Sessions');
+  const tr = useTranslations('RunResult');
   const format = useFormatter();
-  const { workspaces, repository } = useServices();
-  const [ops, setOps] = useState<FileOperationView[]>([]);
-  const [requests, setRequests] = useState<Record<string, string>>({});
-  useEffect(() => {
-    let current = true;
-    void workspaces?.fileOperations(sessionId).then(
-      (items) => {
-        if (current) setOps(uniqueFileOperations(items));
-      },
-      () => {
-        if (current) setOps([]);
-      },
-    );
-    void repository.getSession(sessionId).then(
-      (session) => {
-        if (current)
-          setRequests(
-            Object.fromEntries(
-              session?.entries.flatMap((entry) =>
-                entry.runId && entry.intent !== 'steer' ? [[entry.runId, entry.text]] : [],
-              ) ?? [],
-            ),
-          );
-      },
-      () => {
-        if (current) setRequests({});
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [workspaces, repository, sessionId]);
-  if (ops.length === 0) return null;
+  const { workspaces } = useServices();
+  const [limit, setLimit] = useState(50);
+  const read = useReading(
+    JSON.stringify([session.sessionId, runId, toolCallId]),
+    String(version),
+    async () =>
+      uniqueFileOperations(
+        (await workspaces?.fileOperations(
+          session.sessionId,
+          runId ? { runId, ...(toolCallId ? { toolCallId } : {}) } : undefined,
+        )) ?? [],
+      ),
+    () => true,
+  );
+  const requests = new Map(
+    session.entries.flatMap((entry) =>
+      entry.runId && entry.intent !== 'steer' ? [[entry.runId, entry.text] as const] : [],
+    ),
+  );
+  const shown = (read.state === 'failed' ? [] : (read.value ?? [])).filter(
+    (op) => (!runId || op.run_id === runId) && (!toolCallId || op.tool_call_id === toolCallId),
+  );
+  if (shown.length === 0) return null;
   return (
     <section
       aria-labelledby="ops-heading"
@@ -1016,7 +1026,7 @@ function Operations({ sessionId }: { sessionId: string }) {
         {t('operations')}
       </h3>
       <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-caption">
-        {ops.slice(0, 50).map((op) => (
+        {shown.slice(0, limit).map((op) => (
           <li
             key={op.id}
             className={op.state === 'uncertain' ? 'text-warning' : 'text-muted-foreground'}
@@ -1032,7 +1042,10 @@ function Operations({ sessionId }: { sessionId: string }) {
                 })}
               </time>
               {' · '}
-              {requests[op.run_id] ?? op.run_id}
+              {requests.get(op.run_id) ||
+                (runNumber(op.run_id)
+                  ? ts('runNumber', { number: runNumber(op.run_id) })
+                  : t('run'))}
             </p>
             <details>
               <summary>{t('operationDetails')}</summary>
@@ -1044,6 +1057,11 @@ function Operations({ sessionId }: { sessionId: string }) {
           </li>
         ))}
       </ul>
+      {shown.length > limit && (
+        <Button variant="ghost" onClick={() => setLimit(shown.length)}>
+          {tr('more', { count: shown.length - limit })}
+        </Button>
+      )}
     </section>
   );
 }

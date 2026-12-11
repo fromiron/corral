@@ -4238,9 +4238,14 @@ async function createCorralServer(
   app.get<SessionParams>('/api/v1/sessions/:sessionId/run-snapshots', async (request) =>
     files.runSnapshots(request.params.sessionId),
   );
-  app.get<SessionParams>('/api/v1/sessions/:sessionId/file-operations', async (request) =>
-    files.fileOperations(request.params.sessionId),
-  );
+  app.get<SessionParams>('/api/v1/sessions/:sessionId/file-operations', async (request, reply) => {
+    const query = z
+      .object({ runId: Identifier.optional(), toolCallId: Identifier.optional() })
+      .safeParse(request.query);
+    if (!query.success || (query.data.toolCallId && !query.data.runId))
+      return fail(reply, 'SCHEMA_INVALID', 'invalid file operation scope');
+    return files.fileOperations(request.params.sessionId, query.data.runId, query.data.toolCallId);
+  });
 
   app.get<SessionParams>('/api/v1/sessions/:sessionId/lsp-proposals', async (request, reply) => {
     if (!(await sessionOr404(reply, request.params.sessionId))) return reply;

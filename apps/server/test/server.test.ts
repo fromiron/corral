@@ -2282,6 +2282,12 @@ describe('work folders and file changes', () => {
       [second, 'applied'],
       [first, 'applied'],
     ]);
+    const oneRun = await json(`/sessions/${sessionId}/file-operations?runId=${first}`);
+    expect(oneRun.body).toEqual([ops.body[1]]);
+    const crossCall = await json(
+      `/sessions/${sessionId}/file-operations?runId=${second}&toolCallId=${ops.body[1].tool_call_id}`,
+    );
+    expect(crossCall.body).toEqual([]);
 
     // Since the last review: nothing until something changes.
     expect((await json(`/sessions/${sessionId}/reviewed`, 'POST')).status).toBe(204);

@@ -1,4 +1,4 @@
-import type { FileChangeView, VerificationResultView } from '@corral/client';
+import { ApiError, type FileChangeView, type VerificationResultView } from '@corral/client';
 import {
   type MeetingHandoffReceipt,
   type ProofBriefView,
@@ -105,11 +105,15 @@ export function ProofBrief({
   renderCriterionEnd,
   criterionActions,
   files,
+  workingHead,
+  application,
   fileLink,
   anchor,
 }: {
   brief: ProofBriefView;
-  files?: readonly FileChangeView[] | undefined;
+  files?: readonly FileChangeView[] | null | undefined;
+  workingHead?: string | null | undefined;
+  application?: 'applyReady' | 'applied' | null | undefined;
   fileLink?: ((path: string) => ReactElement) | undefined;
   anchor?: BriefAnchor | null | undefined;
   reports?: ReadonlyMap<string, VerificationResultView>;
@@ -126,6 +130,44 @@ export function ProofBrief({
   const t = useTranslations('ProofBrief');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
+  const verdict = useTranslations('RunVerdict');
+  const checkSource = brief.checksCompare.provenance;
+  const checkCommit =
+    (checkSource.kind === 'observed' || checkSource.kind === 'stale') &&
+    checkSource.sourceKind === 'verification_report'
+      ? reports?.get(checkSource.sourceId)?.report?.sourceHead
+      : undefined;
+  const commits = [
+    ['recordedCheck', checkCommit],
+    ['recordedGuide', brief.reviewGuide?.comparison.headSha],
+    ['recordedPr', brief.reviewComparison?.origin.headSha],
+  ] as const;
+  const haveCommit = commits.some(([, commit]) => commit);
+  const displayCommit = (sha: string) =>
+    [workingHead, ...commits.map(([, commit]) => commit)].some(
+      (other) => other && other !== sha && shortTree(other) === shortTree(sha),
+    )
+      ? sha
+      : shortTree(sha);
+  const criteriaEmpty =
+    !brief.criteriaMatrix.rows.length &&
+    !brief.criteriaMatrix.latestVerdict &&
+    !brief.criteriaMatrix.unlinkedChecks.length &&
+    brief.criteriaMatrix.provenance.kind === 'unavailable' &&
+    brief.criteriaMatrix.provenance.reason === 'not_run';
+  const checksEmpty =
+    !brief.checksCompare.rows.length &&
+    brief.checksCompare.provenance.kind === 'unavailable' &&
+    brief.checksCompare.provenance.reason === 'not_run';
+  const visualEmpty =
+    !brief.visualCompare.pairs.length &&
+    brief.visualCompare.provenance.kind === 'unavailable' &&
+    brief.visualCompare.provenance.reason === 'scenario_not_configured';
+  const absent = [
+    criteriaEmpty && verdict('criteria'),
+    checksEmpty && verdict('checks'),
+    visualEmpty && verdict('visual'),
+  ].filter(Boolean);
   const remoteMoved = onlyRemoteMoved(brief);
   const staleEvidence = useStaleEvidence(brief.overallProvenance, remoteMoved);
   const labels = useProvenanceLabels();
@@ -135,7 +177,15 @@ export function ProofBrief({
       className="@container/brief mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-6 **:scroll-mt-20 **:@max-[40rem]/brief:scroll-mb-44"
     >
       <header className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-background py-2">
-        <p data-testid="brief-verdict" className="m-0 text-body" style={semibold}>
+        <p data-testid="brief-change-summary" className="m-0 basis-full text-body" style={semibold}>
+          {files
+            ? verdict('changed', { count: files.length })
+            : brief.baseTree === brief.headTree
+              ? verdict('changed', { count: 0 })
+              : verdict('recorded')}
+          {application ? ` · ${verdict(application)}` : null}
+        </p>
+        <p data-testid="brief-verdict" className="m-0 text-caption">
           {brief.latestVerdict
             ? tc('last', { verdict: tv(brief.latestVerdict) })
             : tc('notReviewed')}
@@ -153,6 +203,22 @@ export function ProofBrief({
             remoteMoved && staleEvidence ? { ...labels, staleDetail: () => staleEvidence } : labels
           }
         />
+        {workingHead || haveCommit ? (
+          <details
+            key={JSON.stringify([workingHead, commits])}
+            open={Boolean(
+              workingHead && commits.some(([, commit]) => commit && commit !== workingHead),
+            )}
+            className="basis-full text-caption text-muted-foreground"
+          >
+            <summary className="cursor-pointer">{t('gitEvidence')}</summary>
+            {workingHead ? <p>{verdict('head', { commit: displayCommit(workingHead) })}</p> : null}
+            {commits.map(([key, sha]) =>
+              sha ? <p key={key}>{verdict(key, { commit: displayCommit(sha) })}</p> : null,
+            )}
+            {!haveCommit && <p>{verdict('recordedTreeOnly')}</p>}
+          </details>
+        ) : null}
         {staleEvidence && !remoteMoved ? (
           <p
             aria-hidden
@@ -163,27 +229,39 @@ export function ProofBrief({
           </p>
         ) : null}
       </header>
-      <CriteriaMatrix
-        block={brief.criteriaMatrix}
-        sessionId={brief.sessionId}
-        {...(meetings ? { meetings } : {})}
-        {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
-        criterionActions={criterionActions}
-        anchor={anchor ?? null}
-      />
-      <ChecksCompare
-        block={brief.checksCompare}
-        baseTree={brief.baseTree}
-        headTree={brief.headTree}
-        {...(reports ? { reports } : {})}
-      />
-      <VisualCompare
-        block={brief.visualCompare}
-        imageUrl={imageUrl}
-        onCapture={onCapture}
-        setupAction={setupAction}
-        {...(scenarios ? { scenarios } : {})}
-      />
+      {absent.length ? (
+        <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+          {verdict('unconfiguredGroups', { groups: absent.join(' · ') })}
+          {visualEmpty ? setupAction : null}
+        </div>
+      ) : null}
+      {!criteriaEmpty && (
+        <CriteriaMatrix
+          block={brief.criteriaMatrix}
+          sessionId={brief.sessionId}
+          {...(meetings ? { meetings } : {})}
+          {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
+          criterionActions={criterionActions}
+          anchor={anchor ?? null}
+        />
+      )}
+      {!checksEmpty && (
+        <ChecksCompare
+          block={brief.checksCompare}
+          baseTree={brief.baseTree}
+          headTree={brief.headTree}
+          {...(reports ? { reports } : {})}
+        />
+      )}
+      {!visualEmpty && (
+        <VisualCompare
+          block={brief.visualCompare}
+          imageUrl={imageUrl}
+          onCapture={onCapture}
+          setupAction={setupAction}
+          {...(scenarios ? { scenarios } : {})}
+        />
+      )}
       {files?.length && fileLink ? <ChangedFiles files={files} fileLink={fileLink} /> : null}
       {brief.extraBlocks.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-2">
@@ -226,24 +304,31 @@ interface Loaded {
   reports: ReadonlyMap<string, VerificationResultView>;
   meetings: MeetingHandoffReceipt[];
   scenarios: VisualScenarioConfig[];
-  files: FileChangeView[];
+  files: FileChangeView[] | null;
+  workingHead: string | null;
+  application: 'applyReady' | 'applied' | null;
   active: boolean;
   order: string[];
   latest: string | undefined;
 }
 
-async function loadBrief(services: StudioServices, session: WorkSession): Promise<Loaded> {
+async function loadBrief(
+  services: StudioServices,
+  session: WorkSession,
+  readOnly: boolean,
+): Promise<Loaded> {
   const { workspaces, harnesses, meetingHandoffs, transport } = services;
   const { sessionId, projectId } = session;
   if (!workspaces) throw new Error('No workspace service');
-  const [brief, changes, reports, tools, runs] = await Promise.all([
+  const [brief, changes, reports, tools, runs, git] = await Promise.all([
     workspaces.proofBrief(sessionId),
     (async () => workspaces.changes(sessionId, { kind: 'session' }))().catch(() => null),
     workspaces.verifications(sessionId).catch(() => []),
     harnesses ? harnesses.projectTools(projectId).catch(() => null) : null,
-    transport.listRuns().catch(() => []),
+    transport.listRuns().catch(() => null),
+    workspaces.gitStatus?.({ kind: 'session', id: sessionId }).catch(() => null),
   ]);
-  const mine = runs
+  const mine = (runs ?? [])
     .filter((run) => run.sessionId === sessionId)
     .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt));
   const linked = brief.criteriaMatrix.rows.some((row) => row.meetingItemId);
@@ -253,13 +338,61 @@ async function loadBrief(services: StudioServices, session: WorkSession): Promis
           (receipt) => receipt.targetSessionId === sessionId,
         )
       : [];
+  const active = !runs || mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
+  let application: Loaded['application'] = null;
+  if (
+    !readOnly &&
+    !session.archivedAt &&
+    !active &&
+    !brief.reviewComparison &&
+    brief.headTree !== brief.baseTree
+  ) {
+    const plan = await workspaces.wholeCopyPlan?.(sessionId).catch(() => null);
+    if (plan?.copyTree === brief.headTree && plan.files.length) {
+      if (
+        plan.files.every((file) => file.outcome !== 'conflict') &&
+        plan.files.some((file) => file.outcome === 'apply')
+      )
+        application = 'applyReady';
+      else if (plan.files.every((file) => file.outcome === 'skip')) {
+        const latest = (await workspaces.integrations?.(sessionId).catch(() => null))?.[0];
+        if (latest?.state === 'applied') {
+          const [receipt, revert] = await Promise.all([
+            workspaces.runIntegration?.(sessionId, latest.integrationId).catch(() => null),
+            workspaces
+              .runIntegrationRevert?.(sessionId, latest.integrationId)
+              .catch(() => undefined),
+          ]);
+          const matches =
+            receipt?.state === 'applied' &&
+            revert === null &&
+            receipt.approval.copyTree === plan.copyTree &&
+            receipt.approval.sourceIdentity === plan.sourceIdentity &&
+            receipt.approval.original.identity === plan.original.identity;
+          if (
+            matches &&
+            receipt.files.every((file) => plan.files.some((current) => current.path === file.path))
+          )
+            application = 'applied';
+        }
+      }
+    }
+  }
   return {
     brief,
     reports: new Map(reports.map((report) => [report.verificationId, report])),
     meetings,
     scenarios: tools?.visualScenarios ?? [],
-    files: changes && !changes.unavailable ? changes.files : [],
-    active: mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status)),
+    files:
+      changes &&
+      !changes.unavailable &&
+      changes.from === brief.baseTree &&
+      changes.to === brief.headTree
+        ? changes.files
+        : null,
+    active,
+    application,
+    workingHead: git?.head.oid ?? null,
     order: mine.map((run) => run.runId),
     latest: mine.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
   };
@@ -292,7 +425,7 @@ export function ProofBriefPanel({
     setSeen(shown);
   }
   const read = useReading(session.sessionId, `${copyChanged ?? ''}\n${tick}`, () =>
-    loadBrief(services, session),
+    loadBrief(services, session, readOnly),
   );
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const anchor = useBriefAnchor(session.sessionId);
@@ -300,7 +433,11 @@ export function ProofBriefPanel({
   const workspaces = services.workspaces;
   const again = () => setTick((value) => value + 1);
   if (!loaded)
-    return read.state === 'failed' ? (
+    return read.state === 'failed' &&
+      read.error instanceof ApiError &&
+      read.error.code === 'TARGET_NOT_FOUND' ? (
+      <p className="m-0 p-3 text-caption text-muted-foreground">{t('targetPending')}</p>
+    ) : read.state === 'failed' ? (
       <div
         role="alert"
         className="flex flex-wrap items-center gap-2 p-3 text-body text-destructive"
@@ -338,6 +475,8 @@ export function ProofBriefPanel({
           meetings={loaded.meetings}
           scenarios={loaded.scenarios}
           files={loaded.files}
+          workingHead={loaded.workingHead}
+          application={loaded.application}
           fileLink={(path) => (
             <Link
               to="/sessions/$sessionId"

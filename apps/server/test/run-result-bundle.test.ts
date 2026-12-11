@@ -481,6 +481,14 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
     },
   });
   const checks = result.checks as { verificationId: string; match: string }[];
+  expect(result.verdict).toMatchObject({
+    runStatus: 'succeeded',
+    changedFilesCount: 1,
+    checks: { kind: 'running' },
+    usageCompleteness: 'simulated',
+    evidenceAuthority: 'simulated',
+    nextAction: 'review_changes',
+  });
   expect(checks.map((c) => [c.verificationId, c.match])).toEqual([
     ['check_first', 'run'],
     ['check_manual', 'end_tree'],

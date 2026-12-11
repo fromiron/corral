@@ -27,6 +27,7 @@ export function TraceStepLedger({
   onSelectCall: ((call: TraceCall) => void) | undefined;
 }) {
   const t = useTranslations('RunSummary');
+  const verdict = useTranslations('RunVerdict');
   const run = useTranslations('Run');
   const state = useTranslations('Presence.state');
   const span = useSpanText();
@@ -53,7 +54,7 @@ export function TraceStepLedger({
   return (
     <section aria-labelledby={heading} data-testid="trace-ledger" className="min-w-0">
       <h3 id={heading} className="trace-section-heading">
-        {t('steps')}{' '}
+        {verdict('runSteps')}{' '}
         <span className="font-normal tabular-nums text-muted-foreground">{trace.steps.length}</span>
       </h3>
       <ul>
