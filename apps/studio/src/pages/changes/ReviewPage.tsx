@@ -499,6 +499,13 @@ export function ReviewContent({
           to="trace"
         />
       ) : null}
+      {search.compare ? (
+        <InspectionReturn
+          target={inspectionTarget('review', session.sessionId)}
+          to="comparison"
+          compare={search.compare}
+        />
+      ) : null}
       <Select
         variant="chip"
         label={t('scope')}

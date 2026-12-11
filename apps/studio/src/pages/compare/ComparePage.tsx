@@ -1,15 +1,17 @@
 import {
+  type CompareReturnEnvelope,
   type ComparisonExternalAgent,
   type CorralDefinition,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunSummary, RuntimeSnapshot } from '@corral/core';
-import { checkLinesOf, externalAttemptModel } from '@corral/react';
+import { checkLinesOf, comparisonSlots, externalAttemptModel } from '@corral/react';
 import {
   Button,
   type ComparedRun,
   type ComparedRunEvidence,
+  type ComparisonView,
   EmptyState,
   focusRing,
   fontWeights,
@@ -27,13 +29,14 @@ import { useServices } from '../../services.tsx';
 import { attemptMemberModel } from '../../workbench/attemptMemberModel.ts';
 import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
 import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
+import { type ReviewSearch, reviewSessionSearch } from '../../workbench/panels/routes.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
 import {
   comparedView,
-  inspectionLinkState,
+  compareInspectionLink,
+  comparisonDestination,
+  comparisonSource,
   inspectionTarget,
-  rememberInspection,
-  restoreInspection,
 } from '../../workbench/traceInspection.ts';
 import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
 
@@ -113,18 +116,21 @@ export function ComparePage() {
   const t = useTranslations('Compare');
   const identityText = useTranslations('RunIdentity');
   const search = compareRoute.useSearch();
+  const navigate = compareRoute.useNavigate();
   const { group, projectId } = compareRoute.useLoaderData();
-  const groupMissing = (search.group !== undefined || search.session !== undefined) && !group;
+  const groupMissing =
+    (search.group !== undefined || (search.session !== undefined && !search.runs)) && !group;
   const ids = group
     ? group.members.flatMap(({ runId }) => runId ?? [])
     : comparisonRunIds(search.runs);
   const asked = ids.join(',');
+  const viewKey = JSON.stringify([search.session, search.group, asked, search.compare]);
   const [preferences, setPreferences] = useState(() => ({
-    for: asked,
-    view: comparedView() ?? { picked: [], diff: false },
+    for: viewKey,
+    view: comparedView(search.compare),
   }));
-  if (preferences.for !== asked)
-    setPreferences({ for: asked, view: comparedView() ?? { picked: [], diff: false } });
+  if (preferences.for !== viewKey)
+    setPreferences({ for: viewKey, view: comparedView(search.compare) });
   const ts = useTranslations('ReviewScope');
   const ta = useTranslations('Attempts');
   const { transport, repository, workspaces } = useServices();
@@ -266,6 +272,34 @@ export function ComparePage() {
       ? (read.runs.find((item) => item.projection.runId === run.projection.runId) ?? null)
       : null;
   const sessionOf = (run: ComparedRun) => readOf(run)?.sessionId ?? null;
+  const envelopeFor = (view: ComparisonView): CompareReturnEnvelope => ({
+    ...(search.session ? { originSessionId: search.session } : {}),
+    ...(search.group ? { groupId: search.group } : { sourceRunIds: ids }),
+    pickedRunIds:
+      read.state === 'ready'
+        ? comparisonSlots(read.runs, view.picked).map((run) => run.projection.runId)
+        : [...view.picked],
+    diffMode: view.diff,
+    filterQuery: view.table?.query ?? '',
+  });
+  const compare = envelopeFor(preferences.view);
+  const reviewLink = (sessionId: string, range: ReviewSearch) => ({
+    to: '/sessions/$sessionId' as const,
+    params: { sessionId },
+    search: reviewSessionSearch({ ...range, compare }),
+    ...compareInspectionLink(
+      inspectionTarget('review', sessionId),
+      inspectionTarget(
+        'review',
+        sessionId,
+        range.scope ?? '',
+        range.runId ?? '',
+        range.otherRunId ?? '',
+        range.file ?? '',
+      ),
+      compare,
+    ),
+  });
   const fileCompare = (first: ComparedRun, second: ComparedRun) => {
     const [a, b] = [readOf(first), readOf(second)];
     if (!a?.sessionId || !b?.sessionId) return null;
@@ -281,9 +315,11 @@ export function ComparePage() {
       </span>
     ) : (
       <Link
-        to="/sessions/$sessionId/review"
-        params={{ sessionId: a.sessionId }}
-        search={{ scope: 'runs', runId: a.projection.runId, otherRunId: b.projection.runId }}
+        {...reviewLink(a.sessionId, {
+          scope: 'runs',
+          runId: a.projection.runId,
+          otherRunId: b.projection.runId,
+        })}
         className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
       >
         {ta('compareFiles')}
@@ -299,10 +335,19 @@ export function ComparePage() {
 
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 sm:p-6">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('heading')}
         </h2>
+        {search.session ? (
+          <Link
+            to="/sessions/$sessionId"
+            params={{ sessionId: search.session }}
+            className="text-caption underline"
+          >
+            {ta('backToConversation')}
+          </Link>
+        ) : null}
         <Link {...home} className="text-caption underline">
           {t(projectId ? 'back' : 'chooseProject')}
         </Link>
@@ -350,7 +395,22 @@ export function ComparePage() {
           ) : null}
           <RunComparison
             view={preferences.view}
-            onViewChange={(view) => setPreferences({ for: asked, view })}
+            onViewChange={(view) => {
+              setPreferences({ for: viewKey, view });
+              const next = envelopeFor(view);
+              void navigate({
+                search: comparisonDestination(next),
+                replace: true,
+                resetScroll: false,
+                state: (previous) => ({
+                  ...previous,
+                  corralComparisonOpen: {
+                    source: comparisonSource(next),
+                    ids: view.table?.open ?? [],
+                  },
+                }),
+              });
+            }}
             members={group?.members.map((member) => {
               const model = attemptMemberModel(member, profiles);
               return {
@@ -368,9 +428,7 @@ export function ComparePage() {
               const sessionId = sessionOf(run);
               return sessionId ? (
                 <Link
-                  to="/sessions/$sessionId/review"
-                  params={{ sessionId }}
-                  search={{ scope: 'run', runId: run.projection.runId, file }}
+                  {...reviewLink(sessionId, { scope: 'run', runId: run.projection.runId, file })}
                 />
               ) : undefined;
             }}
@@ -388,20 +446,9 @@ export function ComparePage() {
                 <Link
                   to="/sessions/$sessionId"
                   params={{ sessionId }}
-                  search={{ panel: 'run', run: runId, trace: true }}
-                  state={inspectionLinkState}
+                  search={{ panel: 'run', run: runId, trace: true, compare }}
+                  {...compareInspectionLink(target, target, compare)}
                   className="underline"
-                  ref={(el) => restoreInspection(target, el)}
-                  onClick={(event) => {
-                    if (
-                      event.button === 0 &&
-                      !event.ctrlKey &&
-                      !event.metaKey &&
-                      !event.shiftKey &&
-                      !event.altKey
-                    )
-                      rememberInspection(target, target, event.currentTarget, preferences.view);
-                  }}
                 >
                   {name}
                 </Link>
@@ -411,9 +458,7 @@ export function ComparePage() {
               const sessionId = sessionOf(run);
               return sessionId ? (
                 <Link
-                  to="/sessions/$sessionId/review"
-                  params={{ sessionId }}
-                  search={{ scope: 'run', runId: run.projection.runId }}
+                  {...reviewLink(sessionId, { scope: 'run', runId: run.projection.runId })}
                   className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
                 >
                   {t('viewChanges')}

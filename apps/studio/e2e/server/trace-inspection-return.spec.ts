@@ -91,7 +91,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   };
   const compareOffset = await candidate.evaluate(offset);
   await candidate.press('Enter');
-  const backCompare = page.getByRole('button', { name: 'Back to comparison', exact: true });
+  const backCompare = page.getByRole('link', { name: 'Back to comparison', exact: true });
   await expect(backCompare).toBeVisible();
   await expect(page.getByTestId('trace-context')).toBeVisible();
   const step = page.locator(`[data-step-entry="${recorded.executionId}"]`);
@@ -180,9 +180,52 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   expect(await candidate.evaluate(offset)).toBe(compareOffset);
   await candidate.click();
   await expect(backCompare).toBeVisible();
+  await page.reload();
+  await expect(backCompare).toBeVisible();
   await page.goBack();
   await expect(candidate).toBeFocused();
+  const firstChanges = page.locator(`[data-part="changes"][data-run="${first.runId}"]`);
+  for (const [scope, link] of [
+    ['runs', page.getByRole('link', { name: 'Compare files', exact: true })],
+    ['run', firstChanges.getByRole('link', { name: 'View changes', exact: true })],
+    ['run', firstChanges.getByRole('link', { name: /notes\/writer\.md/ })],
+  ] as const) {
+    await link.focus();
+    await link.press('Enter');
+    await expect(page).toHaveURL(new RegExp(`scope=${scope}(?:&|$)`));
+    const target = new URL(page.url());
+    expect(target.searchParams.get('runId')).toBe(first.runId);
+    expect(target.searchParams.get('otherRunId')).toBe(scope === 'runs' ? second.runId : null);
+    const read = page.waitForResponse((response) => {
+      const request = new URL(response.url());
+      return (
+        request.pathname.endsWith(`/sessions/${first.sessionId}/changes`) &&
+        request.searchParams.get('scope') === scope &&
+        request.searchParams.get('runId') === first.runId &&
+        request.searchParams.get('otherRunId') === target.searchParams.get('otherRunId')
+      );
+    });
+    await page.reload();
+    expect((await read).ok()).toBe(true);
+    await expect(page.getByRole('link', { name: 'Back to comparison', exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Back to comparison', exact: true }).press('Enter');
+    await expect(filter).toHaveValue('model-a');
+    await expect(box(first.runId)).toBeChecked();
+    await expect(box(second.runId)).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Side by side', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(new URL(page.url()).searchParams.get('runs')).toBe(
+      runs.map(({ runId }) => runId).join(','),
+    );
+  }
   await page.goto(`${url}/sessions/${first.sessionId}?panel=run&run=${first.runId}&trace=true`);
   await expect(page.getByTestId('trace-context')).toBeVisible();
   await expect(backCompare).toHaveCount(0);
+  await page.goto(`${compareUrl}&session=${first.sessionId}`);
+  const origin = page.getByRole('link', { name: 'Back to the starting conversation' });
+  await expect(origin).toHaveAttribute('href', `/sessions/${first.sessionId}`);
+  await origin.press('Enter');
+  await expect(page).toHaveURL(new RegExp(`/sessions/${first.sessionId}$`));
 });

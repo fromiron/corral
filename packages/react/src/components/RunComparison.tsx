@@ -17,6 +17,7 @@ import {
   type CheckVerdict,
   type CompareKey,
   compareRuns,
+  comparisonSlots,
   definitionDifferences,
   externalAttemptUsage,
   forkShape,
@@ -157,8 +158,8 @@ export function RunComparison({
   const current = view ?? local;
   const { picked, diff } = current;
   const changeView = onViewChange ?? setLocal;
-  const chosen = runs.filter((run) => picked.includes(run.projection.runId));
-  const [first, second] = runs.length === 2 ? runs : chosen.length === 2 ? chosen : [];
+  const chosen = comparisonSlots(runs, picked);
+  const [first, second] = chosen;
   const paired = (run: ComparedRun) => !!first && !!second && (run === first || run === second);
   const requests = runs.map((run) => run.request?.trim() || null);
   const request = sameValue(requests) ? requests[0] : null;
@@ -220,10 +221,25 @@ export function RunComparison({
         ];
       })
     : started;
-  const named = (run: ComparedRun): ComparedRun =>
-    first?.model && second?.model && first.model !== second.model
-      ? { ...run, name: [run.name, run.model].filter(Boolean).join(' · ') }
-      : run;
+  const labels = new Map(
+    attempts.map((attempt, i) => {
+      const slot = chosen.findIndex((run) => run.projection.runId === attempt.runId);
+      const role = slot === 0 ? ta('baselineA') : slot === 1 ? ta('comparisonB') : null;
+      const label = [
+        role,
+        ta('ordinal', { number: i + 1 }),
+        attempt.model,
+        attempt.name !== attempt.model ? attempt.name : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return [attempt.id, label] as const;
+    }),
+  );
+  const named = (run: ComparedRun): ComparedRun => ({
+    ...run,
+    name: labels.get(run.projection.runId) ?? run.name,
+  });
   const original = (run: ComparedRun) =>
     runs.find((item) => item.projection.runId === run.projection.runId) ?? run;
 
@@ -243,18 +259,22 @@ export function RunComparison({
         ) : null}
         <AttemptsTable
           attempts={attempts}
+          labels={labels}
           view={current.table}
           onViewChange={(table) => changeView({ ...current, table })}
           label={ta('heading', { count: attempts.length })}
           {...(runs.length > 2
             ? {
                 selected: picked,
-                onSelect: (id: string) =>
+                onSelect: (id: string, slot?: 0 | 1) =>
                   changeView({
                     ...current,
-                    picked: picked.includes(id)
-                      ? picked.filter((item) => item !== id)
-                      : [...picked, id].slice(-2),
+                    picked:
+                      slot !== undefined
+                        ? picked.map((value, index) => (index === slot ? id : value))
+                        : picked.includes(id)
+                          ? picked.filter((item) => item !== id)
+                          : [...picked, id],
                     diff: false,
                   }),
               }
@@ -320,21 +340,23 @@ function RunPair({
   const rerunOf = (run: ComparedRun) =>
     run.projection.branchedFrom?.artifactVersionId === null ? run.projection.branchedFrom : null;
   const originOf = (run: ComparedRun) => run.projection.forkedFrom?.runId ?? rerunOf(run)?.runId;
-  const reversed = originOf(a) === b.projection.runId;
-  const [left, right] = reversed ? [b, a] : [a, b];
+  const [left, right] = [a, b];
   const runs = [left, right] as const;
-  const forked = right.projection.forkedFrom?.runId === left.projection.runId;
-  const rerun = !forked && rerunOf(right)?.runId === left.projection.runId ? rerunOf(right) : null;
+  const [original, next] = originOf(a) === b.projection.runId ? [b, a] : [a, b];
+  const forked = next.projection.forkedFrom?.runId === original.projection.runId;
+  const rerun =
+    !forked && rerunOf(next)?.runId === original.projection.runId ? rerunOf(next) : null;
   const derived = forked || !!rerun;
-  const shape = forked && right.definition ? forkShape(right.projection, right.definition) : null;
+  const shape = forked && next.definition ? forkShape(next.projection, next.definition) : null;
   const differences =
-    forked && left.definition && right.definition
-      ? definitionDifferences(left.definition, right.definition)
+    forked && original.definition && next.definition
+      ? definitionDifferences(original.definition, next.definition)
       : null;
-  const stepName = (nodeId: string) => agentName(right.definition, nodeId, ta('advisor'));
+  const stepName = (nodeId: string) => agentName(next.definition, nodeId, ta('advisor'));
   const nameOf = (run: ComparedRun) => run.name ?? t('unnamedRun');
-  const tagOf = (run: ComparedRun) =>
-    derived ? t(run === left ? 'role.original' : forked ? 'role.fork' : 'role.again') : nameOf(run);
+  const lineage = (run: ComparedRun) =>
+    t(run === original ? 'role.original' : forked ? 'role.fork' : 'role.again');
+  const tagOf = (run: ComparedRun) => (derived ? `${lineage(run)} · ${nameOf(run)}` : nameOf(run));
   const sharedRequest =
     !requestShown && left.request && left.request === right.request ? left.request : null;
   const withEvidence = runs.some((run) => run.evidence);
@@ -534,7 +556,7 @@ function RunPair({
               data-run={run.projection.runId}
               className="flex min-w-0 flex-col gap-0.5 max-md:py-1"
             >
-              {derived ? <span className={LABEL}>{tagOf(run)}</span> : null}
+              {derived ? <span className={LABEL}>{lineage(run)}</span> : null}
               <h4
                 className="break-words text-body"
                 style={{ fontVariationSettings: fontWeights.semibold }}

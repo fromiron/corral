@@ -3959,7 +3959,7 @@ describe('a run tab beside the conversation and over it', () => {
     await act(async () => previous?.click());
     expect(routed).toHaveBeenCalledExactlyOnceWith({
       to: '/compare',
-      search: { runs: 'run_layout,run_previous' },
+      search: { session: host.sessionId, runs: 'run_layout,run_previous' },
     });
   });
 
