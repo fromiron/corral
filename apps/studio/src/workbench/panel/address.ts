@@ -34,6 +34,7 @@ export type PanelAddress =
       readonly corral?: string;
       readonly browser?: string;
       readonly trace?: true;
+      readonly followRun?: true;
     }
   | { readonly compose: true };
 
@@ -65,6 +66,7 @@ export const FRAME_PARAMS = [
   'respond',
   'compose',
   'trace',
+  'followRun',
 ] as const;
 
 export function readAddress(search: SessionSearch): AddressCase {
@@ -90,6 +92,7 @@ export function panelTarget(search: SessionSearch): PanelTarget | null {
       panel,
       ...(search.run ? { run: search.run } : {}),
       ...(search.trace ? { trace: true as const } : {}),
+      ...(search.followRun ? { followRun: true as const } : {}),
     };
   if (panel === 'terminal' && search.terminal) return { panel, terminal: search.terminal };
   if (panel === 'document' && search.file)
@@ -116,6 +119,7 @@ export function panelAddress(state: PanelState, fronts?: PanelFronts): PanelAddr
       panel: 'run',
       run: tab.runId,
       ...(state.presentation === 'maximized' ? { trace: true as const } : {}),
+      ...(state.followRun ? { followRun: true as const } : {}),
     };
   if (tab.kind === 'terminal') return { panel: 'terminal', terminal: tab.terminalId };
   if (tab.kind === 'document')

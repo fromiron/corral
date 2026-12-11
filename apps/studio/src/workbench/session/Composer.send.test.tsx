@@ -1114,7 +1114,7 @@ describe('while the run’s record is read', () => {
 });
 
 describe('a run its record says ended, before the run list does', () => {
-  it('leaves the composer idle at once: a new request through that run', async () => {
+  it('keeps a Join draft until its author explicitly sends it through the ended run as a new request', async () => {
     const f = await mount();
     await f.type('Next part');
     await act(async () =>
@@ -1127,12 +1127,49 @@ describe('a run its record says ended, before the run list does', () => {
     expect(f.keysLine()).toBeNull();
     await f.press();
     expect(f.sendCommand).not.toHaveBeenCalled();
+    expect(f.startAuto).not.toHaveBeenCalled();
+    expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(f.box().value).toBe('Next part');
+    const confirm = [...f.container.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Send as new request',
+    );
+    expect(confirm).toBeDefined();
+    await act(async () => confirm?.click());
     expect(f.startAuto).toHaveBeenCalledTimes(1);
     expect(f.startAuto.mock.calls[0]?.[0]).toMatchObject({
       brief: 'Next part',
       conversation: { throughRunId: 'run_live' },
     });
     expect(lastEntry(f.repository)).toMatchObject({ intent: 'next', state: 'started' });
+  });
+
+  it('remembers a Join draft across reopening when a different run is working', async () => {
+    const before = await mount();
+    await before.type('Continue the original run');
+    await disposals.pop()?.();
+    const replacement = { ...running, runId: 'run_replacement' };
+    const after = await mount({
+      active: replacement,
+      runState: { runId: replacement.runId, projection: projection(undefined, replacement.runId) },
+    });
+
+    expect(after.box().value).toBe('Continue the original run');
+    await after.press();
+    expect(after.sendCommand).not.toHaveBeenCalled();
+    expect(after.startAuto).not.toHaveBeenCalled();
+    expect(after.repository.addSessionEntry).not.toHaveBeenCalled();
+    expect(after.container.textContent).toContain('Send as new request');
+  });
+
+  it('still joins by Enter if the draft was begun before a run started', async () => {
+    const f = await mount({ active: null });
+    await f.type('Continue now');
+    await f.render(running);
+    await f.press();
+    expect(f.sendCommand.mock.calls.at(-1)?.[0]).toMatchObject({
+      runId: running.runId,
+      payload: { targetExecutionId: 'exec_writer', delivery: 'next_request' },
+    });
   });
 });
 

@@ -313,6 +313,7 @@ function useGlobalCommands(showHelp: () => void, projectId?: string) {
   const navigation = useSettingsNavigation();
   const t = useTranslations('Commands');
   const th = useTranslations('Harness');
+  const panels = useTranslations('Docking');
   const navigate = useNavigate();
   const { transport, runFor, sessionFor } = useServices();
   const location = useRouterState({ select: (state) => state.location });
@@ -363,6 +364,16 @@ function useGlobalCommands(showHelp: () => void, projectId?: string) {
           newConversationTarget(location.pathname === '/compare' ? projectId : currentProject()),
         ),
     },
+    ...(sessionId
+      ? []
+      : [
+          {
+            id: 'go:run',
+            title: t('openPanel', { panel: panels('run') }),
+            group: t('groups.runs'),
+            run: () => navigate({ to: '/run' }),
+          } satisfies AppCommand,
+        ]),
     {
       id: 'go:settings',
       title: t('settings'),

@@ -20,6 +20,7 @@ export interface PanelMemory {
   readonly tabs: readonly PanelTab[];
   readonly selected: TabKey | null;
   readonly open: boolean;
+  readonly followRun?: true;
 }
 
 /** The part of Web Storage the panel uses. */
@@ -36,6 +37,7 @@ export function rememberedPanel(state: PanelState): PanelMemory {
     tabs: state.tabs.map(tabOf),
     selected: state.selected,
     open: state.presentation !== 'closed',
+    ...(state.followRun ? { followRun: true as const } : {}),
   };
 }
 
@@ -46,6 +48,7 @@ export function serializePanelMemory(memory: PanelMemory): string {
     tabs: memory.tabs.map(entryOf),
     selected: memory.selected,
     open: memory.open,
+    ...(memory.followRun ? { followRun: true } : {}),
   });
 }
 
@@ -77,7 +80,12 @@ export function parsePanelMemory(raw: string | null | undefined): PanelMemory | 
       : first
         ? tabKey(first)
         : null;
-  return { tabs, selected, open: record.open };
+  return {
+    tabs,
+    selected,
+    open: record.open,
+    ...(record.followRun === true && selected?.startsWith('run:') ? { followRun: true } : {}),
+  };
 }
 
 /**

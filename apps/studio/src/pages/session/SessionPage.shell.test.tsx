@@ -1523,7 +1523,7 @@ it('진행 중인 실행의 탭이 열려 있다 → 그 탭의 아이콘 자리
   expect(tab?.getAttribute('aria-description')).toBe(messages.Presence.state.working);
 });
 
-it('세션 패널이 넓힘이고 지난 실행 #1의 탭이 선택돼 있으며 실행 #2가 진행 중이다 → 실행 #2의 탭이 탭 줄에 있으면 "현재 실행 보기" 줄이 없고, 그 탭을 닫으면 그 줄이 선다', async () => {
+it('offers the current run in Trace whether or not it already has a tab', async () => {
   const world = await createShellWorld();
   const first = await world.startRun();
   await world.releaseReplies();
@@ -1544,7 +1544,7 @@ it('세션 패널이 넓힘이고 지난 실행 #1의 탭이 선택돼 있으며
   await until(() => presentation() === 'maximized');
   await until(() => Boolean(runHeader()));
   const line = () => side()?.querySelector('[data-testid="run-active-elsewhere"]') ?? null;
-  expect(line()).toBeNull();
+  expect(line()?.textContent).toContain('View current run #2');
 
   const closeSecond = [
     ...(side()?.querySelectorAll<HTMLElement>('[data-slot="tabs-closable-close"]') ?? []),
@@ -1552,7 +1552,7 @@ it('세션 패널이 넓힘이고 지난 실행 #1의 탭이 선택돼 있으며
   await press(closeSecond);
   await until(() => Boolean(line()));
   expect(tabNames()).toEqual([W.runNumber(1)]);
-  expect(line()).not.toBeNull();
+  expect(line()?.textContent).toContain('View current run #2');
 });
 
 it('변경이 있는 실행의 대화에서 활동 바의 변경 칩으로 패널을 연다 → 변경 탭이 보이는 동안 칩은 없다 → 패널을 닫으면 포커스는 패널 여닫기 버튼으로 간다', async () => {
@@ -1731,6 +1731,37 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   expect(
     side()?.querySelector('[data-testid="run-summary-tab"]')?.getAttribute('aria-selected'),
   ).toBe('true');
+});
+
+it('follows the next run in Trace, then keeps a run explicitly picked from its tabs', async () => {
+  const { world, runId: first } = await quietRun();
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  const trace = () =>
+    buttons(messages.SessionPanel.trace, document.querySelector('[data-session-workspace]'))[0];
+  await until(() => Boolean(trace()));
+  await press(trace());
+  expect(search(shell)).toMatchObject({ run: first, trace: true });
+
+  await world.releaseReplies();
+  await world.runReaches(first, ['succeeded']);
+  const second = await world.startRun();
+  await world.working(second, 1);
+  await until(() => search(shell).run === second);
+  expect(search(shell)).toMatchObject({ run: second, trace: true });
+  expect(selectedName()).toBe(W.runNumber(2));
+
+  await press(tabNamed(W.runNumber(1)));
+  await world.releaseReplies();
+  await world.runReaches(second, ['succeeded']);
+  const third = await world.startRun();
+  await world.working(third, 1);
+  const current = () => buttons('View current run #3').find(operable);
+  await until(() => Boolean(current()));
+  expect(search(shell)).toMatchObject({ run: first, trace: true });
+  expect(selectedName()).toBe(W.runNumber(1));
+  await press(current());
+  await until(() => selectedName() === W.runNumber(3));
+  expect(search(shell)).toMatchObject({ run: third, trace: true });
 });
 
 it('실행 #1 탭이 선택돼 있고 실행 #2가 진행 중이다 → 실행 #2가 끝나고 실행 #3이 시작한다 → 탭이 열리거나 닫히지 않고 선택도 패널의 상태도 바뀌지 않는다', async () => {
@@ -3052,6 +3083,15 @@ it('실행이 없는 대화에서 파일 탭이 선택돼 있고 포커스가 �
 
   expect(selectedName()).toBe(W.files);
   expect(document.activeElement).toBe(composerInput());
+});
+
+it('explains how to start the first run when /run has no run to open', async () => {
+  const world = await createShellWorld();
+  await open(world, '/run');
+  const empty = () => document.querySelector('[data-testid="no-runs"]');
+  await until(() => Boolean(empty()));
+  expect(empty()?.textContent).toContain('No runs yet');
+  expect(empty()?.querySelector('a')?.textContent).toContain('New conversation');
 });
 
 it('대화가 둘이고 포커스가 초안을 쓰던 입력란에 있다 → 다음 대화 단축키를 누른다 → 다른 대화가 열리고 포커스는 그 입력란에 있다 → 다시 누른다 → 처음 대화로 돌아오고 초안은 그대로다', async () => {

@@ -73,6 +73,10 @@ export function RunTimePoint({
         <span data-testid="run-time-point-at">{t('timePoint.at', { seq: atSeq, total })}</span>
         {elapsed ? <span className="text-muted-foreground">· {elapsed}</span> : null}
       </span>
+      <span className="text-muted-foreground">{t('timePoint.readOnly')}</span>
+      {history.status === 'ready' && total === 0 ? (
+        <span className="text-muted-foreground">{t('timePoint.noEvents')}</span>
+      ) : null}
       {history.status === 'loading' ? (
         <span role="status" className="text-muted-foreground">
           {t('timePoint.loading', { seq: history.projection.lastSeq })}
@@ -95,7 +99,7 @@ export function RunTimePoint({
         <Button
           variant="ghost"
           size="icon-compact"
-          ref={playRef}
+          ref={canPlay ? playRef : undefined}
           aria-label={t(playback ? 'timePoint.pause' : 'timePoint.play')}
           title={t(playback ? 'timePoint.pause' : 'timePoint.play')}
           disabled={!playback && !canPlay}
@@ -116,6 +120,7 @@ export function RunTimePoint({
         <Button
           variant="secondary"
           size="compact"
+          ref={!canPlay ? playRef : undefined}
           onClick={() => {
             setPlayback(null);
             onLive();

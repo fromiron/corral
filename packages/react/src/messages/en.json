@@ -3294,6 +3294,8 @@
   },
   "Composer": {
     "branchInputsUnavailable": "Some inputs are unavailable.",
+    "joinTargetChanged": "The run you were joining is no longer the current run.",
+    "sendJoinAsNew": "Send as new request",
     "advisor": {
       "name": "Outrider",
       "on": "On · {model}",
@@ -5903,7 +5905,11 @@
     "workspace": "Workspace",
     "chat": "Chat",
     "trace": "Trace",
-    "openTrace": "Open trace"
+    "openTrace": "Open trace",
+    "viewingRun": "Viewing run #{number, number}",
+    "viewCurrentRun": "View current run #{number, number}",
+    "noRuns": "No runs yet",
+    "writeRequest": "Write a request"
   },
   "Context": {
     "previewSource": "Preview capture",
@@ -7155,6 +7161,8 @@
     },
     "timePoint": {
       "label": "A past step of this run",
+      "readOnly": "Read-only",
+      "noEvents": "No events were recorded",
       "at": "Event {seq, number} of {total, number}",
       "loading": "Reading the record: event {seq, number} so far",
       "gap": "Part of the record is missing. Showing the run up to event {seq, number}.",
