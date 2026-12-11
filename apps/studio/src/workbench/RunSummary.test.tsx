@@ -153,28 +153,30 @@ function show(
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  act(() =>
-    root.render(
-      <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <RunSummary
-          projection={over.projection ?? projection()}
-          events={over.events ?? events}
-          definition={linearCorral(['lead', 'writer'])}
-          compact={over.compact ?? false}
-          replayAt={over.replayAt}
-          onSelectExecution={onSelectExecution}
-          onSelectCall={onSelectCall}
-          onOpenUsage={() => {}}
-        />
-      </IntlProvider>,
-    ),
-  );
+  const render = (current = over.projection ?? projection()) =>
+    act(() =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <RunSummary
+            projection={current}
+            events={over.events ?? events}
+            definition={linearCorral(['lead', 'writer'])}
+            compact={over.compact ?? false}
+            replayAt={over.replayAt}
+            onSelectExecution={onSelectExecution}
+            onSelectCall={onSelectCall}
+            onOpenUsage={() => {}}
+          />
+        </IntlProvider>,
+      ),
+    );
+  render();
   roots.push(() => {
     root.unmount();
     container.remove();
   });
   const step = (id: string) => container.querySelector<HTMLElement>(`[data-trace-step="${id}"]`);
-  return { container, step, onSelectExecution, onSelectCall };
+  return { container, step, onSelectExecution, onSelectCall, render };
 }
 
 it('lists each execution under the one that delegated it, a failed one with its recorded reason', () => {
@@ -436,5 +438,23 @@ it.each(['paused', 'awaiting_user', 'succeeded', 'replay'])(
     });
     expect(container.querySelector('[data-trace-now], [data-trace-active]')).toBeNull();
     expect(container.querySelector('[data-trace-span]')).not.toBeNull();
+  },
+);
+
+it.each([true, false])(
+  'returns only the departing motion control’s own focus at run completion: %s',
+  async (onControl) => {
+    const { container, step, render } = show({ projection: projection({ status: 'running' }) });
+    const control = container.querySelector<HTMLButtonElement>('[data-trace-motion-control]');
+    const other = step('lead')?.querySelector<HTMLButtonElement>('button[aria-pressed]');
+    (onControl ? control : other)?.focus();
+    expect(document.activeElement).toBe(onControl ? control : other);
+    await act(async () => {
+      render(projection({ status: 'succeeded' }));
+    });
+    expect(container.querySelector('[data-trace-motion-control]')).toBeNull();
+    expect(document.activeElement).toBe(
+      onControl ? container.querySelector('[data-testid="trace-steps"] h3') : other,
+    );
   },
 );

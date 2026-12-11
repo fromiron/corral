@@ -25,6 +25,7 @@ import {
   CardTitle,
   cn,
   EmptyView,
+  focusRing,
   fontWeights,
   Meter,
   PresenceLabel,
@@ -33,7 +34,7 @@ import {
   useSize,
 } from '@corral/react/components';
 import { ChevronRight, Pause, Play } from '@corral/react/icons';
-import { type CSSProperties, type ReactNode, useId, useMemo, useState } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
 import { TraceProviderUsage } from './TraceProviderUsage.tsx';
@@ -227,6 +228,21 @@ function TraceSteps({
   const spanText = useSpanText();
   const { control, controlHeight } = useSize();
   const headingId = useId();
+  const transferMotionFocus = useCallback(
+    (control: HTMLButtonElement | null) => {
+      if (!control) return;
+      return () => {
+        const doc = control.ownerDocument;
+        if (doc.activeElement !== control) return;
+        const heading = doc.getElementById(headingId);
+        queueMicrotask(() => {
+          if (!control.isConnected && heading?.isConnected && doc.activeElement === doc.body)
+            heading.focus({ preventScroll: true });
+        });
+      };
+    },
+    [headingId],
+  );
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const reduced = useTraceReducedMotion();
   const [pausedAt, setPausedAt] = useState<number | null>(null);
@@ -308,7 +324,7 @@ function TraceSteps({
     >
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 id={headingId}>
+          <h3 id={headingId} tabIndex={-1} className={cn('w-fit rounded-sm', focusRing)}>
             <CardTitle>{t('steps')}</CardTitle>
           </h3>
           {critical ? (
@@ -331,6 +347,7 @@ function TraceSteps({
                 size="icon-compact"
                 aria-label={t(pausedAt === null ? 'motionPause' : 'motionResume')}
                 title={t(pausedAt === null ? 'motionPause' : 'motionResume')}
+                ref={transferMotionFocus}
                 data-trace-motion-control=""
                 onClick={() => setPausedAt(pausedAt === null ? now : null)}
               >
