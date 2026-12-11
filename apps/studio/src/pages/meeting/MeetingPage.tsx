@@ -386,7 +386,7 @@ export function MeetingPage({
               { count: budget.limit },
             )}
           </span>
-          <Button variant="ghost" size="compact" onClick={() => openBoard()}>
+          <Button variant="ghost" onClick={() => openBoard()}>
             <Presentation />
             {t('budgetBoard')}
           </Button>
