@@ -72,6 +72,8 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   assert(recorded);
   const compareUrl = `${url}/compare?runs=${runs.map(({ runId }) => runId).join(',')}`;
   await page.goto(compareUrl);
+  const filter = page.getByRole('searchbox', { name: 'Find an attempt' });
+  await filter.fill('model-a');
   await page.getByRole('button', { name: 'model-a 3 repeats' }).click();
   const box = (runId: string) => page.locator(`[data-attempt="${runId}"]`).getByRole('checkbox');
   await box(first.runId).click();
@@ -118,6 +120,14 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   await expect(backTrace).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`toolCallId=${recorded.toolCallId}`));
   await expect(page.getByTestId('file-diff')).toContainText('notes/writer.md');
+  const addedLine = page
+    .getByTestId('file-diff')
+    .locator('[data-line-type="change-addition"]')
+    .first();
+  await expect(addedLine).toBeVisible();
+  await expect(page.getByTestId('file-diff').getByRole('code')).toContainText(
+    'writer (writer) turn 2',
+  );
   const full = testInfo.outputPath('existing-call-review.png');
   await page.screenshot({ path: full });
   await testInfo.attach('existing-call-review', {
@@ -133,6 +143,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   expect(new URL(page.url()).searchParams.get('runs')).toBe(
     runs.map(({ runId }) => runId).join(','),
   );
+  await expect(filter).toHaveValue('model-a');
   await expect(box(first.runId)).toBeChecked();
   await expect(box(second.runId)).toBeChecked();
   await expect(page.getByRole('button', { name: 'Side by side', exact: true })).toHaveAttribute(
