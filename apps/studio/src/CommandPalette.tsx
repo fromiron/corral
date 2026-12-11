@@ -45,6 +45,7 @@ import {
   useRegisteredCommands,
 } from './commandRegistry.ts';
 import { rankCommands } from './commands.ts';
+import { newConversationTarget } from './compareEntry.ts';
 import { desktop } from './desktop.tsx';
 import { currentProject, projectName } from './projects.ts';
 import { useServices } from './services.tsx';
@@ -211,7 +212,7 @@ export function CommandLayer({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [palette, help, open, close]);
-  useGlobalCommands(() => open('help'));
+  useGlobalCommands(() => open('help'), projectId);
   useEffect(() => {
     const sync = () => {
       const field = document.activeElement as HTMLElement | null;
@@ -308,7 +309,7 @@ export function CommandLayer({
 }
 
 /** Commands that work everywhere in Studio: new session, the sidebar, settings, history. */
-function useGlobalCommands(showHelp: () => void) {
+function useGlobalCommands(showHelp: () => void, projectId?: string) {
   const navigation = useSettingsNavigation();
   const t = useTranslations('Commands');
   const th = useTranslations('Harness');
@@ -345,22 +346,22 @@ function useGlobalCommands(showHelp: () => void) {
     'extensions',
     harnessCommands(events, th('extensionNotice'), th('startupOnly')),
   );
+  const choosingProject = location.pathname === '/compare' && !projectId;
+  const ts = useTranslations('Shell');
   const go = t('groups.go');
   const sectionLabel = useSettingsSectionLabel();
   useRegisterCommands('global', [
     {
       id: 'session:new',
-      title: t('newSession'),
+      title: choosingProject ? ts('chooseConversationProject') : t('newSession'),
       group: t('groups.session'),
       slash: 'new',
       shortcutId: 'session.new',
       shortcut: shortcutLabel('session.new'),
       run: () =>
-        navigate({
-          to: '/projects/$projectId',
-          params: { projectId: currentProject() },
-          search: { newSession: true },
-        }),
+        navigate(
+          newConversationTarget(location.pathname === '/compare' ? projectId : currentProject()),
+        ),
     },
     {
       id: 'go:settings',

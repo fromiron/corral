@@ -502,7 +502,7 @@ it('draws one attempt group row, a row per model, where a three-model send was m
     [...shown.querySelectorAll('a')]
       .find((link) => link.textContent === messages.Attempts.open)
       ?.getAttribute('href'),
-  ).toBe('/compare?runs=run_a%2Crun_b');
+  ).toBe('/compare?session=session_meta&group=multi_model%3Acmd_compare');
 });
 
 it('keeps the ACP side apart from repeats of its fallback Pi profile in the parent conversation', async () => {

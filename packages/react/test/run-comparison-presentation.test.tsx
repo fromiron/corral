@@ -69,6 +69,7 @@ it('tells a released result from no result, and offers no difference without bot
           {
             projection: projectionWith({
               runId: 'run_released',
+              status: 'succeeded',
               startedAt: '2026-10-30T01:00:00Z',
             }),
             name: 'Original',
@@ -76,7 +77,11 @@ it('tells a released result from no result, and offers no difference without bot
             released: true,
           },
           {
-            projection: projectionWith({ runId: 'run_none', startedAt: '2026-10-30T02:00:00Z' }),
+            projection: projectionWith({
+              runId: 'run_none',
+              status: 'failed',
+              startedAt: '2026-10-30T02:00:00Z',
+            }),
             name: 'Failed',
             output: null,
           },
@@ -96,13 +101,21 @@ it('links each run by name once, and offers its changes where its files are list
       <RunComparison
         runs={[
           {
-            projection: projectionWith({ runId: 'run_first', startedAt: '2026-10-30T01:00:00Z' }),
+            projection: projectionWith({
+              runId: 'run_first',
+              status: 'succeeded',
+              startedAt: '2026-10-30T01:00:00Z',
+            }),
             name: 'First',
             output: 'One',
             evidence: { changes: [{ path: 'a.md', status: 'added' }], checks: [] },
           },
           {
-            projection: projectionWith({ runId: 'run_second', startedAt: '2026-10-30T02:00:00Z' }),
+            projection: projectionWith({
+              runId: 'run_second',
+              status: 'succeeded',
+              startedAt: '2026-10-30T02:00:00Z',
+            }),
             name: 'Second',
             output: 'Two',
             evidence: { changes: null, checks: [] },

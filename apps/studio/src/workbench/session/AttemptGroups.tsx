@@ -5,7 +5,7 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { attemptCost, externalAttemptModel, externalAttemptUsage } from '@corral/react';
+import { attemptCost, externalAttemptUsage } from '@corral/react';
 import {
   type Attempt,
   AttemptsTable,
@@ -18,6 +18,7 @@ import { Fragment } from 'react';
 import { useTranslations } from 'use-intl';
 import { useModelPrices } from '../../prices.ts';
 import { type StudioServices, useServices } from '../../services.tsx';
+import { attemptMemberModel } from '../attemptMemberModel.ts';
 import { useModelProfiles } from '../useModels.ts';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 
@@ -91,44 +92,43 @@ export function useAttemptGroups(sessionId: string, revision: string | number): 
 export const sentFrom = (sessionId: string, { group }: GroupReading) =>
   group.origin === 'multi_model' && group.members.every((member) => member.sessionId !== sessionId);
 
-const startedRuns = (group: AttemptGroup) => group.members.flatMap((member) => member.runId ?? []);
-
-function OpenComparison({ group }: { group: AttemptGroup }) {
+function OpenComparison({ sessionId, group }: { sessionId: string; group: AttemptGroup }) {
   const t = useTranslations('Attempts');
-  const runs = startedRuns(group);
-  return runs.length > 1 ? (
+  return group.members.length > 1 ? (
     <Button
       variant="tertiary"
       size="compact"
-      render={<Link to="/compare" search={{ runs: runs.join(',') }} />}
+      render={<Link to="/compare" search={{ session: sessionId, group: group.groupId }} />}
     >
       {t('open')}
     </Button>
   ) : null;
 }
 
-export function AttemptGroupRow({ reading: { group, members } }: { reading: GroupReading }) {
+export function AttemptGroupRow({
+  sessionId,
+  reading: { group, members },
+}: {
+  sessionId: string;
+  reading: GroupReading;
+}) {
   const t = useTranslations('Attempts');
   const profiles = useModelProfiles();
   const prices = useModelPrices();
-  const modelOf = (id: string | null) => {
-    const profile = profiles?.find((item) => item.profileId === id);
-    return profile?.modelName ?? profile?.label ?? id;
-  };
   const attempts: Attempt[] = group.members.map((member, index) => {
     const read = members[index];
-    const external = member.externalAgent ? externalAttemptModel([member.externalAgent]) : null;
+    const model = attemptMemberModel(member, profiles);
     return {
       id: member.runId ?? String(member.index),
       runId: member.runId,
       name: null,
-      model: external?.name ?? modelOf(member.modelProfile),
-      modelKey: external?.key ?? member.modelProfile,
-      modelRequestsUnobserved: external !== null,
+      model: model?.name ?? null,
+      modelKey: model?.key ?? null,
+      modelRequestsUnobserved: !!member.externalAgent,
       status: read?.status ?? null,
       error: member.error?.message ?? null,
       bundle: read?.bundle ?? null,
-      usage: external
+      usage: member.externalAgent
         ? read?.projection
           ? externalAttemptUsage(read.projection)
           : null
@@ -144,7 +144,7 @@ export function AttemptGroupRow({ reading: { group, members } }: { reading: Grou
         <h3 className="text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
           {heading}
         </h3>
-        <OpenComparison group={group} />
+        <OpenComparison sessionId={sessionId} group={group} />
       </div>
       <AttemptsTable attempts={attempts} label={heading} variant="group" />
     </section>
@@ -205,6 +205,6 @@ export function AttemptGroupLink({
   return found.relation === 'sequence' ? (
     <RunChain group={found} runId={runId} />
   ) : (
-    <OpenComparison group={found} />
+    <OpenComparison sessionId={sessionId} group={found} />
   );
 }

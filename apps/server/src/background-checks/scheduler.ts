@@ -39,6 +39,7 @@ export class BackgroundChecks {
   private readonly timers: Scheduler;
   private readonly liveRuns: () => boolean;
   private readonly newId: () => string;
+  private readonly enqueuing = new Map<string, Promise<void>>();
   private draining = false;
   private again = false;
   private held = false;
@@ -63,12 +64,20 @@ export class BackgroundChecks {
   }
 
   runEnded(runId: string) {
-    setImmediate(
-      () =>
-        void this.enqueue(runId)
-          .catch(() => {})
-          .finally(() => this.kick()),
-    );
+    if (this.enqueuing.has(runId)) return;
+    const queued = new Promise<void>((resolve) => setImmediate(resolve))
+      .then(() => this.enqueue(runId))
+      .finally(() => {
+        this.enqueuing.delete(runId);
+        this.kick();
+      });
+    this.enqueuing.set(runId, queued);
+    void queued.catch(() => {});
+  }
+
+  /** A terminal result must distinguish no automatic checks from not enqueued yet. */
+  waitForQueue(runId: string) {
+    return this.enqueuing.get(runId);
   }
 
   preempt() {

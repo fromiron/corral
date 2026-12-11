@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { CreateProposal } from '@corral/contracts';
+import type { AttemptGroup, CreateProposal } from '@corral/contracts';
 import { linearCorral } from '@corral/testkit';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -12,13 +12,16 @@ import { bundleCheck, resultBundle } from '../../workbench/runResult.fixture.ts'
 import { ComparePage } from './ComparePage.tsx';
 
 const fixture = vi.hoisted(() => ({
-  search: {} as { runs?: string },
+  search: {} as { runs?: string; session?: string; group?: string },
+  entry: { group: null as AttemptGroup | null, projectId: 'project_current' as string | null },
   getSnapshot: vi.fn(async () => {
     throw new Error('Not found');
   }),
   services: {},
 }));
-vi.mock('../../router.tsx', () => ({ compareRoute: { useSearch: () => fixture.search } }));
+vi.mock('../../router.tsx', () => ({
+  compareRoute: { useSearch: () => fixture.search, useLoaderData: () => fixture.entry },
+}));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../prices.ts', () => ({ useModelPrices: () => undefined }));
 vi.mock('../../projects.ts', () => ({ currentProject: () => 'project_current' }));
@@ -50,6 +53,7 @@ vi.mock('@tanstack/react-router', () => ({
 const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose();
+  fixture.entry = { group: null, projectId: 'project_current' };
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -115,7 +119,12 @@ it('compares recorded requests and pinned team names even after the current team
   fixture.services = {
     transport: {
       getSnapshot: async (runId: string) => ({
-        projection: projectionWith({ runId, startedAt: summary.startedAt, corralId: 'team' }),
+        projection: projectionWith({
+          runId,
+          status: 'succeeded',
+          startedAt: summary.startedAt,
+          corralId: 'team',
+        }),
       }),
       listRuns: async () => [
         { ...summary, runId: 'run_standalone', sessionId: null },
@@ -507,7 +516,12 @@ it('says a failed read failed, offers the run picker and Try again, which reads 
   const getSnapshot = vi.fn(async (runId: string) => {
     if (offline) throw new Error('Failed to fetch');
     return {
-      projection: projectionWith({ runId, startedAt: '2026-10-30T01:00:00Z', corralId: 'team' }),
+      projection: projectionWith({
+        runId,
+        status: 'succeeded',
+        startedAt: '2026-10-30T01:00:00Z',
+        corralId: 'team',
+      }),
     };
   });
   fixture.services = {
@@ -732,7 +746,11 @@ it('shows where a fork split, what its definition changed, and what each run lef
           checks:
             sessionId === 'session_main'
               ? []
-              : [record('d'.repeat(40), 'fail'), record(END.run_fork as string, 'pass')],
+              : [
+                  record(END.run_fork as string, 'pass'),
+                  record(END.run_fork as string, 'fail'),
+                  record('d'.repeat(40), 'pass'),
+                ],
         }),
       binding: async () => ({ verifyCommands: [{ id: 'check_note', name: 'note in place' }] }),
     },
@@ -754,8 +772,10 @@ it('shows where a fork split, what its definition changed, and what each run lef
   expect(cell('changes', 'run_origin')?.textContent).toContain('WALK-NOTE.md');
   expect(cell('changes', 'run_fork')?.textContent).toContain('notes/evidence.md');
   expect(cell('check', 'run_origin')?.textContent).toContain(messages.Compare.verdict.none);
-  expect(cell('check', 'run_fork')?.textContent).toContain(messages.Compare.verdict.pass);
-  expect(container.textContent).not.toContain(messages.Compare.verdict.fail);
+  expect(cell('check', 'run_fork')?.textContent).toContain(messages.Compare.verdict.fail);
+  const summaryCheck = container.querySelector('[data-attempt="run_fork"] td[data-label="Checks"]');
+  expect(summaryCheck?.textContent).toContain('0/1 passed');
+  expect(summaryCheck?.textContent).toContain('1 failed');
   expect(container.querySelectorAll('[data-part="check-name"]')).toHaveLength(1);
   expect(cell('check', 'run_fork')?.querySelector('a')?.getAttribute('href')).toBe(
     '/sessions/session_branch?panel=checks',
@@ -902,3 +922,72 @@ it('says no record, not no changes, when a run in a conversation has no file rec
   expect(container.querySelector('[data-part="split"]')).toBeNull();
   expect(figures(container).closest('[hidden]')).toBeNull();
 });
+
+it('opens the recorded group including its refused model, without reading or inventing evidence for it', async () => {
+  const getSnapshot = vi.fn(async (runId: string) => ({
+    projection: projectionWith({ runId, status: 'succeeded' }),
+  }));
+  fixture.services = {
+    transport: { listRuns: async () => [], getSnapshot, getRunDefinition: async () => null },
+    repository: {},
+  };
+  fixture.search = { session: 'parent', group: 'multi_model:cmd' };
+  fixture.entry = {
+    projectId: 'project_a',
+    group: {
+      groupId: 'multi_model:cmd',
+      origin: 'multi_model',
+      relation: 'alternatives',
+      createdAt: '2026-12-11T00:00:00Z',
+      requestHash: null,
+      startTree: null,
+      members: ['run_a', 'run_b', null].map((runId, index) => ({
+        index,
+        runId,
+        sessionId: `s_${index}`,
+        modelProfile: `model-${index}`,
+        status: runId ? 'started' : 'not_started',
+        error: runId
+          ? null
+          : { code: 'CAPABILITY_DENIED', message: 'The setup command was refused.' },
+      })),
+    },
+  };
+  const page = await renderPage();
+  await settle();
+  expect(getSnapshot.mock.calls.map(([id]) => id)).toEqual(['run_a', 'run_b']);
+  const table = page.querySelector('table[aria-label="3 attempts"]');
+  const refused = table?.querySelector('tbody tr');
+  expect(refused?.textContent).toContain('model-2');
+  expect(refused?.textContent).toContain('The setup command was refused.');
+  expect(refused?.textContent).toContain('No file diff');
+  expect(refused?.textContent).toContain('No checks ran');
+  expect(refused?.querySelector('a')).toBeNull();
+  expect(table?.querySelectorAll('tbody tr')).toHaveLength(3);
+});
+it.each([
+  ['project_a', '/projects/project_a'],
+  [null, '/projects'],
+])(
+  'routes home using the verified comparison project (%s), not the previously opened project',
+  async (projectId, href) => {
+    fixture.search = { runs: 'run_a,run_b' };
+    fixture.entry = { group: null, projectId };
+    fixture.services = {
+      transport: {
+        listRuns: async () => [],
+        getRunDefinition: async () => null,
+        getSnapshot: async (runId: string) => ({
+          projection: projectionWith({ runId, status: 'succeeded' }),
+        }),
+      },
+      repository: {},
+    };
+    const page = await renderPage();
+    await settle();
+    expect(page.querySelector('h2 + a')?.getAttribute('href')).toBe(href);
+    expect(page.querySelector('h2 + a')?.textContent).toBe(
+      projectId ? messages.Compare.back : 'Choose a project',
+    );
+  },
+);

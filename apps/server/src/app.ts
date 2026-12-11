@@ -1901,6 +1901,7 @@ async function createCorralServer(
     store,
     (sid, id) => proofBriefs.image(sid, id),
     (runId) => evidence.bundle(runId),
+    (runId) => backgroundChecks.waitForQueue(runId),
   );
   const wholeCopy = new WholeCopyPlanner(db, files, bundles);
   const runIntegrations = new RunIntegrations(

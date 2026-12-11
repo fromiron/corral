@@ -39,6 +39,7 @@ export interface Attempt {
   status: string | null;
   error: string | null;
   bundle: RunResultBundle | null;
+  readFailed?: boolean;
   usage: RunUsage | null;
   cost: AttemptCost | null;
   elapsedMs: number | null;
@@ -149,7 +150,7 @@ export function AttemptsTable({
     if (column === 'status') {
       if (item.status === null)
         return (
-          <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+          <span className="flex min-w-0 flex-col items-start gap-0.5 max-md:items-end">
             <Badge variant="dot" color="red">
               {t('notStarted')}
             </Badge>
@@ -178,6 +179,10 @@ export function AttemptsTable({
         </span>
       );
     }
+    if (!item.runId && full && column === 'files') return t('noFileDiff');
+    if (!item.runId && full && column === 'checks') return t('noChecksRan');
+    if (item.readFailed && (column === 'checks' || column === 'files' || column === 'claims'))
+      return tc('evidenceReadFailed');
     if (column === 'checks') {
       if (item.status === null) return '—';
       const checks = attemptChecks(bundle, live(item));

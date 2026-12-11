@@ -331,8 +331,16 @@ describe('the attempts table', () => {
       changes,
       checkQueue: [],
       checks: [
+        check('unit', 'fail', true),
+        check('lint', 'pass', true),
         check('unit', 'pass', true),
         check('lint', 'fail', true),
+        check('lint', 'pass', false),
+        {
+          ...check('lint', 'pass', true),
+          state: 'cancelled' as const,
+          verdict: 'not_evaluated' as const,
+        },
         check('e2e', 'pass', false),
       ],
     };

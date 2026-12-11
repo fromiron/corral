@@ -8,6 +8,7 @@ import type { AgentHost, RegisteredCheck, RunResultBundle } from '@corral/contra
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
@@ -239,6 +240,33 @@ async function setup(
     },
   };
 }
+
+it('does not return an empty terminal bundle while automatic checks are still being registered', async () => {
+  const s = await setup({ 'check.cjs': "console.log('checked')\n" });
+  await s.register([check('unit', 'check.cjs')]);
+  const registration = new Gate();
+  const original = s.files.automaticChecks.bind(s.files);
+  vi.spyOn(s.files, 'automaticChecks').mockImplementation(async (id) => {
+    await registration.wait();
+    return original(id);
+  });
+  const barrier = vi.spyOn(BackgroundChecks.prototype, 'waitForQueue');
+  try {
+    const id = await s.finishRun({ 'one.txt': 'first' });
+    const firstRead = s.bundle(id);
+    await vi.waitFor(() => expect(barrier).toHaveBeenCalledWith(id), WAIT);
+    expect(registration.waiting).toBe(1);
+    registration.open();
+    const bundle = await firstRead;
+    // A very fast check may already be finished. Empty on both sides would stop the client.
+    expect([...bundle.checkQueue, ...bundle.checks].map((record) => record.commandId)).toContain(
+      'unit',
+    );
+  } finally {
+    registration.open();
+    barrier.mockRestore();
+  }
+});
 
 it('a run end leaves an automatic report on its end tree that never qualifies for the run end', async () => {
   const s = await setup({ 'check.cjs': "console.log('checked')\n" });

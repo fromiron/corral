@@ -68,6 +68,7 @@ import {
 } from 'react';
 import { useTranslations } from 'use-intl';
 import { openPalette } from '../commandRegistry.ts';
+import { newConversationTarget } from '../compareEntry.ts';
 import { desktop } from '../desktop.tsx';
 import { useRemembered } from '../pages/Workbench.tsx';
 import {
@@ -629,18 +630,13 @@ export const Sidebar = memo(function Sidebar({
   // The word always shows whole: the name before it is what gives way in a narrow sidebar.
   const word = 'shrink-0 whitespace-nowrap text-muted-foreground';
   const newShortcut = shortcutLabel('session.new');
+  const conversationProject = path === '/compare' ? settingsNavigation.projectId : model.current;
   const newConversation = (
     <SidebarMenuButton
       icon={SquarePen}
-      render={
-        <Link
-          to="/projects/$projectId"
-          params={{ projectId: model.current }}
-          search={{ newSession: true }}
-        />
-      }
+      render={<Link {...newConversationTarget(conversationProject)} />}
     >
-      {shell('newConversation')}
+      {shell(conversationProject ? 'newConversation' : 'chooseConversationProject')}
     </SidebarMenuButton>
   );
 

@@ -7,6 +7,7 @@ import {
   redirect,
 } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
+import { compareSearch, loadCompareEntry } from './compareEntry.ts';
 import { type DemoTemplateId, demoTemplate } from './demo/templates.ts';
 import { ComparePage } from './pages/compare/ComparePage.tsx';
 import { DemoPage, EditorPage } from './pages/editor/EditorPage.tsx';
@@ -491,8 +492,10 @@ export const modelSettingsRoute = createRoute({
 export const compareRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/compare',
-  validateSearch: (search: Record<string, unknown>): { runs?: string } =>
-    typeof search.runs === 'string' ? { runs: search.runs } : {},
+  validateSearch: compareSearch,
+  loaderDeps: ({ search }) => compareSearch({ ...search }),
+  loader: ({ context, deps }) => loadCompareEntry(context.services, deps),
+  errorComponent: PageErrorView,
   component: ComparePage,
 });
 

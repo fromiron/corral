@@ -34,18 +34,21 @@ export class ResultBundles {
   readonly store: RunStore;
   private readonly image: (sessionId: string, id: string) => Promise<Buffer>;
   private readonly evidence: (runId: string) => Pick<RunEvidence, 'levels' | 'retention'>;
+  private readonly waitForCheckQueue: (runId: string) => Promise<void> | undefined;
   constructor(
     db: Db,
     files: WorkspaceService,
     store: RunStore,
     image: (sessionId: string, id: string) => Promise<Buffer>,
     evidence: (runId: string) => Pick<RunEvidence, 'levels' | 'retention'>,
+    waitForCheckQueue: (runId: string) => Promise<void> | undefined,
   ) {
     this.db = db;
     this.files = files;
     this.store = store;
     this.image = image;
     this.evidence = evidence;
+    this.waitForCheckQueue = waitForCheckQueue;
   }
   selected(sessionId: string, runId: string) {
     const run = this.store.getRun(runId);
@@ -120,6 +123,9 @@ export class ResultBundles {
               kind: 'unavailable',
               reason: source === 'none' || !source ? 'no_workspace' : 'snapshot_missing',
             };
+    // Read pending work and finished reports in the same turn, after queue registration.
+    await this.waitForCheckQueue(runId);
+    const checkQueue = readCheckQueue(this.db, sessionId, runId, interval?.to ?? null);
     const reports = this.db
       .prepare<
         { sessionId: string; runId: string; tree: string | null },
@@ -129,7 +135,7 @@ export class ResultBundles {
       ((json_extract(report_json,'$.owner.kind')='execution' AND json_extract(report_json,'$.owner.runId')=@runId)
         OR (json_extract(report_json,'$.owner.kind')='manual' AND tree=@tree)
         OR id IN (SELECT verification_id FROM background_checks
-          WHERE session_id=@sessionId AND tree=@tree AND state='done')) ORDER BY rowid`)
+          WHERE session_id=@sessionId AND tree=@tree AND state='done')) ORDER BY ended_at NULLS LAST, rowid`)
       .all({ sessionId, runId, tree: interval?.to ?? null })
       .flatMap((r) => {
         const v = VerificationReport.safeParse(JSON.parse(r.report));
@@ -266,7 +272,6 @@ export class ResultBundles {
         ? RecipeStopReason.safeParse(projection.statusReason.slice('review_recipe:'.length))
         : null;
     const evidence = this.evidence(runId);
-    const checkQueue = readCheckQueue(this.db, sessionId, runId, interval?.to ?? null);
     const ownerUnconfirmed = row?.owner_unconfirmed === 1;
     const claimed = checkClaims({
       db: this.db,

@@ -1,7 +1,7 @@
 /** Read-only refreshes share one in-flight request and wake after focus/reconnection. */
 export function watchRefresh(
   read: (current: () => boolean, force: boolean) => Promise<void>,
-  intervalMs: number,
+  intervalMs: number | null,
   events: string[] = [],
 ) {
   let active = true;
@@ -36,7 +36,10 @@ export function watchRefresh(
   const names = ['focus', 'online', ...events];
   for (const event of names) window.addEventListener(event, wake);
   document.addEventListener('visibilitychange', visible);
-  const timer = window.setInterval(() => void refresh(false).catch(() => {}), intervalMs);
+  const timer =
+    intervalMs === null
+      ? undefined
+      : window.setInterval(() => void refresh(false).catch(() => {}), intervalMs);
   wake();
   return {
     refresh: wake,

@@ -283,11 +283,7 @@ export function attemptChecks(bundle: CheckSource | null, live: boolean): Attemp
     return { kind: 'waiting' };
   const ended = new Map<string, (typeof here)[number]>();
   for (const check of here)
-    if (
-      check.state === 'completed' &&
-      check.verdict !== 'not_evaluated' &&
-      !ended.has(check.commandId)
-    )
+    if (check.state === 'completed' && check.verdict !== 'not_evaluated')
       ended.set(check.commandId, check);
   if (ended.size) {
     const verdicts = [...ended.values()];
@@ -385,7 +381,7 @@ export function checkLinesOf(
   if (bundle.changes.kind !== 'snapshot') return null;
   const lines = runCheckLines(
     registered,
-    bundle.checks.map((check) => ({
+    bundle.checks.toReversed().map((check) => ({
       commandId: check.commandId,
       name: check.name,
       tree: check.tree,

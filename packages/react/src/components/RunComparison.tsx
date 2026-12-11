@@ -1,4 +1,9 @@
-import type { CorralDefinition, ReasoningPolicy, RunResultBundle } from '@corral/contracts';
+import {
+  type CorralDefinition,
+  type ReasoningPolicy,
+  type RunResultBundle,
+  TERMINAL_RUN_STATUSES,
+} from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { Fragment, type ReactElement, type ReactNode, useId, useMemo, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -46,6 +51,7 @@ import { SafeMarkdown } from './SafeMarkdown.tsx';
 type ComparedFile = Pick<ChangedFile, 'path' | 'status'> & Partial<ChangedFile>;
 
 export interface ComparedRunEvidence {
+  readFailed?: boolean;
   changes: ComparedFile[] | null;
   checks: RunCheckLine[] | null;
 }
@@ -132,8 +138,14 @@ function foreignEnvironments(runs: readonly ComparedRun[]): Set<string> {
   return foreign;
 }
 
-export function RunComparison({ runs, ...slots }: Slots & { runs: readonly ComparedRun[] }) {
-  const t = useTranslations('Compare');
+export function RunComparison({
+  runs,
+  members,
+  ...slots
+}: Slots & {
+  runs: readonly ComparedRun[];
+  members?: readonly Pick<Attempt, 'id' | 'runId' | 'model' | 'modelKey' | 'error'>[] | undefined;
+}) {
   const ta = useTranslations('Attempts');
   const [picked, setPicked] = useState<readonly string[]>([]);
   const chosen = runs.filter((run) => picked.includes(run.projection.runId));
@@ -152,7 +164,7 @@ export function RunComparison({ runs, ...slots }: Slots & { runs: readonly Compa
     sameValue(runs.map((run) => run.definition?.input ?? null)) ? ta('shared.inputs') : null,
   ].filter(Boolean);
   const foreign = foreignEnvironments(runs);
-  const attempts: Attempt[] = runs.map((run) => ({
+  const started: Attempt[] = runs.map((run) => ({
     id: run.projection.runId,
     runId: run.projection.runId,
     name: run.name,
@@ -162,6 +174,7 @@ export function RunComparison({ runs, ...slots }: Slots & { runs: readonly Compa
     status: run.projection.status,
     error: null,
     bundle: run.bundle ?? null,
+    readFailed: run.evidence?.readFailed === true,
     usage: run.externalModel
       ? externalAttemptUsage(run.projection)
       : (run.bundle?.usage ?? attemptUsage(run.projection)),
@@ -170,6 +183,34 @@ export function RunComparison({ runs, ...slots }: Slots & { runs: readonly Compa
     differentStart: known.length > 1 && !!startOf(run) && startOf(run) !== known[0],
     differentEnvironment: foreign.has(run.projection.runId),
   }));
+  const startedById = new Map(started.map((attempt) => [attempt.runId, attempt]));
+  const attempts: Attempt[] = members
+    ? members.flatMap((member) => {
+        if (member.runId) {
+          const row = startedById.get(member.runId);
+          return row
+            ? [
+                {
+                  ...row,
+                  model: row.model ?? member.model,
+                  modelKey: member.modelKey ?? row.modelKey,
+                },
+              ]
+            : [];
+        }
+        return [
+          {
+            ...member,
+            name: null,
+            status: null,
+            bundle: null,
+            usage: null,
+            cost: null,
+            elapsedMs: null,
+          },
+        ];
+      })
+    : started;
   const named = (run: ComparedRun): ComparedRun =>
     first?.model && second?.model && first.model !== second.model
       ? { ...run, name: [run.name, run.model].filter(Boolean).join(' · ') }
@@ -193,7 +234,7 @@ export function RunComparison({ runs, ...slots }: Slots & { runs: readonly Compa
         ) : null}
         <AttemptsTable
           attempts={attempts}
-          label={ta('heading', { count: runs.length })}
+          label={ta('heading', { count: attempts.length })}
           {...(runs.length > 2
             ? {
                 selected: picked,
@@ -332,9 +373,16 @@ function RunPair({
       </time>
     ) : null;
   const tag = (run: ComparedRun) => <span className={`${LABEL} md:sr-only`}>{tagOf(run)}</span>;
+  const pending = (run: ComparedRun) => !TERMINAL_RUN_STATUSES.has(run.projection.status);
+  const unread = (run: ComparedRun) =>
+    run.evidence?.readFailed
+      ? t('evidenceReadFailed')
+      : pending(run)
+        ? t('pendingResult')
+        : t('noRecord');
   const verdict = (run: ComparedRun, id: string, name: string) => {
     const lines = run.evidence?.checks;
-    if (!lines) return <span className="text-muted-foreground">{t('noRecord')}</span>;
+    if (!lines) return <span className="text-muted-foreground">{unread(run)}</span>;
     const found: CheckVerdict = lines.find((line) => line.id === id)?.verdict ?? 'none';
     const word = found === 'waiting' ? tq('waiting') : t(`verdict.${found}`);
     return checkAs(
@@ -503,7 +551,7 @@ function RunPair({
                 >
                   {tag(run)}
                   {!files ? (
-                    <span className="text-muted-foreground">{t('noRecord')}</span>
+                    <span className="text-muted-foreground">{unread(run)}</span>
                   ) : files.length === 0 ? (
                     <span className="text-muted-foreground">{t('noChanges')}</span>
                   ) : (
@@ -569,7 +617,7 @@ function RunPair({
                 className="flex min-w-0 items-center gap-2 text-body text-muted-foreground max-md:justify-between"
               >
                 {tag(run)}
-                {run.evidence && run.evidence.checks === null ? t('noRecord') : '—'}
+                {run.evidence && run.evidence.checks === null ? unread(run) : '—'}
               </div>
             ))}
           </div>
@@ -610,7 +658,11 @@ function RunPair({
                 <CardContent className="max-h-[60vh] overflow-auto">
                   {run.output === null ? (
                     <p className="text-muted-foreground">
-                      {run.released ? t('released') : t('noOutput')}
+                      {run.released
+                        ? t('released')
+                        : pending(run)
+                          ? t('pendingResult')
+                          : t('noOutput')}
                     </p>
                   ) : (
                     <SafeMarkdown text={run.output} />
