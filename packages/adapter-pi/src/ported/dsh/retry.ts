@@ -22,6 +22,16 @@ export interface ProviderFailure {
 }
 export type FailureCause = 'connection_lost' | 'no_answer' | 'no_response';
 const CAUSES: readonly string[] = ['connection_lost', 'no_answer', 'no_response'];
+function knownPreconnect(error: unknown): boolean {
+  if (!(error instanceof TypeError) || error.message !== 'fetch failed') return false;
+  const cause = error.cause;
+  return (
+    cause instanceof Error &&
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(cause.code)
+  );
+}
 function causeOf(text: string): FailureCause | null {
   if (/^(?:Connection error\.|fetch failed|(?:\w*Error: )?terminated)(?::|$)/i.test(text))
     return 'connection_lost';
@@ -121,6 +131,7 @@ export function providerFailure(
                           /premature close|ECONNRESET|socket hang up|other side closed/i.test(
                             text,
                           ))) ||
+                      knownPreconnect(error) ||
                       /ECONNREFUSED|ENOTFOUND|connect timeout/i.test(text) ||
                       (responseStarted && /^(?:Connection error\.|fetch failed)$/i.test(text))
                     ? 'TRANSPORT'
