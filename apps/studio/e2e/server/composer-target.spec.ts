@@ -384,6 +384,19 @@ test.describe('viewed and active execution', () => {
       await expect.poll(() => status(replacement)).toBe('running');
       await page.reload();
       await expect(confirm).toBeVisible();
+      await expect(
+        page
+          .getByTestId('run-active-elsewhere')
+          .getByRole('button', { name: 'View current run #2', exact: true }),
+      ).toBeVisible();
+      const toolLine = page.getByTestId('chat-composer');
+      await expect(toolLine.locator('[data-slot="composer-target-pending"]')).toHaveCount(0);
+      await expect(toolLine.locator('[data-slot="composer-target"]')).toHaveCount(0);
+      await expect(toolLine.locator('[data-slot="composer-keys"]')).toHaveCount(0);
+      await expect(toolLine.locator('[data-slot="composer-send-menu"]')).toHaveCount(0);
+      await expect(box).toHaveAccessibleDescription(
+        'The run you were joining is no longer the current run.',
+      );
       const mutations: string[] = [];
       page.on('request', (req) => {
         if (req.method() === 'POST') mutations.push(new URL(req.url()).pathname);

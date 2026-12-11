@@ -35,8 +35,8 @@ export interface SendTarget {
   badge: ReactNode;
   /** The send table's row now. */
   row: SendRow;
-  /** What each key sends now. */
-  keys: Record<SendKeyRole, KeyMeaning>;
+  /** What each key sends now; null when the draft needs an explicit confirmation. */
+  keys: Record<SendKeyRole, KeyMeaning> | null;
   /** What the keys send is not known yet (the run's record is being read). */
   loading?: boolean;
   /** What Send does now, said where it is pressed; Send's name stays Send. */
@@ -239,12 +239,14 @@ export function ComposerCard({
           {/* The request's settings, then the keys, right before Send. */}
           <span className="ml-auto flex min-w-0 items-center gap-1.5 max-sm:contents">
             {settings}
-            <KeyHint
-              keys={target.keys}
-              situation={target.row}
-              loading={target.loading ?? false}
-              sendKey={sendKey}
-            />
+            {target.keys ? (
+              <KeyHint
+                keys={target.keys}
+                situation={target.row}
+                loading={target.loading ?? false}
+                sendKey={sendKey}
+              />
+            ) : null}
           </span>
         </>
       }

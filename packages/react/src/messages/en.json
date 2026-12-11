@@ -3294,6 +3294,7 @@
   },
   "Composer": {
     "branchInputsUnavailable": "Some inputs are unavailable.",
+    "joinTargetChecking": "Checking the run you were joining…",
     "joinTargetChanged": "The run you were joining is no longer the current run.",
     "sendJoinAsNew": "Send as new request",
     "advisor": {
