@@ -679,9 +679,11 @@ it('opens and replays PR drafts and descendants with zero Git filter invocations
     expect(bytes(join(folder(child), 'a'))).toBe('review selection');
     expect(bytes(join(folder(child), 'b'))).toBe('protocol selection');
     const deletion = await f.request('sessions/' + parent + '/deletion');
+    expect(deletion.body.workingCopy.lossConfirmation).toEqual(expect.any(String));
     await f.sessions.deleteSession(parent, {
       expectedRevision: deletion.body.revision,
-      copyGeneration: 1,
+      copyGeneration: deletion.body.workingCopy.copyGeneration,
+      lossConfirmation: deletion.body.workingCopy.lossConfirmation,
     });
     expect(await f.request(`sessions/${child}/branch-draft`)).toMatchObject({
       status: 200,

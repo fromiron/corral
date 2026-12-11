@@ -235,6 +235,7 @@ import {
   readDirectRunSnapshot,
   type TargetValidation,
 } from './run-end-evidence.ts';
+import { discardPreparingCopy } from './unpublished-draft.ts';
 import { assertGitRevision, readUserGitDiff, readUserGitStatus } from './user-git.ts';
 import { ProjectGitAuthors } from './user-git-author.ts';
 import { stagedCommitPrompt } from './user-git-commit-message.ts';
@@ -10792,7 +10793,7 @@ export class WorkspaceService implements FileTools {
       const checkpointId = `sub_${sessionId}`;
       await this.pin(binding.root_path, `refs/corral/${sessionId}/base`, origin.tree);
       if (this.worktree(sessionId)) {
-        await this.discardNewCopy(sessionId, binding.project_id, origin.head);
+        await this.discardNewCopy(sessionId, binding.project_id, origin.head, origin.tree);
         this.db
           .prepare('DELETE FROM file_checkpoints WHERE id=? AND session_id=? AND state<>?')
           .run(checkpointId, sessionId, 'ready');
@@ -11094,19 +11095,24 @@ export class WorkspaceService implements FileTools {
     return seeded;
   }
 
-  private async discardNewCopy(sessionId: string, projectId: string, head: string) {
+  private async discardNewCopy(
+    sessionId: string,
+    projectId: string,
+    head: string,
+    draftTree?: string,
+  ) {
     const copy = this.worktree(sessionId);
-    const root = this.binding(projectId)?.root_path;
-    if (!copy || !root) return;
-    const branch = await gitText(copy.worktree_path, [
-      'symbolic-ref',
-      '--short',
-      '-q',
-      'HEAD',
-    ]).catch(() => '');
-    await this.removeWorktree(sessionId);
-    if (branch && (await gitText(root, ['rev-parse', `refs/heads/${branch}`])) === head)
-      await git(root, ['branch', '-D', branch]);
+    const binding = this.binding(projectId);
+    if (!copy || !binding) return;
+    await discardPreparingCopy(
+      copy,
+      binding,
+      await this.removalPlan(sessionId),
+      head,
+      draftTree,
+      () => this.draftGitEnvironment(copy.worktree_path, binding.root_path),
+      (confirmation) => this.removeWorktree(sessionId, copy.copy_generation, confirmation),
+    );
   }
 
   private async restoreSeed(
