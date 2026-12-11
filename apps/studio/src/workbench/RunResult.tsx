@@ -25,6 +25,7 @@ import type { SessionPanel } from './panels/registry.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
+import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
   type BundleCheck,
   type CheckTone,
@@ -90,6 +91,7 @@ export function RunResult({
   onOpenBrief,
   onOpenPanel,
   onOpenChanges,
+  onInspect,
 }: {
   result: ReturnType<typeof useRunResult>;
   sessionId: string;
@@ -99,8 +101,11 @@ export function RunResult({
   onOpenBrief: (criterion?: number) => void;
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
   onOpenChanges: (review: ReviewSearch) => void;
+  onInspect?: () => void;
 }) {
   const t = useTranslations('RunResult');
+  const verdictLabel = useTranslations('RunVerdict');
+  const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
   const tc = useTranslations('ReviewScope');
@@ -141,9 +146,22 @@ export function RunResult({
             focusRing,
           )}
         >
-          <Summary bundle={bundle} />
+          {bundle.verdict ? (
+            <RunVerdictLine verdict={bundle.verdict} bundle={bundle} />
+          ) : (
+            <Summary bundle={bundle} />
+          )}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
         </button>
+        {bundle.verdict?.nextAction === 'review_changes' ? (
+          <Button variant="ghost" onClick={() => onOpenChanges({ scope: 'run', runId })}>
+            {verdictLabel('review')}
+          </Button>
+        ) : bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
+          <Button variant="ghost" onClick={onInspect}>
+            {traceLabel('inspectFailure')}
+          </Button>
+        ) : null}
         {open ? (
           <div className="ml-auto flex shrink-0 items-center gap-x-3">
             {briefed ? (
@@ -174,6 +192,11 @@ export function RunResult({
       <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
         {seen ? (
           <div className="ml-1.5 flex min-w-0 flex-col gap-3 border-l border-border pl-3">
+            {bundle.verdict ? (
+              <div className="flex flex-wrap items-center gap-x-1.5 empty:hidden">
+                <Summary bundle={bundle} />
+              </div>
+            ) : null}
             <Changes bundle={bundle} onOpenChanges={onOpenChanges} />
             <Captures bundle={bundle} />
             <Checks checks={bundle.checks} queue={bundle.checkQueue} />
@@ -232,13 +255,13 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
   const summary = resultSummary(bundle);
   const last = bundle.integrations.at(-1);
   const parts: { key: string; node: ReactNode }[] = [];
-  if (summary.files)
+  if (summary.files && (!bundle.verdict || (summary.files.counted && summary.files.count > 0)))
     parts.push({
       key: 'files',
       node: (
         <>
           <FileDiff aria-hidden size={12} className="shrink-0" />
-          {tw('changeCount', { count: summary.files.count })}
+          {!bundle.verdict && tw('changeCount', { count: summary.files.count })}
           {summary.files.counted && summary.files.count ? (
             <span className="tabular-nums">
               +{summary.files.additions} −{summary.files.deletions}
@@ -266,8 +289,9 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
       key: 'ownerUnconfirmed',
       node: <span className="text-warning">{t('ownerUnconfirmed')}</span>,
     });
-  if (summary.checks === 'none') parts.push({ key: 'checks', node: ts('notChecked') });
-  else if (summary.checks)
+  if (summary.checks === 'none') {
+    if (!bundle.verdict) parts.push({ key: 'checks', node: ts('notChecked') });
+  } else if (summary.checks && !bundle.verdict)
     parts.push({
       key: 'checks',
       node: (

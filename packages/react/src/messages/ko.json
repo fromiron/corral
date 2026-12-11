@@ -967,7 +967,7 @@
     "copyRunId": "실행 ID 복사",
     "runIdCopied": "실행 ID를 복사함",
     "stats": {
-      "tasks": "작업 {done}/{total}",
+      "tasks": "이 화면의 작업 {done}/{total}",
       "toolCalls": "도구 호출 {count}회",
       "modelRequests": "모델 요청 {count}회"
     },
@@ -6191,6 +6191,7 @@
     "agentDetail": "관측이 아니라 에이전트가 쓴 내용입니다",
     "unobserved": "관측하지 못함",
     "unobservedDetail": "이 차례는 {agent}이(가) 했습니다. Corral은 그 모델 요청, 비용, 호출별 허가를 보지 못했습니다.",
+    "unobservedScope": "Corral은 이 에이전트의 모델 요청, 공급자 비용, 호출별 허가를 보지 못합니다.",
     "unobservedArea": "외부 에이전트 미관측 영역",
     "agentReported": "에이전트 보고 · {version} · {time}",
     "agentReportedAt": "에이전트 보고 · {time}",
@@ -6199,6 +6200,8 @@
     "runConfirmedDetail": "Corral 실행이 요청했을 때 에이전트가 이 설정을 확인했습니다."
   },
   "ProofBrief": {
+    "gitEvidence": "Git 커밋",
+    "targetPending": "검토 대상이 아직 준비되지 않음",
     "tab": "브리프",
     "range": "Base {base} → Head {head}",
     "readFailed": "브리프를 읽지 못했습니다: {message}",
@@ -9073,7 +9076,38 @@
       "not_confirmed": "정리 확인 못 함"
     }
   },
+  "RunVerdict": {
+    "noCheckRecord": "검사 기록 없음",
+    "unconfigured": "검사 미설정",
+    "notRun": "검사 미실행",
+    "unconfiguredSiblings": "미설정 {count}개",
+    "passed": "검사 통과",
+    "evaluated": "검사 {passed}/{total}개 통과",
+    "running": "검사 진행 중 · {completed}/{total}개 완료",
+    "recovered": "재시도 후 성공",
+    "unresolved": "확인하지 못한 도구 실패 {count}건",
+    "aggregating": "단계 집계 중",
+    "partial": "사용량 일부 미보고",
+    "simulated": "시뮬레이션 활동",
+    "unobserved": "실제 공급자 호출을 관측하지 못함",
+    "changed": "파일 {count}개 변경",
+    "recorded": "변경 있음",
+    "applyReady": "원본에 반영 가능",
+    "applied": "원본에 반영됨",
+    "head": "현재 워크트리 HEAD · {commit}",
+    "recordedGuide": "리뷰 가이드가 기록된 커밋 · {commit}",
+    "recordedCheck": "검사 기록 당시 소스 HEAD · {commit}",
+    "recordedPr": "PR 근거가 기록된 커밋 · {commit}",
+    "recordedTreeOnly": "근거 커밋 미기록",
+    "unconfiguredGroups": "미설정 · {groups}",
+    "criteria": "기준",
+    "checks": "검사",
+    "visual": "시각 비교",
+    "review": "변경 검토",
+    "runSteps": "전체 단계"
+  },
   "RunSummary": {
+    "inspectFailure": "실패 확인",
     "includedCached": "그중 캐시",
     "activity": "실행 흐름",
     "followLive": "실시간 따라가기",
