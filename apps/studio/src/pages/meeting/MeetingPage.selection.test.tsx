@@ -434,6 +434,48 @@ describe('a mention chain stopped at its limit', () => {
     },
   );
 
+  it.each(['earlier', 'later'] as const)(
+    'keeps both facts in one notice when the budget stop is %s in the same message',
+    async (where) => {
+      const chain = stopped([{ ...answered('p1'), order: where === 'earlier' ? 5 : 3 }], {
+        replyTo: { roundId: 'r1', participantId: 'p2' },
+      });
+      const budget = round('r3', {
+        message: null,
+        kind: 'mention',
+        order: 4,
+        replyTo: { roundId: 'r2', participantId: 'p1' },
+        answers: [{ ...answered('p2'), order: where === 'earlier' ? 4 : 6 }],
+        budgetLimit: { kind: 'total', limit: 18 },
+      });
+      const f = await mount(view([r1, chain, budget]));
+      const notices = order(f).filter((id) => id?.endsWith('-limit'));
+      expect(notices).toEqual(['r3:budget-limit']);
+      expect(order(f).at(-1)).toBe('r3:budget-limit');
+      const note = f.container.querySelector('[data-chat-item="r3:budget-limit"] [role="status"]');
+      expect(note?.textContent).toContain('18 model calls and 8 consecutive mentions');
+      expect(note?.querySelectorAll('button')).toHaveLength(1);
+      expect(chain.chainLimit).toEqual({ participantId: 'p1' });
+      expect(budget.budgetLimit).toEqual({ kind: 'total', limit: 18 });
+    },
+  );
+
+  it('keeps separate limit notices for separate messages', async () => {
+    const f = await mount(
+      view([
+        r1,
+        stopped([{ ...answered('p1'), order: 3 }], {
+          replyTo: { roundId: 'r1', participantId: 'p2' },
+        }),
+        round('r3', { order: 4, answers: [], budgetLimit: { kind: 'total', limit: 2 } }),
+      ]),
+    );
+    expect(order(f).filter((id) => id?.endsWith('-limit'))).toEqual([
+      'r2:chain-limit',
+      'r3:budget-limit',
+    ]);
+  });
+
   it('asks nothing: its reason stands right after the answer it did not follow, before what started later', async () => {
     const f = await mount(
       view([

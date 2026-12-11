@@ -6761,6 +6761,8 @@
     "callLimit": "이 메시지의 모델 호출 한도({count}회)에 도달해 멈췄습니다.",
     "concurrentLimit": "이 메시지의 동시 모델 호출 한도({count}개)에 도달해 추가 호출을 멈췄습니다.",
     "budgetBoard": "화이트보드에서 결정 정리",
+    "callAndMentionLimit": "모델 호출 {count}회와 연속 멘션 8회 한도에 도달해 답변을 멈췄습니다.",
+    "concurrentAndMentionLimit": "동시 모델 호출 {count}개와 연속 멘션 8회 한도에 도달해 답변을 멈췄습니다.",
     "chainLimit": "참가자들이 서로를 연달아 8번 멘션해 답변을 멈췄습니다.",
     "activity": {
       "waiting": "{count}명 발언 대기",
