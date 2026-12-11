@@ -9,7 +9,7 @@ import {
   fontWeights,
   Tooltip,
 } from '@corral/react/components';
-import { MessagesSquare } from '@corral/react/icons';
+import { MessagesSquare, Presentation } from '@corral/react/icons';
 import { useSearch } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -21,7 +21,7 @@ import { ChatView, placeChatRow } from '../../workbench/ChatView.tsx';
 import { MeetingHandoffLinks } from '../../workbench/MeetingHandoff.tsx';
 import {
   answerOrder,
-  chainLimitOrder,
+  limitLines,
   roundOrder,
   startedAnswer,
   stopLines,
@@ -303,21 +303,7 @@ export function MeetingPage({
         (notes.points.length > 0 ||
           notes.raised.length > 0 ||
           Object.values(notes.counts).some((count) => count > 0));
-      const limit = chainLimitOrder(round, index);
       return [
-        ...(limit === null
-          ? []
-          : [
-              {
-                id: `${round.roundId}:chain-limit`,
-                order: limit,
-                content: (
-                  <p role="status" className="mb-5 text-caption text-muted-foreground">
-                    {t('chainLimit')}
-                  </p>
-                ),
-              },
-            ]),
         ...(round.message === null
           ? []
           : [
@@ -380,6 +366,37 @@ export function MeetingPage({
           : []),
       ];
     }),
+    ...limitLines(view).map(({ id, order, budget, chain }) => ({
+      id,
+      order,
+      content: budget ? (
+        <div
+          role="status"
+          className="mb-5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption"
+        >
+          <span className="text-muted-foreground">
+            {t(
+              budget.kind === 'total'
+                ? chain
+                  ? 'callAndMentionLimit'
+                  : 'callLimit'
+                : chain
+                  ? 'concurrentAndMentionLimit'
+                  : 'concurrentLimit',
+              { count: budget.limit },
+            )}
+          </span>
+          <Button variant="ghost" onClick={() => openBoard()}>
+            <Presentation />
+            {t('budgetBoard')}
+          </Button>
+        </div>
+      ) : (
+        <p role="status" className="mb-5 text-caption text-muted-foreground">
+          {t('chainLimit')}
+        </p>
+      ),
+    })),
     ...stopLines(view).map((stop) => ({
       id: `${stop.roundId}:stopped`,
       order: stop.order,

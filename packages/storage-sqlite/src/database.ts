@@ -1482,6 +1482,15 @@ CREATE INDEX IF NOT EXISTS fork_branches_by_session ON fork_branches (session_id
       run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, files_json TEXT NOT NULL
     );`,
   },
+  {
+    name: '0098_meeting_budgets',
+    sql: `CREATE TABLE IF NOT EXISTS meeting_budgets (
+      session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+      message_id TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(json_valid(state)),
+      PRIMARY KEY (session_id, message_id)
+    );`,
+  },
 ];
 
 /** History queries must neither recover active runs nor migrate the workspace. */

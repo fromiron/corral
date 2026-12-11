@@ -32,7 +32,6 @@ import {
   canonicalJson,
   comparisonGroupId,
   currentAutoReasoning,
-  type DecisionCancellation,
   DefineProjectTask,
   DocumentCommand,
   type ErrorCode,
@@ -124,6 +123,8 @@ import {
   InProcessTransport,
   type InstallationPolicy,
   locatePrBlock,
+  type MeetingBudgetPolicy,
+  MeetingBudgets,
   MeetingDecisionsService,
   type MeetingNotesRequest,
   type MeetingResult,
@@ -146,6 +147,7 @@ import {
   SessionEntryAuto,
   SessionEntryStart,
   type SessionResult,
+  simulatedNote,
   ToolRefusal,
   type WorkSession,
   withRouteAdvisor,
@@ -164,6 +166,7 @@ import {
   SqliteCorralRepository,
   SqliteGoalStore,
   SqliteHarnessStore,
+  SqliteMeetingBudgetStore,
   SqliteModelAttemptStore,
   SqliteRunStore,
 } from '@corral/storage-sqlite';
@@ -333,6 +336,7 @@ export interface ServerOptions {
   workspace: string;
   /** The local AI engine for meeting analysis; the server closes it on shutdown. */
   localIntelligence?: LocalIntelligence;
+  meetingBudget?: MeetingBudgetPolicy;
   simulatedMeetingNotes?: (request: MeetingNotesRequest) => string;
   reviewGuideModel?: ReviewGuideModel;
   host?: string;
@@ -895,7 +899,12 @@ async function createCorralServer(
       }),
   );
   let goalRunner: GoalRunner | undefined;
+  const meetingBudgets = new MeetingBudgets(
+    new SqliteMeetingBudgetStore(db),
+    options.meetingBudget,
+  );
   const coordinator = new Coordinator({
+    meetingBudgets,
     continuations,
     goalStore: new SqliteGoalStore(db, corrals, clock),
     draftConversation: drafts.context,
@@ -997,6 +1006,7 @@ async function createCorralServer(
   });
   // meeting rounds start each answer as its own Run through the same Coordinator.
   const meetings = new MeetingService({
+    meetingBudgets,
     meetingReadsAllowed: (id) => files.meetingReadsAllowed(id),
     ...(local
       ? {
@@ -1012,8 +1022,9 @@ async function createCorralServer(
     },
     ...(registry || options.simulatedMeetingNotes
       ? {
-          takeNotes: async (request: MeetingNotesRequest, cancellation: DecisionCancellation) => {
-            if (request.mode !== 'live') return options.simulatedMeetingNotes?.(request) ?? null;
+          takeNotes: async (request, cancellation, reserve) => {
+            if (request.mode !== 'live')
+              return simulatedNote(reserve, request, options.simulatedMeetingNotes);
             if (!registry) return null;
             const stop = new AbortController();
             const off = cancellation.onCancel(() => stop.abort());
@@ -1023,6 +1034,7 @@ async function createCorralServer(
                   systemPrompt: request.systemPrompt,
                   content: request.content,
                   operationId: `meeting_notes_${request.roundId}`,
+                  onDispatch: reserve,
                   profileId: request.modelProfile,
                   exactProfile: true,
                 },

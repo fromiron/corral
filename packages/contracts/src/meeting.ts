@@ -421,6 +421,7 @@ export type MeetingState = z.infer<typeof MeetingState>;
 
 /** Marks a Run as one meeting answer; only the meeting service sets it. */
 export const MeetingRunOrigin = z.strictObject({
+  messageRoundId: Identifier.optional(),
   sessionId: Identifier,
   roundId: Identifier,
   participantId: Identifier,
@@ -494,6 +495,9 @@ export const MeetingView = z.strictObject({
     MeetingRoundFields.omit({ answers: true })
       .extend({
         active: z.boolean(),
+        budgetLimit: z
+          .strictObject({ kind: z.enum(['total', 'concurrent']), limit: z.int().positive() })
+          .optional(),
         synthesisReady: z.boolean().optional(),
         answers: z.array(MeetingAnswerView),
       })

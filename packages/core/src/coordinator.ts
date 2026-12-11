@@ -229,6 +229,7 @@ import { carriedSources, forkPlan, forkSteps } from './fork.ts';
 import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
 import { LogicalDeadline, NO_PROGRESS_TURNS } from './limits.ts';
+import type { MeetingBudgets } from './meeting-budget.ts';
 import { revisedMeetingCriteria } from './meeting-criteria.ts';
 import { piModelProfiles, routerModelProfile, runModelProfiles } from './model-profiles.ts';
 import {
@@ -781,6 +782,7 @@ export interface CoordinatorDeps {
   decisions?: DecisionPolicy;
   /** Names this backend process in `run.interrupted` when it recovers older runs. */
   sessionId?: string;
+  meetingBudgets?: MeetingBudgets;
   corrals?: DefinitionSource;
   /** Installation hard caps. Defaults to product contract §9. */
   policy?: InstallationPolicy;
@@ -1316,6 +1318,7 @@ export class Coordinator {
   private readonly onDirectivesExpired:
     | ((runId: string, projection: RunProjection) => void)
     | undefined;
+  private readonly meetingBudgets: MeetingBudgets | undefined;
   private readonly corrals: DefinitionSource | undefined;
   private readonly sessionId: string;
   private readonly policy: InstallationPolicy;
@@ -1382,6 +1385,7 @@ export class Coordinator {
     this.modelAttempts = deps.modelAttempts;
     this.runner = deps.runner ?? new SequentialPlanRunner();
     this.decisions = deps.decisions;
+    this.meetingBudgets = deps.meetingBudgets;
     this.corrals = deps.corrals;
     this.sessionId = deps.sessionId ?? 'backend_local';
     this.policy = deps.policy ?? SPEC_HARD_CAPS;
@@ -2636,7 +2640,6 @@ export class Coordinator {
     const meeting = 'meeting' in request ? request.meeting : undefined;
     let meetingContext: RuntimeCheckpointState | undefined;
     if (meeting) {
-      // only a read-only, single-answer Run in its own meeting is exempt from limits.
       const parsed = CorralDefinition.safeParse(resolved.definition);
       if (
         !parsed.success ||
@@ -9257,6 +9260,7 @@ export class Coordinator {
       release: () => {
         if (held) {
           held = false;
+          this.meetingBudgets?.finish(modelCallId!);
           this.releaseSlot(entry.run);
         }
       },
@@ -9395,6 +9399,7 @@ export class Coordinator {
       if (owner !== executionId) continue;
       run.slots.held.delete(modelCallId);
       this.modelTransports.delete(modelCallId);
+      this.meetingBudgets?.finish(modelCallId, confirmed);
       if (confirmed) this.releaseSlot(run);
       else run.slots.free++;
     }
@@ -13169,6 +13174,7 @@ export class Coordinator {
           const reasoning = fixedReasoning(input.role.reasoning, preparationId, input.model);
           // Wait for a model slot; a waiting execution is not in a request and holds none.
           const queuedAt = this.clock.monotonicMs();
+          const modelCallId = this.ids.next('model_call');
           await this.acquireModelSlot(run, input);
           const queueWaitMs = Math.max(0, this.clock.monotonicMs() - queuedAt);
           try {
@@ -13183,6 +13189,10 @@ export class Coordinator {
             )
               throw new Error('CONTEXT_STALE');
             turn.admit(record);
+            if (this.meetingBudgets?.prepare(input.meeting, modelCallId) === false) {
+              this.endRun(run, 'cancelled', 'meeting_call_limit');
+              throw new Error('Meeting model call limit reached.');
+            }
           } catch (error) {
             this.releaseSlot(run);
             throw error;
@@ -13190,7 +13200,6 @@ export class Coordinator {
           if (advisorReview && counted) advisorReview.requests += 1;
           // Corral sets no output cap of its own: the model's maximum, or the fallback estimate.
           const maxOutputTokens = input.model.maxOutputTokens ?? FALLBACK_OUTPUT_TOKENS;
-          const modelCallId = this.ids.next('model_call');
           const contextSnapshotId = this.ids.next('context_snapshot');
           const effectId = this.ids.next('effect');
           run.slots.held.set(modelCallId, executionId);
@@ -13425,7 +13434,10 @@ export class Coordinator {
         this.modelTransports.delete(observation.modelCallId);
         const call = run.projection.modelCalls[observation.modelCallId];
         if (!call || call.executionId !== executionId) throw new Error('unknown model call');
-        if (run.slots.held.delete(observation.modelCallId)) this.releaseSlot(run);
+        if (run.slots.held.delete(observation.modelCallId)) {
+          this.meetingBudgets?.finish(observation.modelCallId);
+          this.releaseSlot(run);
+        }
         const effectId =
           Object.values(run.projection.effects).find(
             (effect) =>

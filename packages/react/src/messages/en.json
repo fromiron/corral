@@ -1641,6 +1641,7 @@
     "safe_boundary_reached": "Paused at a safe point",
     "resumed": "You resumed the run",
     "cancel_requested": "You asked to cancel",
+    "meeting_call_limit": "This meeting message reached its model call limit",
     "cancel_confirmed": "Cancellation confirmed",
     "backend_restarted": "The local server restarted",
     "required_task_cancelling": "A required task is being cancelled",
@@ -6757,6 +6758,11 @@
         "analysis_off": "Meeting analysis is off, so every participant allowed to answer does."
       }
     },
+    "callLimit": "This message reached its limit of {count, plural, one {# model call} other {# model calls}}.",
+    "concurrentLimit": "This message reached its limit of {count, plural, one {# simultaneous model call} other {# simultaneous model calls}}.",
+    "budgetBoard": "Review decisions on the whiteboard",
+    "callAndMentionLimit": "Replies stopped at the limits of {count, plural, one {# model call} other {# model calls}} and 8 consecutive mentions.",
+    "concurrentAndMentionLimit": "Replies stopped at the limits of {count, plural, one {# simultaneous model call} other {# simultaneous model calls}} and 8 consecutive mentions.",
     "chainLimit": "The participants mentioned each other eight times in a row, so the replies stopped.",
     "activity": {
       "waiting": "{count} waiting to speak",

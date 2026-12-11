@@ -321,7 +321,7 @@ export class ModelRegistry implements ModelResolver {
     admitted = false,
     snapshot?: ModelProfileSnapshot,
     meter?: ContextMeter,
-    onDispatch?: () => () => void,
+    onDispatch?: () => (() => void) | null,
   ) {
     const prepared = withSessionAffinityOptions(
       {
@@ -360,6 +360,7 @@ export class ModelRegistry implements ModelResolver {
           onDispatch,
         );
       const finish = onDispatch?.();
+      if (finish === null) throw new Error('Model call limit reached.');
       try {
         const stream = this.models.streamSimple(model, context, prepared);
         return finish ? accountModelStream(stream, finish) : stream;
@@ -773,6 +774,7 @@ export class ModelRegistry implements ModelResolver {
       exactProfile?: boolean;
       sessionId?: string;
       goalRunId?: string;
+      onDispatch?: () => (() => void) | null;
       maxTokens?: number;
     },
     signal?: AbortSignal,
@@ -847,6 +849,8 @@ export class ModelRegistry implements ModelResolver {
         },
         false,
         resolution.snapshot,
+        undefined,
+        request.onDispatch,
       ).result();
       if (answer.stopReason === 'error' || answer.stopReason === 'aborted') {
         const failure = providerFailure(answer.errorMessage ?? '');
