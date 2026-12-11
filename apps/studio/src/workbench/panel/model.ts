@@ -334,8 +334,10 @@ export function runTabHeadRun(state: PanelState): string | null {
   return state.selected?.startsWith('run:') ? state.selected.slice('run:'.length) : null;
 }
 
-// "주소대로": an address with `panel` stands beside with room and withdraws without.
-const byAddress = (room: boolean): Presentation => (room ? 'beside' : 'withdrawn');
+function byAddress(room: boolean, requested?: SessionSearch): Presentation {
+  if (room) return 'beside';
+  return requested?.panel === 'changes' && requested.review ? 'drawer' : 'withdrawn';
+}
 
 // An opening action on this screen, or an in-app link carrying `panel`.
 function byOpening(presentation: Presentation, room: boolean): Presentation {
@@ -555,7 +557,7 @@ function entered(event: PanelEvent & { type: 'enter' }, ctx: PanelContext): Pane
           ? 'maximized'
           : column === 'opening'
             ? byOpening('closed', ctx.room)
-            : byAddress(ctx.room),
+            : byAddress(ctx.room, event.via === 'address' ? event.search : undefined),
       );
       if (tab.kind === 'run' && address.target.run) addressRun = tab.runId;
     } else if (address.target.panel === 'run' && ctx.runIds === null) {
@@ -593,7 +595,7 @@ function followed(
       ? 'maximized'
       : event.source === 'in-app'
         ? byOpening(state.presentation, ctx.room)
-        : byAddress(ctx.room);
+        : byAddress(ctx.room, event.search);
     // A run tab that cannot be named (no run, or the list not known) leaves the panel as it is.
     if (tab) next = opened(state, tab, presentation);
   }

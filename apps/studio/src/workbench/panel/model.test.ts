@@ -38,6 +38,19 @@ const EMPTY = shape(EMPTY_PANEL);
 const memoryOf = { tabs: [files, run('run_1')], selected: 'run:run_1' as const, open: true };
 
 describe('opening tabs (여는 길)', () => {
+  it('opens explicit Review addresses on a narrow screen without restoring drawers for ordinary history', () => {
+    const review = { panel: 'changes', review: true } as const;
+    const closedMemory = { ...memoryOf, open: false };
+    const presentation = (event: PanelEvent) =>
+      reducePanel(EMPTY_PANEL, event, narrow()).state.presentation;
+    expect(presentation(enter(review, closedMemory, 'address'))).toBe('drawer');
+    expect(presentation({ type: 'follow', search: review, source: 'outside' })).toBe('drawer');
+    expect(presentation(enter(review, closedMemory, 'history'))).toBe('withdrawn');
+    expect(presentation({ type: 'history', search: review })).toBe('withdrawn');
+    expect(presentation(enter({ panel: 'changes' }, closedMemory, 'address'))).toBe('withdrawn');
+    expect(presentation(enter({}, memoryOf, 'address'))).toBe('withdrawn');
+  });
+
   it('opens a closed tab at the right end and selects it', () => {
     const { state } = reducePanel(withTabs('beside'), way({ panel: 'changes' }), ctx());
     expect(ids(state)).toEqual([files, run('run_1'), changes]);

@@ -116,21 +116,16 @@ for (const locale of ['en', 'ko'] as const) {
       await results.last().press('Enter');
       const currentPlan = await currentCard;
       const openReview = async () => {
+        const toggle = page.getByRole('button', { name: m.SessionPanel.toggle, exact: true });
+        await expect(toggle).toBeVisible();
+        if ((await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
         await expect(
-          page.getByRole('button', { name: m.SessionPanel.toggle, exact: true }),
-        ).toBeVisible();
-        await page.keyboard.press('Control+k');
-        const palette = page.getByRole('dialog', { name: m.CommandPalette.label });
-        const openChanges = m.Commands.openPanel.replace('{panel}', m.Docking.changes);
-        await palette.getByRole('combobox').fill(openChanges);
-        await palette
-          .getByRole('option')
-          .filter({ has: page.getByText(openChanges, { exact: true }) })
-          .click();
-        await page
-          .getByRole('tablist', { name: m.Review.changesViews })
-          .getByRole('tab', { name: m.Review.tabReview, exact: true })
-          .click();
+          page
+            .getByRole('tablist', { name: m.Review.changesViews })
+            .getByRole('tab', { name: m.Review.tabReview, exact: true }),
+        ).toHaveAttribute('aria-selected', 'true');
       };
       const latest = readPlan(latestRun);
       await openReview();
@@ -155,6 +150,16 @@ for (const locale of ['en', 'ko'] as const) {
       await expect(plan).toContainText('a.txt');
       await expect(plan).toContainText('b.txt');
       await expect(plan).toContainText(m.RunResult.origin.person);
+      for (const width of [1440, 1080, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await openReview();
+        await expect(applying.getByTestId('apply-original')).toBeVisible();
+        await expect(plan).toContainText('b.txt');
+        await page.screenshot({
+          path: test.info().outputPath(`direct-review-${locale}-${width}.png`),
+        });
+      }
+      await page.setViewportSize({ width: 1080, height: 900 });
       const fromChat = locale === 'en';
       if (fromChat) {
         await page.goto(`${corral.server.url}/sessions/${sessionId}`);
@@ -172,14 +177,16 @@ for (const locale of ['en', 'ko'] as const) {
       const approved: RunIntegrationReceipt = await sent.json();
       expect(approved.approval.planDigest).toBe((fromChat ? historyPlan : reviewPlan).planDigest);
       expect(approved.operationId).toBe(sent.request().postDataJSON().operationId);
-      for (const file of approved.approval.files.filter((file) => file.outcome === 'apply')) {
-        const path = join(original, file.path);
-        if (file.after.kind === 'file')
-          expect(createHash('sha256').update(readFileSync(path)).digest('hex')).toBe(
-            file.after.hash,
-          );
-        else expect(existsSync(path)).toBe(false);
-      }
+      const diskHash = (path: string) =>
+        existsSync(join(original, path))
+          ? createHash('sha256')
+              .update(readFileSync(join(original, path)))
+              .digest('hex')
+          : null;
+      const applied = approved.approval.files
+        .filter((file) => file.outcome === 'apply')
+        .map(({ path, after }) => ({ path, approved: after.hash, onDisk: diskHash(path) }));
+      for (const file of applied) expect(file.onDisk).toBe(file.approved);
       await page.reload();
       await openReview();
       const receipt = applying.getByTestId('apply-receipt').first();
@@ -202,6 +209,21 @@ for (const locale of ['en', 'ko'] as const) {
       });
       expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('before\n');
       expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('external edit\n');
+      await test.info().attach(`whole-copy-receipt-${locale}`, {
+        contentType: 'application/json',
+        body: JSON.stringify(
+          {
+            entry: fromChat ? 'historical-chat-result' : 'direct-review',
+            operationId: approved.operationId,
+            state: approved.state,
+            approvedPlan: approved.approval.planDigest,
+            applied,
+            afterPartialRevert: applied.map(({ path }) => ({ path, onDisk: diskHash(path) })),
+          },
+          null,
+          2,
+        ),
+      });
       for (const label of ['First checkpoint', 'Second checkpoint']) {
         await api(page, `/sessions/${sessionId}/checkpoints`, 'POST', {
           checkpointId: label.startsWith('First') ? 'checkpoint_first' : 'checkpoint_second',
