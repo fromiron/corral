@@ -152,7 +152,8 @@ for (const locale of ['en', 'ko'] as const) {
       await expect(plan).toContainText(m.RunResult.origin.person);
       for (const width of [1440, 1080, 390]) {
         await page.setViewportSize({ width, height: 900 });
-        await openReview();
+        const [visiblePlan] = await Promise.all([readPlan(latestRun), openReview()]);
+        expect(visiblePlan).toEqual(currentPlan);
         await expect(applying.getByTestId('apply-original')).toBeVisible();
         await expect(plan).toContainText('b.txt');
         await page.screenshot({
