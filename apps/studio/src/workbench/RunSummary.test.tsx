@@ -624,9 +624,9 @@ it('grows a dispatched model call before another event and keeps the same prefix
       .step('lead')
       ?.querySelector<HTMLButtonElement>('[data-call-kind="model"][data-call-status="running"]');
     expect(call?.getAttribute('aria-label')).toContain('Working');
-    const width = call?.style.width;
+    const geometry = call?.getAttribute('style');
     act(() => vi.advanceTimersByTime(1200));
-    expect(call?.style.width).not.toBe(width);
+    expect(call?.getAttribute('style')).not.toBe(geometry);
     act(() => call?.click());
     expect(board.onSelectCall).toHaveBeenCalledWith(
       expect.objectContaining({ callId: 'call_plan', status: 'running', durationMs: null }),
@@ -634,9 +634,9 @@ it('grows a dispatched model call before another event and keeps the same prefix
     const past = show({ ...live, replayAt: START + 100 });
     const ghost = past.step('lead')?.querySelector<HTMLElement>('[data-call-status="running"]');
     expect(ghost).toBeTruthy();
-    const frozenWidth = ghost?.style.width;
+    const frozenGeometry = ghost?.getAttribute('style');
     act(() => vi.advanceTimersByTime(4000));
-    expect(ghost?.style.width).toBe(frozenWidth);
+    expect(ghost?.getAttribute('style')).toBe(frozenGeometry);
   } finally {
     vi.useRealTimers();
   }

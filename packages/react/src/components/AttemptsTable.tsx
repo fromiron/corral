@@ -71,18 +71,24 @@ const CARD_ROW =
 const CARD_CELL =
   'max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-3 max-md:px-0 max-md:py-1 max-md:text-right max-md:before:shrink-0 max-md:before:text-left max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]';
 
+export type AttemptsView = { query: string; open: readonly string[] };
+
 export function AttemptsTable({
   attempts,
   label,
   variant = 'full',
   selected,
   onSelect,
+  view,
+  onViewChange,
   nameAs = (_attempt, name) => name,
 }: {
   attempts: readonly Attempt[];
   label: string;
   variant?: 'full' | 'group';
   selected?: readonly string[];
+  view?: AttemptsView | undefined;
+  onViewChange?: (view: AttemptsView) => void;
   onSelect?: (id: string) => void;
   nameAs?: (attempt: Attempt, name: ReactNode) => ReactNode;
 }) {
@@ -93,8 +99,9 @@ export function AttemptsTable({
   const to = useTranslations('Observation');
   const word = usePresenceWord();
   const format = useFormatter();
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState<readonly string[]>([]);
+  const [local, setLocal] = useState<AttemptsView>({ query: '', open: [] });
+  const { query, open } = view ?? local;
+  const changeView = onViewChange ?? setLocal;
   const columns = COLUMNS[variant];
   const full = variant === 'full';
 
@@ -339,7 +346,8 @@ export function AttemptsTable({
   );
 
   const fold = (key: string, members: Placed[]) => {
-    const expanded = open.includes(key);
+    const groupId = attempts.find((item) => item.modelKey === key)?.id ?? key;
+    const expanded = open.includes(groupId);
     const passed = members.filter((item) => {
       const checks = attemptChecks(item.bundle, live(item));
       return checks.kind === 'counts' && checks.passed === checks.total;
@@ -366,7 +374,10 @@ export function AttemptsTable({
               type="button"
               aria-expanded={expanded}
               onClick={() =>
-                setOpen(expanded ? open.filter((item) => item !== key) : [...open, key])
+                changeView({
+                  query,
+                  open: expanded ? open.filter((item) => item !== groupId) : [...open, groupId],
+                })
               }
               className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left"
             >
@@ -408,7 +419,7 @@ export function AttemptsTable({
           aria-label={t('find')}
           placeholder={t('find')}
           value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
+          onChange={(event) => changeView({ query: event.currentTarget.value, open })}
           className="md:max-w-64"
         />
       ) : null}

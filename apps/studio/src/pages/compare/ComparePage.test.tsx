@@ -613,9 +613,13 @@ it('shows a released result as its conversation turn’s answer; a run in a conv
   const links = [...container.querySelectorAll('a')].map(
     (link) => `${link.textContent} -> ${link.getAttribute('href')}`,
   );
-  // Each run's name opens that run, once; only the run that has a conversation offers its changes.
+  // A known conversation opens its Trace; an unowned run keeps its standalone record.
   expect(links.filter((link) => link.endsWith('/runs/run_origin'))).toHaveLength(1);
-  expect(links.filter((link) => link.endsWith('/runs/run_fork'))).toHaveLength(1);
+  expect(
+    links.filter((link) =>
+      link.endsWith('/sessions/session_branch?panel=run&run=run_fork&trace=true'),
+    ),
+  ).toHaveLength(1);
   expect(links.filter((link) => link.startsWith(messages.Compare.viewChanges))).toEqual([
     `${messages.Compare.viewChanges} -> /sessions/session_branch/review?scope=run&runId=run_fork`,
   ]);

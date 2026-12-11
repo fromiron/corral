@@ -364,7 +364,9 @@ test.describe('the inspected call’s live owner', () => {
         const step = page
           .getByTestId('trace-ledger')
           .locator(`[data-step-entry="${selected.executionId}"]`);
-        await step.locator('button[aria-expanded="false"]').click();
+        const expand = step.locator('button[aria-expanded]');
+        await expect(expand).toBeVisible();
+        if ((await expand.getAttribute('aria-expanded')) === 'false') await expand.click();
         await step.locator(`[data-trace-call="${selected.modelCallId}"] button`).press('Enter');
         await expect(detail).toHaveAttribute('data-trace-call-detail', selected.modelCallId);
         await steer.press('Enter');

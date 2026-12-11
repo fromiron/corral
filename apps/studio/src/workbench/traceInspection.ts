@@ -1,4 +1,5 @@
 import type { ChangeSetView } from '@corral/client';
+import type { ComparisonView } from '@corral/react/components';
 import { forgetOnReset } from './viewMemory.ts';
 
 export function attributedPaths(changes: ChangeSetView): string[] {
@@ -23,14 +24,13 @@ type Entry = {
   corralInspectionFrom?: string;
 };
 type Point = readonly [number, number];
-export type ComparedView = { picked: readonly string[]; diff: boolean };
 type Trip = {
   target: string;
   origin: number;
   anchor: string;
   scroll: Point[];
   traceScroll: Point | null;
-  compare?: ComparedView;
+  compare?: ComparisonView;
   visited: boolean;
 };
 
@@ -66,7 +66,7 @@ export function rememberInspection(
   target: string,
   anchor: string,
   el: HTMLElement,
-  compare?: ComparedView,
+  compare?: ComparisonView,
 ) {
   const state = entry();
   const key = keyOf(state);
@@ -99,7 +99,7 @@ export function returnFromInspection(target: string) {
   };
 }
 
-export function comparedView(): ComparedView | undefined {
+export function comparedView(): ComparisonView | undefined {
   return visits.get(keyOf(entry()))?.compare;
 }
 

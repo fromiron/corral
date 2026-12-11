@@ -24,7 +24,7 @@ import {
 } from '../run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
 import { requestOpen } from '../run/transcript.ts';
-import { type Attempt, AttemptsTable } from './AttemptsTable.tsx';
+import { type Attempt, AttemptsTable, type AttemptsView } from './AttemptsTable.tsx';
 import { type ChangedFile, FileChangeRow } from './FileChangeRow.tsx';
 import {
   Accordion,
@@ -138,7 +138,7 @@ function foreignEnvironments(runs: readonly ComparedRun[]): Set<string> {
   return foreign;
 }
 
-export type ComparisonView = { picked: readonly string[]; diff: boolean };
+export type ComparisonView = { picked: readonly string[]; diff: boolean; table?: AttemptsView };
 
 export function RunComparison({
   runs,
@@ -154,7 +154,8 @@ export function RunComparison({
 }) {
   const ta = useTranslations('Attempts');
   const [local, setLocal] = useState<ComparisonView>({ picked: [], diff: false });
-  const { picked, diff } = view ?? local;
+  const current = view ?? local;
+  const { picked, diff } = current;
   const changeView = onViewChange ?? setLocal;
   const chosen = runs.filter((run) => picked.includes(run.projection.runId));
   const [first, second] = runs.length === 2 ? runs : chosen.length === 2 ? chosen : [];
@@ -242,12 +243,15 @@ export function RunComparison({
         ) : null}
         <AttemptsTable
           attempts={attempts}
+          view={current.table}
+          onViewChange={(table) => changeView({ ...current, table })}
           label={ta('heading', { count: attempts.length })}
           {...(runs.length > 2
             ? {
                 selected: picked,
                 onSelect: (id: string) =>
                   changeView({
+                    ...current,
                     picked: picked.includes(id)
                       ? picked.filter((item) => item !== id)
                       : [...picked, id].slice(-2),
@@ -268,7 +272,7 @@ export function RunComparison({
           b={named(second)}
           requestShown={!!request}
           showDiff={diff}
-          setShowDiff={(diff) => changeView({ picked, diff })}
+          setShowDiff={(diff) => changeView({ ...current, diff })}
           prices={slots.prices}
           nameAs={(run, name) => slots.nameAs?.(original(run), name) ?? name}
           changesAction={(run) => slots.changesAction?.(original(run))}

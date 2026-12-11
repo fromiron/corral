@@ -250,7 +250,12 @@ export {
 export { ExternalTurns } from './RequestInputs.tsx';
 export { RunActions } from './RunActions.tsx';
 export { RunCanvas } from './RunCanvas.tsx';
-export { type ComparedRun, type ComparedRunEvidence, RunComparison } from './RunComparison.tsx';
+export {
+  type ComparedRun,
+  type ComparedRunEvidence,
+  type ComparisonView,
+  RunComparison,
+} from './RunComparison.tsx';
 export { RunControls } from './RunControls.tsx';
 export {
   DecisionDetail,

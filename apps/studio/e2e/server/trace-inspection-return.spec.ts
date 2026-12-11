@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { linearCorral } from '@corral/testkit';
+import { expect, test } from './harness.ts';
+
+test('Trace inspection round trip preserves the selected comparison, recorded call, scroll and focus', async ({
+  page,
+  corral,
+}, testInfo) => {
+  test.setTimeout(60_000);
+  page.setDefaultTimeout(8_000);
+  await page.setViewportSize({ width: 1440, height: 640 });
+  await corral.open('/');
+  const url = corral.server.url;
+  const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
+  const send = async (path: string, data: unknown, method = 'POST') => {
+    const response = await page.request.fetch(`${url}/api/v1${path}`, {
+      method,
+      headers: { origin: url, 'x-corral-csrf': csrfToken },
+      data,
+    });
+    if (!response.ok())
+      throw new Error(`fixture ${path}: ${response.status()} ${await response.text()}`);
+    return response.json();
+  };
+  const dir = join(corral.workspace, 'source');
+  mkdirSync(dir);
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...args],
+      { cwd: dir },
+    );
+  git('init', '-q');
+  writeFileSync(join(dir, 'README.md'), 'A project\n');
+  git('add', '.');
+  git('commit', '-qm', 'Fixture');
+  await send('/projects/default/workspace', { path: dir }, 'PUT');
+  const definition = linearCorral(['writer', 'reader', 'editor', 'reviewer', 'publisher']);
+  const [writer] = definition.roles;
+  assert(writer);
+  writer.allowedWorkTools = ['write_artifact', 'list_files', 'read_file', 'write_file'];
+  const { record } = await send('/corrals', { definition, projectId: 'default' });
+  const runs: { sessionId: string; runId: string }[] = [];
+  for (const name of ['Version one', 'Version two', 'Version three']) {
+    const { session } = await send('/sessions', {
+      projectId: 'default',
+      title: name,
+      corralId: record.corralId,
+    });
+    await send(`/sessions/${session.sessionId}/worktree`, {});
+    const { runId } = await send('/runs', {
+      schemaVersion: '0.1',
+      commandId: `sample-${runs.length}`,
+      sessionId: session.sessionId,
+      corralId: record.corralId,
+      definitionRevision: record.definitionRevision,
+      mode: 'mock',
+    });
+    await expect
+      .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+      .toBe('succeeded');
+    runs.push({ sessionId: session.sessionId, runId });
+  }
+  const [first, second] = runs;
+  assert(first && second);
+  const recorded = Object.values(
+    corral.server.coordinator.getSnapshot(first.runId).projection.toolCalls,
+  ).find((tool) => tool.name === 'write_file' && tool.phase === 'finished');
+  assert(recorded);
+  const compareUrl = `${url}/compare?runs=${runs.map(({ runId }) => runId).join(',')}`;
+  await page.goto(compareUrl);
+  await page.getByRole('button', { name: 'model-a 3 repeats' }).click();
+  const box = (runId: string) => page.locator(`[data-attempt="${runId}"]`).getByRole('checkbox');
+  await box(first.runId).click();
+  await box(second.runId).click();
+  const diffToggle = page.getByRole('button', { name: 'Show differences', exact: true });
+  await diffToggle.click();
+  const candidate = page.locator(`a[href*="${first.sessionId}"][href*="trace=true"]`);
+  await candidate.scrollIntoViewIfNeeded();
+  await candidate.focus();
+  const offset = (el: Element) => {
+    for (let p = el.parentElement; p; p = p.parentElement)
+      if (p.scrollHeight > p.clientHeight && /(auto|scroll)/.test(getComputedStyle(p).overflowY))
+        return p.scrollTop;
+    return document.scrollingElement?.scrollTop ?? 0;
+  };
+  const compareOffset = await candidate.evaluate(offset);
+  await candidate.press('Enter');
+  const backCompare = page.getByRole('button', { name: 'Back to comparison', exact: true });
+  await expect(backCompare).toBeVisible();
+  await expect(page.getByTestId('trace-context')).toBeVisible();
+  const step = page.locator(`[data-step-entry="${recorded.executionId}"]`);
+  const disclosure = step.locator('button[aria-expanded]');
+  await expect(disclosure).toBeVisible();
+  if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click();
+  await step.locator(`[data-trace-call="${recorded.toolCallId}"] button`).click();
+  const inspector = page.getByTestId('trace-call');
+  await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText('notes/writer.md');
+  const review = inspector.getByRole('button', { name: 'Review call changes', exact: true });
+  const canvas = page.locator('[data-run-workspace-view="summary"]:visible');
+  const traceOffset = await canvas.evaluate((el) => {
+    el.scrollTop = Math.min(108, el.scrollHeight - el.clientHeight);
+    return el.scrollTop;
+  });
+  expect(traceOffset).toBeGreaterThan(0);
+  await review.focus();
+  const before = testInfo.outputPath('trace-call-evidence.png');
+  await page.screenshot({ path: before });
+  await testInfo.attach('trace-call-evidence', {
+    path: before,
+    contentType: 'image/png',
+  });
+  await review.press('Enter');
+  const backTrace = page.getByRole('button', { name: 'Back to Trace', exact: true });
+  await expect(backTrace).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`toolCallId=${recorded.toolCallId}`));
+  await expect(page.getByTestId('file-diff')).toContainText('notes/writer.md');
+  const full = testInfo.outputPath('existing-call-review.png');
+  await page.screenshot({ path: full });
+  await testInfo.attach('existing-call-review', {
+    path: full,
+    contentType: 'image/png',
+  });
+  await backTrace.click();
+  await expect(inspector).toHaveAttribute('data-trace-call-detail', recorded.toolCallId);
+  await expect(review).toBeFocused();
+  await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBe(traceOffset);
+  await backCompare.click();
+  await expect(candidate).toBeFocused();
+  expect(new URL(page.url()).searchParams.get('runs')).toBe(
+    runs.map(({ runId }) => runId).join(','),
+  );
+  await expect(box(first.runId)).toBeChecked();
+  await expect(box(second.runId)).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Side by side', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(await candidate.evaluate(offset)).toBe(compareOffset);
+  await candidate.click();
+  await expect(backCompare).toBeVisible();
+  await page.goBack();
+  await expect(candidate).toBeFocused();
+  await page.goto(`${url}/sessions/${first.sessionId}?panel=run&run=${first.runId}&trace=true`);
+  await expect(page.getByTestId('trace-context')).toBeVisible();
+  await expect(backCompare).toHaveCount(0);
+});
