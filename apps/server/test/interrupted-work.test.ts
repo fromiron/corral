@@ -178,11 +178,11 @@ async function boot(machine: Machine) {
   };
 }
 type Host = Awaited<ReturnType<typeof boot>>;
-async function reboot(before: Host, afterCut?: () => Promise<void>) {
+async function reboot(before: Host, afterCut?: (image: string) => void | Promise<void>) {
   const dbFile = join(before.machine.root, 'workspace', '.corral', 'corral.db');
   const image = join(before.machine.root, `cut-${before.machine.boots}.sqlite`);
   before.db.prepare('VACUUM INTO ?').run(image);
-  await afterCut?.();
+  await afterCut?.(image);
   await before.close();
   copyFileSync(image, dbFile);
   before.machine.clock.advance(1000);
@@ -635,30 +635,78 @@ it('wakes the parent with confirmed stopped children without dispatching them ag
   });
 });
 
-it.each(['settled', 'archived'] as const)(
-  'does not revive a %s conversation when startup appends its interruption',
-  async (state) => {
-    const { before, sessionId, sourceId } = await source();
-    const saved = await before.send('GET', `/sessions/${sessionId}`);
-    const expectedRevision = saved.body.revision;
-    const changed =
-      state === 'settled'
-        ? await before.send('PATCH', `/sessions/${sessionId}/triage`, {
-            expectedRevision,
-            settled: true,
-          })
-        : await before.send('PATCH', `/sessions/${sessionId}`, {
-            expectedRevision,
-            archived: true,
-          });
-    expect(changed.status).toBe(200);
-    const after = await reboot(before);
-    await refused(after, sessionId, sourceId, `conversation_${state}`);
-    const current = (await after.send('GET', `/sessions/${sessionId}`)).body;
-    if (state === 'settled') expect(current.triage.settled).toBe(true);
-    else expect(current.archivedAt).toBeTruthy();
-  },
-);
+it('does not revive a settled conversation when startup appends its interruption', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const session = await before.send('GET', `/sessions/${sessionId}`);
+  const changed = await before.send('PATCH', `/sessions/${sessionId}/triage`, {
+    expectedRevision: session.body.revision,
+    settled: true,
+  });
+  expect(changed.status).toBe(200);
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'conversation_settled');
+  expect((await after.send('GET', `/sessions/${sessionId}`)).body.triage.settled).toBe(true);
+});
+
+it('keeps an archive already stored in the crash image and records no successor', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const archivedAt = before.machine.clock.nowIso();
+  const after = await reboot(before, (image) => {
+    const fixture = openDatabase(image);
+    try {
+      expect(
+        fixture
+          .prepare(
+            'UPDATE work_sessions SET archived_at=?, updated_at=?, revision=revision+1 WHERE id=? AND archived_at IS NULL',
+          )
+          .run(archivedAt, archivedAt, sessionId),
+      ).toMatchObject({ changes: 1 });
+    } finally {
+      fixture.close();
+    }
+  });
+  expect(after.records(sourceId, 'run.interrupted')).toHaveLength(1);
+  await refused(after, sessionId, sourceId, 'conversation_archived');
+  expect(after.runs(sessionId).map((run) => run.runId)).toEqual([sourceId]);
+  expect((await after.send('GET', `/sessions/${sessionId}`)).body.archivedAt).toBe(archivedAt);
+});
+
+it('refuses to archive active work and does not revive a conversation archived before its pending recovery starts', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const path = `/sessions/${sessionId}`;
+  const session = (await before.send('GET', path)).body;
+  const denied = await before.send('PATCH', path, {
+    expectedRevision: session.revision,
+    archived: true,
+  });
+  expect(denied).toMatchObject({
+    status: 409,
+    body: { error: { code: 'RUN_ALREADY_ACTIVE' } },
+  });
+  expect((await before.send('GET', path)).body).toMatchObject({
+    revision: session.revision,
+    archivedAt: null,
+  });
+  expect(before.store.getRun(sourceId)?.projection.status).toBe('running');
+  expect(before.records(sourceId, 'run.interrupted')).toHaveLength(0);
+
+  const after = await reboot(before);
+  expect(after.store.getRun(sourceId)?.projection.status).toBe('interrupted');
+  expect(after.jobs.map((job) => job.sourceRunId)).toEqual([sourceId]);
+  const current = (await after.send('GET', path)).body;
+  const archived = await after.send('PATCH', path, {
+    expectedRevision: current.revision,
+    archived: true,
+  });
+  expect(archived).toMatchObject({
+    status: 200,
+    body: { session: { sessionId, archivedAt: expect.any(String) } },
+  });
+
+  await refused(after, sessionId, sourceId, 'conversation_archived');
+  expect(after.runs(sessionId).map((run) => run.runId)).toEqual([sourceId]);
+  expect((await after.send('GET', path)).body.archivedAt).toBe(archived.body.session.archivedAt);
+});
 
 it('persists the workspace opt-out across a boot and does not start old work when re-enabled', async () => {
   const { before, sessionId, sourceId } = await source();
