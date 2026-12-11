@@ -6,9 +6,9 @@ import { linearCorral } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { TraceCallInspector, traceCallVisibleAt } from './TraceCallInspector.tsx';
+import { TraceCallInspector, traceCallVisibleAt, traceProgressRef } from './TraceCallInspector.tsx';
 
 const call: TraceCall = {
   callId: 'a',
@@ -42,6 +42,18 @@ const tools = proj({
     },
   },
 });
+beforeAll(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+});
+afterAll(() => vi.unstubAllGlobals());
 const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const fn of cleanup.splice(0)) fn();
@@ -51,6 +63,7 @@ function show(
     projection?: RunProjection;
     call?: TraceCall;
     events?: RunEvent[];
+    progressText?: string;
     output?: { readable: boolean; text?: string; open: () => void };
   } = {},
 ) {
@@ -66,6 +79,7 @@ function show(
           definition={linearCorral(['lead'])}
           events={data.events ?? []}
           output={data.output ?? null}
+          progressText={data.progressText}
           onOpenExecution={() => {}}
           onOpenRecord={() => {}}
           changes={null}
@@ -91,6 +105,32 @@ it('shows only the matched recorded arguments and the retained result of this ca
   act(() => el.querySelector<HTMLButtonElement>('[data-trace-output] button')?.click());
   expect(open).toHaveBeenCalledOnce();
 });
+it('keeps retained progress separate from the confirmed output of its own model call', () => {
+  const model = proj({
+    modelCalls: {
+      a: { executionId: 'e', progressRef: 'progress_a', responseRef: 'response_a' },
+    },
+  });
+  const selected = { ...call, kind: 'model' as const };
+  expect(traceProgressRef(model, selected)).toBe('progress_a');
+  expect(traceProgressRef(model, { ...selected, executionId: 'different-attempt' })).toBeNull();
+  expect(traceProgressRef(model, call)).toBeNull();
+  const el = show({
+    call: selected,
+    projection: model,
+    output: { readable: true, text: 'All checks passed.', open: vi.fn() },
+    progressText: 'Checked the files.',
+  });
+  const disclosure = el.querySelector<HTMLButtonElement>('[data-trace-progress] button');
+  expect(disclosure?.textContent).toContain('Progress messages');
+  expect(disclosure?.getAttribute('aria-expanded')).toBe('false');
+  act(() => disclosure?.click());
+  expect(disclosure?.getAttribute('aria-expanded')).toBe('true');
+  expect(el.querySelector('[data-trace-progress]')?.textContent).toContain('Checked the files.');
+  expect(el.querySelector('[data-trace-output]')?.textContent).not.toContain('Checked the files.');
+  expect(el.querySelector('[data-trace-output]')?.textContent).toContain('All checks passed.');
+});
+
 it('does not reveal cached text when the result is no longer readable', () => {
   const el = show({ output: { readable: false, text: 'old retained bytes', open: vi.fn() } });
   expect(el.textContent).not.toContain('old retained bytes');

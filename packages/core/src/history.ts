@@ -509,7 +509,10 @@ function recordReferences(events: readonly RunEvent[]): Set<string> {
       add(event.payload.before.criteriaVersionId);
       add(event.payload.after.criteriaVersionId);
     }
-    if (event.type === 'model.finished') add(event.payload.responseRef);
+    if (event.type === 'model.finished') {
+      add(event.payload.responseRef);
+      add(event.payload.progressRef);
+    }
     if (event.type === 'model.request_prepared')
       for (const id of event.payload.inputArtifactVersionIds) add(id);
     if (event.type === 'runtime.checkpoint_created') {

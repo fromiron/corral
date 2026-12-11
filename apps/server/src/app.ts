@@ -5945,7 +5945,9 @@ async function createCorralServer(
           coordinator
             .getRunSnapshot(runId)
             ?.definition.input.images?.some((image) => image.imageId === versionId) ||
-          Object.values(projection.modelCalls).some((call) => call.responseRef === versionId) ||
+          Object.values(projection.modelCalls).some(
+            (call) => call.responseRef === versionId || call.progressRef === versionId,
+          ) ||
           Object.values(projection.toolCalls).some((call) => call.resultRef === versionId) ||
           projection.currentCriteriaVersionId === versionId ||
           Object.values(projection.patches).some(

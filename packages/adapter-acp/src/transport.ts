@@ -1,10 +1,12 @@
 import { type ChildProcess, spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { AcpProtocolPreference, AcpProtocolVersion } from '@corral/contracts';
 import packageJson from '../package.json' with { type: 'json' };
 import { record } from './provider.ts';
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from './stderr.ts';
 
 const MAX_FRAME = 2 * 1024 * 1024;
+const FORCE_CONFIRM_MS = 1_500;
 
 type Message = Record<string, unknown>;
 type Pending = {
@@ -28,7 +30,22 @@ export class AcpRefusal extends Error {
   }
 }
 
+export interface AcpProcessGroup {
+  prepare(
+    binary: string,
+    args: readonly string[],
+    options: { cwd: string; env: NodeJS.ProcessEnv },
+  ): {
+    command: string;
+    args: readonly string[];
+    register(pid: number): void;
+    dispose(): Promise<void>;
+  };
+  gone(pid: number): Promise<boolean>;
+}
+
 export interface AgentLaunch {
+  readonly processGroup?: AcpProcessGroup | undefined;
   readonly binary: string;
   readonly args: readonly string[];
   readonly cwd: string;
@@ -50,13 +67,24 @@ function killOwnGroup(child: ChildProcess) {
 }
 
 export function launch(agent: AgentLaunch, peer: AgentPeer = {}) {
-  const child = spawn(agent.binary, [...agent.args], {
+  const prepared = agent.processGroup?.prepare(agent.binary, agent.args, {
+    cwd: agent.cwd,
+    env: agent.env,
+  });
+  const child = spawn(prepared?.command ?? agent.binary, prepared?.args ?? agent.args, {
     cwd: agent.cwd,
     env: agent.env,
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
+  if (prepared) {
+    const pid = child.pid;
+    if (pid) {
+      prepared.register(pid);
+      child.once('close', () => void agent.processGroup?.gone(pid).catch(() => false));
+    } else void prepared.dispose().catch(() => {});
+  }
   const pending = new Map<number, Pending>();
   const disconnectListeners = new Set<(error: Error) => void>();
   let next = 0,
@@ -79,11 +107,7 @@ export function launch(agent: AgentLaunch, peer: AgentPeer = {}) {
     for (const listener of listeners) listener(cause);
   };
   const closed = new Promise<void>((resolve) => {
-    child.on('error', () => {
-      exited = true;
-      fail();
-      resolve();
-    });
+    child.on('error', () => fail());
     child.once('close', () => {
       exited = true;
       fail();
@@ -197,20 +221,55 @@ export function launch(agent: AgentLaunch, peer: AgentPeer = {}) {
       });
     });
   const kill = () => (agent.killGroup ?? killOwnGroup)(child);
+  const groupGone = async (pid: number) => {
+    if (agent.processGroup) return agent.processGroup.gone(pid).catch(() => false);
+    if (process.platform === 'win32') return false;
+    try {
+      process.kill(-pid, 0);
+      return false;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH';
+    }
+  };
+  let forcing: Promise<TerminationMode> | undefined;
+  const forceClose = () =>
+    (forcing ??= (async (): Promise<TerminationMode> => {
+      const deadline = performance.now() + FORCE_CONFIRM_MS;
+      try {
+        kill();
+      } catch {}
+      if (await waitClosed(FORCE_CONFIRM_MS)) {
+        while (child.pid && !(await groupGone(child.pid))) {
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) {
+            fail();
+            return 'unconfirmed';
+          }
+          await delay(Math.min(50, remaining));
+        }
+        return 'forced';
+      }
+      fail();
+      return 'unconfirmed';
+    })());
   let closing: Promise<TerminationMode> | undefined;
-  const close = () =>
-    (closing ??= (async (): Promise<TerminationMode> => {
+  const close = () => {
+    if (forcing) return forcing;
+    closing ??= (async (): Promise<TerminationMode> => {
       if (!child.stdin.writableEnded) child.stdin.end();
       if (await waitClosed(500)) return 'normal';
       kill();
       if (await waitClosed(2000)) return 'forced';
       fail();
       return 'unconfirmed';
-    })());
+    })();
+    return closing;
+  };
   return {
     request,
     notify: (method: string, params: object) => send({ method, params }),
     close,
+    forceClose,
     kill,
     closed,
     hasPendingRequest(method: string, id: unknown) {

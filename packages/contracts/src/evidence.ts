@@ -14,6 +14,7 @@ export type ObservationKey = (typeof OBSERVATION_KEYS)[number];
 
 export const TIER_B_BODY_PREFIXES = [
   'result_',
+  'progress_',
   'runtime_',
   'manifest_',
   'ctx_',

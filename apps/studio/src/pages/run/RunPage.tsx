@@ -133,6 +133,7 @@ import {
   TraceCallInspector,
   traceCallVisibleAt,
   traceOutputRef,
+  traceProgressRef,
 } from '../../workbench/TraceCallInspector.tsx';
 import { TraceCompare } from '../../workbench/TraceCompare.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
@@ -438,10 +439,14 @@ function RunWorkspace({
   const call =
     pickedCall && (!past || traceCallVisibleAt(pickedCall, shownEvents)) ? pickedCall : null;
   const outputRef = traceOutputRef(shown, call);
+  const progressRef = traceProgressRef(shown, call);
   const readableOutput = (id: string) =>
     !(releasedAt && isTierBBody(id)) && canReadArtifactBody(projection, id, events);
   const outputText = useStore(session, (state) =>
     outputRef ? state.artifactTexts[outputRef] : undefined,
+  );
+  const progressText = useStore(session, (state) =>
+    progressRef && readableOutput(progressRef) ? state.artifactTexts[progressRef] : undefined,
   );
   const [steeringId, setSteeringId] = useState<string | null>(null);
   const [steeringOpen, setSteeringOpen] = useState(false);
@@ -715,12 +720,13 @@ function RunWorkspace({
     rememberTrigger(origin);
     setSteeringOpen(false);
     setCall(chosen);
-    const resultRef = traceOutputRef(shown, chosen);
-    if (resultRef && readableOutput(resultRef) && !shown?.artifacts[resultRef]?.media)
-      void session
-        .getState()
-        .loadArtifact(resultRef)
-        .catch(() => undefined);
+    for (const ref of [traceOutputRef(shown, chosen), traceProgressRef(shown, chosen)]) {
+      if (ref && readableOutput(ref) && !shown?.artifacts[ref]?.media)
+        void session
+          .getState()
+          .loadArtifact(ref)
+          .catch(() => undefined);
+    }
     setPanel('call');
     requestAnimationFrame(() => detailPane.current?.focus({ preventScroll: true }));
   };
@@ -1521,6 +1527,7 @@ function RunWorkspace({
                     projection={shown}
                     events={shownEvents}
                     definition={definition}
+                    progressText={progressText}
                     output={
                       outputRef
                         ? {

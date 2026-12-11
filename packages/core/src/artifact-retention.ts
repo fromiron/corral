@@ -3,21 +3,14 @@ import {
   type RunEvent,
   TERMINAL_EXECUTION_STATUSES,
   TERMINAL_RUN_STATUSES,
+  TIER_B_BODY_PREFIXES,
 } from '@corral/contracts';
 import type { CompiledPlan } from './compiler/index.ts';
 import { carriedSources, forkSteps } from './fork.ts';
 import { questionsLeftOpen } from './interactions.ts';
 import type { RunProjection } from './projection.ts';
 
-export const TIER_B_BODY_PREFIXES = [
-  'result_',
-  'runtime_',
-  'manifest_',
-  'ctx_',
-  'branch_',
-  'resumed_',
-  'step_',
-] as const;
+export { TIER_B_BODY_PREFIXES };
 
 export function isTierBBody(id: string): boolean {
   return TIER_B_BODY_PREFIXES.some((prefix) => id.startsWith(prefix));
@@ -49,6 +42,7 @@ export function canReadArtifactBody(
       stepResultIds(projection).includes(id) ||
       defaultEvidenceIds(projection).includes(id) ||
       responseIds(projection).includes(id) ||
+      Object.values(projection.modelCalls).some((call) => call.progressRef === id) ||
       Object.values(projection.toolCalls).some((call) => call.resultRef === id) ||
       openQuestionBodies(events ?? [], projection).includes(id)
     );

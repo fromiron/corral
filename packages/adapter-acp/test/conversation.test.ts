@@ -235,6 +235,25 @@ describe('acpConversation', () => {
     ]);
   });
 
+  it('streams distinct v2 messages but confirms only the latest message', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const result = await ask(conversation, '@v2-messages');
+    expect(result.settlement).toMatchObject({
+      outcome: 'succeeded',
+      finalTextModelCallId: 'call1',
+    });
+    expect(result.answer).toBe('All checks passed.');
+    expect(result.streamed.join('')).toBe('Checking files.\n\nAll checks passed.');
+    expect(result.observed[0]).toMatchObject({ progressText: 'Checked the files.' });
+  });
+
+  it('does not turn progress back into an answer when the final v2 message is cleared', async () => {
+    const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
+    const result = await ask(conversation, '@v2-messages @v2-clear');
+    expect(result.answer).toBe('');
+    expect(result.observed[0]).toMatchObject({ progressText: 'Checked the files.' });
+  });
+
   it('includes a v2 tool diff chunk in edit approval and drops cleared tool input', async () => {
     const { conversation } = open({ caps: 'v2', protocolPreference: 'v2' });
     const result = await ask(conversation, '@v2-edit-permission', 'accept_edits');
@@ -595,7 +614,10 @@ describe('acpConversation', () => {
     const handle = await conversation.adapter.start(startInput('@hang'), fake.host);
     await vi.waitFor(() => expect(fake.state.dispatched).toEqual(['call1']), WAIT);
     await handle.cancel('person');
-    expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'cancelled' });
+    expect(await handle.waitForSettlement()).toMatchObject({
+      outcome: 'cancelled',
+      terminationMode: 'normal',
+    });
     const next = await ask(conversation, '@say after');
     expect(next.answer).toBe('after');
     const log = events(logFile);
@@ -609,10 +631,55 @@ describe('acpConversation', () => {
     const handle = await conversation.adapter.start(startInput('@deaf'), fake.host);
     await vi.waitFor(() => expect(fake.state.dispatched).toEqual(['call1']), WAIT);
     await handle.cancel('person');
-    expect((await handle.waitForSettlement()).outcome).toBe('cancelled');
+    expect(await handle.waitForSettlement()).toMatchObject({
+      outcome: 'cancelled',
+      terminationMode: 'forced',
+    });
     const pid = Number(entries(logFile)[0]?.pid);
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), WAIT);
   });
+
+  it('does not confirm cancellation when the process is still alive after a stop signal', async () => {
+    const { conversation, logFile } = open({ cancelGraceMs: 10, killGroup: () => {} });
+    const fake = fakeHost();
+    const handle = await conversation.adapter.start(startInput('@deaf'), fake.host);
+    await vi.waitFor(() => expect(events(logFile)).toContain('prompt'), WAIT);
+    const pid = Number(entries(logFile)[0]?.pid);
+    try {
+      await handle.cancel('person');
+      expect(await handle.waitForSettlement()).toMatchObject({
+        outcome: 'failed',
+        terminationMode: 'unconfirmed',
+      });
+      expect(() => process.kill(pid, 0)).not.toThrow();
+    } finally {
+      process.kill(pid, 'SIGKILL');
+    }
+  });
+
+  it.each([false, true])(
+    'keeps a stopped leader unconfirmed without group proof (disconnects before escalation: %s)',
+    async (disconnect) => {
+      const { conversation, logFile } = open({
+        cancelGraceMs: disconnect ? 500 : 10,
+        processGroup: {
+          prepare: (command, args) => ({ command, args, register() {}, async dispose() {} }),
+          gone: async () => false,
+        },
+      });
+      const handle = await conversation.adapter.start(startInput('@deaf'), fakeHost().host);
+      await vi.waitFor(() => expect(events(logFile)).toContain('prompt'), WAIT);
+      const pid = Number(entries(logFile)[0]?.pid);
+      const cancellation = handle.cancel('person');
+      if (disconnect) process.kill(pid, 'SIGKILL');
+      await cancellation;
+      expect(await handle.waitForSettlement()).toMatchObject({
+        outcome: 'failed',
+        terminationMode: 'unconfirmed',
+      });
+      expect(() => process.kill(pid, 0)).toThrow();
+    },
+  );
 
   it('fails the run as a lost worker when the agent dies during a turn', async () => {
     const { conversation } = open();

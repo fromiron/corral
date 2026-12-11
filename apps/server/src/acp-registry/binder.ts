@@ -22,8 +22,11 @@ import {
 import { redactPortableText } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import type { WorkspaceService } from '../files/service.ts';
+import { ownedWindowsProcessGone, prepareOwnedWindowsProcess } from '../processes/owned-process.ts';
 import { FeatureError } from '../repo-config/routes.ts';
 import type { AgentRegistry } from './service.ts';
+
+const windowsProcessGroup = { prepare: prepareOwnedWindowsProcess, gone: ownedWindowsProcessGone };
 
 const denied = (message: string) => new FeatureError(403, 'CAPABILITY_DENIED', message);
 
@@ -208,6 +211,7 @@ export function externalAgentBinder(
             mcp,
             cwd,
             killGroup,
+            processGroup: process.platform === 'win32' ? windowsProcessGroup : undefined,
             protocolPreference,
             ...(stored &&
             continues &&
