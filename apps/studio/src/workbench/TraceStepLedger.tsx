@@ -45,7 +45,7 @@ export function TraceStepLedger({
         {t('steps')}{' '}
         <span className="font-normal tabular-nums text-muted-foreground">{trace.steps.length}</span>
       </h3>
-      <ul className="trace-sheet trace-ledger">
+      <ul>
         {trace.steps.map((step) => {
           const name = nameOf(step.nodeId);
           const chosen = selectedExecution === step.executionId;

@@ -49,7 +49,7 @@ export function TraceProviderUsage({
     <section
       aria-labelledby={heading}
       data-testid="trace-provider-metrics"
-      className="grid min-w-0 gap-1.5 border-t border-border pt-2 text-caption"
+      className="grid min-w-0 gap-1.5 text-caption"
     >
       <h4 id={heading} className="sr-only">
         {t('heading')}
@@ -81,7 +81,7 @@ export function TraceProviderUsage({
               </span>
             </div>
             {featured.length > 0 && (
-              <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(6rem,100%),1fr))] gap-2 rounded-sm bg-muted/65 p-2">
+              <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(6rem,100%),1fr))] gap-2">
                 {metricRows(featured)}
               </dl>
             )}

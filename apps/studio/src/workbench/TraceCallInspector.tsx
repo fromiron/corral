@@ -55,7 +55,7 @@ function positionTime(ms: number) {
 function Excerpt({ text }: { text: string }) {
   const limit = 600;
   return (
-    <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md bg-muted px-3 py-2 font-mono text-caption text-foreground">
+    <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-muted px-3 py-2 font-mono text-caption text-foreground">
       {text.length > limit ? `${text.slice(0, limit)}…` : text}
     </pre>
   );
@@ -164,12 +164,8 @@ export function TraceCallInspector({
           <p className="pl-4 text-caption text-muted-foreground">{task}</p>
         ) : null}
       </div>
-      {failure ? (
-        <div className="min-w-0 rounded-md border-l-2 border-destructive bg-muted p-3">
-          {failure}
-        </div>
-      ) : null}
-      <dl className="grid grid-cols-2 gap-3 rounded-md bg-muted px-3 py-2.5">
+      {failure}
+      <dl className="grid grid-cols-2 gap-3">
         <Fact name={t('call.duration')} value={spanText(call.durationMs)} />
         <Fact name={t('call.started')} value={started} />
       </dl>
@@ -181,17 +177,14 @@ export function TraceCallInspector({
               {started === finished ? started : `${started} – ${finished}`}
             </span>
           </figcaption>
-          <div
-            aria-hidden="true"
-            className="max-h-36 space-y-1.5 overflow-y-auto rounded-md border border-border p-2.5"
-          >
+          <div aria-hidden="true" className="max-h-36 space-y-1.5 overflow-y-auto px-px py-1">
             {trace.steps.map((step) => (
               <div key={step.executionId} className="flex h-2 items-center gap-2">
                 <span
                   className="size-1.5 shrink-0 rounded-sm"
                   style={{ backgroundColor: colorOf(step.nodeId) }}
                 />
-                <div className="relative h-1 min-w-0 flex-1 rounded bg-muted">
+                <div className="relative h-1 min-w-0 flex-1 rounded-sm bg-muted">
                   {step.calls.map((item) => {
                     const selected =
                       item.callId === call.callId &&
@@ -219,7 +212,7 @@ export function TraceCallInspector({
         </figure>
       ) : null}
       {call.kind === 'model' ? (
-        <dl data-trace-tokens className="grid grid-cols-3 gap-2 border-y border-border py-2.5">
+        <dl data-trace-tokens className="grid grid-cols-3 gap-2">
           <Fact name={t('input')} value={showTokens(reported?.inputTokens)} />
           <Fact name={t('cached')} value={showTokens(reported?.cachedInputTokens)} />
           <Fact name={t('output')} value={showTokens(reported?.outputTokens)} />
@@ -245,13 +238,11 @@ export function TraceCallInspector({
               {outputLink('openOutput')}
             </Button>
           ) : (
-            <p className="rounded-md bg-muted px-3 py-2 text-caption text-muted-foreground">
-              {artifact('unavailable')}
-            </p>
+            <p className="text-caption text-muted-foreground">{artifact('unavailable')}</p>
           )}
         </section>
       ) : null}
-      <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+      <div className="flex flex-wrap gap-2">
         <Button variant="secondary" onClick={onOpenExecution}>
           {t('call.openExecution')}
         </Button>

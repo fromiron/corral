@@ -54,7 +54,7 @@ export function TraceContext({
       <section
         aria-labelledby={heading}
         data-testid="trace-context"
-        className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border bg-muted/35 px-3 py-2 text-caption"
+        className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 border-t border-border py-2 text-caption"
       >
         <h3 id={heading} className="font-medium text-foreground">
           {t('context')}
@@ -74,7 +74,7 @@ export function TraceContext({
     <section
       aria-labelledby={heading}
       data-testid="trace-context"
-      className="@container/context min-w-0 border-t border-border bg-muted/35 px-3 py-2.5"
+      className="@container/context min-w-0 border-t border-border py-2.5"
     >
       <header className="mb-1 flex items-center justify-between gap-2 text-caption text-muted-foreground">
         <h3 id={heading} className="font-medium text-foreground">
@@ -205,7 +205,7 @@ export function TraceUsage({
           {t('usageDetails')}
         </Button>
       </header>
-      <div className="grid gap-3 rounded-lg border border-border bg-card p-3">
+      <div className="grid gap-3">
         <div className="grid gap-1.5">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
             {whole !== null && (

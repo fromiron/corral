@@ -2,23 +2,13 @@
   container-type: inline-size;
   container-name: summary;
 }
-.trace-sheet {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-}
-.trace-waterfall {
-  min-width: 0;
-  overflow: clip;
-}
 .trace-run-toolbar {
   display: flex;
   align-items: center;
   gap: calc(var(--spacing) * 3);
   flex-wrap: wrap;
   min-height: calc(var(--spacing) * 10);
-  padding: var(--spacing) calc(var(--spacing) * 3);
-  border-bottom: 1px solid var(--border);
+  padding-block: var(--spacing);
   font-size: var(--text-caption);
 }
 .trace-run-toolbar h3 {
@@ -226,10 +216,6 @@
   font-weight: 600;
   color: var(--muted-foreground);
 }
-.trace-ledger {
-  overflow: clip;
-  padding: calc(var(--spacing) * 1.5);
-}
 .trace-ledger-row {
   display: flex;
   align-items: center;
@@ -250,7 +236,6 @@
 .trace-call-list {
   margin-inline-start: calc(var(--spacing) * 3);
   padding-inline-start: calc(var(--spacing) * 2);
-  border-inline-start: 1px solid var(--border);
 }
 .trace-ledger-call {
   width: 100%;
@@ -258,10 +243,12 @@
   min-height: calc(var(--spacing) * 7);
 }
 .trace-ledger-row:hover,
+.trace-ledger-call:hover {
+  background: var(--hover);
+}
 .trace-ledger-row[data-selected],
-.trace-ledger-call:hover,
 .trace-ledger-call[aria-pressed="true"] {
-  background: var(--muted);
+  background: var(--active);
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -180,7 +180,7 @@ export function TraceWaterfall({
     <section
       data-testid="trace-steps"
       aria-labelledby={headingId}
-      className="trace-sheet trace-waterfall"
+      className="min-w-0"
       data-trace-motion={moving}
       data-trace-camera={camera ? 'follow' : 'overview'}
     >
