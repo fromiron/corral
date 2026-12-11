@@ -6,10 +6,10 @@ import { linearCorral } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { RunSummary } from './RunSummary.tsx';
-import { traceWorkPieces } from './TraceWaterfall.tsx';
+import { traceWorkPieces } from './trace-geometry.ts';
 
 const RUN = 'run_summary';
 const START = Date.parse('2026-10-15T00:00:00.000Z');
@@ -318,6 +318,20 @@ it('keeps the snapshot to executions: no calls and nothing to expand', () => {
   expect(container.querySelector('[data-testid="trace-usage"]')).toBeNull();
   expect(container.querySelector('[aria-expanded]')).toBeNull();
   expect(container.querySelector('[data-trace-call]')).toBeNull();
+});
+
+it('keeps the failed Snapshot row’s reason and observed elapsed time in its accessible description', () => {
+  const { step } = show({ compact: true });
+  const button = step('helper')?.querySelector('button');
+  const describe = (attribute: string) =>
+    button
+      ?.getAttribute(attribute)
+      ?.split(' ')
+      .map((id) => document.getElementById(id)?.textContent)
+      .join(' ');
+  expect(describe('aria-labelledby')).toContain('Draft the notes');
+  expect(describe('aria-describedby')).toContain('bash exited with 1');
+  expect(describe('aria-describedby')).toContain('2.0s');
 });
 
 it('shows closed waits and repeated waits for the same work, leaving an open wait out', () => {
@@ -637,6 +651,138 @@ it('grows a dispatched model call before another event and keeps the same prefix
     const frozenGeometry = ghost?.getAttribute('style');
     act(() => vi.advanceTimersByTime(4000));
     expect(ghost?.getAttribute('style')).toBe(frozenGeometry);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+const sharedCallHistory = () => [
+  created('lead', 'lead', 0),
+  stateAt('lead', 'active', 0),
+  record(
+    'effect.admitted',
+    { effectId: 'dispatch', kind: 'model_request', scope: 'lead', modelCallId: 'same' },
+    120,
+  ),
+  record('effect.dispatch_observed', { effectId: 'dispatch' }, 120),
+  record('tool.started', { executionId: 'lead', toolCallId: 'same', effectId: 'tool-effect' }, 240),
+  record('model.finished', { executionId: 'lead', modelCallId: 'same', interrupted: true }, 360),
+  record('effect.settled', { effectId: 'tool-effect', outcome: 'unknown' }, 480),
+];
+
+it('keeps same-ID model and tool marks separate and reports their observed outcomes without inventing a duration', () => {
+  const consoleErrors = vi.spyOn(console, 'error');
+  onTestFinished(() => consoleErrors.mockRestore());
+  const history = sharedCallHistory();
+  const board = show({
+    compact: true,
+    events: history,
+    projection: projection({ status: 'paused' }),
+  });
+  const step = board.step('lead');
+  if (!step) throw new Error('Expected Snapshot execution');
+  const model = step.querySelector<HTMLElement>('[data-call-kind="model"]');
+  const tool = step.querySelector<HTMLElement>('[data-call-kind="tool"]');
+  expect(model?.dataset.callStatus).toBe('interrupted');
+  expect(model?.getAttribute('title')).toContain('Interrupted');
+  expect(model?.getAttribute('title')).toContain('240');
+  expect(tool?.dataset.callStatus).toBe('unknown');
+  expect(tool?.getAttribute('title')).toMatch(/Tool call · Outcome unknown$/);
+  expect(step.textContent).toContain('Outcome unknown');
+  expect(step.querySelectorAll('button')).toHaveLength(1);
+  const button = step.querySelector('button');
+  const details = document.getElementById(button?.getAttribute('aria-details') ?? '');
+  expect(details?.textContent).toContain(model?.title);
+  expect(details?.textContent).toContain(tool?.title);
+  act(() => button?.click());
+  expect(board.onSelectExecution).toHaveBeenCalledWith('lead');
+  expect(board.onSelectCall).not.toHaveBeenCalled();
+  expect(consoleErrors.mock.calls.some(([message]) => String(message).includes('same key'))).toBe(
+    false,
+  );
+});
+
+it.each([
+  [null, 'succeeded', 'Completed'],
+  ['tool_failed', 'failed', 'Failed'],
+  ['tool_cancelled', 'cancelled', 'Cancelled'],
+])('labels a settled tool call from its recorded outcome (%s)', (error, status, word) => {
+  const history = sharedCallHistory().slice(0, 5);
+  history.push(record('tool.finished', { executionId: 'lead', toolCallId: 'same', error }, 480));
+  const { step } = show({ compact: true, events: history, replayAt: START + 480 });
+  const mark = step('lead')?.querySelector<HTMLElement>('[data-call-kind="tool"]');
+  expect(mark?.dataset.callStatus).toBe(status);
+  expect(mark?.title).toBe(`Tool call · ${word} · 240ms`);
+});
+
+it('anchors open Snapshot calls at the current edge without changing their identity, and freezes the same historical prefix', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(START + 1200);
+    const prefix = {
+      compact: true,
+      events: sharedCallHistory().slice(0, 5),
+      projection: projection({ status: 'running' }),
+    };
+    const board = show(prefix);
+    const marks = () => [
+      ...(board.step('lead')?.querySelectorAll<HTMLElement>('[data-call-status="running"]') ?? []),
+    ];
+    const [model, tool] = marks();
+    expect(marks()).toHaveLength(2);
+    if (!model || !tool) throw new Error('Expected both Snapshot call marks');
+    expect(model?.style.right).toBe('0%');
+    expect(tool?.style.right).toBe('0%');
+    expect(parseFloat(model.style.left)).toBeCloseTo(10);
+    expect(parseFloat(tool.style.left)).toBeCloseTo(20);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(marks()[0]).toBe(model);
+    expect(marks()[1]).toBe(tool);
+    expect(parseFloat(tool.style.left)).toBeCloseTo((100 * 240) / 2200);
+    expect(tool?.getAttribute('title')).toMatch(/Working$/);
+    const past = show({ ...prefix, replayAt: START + 240 });
+    const old = past.step('lead')?.querySelector<HTMLElement>('[data-call-kind="model"]');
+    if (!old) throw new Error('Missing call in historical Snapshot');
+    expect(parseFloat(old.style.left)).toBeCloseTo(50);
+    const frozen = old.getAttribute('style');
+    act(() => vi.advanceTimersByTime(4000));
+    expect(old.getAttribute('style')).toBe(frozen);
+    expect(
+      past
+        .step('lead')
+        ?.querySelector('[data-call-status="unknown"],[data-call-status="interrupted"]'),
+    ).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('leaves gaps across child waits and grows only the newly resumed part before any further event', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(START + 5000);
+    const history = [
+      created('helper', 'writer', 0),
+      stateAt('helper', 'active', 0),
+      record('tool.started', { executionId: 'helper', toolCallId: 'await' }, 1000),
+      stateAt('helper', 'waiting_children', 1200),
+      stateAt('helper', 'active', 3500),
+    ];
+    const board = show({
+      compact: true,
+      events: history,
+      projection: projection({ status: 'running' }),
+    });
+    const parts = [
+      ...(board.step('helper')?.querySelectorAll<HTMLElement>('[data-call-kind="tool"]') ?? []),
+    ];
+    expect(parts).toHaveLength(2);
+    const [beforeWait, resumed] = parts;
+    if (!beforeWait || !resumed) throw new Error('Expected a gap across the wait');
+    expect(parseFloat(beforeWait.style.left)).toBeCloseTo(20);
+    expect(parseFloat(beforeWait.style.width)).toBeCloseTo(4);
+    expect(parseFloat(resumed.style.left)).toBeCloseTo(70);
+    expect(resumed.style.right).toBe('0%');
   } finally {
     vi.useRealTimers();
   }

@@ -149,7 +149,7 @@ import {
 } from '../../workbench/traceInspection.ts';
 import { selectedTraceCall, type TraceCallKey } from '../../workbench/traceSelection.ts';
 import { useContainerAtLeast } from '../../workbench/useContainerAtLeast.ts';
-import { failedExecutionId, fileChangeCount } from '../../workbench/widgets/selectors.ts';
+import { failedExecutionId } from '../../workbench/widgets/selectors.ts';
 import { markRunReviewed } from '../GettingStarted.tsx';
 import { ExecutionControls } from './ExecutionControls.tsx';
 import { RunForkOrigin } from './RunForkOrigin.tsx';
@@ -430,15 +430,8 @@ function RunWorkspace({
   }, [workspaces, sessionId, runId, checkReferences, checkOwner]);
   const checks = !past && loadedChecks?.key === checkOwner ? loadedChecks.values : [];
   const [view, setView] = useState<string | undefined>(undefined);
-  // Keep the mounted Trace subviews and their scroll/zoom when the conversation covers them.
-  const [traceOpened, setTraceOpened] = useState(trace);
   const [viewsBeside, setViewsBeside] = useState(false);
-  useEffect(() => {
-    if (!trace) return;
-    setTraceOpened(true);
-    setViewsBeside(false);
-  }, [trace]);
-  const groupedViews = trace || traceOpened;
+  if (trace && viewsBeside) setViewsBeside(false);
   const [addressedEvent, setAddressedEvent] = useState<string | undefined>(undefined);
   const prices = useModelPrices();
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -530,8 +523,11 @@ function RunWorkspace({
     : undefined;
   const inspectedTool = call?.kind === 'tool' ? shown?.toolCalls[call.callId] : undefined;
   const changeCount =
-    call?.kind === 'tool' && openCall && !past
-      ? callChanges(shown?.toolCalls[call.callId], evidence)
+    inspectedTool &&
+    inspectedTool.executionId === call?.executionId &&
+    openCall &&
+    search.atSeq === undefined
+      ? callChanges(inspectedTool, evidence)
       : 0;
   const openRecord = (eventId: string) =>
     setSearch({
@@ -1014,22 +1010,18 @@ function RunWorkspace({
             <RunDisplayProvider snapshot={past?.snapshot ?? null}>
               <RunViews
                 {...(past ? {} : { runId })}
-                groups={
-                  groupedViews
-                    ? [
-                        {
-                          id: 'trace',
-                          label: m('traceView'),
-                          views: ['summary', 'time', 'time-tasks'],
-                        },
-                        {
-                          id: 'structure',
-                          label: m('structureView'),
-                          views: ['flow', 'graph', 'rounds'],
-                        },
-                      ]
-                    : undefined
-                }
+                groups={[
+                  {
+                    id: 'trace',
+                    label: m('traceView'),
+                    views: ['summary', 'time', 'time-tasks'],
+                  },
+                  {
+                    id: 'structure',
+                    label: m('structureView'),
+                    views: ['flow', 'graph', 'rounds'],
+                  },
+                ]}
                 view={view ?? (trace ? 'summary' : 'flow')}
                 onViewChange={(id) => {
                   showView(id);
@@ -1171,7 +1163,7 @@ function RunWorkspace({
                 views={[
                   {
                     id: 'summary',
-                    label: groupedViews ? m('overview') : m('summary'),
+                    label: m('overview'),
                     testId: 'run-summary-tab',
                     render: () => (
                       <RunSummary
@@ -1329,20 +1321,15 @@ function RunWorkspace({
                       />
                     ),
                   },
-                  ...(groupedViews ? (['agents', 'tasks'] as const) : [undefined]).map((group) => ({
+                  ...(['agents', 'tasks'] as const).map((group) => ({
                     id: group === 'tasks' ? 'time-tasks' : 'time',
-                    label:
-                      group === 'agents'
-                        ? m('byAgent')
-                        : group === 'tasks'
-                          ? m('byTask')
-                          : m('time'),
+                    label: group === 'agents' ? m('byAgent') : m('byTask'),
                     render: () => (
                       <RunTimeChart
                         events={shownEvents}
                         projection={shown}
                         definition={definition}
-                        {...(group ? { group } : {})}
+                        group={group}
                         {...(replayRecord ? { replayAt: Date.parse(replayRecord.recordedAt) } : {})}
                         selected={execution}
                         onSelect={chooseExecution}
@@ -1632,15 +1619,18 @@ function RunWorkspace({
                       changeCount && openCall && sessionId
                         ? {
                             name: review('reviewCallChanges'),
-                            files:
-                              workspaces && inspectedTool && fileChangeCount([inspectedTool]) ? (
-                                <TraceCallFiles
-                                  workspaces={workspaces}
-                                  sessionId={sessionId}
-                                  runId={runId}
-                                  toolCallId={call.callId}
-                                />
-                              ) : null,
+                            files: workspaces ? (
+                              <TraceCallFiles
+                                workspaces={workspaces}
+                                sessionId={sessionId}
+                                runId={runId}
+                                toolCallId={call.callId}
+                              />
+                            ) : (
+                              <p className="text-caption text-muted-foreground">
+                                {review('fileEvidenceUnavailable')}
+                              </p>
+                            ),
                             anchor: (el) => {
                               if (tabSelected)
                                 restoreInspection(
@@ -1656,14 +1646,6 @@ function RunWorkspace({
                     onOpenExecution={() => chooseExecution(call.executionId)}
                     onOpenRecord={
                       call.eventId ? () => openRecord(call.eventId as string) : undefined
-                    }
-                    failure={
-                      call.failed && call.kind === 'tool' && shown.toolCalls[call.callId] ? (
-                        <FailureNotice
-                          code={shown.toolCalls[call.callId]?.errorCode}
-                          message={shown.toolCalls[call.callId]?.reason ?? ''}
-                        />
-                      ) : null
                     }
                   />
                 ) : null}

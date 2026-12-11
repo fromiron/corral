@@ -1,12 +1,6 @@
 import { type CorralDefinition, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import {
-  type RunTrace,
-  type TraceCall,
-  type TraceStep,
-  type TraceTiming,
-  useAgentName,
-} from '@corral/react';
+import { type RunTrace, type TraceCall, type TraceTiming, useAgentName } from '@corral/react';
 import { Button, cn, focusRing, useNow } from '@corral/react/components';
 import { GitBranch, Maximize2, Pause, Play, ScanEye } from '@corral/react/icons';
 import { type CSSProperties, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
@@ -14,6 +8,13 @@ import { useTranslations } from 'use-intl';
 import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
 import { useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
+import {
+  callPieceGeometry,
+  callPieceKey,
+  traceGeometry,
+  tracePercent,
+  traceWorkPieces,
+} from './trace-geometry.ts';
 import { traceRoleTones } from './trace-role.ts';
 
 const WINDOW = 15_000;
@@ -27,38 +28,6 @@ const waits = {
   waiting_approval: 'waitApproval',
   paused: 'waitPaused',
 } as const;
-
-interface Frame {
-  start: number;
-  extent: number;
-}
-const pct = (ms: number, frame: Frame) => ((ms - frame.start) / frame.extent) * 100;
-
-function geometry(from: number, to: number, frame: Frame) {
-  const start = Math.max(0, pct(from, frame));
-  const end = Math.min(100, pct(to, frame));
-  if (start > 100 || end < 0 || end < start) return null;
-  return { left: `${start}%`, width: `${end - start}%` };
-}
-
-export function traceWorkPieces(step: TraceStep) {
-  const blocks: { startMs: number; endMs: number; liveEdge: boolean; call: TraceCall }[] = [];
-  const last = step.spans.at(-1);
-  for (const span of step.spans) {
-    for (const call of step.calls) {
-      const startMs = Math.max(call.startMs, span.startMs);
-      const endMs = Math.min(call.endMs, span.endMs);
-      if (endMs < startMs || (endMs === startMs && call.endMs !== call.startMs)) continue;
-      const liveEdge =
-        call.status === 'running' &&
-        span === last &&
-        !step.finished &&
-        step.status !== 'waiting_children';
-      blocks.push({ startMs, endMs, liveEdge, call });
-    }
-  }
-  return blocks.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
-}
 
 function useWidePlot() {
   const [width, setWidth] = useState(0);
@@ -132,7 +101,7 @@ export function TraceWaterfall({
       ? windowMs / LIVE_EDGE
       : Math.max(1, following ? Math.max(6000, horizon / LIVE_EDGE) : horizon / 0.98),
   };
-  const percentNow = `${pct(horizon, frame)}%`;
+  const percentNow = `${tracePercent(horizon, frame)}%`;
   const controls = useCallback(
     (node: HTMLButtonElement | null) => {
       if (!node) return;
@@ -250,7 +219,11 @@ export function TraceWaterfall({
       <div className="trace-plot" ref={ref}>
         <div className="trace-time-ruler" aria-hidden="true">
           {ticks.map(({ at, label }) => (
-            <span key={label} className="trace-time-tick" style={{ left: `${pct(at, frame)}%` }}>
+            <span
+              key={label}
+              className="trace-time-tick"
+              style={{ left: `${tracePercent(at, frame)}%` }}
+            >
               {label}
             </span>
           ))}
@@ -268,7 +241,7 @@ export function TraceWaterfall({
         <div data-trace-board="" className="trace-plot-board">
           <div className="trace-grid-lines" aria-hidden="true">
             {ticks.map(({ at, label }) => (
-              <i key={label} style={{ left: `${pct(at, frame)}%` }} />
+              <i key={label} style={{ left: `${tracePercent(at, frame)}%` }} />
             ))}
           </div>
           <ul aria-label={t('steps')} className="trace-lanes">
@@ -277,8 +250,8 @@ export function TraceWaterfall({
                 selected = selectedExecution === step.executionId;
               const active = moving && !step.finished && step.status === 'active';
               const end = step.finished ? step.endMs : horizon;
-              const roleStart = Math.max(0, Math.min(100, pct(step.startMs, frame)));
-              const line = geometry(step.startMs, end, frame);
+              const roleStart = Math.max(0, Math.min(100, tracePercent(step.startMs, frame)));
+              const line = traceGeometry(step.startMs, end, frame);
               const actual = pieces.get(step.executionId) ?? [];
               const labelFor = (call: TraceCall) =>
                 call.kind === 'model' && step.label
@@ -361,7 +334,7 @@ export function TraceWaterfall({
                         s === liveSpan && !step.finished && step.status !== 'waiting_children'
                           ? end
                           : s.endMs;
-                      const geo = geometry(s.startMs, to, frame);
+                      const geo = traceGeometry(s.startMs, to, frame);
                       if (!geo) return null;
                       const hasCall = actual.some(
                         (a) => a.startMs <= to && (a.liveEdge ? horizon : a.endMs) >= s.startMs,
@@ -388,8 +361,9 @@ export function TraceWaterfall({
                         </button>
                       );
                     })}
-                    {actual.map(({ startMs, endMs, liveEdge, call }) => {
-                      const geo = geometry(startMs, liveEdge ? horizon : endMs, frame);
+                    {actual.map((piece) => {
+                      const { startMs, call } = piece;
+                      const geo = callPieceGeometry(piece, horizon, frame);
                       if (!geo) return null;
                       const callName =
                         call.kind === 'tool' ? (call.name ?? t('toolCall')) : t('modelRequest');
@@ -404,18 +378,11 @@ export function TraceWaterfall({
                         .join(' · ');
                       return (
                         <button
-                          key={`${call.kind}:${call.callId}:${startMs}`}
+                          key={callPieceKey(piece)}
                           data-call-kind={call.kind}
                           className={cn('trace-call-block', focusRing)}
                           type="button"
-                          style={
-                            liveEdge
-                              ? {
-                                  left: geo.left,
-                                  right: `${100 - Math.min(100, pct(horizon, frame))}%`,
-                                }
-                              : geo
-                          }
+                          style={geo}
                           title={callLabel}
                           data-call-status={call.status}
                           data-failed={call.failed || undefined}

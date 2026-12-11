@@ -12,7 +12,7 @@ async function finishedTeamRun(page: Page) {
   await page.getByRole('link', { name: 'Open run page' }).click();
   await expect(page).toHaveURL(/\/runs\/run_/);
   // A run opens on its work flow; these cases are about the graph, one view over.
-  const views = page.getByRole('tablist', { name: 'Run views' });
+  const views = page.getByRole('tablist', { name: 'Workflow & graph', exact: true });
   await expect(views.getByRole('tab', { name: 'Workflow', exact: true })).toHaveAttribute(
     'aria-selected',
     'true',

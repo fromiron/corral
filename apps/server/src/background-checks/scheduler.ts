@@ -75,7 +75,6 @@ export class BackgroundChecks {
     void queued.catch(() => {});
   }
 
-  /** A terminal result must distinguish no automatic checks from not enqueued yet. */
   waitForQueue(runId: string) {
     return this.enqueuing.get(runId);
   }

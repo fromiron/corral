@@ -126,10 +126,10 @@ async function finishedRun(
 async function chooseStructure(page: import('@playwright/test').Page, name: 'Graph' | 'Workflow') {
   await page
     .getByRole('tablist', { name: 'Run views', exact: true })
-    .getByRole('tab', { name: 'Structure', exact: true })
+    .getByRole('tab', { name: 'Workflow & graph', exact: true })
     .click();
   await page
-    .getByRole('tablist', { name: 'Structure', exact: true })
+    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
     .getByRole('tab', { name, exact: true })
     .click();
 }
@@ -138,6 +138,47 @@ async function showGraph(page: import('@playwright/test').Page) {
   await chooseStructure(page, 'Graph');
   await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
 }
+
+test('Workflow and Graph are discoverable on first entry and survive a return to Trace', async ({
+  page,
+  corral,
+}, testInfo) => {
+  const started = await startRun(page, corral);
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status)
+    .toBe('succeeded');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('corral:locale', 'ko'));
+  await corral.open(`/sessions/${started.sessionId}?panel=run&run=${started.runId}&trace=true`);
+  const monitor = page.getByTestId('run-monitor');
+  const primary = monitor.getByRole('tablist', { name: '실행 보기', exact: true });
+  const workflowGroup = primary.getByRole('tab', { name: '워크플로우·그래프', exact: true });
+  const traceGroup = primary.getByRole('tab', { name: '트레이스', exact: true });
+  const children = monitor.getByRole('tablist', { name: '워크플로우·그래프', exact: true });
+  await expect(workflowGroup).toBeInViewport({ ratio: 1 });
+  await expect(traceGroup).toHaveAttribute('aria-selected', 'true');
+  await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-overview.png') });
+  await workflowGroup.focus();
+  await page.keyboard.press('Enter');
+  await expect(monitor.getByTestId('run-work-flow')).toBeVisible();
+  await expect(children.getByRole('tab', { name: '작업 흐름', exact: true })).toBeVisible();
+  const graph = children.getByRole('tab', { name: '그래프', exact: true });
+  await graph.click();
+  await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+  await monitor.screenshot({ path: testInfo.outputPath('trace-mobile-graph.png') });
+  await traceGroup.click();
+  await workflowGroup.click();
+  await expect(graph).toHaveAttribute('aria-selected', 'true');
+  await expect(monitor.locator('[data-run-workspace-view="graph"]')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await monitor.getByRole('button', { name: '관계도', exact: true }).click();
+  await expect(
+    monitor.locator('[data-graph-stage] [data-agent-id]').first().getByRole('button'),
+  ).toBeVisible();
+  await monitor.screenshot({ path: testInfo.outputPath('trace-desktop-map.png') });
+  expect(corral.errors).toEqual([]);
+});
 
 test('the first Trace comparison leads to its project runs until another run finishes', async ({
   page,
@@ -254,7 +295,7 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
   }
   await page
     .getByRole('tablist', { name: 'Run views' })
-    .getByRole('tab', { name: 'Structure' })
+    .getByRole('tab', { name: 'Workflow & graph' })
     .click();
   await expect(page.getByTestId('run-work-flow')).toBeVisible();
   await page
@@ -974,7 +1015,7 @@ test('a long multiline request keeps graph, events and run information reachable
   await page.getByRole('button', { name: 'Open trace', exact: true }).click();
   const monitor = page.getByTestId('run-monitor');
   const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
-  const structureTab = views.getByRole('tab', { name: 'Structure', exact: true });
+  const structureTab = views.getByRole('tab', { name: 'Workflow & graph', exact: true });
   const eventsTab = views.getByRole('tab', { name: /^Events \d+$/ });
   const resultsTab = views.getByRole('tab', { name: 'Results', exact: true });
   const info = monitor.getByRole('button', { name: 'Run info', exact: true });

@@ -28,7 +28,6 @@ interface ObservedCall {
 const keyOf = (kind: ObservedCall['kind'], executionId: string, callId: string) =>
   `${kind}\0${executionId}\0${callId}`;
 
-/** Only a tool start or a dispatch of its admitted model effect establishes a start. */
 export function observedCalls(events: readonly RunEvent[]): ObservedCall[] {
   const calls = new Map<string, ObservedCall>();
   const effects = new Map<
@@ -139,6 +138,5 @@ export function observedCallStatus({
     return finish.payload.responseRef ? 'succeeded' : 'unknown';
   if (finish?.type === 'tool.finished')
     return finish.payload.error === null ? 'succeeded' : 'unknown';
-  // A settled scope/effect is not, by itself, a confirmed result from this call.
   return settlement || scopeEnded ? 'unknown' : 'running';
 }

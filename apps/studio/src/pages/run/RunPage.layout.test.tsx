@@ -229,11 +229,8 @@ afterEach(async () => {
 /** The run screen opens on its work flow; these cases are about the graph. */
 async function mountGraph(...args: Parameters<typeof mount>) {
   const mounted = await mount(...args);
-  const name = (args[8]?.locale === 'ko' ? ko : messages).RunMonitor.graph;
-  const tab = [
-    ...mounted.container.querySelectorAll<HTMLElement>('[data-run-view-row] [role="tab"]'),
-  ].find((element) => element.textContent?.startsWith(name));
-  if (tab?.getAttribute('aria-selected') !== 'true') await act(async () => tab?.click());
+  const copy = (args[8]?.locale === 'ko' ? ko : messages).RunMonitor;
+  await chooseRunView(mounted.container, copy.graph, copy.structureView);
   return mounted;
 }
 
@@ -442,7 +439,8 @@ it("puts the session's line above the header's own title row, inside the run hea
 it('workspace opens the work flow first and keeps the empty inspector closed even on wide screens', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container } = await mount('inline_team', null, {});
-  const selected = container.querySelector('[aria-label="Run views"] [aria-selected="true"]');
+  const selected = viewTab(container, 'Workflow');
+  expect(selected?.getAttribute('aria-selected')).toBe('true');
   expect(selected?.textContent).toContain('Workflow');
   expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
   expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
@@ -1169,12 +1167,10 @@ it('workspace preserves the mounted graph and the selected view while opening an
   await navigate({ result: 'artv_result' });
   expect(graph?.closest('[hidden]')).not.toBeNull();
   // Closing the reading is choosing a view in the view row; there is no Back to work.
-  await act(async () => viewTab(container, 'Graph')?.click());
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
   expect(graph?.closest('[hidden]')).toBeNull();
-  expect(
-    container.querySelector('[aria-label="Run views"] [aria-selected="true"]')?.textContent,
-  ).toContain('Graph');
+  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('reading a result keeps the view row with Results chosen and the reader beneath it', async () => {
@@ -1206,7 +1202,7 @@ it('choosing another view while reading closes the reading and shows that view',
   const { container, navigate, navigations } = await mountGraph('inline_team', null, {});
   const graph = container.querySelector('[data-testid="layout"]');
   await navigate({ result: 'artv_result' });
-  await act(async () => viewTab(container, 'Graph')?.click());
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
     artifact: undefined,
@@ -1236,7 +1232,7 @@ it('choosing Results while reading goes to the results list', async () => {
 it('a step result a link opens over another view closes back to that view', async () => {
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
   const { container, navigate } = await mount('inline_team', null, {});
-  await act(async () => viewTab(container, 'Workflow')?.click());
+  await chooseRunView(container, 'Workflow', 'Workflow & graph');
   // A link opens the version: the row shows Results while it is read.
   await navigate({ artifact: 'artv_evidence' });
   expect(viewTab(container, 'Results')?.getAttribute('aria-selected')).toBe('true');
@@ -1335,7 +1331,7 @@ it('on a narrow page, a view chosen while reading is shown, not the panel the re
       ?.click(),
   );
   expect(column?.hidden).toBe(false);
-  await act(async () => viewTab(container, 'Graph')?.click());
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   expect(column?.hidden).toBe(false);
   expect(container.querySelector<HTMLElement>('[data-testid="run-side"]')?.hidden).toBe(true);
   expect(container.querySelector('[data-testid="layout"]')?.closest('[hidden]')).toBeNull();
@@ -1356,14 +1352,14 @@ it('beside a session’s conversation, a result is read under the run’s view r
   const reader = container.querySelector<HTMLElement>('[data-testid="run-document"]');
   expect(reader?.closest('[hidden]')).toBeNull();
   expect(reader?.textContent).not.toContain('Back to work');
-  await act(async () => viewTab(container, 'Timeline')?.click());
+  await chooseRunView(container, 'By agent', 'Trace');
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
     artifact: undefined,
     view: undefined,
   });
   expect(reader?.hidden).toBe(true);
-  expect(viewTab(container, 'Timeline')?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'By agent')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('the instruction screen keeps its own Back to work', async () => {
@@ -1758,11 +1754,7 @@ it('workspace changes inspected executions without silently retargeting an instr
 });
 
 async function openGraph(container: HTMLElement) {
-  const tab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((element) =>
-    element.textContent?.includes('Graph'),
-  );
-  if (!tab) throw new Error('The Graph tab must exist');
-  await act(async () => tab.click());
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
 }
 
 it('an inline run uses its snapshot definition without fetching an unsaved Crew', async () => {
@@ -1919,9 +1911,7 @@ it('a completed run opens its central work flow with the header outside the scro
   expect(column?.querySelector('[data-testid="run-work-flow"]')).not.toBeNull();
   expect(column?.querySelector('[data-testid="run-header"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-header"]')).not.toBeNull();
-  expect(
-    column?.querySelector('[aria-label="Run views"] [aria-selected="true"]')?.textContent,
-  ).toContain('Workflow');
+  expect(viewTab(container, 'Workflow')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('[role="tree"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-side"]')?.hasAttribute('hidden')).toBe(true);
 });
@@ -1958,60 +1948,36 @@ it('primary views retain the graph when switching and keep the active view on a 
   const tabs = () => [
     ...container.querySelectorAll<HTMLElement>('[aria-label="Run views"] [role="tab"]'),
   ];
-  const tab = async (name: string) => {
-    const button = tabs().find((el) => el.textContent?.includes(name));
-    expect(button).toBeDefined();
-    await act(async () => button?.click());
-  };
   expect(tabs().map((el) => el.textContent)).toEqual([
-    expect.stringContaining('Summary'),
-    expect.stringContaining('Workflow'),
-    expect.stringContaining('Graph'),
-    expect.stringContaining('Timeline'),
+    expect.stringContaining('Trace'),
+    expect.stringContaining('Workflow & graph'),
     expect.stringContaining('Events 0'),
     expect.stringContaining('Results'),
   ]);
-  // The run's own page opens on its work flow; Summary is the trace's first view.
-  expect(tabs().find((el) => el.getAttribute('aria-selected') === 'true')?.textContent).toContain(
-    'Workflow',
-  );
-  await tab('Graph');
+  expect(viewTab(container, 'Workflow')?.getAttribute('aria-selected')).toBe('true');
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   const graph = container.querySelector('[data-testid="layout"]');
   expect(graph).not.toBeNull();
-  await tab('Workflow');
+  await chooseRunView(container, 'Workflow', 'Workflow & graph');
   expect(container.querySelector('[data-testid="run-work-flow"]')?.closest('[hidden]')).toBeNull();
-  await tab('Graph');
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   expect(container.querySelector('[data-testid="layout"]')).toBe(graph);
-  await tab('Graph');
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   expect(graph?.closest('[hidden]')).toBeNull();
-  expect(
-    tabs()
-      .find((el) => el.textContent?.includes('Graph'))
-      ?.getAttribute('aria-selected'),
-  ).toBe('true');
+  expect(viewTab(container, 'Graph')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('keeps the timeline view selection across primary workspace switches', async () => {
   const { container } = await mount('inline_team', null);
-  const tab = async (name: string) => {
-    const button = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
-      el.textContent?.includes(name),
-    );
-    expect(button).toBeDefined();
-    await act(async () => button?.click());
-  };
-  await tab('Timeline');
-  await tab('By task');
-  const taskTab = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((el) =>
-    el.textContent?.includes('By task'),
-  );
+  await chooseRunView(container, 'By task', 'Trace');
+  const taskTab = viewTab(container, 'By task');
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
-  await tab('Workflow');
-  await tab('Timeline');
+  await chooseRunView(container, 'Workflow & graph');
+  await chooseRunView(container, 'Trace');
   expect(taskTab?.isConnected).toBe(true);
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
-  await tab('Timeline');
-  await tab('Timeline');
+  await chooseRunView(container, 'Trace');
+  await chooseRunView(container, 'Trace');
   expect(taskTab?.isConnected).toBe(true);
   expect(taskTab?.getAttribute('aria-selected')).toBe('true');
 });
@@ -3285,9 +3251,18 @@ it('a response area opened by hand stays closed once closed, even after Run info
 });
 
 const viewTab = (container: HTMLElement, name: string) =>
-  [...container.querySelectorAll<HTMLElement>('[aria-label="Run views"] [role="tab"]')].find((el) =>
-    el.textContent?.startsWith(name),
+  [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+    (el) => el.textContent === `${name}${name}` || el.textContent === name,
   );
+
+async function chooseRunView(container: HTMLElement, name: string, group?: string) {
+  const parent = group ? viewTab(container, group) : undefined;
+  if (parent && parent.getAttribute('aria-selected') !== 'true')
+    await act(async () => parent.click());
+  const target = viewTab(container, name);
+  expect(target).toBeDefined();
+  await act(async () => target?.click());
+}
 
 const chooseDisplay = async (container: HTMLElement, name: string) => {
   const toggle = container.querySelector<HTMLElement>('[aria-label="Graph display"]');
@@ -3319,8 +3294,8 @@ it('switches the graph between its map and list, keeping the choice across views
   const list = await chooseDisplay(container, 'List');
   expect(display()).toBe('list');
   expect(list?.getAttribute('aria-pressed')).toBe('true');
-  await act(async () => viewTab(container, 'Workflow')?.click());
-  await act(async () => viewTab(container, 'Graph')?.click());
+  await chooseRunView(container, 'Workflow', 'Workflow & graph');
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   expect(display()).toBe('list');
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   expect(display()).toBe('list');
@@ -3348,8 +3323,8 @@ it('keeps the map once the person picks it on a narrow stage, across new events 
   // The map fits itself again as the page settles; the person's choice stands.
   await populateGraph(run, [graphExecution('exec_worker', 'worker')]);
   expect(display()).toBe('map');
-  await act(async () => viewTab(container, 'Workflow')?.click());
-  await act(async () => viewTab(container, 'Graph')?.click());
+  await chooseRunView(container, 'Workflow', 'Workflow & graph');
+  await chooseRunView(container, 'Graph', 'Workflow & graph');
   expect(display()).toBe('map');
 });
 
@@ -3907,9 +3882,9 @@ describe('a run tab beside the conversation and over it', () => {
     expect(
       container.querySelector('[aria-label="Trace"] [aria-selected="true"]')?.textContent,
     ).toContain('Overview');
-    await chooseView(container, 'Structure');
+    await chooseView(container, 'Workflow & graph');
     const graph = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[aria-label="Structure"] [role=tab]'),
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Workflow & graph"] [role=tab]'),
     ).find((tab) => tab.textContent?.includes('Graph'));
     await act(async () => graph?.click());
     await setTrace(false);
@@ -3918,9 +3893,10 @@ describe('a run tab beside the conversation and over it', () => {
     expect(snapshot()).not.toBeNull();
     await setOperable(false);
     await setTrace(true);
-    expect(selectedView(container)).toContain('Structure');
+    expect(selectedView(container)).toContain('Workflow & graph');
     expect(
-      container.querySelector('[aria-label="Structure"] [aria-selected="true"]')?.textContent,
+      container.querySelector('[aria-label="Workflow & graph"] [aria-selected="true"]')
+        ?.textContent,
     ).toContain('Graph');
   });
 
@@ -3999,7 +3975,9 @@ describe('a run tab beside the conversation and over it', () => {
       { ...beside(), operable: false },
     );
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Workflow');
+    expect(selectedView(container)).toContain('Workflow & graph');
+    expect(viewTab(container, 'Workflow')?.getAttribute('aria-selected')).toBe('true');
+    expect(viewTab(container, 'Graph')?.closest('[hidden]')).toBeNull();
   });
 
   it('shows the views beside the conversation while the address names a record, and keeps them once one is chosen there', async () => {
@@ -4015,7 +3993,7 @@ describe('a run tab beside the conversation and over it', () => {
     );
     expect(viewRow(container)?.hidden).toBe(false);
     expect(selectedView(container)).toContain('Events');
-    await chooseView(container, 'Workflow');
+    await chooseRunView(container, 'Workflow', 'Workflow & graph');
     expect(viewRow(container)?.hidden).toBe(false);
     expect(selectedView(container)).toContain('Workflow');
     // A visit to the trace gives the tab beside the conversation its snapshot back.

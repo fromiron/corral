@@ -3729,7 +3729,7 @@ describe('review scopes for a call, another run and Git', () => {
     );
   const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-  it('a call scope lists exactly the files that command changed, and an unknown call is not found', async () => {
+  it('a command call scope compares the command window without claiming authorship, and an unknown call is not found', async () => {
     const s = await setup();
     try {
       s.service.acquireRun('run_1', 'session_1', true);
@@ -3754,6 +3754,7 @@ describe('review scopes for a call, another run and Git', () => {
         { kind: 'call', runId: 'run_1', toolCallId: 'call_command' },
         () => false,
       );
+      expect(set.callEvidence).toEqual({ kind: 'command_window' });
       expect(set.files.map((f) => [f.path, f.status, f.provenance])).toEqual([
         ['made.txt', 'added', 'external_observed'],
       ]);
@@ -3795,6 +3796,7 @@ describe('review scopes for a call, another run and Git', () => {
         { kind: 'call', runId: 'run_1', toolCallId: 'call_write' },
         () => true,
       );
+      expect(set.callEvidence).toEqual({ kind: 'file_operation', paths: ['made.txt'] });
       expect(set.files.map((f) => [f.path, f.status, f.provenance])).toEqual([
         ['made.txt', 'added', 'managed_agent'],
       ]);
@@ -3832,12 +3834,20 @@ describe('review scopes for a call, another run and Git', () => {
           () => true,
         );
       const hashOnly = {
+        callEvidence: { kind: 'file_operation', paths: ['made.txt'] },
         from: null,
         to: null,
         files: [],
         hashOnly: [{ path: 'made.txt', beforeHash: null, afterHash: sha('first\n') }],
       };
       expect(await first()).toMatchObject(hashOnly);
+      s.db
+        .prepare("UPDATE file_operations SET state='uncertain' WHERE tool_call_id='call_second'")
+        .run();
+      expect((await first()).callEvidence).toEqual({ kind: 'file_operation', paths: [] });
+      s.db
+        .prepare("UPDATE file_operations SET state='applied' WHERE tool_call_id='call_second'")
+        .run();
       const record = s.db.prepare(
         'INSERT OR REPLACE INTO run_tool_args (run_id,tool_call_id,args_json,truncated) VALUES (?,?,?,?)',
       );
@@ -3852,6 +3862,8 @@ describe('review scopes for a call, another run and Git', () => {
       const shown = await first();
       expect(shown.files.map((f) => [f.path, f.status])).toEqual([['made.txt', 'added']]);
       expect(shown).not.toHaveProperty('hashOnly');
+      expect(shown.files[0]?.provenance).toBe('mixed');
+      expect(shown.callEvidence).toEqual({ kind: 'file_operation', paths: ['made.txt'] });
       expect(await s.service.fileVersions('session_1', shown.from!, shown.to!, 'made.txt')).toEqual(
         {
           path: 'made.txt',

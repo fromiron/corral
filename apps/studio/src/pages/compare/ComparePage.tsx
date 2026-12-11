@@ -18,7 +18,7 @@ import {
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { comparisonRunIds } from '../../compareEntry.ts';
 import { useModelPrices } from '../../prices.ts';
@@ -37,12 +37,12 @@ import {
 } from '../../workbench/traceInspection.ts';
 import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
 
-import { type ComparedRead, watchComparedRun } from './watchComparedRun.ts';
+import { type ComparedRead, compareAccessDenied, watchComparedRun } from './watchComparedRun.ts';
 
 type Compared = ComparedRun & { sessionId: string | null; projectId: string | null };
 type Read =
   | { state: 'loading' }
-  | { state: 'ready'; runs: Compared[] }
+  | { state: 'ready'; runs: Compared[]; stale: string[] }
   | { state: 'refused'; missing: string[]; failed: boolean };
 
 function evidenceOf(
@@ -131,11 +131,10 @@ export function ComparePage() {
   const prices = useModelPrices();
   const profiles = useModelProfiles();
   const [read, setRead] = useState<Read>({ state: 'loading' });
-  const [attempt, setAttempt] = useState(0);
+  const retry = useRef<() => void>(undefined);
   const incomplete = groupMissing || (group?.members.length ?? ids.length) < 2;
 
   useEffect(() => {
-    void attempt;
     if (incomplete) return;
     let summaries: Promise<RunSummary[]> | undefined;
     const list = () =>
@@ -155,7 +154,8 @@ export function ComparePage() {
           project ? workspaces.binding(project) : null,
         ]);
         return { bundle, evidence: evidenceOf(bundle, binding?.verifyCommands ?? []) };
-      } catch {
+      } catch (error) {
+        if (compareAccessDenied(error)) throw error;
         return { bundle: null, evidence: { changes: null, checks: null, readFailed: true } };
       }
     };
@@ -169,7 +169,7 @@ export function ComparePage() {
           : released && transport.getConversationTurn
             ? transport.getConversationTurn(runId).then((turn) => turn?.answer ?? null)
             : Promise.resolve(null),
-        transport.getRunDefinition(runId).catch(() => null),
+        transport.getRunDefinition(runId),
         list(),
       ]);
       const summary = all.find((item) => item.runId === runId) ?? {
@@ -181,7 +181,7 @@ export function ComparePage() {
         projectId: null,
       };
       const [session, left] = await Promise.all([
-        summary.sessionId ? repository.getSession(summary.sessionId).catch(() => null) : null,
+        summary.sessionId ? repository.getSession(summary.sessionId) : null,
         summary.sessionId && workspaces?.runResultBundle
           ? TERMINAL_RUN_STATUSES.has(projection.status)
             ? evidence(summary.sessionId, runId, summary.projectId)
@@ -218,8 +218,8 @@ export function ComparePage() {
     };
     const ids = asked.split(',').filter(Boolean);
     const results = new Map<string, ComparedRead<Compared>>();
-    setRead(ids.length ? { state: 'loading' } : { state: 'ready', runs: [] });
-    const stops = ids.map((id) =>
+    setRead(ids.length ? { state: 'loading' } : { state: 'ready', runs: [], stale: [] });
+    const watchers = ids.map((id) =>
       watchComparedRun(
         transport,
         id,
@@ -231,7 +231,12 @@ export function ComparePage() {
           if (results.size !== ids.length) return;
           const outcomes = ids.flatMap((key) => results.get(key) ?? []);
           const runs = outcomes.flatMap((item) => ('run' in item ? [item.run] : []));
-          if (runs.length === outcomes.length) return setRead({ state: 'ready', runs });
+          if (runs.length === outcomes.length) {
+            const stale = outcomes.flatMap((item) =>
+              'run' in item && item.stale ? [item.run.name || item.run.projection.runId] : [],
+            );
+            return setRead({ state: 'ready', runs, stale });
+          }
           setRead({
             state: 'refused',
             missing: outcomes.flatMap((item) => ('missing' in item ? [item.missing] : [])),
@@ -240,10 +245,22 @@ export function ComparePage() {
         },
       ),
     );
-    return () => {
-      for (const stop of stops) stop();
+    retry.current = () => {
+      ids.forEach((id, i) => {
+        const result = results.get(id);
+        if (
+          result &&
+          ('failed' in result ||
+            ('run' in result && (result.stale || result.run.evidence?.readFailed)))
+        )
+          watchers[i]?.retry();
+      });
     };
-  }, [asked, incomplete, transport, repository, workspaces, identityText, attempt]);
+    return () => {
+      retry.current = undefined;
+      for (const watcher of watchers) watcher.dispose();
+    };
+  }, [asked, incomplete, transport, repository, workspaces, identityText]);
   const readOf = (run: ComparedRun) =>
     read.state === 'ready'
       ? (read.runs.find((item) => item.projection.runId === run.projection.runId) ?? null)
@@ -307,7 +324,7 @@ export function ComparePage() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             {read.failed ? (
-              <Button variant="secondary" onClick={() => setAttempt((count) => count + 1)}>
+              <Button variant="secondary" onClick={() => retry.current?.()}>
                 {t('retry')}
               </Button>
             ) : null}
@@ -318,10 +335,15 @@ export function ComparePage() {
         </div>
       ) : read.state === 'ready' ? (
         <>
-          {read.runs.some((run) => run.evidence?.readFailed) ? (
-            <div role="alert" className="flex items-center gap-2 text-caption">
-              {t('evidenceReadFailed')}
-              <Button variant="secondary" onClick={() => setAttempt((count) => count + 1)}>
+          {read.stale.length || read.runs.some((run) => run.evidence?.readFailed) ? (
+            <div className="flex flex-wrap items-center gap-2 text-caption">
+              {read.stale.length ? (
+                <span role="status">{t('lastKnown', { runs: read.stale.join(', ') })}</span>
+              ) : null}
+              {read.runs.some((run) => run.evidence?.readFailed) ? (
+                <span role="alert">{t('evidenceReadFailed')}</span>
+              ) : null}
+              <Button variant="secondary" onClick={() => retry.current?.()}>
                 {t('retry')}
               </Button>
             </div>

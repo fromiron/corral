@@ -39,6 +39,22 @@ function workspace() {
 }
 
 describe('the demo file broker', () => {
+  it('call review compares only its own write, even after another call edits the same or a different file', async () => {
+    const { demo, call } = workspace();
+    await call('write_file', { path: 'kept.txt', text: 'first' });
+    await call('write_file', { path: 'kept.txt', text: 'second' });
+    await call('write_file', { path: 'other.txt', text: 'unrelated' });
+    const scope = { kind: 'call' as const, runId: 'run_1', toolCallId: 'tool_1' };
+    const changes = demo.changes('session_1', scope);
+    expect(changes.callEvidence).toEqual({ kind: 'file_operation', paths: ['kept.txt'] });
+    expect(changes.files.map((f) => f.path)).toEqual(['kept.txt']);
+    expect(demo.fileVersions('session_1', changes.from!, changes.to!, 'kept.txt').after).toEqual({
+      kind: 'text',
+      text: 'first',
+    });
+    expect(demo.changes('session_1', { ...scope, runId: 'other' }).files).toEqual([]);
+  });
+
   it('list_files with a folder that names the root lists the root; other paths keep their refusals', async () => {
     const { call } = workspace();
     const whole = await call('list_files', {});

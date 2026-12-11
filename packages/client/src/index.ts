@@ -1,5 +1,6 @@
 import type {
   AcpRegistryCatalog,
+  CallChangeEvidence,
   CheckpointRestore,
   CheckpointRestorePlan,
   ComparisonSearch,
@@ -2662,6 +2663,7 @@ export interface FileChangeView {
 }
 
 export interface ChangeSetView {
+  callEvidence?: CallChangeEvidence;
   from: string | null;
   to: string | null;
   unavailable: string | null;

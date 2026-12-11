@@ -23,6 +23,10 @@ export type WholeCopyApply = z.infer<typeof WholeCopyApply>;
 export type FileImage =
   | { kind: 'file'; hash: string; mode: '100755' | '100644' }
   | { kind: 'absent' | 'unsupported'; hash: null; mode: null };
+export type CallChangeEvidence =
+  | { kind: 'file_operation'; paths: string[] }
+  | { kind: 'command_window' };
+
 export type ChangeOrigin =
   | {
       kind: 'run';

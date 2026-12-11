@@ -280,16 +280,30 @@ async function mount(
 }
 
 const viewTabs = (container: HTMLElement) => [
-  ...container.querySelectorAll<HTMLElement>('[data-run-view-row] [role="tab"]'),
+  ...container.querySelectorAll<HTMLElement>('[role="tab"]'),
 ];
+const structureTabs = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLElement>('[role="tablist"]')]
+    .find((list) =>
+      [en.RunMonitor.structureView, ko.RunMonitor.structureView].includes(
+        list.getAttribute('aria-label') ?? '',
+      ),
+    )
+    ?.querySelectorAll('[role="tab"]') ?? [];
 const tabs = (container: HTMLElement) =>
-  viewTabs(container).map((tab) => {
+  [...structureTabs(container)].map((tab) => {
     const text = tab.textContent ?? '';
     return text.slice(0, text.length / 2);
   });
 const tabNamed = (container: HTMLElement, name: string) =>
   viewTabs(container).find((tab) => tab.textContent === `${name}${name}`);
 async function openRounds(container: HTMLElement, name = en.LoopRounds.view) {
+  const group = viewTabs(container).find((tab) =>
+    [en.RunMonitor.structureView, ko.RunMonitor.structureView].some(
+      (label) => tab.textContent === label + label,
+    ),
+  );
+  if (group && group.getAttribute('aria-selected') !== 'true') await act(async () => group.click());
   await act(async () => tabNamed(container, name)?.click());
   const view = container.querySelector<HTMLElement>('[data-run-workspace-view="rounds"]');
   if (!view) throw new Error('no rounds view');
@@ -362,12 +376,7 @@ describe('the rounds of a Loop', () => {
     projection.executionOrder.unshift('build_0');
     projection.nodeExecutions.build?.unshift('build_0');
     const { container } = await mount(projection);
-    expect(tabs(container).slice(0, 4)).toEqual([
-      en.RunMonitor.summary,
-      en.RunMonitor.flow,
-      en.LoopRounds.view,
-      en.RunMonitor.graph,
-    ]);
+    expect(tabs(container)).toEqual([en.RunMonitor.flow, en.RunMonitor.graph, en.LoopRounds.view]);
     const view = await openRounds(container);
     expect(view.querySelector('h3')?.textContent).toBe(loopName);
     const [first, second] = roundCards(view);

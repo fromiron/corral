@@ -19,7 +19,7 @@ async function finishedRun(page: import('@playwright/test').Page) {
 
 async function showGraph(page: import('@playwright/test').Page) {
   await page
-    .getByRole('tablist', { name: 'Run views' })
+    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
     .getByRole('tab', { name: 'Graph', exact: true })
     .click();
   await expect(graph(page)).toBeVisible();
@@ -28,7 +28,7 @@ async function showGraph(page: import('@playwright/test').Page) {
 test('a narrow Run page shows one panel at a time and never scrolls sideways', async ({ page }) => {
   await finishedRun(page);
   const monitor = page.getByTestId('run-monitor');
-  const views = monitor.getByRole('tablist', { name: 'Run views' });
+  const views = monitor.getByRole('tablist', { name: 'Workflow & graph', exact: true });
   await expect(views).toBeVisible();
   const activity = monitor.getByTestId('run-work-flow');
   const flow = monitor.getByRole('tabpanel', { name: 'Workflow', exact: true });
@@ -74,7 +74,7 @@ test('the primary graph fits a short window and keeps its zoom across view and s
   await finishedRun(page);
   await showGraph(page);
   const monitor = page.getByTestId('run-monitor');
-  const views = monitor.getByRole('tablist', { name: 'Run views', exact: true });
+  const views = monitor.getByRole('tablist', { name: 'Workflow & graph', exact: true });
   // First opening must fit the graph to a real canvas, not to a hidden zero-size panel.
   await expect
     .poll(() =>

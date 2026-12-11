@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { linearCorral } from '@corral/testkit';
+import { Gate, linearCorral } from '@corral/testkit';
 import { expect, test } from './harness.ts';
 
 test('Trace inspection round trip preserves the selected comparison, recorded call, scroll and focus', async ({
@@ -98,10 +98,37 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   const disclosure = step.locator('button[aria-expanded]');
   await expect(disclosure).toBeVisible();
   if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click();
-  await step.locator(`[data-trace-call="${recorded.toolCallId}"] button`).click();
+  const fileGate = new Gate();
+  await page.route(
+    (uri) =>
+      uri.pathname.endsWith(`/sessions/${first.sessionId}/changes`) &&
+      uri.searchParams.get('scope') === 'call' &&
+      uri.searchParams.get('toolCallId') === recorded.toolCallId,
+    async (route) => {
+      await fileGate.wait();
+      await route.continue();
+    },
+    { times: 1 },
+  );
   const inspector = page.getByTestId('trace-call');
-  await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText('notes/writer.md');
-  const review = inspector.getByRole('button', { name: 'Review call changes', exact: true });
+  const review = inspector.getByRole('button', { name: 'Review changes', exact: true });
+  try {
+    await step.locator(`[data-trace-call="${recorded.toolCallId}"] button`).click();
+    await expect(inspector).toContainText('Checking file changes');
+    await review.scrollIntoViewIfNeeded();
+    await review.focus();
+    const beforeFiles = await review.boundingBox();
+    fileGate.open();
+    await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText(
+      'notes/writer.md',
+    );
+    const afterFiles = await review.boundingBox();
+    assert(beforeFiles && afterFiles);
+    expect(Math.abs(beforeFiles.y - afterFiles.y)).toBeLessThan(1);
+    await expect(review).toBeFocused();
+  } finally {
+    fileGate.open();
+  }
   const canvas = page.locator('[data-run-workspace-view="summary"]:visible');
   const traceOffset = await canvas.evaluate((el) => {
     el.scrollTop = Math.min(108, el.scrollHeight - el.clientHeight);

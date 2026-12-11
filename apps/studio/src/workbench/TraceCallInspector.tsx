@@ -8,6 +8,7 @@ import {
   AccordionTrigger,
   Button,
   cn,
+  FailureNotice,
 } from '@corral/react/components';
 import { Ban, Check, CircleAlert, CircleHelp, Clock3 } from '@corral/react/icons';
 import { type ReactNode, useMemo } from 'react';
@@ -81,7 +82,6 @@ export function TraceCallInspector({
   definition,
   onOpenExecution,
   onOpenRecord,
-  failure,
   output,
   progressText,
   changes,
@@ -94,7 +94,6 @@ export function TraceCallInspector({
   definition: CorralDefinition;
   onOpenExecution: () => void;
   onOpenRecord: (() => void) | undefined;
-  failure?: ReactNode;
   output: CallOutput | null;
   progressText?: string | undefined;
   changes: EvidenceAction | null;
@@ -131,6 +130,9 @@ export function TraceCallInspector({
   const started = positionTime(call.startMs);
   const finished = positionTime(call.endMs);
   const status = call.status;
+  const tool = call.kind === 'tool' ? projection.toolCalls[call.callId] : null;
+  const diagnostic =
+    tool?.executionId === call.executionId && (tool.reason || tool.errorCode) ? tool : null;
   const StatusIcon = {
     succeeded: Check,
     interrupted: Ban,
@@ -170,7 +172,13 @@ export function TraceCallInspector({
           <p className="pl-4 text-caption text-muted-foreground">{task}</p>
         ) : null}
       </div>
-      {failure}
+      {status === 'failed' ? (
+        diagnostic ? (
+          <FailureNotice code={diagnostic.errorCode} message={diagnostic.reason ?? ''} />
+        ) : (
+          <p className="text-caption text-muted-foreground">{t('call.noFailureReason')}</p>
+        )
+      ) : null}
       <dl className="grid grid-cols-2 gap-3">
         <Fact
           name={t('call.duration')}
@@ -243,7 +251,6 @@ export function TraceCallInspector({
       ) : null}
       {changes ? (
         <div className="grid min-w-0 gap-1.5">
-          {changes.files}
           <Button
             ref={changes.anchor}
             variant="tertiary"
@@ -252,6 +259,7 @@ export function TraceCallInspector({
           >
             {changes.name}
           </Button>
+          {changes.files}
         </div>
       ) : null}
       {progressText ? (

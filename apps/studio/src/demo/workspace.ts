@@ -135,6 +135,7 @@ export class DemoWorkspace implements FileTools {
     string,
     { sessionId: string; target: WorkspaceTarget | null; start?: string; end?: string }
   >();
+  private readonly callTrees = new Map<string, { from: string; to: string; paths: Set<string> }>();
   private readonly reads = new Map<string, Map<string, string>>();
   private readonly ops: (FileOperationView & { sessionId: string })[] = [];
   private readonly comments: (ReviewCommentView & { sessionId: string })[] = [];
@@ -372,6 +373,20 @@ export class DemoWorkspace implements FileTools {
 
   changes(sessionId: string, scope: ChangeScopeQuery): ChangeSetView {
     const c = this.copy(sessionId);
+    if (scope.kind === 'call') {
+      const pair = this.callTrees.get(JSON.stringify([sessionId, scope.runId, scope.toolCallId]));
+      if (!pair) return { from: null, to: null, unavailable: null, files: [] };
+      const files = this.compare(pair.from, pair.to, pair.paths).filter((file) =>
+        pair.paths.has(file.path),
+      );
+      return {
+        from: pair.from,
+        to: pair.to,
+        unavailable: null,
+        callEvidence: { kind: 'file_operation', paths: files.map((file) => file.path) },
+        files,
+      };
+    }
     const now = this.keep(c.files);
     const managed = this.managed(sessionId, scope.kind === 'run' ? scope.runId : null);
     if (scope.kind === 'run') {
@@ -529,7 +544,12 @@ export class DemoWorkspace implements FileTools {
           `${rel} changed since you read it; read it again`,
         );
     };
-    const record = (kind: string, path: string, toPath: string | null = null) =>
+    const record = (from: string, kind: string, path: string, toPath: string | null = null) => {
+      this.callTrees.set(JSON.stringify([sessionId, input.runId, input.toolCallId]), {
+        from,
+        to: this.keep(c.files),
+        paths: new Set(toPath ? [path, toPath] : [path]),
+      });
       this.ops.push({
         id: this.id('fileop'),
         sessionId,
@@ -541,6 +561,7 @@ export class DemoWorkspace implements FileTools {
         detail: null,
         created_at: new Date().toISOString(),
       });
+    };
     if (cancellation.aborted) throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
     switch (input.name) {
       case 'list_files': {
@@ -562,18 +583,20 @@ export class DemoWorkspace implements FileTools {
         const text = String(input.args.text ?? '');
         const exists = c.files.has(rel);
         if (exists) requireRead(rel);
+        const before = this.keep(c.files);
         c.files.set(rel, text);
         reads.set(rel, contentId(text));
-        record('write', rel);
+        record(before, 'write', rel);
         return { path: rel, bytes: text.length, created: !exists };
       }
       case 'delete_file': {
         const rel = safeRelative(String(input.args.path));
         if (!c.files.has(rel)) throw new ToolRefusal('TARGET_NOT_FOUND', `${rel} is not a file`);
         requireRead(rel);
+        const before = this.keep(c.files);
         c.files.delete(rel);
         reads.delete(rel);
-        record('delete', rel);
+        record(before, 'delete', rel);
         return { path: rel, deleted: true };
       }
       case 'move_file': {
@@ -583,11 +606,12 @@ export class DemoWorkspace implements FileTools {
         if (text === undefined) throw new ToolRefusal('TARGET_NOT_FOUND', `${from} is not a file`);
         if (c.files.has(to)) throw new ToolRefusal('REVISION_CONFLICT', `${to} already exists`);
         requireRead(from);
+        const before = this.keep(c.files);
         c.files.delete(from);
         c.files.set(to, text);
         reads.delete(from);
         reads.set(to, contentId(text));
-        record('move', from, to);
+        record(before, 'move', from, to);
         return { from, to, moved: true };
       }
     }

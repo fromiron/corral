@@ -27,6 +27,7 @@ import {
   type BranchDraftFiles,
   type BranchMessageAnchor,
   type BrokerFileToolName,
+  type CallChangeEvidence,
   CaptureCheckpoint,
   type CheckExecution,
   CheckPlan,
@@ -377,6 +378,7 @@ export interface HashOnlyChange {
 }
 
 export interface ChangeSet {
+  callEvidence?: CallChangeEvidence;
   scope: ChangeScope;
   from: string | null;
   to: string | null;
@@ -4606,8 +4608,12 @@ export class WorkspaceService implements FileTools {
       )
       .get(scope.runId, sessionId, scope.toolCallId);
     if (!call) throw new WorkspaceError('TARGET_NOT_FOUND', 'this run has no such tool call');
-    const none = (unavailable: string | null = null): ChangeSet => ({
+    const none = (
+      unavailable: string | null = null,
+      callEvidence?: CallChangeEvidence,
+    ): ChangeSet => ({
       scope,
+      ...(callEvidence ? { callEvidence } : {}),
       from: null,
       to: null,
       unavailable,
@@ -4638,8 +4644,9 @@ export class WorkspaceService implements FileTools {
       : undefined;
     if (command) {
       const direct = command.kind === 'project_folder';
-      if (direct && command.unavailable) return none(command.unavailable);
-      if (!command.afterTree) return none('not_confirmed');
+      if (direct && command.unavailable)
+        return none(command.unavailable, { kind: 'command_window' });
+      if (!command.afterTree) return none('not_confirmed', { kind: 'command_window' });
       const directory = direct ? this.directStore(sessionId).directory : row?.worktree_path;
       if (!directory)
         throw new WorkspaceError('TARGET_NOT_FOUND', 'this session has no working copy');
@@ -4651,14 +4658,21 @@ export class WorkspaceService implements FileTools {
         from,
         to,
       ).catch(() => null);
-      if (!files) return none('snapshot_missing');
+      if (!files) return none('snapshot_missing', { kind: 'command_window' });
       if (!direct)
         await this.markPulledIn(directory, from, to, files, async () => ({
           capturedAt: command.createdAt,
           startHead: await headAt(directory, command.createdAt),
           endHead: await headAt(directory, command.updatedAt),
         }));
-      return { scope, from, to, unavailable: null, files };
+      return {
+        scope,
+        from,
+        to,
+        unavailable: null,
+        files,
+        callEvidence: { kind: 'command_window' },
+      };
     }
     const writes = this.db
       .prepare<
@@ -4694,8 +4708,17 @@ export class WorkspaceService implements FileTools {
       touch(write.path, write.beforeHash, write.kind === 'write' ? write.afterHash : null);
       if (write.toPath) touch(write.toPath, null, write.afterHash);
     }
+    const confirmedCall = (): CallChangeEvidence => {
+      const unknown = this.unconfirmedAuthors(sessionId, scope.runId);
+      return {
+        kind: 'file_operation',
+        paths: [...sides]
+          .filter(([path, side]) => side.beforeHash !== side.afterHash && !unknown(path))
+          .map(([path]) => path),
+      };
+    };
     const hashOnly = (): ChangeSet => ({
-      ...none(),
+      ...none(null, confirmedCall()),
       hashOnly: [...sides].map(([path, side]) => ({ path, ...side })),
     });
     const points = [
@@ -4781,6 +4804,7 @@ export class WorkspaceService implements FileTools {
       from,
       to,
       unavailable: null,
+      callEvidence: confirmedCall(),
       files: files.filter((file) => sides.has(file.path)),
     };
   }

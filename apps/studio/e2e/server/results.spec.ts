@@ -112,9 +112,10 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(callDetail).toHaveAttribute('data-trace-call-detail', callId);
   await page.getByRole('button', { name: 'Close details', exact: true }).click();
   await expect(firstFailure).toBeFocused();
+  await page.getByRole('tab', { name: 'Workflow & graph', exact: true }).click();
   await page
     .getByTestId('run-monitor')
-    .getByRole('tablist', { name: 'Run views', exact: true })
+    .getByRole('tablist', { name: 'Workflow & graph', exact: true })
     .getByRole('tab', { name: 'Workflow', exact: true })
     .click();
   await page
