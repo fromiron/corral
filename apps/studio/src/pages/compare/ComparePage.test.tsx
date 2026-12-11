@@ -1052,3 +1052,94 @@ it.each([
     );
   },
 );
+
+it('keeps a manually picked interrupted run and its evidence when a confirmed successor finishes on a different tree', async () => {
+  fixture.search = { runs: 'base,source' };
+  const decision = {
+    sourceRunId: 'source',
+    trigger: 'server_restart',
+    status: 'continued',
+    successorRunId: 'successor',
+    mode: 'fresh',
+  } as const;
+  const statuses = {
+    base: 'succeeded',
+    source: 'interrupted',
+    successor: 'succeeded',
+    fork: 'succeeded',
+  } as const;
+  const snapshots = vi.fn(async (id: keyof typeof statuses) => ({
+    seq: 10,
+    projection: projectionWith({
+      runId: id,
+      status: statuses[id],
+      ...(id === 'source'
+        ? { recovery: decision }
+        : id === 'successor'
+          ? { recoveryOf: { sourceRunId: 'source', mode: 'fresh' } }
+          : {}),
+    }),
+  }));
+  const bundles = vi.fn(async (_session: string, id: string) =>
+    resultBundle({
+      runId: id,
+      changes: {
+        kind: 'snapshot',
+        from: 'a'.repeat(40),
+        to: (id === 'source' ? 'b' : 'c').repeat(40),
+        files: [changed(id + '-only.ts', 'modified')],
+      },
+      checks: [
+        bundleCheck('Lint', id === 'source' ? 'fail' : 'pass', {
+          tree: (id === 'source' ? 'b' : 'c').repeat(40),
+        }),
+      ],
+    }),
+  );
+  fixture.services = {
+    transport: {
+      getSnapshot: snapshots,
+      getRunDefinition: async () => linearCorral(['writer']),
+      listRuns: async () =>
+        Object.entries(statuses).map(([runId, status]) => ({
+          runId,
+          status,
+          corralId: 'c',
+          sessionId: 'conversation',
+          projectId: 'project_current',
+          startedAt: '2026-11-01T00:00:00Z',
+        })),
+    },
+    repository: {
+      getSession: async () => ({
+        sessionId: 'conversation',
+        title: 'Comparison fixture',
+        entries: [],
+      }),
+    },
+    workspaces: {
+      runResultBundle: bundles,
+      binding: async () => ({ verifyCommands: [{ id: 'command_Lint', name: 'Lint' }] }),
+    },
+  };
+  const view = await renderPage();
+  expect(
+    [...view.querySelectorAll('[data-attempt]')].map((e) => e.getAttribute('data-attempt')),
+  ).toContain('source');
+  const row = view.querySelector('[data-attempt="source"]')!;
+  const continued = row.querySelector('a[href*="successor"]');
+  expect(continued?.textContent).toContain('Continued run: Completed');
+  expect(row.textContent).toContain('Interrupted');
+  expect(view.querySelector('[data-attempt="successor"]')).toBeNull();
+  expect(view.querySelector('[data-attempt="fork"]')).toBeNull();
+  expect(view.querySelector('[data-evidence-run="source"]')?.textContent).toContain('bbbbbbb');
+  expect(view.querySelector('[data-evidence-run="successor"]')).toBeNull();
+  expect(view.querySelector('[data-part="changes"][data-run="source"]')?.textContent).toContain(
+    'source-only.ts',
+  );
+  expect(view.querySelector('[data-part="check"][data-run="source"]')?.textContent).toContain(
+    messages.Compare.verdict.fail,
+  );
+  expect(view.textContent).not.toContain('successor-only.ts');
+  expect(bundles.mock.calls.some(([, id]) => id === 'successor')).toBe(false);
+});

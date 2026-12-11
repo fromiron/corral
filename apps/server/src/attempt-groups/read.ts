@@ -7,6 +7,7 @@ import type {
   ComparisonOrigin,
   RunUsage,
 } from '@corral/contracts';
+import { comparisonGroupId } from '@corral/contracts';
 import { type RunProjection, usageTotals } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { comparisonSideCommand } from '../sub-sessions.ts';
@@ -172,7 +173,7 @@ function comparisonGroup(db: Db, commandId: string, reruns: Lineage): AttemptGro
     )
     .sort((a, b) => a.at.localeCompare(b.at));
   return {
-    groupId: `multi_model:${commandId}`,
+    groupId: comparisonGroupId(commandId),
     origin: 'multi_model',
     relation: 'alternatives',
     createdAt: head.created_at,

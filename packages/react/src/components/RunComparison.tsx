@@ -26,6 +26,7 @@ import {
 import { estimateRunCost, type ModelPrices } from '../run/cost.ts';
 import { requestOpen } from '../run/transcript.ts';
 import { type Attempt, AttemptsTable, type AttemptsView } from './AttemptsTable.tsx';
+import { ComparisonEvidenceBasis } from './ComparisonEvidenceBasis.tsx';
 import { type ChangedFile, FileChangeRow } from './FileChangeRow.tsx';
 import {
   Accordion,
@@ -110,6 +111,7 @@ function DiffBlock({ before, after }: { before: string; after: string }) {
 }
 
 interface Slots {
+  continuationAs?: ((id: string) => ReactNode) | undefined;
   prices?: ModelPrices | undefined;
   nameAs?: (run: ComparedRun, name: ReactNode) => ReactNode;
   changesAction?: (run: ComparedRun) => ReactNode;
@@ -259,6 +261,7 @@ export function RunComparison({
         ) : null}
         <AttemptsTable
           attempts={attempts}
+          continuationAs={slots.continuationAs}
           labels={labels}
           view={current.table}
           onViewChange={(table) => changeView({ ...current, table })}
@@ -594,8 +597,13 @@ function RunPair({
                   className="flex min-w-0 flex-col items-start gap-1 text-body"
                 >
                   {tag(run)}
+                  {run.bundle ? (
+                    <ComparisonEvidenceBasis bundle={run.bundle} name={nameOf(run)} />
+                  ) : null}
                   {!files ? (
-                    <span className="text-muted-foreground">{unread(run)}</span>
+                    run.bundle ? null : (
+                      <span className="text-muted-foreground">{unread(run)}</span>
+                    )
                   ) : files.length === 0 ? (
                     <span className="text-muted-foreground">{t('noChanges')}</span>
                   ) : (

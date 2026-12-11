@@ -133,7 +133,10 @@ export type CompareLaunchSide = {
   | { runId: string; error?: never; entryError?: CommandError }
   | { runId: null; error: CommandError; entryError?: never }
 );
+export const comparisonGroupId = (commandId: string) => `multi_model:${commandId}`;
+
 export interface CompareLaunchResult {
+  groupId: string;
   sides: CompareLaunchSide[];
 }
 export const BranchedFrom = z.strictObject({

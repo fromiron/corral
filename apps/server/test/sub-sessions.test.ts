@@ -515,7 +515,9 @@ it('keeps a side that could not start, with its reason, when the attempt group i
       modelProfiles: ['model-a', 'model-b', 'model-a'],
       mode: 'mock',
     };
-    const sides = (await (await s.post(path, body)).json()).sides as {
+    const receipt = await (await s.post(path, body)).json();
+    expect(receipt.groupId).toBe('multi_model:compare_refused');
+    const sides = receipt.sides as {
       sessionId: string;
       runId: string | null;
       modelProfile: string;
@@ -523,6 +525,7 @@ it('keeps a side that could not start, with its reason, when the attempt group i
     expect(sides.filter((side) => !side.runId)).toHaveLength(1);
     const expected = [
       {
+        groupId: receipt.groupId,
         origin: 'multi_model',
         members: sides.map((side, index) => ({
           index,
@@ -540,7 +543,11 @@ it('keeps a side that could not start, with its reason, when the attempt group i
     for (const side of sides) if (side.runId) await ended(s, side.runId);
     await s.restart();
     expect(await attemptGroups(s, s.parent)).toMatchObject(expected);
-    const retried = (await (await s.post(path, body)).json()).sides as { runId: string | null }[];
+    const replay = await (await s.post(path, body)).json();
+    expect(replay.groupId).toBe(receipt.groupId);
+    const retried = replay.sides as { runId: string | null }[];
+    for (const [i, side] of sides.entries())
+      if (side.runId) expect(retried[i]?.runId).toBe(side.runId);
     expect(retried.every((side) => side.runId)).toBe(true);
     const [group] = await attemptGroups(s, s.parent);
     expect(group.members.map((member: { status: string }) => member.status)).toEqual([
@@ -565,7 +572,11 @@ it('branches from committed files without a parent Paddock and refuses both star
     mode: 'mock',
   });
   expect(response.status).toBe(201);
-  const { sides } = await response.json();
+  const { groupId, sides } = await response.json();
+  expect(groupId).toBe('multi_model:compare_setup_refused');
+  expect(
+    (await attemptGroups(s, s.parent)).map((group: { groupId: string }) => group.groupId),
+  ).toEqual([groupId]);
   expect(sides).toHaveLength(2);
   for (const side of sides) {
     expect(side).toMatchObject({ runId: null, error: { code: 'CAPABILITY_DENIED' } });
@@ -590,6 +601,7 @@ it('refuses an unavailable comparison model before either session or setup is cr
     mode: 'live',
   });
   expect(response.ok).toBe(false);
+  expect(await attemptGroups(s, s.parent)).toEqual([]);
   expect(await response.json()).toMatchObject({
     error: { message: expect.stringContaining('unknown-profile') },
   });

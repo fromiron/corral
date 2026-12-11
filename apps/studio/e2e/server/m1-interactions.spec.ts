@@ -363,8 +363,10 @@ function comparisonRunIds(result: CompareLaunchResult, count = 2) {
   return ids;
 }
 
-const comparisonAddress = (runIds: string[]) => (url: URL) =>
-  url.pathname === '/compare' && url.searchParams.get('runs') === runIds.join(',');
+const comparisonAddress = (groupId: string) => (url: URL) =>
+  url.pathname === '/compare' &&
+  url.searchParams.get('group') === groupId &&
+  !url.searchParams.has('runs');
 
 test('the composer starts the same draft on two models and opens the existing comparison', async ({
   page,
@@ -385,9 +387,10 @@ test('the composer starts the same draft on two models and opens the existing co
   const dialog = await startModelComparison(page);
   const started = await response;
   expect(started.status()).toBe(201);
-  const runIds = comparisonRunIds(await started.json());
+  const receipt: CompareLaunchResult = await started.json();
+  const runIds = comparisonRunIds(receipt);
   await dialog.getByRole('link', { name: 'Open comparison', exact: true }).click();
-  await expect(page).toHaveURL(comparisonAddress(runIds));
+  await expect(page).toHaveURL(comparisonAddress(receipt.groupId));
   await expect(page.getByRole('heading', { name: 'Compare runs', exact: true })).toBeVisible();
   await expect(page.getByRole('main').getByText(prompt, { exact: true })).toHaveCount(1);
   const models = runIds.map(
@@ -500,6 +503,78 @@ test('compares two Pi choices and a local ACP agent from the same starting tree'
       .getByRole('region', { name: 'Outputs' })
       .getByText('ACP comparison answer.', { exact: true }),
   ).toBeVisible();
+});
+
+test('the launch dialog and original conversation open the same three attempts after a partial start', async ({
+  page,
+  corral,
+}, info) => {
+  await page.setViewportSize({ width: 1080, height: 880 });
+  corral.fake!.setResponses([
+    fauxAssistantMessage('Completed synthetic review.'),
+    fauxAssistantMessage('Completed synthetic check.'),
+  ]);
+  await corral.open('/');
+  await newConversation(page);
+  await requestBox(page).fill('Review these three alternatives.');
+  await page.getByRole('button', { name: 'Compare models', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Add a model' }).click();
+  const refuse = mock.method(
+    corral.server.coordinator,
+    'startRun',
+    () => {
+      throw new ToolRefusal('CAPABILITY_DENIED', 'Workspace setup was refused.');
+    },
+    { times: 1 },
+  );
+  let receipt: CompareLaunchResult;
+  try {
+    const sent = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/compare-launch'),
+    );
+    await dialog.getByRole('button', { name: 'Start 3 runs' }).click();
+    receipt = await (await sent).json();
+  } finally {
+    refuse.mock.restore();
+  }
+  comparisonRunIds(receipt!, 2);
+  await expect(dialog.getByText(/Workspace setup was refused/)).toBeVisible();
+  const capture = info.outputPath('partial-start-dialog.png');
+  await dialog.screenshot({ path: capture });
+  await info.attach('partial-start-dialog', {
+    path: capture,
+    contentType: 'image/png',
+  });
+  const open = dialog.getByRole('link', { name: 'Open comparison', exact: true });
+  await expect(open).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Retry 1 unstarted run' })).toBeVisible();
+  await open.focus();
+  await open.press('Enter');
+  await expect(page).toHaveURL(comparisonAddress(receipt!.groupId));
+  const path = new URL(page.url());
+  const table = page.getByRole('table', { name: '3 attempts' });
+  await expect(table.getByText('Workspace setup was refused.')).toBeVisible();
+  const groupCapture = info.outputPath('partial-start-group.png');
+  await table.screenshot({ path: groupCapture });
+  await info.attach('partial-start-group', {
+    path: groupCapture,
+    contentType: 'image/png',
+  });
+  await page.getByRole('link', { name: 'Back to the starting conversation' }).click();
+  const transcript = page.getByTestId('attempt-group');
+  await expect(transcript).toHaveCount(1);
+  await expect(transcript.getByText('Workspace setup was refused.')).toBeVisible();
+  await transcript.getByRole('link', { name: 'Open comparison' }).click();
+  await expect(page).toHaveURL(
+    (u) =>
+      u.pathname === path.pathname &&
+      u.searchParams.get('group') === path.searchParams.get('group') &&
+      u.searchParams.get('session') === path.searchParams.get('session'),
+  );
+  await page.reload();
+  await expect(table.getByText('Workspace setup was refused.')).toBeVisible();
+  expect(corral.server.coordinator.listRuns()).toHaveLength(2);
 });
 
 test('a saved comparison keeps the refused attempt and routes project actions by its runs', async ({
@@ -637,7 +712,7 @@ test('reloading after a lost compare response recovers both original starts', as
   await expect(requestBox(page)).toHaveValue(prompt);
   const recovered = await startModelComparison(page);
   await recovered.getByRole('link', { name: 'Open comparison', exact: true }).click();
-  await expect(page).toHaveURL(comparisonAddress(original));
+  await expect(page).toHaveURL(comparisonAddress(initialResponse!.groupId));
   expect(requests).toEqual([originalRequest, originalRequest]);
   expect(listed()).toEqual(original.toSorted());
 });

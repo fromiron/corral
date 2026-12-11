@@ -19,6 +19,7 @@ import { useTranslations } from 'use-intl';
 import { useModelPrices } from '../../prices.ts';
 import { type StudioServices, useServices } from '../../services.tsx';
 import { attemptMemberModel } from '../attemptMemberModel.ts';
+import { ComparedContinuation } from '../ComparedContinuation.tsx';
 import { useModelProfiles } from '../useModels.ts';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 
@@ -146,7 +147,22 @@ export function AttemptGroupRow({
         </h3>
         <OpenComparison sessionId={sessionId} group={group} />
       </div>
-      <AttemptsTable attempts={attempts} label={heading} variant="group" />
+      <AttemptsTable
+        attempts={attempts}
+        label={heading}
+        variant="group"
+        continuationAs={(id) => {
+          const index = group.members.findIndex((item) => item.runId === id);
+          const owner = group.members[index]?.sessionId;
+          return owner ? (
+            <ComparedContinuation
+              sessionId={owner}
+              sourceRunId={id}
+              projection={members[index]?.projection ?? null}
+            />
+          ) : null;
+        }}
+      />
     </section>
   );
 }

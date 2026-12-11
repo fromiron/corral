@@ -38,8 +38,19 @@ const fixture = vi.hoisted(() => ({
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('../../router.tsx', () => ({ sessionRoute: {}, runRoute: {} }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLAnchorElement> }) => (
-    <a ref={ref} href="#session">
+  Link: ({
+    children,
+    ref,
+    search,
+  }: {
+    children: ReactNode;
+    ref?: Ref<HTMLAnchorElement>;
+    search?: Record<string, string>;
+  }) => (
+    <a
+      ref={ref}
+      href={search?.group ? '/compare?' + new URLSearchParams(search).toString() : '#session'}
+    >
       {children}
     </a>
   ),
@@ -2882,6 +2893,7 @@ it('retains the comparison draft and exposes both Runs while an entry still need
   const compareLaunch = vi
     .fn()
     .mockResolvedValueOnce({
+      groupId: 'multi_model:fixture',
       sides: [
         { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
         {
@@ -2893,6 +2905,7 @@ it('retains the comparison draft and exposes both Runs while an entry still need
       ],
     })
     .mockResolvedValueOnce({
+      groupId: 'multi_model:fixture',
       sides: [
         { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
         {
@@ -2904,6 +2917,7 @@ it('retains the comparison draft and exposes both Runs while an entry still need
       ],
     })
     .mockResolvedValueOnce({
+      groupId: 'multi_model:fixture',
       sides: [
         { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
         { sessionId: 'child_b', runId: 'run_b', modelProfile: 'model-b' },
@@ -2924,8 +2938,13 @@ it('retains the comparison draft and exposes both Runs while an entry still need
   await act(async () => open?.click());
   await act(async () => button('Start 2 runs')?.click());
   expect(document.body.textContent).toContain('Model is offline');
+  expect(
+    document.querySelector('a[href="/compare?session=session&group=multi_model%3Afixture"]')
+      ?.textContent,
+  ).toBe('Open comparison');
   expect(container.querySelector('textarea')?.value).toBe('Compare this outgoing prompt');
-  await act(async () => button('Start 2 runs')?.click());
+  expect(button('Start 2 runs')).toBeUndefined();
+  await act(async () => button('Retry 1 unstarted run')?.click());
   expect(compareLaunch.mock.calls[1]).toEqual(compareLaunch.mock.calls[0]);
   expect(
     [...document.querySelectorAll('a')].find((link) => link.textContent === 'Open comparison'),
@@ -2954,6 +2973,7 @@ it('starts a comparison on three model rows, one model twice, and sends the draf
     attachments: [attachment],
   });
   const compareLaunch = vi.fn().mockResolvedValue({
+    groupId: 'multi_model:fixture',
     sides: [
       { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
       { sessionId: 'child_b', runId: 'run_b', modelProfile: 'model-b' },
@@ -3001,6 +3021,7 @@ it('retries the same mixed comparison after reload even if the ACP catalog is no
   };
   const compareLaunch = vi.fn().mockRejectedValueOnce(new Error('The connection was lost.'));
   compareLaunch.mockResolvedValueOnce({
+    groupId: 'multi_model:fixture',
     sides: [
       { sessionId: 'child_a', runId: 'run_a', modelProfile: 'model-a' },
       { sessionId: 'child_b', runId: 'run_b', modelProfile: 'model-b' },
