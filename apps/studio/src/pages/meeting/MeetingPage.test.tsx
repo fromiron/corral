@@ -240,14 +240,26 @@ async function mount(
     editQueued: vi.fn(async () => ({ ok: true, outcome: 'updated' })),
     board: undefined as undefined | ((...args: any[]) => Promise<unknown>),
   };
+  const session = {
+    sessionId: current.sessionId,
+    title: 'Review',
+    revision: 3,
+    ...sessionChange,
+  } as WorkSession;
+  const repository = {
+    getSession: vi.fn(
+      async (_sessionId: string): Promise<WorkSession | null> => ({
+        ...session,
+        revision: current.revision,
+      }),
+    ),
+    updateSession: vi.fn(async () => ({ ok: true })),
+  };
   services.current = {
     meetings,
     mode: 'browser',
     live: false,
-    repository: {
-      getSession: vi.fn(async () => ({ revision: current.revision })),
-      updateSession: vi.fn(async () => ({ ok: true })),
-    },
+    repository,
     ...extra,
   };
   // The page's toolbar portals into the top bar, which sits beside the page.
@@ -261,12 +273,6 @@ async function mount(
     await act(async () => root.unmount());
     container.remove();
   });
-  const session = {
-    sessionId: current.sessionId,
-    title: 'Review',
-    revision: 3,
-    ...sessionChange,
-  } as WorkSession;
   const render = () =>
     root.render(
       <TopbarSlotContext.Provider value={{ actions: toolbar, crumbs: null }}>
@@ -333,6 +339,7 @@ async function mount(
   return {
     container,
     meetings,
+    repository,
     button,
     box,
     type,
@@ -1199,22 +1206,30 @@ it('the recipients row sends to whoever the meeting picks or to the chosen, and 
   expect(last()).not.toHaveProperty('recipients');
 });
 
-it('restores an archived meeting from its notice or registered command without changing its draft', async () => {
-  const f = await mount(view({ revision: 9 }), { archivedAt: '2026-10-28T00:00:00Z' });
-  await f.type('Archived draft');
-  expect(f.container.textContent).toContain('archivedSending');
-  await act(async () => f.button('restoreSession')?.click());
-  const repository = services.current.repository as any;
-  expect(repository.updateSession).toHaveBeenCalledWith('session_1', {
-    archived: false,
-    expectedRevision: 9,
-  });
-  const restore = registeredCommands().find((command) => command.id === 'session:archive');
-  expect(restore?.title).toBe('restore');
-  await act(async () => restore?.run());
-  expect(repository.updateSession).toHaveBeenCalledTimes(2);
-  expect(f.box.value).toBe('Archived draft');
-});
+it.each(['notice', 'command'])(
+  'restores an archived meeting from its %s without changing its draft',
+  async (entry) => {
+    const f = await mount(view({ revision: 9 }), { archivedAt: '2026-10-28T00:00:00Z' });
+    await f.type('Archived draft');
+    expect(f.container.textContent).toContain('archivedSending');
+    if (entry === 'notice') {
+      await act(async () => must(f.button('restoreSession'), 'the restore button').click());
+    } else {
+      const restore = must(
+        registeredCommands().find((command) => command.id === 'session:archive'),
+        'the restore command',
+      );
+      expect(restore.title).toBe('restore');
+      await act(async () => restore.run());
+    }
+    expect(f.repository.getSession).toHaveBeenCalledWith('session_1');
+    expect(f.repository.updateSession).toHaveBeenCalledExactlyOnceWith('session_1', {
+      archived: false,
+      expectedRevision: 9,
+    });
+    expect(f.box.value).toBe('Archived draft');
+  },
+);
 
 it('shows a readable failed-answer reason and keeps technical details collapsed and copyable', async () => {
   const round = view().rounds[0];

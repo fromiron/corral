@@ -1320,7 +1320,6 @@ function SessionComposer({
               </p>
               <Button
                 variant="tertiary"
-                size="compact"
                 disabled={
                   busy || Boolean(availableFor(forChoice('queue').intent, true).unavailable)
                 }

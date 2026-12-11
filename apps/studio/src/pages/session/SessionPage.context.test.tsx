@@ -1353,23 +1353,34 @@ async function type(container: HTMLElement, value: string) {
   });
 }
 
-it('a draft typed during a run without a picked target starts a run once the run ends', async () => {
+it('keeps an implicit Join draft when its run ends until a new request is chosen', async () => {
   const sessionId = 'typed_during_run';
   const ownRun = { ...active, sessionId };
   const f = await mount(sessionId, ownRun, [], [ownRun]);
-  await type(f.container, 'After this run, write the summary');
-  // While the run goes, Send joins it; nothing is fixed on the draft.
+  const draft = 'Draft for this run';
+  await type(f.container, draft);
   expect(destination(f.container)?.textContent).toBe('Send to: Run #1 · Writer · Join');
-  // The run ends while the draft waits in the box.
+
   await f.render(null, []);
-  expect(f.container.querySelector('[data-testid="intent-blocked"]')).toBeNull();
-  expect(destination(f.container)?.textContent).toBe(messages.Composer.destination.next);
-  await f.click('Send');
-  expect(f.startAuto).toHaveBeenCalledWith(
-    expect.objectContaining({ brief: 'After this run, write the summary' }),
+  const box = f.container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Request"]');
+  expect(box?.value).toBe(draft);
+  expect(destination(f.container)?.textContent).toBe(messages.Composer.joinTargetChanged);
+  await act(async () => {
+    box?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(box?.value).toBe(draft);
+  expect(f.startAuto).not.toHaveBeenCalled();
+  expect(f.repository.addSessionEntry).not.toHaveBeenCalled();
+  expect(f.transport.sendCommand).not.toHaveBeenCalled();
+
+  await f.click(messages.Composer.sendJoinAsNew);
+  expect(f.startAuto).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ brief: draft }),
     expect.anything(),
   );
-  expect(f.repository.addSessionEntry).toHaveBeenCalledWith(
+  expect(f.repository.addSessionEntry).toHaveBeenCalledExactlyOnceWith(
     sessionId,
     expect.objectContaining({ intent: 'next', state: 'started', runId: 'started' }),
   );
