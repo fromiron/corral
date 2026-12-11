@@ -416,6 +416,24 @@ describe('a mention chain stopped at its limit', () => {
       ...change,
     });
 
+  it.each(['total', 'concurrent'] as const)(
+    'shows the %s call limit where replies stopped, with a next action',
+    async (kind) => {
+      const f = await mount(
+        view([
+          { ...r1, budgetLimit: { kind, limit: 4 } },
+          round('r2', { order: 2, answers: [{ ...answered('p2'), order: 3 }] }),
+        ]),
+      );
+      expect(order(f)).toEqual(['r1:message', 'r1:p2', 'r1:budget-limit', 'r2:message', 'r2:p2']);
+      const note = f.container.querySelector('[data-chat-item="r1:budget-limit"] [role="status"]');
+      expect(note?.textContent).toContain(
+        kind === 'total' ? '4 model calls' : '4 simultaneous model calls',
+      );
+      expect(note?.textContent).toContain('whiteboard');
+    },
+  );
+
   it('asks nothing: its reason stands right after the answer it did not follow, before what started later', async () => {
     const f = await mount(
       view([

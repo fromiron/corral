@@ -6,8 +6,8 @@
 | --- | --- | --- | --- |
 | 0 | C0 공유 [API 계약](../specs/api-contract.md)과 [ACP 분류](../specs/features/acp-adapter.md) | [#413](https://github.com/fromiron/corral/pull/413) 병합 | 반례 5개 실패 후 통과, 계약 테스트 159개·스키마 일치·전체 타입 검사·린트 통과. Windows 작업 사본·Trace 대조 결과는 PR에 기록 |
 | 1 | R0 [보호 경계](../specs/execution-and-safety.md), R1 [입력 예산](../specs/llm-runtime.md), A1 [비교 왕복](../specs/features/compare.md), B1 [판정과 근거](../specs/features/proof-brief.md) | [R0 #415](https://github.com/fromiron/corral/pull/415) `411f7393d` → [R1 #416](https://github.com/fromiron/corral/pull/416) `473ce0cb5` → [A1 #414](https://github.com/fromiron/corral/pull/414) `374072c77` → [B1 #417](https://github.com/fromiron/corral/pull/417) `910e2eedd` 순서로 develop에 병합 | B1 최종 검증 커밋 `95c8ef583`과 병합 트리 일치. core·React·Studio 9,451/9,451, 관련 서버 142/142 및 Windows 390px 한글 리뷰 가이드 통과. R0 전체 중 시간 초과 1건의 단독 7/7 결과와 B1 전후에 재현된 Windows 추가 검사의 실패는 각 PR에 기록했다. |
-| 2 | R2 [중단 복구](../specs/features/interrupted-work.md), R3 [시도 묶음](../specs/features/compare.md), A2A4 [세션](../specs/features/session-panel.md)·[작성](../specs/features/composer-flow.md), A3A5A6 [워크벤치와 적용](../specs/workbench.md) | [R2 #419](https://github.com/fromiron/corral/pull/419), [A2A4 #420](https://github.com/fromiron/corral/pull/420), [A3A5A6 #418](https://github.com/fromiron/corral/pull/418) develop 병합. [R3 #422](https://github.com/fromiron/corral/pull/422) 검토 중 | R3: 부분 거절과 이어진 실행의 원본 증거를 실제 서버 재시작 및 Chromium으로 확인했다. R2 병합 당시의 미검증 14개는 [#419](https://github.com/fromiron/corral/pull/419)에 별도로 남아 있다. |
-| 3 | R4 [회의 예산](../specs/features/meeting-whiteboard-plan.md), R5 [ACP 수명](../specs/features/acp-adapter.md), B2 [실행 근거](../specs/features/execution-monitor.md), PRC [회의 기록](../specs/features/meeting-whiteboard-plan.md)과 [용어](../specs/glossary.md) | 4개 모두 미착수 | 묶음 2의 스트림 복원·부작용 재실행 방지·적용 트리 검증 후 진행. B2는 R5의 원격 병합 이후 착수 |
+| 2 | R2 [중단 복구](../specs/features/interrupted-work.md), R3 [시도 묶음](../specs/features/compare.md), A2A4 [세션](../specs/features/session-panel.md)·[작성](../specs/features/composer-flow.md), A3A5A6 [워크벤치와 적용](../specs/workbench.md) | [R2 #419](https://github.com/fromiron/corral/pull/419), [A2A4 #420](https://github.com/fromiron/corral/pull/420), [A3A5A6 #418](https://github.com/fromiron/corral/pull/418) develop 병합. [R3 #422](https://github.com/fromiron/corral/pull/422) develop 병합 | R3: 부분 거절과 이어진 실행의 원본 증거를 실제 서버 재시작 및 Chromium으로 확인했다. R2 병합 당시의 미검증 14개는 [#419](https://github.com/fromiron/corral/pull/419)에 별도로 남아 있다. |
+| 3 | R4 [회의 예산](../specs/features/meeting-whiteboard-plan.md), R5 [ACP 수명](../specs/features/acp-adapter.md), B2 [실행 근거](../specs/features/execution-monitor.md), PRC [회의 기록](../specs/features/meeting-whiteboard-plan.md)과 [용어](../specs/glossary.md) | R4 구현·검토 중 | 회의 예산은 아래 실측 결과 참조. R5와 PRC는 별도 검증하고, B2는 R5의 원격 병합 이후 착수 |
 
 ## R1 입력 예산 추가 검증
 
@@ -42,3 +42,7 @@ pnpm typecheck
 ```
 
 R3 검토 브랜치에서는 3건 중 시작 2건·거절 1건을 원래 대화의 같은 그룹으로 다시 열고, 서버 재시작 뒤에도 원래 실행과 이어진 실행을 구분한다. 부분·전체 거절과 원본 근거 보존은 [시도 묶음 명세](../specs/features/compare.md)에 연결했다. 묶음 3에서는 R4의 메시지별 합산 예약, R5의 활동 중 프로세스 보존 및 증거 주체, B2의 중첩 호출 선택, PRC의 질문·답변 단일 이력과 회의·인계 용어가 남는다. 수락 검증에는 정상 적용·복원, 503 회복, 스트림 하단 고정, 단일/비교 검토 범위, 대화·초안 보존과 패키징된 Desktop 스모크를 포함한다.
+
+## R4 회의 호출 예산
+
+`develop` `0d1610081`을 기준으로 `codex/wo-r4-meeting-budget`에서 [회의 예산](../specs/features/meeting-whiteboard-plan.md)을 검증했다. 합성 회의에서 총 4회로 제한해도 18회 호출되던 멘션 연쇄는 4회에서, 동시 1회로 제한해도 2회가 겹치던 요청은 1회에서 멈췄다. 참여자와 비서의 503 재시도도 같은 예산에서 차감하며, 두 SQLite 연결과 재시작에서 잔여량을 확인했다. 중단 안내에서 화이트보드로 이동해도 다음 발언 초안은 남는다. 실제 유료 모델이나 패키징된 Desktop의 검증 결과는 아니다.

@@ -1641,6 +1641,7 @@
     "safe_boundary_reached": "안전한 지점에서 일시정지함",
     "resumed": "실행을 재개함",
     "cancel_requested": "취소를 요청함",
+    "meeting_call_limit": "회의 메시지의 모델 호출 한도에 도달했습니다",
     "cancel_confirmed": "취소가 확정됨",
     "backend_restarted": "로컬 서버가 재시작됐습니다",
     "required_task_cancelling": "필수 작업을 취소하는 중",
@@ -6757,6 +6758,9 @@
         "analysis_off": "회의 분석이 꺼져 있어 허용된 참가자 모두가 답합니다."
       }
     },
+    "callLimit": "이 메시지의 모델 호출 한도({count}회)에 도달해 멈췄습니다.",
+    "concurrentLimit": "이 메시지의 동시 모델 호출 한도({count}개)에 도달해 추가 호출을 멈췄습니다.",
+    "budgetBoard": "화이트보드에서 결정 정리",
     "chainLimit": "참가자들이 서로를 연달아 8번 멘션해 답변을 멈췄습니다.",
     "activity": {
       "waiting": "{count}명 발언 대기",

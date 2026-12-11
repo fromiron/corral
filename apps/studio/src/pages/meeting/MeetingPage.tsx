@@ -9,7 +9,7 @@ import {
   fontWeights,
   Tooltip,
 } from '@corral/react/components';
-import { MessagesSquare } from '@corral/react/icons';
+import { MessagesSquare, Presentation } from '@corral/react/icons';
 import { useSearch } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -305,6 +305,31 @@ export function MeetingPage({
           Object.values(notes.counts).some((count) => count > 0));
       const limit = chainLimitOrder(round, index);
       return [
+        ...(round.budgetLimit
+          ? [
+              {
+                id: `${round.roundId}:budget-limit`,
+                order:
+                  Math.max(roundOrder(round, index), ...started.map(({ order }) => order)) + 0.75,
+                content: (
+                  <div
+                    role="status"
+                    className="mb-5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption"
+                  >
+                    <span className="text-muted-foreground">
+                      {t(round.budgetLimit.kind === 'total' ? 'callLimit' : 'concurrentLimit', {
+                        count: round.budgetLimit.limit,
+                      })}
+                    </span>
+                    <Button variant="ghost" size="compact" onClick={() => openBoard()}>
+                      <Presentation />
+                      {t('budgetBoard')}
+                    </Button>
+                  </div>
+                ),
+              },
+            ]
+          : []),
         ...(limit === null
           ? []
           : [

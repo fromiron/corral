@@ -238,6 +238,7 @@ const REASONS = new Set([
   'resumed',
   'cancel_requested',
   'cancel_confirmed',
+  'meeting_call_limit',
   'backend_restarted',
   'cancellation_cleanup_failed',
   'termination_unconfirmed',

@@ -31,6 +31,12 @@ import {
   meetingDecisionBrief,
   meetingNotedBrief,
 } from './meeting-board.ts';
+import {
+  type MeetingBudgetStop,
+  type MeetingBudgets,
+  messageRoundId,
+  type ReserveNote,
+} from './meeting-budget.ts';
 import { type ModelNames, meetingCallings, SECRETARY_CALLINGS } from './meeting-callings.ts';
 import { recordMeetingMinutes, SECRETARY_MINUTES_INSTRUCTIONS } from './meeting-decisions.ts';
 import { formatMeetingEvidence } from './meeting-evidence.ts';
@@ -67,7 +73,12 @@ export interface MeetingServiceDeps {
   /** The selection policy's values; the default when absent. */
   meetingPolicy?: MeetingPolicy;
   modelNames?: ModelNames;
-  takeNotes?(request: MeetingNotesRequest, signal: DecisionCancellation): Promise<string | null>;
+  meetingBudgets?: MeetingBudgets;
+  takeNotes?(
+    request: MeetingNotesRequest,
+    signal: DecisionCancellation,
+    reserve: ReserveNote,
+  ): Promise<string | null>;
   continuation?(
     runId: string,
     sessionId: string,
@@ -323,8 +334,11 @@ export class MeetingService {
     }
     session = await this.deps.repository.getSession(sessionId);
     if (!session?.meeting) return null;
+    const stops = this.deps.meetingBudgets?.stops(sessionId);
     const rounds = await Promise.all(
-      session.meeting.rounds.map((round) => this.roundView(sessionId, round)),
+      session.meeting.rounds.map((round, _, all) =>
+        this.roundView(sessionId, round, stops?.get(messageRoundId(all, round))),
+      ),
     );
     return {
       sessionId,
@@ -746,12 +760,22 @@ export class MeetingService {
     };
   }
 
-  private async roundView(sessionId: string, round: MeetingRound): Promise<RoundView> {
+  private async roundView(
+    sessionId: string,
+    round: MeetingRound,
+    stop?: MeetingBudgetStop,
+  ): Promise<RoundView> {
     const answers = await Promise.all(
-      round.answers.map((answer) => this.answerView(sessionId, round, answer)),
+      round.answers.map(async (answer) => {
+        const view = await this.answerView(sessionId, round, answer);
+        if (stop && answer.state === 'queued')
+          return { ...view, status: 'stopped' as const, detail: null };
+        return view;
+      }),
     );
     return {
       ...round,
+      ...(stop?.roundId === round.roundId ? { budgetLimit: stop.limit } : {}),
       answers,
       ...(round.blind
         ? {
@@ -1002,14 +1026,17 @@ export class MeetingService {
             return { ok: true, speaker: { round: past, answer } };
         }
       }
-    const round = [...session.meeting.rounds]
+    const stops = this.deps.meetingBudgets?.stops(sessionId);
+    const rounds = session.meeting.rounds;
+    const round = [...rounds]
       .reverse()
       .find(
         (item) =>
           (!immediateRoundId || item.roundId === immediateRoundId) &&
           !item.stoppedAt &&
           this.answering.has(`${sessionId}/${item.roundId}`) &&
-          item.answers.some((answer) => answer.state === 'queued'),
+          item.answers.some((answer) => answer.state === 'queued') &&
+          !stops?.has(messageRoundId(rounds, item)),
       );
     if (!round) return { ok: true, speaker: null };
     const roundId = round.roundId;
@@ -1064,6 +1091,7 @@ export class MeetingService {
           meeting: {
             sessionId,
             roundId,
+            ...(round.replyTo ? { messageRoundId: messageRoundId(rounds, round) } : {}),
             participantId: next.participantId,
             ...(contextSource ? { contextSource } : {}),
           },
@@ -1167,7 +1195,9 @@ export class MeetingService {
       !source.mode ||
       source.kind === 'secretary' ||
       source.blind ||
-      (!carried && meeting.rounds.slice(index + 1).some((item) => item.message !== null)) ||
+      (!carried && meeting.rounds.slice(index + 1).some((item) => !item.replyTo)) ||
+      (!carried &&
+        this.deps.meetingBudgets?.stops(sessionId).has(messageRoundId(meeting.rounds, source))) ||
       meeting.rounds.some(
         (item) =>
           item.replyTo?.roundId === source.roundId &&
@@ -1280,6 +1310,9 @@ export class MeetingService {
     const index = meeting?.rounds.findIndex((round) => round.roundId === roundId) ?? -1;
     if (!meeting || meeting.liveNotes?.paused || index < 0) return;
     if (read.some((reading) => reading.roundId === roundId)) return;
+    const budgets = this.deps.meetingBudgets;
+    const messageId = messageRoundId(meeting.rounds, meeting.rounds[index]!);
+    if (budgets?.stops(sessionId).has(messageId)) return;
     const rounds = await Promise.all(
       meeting.rounds.slice(0, index + 1).map((round) => this.roundView(sessionId, round)),
     );
@@ -1295,11 +1328,17 @@ export class MeetingService {
     this.noting.set(sessionId, { roundId, stop });
     let text: string | null;
     let failed = false;
+    let denied = false;
     try {
-      text = await this.deps.takeNotes!(request, stop.signal);
+      text = await this.deps.takeNotes!(request, stop.signal, () => {
+        if (!budgets) return () => {};
+        const release = budgets.note(sessionId, messageId, roundId);
+        denied = release === null;
+        return release;
+      });
     } catch {
       text = null;
-      failed = true;
+      failed = !denied;
     } finally {
       this.noting.delete(sessionId);
     }

@@ -93,7 +93,7 @@ export class ModelRequestRuntime {
     billing?: { subscription: boolean; rates?: Model<string>['cost'] },
     snapshot?: import('@corral/contracts').ModelProfileSnapshot,
     meter = new ContextMeter(),
-    onDispatch?: () => () => void,
+    onDispatch?: () => (() => void) | null,
   ) {
     const out = createAssistantMessageEventStream();
     const now = () => (this.options.now?.() ?? new Date()).toISOString();
@@ -299,9 +299,11 @@ export class ModelRequestRuntime {
               }
             : {}),
         };
+        const finish = onDispatch?.();
+        if (finish === null) return terminate('MODEL_CALL_LIMIT');
+        finishRequest = finish;
         save();
         signal.addEventListener('abort', aborted, { once: true });
-        finishRequest = onDispatch?.();
         const stream = accountModelStream(
           models.streamSimple(model, normalizedContext, {
             ...options,
