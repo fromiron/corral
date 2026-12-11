@@ -29,13 +29,15 @@ export function FailureNotice({
     )?.[1];
   const worker = cancelled
     ? null
-    : message === 'the conversation summary could not be prepared'
-      ? 'CONVERSATION_SUMMARY'
-      : /^the model worker stopped unexpectedly \((?:killed|exit \d+)\)$/.test(message)
-        ? 'STOPPED'
-        : /^(?:Error: )?the model worker could not start: /.test(message)
-          ? 'UNSTARTED'
-          : null;
+    : message === 'required input exceeds the model input limit'
+      ? 'REQUIRED_INPUT'
+      : message === 'the conversation summary could not be prepared'
+        ? 'CONVERSATION_SUMMARY'
+        : /^the model worker stopped unexpectedly \((?:killed|exit \d+)\)$/.test(message)
+          ? 'STOPPED'
+          : /^(?:Error: )?the model worker could not start: /.test(message)
+            ? 'UNSTARTED'
+            : null;
   // A failure of unknown cause adds no sentence: its Diagnostics hold the recorded reason.
   const known = cancelled
     ? 'cancelled'

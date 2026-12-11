@@ -14,7 +14,7 @@ import {
 } from './request-record.ts';
 
 export class SessionHistory {
-  failed = false;
+  failure?: true | 'input_limit';
   summaryOutputLimit?: number;
   private readonly turns: SessionConversation['turns'];
   private readonly history: Message[];
@@ -29,15 +29,21 @@ export class SessionHistory {
     this.original = conversationMessages(source);
   }
 
-  refuse() {
-    this.failed = true;
-    return new Error('Conversation history could not be condensed within the model input limit.');
+  refuse(reason: true | 'input_limit' = true) {
+    this.failure ??= reason;
+    return new Error(
+      this.failure === 'input_limit'
+        ? 'Required input exceeds the model input limit.'
+        : 'Conversation history could not be condensed within the model input limit.',
+    );
   }
 
-  assertFits(context: Context) {
+  assertFits(context: Context, summarizing = false) {
     const window = this.source?.window;
-    if (window && (window.requiredTooLarge || measureContext(context) > window.hardLimit))
-      throw this.refuse();
+    if (window?.historyUnavailable) throw this.refuse();
+    if (window?.requiredTooLarge) throw this.refuse('input_limit');
+    if (window && measureContext(context) > window.hardLimit)
+      throw this.refuse(summarizing ? true : 'input_limit');
   }
 
   private bounds(context: Context) {
@@ -81,13 +87,14 @@ export class SessionHistory {
   plan(context: Context, hardLimit: number) {
     const window = this.source?.window;
     if (!window) return null;
-    if (window.requiredTooLarge) throw this.refuse();
+    if (window.historyUnavailable) throw this.refuse();
+    if (window.requiredTooLarge) throw this.refuse('input_limit');
     if (!this.turns.length) {
       if (
         !context.messages.some((message) => message.role === 'toolResult') &&
         measureContext(context) > Math.min(hardLimit, window.hardLimit)
       )
-        throw this.refuse();
+        throw this.refuse('input_limit');
       return null;
     }
     if (this.applied) return null;
@@ -103,7 +110,7 @@ export class SessionHistory {
       repository: window.repositoryTokens,
       ledger: messageTokens(windowLedgerMessage(window.ledger)),
     });
-    if (!budget.fits) throw this.refuse();
+    if (!budget.fits) throw this.refuse('input_limit');
     const historyTokens =
       this.history.reduce((sum, msg) => sum + messageTokens(msg), 0) +
       (window.summary ? messageTokens(windowSummaryMessage(window.summary.text)) : 0);

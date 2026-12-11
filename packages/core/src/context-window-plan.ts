@@ -266,12 +266,11 @@ export function prepareSessionWindow(
     ledger: ledgerTokens,
     repository: repositoryTokens,
   });
-  const requiredTooLarge =
+  const historyUnavailable =
     missingSource ||
-    requiredLedger > maxLedgerTokens ||
-    !budget.fits ||
     (!summary && conversation.omittedTurns > 0) ||
     turns.some((turn) => turn.answerOmitted);
+  const requiredTooLarge = requiredLedger > maxLedgerTokens || !budget.fits;
   input.conversation = {
     turns,
     omittedTurns: conversation.omittedTurns + first,
@@ -280,7 +279,8 @@ export function prepareSessionWindow(
       hardLimit: budget.hardLimit,
       requestHeadroom: budget.requestHeadroom,
       repositoryTokens,
-      ledger: requiredTooLarge ? { goal: [], pins: [], files: [] } : ledger,
+      ledger: requiredTooLarge || historyUnavailable ? { goal: [], pins: [], files: [] } : ledger,
+      ...(historyUnavailable ? { historyUnavailable: true } : {}),
       ...(requiredTooLarge ? { requiredTooLarge: true } : {}),
       ...(summary ? { summary } : {}),
     },

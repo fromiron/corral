@@ -149,6 +149,7 @@ import {
   WorkPlanUpdate,
   type WorkspaceRef,
 } from '@corral/contracts';
+import { sessionBoundResources } from '@corral/pi-runtime-port/budget';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import {
@@ -11644,6 +11645,10 @@ export class Coordinator {
       Extract<EvidenceRef, { kind: 'runtime_context' }>,
       'contextRef'
     > | null = null;
+    const sessionResources = sessionBoundResources(
+      input.conversation?.window?.hardLimit,
+      input.harness?.resources ?? [],
+    );
     let protectedEventSeq = 0;
     const interactions: unknown[] = [];
     const protectedContext = () => {
@@ -11724,7 +11729,10 @@ export class Coordinator {
           ];
         }),
         artifactReads: run.projection.artifactReads[executionId] ?? [],
-        taskBrief: input.taskBrief ?? null,
+        taskBrief:
+          input.taskBrief && sessionResources
+            ? { ...input.taskBrief, resources: sessionResources }
+            : (input.taskBrief ?? null),
         item: input.item ?? null,
         targetArtifactVersionId:
           input.role.outputContract === 'review'
@@ -11739,7 +11747,10 @@ export class Coordinator {
           artifactVersionId: item.artifactVersionId,
           ...(item.sourceRef ? { sourceRef: item.sourceRef } : {}),
         })),
-        resources: input.harness?.resources ?? [],
+        resources: sessionResources ?? input.harness?.resources ?? [],
+        ...(sessionResources && input.harness
+          ? { librarySnapshotHash: input.harness.snapshotHash }
+          : {}),
       });
       if (utf8ToBytes(text).length > 256 * 1024)
         throw new Error('protected context exceeds its byte limit');

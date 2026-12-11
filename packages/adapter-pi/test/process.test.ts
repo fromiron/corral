@@ -322,9 +322,21 @@ describe('worker in a child process', () => {
         let calls = 0;
         const claimDeclarations: boolean[] = [];
         const payloadHashes: string[] = [];
+        const replayBoundaries: {
+          compaction: boolean;
+          historicalResult: boolean;
+          historicalOnly: boolean;
+        }[] = [];
         endpoint.setReply((body) => {
           payloadHashes.push(createHash('sha256').update(canonicalJson(body)).digest('hex'));
           const payload = JSON.stringify(body);
+          const boundary = {
+            compaction: payload.includes('internal context-compaction, not an execution turn'),
+            historicalResult: payload.includes('Historical result before interruption.'),
+            historicalOnly: payload.includes('Earlier messages are historical context only'),
+          };
+          replayBoundaries.push(boundary);
+          if (boundary.compaction) return 'Short checkpoint of historical material.';
           deliveries.push({
             role: payload.split(role.prompt).length - 1,
             step: payload.split(stepInstruction).length - 1,
@@ -332,8 +344,6 @@ describe('worker in a child process', () => {
           calls += 1;
           claimDeclarations.push(payload.includes('"name":"report_claims"'));
           if (sdk) expect(payload).toContain(skillText);
-          expect(payload).toContain('Historical result before interruption.');
-          expect(payload).toContain('Earlier messages are historical context only');
           if (withImage) expect(payload).toContain(`data:image/png;base64,${image.data}`);
           const written = [...payload.matchAll(/artv_[A-Za-z0-9]+/g)].at(-1)?.[0];
           if (calls === 1)
@@ -501,6 +511,13 @@ describe('worker in a child process', () => {
         });
         const runId = result.runId!;
         const final = await waitForProjection(transport, runId, settled);
+        expect(replayBoundaries.length).toBeGreaterThan(0);
+        for (const boundary of replayBoundaries)
+          expect(boundary).toEqual({
+            compaction: false,
+            historicalResult: true,
+            historicalOnly: true,
+          });
         expect(final.status).toBe('succeeded');
         expect(
           Object.values(final.toolCalls).filter((tool) => tool.name === 'write_artifact'),

@@ -192,6 +192,7 @@ export const ConversationWindow = z.strictObject({
   requestHeadroom: z.int().nonnegative(),
   repositoryTokens: z.int().nonnegative(),
   requiredTooLarge: z.literal(true).optional(),
+  historyUnavailable: z.literal(true).optional(),
   ledger: ConversationLedger,
   summary: ConversationSummary.optional(),
 });

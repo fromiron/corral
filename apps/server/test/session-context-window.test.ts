@@ -113,6 +113,33 @@ it('restores the same verified session prefix after a server restart with a larg
       if (turn === 1) {
         expect(requests).toHaveLength(1);
         expect(requests[0]).not.toContain('UNRELATED_REPOSITORY_BODY');
+        expect(requests[0]).toContain('Explain goal.txt.');
+        expect(requests[0]).toContain('skills/ask-the-record/SKILL.md');
+        expect(requests[0]).toContain('corral_safety');
+        expect(requests[0]).toContain('run_command');
+        const harness = Object.values(
+          server.coordinator.getRunSnapshot(start.runId)?.harnesses ?? {},
+        )[0]!;
+        const discovery = harness.resources.filter(
+          (resource) => resource.library && resource.skillMode === 'auto',
+        );
+        expect(discovery.length).toBeGreaterThan(0);
+        for (const resource of discovery)
+          expect(requests[0]).toContain(`skills/${resource.skillName}/SKILL.md`);
+        const messages = JSON.parse(requests[0]!) as { role: string; content: unknown }[];
+        const protectedState = messages.find(
+          (m) =>
+            m.role === 'user' &&
+            typeof m.content === 'string' &&
+            m.content.startsWith('[Corral current state]'),
+        )!;
+        const state = JSON.parse(
+          (protectedState.content as string).split('\n').slice(1).join('\n'),
+        );
+        expect(state.librarySnapshotHash).toBe(harness.snapshotHash);
+        expect(state.taskBrief.canModifyFiles).toBeDefined();
+        expect(state.criteria).toBeTruthy();
+        expect(harness.resources.some((r) => r.library)).toBe(true);
         expect(
           server.coordinator.getRunSnapshot(start.runId)?.definition.roles[0]?.harness?.profileId,
         ).toBe('session-default');

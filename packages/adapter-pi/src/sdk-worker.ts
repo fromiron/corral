@@ -90,6 +90,7 @@ import {
 } from './request-record.ts';
 import { managedRetryStream, streamedText } from './request-retry.ts';
 import { SessionHistory } from './session-history.ts';
+import { sessionSkillIndex, visibleDescription } from './session-skill-index.ts';
 import { brokerParameters, describeTool } from './static-tools.ts';
 import {
   type AnswerAttachmentContent,
@@ -505,7 +506,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     })),
                   ],
                 };
-              sessionHistory.assertFits(requestContext);
+              sessionHistory.assertFits(requestContext, requestPurpose === 'compaction');
               measuredContext = inspectContext(requestContext, {
                 mcpToolNames: [...descriptors.values()]
                   .filter((tool) => tool.source === 'extension:pi-mcp@1.3.0')
@@ -1129,6 +1130,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         // Every queued directive goes into the next turn, each as its own message.
         steeringMode: 'all',
       });
+      const skillIndex = sessionSkillIndex(start);
       const loader = new DefaultResourceLoader({
         cwd,
         agentDir,
@@ -1142,7 +1144,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           ...base,
           skills: start.resources.skills.map((skill) => ({
             name: skill.name,
-            description: skill.description,
+            description: visibleDescription(skill, skillIndex),
             filePath: `skills/${skill.name}/SKILL.md`,
             baseDir: `skills/${skill.name}`,
             disableModelInvocation: skill.mode !== 'auto',
@@ -1390,8 +1392,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         const budget = contextBudgetLimitsFor(model);
         const hardLimit =
           model.contextWindow - (start.compaction?.reserveTokens ?? budget.requestHeadroom);
-        const tokens = meter.measure(context, model).tokens;
-        const historyPlan = sessionHistory.plan(context, hardLimit);
+        const state = start.conversation?.window
+          ? await call({ type: 'get_protected_context' })
+          : null;
+        if (state && state.type !== 'protected_context')
+          throw new Error('protected context refused');
+        const measured = state?.value
+          ? withProtectedContext(context, state.value).context
+          : context;
+        const tokens = meter.measure(measured, model).tokens;
+        const historyPlan = sessionHistory.plan(measured, hardLimit);
         if (!force && !historyPlan && tokens <= automaticCompactionThresholdFor({ hardLimit }))
           return context;
         // An automatic compaction carries no command: its id is the execution and its order.
@@ -1411,7 +1421,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           let compacted: Context;
           let checkpoint: import('@corral/contracts').ConversationSummary | undefined;
           if (historyPlan) {
-            const before = await call({ type: 'get_protected_context' });
+            if (!state) throw new Error('protected context refused');
+            const before = state;
             const previous = purpose;
             purpose = 'compaction';
             try {
@@ -1705,13 +1716,16 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       // Directives waiting at start are steered before the first prompt; in "all" mode they
       // follow the request text in its first turn, one message each.
       for (const directive of directives.values()) await session.steer(directiveText(directive));
-      await session.prompt(userPrompt(start), {
-        images: start.images?.map((image) => ({
-          type: 'image',
-          data: image.data,
-          mimeType: image.mime,
-        })),
-      });
+      await session.prompt(
+        userPrompt(skillIndex ? { ...start, taskBrief: skillIndex.taskBrief } : start),
+        {
+          images: start.images?.map((image) => ({
+            type: 'image',
+            data: image.data,
+            mimeType: image.mime,
+          })),
+        },
+      );
       await session.waitForIdle();
       await notifications;
       await requests;
@@ -1811,8 +1825,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       send({
         type: 'settled',
         outcome,
-        ...(outcome === 'failed' && sessionHistory.failed
-          ? { contextPreparationFailed: true }
+        ...(outcome === 'failed' && sessionHistory.failure
+          ? { contextPreparationFailed: sessionHistory.failure }
           : {}),
         ...(outcome === 'succeeded' && finalReplyModelCallId
           ? { finalTextModelCallId: finalReplyModelCallId }
@@ -1838,7 +1852,9 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       send({
         type: 'settled',
         outcome: cancelled ? 'cancelled' : 'failed',
-        ...(!cancelled && sessionHistory.failed ? { contextPreparationFailed: true } : {}),
+        ...(!cancelled && sessionHistory.failure
+          ? { contextPreparationFailed: sessionHistory.failure }
+          : {}),
         error: 'harness execution failed',
       });
     } finally {

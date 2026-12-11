@@ -64,7 +64,7 @@ it('retains an oversized explicitly pinned body and stops before any provider re
   expect((await transport.getConversationTurn(runId))?.request).toContain(attachment.text);
   expect(
     Object.values(result.executions).some(
-      (e) => e.error === 'the conversation summary could not be prepared',
+      (e) => e.error === 'required input exceeds the model input limit',
     ),
   ).toBe(true);
 });

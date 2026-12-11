@@ -147,6 +147,59 @@ test.describe('sidebar triage outside a project', () => {
     reachedSecond = Promise.withResolvers<void>();
   });
 
+  test('rejects Sidebar archive during a Run without stopping it, then allows archive', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    try {
+      await corral.open('/');
+      await newConversation(page);
+      const sessionPath = new URL(page.url()).pathname;
+      const endpoint = `${corral.server.url}/api/v1${sessionPath}`;
+      const sidebar = page.getByTestId('app-sidebar');
+      const row = sidebar.locator('[data-session-row]').filter({
+        has: page.locator(`a[href="${sessionPath}"]`),
+      });
+      const archive = async () => {
+        await row.locator('[data-session-menu]').click();
+        const mutation = page.waitForResponse(
+          (response) => response.url() === endpoint && response.request().method() === 'PATCH',
+        );
+        await page.getByRole('menuitem', { name: 'Archive', exact: true }).click();
+        return mutation;
+      };
+      const readSession = async () => (await (await page.request.get(endpoint)).json()).archivedAt;
+      await requestBox(page).fill('Keep this Run active');
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await reached.promise;
+      const reply = await archive();
+      expect(reply.status()).toBe(409);
+      expect(await reply.json()).toMatchObject({ error: { code: 'RUN_ALREADY_ACTIVE' } });
+      expect(await readSession()).toBeNull();
+      const denial = sidebar.getByRole('alert').filter({
+        hasText: 'This conversation still has active work. Wait for it to finish before archiving.',
+      });
+      await expect(denial).toBeVisible();
+      expect(corral.server.coordinator.listRuns()[0]?.status).toBe('running');
+      await sidebar.screenshot({ path: testInfo.outputPath('active-archive-denied.png') });
+      first.resolve();
+      await reachedSecond.promise;
+      second.resolve();
+      await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
+      expect((await archive()).ok()).toBe(true);
+      await expect.poll(readSession).toBeTruthy();
+      await expect(denial).toHaveCount(0);
+      await expect(row).toHaveCount(0);
+      // Chromium also reports the deliberate HTTP refusal as a resource error.
+      expect(corral.errors).toEqual([
+        'Failed to load resource: the server responded with a status of 409 (Conflict)',
+      ]);
+    } finally {
+      first.resolve();
+      second.resolve();
+    }
+  });
+
   test('stays settled while its running Run goes on, and comes back when that Run fails', async ({
     page,
     corral,

@@ -217,8 +217,8 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         type: 'settled',
         ...head,
         outcome,
-        ...(outcome === 'failed' && sessionHistory.failed
-          ? { contextPreparationFailed: true }
+        ...(outcome === 'failed' && sessionHistory.failure
+          ? { contextPreparationFailed: sessionHistory.failure }
           : {}),
         ...(error ? settledFailure(error) : {}),
         ...(finalTextModelCallId ? { finalTextModelCallId } : {}),
@@ -684,7 +684,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       options?: SimpleStreamOptions,
       checkUserSources = true,
     ): ReturnType<StreamFn> {
-      sessionHistory.assertFits(context);
+      sessionHistory.assertFits(context, !checkUserSources);
       const measured = inspectContext(context);
       const answers = checkUserSources ? requiredAnswers : [];
       if (checkUserSources) lastPrepared = context;
