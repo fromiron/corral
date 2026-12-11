@@ -18,6 +18,17 @@ it.each([en, ko])(
   },
 );
 
+it.each([en, ko])('distinguishes input that never fit from a failed summary', (messages) => {
+  render(
+    <IntlProvider locale={messages === en ? 'en' : 'ko'} messages={messages}>
+      <FailureNotice message="required input exceeds the model input limit" />
+    </IntlProvider>,
+  );
+  expect(screen.getByText(messages.Failure.worker.REQUIRED_INPUT)).toBeVisible();
+  expect(screen.getByText(messages.Failure.recovery.WORKER_REQUIRED_INPUT)).toBeVisible();
+  expect(screen.queryByText(messages.Failure.worker.CONVERSATION_SUMMARY)).not.toBeInTheDocument();
+});
+
 it.each(['en', 'ko'] as const)(
   'explains cancellation before collapsed diagnostics (%s)',
   (locale) => {
