@@ -54,6 +54,7 @@ export * from './queue-steering.ts';
 export * from './reasoning.ts';
 export * from './receipt.ts';
 export * from './repo-config.ts';
+export { retryClass } from './retry-class.ts';
 export * from './review.ts';
 export * from './review-recipe.ts';
 export * from './run-recovery.ts';

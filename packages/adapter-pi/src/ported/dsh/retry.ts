@@ -1,4 +1,6 @@
 // Adapted from deepseek-harness 22ddee3, llm/retry-policy.ts and llm-retry/src/index.ts (MIT).
+
+import { retryClass } from '@corral/contracts';
 import { type AssistantMessage, isContextOverflow } from '@earendil-works/pi-ai';
 export interface ProviderFailure {
   code:
@@ -20,8 +22,18 @@ export interface ProviderFailure {
 }
 export type FailureCause = 'connection_lost' | 'no_answer' | 'no_response';
 const CAUSES: readonly string[] = ['connection_lost', 'no_answer', 'no_response'];
+function knownPreconnect(error: unknown): boolean {
+  if (!(error instanceof TypeError) || error.message !== 'fetch failed') return false;
+  const cause = error.cause;
+  return (
+    cause instanceof Error &&
+    'code' in cause &&
+    typeof cause.code === 'string' &&
+    ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(cause.code)
+  );
+}
 function causeOf(text: string): FailureCause | null {
-  if (/^(?:Connection error\.|(?:\w*Error: )?terminated)(?::|$)/i.test(text))
+  if (/^(?:Connection error\.|fetch failed|(?:\w*Error: )?terminated)(?::|$)/i.test(text))
     return 'connection_lost';
   if (/^Stream ended without finish_reason$/i.test(text)) return 'no_answer';
   if (/^Request timed out\./i.test(text)) return 'no_response';
@@ -45,6 +57,7 @@ export function providerFailure(
     ) as ProviderFailure;
     if (
       value &&
+      (!response || response.status < 400 || response.status === value.status) &&
       [
         'AUTH',
         'QUOTA',
@@ -82,7 +95,11 @@ export function providerFailure(
     rejection && (!response || response.status < 400)
       ? Number(rejection)
       : (response?.status ??
-        (Number(text.match(/\b(401|403|408|429|500|502|503|504)\b/)?.[1]) || null));
+        (Number(
+          text.match(/^\s*(?:HTTP\s+)?(4\d\d|5\d\d)\b/i)?.[1] ??
+            text.match(/\b(401|403|408|429|500|502|503|504)\b/)?.[1],
+        ) ||
+          null));
   const after = response?.headers.get('retry-after');
   const afterMs = Number(response?.headers.get('retry-after-ms') ?? Number.NaN);
   const retryAfterMs =
@@ -99,23 +116,26 @@ export function providerFailure(
       ? 'AUTH'
       : status === 429
         ? 'RATE_LIMIT'
-        : isContextOverflow({ stopReason: 'error', errorMessage: text } as AssistantMessage)
-          ? 'CONTEXT_OVERFLOW'
-          : status !== null && status >= 500
-            ? 'SERVER'
-            : /abort|cancel/i.test(text)
-              ? 'CANCELLED'
-              : responseStarted && /overloaded|\b(?:status|http|code)[ :=]*529\b/i.test(text)
-                ? 'SERVER'
-                : (responseStarted &&
-                      (/^(?:\w*Error: )?terminated$/i.test(text) ||
-                        /premature close|ECONNRESET|socket hang up|other side closed/i.test(
-                          text,
-                        ))) ||
-                    /ECONNREFUSED|ENOTFOUND|connect timeout/i.test(text) ||
-                    /^(?:Connection error\.|fetch failed)$/i.test(text)
-                  ? 'TRANSPORT'
-                  : 'UNKNOWN';
+        : status !== null && status >= 400 && status < 500
+          ? 'UNKNOWN'
+          : isContextOverflow({ stopReason: 'error', errorMessage: text } as AssistantMessage)
+            ? 'CONTEXT_OVERFLOW'
+            : status !== null && status >= 500
+              ? 'SERVER'
+              : /abort|cancel/i.test(text)
+                ? 'CANCELLED'
+                : responseStarted && /overloaded|\b(?:status|http|code)[ :=]*529\b/i.test(text)
+                  ? 'SERVER'
+                  : (responseStarted &&
+                        (/^(?:\w*Error: )?terminated$/i.test(text) ||
+                          /premature close|ECONNRESET|socket hang up|other side closed/i.test(
+                            text,
+                          ))) ||
+                      knownPreconnect(error) ||
+                      /ECONNREFUSED|ENOTFOUND|connect timeout/i.test(text) ||
+                      (responseStarted && /^(?:Connection error\.|fetch failed)$/i.test(text))
+                    ? 'TRANSPORT'
+                    : 'UNKNOWN';
   const requestId = response?.headers.get('x-request-id') ?? response?.headers.get('request-id');
   const minutes = CHATGPT_RESET.exec(text)?.[1];
   const stated = [
@@ -124,7 +144,7 @@ export function providerFailure(
     minutes !== undefined ? Number(minutes) * 60_000 : null,
   ].filter((value) => value !== null);
   const resetMs = code === 'QUOTA' && stated.length ? Math.max(...stated) : null;
-  const cause = code === 'UNKNOWN' ? causeOf(text) : null;
+  const cause = code === 'UNKNOWN' && (status === null || status < 400) ? causeOf(text) : null;
   return {
     code,
     status,
@@ -139,7 +159,15 @@ export function retryDelay(
   retry: number,
   random: () => number,
 ): number | null {
-  if (retry >= 2 || !['RATE_LIMIT', 'SERVER', 'TRANSPORT'].includes(failure.code)) return null;
+  if (
+    retry >= 2 ||
+    retryClass({
+      status: failure.status,
+      failure: failure.code,
+      connectionKnown: failure.code === 'TRANSPORT' || failure.code === 'SERVER',
+    }) !== 'transient_retryable'
+  )
+    return null;
   return (
     failure.retryAfterMs ??
     Math.round(Math.min(10_000, 500 * 2 ** retry) * (1 + (random() * 2 - 1) * 0.1))
