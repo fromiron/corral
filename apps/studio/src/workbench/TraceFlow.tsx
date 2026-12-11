@@ -43,6 +43,15 @@ export const TraceFlow = memo(function TraceFlow({
     }
     return [...groups].filter(([, group]) => group.children.size > 1);
   }, [edges]);
+  const routing = useMemo(() => {
+    const counts = new Map<string, number>();
+    return edges.map((edge) => {
+      const key = edge.kind === 'fork' ? `f:${edge.from}` : `j:${edge.to}:${edge.resumeSeq}`;
+      const slot = counts.get(key) ?? 0;
+      counts.set(key, slot + 1);
+      return Math.min(slot, 4);
+    });
+  }, [edges]);
   const observe = useCallback(
     (svg: SVGSVGElement | null) => {
       if (!svg) return;
@@ -87,20 +96,24 @@ export const TraceFlow = memo(function TraceFlow({
       focusable="false"
       className="trace-flow pointer-events-none absolute inset-0 size-full"
     >
-      {edges.map((edge) => {
+      {edges.map((edge, index) => {
         const source = anchors.get(edge.from);
         const dest = anchors.get(edge.to);
         if (!source || !dest || !source.width || !dest.width) return null;
         const x1 = source.x + ((edge.fromAt - origin) / extent) * source.width;
         const x2 = dest.x + ((edge.toAt - origin) / extent) * dest.width;
+        const left = dest.x,
+          right = dest.x + dest.width;
+        if (Math.max(x1, x2) < left || Math.min(x1, x2) > right) return null;
         const y1 = source.y,
           y2 = dest.y;
         const sign = Math.sign(y2 - y1);
         const radius = Math.min(8, Math.abs(y2 - y1) / 3);
         const fork = edge.kind === 'fork';
+        const offset = (routing[index] ?? 0) * 3;
         const spine = fork
-          ? Math.max(dest.x, x2 - radius)
-          : Math.min(dest.x + dest.width, x2 + radius);
+          ? Math.max(dest.x, x2 - radius - offset)
+          : Math.min(dest.x + dest.width, x2 + radius + offset);
         const d = fork
           ? `M ${x1} ${y1} Q ${spine} ${y1} ${spine} ${y1 + sign * radius} V ${y2 - sign * radius} Q ${spine} ${y2} ${x2} ${y2}`
           : `M ${x1} ${y1} H ${Math.max(x1, spine - radius)} Q ${spine} ${y1} ${spine} ${y1 + sign * radius} V ${y2 - sign * radius} Q ${spine} ${y2} ${x2} ${y2}`;
@@ -118,7 +131,7 @@ export const TraceFlow = memo(function TraceFlow({
               pathLength={1}
               fill="none"
               stroke="currentColor"
-              strokeWidth={1.5}
+              strokeWidth={1.25}
               strokeLinecap="round"
             />
             <circle
@@ -127,7 +140,7 @@ export const TraceFlow = memo(function TraceFlow({
               r={3}
               fill="var(--card)"
               stroke="currentColor"
-              strokeWidth={1.5}
+              strokeWidth={1.25}
             />
           </g>
         );
@@ -136,15 +149,23 @@ export const TraceFlow = memo(function TraceFlow({
         const target = anchors.get(group.to);
         if (!target?.width) return null;
         const x = target.x + ((group.at - origin) / extent) * target.width;
+        if (x < target.x || x > target.x + target.width) return null;
         const count = group.children.size;
         const label = `${count}/${count}`;
         const width = label.length * 6 + 8;
-        const left = Math.max(target.x, x - width - 4);
+        const left = Math.min(target.x + target.width - width, Math.max(target.x, x - width / 2));
         return (
-          <g key={key} data-trace-join-count={count} style={{ color: colors.get(group.to) }}>
+          <g
+            key={key}
+            data-trace-join-count={count}
+            style={{
+              color: colors.get(group.to),
+              transform: `translate(${left}px,${target.y - 19}px)`,
+            }}
+          >
             <rect
-              x={left}
-              y={target.y - 7}
+              x={0}
+              y={0}
               width={width}
               height={14}
               rx={3}
@@ -152,8 +173,8 @@ export const TraceFlow = memo(function TraceFlow({
               stroke="currentColor"
             />
             <text
-              x={left + width / 2}
-              y={target.y}
+              x={width / 2}
+              y={7}
               dy="0.33em"
               textAnchor="middle"
               className="fill-foreground text-2xs tabular-nums"

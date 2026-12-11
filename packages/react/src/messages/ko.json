@@ -9041,6 +9041,11 @@
     }
   },
   "RunSummary": {
+    "includedCached": "그중 캐시",
+    "activity": "실행 흐름",
+    "followLive": "실시간 따라가기",
+    "showOverview": "전체 시간축 보기",
+    "resumedWork": "재개",
     "latestEvent": "마지막 기록",
     "motionPaused": "멈춤",
     "now": "지금",

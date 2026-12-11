@@ -9041,6 +9041,11 @@
     }
   },
   "RunSummary": {
+    "includedCached": "of which cached",
+    "activity": "Run activity",
+    "followLive": "Follow live",
+    "showOverview": "Show full timeline",
+    "resumedWork": "Resumed",
     "latestEvent": "Last event",
     "motionPaused": "Paused",
     "now": "Now",

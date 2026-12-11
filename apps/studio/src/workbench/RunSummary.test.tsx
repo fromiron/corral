@@ -5,7 +5,7 @@ import { linearCorral } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { RunSummary } from './RunSummary.tsx';
 
@@ -135,6 +135,17 @@ const projection = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as RunProjection;
 
+beforeAll(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+});
+afterAll(() => vi.unstubAllGlobals());
 const roots: (() => void)[] = [];
 afterEach(() => {
   for (const unmount of roots.splice(0)) act(unmount);
@@ -194,7 +205,8 @@ it('lists each execution under the one that delegated it, a failed one with its 
 });
 
 it('opens a step with a failed call from the start, and a chosen call is not an execution choice', () => {
-  const { step, onSelectExecution, onSelectCall } = show();
+  const { container, onSelectExecution, onSelectCall } = show();
+  const step = (id: string) => container.querySelector<HTMLElement>(`[data-step-entry="${id}"]`);
   expect(step('helper')?.querySelector('[aria-expanded]')?.getAttribute('aria-expanded')).toBe(
     'true',
   );
