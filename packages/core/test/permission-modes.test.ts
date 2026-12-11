@@ -3,6 +3,30 @@ import { toolPermission } from '../src/tool-policy.ts';
 
 const actionOf = (...args: Parameters<typeof toolPermission>) => toolPermission(...args).action;
 
+it.each(['legacy', 'ask', 'accept_edits', 'accept_checks', 'auto'] as const)(
+  'requires one explicit decision for every credential mutation in %s mode',
+  (mode) => {
+    for (const proposal of [
+      { name: 'write_file', args: { path: 'nested/.env.example' } },
+      { name: 'write', args: { path: '.environment-local' } },
+      { name: 'edit', args: { path: 'test-data/identity.pem' } },
+      { name: 'delete_file', args: { path: 'test-data/fixture.key' } },
+      { name: 'move_file', args: { from: 'test.key', to: 'notes.txt' } },
+      { name: 'move_file', args: { from: 'notes.txt', to: 'test.key' } },
+      {
+        name: 'edit_hashline',
+        args: { version: 1, path: 'notes', tag: 'ABCD', ops: 'MV test.key' },
+      },
+    ]) {
+      expect(toolPermission(undefined, proposal, undefined, mode)).toMatchObject({
+        action: 'ask',
+        namedAsk: true,
+      });
+      expect(actionOf([{ default: 'deny', rules: [] }], proposal, undefined, mode)).toBe('deny');
+    }
+  },
+);
+
 describe('permission presets (ABS-02)', () => {
   it('Ask does not interrupt Corral result bookkeeping but preserves explicit asks', () => {
     for (const name of ['write_artifact', 'submit_result']) {

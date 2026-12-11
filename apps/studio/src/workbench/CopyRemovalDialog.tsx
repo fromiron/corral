@@ -67,11 +67,15 @@ export function CopyRemovalDialog({
     };
   }, [open, workspaces, workspaceId, sessionId, projectId]);
   const remove = async () => {
-    if (!seen || !workspaces) return;
+    if (!seen || !workspaces || seen.plan.lossConfirmation === null) return;
     setBusy(true);
     setError(null);
     try {
-      await workspaces.removeWorktree(sessionId, seen.plan.copyGeneration);
+      await workspaces.removeWorktree(
+        sessionId,
+        seen.plan.copyGeneration,
+        seen.plan.lossConfirmation,
+      );
       onRemoved();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -118,7 +122,9 @@ export function CopyRemovalDialog({
                 <span className="block font-mono text-caption">{seen.recoveries.join(', ')}</span>
               </li>
             ) : null}
-            {git === null ? (
+            {plan.lossConfirmation === null ? (
+              <li className="text-warning">{t('removalUnavailable')}</li>
+            ) : git === null ? (
               <li className="text-warning">{t('removalGitUnknown')}</li>
             ) : git && git.staged + git.unstaged + git.untracked + git.unmerged > 0 ? (
               <li className="text-warning">
@@ -157,7 +163,7 @@ export function CopyRemovalDialog({
           <Button
             variant="primary"
             tone="destructive"
-            disabled={busy || !seen || held}
+            disabled={busy || !seen || held || plan?.lossConfirmation === null}
             onClick={() => void remove()}
           >
             {t('removeCopy')}
