@@ -30,10 +30,10 @@ import { expect, test } from './harness.ts';
 async function startRun(
   page: import('@playwright/test').Page,
   corral: { open(path?: string): Promise<void> },
-  fixture: { definition: unknown; earlier?: number } = { definition },
+  fixture: { definition: unknown; earlier?: number; projectName?: string } = { definition },
 ) {
   await corral.open('/');
-  return page.evaluate(async ({ definition, earlier = 0 }) => {
+  return page.evaluate(async ({ definition, earlier = 0, projectName }) => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const call = async (path: string, body: unknown) => {
       const response = await fetch(`/api/v1${path}`, {
@@ -44,10 +44,13 @@ async function startRun(
       if (!response.ok) throw new Error(`setup ${path}: ${response.status}`);
       return response.json();
     };
-    const saved = await call('/corrals', { definition });
+    const projectId: string = projectName
+      ? (await call('/projects', { name: projectName })).project.projectId
+      : 'default';
+    const saved = await call('/corrals', { definition, projectId });
     const session = (
       await call('/sessions', {
-        projectId: 'default',
+        projectId,
         title: 'Run page fixture',
         corralId: saved.record.corralId,
       })
@@ -68,6 +71,7 @@ async function startRun(
       mode: 'mock',
     });
     return {
+      projectId,
       runId: started.runId as string,
       sessionId: session.sessionId as string,
       corralId: saved.record.corralId as string,
@@ -127,6 +131,47 @@ async function showGraph(page: import('@playwright/test').Page) {
   await expect(page.getByRole('group', { name: 'Run graph', exact: true })).toBeVisible();
 }
 
+test('the first Trace comparison leads to its project runs until another run finishes', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const started = await startRun(page, corral, { definition, projectName: 'Docs refresh' });
+  const runPath = `/runs/${started.runId}`;
+  const openCompareMenu = async () => {
+    await corral.open(runPath);
+    await page.getByRole('button', { name: 'Open trace', exact: true }).click();
+    await page.getByRole('button', { name: 'Compare runs', exact: true }).click();
+    return page.getByRole('menu');
+  };
+
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(started.runId).projection.status)
+    .toBe('succeeded');
+  const firstMenu = await openCompareMenu();
+  await expect(firstMenu.getByText('No other finished runs to compare yet.')).toBeVisible();
+  const projectRuns = firstMenu.getByRole('menuitem', { name: 'View project runs' });
+  await expect(projectRuns).toHaveAttribute('href', `/projects/${started.projectId}#runs`);
+  await projectRuns.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('tab', { name: 'Runs 1', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('region', { name: 'Runs' }).getByRole('listitem')).toHaveCount(1);
+
+  const otherId = await startAnotherRun(page, started, 'first-trace-comparison');
+  await expect
+    .poll(() => corral.server.coordinator.getSnapshot(otherId).projection.status)
+    .toBe('succeeded');
+  const readyMenu = await openCompareMenu();
+  await expect(readyMenu.getByText('No other finished runs to compare yet.')).toHaveCount(0);
+  await readyMenu.getByRole('menuitem', { name: /Run #2/ }).click();
+  await expect(page).toHaveURL(/\/compare\?/);
+  expect(new URL(page.url()).searchParams.get('runs')).toBe(`${started.runId},${otherId}`);
+  expect(corral.errors).toEqual([]);
+});
+
 test('delegated work keeps its recorded title in both narrow timeline views', async ({
   page,
   corral,
@@ -145,7 +190,9 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
   const titles = ['Sources for part 1', 'Sources for part 2'] as const;
   for (const title of titles) {
     await expect(
-      page.getByRole('button', { name: new RegExp(`Research Helper ${title}`) }),
+      page
+        .getByRole('tabpanel', { name: 'Summary' })
+        .getByRole('button', { name: new RegExp(`^${title} Research Helper`) }),
     ).toBeVisible();
   }
   await views.getByRole('tab', { name: 'Timeline', exact: true }).click();
@@ -154,6 +201,36 @@ test('delegated work keeps its recorded title in both narrow timeline views', as
   const second = helper.getByRole('button', { name: /Sources for part 2/ });
   await expect(first).toContainText(titles[0]);
   await expect(second).toContainText(titles[1]);
+  for (const [button, title] of [
+    [first, titles[0]],
+    [second, titles[1]],
+  ] as const) {
+    await expect
+      .poll(() =>
+        button.evaluate((control, title) => {
+          const node = [...control.querySelectorAll('span')]
+            .map((span) => span.firstChild)
+            .find((child): child is Text => child instanceof Text && child.data.includes(title));
+          if (!node) return false;
+          const start = node.data.indexOf(title);
+          const range = document.createRange();
+          for (let i = 0; i < title.length; i++) {
+            range.setStart(node, start + i);
+            range.setEnd(node, start + i + 1);
+            const rect = range.getBoundingClientRect();
+            if (
+              !rect.width ||
+              !control.contains(
+                document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+              )
+            )
+              return false;
+          }
+          return true;
+        }, title),
+      )
+      .toBe(true);
+  }
   await first.focus();
   await page.keyboard.press('Tab');
   await expect(second).toBeFocused();

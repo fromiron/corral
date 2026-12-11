@@ -25,21 +25,26 @@ export interface OtherRunGroup {
   runs: OtherRun[];
 }
 
+interface OtherRunOptions {
+  projectId: string;
+  groups: OtherRunGroup[];
+}
+
 export async function otherRuns(
   { transport, repository }: Pick<StudioServices, 'transport' | 'repository'>,
   sessionId: string,
   runId: string,
-): Promise<OtherRunGroup[]> {
+): Promise<OtherRunOptions | null> {
   const [all, session] = await Promise.all([
     transport.listRuns(),
     repository.getSession(sessionId),
   ]);
-  if (!session) return [];
+  if (!session) return null;
   const sessions = (await repository.listSessions(session.projectId)).filter(
     (item) => !item.archivedAt || item.sessionId === sessionId,
   );
   const newest = (group: OtherRunGroup) => group.runs[0]?.startedAt ?? '';
-  return sessions
+  const groups = sessions
     .map((item) => ({
       sessionId: item.sessionId,
       title: summary(item.title),
@@ -62,6 +67,7 @@ export async function otherRuns(
         Number(b.sessionId === sessionId) - Number(a.sessionId === sessionId) ||
         newest(b).localeCompare(newest(a)),
     );
+  return { projectId: session.projectId, groups };
 }
 
 export function useRunName() {
@@ -79,6 +85,7 @@ export function OtherRunMenu({
   onChoose,
   trigger,
   children,
+  renderEmpty,
   align = 'end',
 }: {
   sessionId: string;
@@ -86,6 +93,7 @@ export function OtherRunMenu({
   onChoose: (otherRunId: string) => void;
   trigger: ReactElement;
   children: ReactNode;
+  renderEmpty?: (projectId: string) => ReactNode;
   align?: 'start' | 'end';
 }) {
   const tf = useTranslations('Files');
@@ -94,14 +102,14 @@ export function OtherRunMenu({
   const services = useServices();
   const runName = useRunName();
   const key = `${sessionId}\n${runId}`;
-  const [read, setRead] = useState<{ key: string; groups: OtherRunGroup[] | 'failed' } | null>(
+  const [read, setRead] = useState<{ key: string; options: OtherRunOptions | 'failed' } | null>(
     null,
   );
-  const groups = read?.key === key ? read.groups : null;
+  const options = read?.key === key ? read.options : null;
   const load = () => {
     void otherRuns(services, sessionId, runId).then(
-      (found) => setRead({ key, groups: found }),
-      () => setRead({ key, groups: 'failed' }),
+      (found) => setRead({ key, options: found ?? 'failed' }),
+      () => setRead({ key, options: 'failed' }),
     );
   };
   return (
@@ -112,16 +120,16 @@ export function OtherRunMenu({
     >
       <MenuTrigger render={trigger}>{children}</MenuTrigger>
       <MenuPopup align={align} className="max-h-80 max-w-80 min-w-56 overflow-auto">
-        {groups === null ? (
+        {options === null ? (
           <MenuItem disabled>{tf('folderLoading')}</MenuItem>
-        ) : groups === 'failed' ? (
+        ) : options === 'failed' ? (
           <MenuItem closeOnClick={false} onClick={load}>
             {tf('retry')}
           </MenuItem>
-        ) : groups.length === 0 ? (
-          <MenuItem disabled>{tw('runsEmpty')}</MenuItem>
+        ) : options.groups.length === 0 ? (
+          (renderEmpty?.(options.projectId) ?? <MenuItem disabled>{tw('runsEmpty')}</MenuItem>)
         ) : (
-          groups.map((group) => (
+          options.groups.map((group) => (
             <MenuGroup key={group.sessionId}>
               <MenuGroupLabel>{group.title ?? tm('untitledSession')}</MenuGroupLabel>
               {group.runs.map((run) => (
