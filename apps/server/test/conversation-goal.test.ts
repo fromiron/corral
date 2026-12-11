@@ -713,50 +713,70 @@ it('closes interrupted work with its recorded cause when startup has no recovery
   expect(after.calls).toHaveLength(0);
 });
 
-it('follows the recovered Run in the same working goal round when the workspace reopens', async () => {
-  const source = gate(),
-    successor = gate();
-  const before = await setup({
-    script: async () => {
-      await source.wait();
-      return null;
-    },
-  });
-  const id = await before.session();
-  const first = await admitted(before, id);
-  await vi.waitFor(() => expect(source.waiting).toBe(1), wait);
-  const original = await before.read(id);
-  await before.close();
-  const after = await setup({
-    root: before.root,
-    clock: before.clock,
-    namespace: 'reopen',
-    script: async () => {
-      await successor.wait();
-      return null;
-    },
-  });
-  try {
-    await vi.waitFor(() => expect(successor.waiting).toBe(1), wait);
-    const recovery = (await after.send('GET', `/runs/${first}/recovery`)).body.recovery;
-    expect(recovery).toMatchObject({ status: 'continued', sourceRunId: first });
-    expect(await after.read(id)).toMatchObject({
-      goalRevision: original.goalRevision + 1,
-      goal: { ...original.goal, currentRunId: recovery.successorRunId },
+it.each([true, false])(
+  'follows a recovered Run in the working goal round only after an observed dispatch (dispatched=%s)',
+  async (dispatched) => {
+    const source = gate(),
+      successor = gate();
+    const before = await setup({
+      script: async (_input, host) => {
+        if (dispatched) {
+          const permit = await host.prepareModelRequest();
+          await host.modelRequestDispatched!(permit.modelCallId);
+        }
+        await source.wait();
+        return null;
+      },
     });
-    successor.open();
-    expect(await after.phase(id, 'stopped')).toMatchObject({
-      latestResultRunId: recovery.successorRunId,
-      stopReason: 'met',
-      roundNo: 1,
+    const id = await before.session();
+    const first = await admitted(before, id);
+    await vi.waitFor(() => expect(source.waiting).toBe(1), wait);
+    const original = await before.read(id);
+    await before.close();
+    const after = await setup({
+      root: before.root,
+      clock: before.clock,
+      namespace: 'reopen',
+      script: async () => {
+        await successor.wait();
+        return null;
+      },
     });
-    expect(after.calls).toHaveLength(1);
-    expect(after.runs(id)).toHaveLength(2);
-  } finally {
-    source.open();
-    successor.open();
-  }
-});
+    try {
+      if (!dispatched) {
+        await vi.waitFor(async () => {
+          expect((await after.send('GET', `/runs/${first}/recovery`)).body.recovery).toMatchObject({
+            sourceRunId: first,
+            status: 'refused',
+            reason: 'unsupported_interruption',
+          });
+        }, wait);
+        expect(successor.waiting).toBe(0);
+        expect(after.runs(id)).toHaveLength(1);
+        expect(after.calls).toHaveLength(0);
+        return;
+      }
+      await vi.waitFor(() => expect(successor.waiting).toBe(1), wait);
+      const recovery = (await after.send('GET', `/runs/${first}/recovery`)).body.recovery;
+      expect(recovery).toMatchObject({ status: 'continued', sourceRunId: first });
+      expect(await after.read(id)).toMatchObject({
+        goalRevision: original.goalRevision + 1,
+        goal: { ...original.goal, currentRunId: recovery.successorRunId },
+      });
+      successor.open();
+      expect(await after.phase(id, 'stopped')).toMatchObject({
+        latestResultRunId: recovery.successorRunId,
+        stopReason: 'met',
+        roundNo: 1,
+      });
+      expect(after.calls).toHaveLength(1);
+      expect(after.runs(id)).toHaveLength(2);
+    } finally {
+      source.open();
+      successor.open();
+    }
+  },
+);
 
 it('refuses a stale or foreign control without stopping active work', async () => {
   const hold = gate(),

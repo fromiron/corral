@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HttpSseTransport } from '@corral/client';
 import {
   type AgentAdapter,
   type AgentHost,
@@ -21,6 +22,7 @@ import {
 } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
+import { createRunSession } from '../../../packages/react/src/run/session.ts';
 import { EvidenceRecorder } from '../src/evidence/recorder.ts';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
@@ -366,6 +368,31 @@ it.each(['provider_stream_cut', 'adapter_worker_lost', 'host_slot_lost'] as cons
   },
 );
 
+it('leaves an older pending interruption without an eligibility decision available only for explicit resume', async () => {
+  const { before, sessionId, sourceId } = await source();
+  const first = await reboot(before);
+  first.db
+    .prepare(
+      "UPDATE run_interruptions SET details_json=json_remove(details_json,'$.automaticReason') WHERE source_run_id=?",
+    )
+    .run(sourceId);
+  const next = await reboot(first);
+  await next.drain();
+  expect(next.runs(sessionId)).toHaveLength(1);
+  expect(next.attempts).toHaveLength(0);
+  expect((await next.send('GET', `/runs/${sourceId}/recovery`)).body.recovery.status).toBe(
+    'pending',
+  );
+  const explicit = await next.send('POST', `/runs/${sourceId}/resume-runtime`, {
+    commandId: 'confirm_old_interruption',
+    expectedSourceSeq: next.store.getRun(sourceId)!.projection.lastSeq,
+  });
+  expect(explicit.body.runId).toBeTruthy();
+  await next.drain();
+  expect(next.runs(sessionId)).toHaveLength(2);
+  await decision(next, sourceId, { status: 'continued', successorRunId: explicit.body.runId });
+});
+
 it('two boots before dispatch consume the same reservation just once', async () => {
   const { before, sessionId, sourceId } = await source();
   const first = await reboot(before);
@@ -581,6 +608,11 @@ it('wakes the parent with confirmed stopped children without dispatching them ag
   );
   const child = before.attempts.find((a) => a.input.assignment.kind === 'delegated')!.input;
   const after = await reboot(before);
+  const explicit = await after.send('POST', `/runs/${parent.input.runId}/resume-runtime`, {
+    commandId: 'resume_parent',
+    expectedSourceSeq: after.store.getRun(parent.input.runId)!.projection.lastSeq,
+  });
+  expect(explicit.body.runId).toBeTruthy();
   await after.drain();
   expect(
     after.attempts.map((a) => a.input.assignment.kind),
@@ -658,6 +690,8 @@ it('starts fresh after a direct-folder edit, with current permissions, a new res
   const id = await before.session();
   const definition = linearCorral(['writer', 'reviewer']);
   const original = await before.start(id, definition);
+  const permit = await original.host.prepareModelRequest();
+  await original.host.modelRequestDispatched!(permit.modelCallId);
   const changed = await before.send('POST', `/sessions/${id}/permission-mode`, {
     permissionMode: 'ask',
     expectedRevision: 0,
@@ -1016,8 +1050,16 @@ it.each([
       .run(id, root, target.copy_generation);
     expect((await inbox()).filter((item) => item.sessionId === id)).toEqual([]);
   }
+  if (origin === 'automatic') {
+    await after.drain();
+    expect(after.runs(id)).toHaveLength(1);
+    expect(previousCommand()).toEqual([{ state: 'uncertain' }]);
+    expect(readFileSync(join(root, 'result.txt'), 'utf8')).toBe('1');
+    await decision(after, sourceId, { status: 'refused', reason: 'unsupported_interruption' });
+    return;
+  }
   let manual: { commandId: string; expectedSourceSeq: number } | undefined;
-  if (origin === 'manual') {
+  if (origin === 'manual' || origin === 'unrelated terminal') {
     manual = {
       commandId: 'resume_here',
       expectedSourceSeq: after.store.getRun(sourceId)!.projection.lastSeq,
@@ -1251,7 +1293,7 @@ it('keeps a newer, never-started request with the conversation queue', async () 
 });
 
 it.each([2, 1, 0])(
-  'automatic resume continues on a shared copy with %i unconfirmed terminals, marking the successor while any remain',
+  'explicit resume continues on a shared copy with %i unconfirmed terminals, marking the successor while any remain',
   async (remaining) => {
     const before = await boot(workspace(true));
     await repository(before);
@@ -1349,6 +1391,11 @@ it.each([2, 1, 0])(
         terminalId?: string;
       }[];
       expect(attention.filter((i) => i.kind === 'uncertain_terminal')).toEqual([]);
+      const manual = await after.send('POST', `/runs/${sourceId}/resume-runtime`, {
+        commandId: 'resume_with_terminals',
+        expectedSourceSeq: after.store.getRun(sourceId)!.projection.lastSeq,
+      });
+      expect(manual.body.runId).toBeTruthy();
       await after.drain();
       await vi.waitFor(() => expect(after.attempts).toHaveLength(1), wait);
       const successor = after.attempts[0]!.input.runId;
@@ -1369,3 +1416,201 @@ it.each([2, 1, 0])(
   },
   90000,
 );
+
+it('starts no automatic successor for a worker lost before its first provider send', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const original = await before.start(id);
+  original.settle({
+    outcome: 'failed',
+    terminationMode: 'normal',
+    interruption: { kind: 'adapter_worker_lost' },
+  });
+  await vi.waitFor(
+    () => expect(before.records(original.input.runId, 'execution.settled')).toHaveLength(1),
+    wait,
+  );
+  await before.drain();
+  expect(before.runs(id)).toHaveLength(1);
+  expect(before.records(original.input.runId, 'effect.dispatch_observed')).toEqual([]);
+});
+
+it('restores two concurrent public calls independently on first SSE registration and automatic reconnect', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const original = await before.start(id, collaborationCorral());
+  const runId = original.input.runId;
+  const child = await original.host.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ targetNodeId: 'helper', brief: 'Gather evidence.' }] },
+  });
+  if (!child.ok) throw new Error(child.error.message);
+  const helper = await vi.waitFor(() => {
+    const found = before.attempts.find((a) => a.input.assignment.kind === 'delegated');
+    expect(found).toBeDefined();
+    return found!;
+  }, wait);
+  const call = async (attempt: Attempt) => {
+    const { modelCallId } = await attempt.host.prepareModelRequest();
+    await attempt.host.modelRequestDispatched!(modelCallId);
+    return {
+      id: modelCallId,
+      add: (chunkIndex: number, text: string) =>
+        attempt.host.streamText({ modelCallId, chunkIndex, text }),
+    };
+  };
+  const [lead, worker] = await Promise.all([call(original), call(helper)]);
+  expect(lead.id).not.toBe(worker.id);
+  const gates = [new Gate(), new Gate()];
+  const connected = [new Gate(), new Gate()];
+  const disconnect = new AbortController();
+  let subscriptions = 0;
+  const transport = new HttpSseTransport({
+    baseUrl: before.server.url,
+    fetch: async (url, init) => {
+      const index = String(url).includes('/events?') ? subscriptions++ : -1;
+      await gates[index]?.wait();
+      const headers = new Headers(init?.headers);
+      headers.set('cookie', before.headers.cookie);
+      const response = await fetch(url, {
+        ...init,
+        headers,
+        ...(index === 0 ? { signal: AbortSignal.any([disconnect.signal, init!.signal!]) } : {}),
+      });
+      connected[index]?.open();
+      return response;
+    },
+  });
+  const ui = createRunSession(transport);
+  try {
+    lead.add(0, 'A');
+    worker.add(0, 'first ');
+    worker.add(1, 'second ');
+    await ui.getState().open(runId);
+    expect(ui.getState().streams[lead.id]?.text).toBe('A');
+    expect(ui.getState().streams[worker.id]?.text).toBe('first second ');
+    worker.add(2, 'third ');
+    lead.add(1, 'B');
+    gates[0]!.open();
+    await connected[0]!.wait();
+    lead.add(2, 'C');
+    worker.add(3, 'fourth ');
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[lead.id]).toMatchObject({
+        text: 'ABC',
+        next: 3,
+        broken: false,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[worker.id]).toMatchObject({
+        text: 'first second third fourth ',
+        next: 4,
+        broken: false,
+      }),
+    );
+    disconnect.abort();
+    await vi.waitFor(() => expect(subscriptions).toBe(2));
+    worker.add(4, 'fifth ');
+    lead.add(3, 'D');
+    gates[1]!.open();
+    await connected[1]!.wait();
+    worker.add(5, 'sixth');
+    lead.add(4, 'E');
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[lead.id]).toMatchObject({
+        text: 'ABCDE',
+        next: 5,
+        broken: false,
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(ui.getState().streams[worker.id]).toMatchObject({
+        text: 'first second third fourth fifth sixth',
+        next: 6,
+        broken: false,
+      }),
+    );
+    const snapshot = await before.send('GET', `/runs/${runId}/snapshot`);
+    expect(snapshot.body.partialOutputs[worker.id]).toEqual({
+      text: 'first second third fourth fifth sixth',
+      next: 6,
+      truncated: false,
+    });
+    expect(snapshot.body.partialOutputs[lead.id]).toEqual({
+      text: 'ABCDE',
+      next: 5,
+      truncated: false,
+    });
+  } finally {
+    ui.getState().dispose();
+    for (const gate of gates) gate.open();
+  }
+});
+
+function requestRecord(purpose: 'turn' | 'retry' | 'compaction') {
+  return {
+    runtime: 'pi-core' as const,
+    purpose,
+    contextHash: hash([]),
+    contextBytes: 0,
+    sections: [],
+    directiveIds: [],
+  };
+}
+it('stops an automatic retry before another provider permit after a committed tool effect', async () => {
+  const { original, before, sessionId, sourceId } = await source();
+  const written = await original.host.invokeTool({
+    name: 'write_artifact',
+    args: { text: 'Persist once' },
+  });
+  expect(written.ok).toBe(true);
+  await expect(original.host.prepareModelRequest(requestRecord('retry'))).rejects.toThrow();
+  original.settle({ outcome: 'failed', interruption: { kind: 'adapter_worker_lost' } });
+  await vi.waitFor(
+    () => expect(before.records(sourceId, 'execution.settled')).toHaveLength(1),
+    wait,
+  );
+  await before.drain();
+  expect(before.runs(sessionId)).toHaveLength(1);
+  expect(before.records(sourceId, 'tool.finished')).toHaveLength(1);
+});
+it('does not hand a logical request owned by transport retry to a successor after restart', async () => {
+  const { original, before, sessionId, sourceId } = await source();
+  const permit = await original.host.prepareModelRequest(requestRecord('retry'));
+  await original.host.modelRequestDispatched!(permit.modelCallId);
+  const after = await reboot(before);
+  await refused(after, sessionId, sourceId, 'retry_owned');
+  expect(after.runs(sessionId)).toHaveLength(1);
+});
+it('keeps compaction fragments out of the saved answer and live display', async () => {
+  const before = await boot(workspace());
+  const original = await before.start(await before.session());
+  const runId = original.input.runId;
+  const permit = await original.host.prepareModelRequest(requestRecord('compaction'));
+  original.host.streamText({
+    modelCallId: permit.modelCallId,
+    chunkIndex: 0,
+    text: 'Internal summary fixture',
+  });
+  const snapshot = await before.send('GET', `/runs/${runId}/snapshot`);
+  expect(snapshot.body.partialOutputs?.[permit.modelCallId]).toBeUndefined();
+});
+
+it('keeps configured graph retries from repeating an ineligible provider attempt', async () => {
+  const before = await boot(workspace());
+  const id = await before.session();
+  const definition = linearCorral(['writer']);
+  const node = definition.nodes.find((n) => n.type === 'agent' && n.invocation === 'scheduled');
+  if (!node || node.type !== 'agent' || node.invocation !== 'scheduled')
+    throw new Error('missing scheduled agent');
+  node.retry = { maxAttempts: 2 };
+  const original = await before.start(id, definition);
+  original.settle({ outcome: 'failed', error: 'model request failed', automaticRetry: false });
+  await vi.waitFor(
+    () => expect(before.records(original.input.runId, 'execution.settled')).toHaveLength(1),
+    wait,
+  );
+  await before.drain();
+  expect(before.attempts).toHaveLength(1);
+});

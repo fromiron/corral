@@ -3297,6 +3297,9 @@
   },
   "Composer": {
     "branchInputsUnavailable": "일부 입력을 가져올 수 없습니다.",
+    "joinTargetChecking": "합류하려던 실행을 확인 중입니다…",
+    "joinTargetChanged": "합류하려던 실행이 현재 실행이 아닙니다.",
+    "sendJoinAsNew": "새 요청으로 보내기",
     "advisor": {
       "name": "아웃라이더",
       "on": "켜짐 · {model}",
@@ -5906,7 +5909,11 @@
     "workspace": "작업 공간",
     "chat": "대화",
     "trace": "트레이스",
-    "openTrace": "트레이스 열기"
+    "openTrace": "트레이스 열기",
+    "viewingRun": "실행 #{number, number} 보기 중",
+    "viewCurrentRun": "현재 실행 #{number, number} 보기",
+    "noRuns": "아직 실행이 없습니다",
+    "writeRequest": "요청 쓰기"
   },
   "Context": {
     "previewSource": "미리보기 캡처",
@@ -7161,6 +7168,8 @@
     },
     "timePoint": {
       "label": "이 실행의 지나간 시점",
+      "readOnly": "읽기 전용",
+      "noEvents": "기록된 이벤트가 없습니다",
       "at": "이벤트 {seq, number} / {total, number}",
       "loading": "기록을 불러오는 중: 지금까지 이벤트 {seq, number}",
       "gap": "기록 일부가 빠져 있습니다. 이벤트 {seq, number}까지의 실행을 보입니다.",

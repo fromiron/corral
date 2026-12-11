@@ -151,73 +151,80 @@ describe('worker in a child process', () => {
     expect(request?.outcome).toBe('unknown');
   }, 30_000);
 
-  it('keeps the HTTP failure cause from a real worker without persisting provider response details', async () => {
-    let requests = 0;
-    const endpoint = createServer((request, response) => {
-      request.resume();
-      request.on('end', () => {
-        requests += 1;
-        response.writeHead(500, { 'content-type': 'application/json', 'retry-after': '0' });
-        response.end(
-          JSON.stringify({
-            error: {
-              message:
-                'credential=opaque-provider-secret body=private-user-text /home/private/input.md',
+  it.each([
+    [500, 1],
+    [503, 3],
+  ])(
+    'keeps HTTP %i private and limits a real worker to %i request(s)',
+    async (status, attempts) => {
+      let requests = 0;
+      const endpoint = createServer((request, response) => {
+        request.resume();
+        request.on('end', () => {
+          requests += 1;
+          response.writeHead(status, { 'content-type': 'application/json', 'retry-after': '0' });
+          response.end(
+            JSON.stringify({
+              error: {
+                message:
+                  'credential=opaque-provider-secret body=private-user-text /home/private/input.md',
+              },
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => endpoint.listen(0, '127.0.0.1', resolve));
+      const address = endpoint.address();
+      if (!address || typeof address === 'string') throw new Error('Missing local endpoint port');
+      const spec = {
+        name: 'Local failure',
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        keyless: true,
+        models: [{ id: 'fixture', contextWindow: 8000, maxOutput: 512, reasoning: false }],
+      };
+      const models = builtinModels();
+      models.setProvider(endpointProvider('local', spec));
+      const model = models.getModel('local', 'fixture');
+      if (!model) throw new Error('Missing fixture model');
+      try {
+        const transport = new InProcessTransport(
+          new Coordinator({
+            clock: new FakeClock(),
+            ids: new SequentialIdFactory(),
+            agents: new PiAgentAdapter({
+              spawn: () =>
+                modelBridgeChannel(
+                  processChannel(WORKER_ENTRY, { env: { CORRAL_MODEL_BRIDGE: '1' } }),
+                  { model, streamFn: (...args) => models.streamSimple(...args) },
+                ),
+              credentials: async () => null,
+              endpoint: () => spec,
+            }),
+            models: {
+              resolve: (profile) => ({
+                ok: true,
+                snapshot: { profile, provider: 'local', modelId: 'fixture', auth: 'api_key' },
+              }),
             },
           }),
         );
-      });
-    });
-    await new Promise<void>((resolve) => endpoint.listen(0, '127.0.0.1', resolve));
-    const address = endpoint.address();
-    if (!address || typeof address === 'string') throw new Error('Missing local endpoint port');
-    const spec = {
-      name: 'Local failure',
-      baseUrl: `http://127.0.0.1:${address.port}/v1`,
-      keyless: true,
-      models: [{ id: 'fixture', contextWindow: 8000, maxOutput: 512, reasoning: false }],
-    };
-    const models = builtinModels();
-    models.setProvider(endpointProvider('local', spec));
-    const model = models.getModel('local', 'fixture');
-    if (!model) throw new Error('Missing fixture model');
-    try {
-      const transport = new InProcessTransport(
-        new Coordinator({
-          clock: new FakeClock(),
-          ids: new SequentialIdFactory(),
-          agents: new PiAgentAdapter({
-            spawn: () =>
-              modelBridgeChannel(
-                processChannel(WORKER_ENTRY, { env: { CORRAL_MODEL_BRIDGE: '1' } }),
-                { model, streamFn: (...args) => models.streamSimple(...args) },
-              ),
-            credentials: async () => null,
-            endpoint: () => spec,
-          }),
-          models: {
-            resolve: (profile) => ({
-              ok: true,
-              snapshot: { profile, provider: 'local', modelId: 'fixture', auth: 'api_key' },
-            }),
-          },
-        }),
-      );
-      const { final } = await run(transport);
-      expect(final.status).toBe('failed');
-      expect(Object.values(final.executions)[0]?.error).toBe(
-        'the model request failed: HTTP 500 (SERVER)',
-      );
-      expect(JSON.stringify(final)).not.toMatch(
-        /opaque-provider-secret|private-user-text|\/home\//,
-      );
-      expect(requests).toBe(3);
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        endpoint.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
-  }, 30_000);
+        const { final } = await run(transport);
+        expect(final.status).toBe('failed');
+        expect(Object.values(final.executions)[0]?.error).toBe(
+          `the model request failed: HTTP ${status} (SERVER)`,
+        );
+        expect(JSON.stringify(final)).not.toMatch(
+          /opaque-provider-secret|private-user-text|\/home\//,
+        );
+        expect(requests).toBe(attempts);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          endpoint.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
+    },
+    30_000,
+  );
 
   it('the production worker entry loads pi-ai, says ready, and refuses an unknown model', async () => {
     const channel = processChannel(WORKER_ENTRY);

@@ -6109,7 +6109,6 @@ async function createCorralServer(
       streams.add(close);
       res.on('close', release);
       request.raw.on('close', close);
-      send(': stream open\n\n');
       // Replay may synchronously overflow before subscribe returns its disposer.
       unsubscribe = coordinator.subscribe(
         request.params.runId,
@@ -6134,7 +6133,10 @@ async function createCorralServer(
         },
       );
       if (closed) unsubscribe();
-      else heartbeat = setInterval(() => send(': ping\n\n'), HEARTBEAT_MS);
+      else {
+        send(': stream open\n\n');
+        heartbeat = setInterval(() => send(': ping\n\n'), HEARTBEAT_MS);
+      }
     },
   );
 

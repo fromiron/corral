@@ -19,6 +19,7 @@ import type { RunSnapshot, RunSummary, StoredConversationTurn } from './store/ru
 
 export interface TransportHandlers {
   onEvent(event: RunEvent): void;
+  onSnapshot?(snapshot: RuntimeSnapshot): void;
   /** The subscription stopped (handler threw, connection lost); re-read a snapshot. */
   onError?(error: unknown): void;
   onFrame?(frame: StreamFrame): void;

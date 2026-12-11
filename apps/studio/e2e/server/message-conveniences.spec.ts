@@ -1,3 +1,4 @@
+import { Gate } from '@corral/testkit';
 import { requestBox, stopRun } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
@@ -50,6 +51,122 @@ test('renders safe code, copies exact text, and edits a collapsed request as a n
 
 test.describe('incomplete response', () => {
   test.use({ streamTokensPerSecond: 40 });
+  test('a reloaded conversation continues its live answer across HTTP registration', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/');
+    await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+    const answer = Array.from({ length: 600 }, (_, i) => `word${i}`).join(' ');
+    corral.fake?.answerWith(answer);
+    await requestBox(page).fill('Count the words in order.');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const live = page.getByTestId('live-text');
+    await expect(live).toContainText('word8');
+    const run = corral.server.coordinator.listRuns()[0]!;
+    const saved = () =>
+      Object.values(corral.server.coordinator.getSnapshot(run.runId).partialOutputs ?? {})[0]
+        ?.text ?? '';
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/runs/*/events?*', async (route) => {
+      await blocked;
+      await route.continue();
+    });
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(live).toContainText('word8');
+      const prefix = saved();
+      await expect.poll(() => saved().length).toBeGreaterThan(prefix.length + 30);
+      const marker = saved().trim().split(/\s+/).at(-2)!;
+      release();
+      await expect(live).toContainText(marker);
+      const text = await live.innerText();
+      const words = text.match(/word\d+(?=\s)/g) ?? [];
+      expect(words.length).toBeGreaterThan(8);
+      expect(words).toEqual(words.map((_, i) => `word${i}`));
+      expect(corral.server.coordinator.listRuns().map((r) => r.runId)).toEqual([run.runId]);
+      await page.screenshot({ path: test.info().outputPath('reloaded-live-answer.png') });
+    } finally {
+      release();
+      await page.unroute('**/runs/*/events?*');
+    }
+  });
+  test('reloading two active conversations keeps their independent prefixes and live suffixes', async ({
+    page,
+    context,
+    corral,
+  }) => {
+    test.setTimeout(90_000);
+    await corral.open('/');
+    const other = await context.newPage();
+    const first = new Gate();
+    const second = new Gate();
+    try {
+      await other.goto(corral.server.url);
+      const conversations = [
+        { tab: page, label: 'amber' },
+        { tab: other, label: 'violet' },
+      ];
+      for (const { tab, label } of conversations) {
+        await tab.getByRole('button', { name: 'New conversation', exact: true }).click();
+        corral.fake!.holdNextWorkerText((index) =>
+          index === 24 ? first.wait() : index === 60 ? second.wait() : undefined,
+        );
+        corral.fake!.answerWith(Array.from({ length: 180 }, (_, i) => `${label}${i}`).join(' '));
+        await requestBox(tab).fill(`List the ${label} sequence.`);
+        await tab.getByRole('button', { name: 'Send', exact: true }).click();
+        await expect(tab.getByTestId('live-text')).toContainText(`${label}0`);
+      }
+      await expect.poll(() => first.waiting).toBe(2);
+      const runs = corral.server.coordinator.listRuns();
+      expect(runs).toHaveLength(2);
+      const saved = (url: string) => {
+        const id = new URL(url).pathname.split('/').at(-1);
+        const run = runs.find((r) => r.sessionId === id)!;
+        const { projection, partialOutputs } = corral.server.coordinator.getSnapshot(run.runId);
+        expect(projection.status).toBe('running');
+        return Object.values(partialOutputs ?? {})[0]!.text;
+      };
+      const prefixes = conversations.map(({ tab }) => saved(tab.url()));
+      await Promise.all(
+        conversations.map(({ tab }) => tab.reload({ waitUntil: 'domcontentloaded' })),
+      );
+      await Promise.all(
+        conversations.map(async ({ tab }, i) => {
+          await expect(tab.getByTestId('live-text')).toContainText(prefixes[i]!.trim(), {
+            timeout: 20_000,
+          });
+        }),
+      );
+      first.open();
+      await expect.poll(() => second.waiting).toBe(2);
+      await Promise.all(
+        conversations.map(async ({ tab, label }, i) => {
+          const text = saved(tab.url());
+          expect(text.startsWith(prefixes[i]!)).toBe(true);
+          expect(text.length).toBeGreaterThan(prefixes[i]!.length);
+          const live = tab.getByTestId('live-text');
+          await expect(live).toContainText(text.trim());
+          const words =
+            (await live.innerText()).match(new RegExp(`${label}\\d+(?=\\s)`, 'g')) ?? [];
+          expect(words.length).toBeGreaterThan(4);
+          expect(words).toEqual(words.map((_, n) => `${label}${n}`));
+          await expect(live).not.toContainText(conversations[1 - i]!.label);
+          await tab.screenshot({ path: test.info().outputPath(`parallel-live-${label}.png`) });
+        }),
+      );
+      expect(corral.server.coordinator.listRuns().map((r) => r.runId)).toEqual(
+        runs.map((r) => r.runId),
+      );
+    } finally {
+      first.open();
+      second.open();
+      await other.close();
+    }
+  });
   test('keeps rendered partial text after cancel, reload and server restart', async ({
     page,
     corral,

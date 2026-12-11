@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { linearCorral } from '@corral/testkit';
 import {
   activityBar,
   closePanel,
@@ -293,12 +294,11 @@ test.describe('viewed and active execution', () => {
       await expect(page.getByRole('banner').getByRole('button', { name: /Run #\d/ })).toHaveCount(
         0,
       );
-      // Beside the conversation the record does not name the active run.
-      await expect(line).toHaveCount(0);
-      // Maximized over the conversation it does, on one line with one control.
+      await expect(line).toContainText('Viewing run #1');
+      await expect(line.getByRole('button')).toHaveAccessibleName('View current run #2');
       await maximizePanel(page);
       await expect(line).toBeVisible();
-      await expect(line).toContainText('Run #2');
+      await expect(line).toContainText('View current run #2');
       await expect(line.getByRole('button')).toHaveCount(1);
       // On a narrow header the line keeps its control on screen. Without room beside the
       // conversation the panel withdraws, and its toggle brings it back as a drawer.
@@ -306,26 +306,113 @@ test.describe('viewed and active execution', () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await panelToggle(page).click();
       await expect(
-        line.getByRole('button', { name: 'View active run', exact: true }),
+        line.getByRole('button', { name: 'View current run #2', exact: true }),
       ).toBeInViewport();
       await page.screenshot({ path: testInfo.outputPath('run-active-elsewhere-narrow.png') });
       // The line opens the active run's tab, which takes the focus (features/session-panel.md
       // 접근성); Run #1's tab stays.
-      await line.getByRole('button', { name: 'View active run', exact: true }).click();
+      await line.getByRole('button', { name: 'View current run #2', exact: true }).click();
       await expect.poll(() => new URL(page.url()).searchParams.get('run')).toBe(second.runId);
       await expect(panelTabNamed(page, 'Run #2')).toBeFocused();
       await expect(panelTabNamed(page, 'Run #1')).toHaveAttribute('aria-selected', 'false');
       // The active run's own record has no such line.
       await expect(panelContent(page, 'Run #2').getByTestId('run-monitor')).toBeVisible();
       await expect(panelContent(page, 'Run #2').getByTestId('run-active-elsewhere')).toHaveCount(0);
-      // With the active run's tab in the strip, Run #1's record no longer names it.
       await selectPanelTab(page, 'Run #1');
       await expect(record.getByTestId('run-monitor')).toBeVisible();
-      await expect(line).toHaveCount(0);
+      await expect(line.getByRole('button')).toHaveAccessibleName('View current run #2');
       await page.setViewportSize({ width: 1280, height: 800 });
       // Choosing it changed neither the draft nor where the composer sends.
       await closePanel(page);
       await expect(page.getByTestId('composer-destination')).toContainText('Send to: Run #2');
+      expect(corral.errors).toEqual([]);
+    } finally {
+      releaseReply();
+    }
+  });
+  test('Join remains a draft if the Run ends while typing or a replacement starts before reload', async ({
+    page,
+    corral,
+  }, testInfo) => {
+    holdReply();
+    try {
+      await corral.open('/');
+      await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+      const box = requestBox(page);
+      await box.fill('Initial local request');
+      await box.press('Enter');
+      await expect(page.getByTestId('composer-destination')).toContainText('Run #1');
+      await box.fill('Only for the first run');
+      await expect(box).toHaveValue('Only for the first run');
+      const original = corral.server.coordinator.listRuns()[0];
+      if (!original) throw new Error('Initial run missing');
+      releaseReply();
+      const status = (id: string) => corral.server.coordinator.getSnapshot(id).projection.status;
+      await expect.poll(() => status(original.runId)).toBe('succeeded');
+      const confirm = page.getByRole('button', { name: 'Send as new request', exact: true });
+      await expect(confirm).toBeVisible();
+      await box.press('Enter');
+      await expect(box).toHaveValue('Only for the first run');
+      expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+      const sessionPath = new URL(page.url()).pathname;
+      await page.reload();
+      await expect(confirm).toBeVisible();
+      const base = corral.server.url;
+      const { csrfToken } = await (await page.request.get(`${base}/api/v1/session`)).json();
+      const session = await (await page.request.get(`${base}/api/v1${sessionPath}`)).json();
+      const headers = { origin: base, 'x-corral-csrf': csrfToken };
+      const saved = await page.request.post(`${base}/api/v1/corrals`, {
+        headers,
+        data: { definition: linearCorral(['writer']), projectId: session.projectId },
+      });
+      expect(saved.ok()).toBe(true);
+      const { record } = await saved.json();
+      holdReply();
+      const response = await page.request.post(`${base}/api/v1/runs`, {
+        headers: { origin: base, 'x-corral-csrf': csrfToken },
+        data: {
+          schemaVersion: '0.1',
+          commandId: 'replacement-run',
+          sessionId: session.sessionId,
+          corralId: record.corralId,
+          definitionRevision: record.definitionRevision,
+          mode: 'mock',
+        },
+      });
+      expect(response.ok(), await response.text()).toBe(true);
+      const replacement = (await response.json()).runId;
+      await expect.poll(() => status(replacement)).toBe('running');
+      await page.reload();
+      await expect(confirm).toBeVisible();
+      await expect(
+        page
+          .getByTestId('run-active-elsewhere')
+          .getByRole('button', { name: 'View current run #2', exact: true }),
+      ).toBeVisible();
+      const toolLine = page.getByTestId('chat-composer');
+      await expect(toolLine.locator('[data-slot="composer-target-pending"]')).toHaveCount(0);
+      await expect(toolLine.locator('[data-slot="composer-target"]')).toHaveCount(0);
+      await expect(toolLine.locator('[data-slot="composer-keys"]')).toHaveCount(0);
+      await expect(toolLine.locator('[data-slot="composer-send-menu"]')).toHaveCount(0);
+      await expect(box).toHaveAccessibleDescription(
+        'The run you were joining is no longer the current run.',
+      );
+      const mutations: string[] = [];
+      page.on('request', (req) => {
+        if (req.method() === 'POST') mutations.push(new URL(req.url()).pathname);
+      });
+      await box.press('Enter');
+      await expect(box).toHaveValue('Only for the first run');
+      await expect(confirm).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath('join-draft-replacement.png') });
+      expect(mutations.filter((path) => /commands|entries|\/runs$/.test(path))).toEqual([]);
+      expect(corral.server.coordinator.listRuns()).toHaveLength(2);
+      await confirm.press('Enter');
+      await expect(box).toHaveValue('');
+      const entries = await (await page.request.get(`${base}/api/v1${sessionPath}`)).json();
+      expect(
+        entries.entries.filter((e: { text: string }) => e.text === 'Only for the first run'),
+      ).toMatchObject([{ intent: 'queue' }]);
       expect(corral.errors).toEqual([]);
     } finally {
       releaseReply();

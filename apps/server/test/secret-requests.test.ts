@@ -169,6 +169,7 @@ it('transmits a value through authenticated HTTP, passes it again in the convers
     closeStream = transport.subscribe(runId, 0, {
       onEvent: (event) => stream.push(event),
       onFrame: (frame) => stream.push(frame),
+      onSnapshot: (snapshot) => stream.push(snapshot.partialOutputs),
     });
     await vi.waitFor(() => expect(stream.length).toBeGreaterThan(0));
     const submission = {

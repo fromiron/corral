@@ -3,7 +3,7 @@ import { createModels } from '@earendil-works/pi-ai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { inspectContext, reconcileContextUsage } from '../src/context-usage.ts';
 import { type EndpointSpec, endpointProvider, KEYLESS_PLACEHOLDER } from '../src/endpoint.ts';
-import { providerFailure } from '../src/ported/dsh/retry.ts';
+import { providerFailure, retryDelay } from '../src/ported/dsh/retry.ts';
 
 // OpenAI-compatible endpoints (Ollama, LM Studio, OpenRouter) through pi-ai's
 // openai-completions client, against a local fake server.
@@ -60,12 +60,28 @@ describe('OpenAI-compatible endpoints', () => {
     await server.close();
     const failure = await fetch(`${server.baseUrl}/models`).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(TypeError);
+    expect(retryDelay(providerFailure(failure), 0, () => 0.5)).not.toBeNull();
     expect(providerFailure(failure)).toEqual({
       code: 'TRANSPORT',
       status: null,
       retryAfterMs: null,
       requestId: null,
     });
+  });
+
+  it('does not retry a fetch failure with no evidence of where the connection stopped', () => {
+    const error = new TypeError('fetch failed', {
+      cause: Object.assign(new Error('private diagnostics'), { code: 'ECONNRESET' }),
+    });
+    const failure = providerFailure(error);
+    expect(failure).toEqual({
+      code: 'UNKNOWN',
+      status: null,
+      retryAfterMs: null,
+      requestId: null,
+      cause: 'connection_lost',
+    });
+    expect(retryDelay(failure, 0, () => 0.5)).toBeNull();
   });
 
   it('measures the real Pi provider payload without adding provider usage', async () => {

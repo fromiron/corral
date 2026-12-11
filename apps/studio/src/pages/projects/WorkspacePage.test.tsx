@@ -2,6 +2,7 @@
 import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
 import type { NewSession, ProjectSummary, RunSummary, WorkSession } from '@corral/core';
+import { createTextAttachment } from '@corral/core';
 import { tabStripItem, tabStripList } from '@corral/react/components';
 import {
   createMemoryHistory,
@@ -20,6 +21,7 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
 import { chooseNewSessionTeam } from '../../workbench/newSessionDraft.ts';
+import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { forgetSharedPresenceHolds } from '../../workbench/useSettledPresence.ts';
 import { WorkspacePage } from './WorkspacePage.tsx';
 
@@ -553,6 +555,28 @@ it('opens the newest empty conversation instead of making another', async () => 
   expect(listSessions).toHaveBeenCalledWith('alpha');
   expect(createSession).not.toHaveBeenCalled();
   expect(router.state.location.pathname).toBe('/sessions/session_empty');
+});
+
+it('creates a conversation if the reusable-looking one holds an attachment-only draft', async () => {
+  const prior = { ...session('session_attachment', 'New conversation'), autoTitle: true };
+  const attachment = createTextAttachment('draft.txt', 'text/plain', 'Unsent notes.');
+  writeComposerDraft(prior.sessionId, {
+    ...readComposerDraft(prior.sessionId),
+    attachments: [attachment],
+  });
+  const listSessions = vi.fn(async () => [prior]);
+  const createSession = vi.fn(async () => ({ ok: true, session: session('session_9', 'New') }));
+  fixture.services = { ...fixture.services, repository: { listSessions, createSession } };
+  const { container, router } = await render();
+  const start = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'New conversation',
+  );
+  await act(async () => start?.click());
+  await settle();
+  expect(createSession).toHaveBeenCalledTimes(1);
+  expect(router.state.location.pathname).toBe('/sessions/session_9');
+  expect(readComposerDraft(prior.sessionId).attachments).toEqual([attachment]);
+  expect(readComposerDraft(prior.sessionId).text).toBe('');
 });
 
 it('lets the group name a session without a run; its row says neither that nor "no runs"', async () => {

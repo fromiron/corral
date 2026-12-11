@@ -3275,6 +3275,26 @@ const chooseDisplay = async (container: HTMLElement, name: string) => {
   return option;
 };
 
+it('opens the same read-only replay from Graph and its direct address even with zero events', async () => {
+  const graph = await mountGraph('team', null);
+  const launcher = [...graph.container.querySelectorAll('button')].find(
+    (button) =>
+      button.textContent?.trim() === messages.RunMonitor.timePoint.replay ||
+      button.getAttribute('aria-label') === messages.RunMonitor.timePoint.replay,
+  );
+  expect(launcher).toBeDefined();
+  await act(async () => launcher?.click());
+  const direct = await mount('team', null, { atSeq: 0 });
+  for (const container of [graph.container, direct.container]) {
+    const playback = container.querySelector('[data-testid="run-time-point"]');
+    expect(playback?.textContent).toContain('Read-only');
+    expect(playback?.textContent).toContain('No events were recorded');
+    expect(
+      playback?.querySelector(`button[aria-label="${messages.RunMonitor.timePoint.play}"]`),
+    ).toHaveProperty('disabled', true);
+  }
+});
+
 it('leaves the choice between the map and the list to the graph, with no row of its own above it', async () => {
   const { container } = await mountGraph('inline_team', null, {});
   const toggles = container.querySelectorAll('[aria-label="Graph display"]');
