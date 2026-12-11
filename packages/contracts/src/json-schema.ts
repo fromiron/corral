@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AcpToolOutcome, EvidenceAuthority } from './acp-outcomes.ts';
 import { CreateRunRequest, RunCommand } from './commands.ts';
 import {
   BranchMessagePoints,
@@ -14,6 +15,7 @@ import {
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
+import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
 import { OpenPreviewCandidate, PreviewCandidateList } from './preview-candidates.ts';
 import {
@@ -50,8 +52,30 @@ import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 
 import { SecretResponseSubmission } from './secret-requests.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
+import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'acp-tool-outcome.schema.json': [
+    AcpToolOutcome,
+    'urn:corral:acp-tool-outcome:1',
+    'AcpToolOutcome',
+  ],
+  'evidence-authority.schema.json': [
+    EvidenceAuthority,
+    'urn:corral:evidence-authority:1',
+    'EvidenceAuthority',
+  ],
+  'checks-rollup.schema.json': [ChecksRollup, 'urn:corral:checks-rollup:1', 'ChecksRollup'],
+  'run-verdict-summary.schema.json': [
+    RunVerdictSummary,
+    'urn:corral:run-verdict-summary:1',
+    'RunVerdictSummary',
+  ],
+  'compare-return-envelope.schema.json': [
+    CompareReturnEnvelope,
+    'urn:corral:compare-return-envelope:1',
+    'CompareReturnEnvelope',
+  ],
   'define-project-task.schema.json': [
     DefineProjectTask,
     'urn:corral:define-project-task:1',

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "originSessionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "groupId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sourceRunIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+      },
+      "uniqueItems": true
+    },
+    "pickedRunIds": {
+      "maxItems": 2,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+      },
+      "uniqueItems": true
+    },
+    "diffMode": {
+      "type": "boolean"
+    },
+    "filterQuery": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "pickedRunIds",
+    "diffMode",
+    "filterQuery"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:compare-return-envelope:1",
+  "title": "CompareReturnEnvelope"
+}
