@@ -2617,9 +2617,11 @@ export interface SessionDeletionSummary {
 export interface SessionDeletionRequest {
   expectedRevision: number;
   copyGeneration?: number;
+  lossConfirmation?: string;
 }
 
 export interface CopyRemovalPlan {
+  lossConfirmation?: string | null;
   sessionId: string;
   bindingId: string;
   copyGeneration: number;
@@ -3821,12 +3823,10 @@ export class WorkspacesApi {
       request,
     );
   }
-  /** Removes the copy; with `generation`, only that copy, never one made again since. */
-  removeWorktree(sessionId: string, generation?: number): Promise<null> {
-    return this.send(
-      `/sessions/${encodeURIComponent(sessionId)}/worktree${generation === undefined ? '' : `?generation=${generation}`}`,
-      'DELETE',
-    );
+  removeWorktree(sessionId: string, generation: number, lossConfirmation?: string): Promise<null> {
+    const query = new URLSearchParams({ generation: String(generation) });
+    if (lossConfirmation) query.set('lossConfirmation', lossConfirmation);
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/worktree?${query}`, 'DELETE');
   }
   /** What removing the copy would lose; reads only. */
   removalPlan(sessionId: string): Promise<CopyRemovalPlan> {

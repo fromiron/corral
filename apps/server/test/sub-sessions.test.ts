@@ -856,7 +856,12 @@ it('reads what a merge into the parent would take', async () => {
   git(c, 'add', 'e.txt');
   git(c, 'commit', '-qm', 'sub commit');
   expect(await (await s.parentMerge(sessionId)).json()).toMatchObject({ commits: 1 });
-  await s.workspaces.removeWorktree(s.parent);
+  const removal = await s.workspaces.removalPlan(s.parent);
+  await s.workspaces.removeWorktree(
+    s.parent,
+    removal.copyGeneration,
+    removal.lossConfirmation ?? undefined,
+  );
   expect(await (await s.parentMerge(sessionId)).json()).toMatchObject({
     commits: null,
     parentPaddock: false,

@@ -33,6 +33,7 @@ const target = (sessionId: string) => ({
   copyGeneration: 3,
 });
 const empty: CopyRemovalPlan = {
+  lossConfirmation: 'a'.repeat(64),
   sessionId: 'session',
   bindingId: 'binding',
   copyGeneration: 3,
@@ -105,7 +106,7 @@ it('shows what removing the copy would lose and removes exactly the generation s
   expect(text).toContain('src/old.ts');
   for (const word of ['1', '2', '3']) expect(text).toContain(word);
   await act(async () => view.confirm()?.click());
-  expect(view.remove).toHaveBeenCalledWith('session', 3);
+  expect(view.remove).toHaveBeenCalledWith('session', 3, 'a'.repeat(64));
   expect(view.onRemoved).toHaveBeenCalled();
 });
 

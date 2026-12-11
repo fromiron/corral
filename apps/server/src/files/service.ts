@@ -226,6 +226,7 @@ import {
   type SetupSummary,
 } from './paddock-setup.ts';
 import type { FffPathEngine, PathEngineStatus } from './path-engine.ts';
+import { type CopyRemovalPlan, inspectCopyRemoval } from './removal-confirmation.ts';
 import { RunAccessStore } from './run-access.ts';
 import {
   RunEndEvidence,
@@ -268,6 +269,7 @@ import {
   startGitWrite,
 } from './user-git-write.ts';
 import { VerificationRunner } from './verification.ts';
+import { windowsPathSpelling } from './windows-path-spelling.ts';
 import { WorkbenchOperations } from './workbench-operations.ts';
 import { WorkspaceAccessStore } from './workspace-access.ts';
 
@@ -431,27 +433,7 @@ export interface VerificationView {
   report: VerificationReport | null;
 }
 
-export interface CopyRemovalPlan {
-  sessionId: string;
-  bindingId: string;
-  copyGeneration: number;
-  missing: boolean;
-  branch: string | null;
-  /** Changes in the copy's own Git state; null when they could not be read. */
-  git: { staged: number; unstaged: number; untracked: number; unmerged: number } | null;
-  owners: {
-    kind: 'run' | 'user';
-    id: string;
-    state: 'active' | 'uncertain';
-    writer: boolean;
-    /** The human operation kind (task, terminal…) when the owner is one. */
-    operation?: string;
-  }[];
-  draftComments: number;
-  uncertainWrites: number;
-  /** This session's runs that have not finished, including ones waiting for a person. */
-  openRuns: string[];
-}
+export type { CopyRemovalPlan } from './removal-confirmation.ts';
 
 export class WorkspaceError extends Error {
   readonly code: 'TARGET_NOT_FOUND' | 'SCHEMA_INVALID' | 'CAPABILITY_DENIED' | 'REVISION_CONFLICT';
@@ -917,7 +899,7 @@ export class WorkspaceService implements FileTools {
     this.newLspProposalId =
       options.newLspProposalId ?? (() => `lsp_${randomUUID().replaceAll('-', '')}`);
     this.edit = options.edit ?? ((request, cancellation) => editText(request, { cancellation }));
-    this.worktreeRoot = resolve(options.worktreeRoot);
+    this.worktreeRoot = windowsPathSpelling(resolve(options.worktreeRoot));
     this.forbidden = [
       ...new Set(
         [...options.forbidden, this.worktreeRoot].flatMap((p) => {
@@ -996,11 +978,10 @@ export class WorkspaceService implements FileTools {
   // ── folder links ────────────────────────────────────────────────────────────
 
   private binding(projectId: string): BindingRow | null {
-    return (
-      (this.db.prepare('SELECT * FROM workspace_bindings WHERE project_id = ?').get(projectId) as
-        | BindingRow
-        | undefined) ?? null
-    );
+    const row = this.db
+      .prepare('SELECT * FROM workspace_bindings WHERE project_id = ?')
+      .get(projectId) as BindingRow | undefined;
+    return row ? { ...row, root_path: windowsPathSpelling(row.root_path) } : null;
   }
 
   async view(projectId: string): Promise<BindingView | null> {
@@ -1618,11 +1599,12 @@ export class WorkspaceService implements FileTools {
   }
 
   private worktree(sessionId: string): WorktreeRow | null {
-    return (
-      (this.db
-        .prepare('SELECT * FROM session_worktrees WHERE session_id = ? AND removed_at IS NULL')
-        .get(sessionId) as WorktreeRow | undefined) ?? null
-    );
+    const row = this.db
+      .prepare('SELECT * FROM session_worktrees WHERE session_id = ? AND removed_at IS NULL')
+      .get(sessionId) as WorktreeRow | undefined;
+    if (!row || row.worktree_path === join(this.worktreeRoot, row.binding_id, sessionId))
+      return row ?? null;
+    return { ...row, worktree_path: windowsPathSpelling(row.worktree_path) };
   }
 
   private availableWorktree(sessionId: string) {
@@ -2385,80 +2367,15 @@ export class WorkspaceService implements FileTools {
     return this.lease(row.worktree_path, () => this.inspectRemoval(row, checkDetachedHead));
   }
 
-  private async inspectRemoval(row: WorktreeRow, checkDetachedHead: boolean) {
-    const sessionId = row.session_id;
-    const missing = !existsSync(row.worktree_path);
-    let branch: string | null = null;
-    let git: CopyRemovalPlan['git'] = null;
-    let detachedHeadUnretained: boolean | undefined;
-    if (!missing)
-      try {
-        const status = await readUserGitStatus(row.worktree_path);
-        if (checkDetachedHead && !status.head.branch) {
-          const refs =
-            status.head.oid &&
-            (await gitText(row.worktree_path, [
-              'for-each-ref',
-              '--contains',
-              status.head.oid,
-              '--format=%(refname)',
-              'refs/heads',
-              'refs/tags',
-              'refs/remotes',
-            ]).catch(() => ''));
-          detachedHeadUnretained = !refs;
-        }
-        branch = status.head.branch;
-        git = { staged: 0, unstaged: 0, untracked: 0, unmerged: 0 };
-        for (const entry of status.entries) {
-          if (entry.kind === 'untracked') git.untracked += 1;
-          else if (entry.kind === 'unmerged') git.unmerged += 1;
-          else {
-            if (entry.indexStatus !== '.') git.staged += 1;
-            if (entry.worktreeStatus !== '.') git.unstaged += 1;
-          }
-        }
-      } catch {
-        // Unknown is shown as unknown, never as clean.
-      }
-    const path = missing ? resolve(row.worktree_path) : realpathSync.native(row.worktree_path);
-    const key = process.platform === 'win32' ? path.toLowerCase() : path;
-    const owners = this.workspaceAccess.ownersAt(key).map((access) => {
-      const operation =
-        access.owner_kind === 'user' ? this.workbenchOperations.get(access.owner_id) : undefined;
-      return {
-        kind: access.owner_kind,
-        id: access.owner_id,
-        state: access.state as 'active' | 'uncertain',
-        writer: access.writer === 1,
-        ...(operation ? { operation: operation.kind } : {}),
-      };
-    });
-    const count = (sql: string) => (this.db.prepare(sql).get(sessionId) as { n: number }).n;
-    return {
-      sessionId,
-      bindingId: row.binding_id,
-      copyGeneration: row.copy_generation,
-      missing,
-      branch,
-      git,
-      ...(detachedHeadUnretained ? { detachedHeadUnretained } : {}),
-      owners,
-      draftComments: count(
-        "SELECT COUNT(*) AS n FROM review_comments WHERE session_id = ? AND state = 'draft'",
-      ),
-      uncertainWrites: count(
-        "SELECT COUNT(*) AS n FROM file_operations WHERE session_id = ? AND state IN ('planned','uncertain')",
-      ),
-      openRuns: (
-        this.db.prepare('SELECT id, status FROM runs WHERE session_id = ?').all(sessionId) as {
-          id: string;
-          status: string;
-        }[]
-      )
-        .filter((run) => !TERMINAL_RUN_STATUSES.has(run.status as never))
-        .map((run) => run.id),
-    };
+  private inspectRemoval(row: WorktreeRow, checkDetachedHead: boolean) {
+    return inspectCopyRemoval(
+      row,
+      checkDetachedHead,
+      this.db,
+      this.workspaceAccess,
+      this.workbenchOperations,
+      this.worktreeRoot,
+    );
   }
 
   async worktreeCandidates(projectId: string): Promise<WorktreeCandidate[]> {
@@ -2538,6 +2455,7 @@ export class WorkspaceService implements FileTools {
   async removeWorktree(
     sessionId: string,
     expectedGeneration?: number,
+    lossConfirmation?: string,
     cleanup?: {
       decide: (copy: string, original: string) => Promise<WorktreeCleanupReason[]>;
       confirm: () => WorktreeCleanupReason | null;
@@ -2586,7 +2504,6 @@ export class WorkspaceService implements FileTools {
           this.removingWorktrees.add(sessionId);
           reserved = true;
         }
-        this.pathEngine?.close(`copy:${sessionId}:${current.copy_generation}`);
         const path = existsSync(row.worktree_path)
           ? realpathSync.native(row.worktree_path)
           : resolve(row.worktree_path);
@@ -2596,6 +2513,15 @@ export class WorkspaceService implements FileTools {
             'REVISION_CONFLICT',
             'working copy access has active or uncertain owners',
           );
+        if (
+          !cleanup &&
+          (await this.inspectRemoval(current, false)).lossConfirmation !== lossConfirmation
+        )
+          throw new WorkspaceError(
+            'REVISION_CONFLICT',
+            'Review the current working copy changes before removing it',
+          );
+        this.pathEngine?.close(`copy:${sessionId}:${current.copy_generation}`);
         if (binding) {
           await removeLegacyCandidateCopies(this.db, sessionId, binding.root_path);
           if (cleanup) {
@@ -2607,13 +2533,13 @@ export class WorkspaceService implements FileTools {
               cleanup.record(reasons.length ? reasons : [{ kind: 'remove_failed' }]);
               return;
             }
-          } else {
+          } else if (existsSync(row.worktree_path)) {
             await git(binding.root_path, [
               'worktree',
               'remove',
-              '--force',
+              ...(lossConfirmation ? ['--force'] : []),
               row.worktree_path,
-            ]).catch(() => rm(row.worktree_path, { recursive: true, force: true }));
+            ]);
           }
           await git(binding.root_path, ['worktree', 'prune']).catch(() => undefined);
         }

@@ -67,6 +67,7 @@ const summary = (patch: Partial<SessionDeletionSummary> = {}): SessionDeletionSu
   verifications: 0,
   copyGeneration: 3,
   workingCopy: {
+    lossConfirmation: 'a'.repeat(64),
     sessionId: 'session',
     bindingId: 'binding',
     copyGeneration: 3,
@@ -175,7 +176,11 @@ it('lists what this session would lose and waits while a run is unfinished', asy
   await act(async () => view.button(messages.Sessions.deleteStop)?.click());
   expect(view.button(messages.Sessions.deleteConfirm)?.disabled).toBe(false);
   await act(async () => view.button(messages.Sessions.deleteConfirm)?.click());
-  expect(view.remove).toHaveBeenCalledWith('session', { expectedRevision: 4, copyGeneration: 3 });
+  expect(view.remove).toHaveBeenCalledWith('session', {
+    expectedRevision: 4,
+    copyGeneration: 3,
+    lossConfirmation: 'a'.repeat(64),
+  });
   expect(view.onDeleted).toHaveBeenCalled();
   expect(localStorage.getItem('corral:session-draft:session')).toBeNull();
 });

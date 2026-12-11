@@ -1933,7 +1933,8 @@ it('links the current review before the author in the project PR list and exclud
     }),
   ).toMatchObject({ ok: true });
   expect(await list()).toMatchObject({ items: [{ linkedSession: authorLink }] });
-  await f.api.removeWorktree(authorId);
+  const plan = await f.api.removalPlan(authorId);
+  await f.api.removeWorktree(authorId, plan.copyGeneration, plan.lossConfirmation ?? undefined);
   const next = await f.api.createWorktree(authorId);
   expect(next.copyGeneration).toBeGreaterThan(copy.copyGeneration);
   f.git('-C', join(f.root, 'copies', next.bindingId, authorId), 'switch', '-qc', 'replacement');
