@@ -103,13 +103,20 @@ describe('reading the session address (주소와 기억)', () => {
         'respond',
         'compose',
         'trace',
+        'followRun',
       ].sort(),
     );
   });
 
   it('drops the frame parameters and leaves the ones it does not read', () => {
     expect(
-      withoutFrameParams({ panel: 'run', run: 'run_1', respond: true, settings: 'models' }),
+      withoutFrameParams({
+        panel: 'run',
+        run: 'run_1',
+        followRun: true,
+        respond: true,
+        settings: 'models',
+      }),
     ).toEqual({ settings: 'models' });
   });
 });

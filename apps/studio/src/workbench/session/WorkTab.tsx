@@ -402,6 +402,7 @@ export function WorkTab({
               team={team}
               corrals={corrals}
               runs={runs}
+              runsListed={runsListed}
               active={active}
               onViewRun={(run, execution) =>
                 onPanel('run', { run, ...(execution ? { execution } : {}) })

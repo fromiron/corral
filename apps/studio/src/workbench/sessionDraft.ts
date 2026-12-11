@@ -35,6 +35,7 @@ export interface ComposerDraft {
   pinTokens?: Record<string, string>;
   text: string;
   intent: SessionIntent | null;
+  joinRunId?: string;
   target: string | null;
   /** The target's name when it was chosen ("Research · #1"), shown even after it ends. */
   targetLabel: string | null;
@@ -133,6 +134,9 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
       intent: INTENTS.includes(value.intent as SessionIntent)
         ? (value.intent as SessionIntent)
         : null,
+      ...(typeof value.joinRunId === 'string' && value.joinRunId
+        ? { joinRunId: value.joinRunId }
+        : {}),
       target: typeof value.target === 'string' ? value.target : null,
       targetLabel: typeof value.targetLabel === 'string' ? value.targetLabel : null,
       references: Array.isArray(value.references) ? value.references.filter(isMention) : [],

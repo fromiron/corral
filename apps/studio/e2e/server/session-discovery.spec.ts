@@ -60,6 +60,40 @@ test('settles a conversation with an attached paste and opens an editable invest
   ).toBeVisible({ timeout: 12_000 });
 });
 
+test('a second conversation never takes over an attachment-only draft, even after reload', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  const first = page.url();
+  const box = requestBox(page);
+  await box.evaluate((input) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'Draft evidence. '.repeat(1600));
+    input.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+  const attachment = page.getByText('pasted-text.txt', { exact: true });
+  await expect(attachment).toBeVisible();
+  await expect(box).toHaveValue('');
+  await page.reload();
+  await expect(attachment).toBeVisible();
+  await page
+    .getByTestId('app-sidebar')
+    .getByRole('link', { name: 'New conversation', exact: true })
+    .click();
+  await expect(page).not.toHaveURL(first);
+  await expect(box).toHaveValue('');
+  await expect(attachment).toHaveCount(0);
+  await page.goto(first);
+  await expect(attachment).toBeVisible();
+  await expect(box).toHaveValue('');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
 test('archived sessions run only after explicit sending and stay archived', async ({
   page,
   corral,

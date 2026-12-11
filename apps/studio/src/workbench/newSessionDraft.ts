@@ -1,4 +1,5 @@
 import type { WorkSession } from '@corral/core';
+import { readComposerDraft } from './sessionDraft.ts';
 
 // The project's "new conversation" details (name, purpose, team, completion criteria),
 // remembered in this browser until a conversation starts with them.
@@ -52,10 +53,18 @@ export function latestEmptySession<T extends WorkSession>(sessions: readonly T[]
       !session.archivedAt &&
       !session.triage?.settled &&
       !session.meeting &&
-      !session.parentSessionId,
+      !session.parentSessionId &&
+      !hasDraft(session.sessionId),
   );
   return empty.reduce<T | null>(
     (latest, session) => (!latest || session.updatedAt > latest.updatedAt ? session : latest),
     null,
+  );
+}
+
+function hasDraft(sessionId: string) {
+  const draft = readComposerDraft(sessionId);
+  return Boolean(
+    draft.text || draft.attachments?.length || draft.images?.length || draft.references.length,
   );
 }

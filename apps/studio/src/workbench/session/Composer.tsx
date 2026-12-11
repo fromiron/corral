@@ -19,7 +19,7 @@ import {
   type WorkSession,
 } from '@corral/core';
 import { useCancelConfirmation } from '@corral/react';
-import type { AnswerAsRequest } from '@corral/react/components';
+import { type AnswerAsRequest, Button } from '@corral/react/components';
 import { Archive, CircleHelp, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
@@ -181,6 +181,7 @@ function SessionComposer({
   team,
   corrals,
   runs,
+  runsListed = true,
   active,
   onViewRun,
   revealRun,
@@ -203,6 +204,7 @@ function SessionComposer({
   team: CorralSummary | null;
   corrals: CorralSummary[];
   runs: RunSummary[];
+  runsListed?: boolean;
   active: RunSummary | null;
   /** Opens a run's record, at one of its executions when given. */
   onViewRun?: (runId: string, executionId?: string) => void;
@@ -448,6 +450,13 @@ function SessionComposer({
     ownActive: going,
     active: waitingOn,
   });
+  const joinTargetChanged = Boolean(
+    text.trim() && draft.joinRunId && draft.joinRunId !== going?.runId,
+  );
+  const confirmNewRequest = joinTargetChanged && (runsListed || ended);
+  const heldJoin = joinTargetChanged
+    ? tc(confirmNewRequest ? 'joinTargetChanged' : 'joinTargetChecking')
+    : null;
   useFileReference({ reference, input, text, write, setPicked, onReferenceUsed });
   const { references, chips, missingChips } = draft;
   // Whether a send of this intent can go now, and why not. Until the run's record is read the
@@ -530,6 +539,7 @@ function SessionComposer({
     const body = text.trim();
     const how = 'role' in pick ? forKey(pick.role) : forChoice(pick.choice);
     const explicitQueue = 'role' in pick ? pick.role === 'queue' : pick.choice === 'queue';
+    if (joinTargetChanged && (!confirmNewRequest || !explicitQueue)) return;
     const typedGoal =
       services.mode === 'server'
         ? parseGoalCommand(body, [...references, ...attachments, ...images])
@@ -766,14 +776,15 @@ function SessionComposer({
 
   const runNumber = (runId: string) => runs.findIndex((run) => run.runId === runId) + 1;
   const destination =
-    intent === 'steer'
+    heldJoin ??
+    (intent === 'steer'
       ? ownActive && !blocked
         ? tc('destination.steer', {
             number: runNumber(ownActive.runId),
             name: targetName(steerTarget),
           })
         : tc('destination.steerUnavailable', { name: targetName(steerTarget) })
-      : tc(`destination.${intent}`);
+      : tc(`destination.${intent}`));
   // What Send does now, said where it is pressed (#89); its name stays Send.
   // While no role can take an instruction, why is said on Send, not on the tool line.
   const sendMeaning =
@@ -1213,7 +1224,7 @@ function SessionComposer({
   };
   // The send target adapter: the join target, and what each key sends to it.
   const joinTarget: SendTarget = {
-    badge: (
+    badge: heldJoin ? null : (
       <TargetChip
         situation={situation}
         target={steerTarget || null}
@@ -1226,10 +1237,10 @@ function SessionComposer({
       />
     ),
     row: situation,
-    keys: sendKeys,
+    keys: heldJoin ? null : sendKeys,
     loading,
-    meaning: sendMeaning,
-    menu: (
+    meaning: heldJoin ?? sendMeaning,
+    menu: heldJoin ? null : (
       <SendMenu
         situation={situation}
         sendKey={prefs.sendKey}
@@ -1239,7 +1250,10 @@ function SessionComposer({
       />
     ),
     sendDisabled:
-      busy || pinning > 0 || !text.trim() || (unavailable && !valueCommand(text, slashCommands)),
+      busy ||
+      pinning > 0 ||
+      !text.trim() ||
+      ((joinTargetChanged || unavailable) && !valueCommand(text, slashCommands)),
     send: (role) => void send({ role }),
   };
   const compose = (
@@ -1298,6 +1312,23 @@ function SessionComposer({
               onRetry={() => void send(lastPick.current)}
               onReadOnly={() => void send(lastPick.current, true)}
             />
+          ) : null}
+          {confirmNewRequest ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
+              <p role="status" className="m-0 text-muted-foreground">
+                {tc('joinTargetChanged')}
+              </p>
+              <Button
+                variant="tertiary"
+                size="compact"
+                disabled={
+                  busy || Boolean(availableFor(forChoice('queue').intent, true).unavailable)
+                }
+                onClick={() => void send({ choice: 'queue' })}
+              >
+                {tc('sendJoinAsNew')}
+              </Button>
+            </div>
           ) : null}
           <ComposerNotices
             sessionId={session.sessionId}
@@ -1442,7 +1473,7 @@ function SessionComposer({
         <ComposerActivity
           sessionId={session.sessionId}
           ownActive={going}
-          target={going ? steerTarget || null : null}
+          target={going && !heldJoin ? steerTarget || null : null}
           targets={targets}
           onJoin={(id) => {
             chooseTarget(id);
