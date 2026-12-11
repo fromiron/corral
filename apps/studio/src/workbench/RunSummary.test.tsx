@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
+import { runTrace } from '@corral/react';
 import { linearCorral } from '@corral/testkit';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -8,6 +9,7 @@ import { IntlProvider } from 'use-intl';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { RunSummary } from './RunSummary.tsx';
+import { traceWorkPieces } from './TraceWaterfall.tsx';
 
 const RUN = 'run_summary';
 const START = Date.parse('2026-10-15T00:00:00.000Z');
@@ -470,3 +472,119 @@ it.each([true, false])(
     );
   },
 );
+
+const stateAt = (executionId: string, to: string, ms: number) =>
+  record('execution.state_changed', { executionId, to, activity: null }, ms);
+
+function sameRoleDelegations() {
+  return {
+    projection: projection({
+      status: 'running',
+      tasks: {
+        task_first: { label: 'Sources for part 1' },
+        task_second: { label: 'Sources for part 2' },
+      },
+    }),
+    events: [
+      created('parent', 'lead', 0),
+      stateAt('parent', 'active', 0),
+      stateAt('parent', 'waiting_children', 500),
+      created('first', 'writer', 600),
+      stateAt('first', 'active', 600),
+      created('second', 'writer', 750),
+      stateAt('second', 'active', 750),
+    ],
+  };
+}
+
+it('clips a long call to real activity on both sides of a parent wait', () => {
+  const history = [
+    created('helper', 'writer', 0),
+    stateAt('helper', 'active', 0),
+    record('tool.started', { executionId: 'helper', toolCallId: 'wait' }, 1000),
+    stateAt('helper', 'waiting_children', 1200),
+    stateAt('helper', 'active', 3500),
+    record('tool.finished', { executionId: 'helper', toolCallId: 'wait', error: null }, 4000),
+    record('execution.settled', { executionId: 'helper', outcome: 'succeeded' }, 5000),
+  ];
+  const row = runTrace(projection(), history)?.steps[0];
+  expect(row?.calls[0]?.durationMs).toBe(3000);
+  expect(row && traceWorkPieces(row).map(({ startMs, endMs }) => [startMs, endMs])).toEqual([
+    [1000, 1200],
+    [3500, 4000],
+  ]);
+});
+
+it('counts two working executions of the same role but not their waiting parent', () => {
+  const { container } = show(sameRoleDelegations());
+  expect(container.querySelector('.trace-active-counter')?.textContent).toBe('2 agents working');
+  expect(container.querySelector('[data-step-entry="parent"]')?.textContent).toContain(
+    'Waiting for children',
+  );
+  expect(container.querySelector('[data-step-entry="parent"]')?.textContent).not.toContain(
+    'Working',
+  );
+});
+
+it('keeps each distinct delegated task in a visible narrow label and selects that execution', () => {
+  const { step, onSelectExecution } = show(sameRoleDelegations());
+  for (const [id, title] of [
+    ['first', 'Sources for part 1'],
+    ['second', 'Sources for part 2'],
+  ] as const) {
+    const label = step(id)?.querySelector<HTMLButtonElement>('.trace-role-label');
+    expect(label?.querySelector('.trace-mobile-task')?.textContent).toBe(title);
+    act(() => label?.click());
+    expect(onSelectExecution).toHaveBeenLastCalledWith(id);
+  }
+});
+
+it('pins Now in the wide live view and can return from the full timeline to that camera', () => {
+  vi.useFakeTimers();
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(900);
+  try {
+    vi.setSystemTime(START + 3000);
+    const { container, render } = show(sameRoleDelegations());
+    const chart = container.querySelector('[data-trace-camera]');
+    const edge = () => container.querySelector<HTMLElement>('[data-trace-now]')?.style.left;
+    expect(chart?.getAttribute('data-trace-camera')).toBe('follow');
+    const first = edge();
+    expect(Number.parseFloat(first ?? '')).toBeCloseTo(96.5);
+    act(() => vi.advanceTimersByTime(15000));
+    expect(Number.parseFloat(edge() ?? '')).toBeCloseTo(Number.parseFloat(first ?? ''));
+    const button = (label: string) =>
+      container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    act(() => button(messages.RunSummary.showOverview)?.click());
+    expect(chart?.getAttribute('data-trace-camera')).toBe('overview');
+    act(() => button(messages.RunSummary.followLive)?.click());
+    expect(chart?.getAttribute('data-trace-camera')).toBe('follow');
+    render(projection({ status: 'succeeded' }));
+    expect(chart?.getAttribute('data-trace-camera')).toBe('overview');
+    expect(button(messages.RunSummary.showOverview)).toBeNull();
+  } finally {
+    width.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it('expands a call ledger without replacing waterfall rows and marks; both routes retain their selection', () => {
+  const { container, step, onSelectCall } = show();
+  const lead = step('lead');
+  const call = lead?.querySelector<HTMLButtonElement>('[data-call-kind="model"]');
+  const opener = container.querySelector<HTMLButtonElement>(
+    '[data-step-entry="lead"] [aria-expanded]',
+  );
+  expect(opener?.getAttribute('aria-expanded')).toBe('false');
+  act(() => opener?.click());
+  expect(step('lead')).toBe(lead);
+  expect(lead?.querySelector('[data-call-kind="model"]')).toBe(call);
+  act(() => call?.click());
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>(
+        '[data-step-entry="lead"] [data-trace-call="call_plan"] button',
+      )
+      ?.click(),
+  );
+  expect(onSelectCall.mock.calls.map(([item]) => item.callId)).toEqual(['call_plan', 'call_plan']);
+});
