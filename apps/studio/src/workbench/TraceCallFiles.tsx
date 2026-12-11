@@ -1,0 +1,34 @@
+import { useTranslations } from 'use-intl';
+import type { WorkspacesClient } from '../demo/workspaces-client.ts';
+import { useReading } from './reading.ts';
+import { attributedPaths, inspectionTarget } from './traceInspection.ts';
+
+export function TraceCallFiles({
+  workspaces,
+  sessionId,
+  runId,
+  toolCallId,
+}: {
+  workspaces: WorkspacesClient;
+  sessionId: string;
+  runId: string;
+  toolCallId: string;
+}) {
+  const t = useTranslations('ReviewScope');
+  const read = useReading(inspectionTarget(sessionId, runId, toolCallId), '', () =>
+    workspaces.changes(sessionId, { kind: 'call', runId, toolCallId }),
+  );
+  const paths = read.state === 'ready' ? attributedPaths(read.value) : [];
+  return paths.length ? (
+    <div className="grid min-w-0 gap-1" data-trace-confirmed-files>
+      <h3 className="text-caption font-medium text-muted-foreground">{t('confirmedFiles')}</h3>
+      <ul className="grid min-w-0 gap-0.5">
+        {paths.map((path) => (
+          <li key={path} className="wrap-anywhere font-mono text-caption">
+            {path}
+          </li>
+        ))}
+      </ul>
+    </div>
+  ) : null;
+}

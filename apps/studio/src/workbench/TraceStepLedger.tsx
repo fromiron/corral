@@ -5,6 +5,7 @@ import { Button, cn, focusRing } from '@corral/react/components';
 import { ChevronRight, CircleAlert } from '@corral/react/icons';
 import { type CSSProperties, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useTraceCallState } from './trace-call-text.ts';
 import { useSpanText } from './trace-clock.ts';
 import { traceRoleTones } from './trace-role.ts';
 
@@ -21,7 +22,7 @@ export function TraceStepLedger({
   projection: RunProjection;
   definition: CorralDefinition;
   selectedExecution: string | undefined;
-  selectedCall: string | null;
+  selectedCall: TraceCall | null;
   onSelectExecution: (id: string) => void;
   onSelectCall: ((call: TraceCall) => void) | undefined;
 }) {
@@ -29,6 +30,7 @@ export function TraceStepLedger({
   const run = useTranslations('Run');
   const state = useTranslations('Presence.state');
   const span = useSpanText();
+  const callState = useTraceCallState();
   const nameOf = useAgentName(definition);
   const ink = traceRoleTones(definition);
   const heading = useId();
@@ -39,6 +41,15 @@ export function TraceStepLedger({
     paused: 'waitPaused',
   } as const;
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const reveal =
+    selectedCall &&
+    JSON.stringify([selectedCall.executionId, selectedCall.kind, selectedCall.callId]);
+  const [lastReveal, setLastReveal] = useState<string | null>(null);
+  if (reveal !== lastReveal) {
+    setLastReveal(reveal);
+    if (selectedCall && expanded[selectedCall.executionId] !== true)
+      setExpanded({ ...expanded, [selectedCall.executionId]: true });
+  }
   return (
     <section aria-labelledby={heading} data-testid="trace-ledger" className="min-w-0">
       <h3 id={heading} className="trace-section-heading">
@@ -49,7 +60,9 @@ export function TraceStepLedger({
         {trace.steps.map((step) => {
           const name = nameOf(step.nodeId);
           const chosen = selectedExecution === step.executionId;
-          const open = expanded[step.executionId] ?? step.failedCalls > 0;
+          const open =
+            expanded[step.executionId] ??
+            (step.failedCalls > 0 || step.calls.some((call) => call.status === 'running'));
           const round = step.iterationId ? projection.iterations[step.iterationId]?.no : null;
           const failed = step.failedCalls > 0 || step.status === 'failed';
           const suffix = [
@@ -157,9 +170,21 @@ export function TraceStepLedger({
                 <ul
                   aria-label={t('expandCalls', { count: step.calls.length, name })}
                   className="trace-call-list"
+                  onFocusCapture={() => {
+                    // A completion must not collapse a call while its row owns keyboard focus.
+                    setExpanded((current) =>
+                      current[step.executionId] === true
+                        ? current
+                        : { ...current, [step.executionId]: true },
+                    );
+                  }}
                 >
                   {step.calls.map((call) => (
-                    <li key={call.callId} data-trace-call={call.callId}>
+                    <li
+                      key={`${call.kind}:${call.callId}`}
+                      data-trace-call={call.callId}
+                      data-call-status={call.status}
+                    >
                       <button
                         type="button"
                         className={cn(
@@ -168,13 +193,20 @@ export function TraceStepLedger({
                           call.failed && 'text-danger',
                         )}
                         onClick={() => onSelectCall(call)}
-                        aria-pressed={selectedCall === call.callId}
+                        aria-pressed={selectedCall === call}
                       >
                         <span className="truncate">
                           {call.kind === 'tool' ? (call.name ?? t('toolCall')) : t('modelRequest')}
                         </span>
                         <span className="ml-auto shrink-0 text-caption tabular-nums">
-                          {span(call.durationMs)}
+                          {[
+                            call.status !== 'succeeded' || call.durationMs === null
+                              ? callState(call.status)
+                              : null,
+                            call.durationMs === null ? null : span(call.durationMs),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </span>
                       </button>
                     </li>

@@ -7062,6 +7062,8 @@
     "partialKind": "{count, plural, other {부분 결과}}"
   },
   "RunMonitor": {
+    "traceView": "트레이스",
+    "structureView": "구조",
     "backToWork": "작업으로 돌아가기",
     "runInfo": "실행 정보",
     "steer": "지시하기",
@@ -9023,6 +9025,10 @@
     }
   },
   "ReviewScope": {
+    "backToTrace": "Trace로 돌아가기",
+    "backToComparison": "비교로 돌아가기",
+    "confirmedFiles": "확인된 파일 변경",
+    "reviewCallChanges": "호출 변경 검토",
     "conversation": "대화",
     "call": "호출",
     "git": "Git",
@@ -9092,6 +9098,8 @@
     "usageDetails": "실행 정보에서 보기",
     "openTrace": "트레이스 열기",
     "call": {
+      "position": "실행 내 위치",
+      "outcomeUnknown": "결과 미확인",
       "progressMessages": "진행 안내",
       "started": "시작",
       "duration": "걸린 시간",

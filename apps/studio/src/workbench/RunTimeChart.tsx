@@ -49,6 +49,7 @@ interface TimeChartProps {
   selected: string | undefined;
   onSelect: (executionId: string) => void;
   replayAt?: number;
+  group?: 'agents' | 'tasks';
 }
 
 /** The run's observed time, by agent (swimlanes of executions) or by task (actual intervals). */
@@ -57,6 +58,19 @@ export function RunTimeChart(props: TimeChartProps) {
   const [view, setView] = useState('agents');
   const nameOf = useAgentName(props.definition);
   const titles = useMemo(() => timelineTaskTitles(props.events, nameOf), [props.events, nameOf]);
+  if (props.group === 'agents') return <AgentTimeline {...props} titles={titles} />;
+  if (props.group === 'tasks')
+    return (
+      <RunTaskTimeline
+        events={props.events}
+        projection={props.projection}
+        replayAt={props.replayAt}
+        nameOf={nameOf}
+        titles={titles}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      />
+    );
   return (
     <Tabs value={view} onValueChange={setView}>
       <div className="px-3 pt-3">
@@ -72,6 +86,7 @@ export function RunTimeChart(props: TimeChartProps) {
         <RunTaskTimeline
           events={props.events}
           projection={props.projection}
+          replayAt={props.replayAt}
           nameOf={nameOf}
           titles={titles}
           selected={props.selected}

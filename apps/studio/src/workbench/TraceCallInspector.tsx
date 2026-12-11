@@ -1,6 +1,6 @@
 import type { CorralDefinition, RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
-import { runTrace, type TraceCall, useAgentName } from '@corral/react';
+import { type RunTrace, type TraceCall, useAgentName } from '@corral/react';
 import {
   Accordion,
   AccordionContent,
@@ -9,34 +9,23 @@ import {
   Button,
   cn,
 } from '@corral/react/components';
-import { Ban, Check, CircleAlert } from '@corral/react/icons';
+import { Ban, Check, CircleAlert, CircleHelp, Clock3 } from '@corral/react/icons';
 import { type ReactNode, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import { traceRoleTones } from './trace-role.ts';
 
 interface EvidenceAction {
   name: string;
-  open: () => void;
+  open: (trigger: HTMLButtonElement) => void;
+  anchor?: (button: HTMLButtonElement | null) => void;
+  files?: ReactNode;
 }
 interface CallOutput {
   readable: boolean;
   text?: string;
   open: () => void;
-}
-
-export function traceCallVisibleAt(call: TraceCall, events: readonly RunEvent[]) {
-  return events.some(
-    (event) =>
-      (call.kind === 'model' &&
-        event.type === 'model.finished' &&
-        event.payload.modelCallId === call.callId &&
-        event.payload.executionId === call.executionId) ||
-      (call.kind === 'tool' &&
-        event.type === 'tool.finished' &&
-        event.payload.toolCallId === call.callId &&
-        event.payload.executionId === call.executionId),
-  );
 }
 
 export function traceOutputRef(projection: RunProjection | null, call: TraceCall | null) {
@@ -85,6 +74,8 @@ function Fact({ name, value }: { name: string; value: ReactNode }) {
 
 export function TraceCallInspector({
   call,
+  trace,
+  onSteer,
   projection,
   events,
   definition,
@@ -96,6 +87,8 @@ export function TraceCallInspector({
   changes,
 }: {
   call: TraceCall;
+  trace: RunTrace | null;
+  onSteer?: (() => void) | undefined;
   projection: RunProjection;
   events: readonly RunEvent[];
   definition: CorralDefinition;
@@ -107,17 +100,17 @@ export function TraceCallInspector({
   changes: EvidenceAction | null;
 }) {
   const t = useTranslations('RunSummary');
+  const m = useTranslations('RunMonitor');
   const artifact = useTranslations('Artifact');
   const outputLink = useTranslations('Composer.workPlace');
   const tools = useTranslations('Transcript.tools');
-  const presence = useTranslations('Presence.state');
+  const callState = useTraceCallState();
   const nameOf = useAgentName(definition);
   const spanText = useSpanText();
   const format = useFormatter();
   const execution = projection.executions[call.executionId];
   const colorOf = useMemo(() => traceRoleTones(definition), [definition]);
   const color = execution ? colorOf(execution.nodeId) : undefined;
-  const trace = useMemo(() => runTrace(projection, events), [projection, events]);
   const nodeName = execution ? nameOf(execution.nodeId) : null;
   const task = execution ? projection.tasks[execution.taskId]?.label : null;
   const args =
@@ -130,7 +123,6 @@ export function TraceCallInspector({
         )?.payload.validatedArgs
       : undefined;
   const model = call.kind === 'model' ? projection.modelCalls[call.callId] : undefined;
-  const tool = call.kind === 'tool' ? projection.toolCalls[call.callId] : undefined;
   const reported =
     model?.executionId === call.executionId && model.certainty === 'reported' ? model.usage : null;
   const showTokens = (value: number | null | undefined) =>
@@ -138,21 +130,20 @@ export function TraceCallInspector({
   const end = trace?.endMs ?? 0;
   const started = positionTime(call.startMs);
   const finished = positionTime(call.endMs);
-  const status =
-    tool?.executionId === call.executionId &&
-    tool.effectId &&
-    projection.effects[tool.effectId]?.outcome === 'cancelled'
-      ? 'cancelled'
-      : model?.executionId === call.executionId && model.interrupted
-        ? 'interrupted'
-        : call.failed
-          ? 'failed'
-          : 'succeeded';
-  const StatusIcon = status === 'failed' ? CircleAlert : status === 'succeeded' ? Check : Ban;
+  const status = call.status;
+  const StatusIcon = {
+    succeeded: Check,
+    interrupted: Ban,
+    cancelled: Ban,
+    failed: CircleAlert,
+    running: Clock3,
+    unknown: CircleHelp,
+  }[status];
   return (
     <section
       data-testid="trace-call"
       data-trace-call-detail={call.callId}
+      data-call-status={status}
       className="grid min-w-0 gap-4"
     >
       <div className="grid min-w-0 gap-1">
@@ -172,7 +163,7 @@ export function TraceCallInspector({
             )}
           >
             <StatusIcon className="size-3" aria-hidden="true" />
-            {presence(status)}
+            {callState(status)}
           </span>
         </div>
         {task && task !== nodeName ? (
@@ -181,15 +172,26 @@ export function TraceCallInspector({
       </div>
       {failure}
       <dl className="grid grid-cols-2 gap-3">
-        <Fact name={t('call.duration')} value={spanText(call.durationMs)} />
+        <Fact
+          name={t('call.duration')}
+          value={
+            call.durationMs === null
+              ? status === 'running'
+                ? callState(status)
+                : t('notRecorded')
+              : spanText(call.durationMs)
+          }
+        />
         <Fact name={t('call.started')} value={started} />
       </dl>
       {trace && end > 0 && trace.steps.some((step) => step.executionId === call.executionId) ? (
         <figure data-trace-position className="grid gap-2">
           <figcaption className="flex justify-between gap-2 text-caption text-muted-foreground">
-            <span>{t('axis')}</span>
+            <span>{t('call.position')}</span>
             <span className="tabular-nums">
-              {started === finished ? started : `${started} – ${finished}`}
+              {call.durationMs === null || started === finished
+                ? started
+                : `${started} – ${finished}`}
             </span>
           </figcaption>
           <div aria-hidden="true" className="max-h-36 space-y-1.5 overflow-y-auto px-px py-1">
@@ -240,9 +242,17 @@ export function TraceCallInspector({
         </section>
       ) : null}
       {changes ? (
-        <Button variant="secondary" className="justify-self-start" onClick={changes.open}>
-          {changes.name}
-        </Button>
+        <div className="grid min-w-0 gap-1.5">
+          {changes.files}
+          <Button
+            ref={changes.anchor}
+            variant="tertiary"
+            className="justify-self-start"
+            onClick={(event) => changes.open(event.currentTarget)}
+          >
+            {changes.name}
+          </Button>
+        </div>
       ) : null}
       {progressText ? (
         <Accordion data-trace-progress className="min-w-0" collapsible>
@@ -272,6 +282,11 @@ export function TraceCallInspector({
         </section>
       ) : null}
       <div className="flex flex-wrap gap-2">
+        {onSteer ? (
+          <Button variant="primary" onClick={onSteer}>
+            {m('steer')}
+          </Button>
+        ) : null}
         <Button variant="secondary" onClick={onOpenExecution}>
           {t('call.openExecution')}
         </Button>

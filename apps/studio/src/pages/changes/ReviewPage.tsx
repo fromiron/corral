@@ -35,6 +35,7 @@ import {
 } from '../../workbench/GitHistoryBrowser.tsx';
 import { HunkActions } from '../../workbench/HunkActions.tsx';
 import type { HunkNavigation } from '../../workbench/HunkNavigator.tsx';
+import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { OtherRunMenu, otherRuns, useRunName } from '../../workbench/OtherRunMenu.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
@@ -42,6 +43,7 @@ import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
 import { reveal, reviewMoveFor, stepIndex } from '../../workbench/reviewNavigation.ts';
 import { isAbsent } from '../../workbench/runResult.ts';
+import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
 import { useBinding } from '../FilesViews.tsx';
@@ -491,6 +493,12 @@ export function ReviewContent({
   ];
   const range = (
     <>
+      {search.scope === 'call' && search.runId && search.toolCallId ? (
+        <InspectionReturn
+          target={inspectionTarget('call', session.sessionId, search.runId, search.toolCallId)}
+          to="trace"
+        />
+      ) : null}
       <Select
         variant="chip"
         label={t('scope')}

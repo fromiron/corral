@@ -113,6 +113,7 @@ export interface ModelCallView {
   progressRef?: string;
   /** Cut by an interrupt: the response is interrupted output, not an answer. */
   interrupted?: true;
+  failed?: true;
 }
 
 export interface ArtifactVersionView {
@@ -648,6 +649,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
         responseRef: event.payload.responseRef,
         ...(event.payload.progressRef ? { progressRef: event.payload.progressRef } : {}),
         ...(event.payload.interrupted ? { interrupted: true as const } : {}),
+        ...(event.payload.failed ? { failed: true as const } : {}),
       });
     }
     case 'model.usage_reconciled': {

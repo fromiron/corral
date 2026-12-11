@@ -17,6 +17,12 @@ export interface RunWorkspaceView {
   testId?: string;
 }
 
+export interface RunViewGroup {
+  id: string;
+  label: string;
+  views: readonly string[];
+}
+
 /**
  * Primary workspace views mount when visible, then retain their scroll and graph state.
  * A document read in the workspace (`reading`) sits under the view row in the place of the
@@ -31,12 +37,14 @@ export function RunViews({
   view,
   onViewChange,
   cover,
+  groups,
 }: {
   runId?: string;
   cover?: { row: ReactNode; body: ReactNode } | undefined;
   view?: string | undefined;
   onViewChange?: (id: string) => void;
   views: RunWorkspaceView[];
+  groups?: readonly RunViewGroup[] | undefined;
   visible: boolean;
   /** At the row's end, after the views: the run's own details (Run info). */
   trailing?: ReactNode;
@@ -51,7 +59,43 @@ export function RunViews({
 }) {
   const t = useTranslations('RunMonitor');
   const [own, setOwn] = useState(() => views[0]?.id ?? '');
-  const selected = views.some((item) => item.id === view) && view ? view : own;
+  const selected =
+    views.find((item) => item.id === view)?.id ??
+    views.find((item) => item.id === own)?.id ??
+    views[0]?.id ??
+    '';
+  const [lastInGroup, setLastInGroup] = useState<Record<string, string>>({});
+  const assigned = new Set(groups?.flatMap((group) => group.views));
+  const primary = [
+    ...(groups ?? []).flatMap(({ id, label, views: ids }) => {
+      const children = ids.flatMap((leaf) => views.filter((item) => item.id === leaf));
+      return children.length ? [{ id, label, children, grouped: true }] : [];
+    }),
+    ...views
+      .filter((item) => !assigned.has(item.id))
+      .map((item) => ({
+        ...item,
+        children: [item],
+        grouped: false,
+      })),
+  ];
+  const groupFor = (leaf: string) =>
+    primary.find((item) => item.children.some((child) => child.id === leaf));
+  const selectedGroup = groupFor(selected);
+  const chooseChild = (group: (typeof primary)[number]) =>
+    group.children.find((child) => child.id === lastInGroup[group.id])?.id ??
+    group.children[0]?.id ??
+    '';
+  const selectedGroupId = selectedGroup?.id;
+  const rememberGroupId = selectedGroup?.grouped ? selectedGroupId : undefined;
+  useLayoutEffect(() => {
+    if (rememberGroupId)
+      setLastInGroup((previous) =>
+        previous[rememberGroupId] === selected
+          ? previous
+          : { ...previous, [rememberGroupId]: selected },
+      );
+  }, [rememberGroupId, selected]);
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
   const viewport = useRef<HTMLDivElement>(null);
   const readingView = reading?.view ?? null;
@@ -84,10 +128,28 @@ export function RunViews({
       forget();
     };
   }, [runId, visible, readingView, selected]);
+  const activePrimary = readingView !== null ? groupFor(readingView)?.id : selectedGroupId;
+  const choosePrimary = (id: string) => {
+    const group = primary.find((item) => item.id === id);
+    if (group) choose(chooseChild(group));
+  };
+  const leafPanel = (leaf: RunWorkspaceView) => (
+    <TabPanel
+      key={leaf.id}
+      ref={leaf.id === selected ? viewport : undefined}
+      value={leaf.id}
+      keepMounted
+      className="min-h-0 flex-1 overflow-auto"
+      data-run-workspace-view={leaf.id}
+      {...(readingView !== null || cover ? { hidden: true } : {})}
+    >
+      {visited.has(leaf.id) ? leaf.render() : null}
+    </TabPanel>
+  );
   return (
     <Tabs
-      value={readingView ?? selected}
-      onValueChange={(value) => choose(String(value))}
+      value={activePrimary ?? selected}
+      onValueChange={(value) => choosePrimary(String(value))}
       className="flex h-full min-h-0 flex-col"
     >
       {cover ? (
@@ -104,7 +166,7 @@ export function RunViews({
         className="@container/run-views flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2 py-2 sm:px-4"
       >
         <TabsList aria-label={t('views')} className={tabStripList}>
-          {views.map((view) => (
+          {primary.map((view) => (
             <TabItem
               key={view.id}
               value={view.id}
@@ -112,8 +174,10 @@ export function RunViews({
               className={`${tabStripItem} @max-[25rem]/run-views:px-1`}
               // The view shown as chosen while reading is not a change of value; it still
               // leaves the document.
-              {...(view.id === readingView ? { onClick: () => choose(view.id) } : {})}
-              {...(view.testId ? { 'data-testid': view.testId } : {})}
+              {...(readingView !== null && view.id === activePrimary
+                ? { onClick: () => choosePrimary(view.id) }
+                : {})}
+              {...('testId' in view && view.testId ? { 'data-testid': view.testId } : {})}
             />
           ))}
         </TabsList>
@@ -121,20 +185,41 @@ export function RunViews({
           <div className="ml-auto flex shrink-0 items-center">{trailing}</div>
         ) : null}
       </div>
-      {views.map((view) => (
-        <TabPanel
-          key={view.id}
-          ref={view.id === selected ? viewport : undefined}
-          value={view.id}
-          keepMounted
-          className="min-h-0 flex-1 overflow-auto"
-          data-run-workspace-view={view.id}
-          // Spread only while reading: the panel's own prop replaces the tabs' visibility.
-          {...(readingView !== null || cover ? { hidden: true } : {})}
-        >
-          {visited.has(view.id) ? view.render() : null}
-        </TabPanel>
-      ))}
+      {primary.map((group) =>
+        group.grouped ? (
+          <TabPanel
+            key={group.id}
+            value={group.id}
+            keepMounted
+            className="min-h-0 flex-1"
+            {...(readingView !== null || cover ? { hidden: true } : {})}
+          >
+            <Tabs
+              size="compact"
+              value={group.id === selectedGroupId ? selected : chooseChild(group)}
+              onValueChange={(value) => choose(String(value))}
+              className="flex h-full min-h-0 flex-col"
+            >
+              <div className="shrink-0 px-2 pt-1 sm:px-4">
+                <TabsList aria-label={group.label} className={`${tabStripList} bg-transparent`}>
+                  {group.children.map((child) => (
+                    <TabItem
+                      key={child.id}
+                      value={child.id}
+                      label={child.label}
+                      className={tabStripItem}
+                      {...(child.testId ? { 'data-testid': child.testId } : {})}
+                    />
+                  ))}
+                </TabsList>
+              </div>
+              {group.children.map(leafPanel)}
+            </Tabs>
+          </TabPanel>
+        ) : (
+          group.children.map(leafPanel)
+        ),
+      )}
       {cover ? (
         <div
           data-run-snapshot=""

@@ -13515,6 +13515,10 @@
             "interrupted": {
               "type": "boolean",
               "const": true
+            },
+            "failed": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

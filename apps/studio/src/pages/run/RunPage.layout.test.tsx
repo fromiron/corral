@@ -3879,7 +3879,7 @@ describe('a run tab beside the conversation and over it', () => {
         ?.click(),
     );
 
-  it('is a snapshot beside the conversation and a trace over it: Summary until a view is chosen, then that view', async () => {
+  it('is a snapshot beside the conversation and a trace over it: Trace Overview until a view is chosen, then that view', async () => {
     const onOpenTrace = vi.fn();
     const { container, setOperable, setTrace } = await mount(
       'inline_team',
@@ -3903,15 +3903,25 @@ describe('a run tab beside the conversation and over it', () => {
     await setTrace(true);
     expect(snapshot()).toBeNull();
     expect(viewRow(container)?.hidden).toBe(false);
-    expect(selectedView(container)).toContain('Summary');
-    await chooseView(container, 'Graph');
+    expect(selectedView(container)).toContain('Trace');
+    expect(
+      container.querySelector('[aria-label="Trace"] [aria-selected="true"]')?.textContent,
+    ).toContain('Overview');
+    await chooseView(container, 'Structure');
+    const graph = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[aria-label="Structure"] [role=tab]'),
+    ).find((tab) => tab.textContent?.includes('Graph'));
+    await act(async () => graph?.click());
     await setTrace(false);
     await setOperable(true);
     expect(viewRow(container)?.hidden).toBe(true);
     expect(snapshot()).not.toBeNull();
     await setOperable(false);
     await setTrace(true);
-    expect(selectedView(container)).toContain('Graph');
+    expect(selectedView(container)).toContain('Structure');
+    expect(
+      container.querySelector('[aria-label="Structure"] [aria-selected="true"]')?.textContent,
+    ).toContain('Graph');
   });
 
   it('opens the existing comparison for the traced run and a selected finished run', async () => {

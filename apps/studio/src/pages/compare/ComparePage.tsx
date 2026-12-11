@@ -28,6 +28,13 @@ import { attemptMemberModel } from '../../workbench/attemptMemberModel.ts';
 import { DefinitionProposals } from '../../workbench/HarnessActions.tsx';
 import { changedInstructions, parentRunOf } from '../../workbench/harnessProposal.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
+import {
+  comparedView,
+  inspectionLinkState,
+  inspectionTarget,
+  rememberInspection,
+  restoreInspection,
+} from '../../workbench/traceInspection.ts';
 import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
 
 import { type ComparedRead, watchComparedRun } from './watchComparedRun.ts';
@@ -112,6 +119,12 @@ export function ComparePage() {
     ? group.members.flatMap(({ runId }) => runId ?? [])
     : comparisonRunIds(search.runs);
   const asked = ids.join(',');
+  const [preferences, setPreferences] = useState(() => ({
+    for: asked,
+    view: comparedView() ?? { picked: [], diff: false },
+  }));
+  if (preferences.for !== asked)
+    setPreferences({ for: asked, view: comparedView() ?? { picked: [], diff: false } });
   const ts = useTranslations('ReviewScope');
   const ta = useTranslations('Attempts');
   const { transport, repository, workspaces } = useServices();
@@ -314,6 +327,8 @@ export function ComparePage() {
             </div>
           ) : null}
           <RunComparison
+            view={preferences.view}
+            onViewChange={(view) => setPreferences({ for: asked, view })}
             members={group?.members.map((member) => {
               const model = attemptMemberModel(member, profiles);
               return {
@@ -337,15 +352,39 @@ export function ComparePage() {
                 />
               ) : undefined;
             }}
-            nameAs={(run, name) => (
-              <Link
-                to="/runs/$runId"
-                params={{ runId: run.projection.runId }}
-                className="underline"
-              >
-                {name}
-              </Link>
-            )}
+            nameAs={(run, name) => {
+              const sessionId = sessionOf(run);
+              const runId = run.projection.runId;
+              if (!sessionId)
+                return (
+                  <Link to="/runs/$runId" params={{ runId }} className="underline">
+                    {name}
+                  </Link>
+                );
+              const target = inspectionTarget('trace', sessionId, runId);
+              return (
+                <Link
+                  to="/sessions/$sessionId"
+                  params={{ sessionId }}
+                  search={{ panel: 'run', run: runId, trace: true }}
+                  state={inspectionLinkState}
+                  className="underline"
+                  ref={(el) => restoreInspection(target, el)}
+                  onClick={(event) => {
+                    if (
+                      event.button === 0 &&
+                      !event.ctrlKey &&
+                      !event.metaKey &&
+                      !event.shiftKey &&
+                      !event.altKey
+                    )
+                      rememberInspection(target, target, event.currentTarget, preferences.view);
+                  }}
+                >
+                  {name}
+                </Link>
+              );
+            }}
             changesAction={(run) => {
               const sessionId = sessionOf(run);
               return sessionId ? (

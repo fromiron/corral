@@ -52,7 +52,7 @@ function modelDispatches(trace: RunTrace | null) {
   if (trace)
     for (const step of trace.steps)
       for (const call of step.calls)
-        if (call.kind === 'model')
+        if (call.kind === 'model' && call.durationMs !== null)
           dispatches.set(call.callId, {
             executionId: call.executionId,
             start: trace.originMs + call.startMs,

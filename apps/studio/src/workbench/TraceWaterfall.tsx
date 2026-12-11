@@ -12,6 +12,7 @@ import { GitBranch, Maximize2, Pause, Play, ScanEye } from '@corral/react/icons'
 import { type CSSProperties, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
+import { useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import { traceRoleTones } from './trace-role.ts';
 
@@ -41,13 +42,19 @@ function geometry(from: number, to: number, frame: Frame) {
 }
 
 export function traceWorkPieces(step: TraceStep) {
-  const blocks: { startMs: number; endMs: number; call: TraceCall }[] = [];
+  const blocks: { startMs: number; endMs: number; liveEdge: boolean; call: TraceCall }[] = [];
+  const last = step.spans.at(-1);
   for (const span of step.spans) {
     for (const call of step.calls) {
       const startMs = Math.max(call.startMs, span.startMs);
       const endMs = Math.min(call.endMs, span.endMs);
-      if (endMs <= startMs) continue;
-      blocks.push({ startMs, endMs, call });
+      if (endMs < startMs || (endMs === startMs && call.endMs !== call.startMs)) continue;
+      const liveEdge =
+        call.status === 'running' &&
+        span === last &&
+        !step.finished &&
+        step.status !== 'waiting_children';
+      blocks.push({ startMs, endMs, liveEdge, call });
     }
   }
   return blocks.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
@@ -87,7 +94,7 @@ export function TraceWaterfall({
   definition: CorralDefinition;
   replayAt: number | undefined;
   selectedExecution: string | undefined;
-  selectedCall: string | null;
+  selectedCall: TraceCall | null;
   onSelectExecution: (id: string) => void;
   onSelectCall: ((call: TraceCall) => void) | undefined;
   actions: ReactNode;
@@ -98,6 +105,7 @@ export function TraceWaterfall({
   const run = useTranslations('Run');
   const nameOf = useAgentName(definition);
   const spanText = useSpanText();
+  const callState = useTraceCallState();
   const headingId = useId();
   const { wide, width: plotWidth, ref } = useWidePlot();
   const reduced = useTraceReducedMotion();
@@ -284,10 +292,11 @@ export function TraceWaterfall({
                 const text = labelFor(a.call);
                 const visibleMs = Math.max(
                   0,
-                  Math.min(frame.start + frame.extent, a.endMs) - Math.max(frame.start, a.startMs),
+                  Math.min(frame.start + frame.extent, a.liveEdge ? horizon : a.endMs) -
+                    Math.max(frame.start, a.startMs),
                 );
                 if (text !== lastCaption && (visibleMs / frame.extent) * plotWidth >= 66) {
-                  shownLabels.add(`${a.call.callId}:${a.startMs}`);
+                  shownLabels.add(`${a.call.kind}:${a.call.callId}:${a.startMs}`);
                   lastCaption = text;
                 }
               }
@@ -354,7 +363,9 @@ export function TraceWaterfall({
                           : s.endMs;
                       const geo = geometry(s.startMs, to, frame);
                       if (!geo) return null;
-                      const hasCall = actual.some((a) => a.startMs < to && a.endMs > s.startMs);
+                      const hasCall = actual.some(
+                        (a) => a.startMs <= to && (a.liveEdge ? horizon : a.endMs) >= s.startMs,
+                      );
                       return (
                         <button
                           key={s.startMs}
@@ -377,28 +388,44 @@ export function TraceWaterfall({
                         </button>
                       );
                     })}
-                    {actual.map(({ startMs, endMs, call }) => {
-                      const geo = geometry(startMs, endMs, frame);
+                    {actual.map(({ startMs, endMs, liveEdge, call }) => {
+                      const geo = geometry(startMs, liveEdge ? horizon : endMs, frame);
                       if (!geo) return null;
                       const callName =
                         call.kind === 'tool' ? (call.name ?? t('toolCall')) : t('modelRequest');
                       const caption = labelFor(call);
+                      const callLabel = [
+                        description,
+                        callName,
+                        callState(call.status),
+                        call.durationMs === null ? null : spanText(call.durationMs),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ');
                       return (
                         <button
-                          key={`${call.callId}:${startMs}`}
+                          key={`${call.kind}:${call.callId}:${startMs}`}
                           data-call-kind={call.kind}
                           className={cn('trace-call-block', focusRing)}
                           type="button"
-                          style={geo}
-                          title={`${description} · ${callName} · ${spanText(call.durationMs)}`}
+                          style={
+                            liveEdge
+                              ? {
+                                  left: geo.left,
+                                  right: `${100 - Math.min(100, pct(horizon, frame))}%`,
+                                }
+                              : geo
+                          }
+                          title={callLabel}
+                          data-call-status={call.status}
                           data-failed={call.failed || undefined}
-                          aria-label={`${description} · ${callName} · ${spanText(call.durationMs)}`}
-                          aria-pressed={selectedCall === call.callId}
+                          aria-label={callLabel}
+                          aria-pressed={selectedCall === call}
                           onClick={() =>
                             onSelectCall ? onSelectCall(call) : onSelectExecution(step.executionId)
                           }
                         >
-                          {shownLabels.has(`${call.callId}:${startMs}`) ? (
+                          {shownLabels.has(`${call.kind}:${call.callId}:${startMs}`) ? (
                             <span className="trace-piece-caption">{caption}</span>
                           ) : null}
                         </button>

@@ -26,8 +26,16 @@ const changed = (executionId: string, to: ExecutionStatus, ms: number) =>
 const settled = (executionId: string, outcome: ExecutionStatus, ms: number) =>
   record('execution.settled', { executionId, outcome }, ms);
 const tool = (executionId: string, toolCallId: string, from: number, to: number | null) => [
-  record('tool.started', { executionId, toolCallId }, from),
-  ...(to === null ? [] : [record('tool.finished', { executionId, toolCallId }, to)]),
+  record('tool.started', { executionId, toolCallId, effectId: `eff_${toolCallId}` }, from),
+  ...(to === null
+    ? []
+    : [
+        record(
+          'tool.finished',
+          { executionId, toolCallId, error: toolCallId === 'tool_bash' ? 'tool_failed' : null },
+          to,
+        ),
+      ]),
 ];
 const model = (executionId: string, modelCallId: string, from: number, to: number) => [
   record(
@@ -36,7 +44,7 @@ const model = (executionId: string, modelCallId: string, from: number, to: numbe
     from,
   ),
   record('effect.dispatch_observed', { effectId: `eff_${modelCallId}` }, from),
-  record('model.finished', { executionId, modelCallId }, to),
+  record('model.finished', { executionId, modelCallId, responseRef: 'answer' }, to),
 ];
 
 type Projection = Parameters<typeof runTrace>[0] & Parameters<typeof contextByAgent>[0];
@@ -131,7 +139,7 @@ describe('runTrace', () => {
     ]);
   });
 
-  it('draws only calls whose start and end were both recorded, naming tools and marking failures', () => {
+  it('draws observed calls, marking a final duration only when both call boundaries exist', () => {
     const [lead, , early] = runTrace(state, events)?.steps ?? [];
     expect(lead?.calls.map((call) => [call.kind, call.name, call.startMs, call.endMs])).toEqual([
       ['model', null, 100, 900],
@@ -142,6 +150,7 @@ describe('runTrace', () => {
     ).toEqual([
       ['tool_read', 'read', 300, false],
       ['tool_bash', 'bash', 1000, true],
+      ['tool_open', 'bash', null, false],
     ]);
     expect(early?.failedCalls).toBe(1);
   });
@@ -155,21 +164,109 @@ describe('runTrace', () => {
   });
 
   it('does not count a tool call cancelled with its run as a failure', () => {
-    const cancelled = projection({
-      ...state,
-      toolCalls: {
-        ...state.toolCalls,
-        tool_bash: {
-          toolCallId: 'tool_bash',
-          executionId: 'early',
-          name: 'bash',
-          phase: 'failed',
-          effectId: 'eff_bash',
-        },
-      },
-      effects: { eff_bash: { outcome: 'cancelled' } },
+    const cancelled = [
+      ...events,
+      record('effect.settled', { effectId: 'eff_tool_bash', outcome: 'cancelled' }, 5000),
+    ];
+    const step = runTrace(state, cancelled)?.steps[2];
+    expect(step?.failedCalls).toBe(0);
+    expect(step?.calls[1]?.status).toBe('cancelled');
+  });
+
+  it('does not invent a start, finish, cross-execution result or model outcome', () => {
+    const base = [
+      created('lead', 'assistant', 0),
+      changed('lead', 'active', 5),
+      record(
+        'effect.admitted',
+        { effectId: 'model', scope: 'lead', kind: 'model_request', modelCallId: 'shared' },
+        10,
+      ),
+    ];
+    const dispatched = [...base, record('effect.dispatch_observed', { effectId: 'model' }, 30)];
+    const started = [...dispatched, ...tool('lead', 'shared', 40, null)];
+    const calls = (log: RunEvent[]) => runTrace(state, log)?.steps[0]?.calls;
+    expect(calls(base)).toEqual([]);
+    expect(calls(dispatched)?.[0]).toMatchObject({
+      status: 'running',
+      durationMs: null,
+      startMs: 30,
+      endMs: 30,
     });
-    expect(runTrace(cancelled, events)?.steps[2]?.failedCalls).toBe(0);
+    expect(
+      calls([
+        ...started,
+        record(
+          'model.finished',
+          { executionId: 'other', modelCallId: 'shared', responseRef: 'wrong' },
+          60,
+        ),
+      ])?.[0]?.status,
+    ).toBe('running');
+    expect(
+      calls([
+        ...started,
+        record(
+          'model.finished',
+          { executionId: 'lead', modelCallId: 'shared', responseRef: null, failed: true },
+          60,
+        ),
+        record(
+          'tool.finished',
+          { executionId: 'lead', toolCallId: 'shared', error: 'input_cancelled' },
+          70,
+        ),
+      ])?.map((c) => [c.status, c.durationMs]),
+    ).toEqual([
+      ['failed', 30],
+      ['cancelled', 30],
+    ]);
+    expect(
+      calls([
+        ...dispatched,
+        record(
+          'model.finished',
+          { executionId: 'lead', modelCallId: 'shared', responseRef: null, interrupted: true },
+          80,
+        ),
+      ])?.[0]?.status,
+    ).toBe('interrupted');
+    expect(
+      calls([
+        ...dispatched,
+        record(
+          'model.finished',
+          { executionId: 'lead', modelCallId: 'shared', responseRef: null },
+          80,
+        ),
+        record('effect.settled', { effectId: 'model', outcome: 'succeeded' }, 81),
+      ])?.[0]?.status,
+    ).toBe('unknown');
+    expect(
+      calls([
+        ...dispatched,
+        record('effect.settled', { effectId: 'model', outcome: 'failed' }, 70),
+      ])?.[0],
+    ).toMatchObject({ status: 'failed', durationMs: null });
+    expect(
+      calls([
+        ...started,
+        record(
+          'tool.finished',
+          { executionId: 'lead', toolCallId: 'shared', error: 'termination_unconfirmed' },
+          71,
+        ),
+        record('effect.settled', { effectId: 'eff_shared', outcome: 'unknown' }, 72),
+      ])?.find((call) => call.kind === 'tool')?.status,
+    ).toBe('unknown');
+    expect(calls([...dispatched, record('run.interrupted', {}, 80)])?.[0]).toMatchObject({
+      status: 'unknown',
+      durationMs: null,
+    });
+    expect(calls([...dispatched, settled('lead', 'succeeded', 80)])?.[0]).toMatchObject({
+      status: 'unknown',
+      durationMs: null,
+    });
   });
 
   it('keeps an unfinished step open at the last record', () => {

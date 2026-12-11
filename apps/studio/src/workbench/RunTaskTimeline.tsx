@@ -26,8 +26,10 @@ export function RunTaskTimeline({
   titles,
   selected,
   onSelect,
+  replayAt,
 }: {
   events: RunEvent[];
+  replayAt?: number | undefined;
   projection: RunProjection | null;
   nameOf: (nodeId: string) => string;
   titles: ReadonlyMap<string, string>;
@@ -113,7 +115,11 @@ export function RunTaskTimeline({
         className="[&>header]:hidden"
         steps={board.steps}
         startedAt={board.startedAt}
-        {...(live && !held ? {} : { now: board.lastAt })}
+        {...(replayAt !== undefined
+          ? { now: replayAt }
+          : live && !held
+            ? {}
+            : { now: board.lastAt })}
         selectedStepId={selected ? (projection?.executions[selected]?.taskId ?? null) : null}
         {...(onSelect
           ? {

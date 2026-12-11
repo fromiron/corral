@@ -32,8 +32,16 @@ const created = (executionId: string, nodeId: string, ms: number) =>
     ms,
   );
 const tool = (toolCallId: string, from: number, to: number) => [
-  record('tool.started', { executionId: 'helper', toolCallId }, from),
-  record('tool.finished', { executionId: 'helper', toolCallId, error: null }, to),
+  record(
+    'tool.started',
+    { executionId: 'helper', toolCallId, effectId: `eff_${toolCallId}` },
+    from,
+  ),
+  record(
+    'tool.finished',
+    { executionId: 'helper', toolCallId, error: toolCallId === 'tool_bash' ? 'tool_failed' : null },
+    to,
+  ),
 ];
 
 /** A lead whose one request reported its usage, and a helper it delegated to whose bash failed. */
@@ -51,7 +59,11 @@ const events = [
     { modelCallId: 'call_plan', contextUsage: { completeness: 'complete', usedTokens: 50_000 } },
     100,
   ),
-  record('model.finished', { executionId: 'lead', modelCallId: 'call_plan' }, 900),
+  record(
+    'model.finished',
+    { executionId: 'lead', modelCallId: 'call_plan', responseRef: 'answer' },
+    900,
+  ),
   created('helper', 'writer', 1000),
   record('execution.state_changed', { executionId: 'helper', to: 'active', activity: null }, 1000),
   ...tool('tool_read', 1100, 1400),
@@ -171,6 +183,7 @@ function show(
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <RunSummary
+            trace={runTrace(current, over.events ?? events)}
             projection={current}
             events={over.events ?? events}
             definition={linearCorral(['lead', 'writer'])}
@@ -242,8 +255,16 @@ it.each([true, false])(
       record('tool.started', { executionId: 'lead', toolCallId: 'parent' }, 100),
       created('helper', 'writer', 200),
       record('tool.started', { executionId: 'helper', toolCallId: 'child' }, 300),
-      record('tool.finished', { executionId: 'helper', toolCallId: 'child' }, 400),
-      record('tool.finished', { executionId: 'lead', toolCallId: 'parent' }, 400),
+      record(
+        'tool.finished',
+        { executionId: 'helper', toolCallId: 'child', error: 'tool_failed' },
+        400,
+      ),
+      record(
+        'tool.finished',
+        { executionId: 'lead', toolCallId: 'parent', error: 'tool_failed' },
+        400,
+      ),
     ];
     const { container, onSelectCall, onSelectExecution } = show({
       compact,
@@ -276,6 +297,10 @@ it('does not advertise a failure before it finishes or when its effect was cance
   ).toBeNull();
   expect(
     show({
+      events: [
+        ...events,
+        record('effect.settled', { effectId: 'eff_tool_bash', outcome: 'cancelled' }, 5000),
+      ],
       projection: projection({
         toolCalls: {
           tool_bash: { ...toolCall('tool_bash', 'bash', 'failed'), effectId: 'eff_bash' },
@@ -587,4 +612,32 @@ it('expands a call ledger without replacing waterfall rows and marks; both route
       ?.click(),
   );
   expect(onSelectCall.mock.calls.map(([item]) => item.callId)).toEqual(['call_plan', 'call_plan']);
+});
+
+it('grows a dispatched model call before another event and keeps the same prefix frozen in Replay', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(START + 1400);
+    const live = { events: events.slice(0, 4), projection: projection({ status: 'running' }) };
+    const board = show(live);
+    const call = board
+      .step('lead')
+      ?.querySelector<HTMLButtonElement>('[data-call-kind="model"][data-call-status="running"]');
+    expect(call?.getAttribute('aria-label')).toContain('Working');
+    const width = call?.style.width;
+    act(() => vi.advanceTimersByTime(1200));
+    expect(call?.style.width).not.toBe(width);
+    act(() => call?.click());
+    expect(board.onSelectCall).toHaveBeenCalledWith(
+      expect.objectContaining({ callId: 'call_plan', status: 'running', durationMs: null }),
+    );
+    const past = show({ ...live, replayAt: START + 100 });
+    const ghost = past.step('lead')?.querySelector<HTMLElement>('[data-call-status="running"]');
+    expect(ghost).toBeTruthy();
+    const frozenWidth = ghost?.style.width;
+    act(() => vi.advanceTimersByTime(4000));
+    expect(ghost?.style.width).toBe(frozenWidth);
+  } finally {
+    vi.useRealTimers();
+  }
 });
