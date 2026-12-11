@@ -117,7 +117,7 @@ function OtherRunName({
   const read = useReading(`other-run\n${sessionId}\n${runId}`, other, () =>
     otherRuns(services, sessionId, runId),
   );
-  const groups = read.state === 'ready' ? read.value : [];
+  const groups = read.state === 'ready' ? (read.value?.groups ?? []) : [];
   const group = groups.find((item) => item.runs.some((run) => run.runId === other));
   const run = group?.runs.find((item) => item.runId === other);
   return (

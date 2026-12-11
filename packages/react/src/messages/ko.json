@@ -2235,6 +2235,8 @@
     "choose": "실행 {count}개 비교",
     "select": "비교할 실행 {runId} 선택",
     "back": "프로젝트 홈으로",
+    "noOtherFinishedRuns": "아직 비교할 다른 완료 실행이 없습니다.",
+    "viewProjectRuns": "프로젝트 실행 목록 보기",
     "chooseRuns": "실행 고르기",
     "empty": "비교할 실행을 아직 고르지 않았습니다",
     "unnamedRun": "실행",

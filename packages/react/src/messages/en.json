@@ -2235,6 +2235,8 @@
     "choose": "Compare {count} runs",
     "select": "Select run {runId} to compare",
     "back": "Back to project home",
+    "noOtherFinishedRuns": "No other finished runs to compare yet.",
+    "viewProjectRuns": "View project runs",
     "chooseRuns": "Choose runs",
     "empty": "Runs to compare aren’t chosen yet",
     "unnamedRun": "Run",
