@@ -1441,6 +1441,43 @@ async function openRunHistory() {
   await until(() => runRows().length > 0);
 }
 
+it('keeps a Compare return on its own Trace when the operator switches run tabs', async () => {
+  const { world, ids } = await threeRuns();
+  const [first, second] = ids;
+  if (!first || !second) throw new Error('Two runs required');
+  remember(
+    world.sessionId,
+    [
+      { kind: 'run', runId: first },
+      { kind: 'run', runId: second },
+    ],
+    `run:${first}`,
+  );
+  const compare = {
+    sourceRunIds: ids,
+    pickedRunIds: [first, second],
+    diffMode: true,
+    filterQuery: 'writer',
+  };
+  const params = new URLSearchParams({
+    panel: 'run',
+    run: first,
+    trace: 'true',
+    compare: JSON.stringify(compare),
+  });
+  const shell = await open(world, `/sessions/${world.sessionId}?${params}`);
+  await until(() => selectedName() === W.runNumber(1));
+  expect(search(shell).compare).toEqual(compare);
+  await press(tabNamed(W.runNumber(2)));
+  await until(() => selectedName() === W.runNumber(2));
+  expect(search(shell).run).toBe(second);
+  expect(search(shell).compare).toBeUndefined();
+  await press(tabNamed(W.runNumber(1)));
+  await until(() => selectedName() === W.runNumber(1));
+  expect(search(shell).run).toBe(first);
+  expect(search(shell).compare).toEqual(compare);
+});
+
 it('실행이 셋인 대화에서 패널이 옆이고 실행 #1 탭이 선택돼 있다 → "+"를 누르고 실행 기록의 하위 목록을 연다 → 실행 #3 · 실행 #2 · 실행 #1이 이 순서로 각자의 상태 표시와 함께 있고, 상단 경로는 대화 이름에서 끝난다', async () => {
   const { world, ids } = await threeRuns();
   remember(world.sessionId, [{ kind: 'run', runId: ids[0] as string }], `run:${ids[0]}`);

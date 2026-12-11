@@ -54,6 +54,7 @@ export const FRAME_PARAMS = [
   'runId',
   'toolCallId',
   'otherRunId',
+  'compare',
   'file',
   'target',
   'corral',
@@ -145,6 +146,7 @@ export const TAB_PARAMS = [
   'runId',
   'toolCallId',
   'otherRunId',
+  'compare',
   'file',
 ] as const satisfies readonly (keyof SessionSearch)[];
 
