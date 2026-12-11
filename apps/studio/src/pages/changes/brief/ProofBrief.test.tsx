@@ -156,7 +156,7 @@ it('shows a changed worktree HEAD alongside the distinct commit recorded by the 
     <ProofBrief brief={briefView({ reviewGuide })} workingHead={OLDER} imageUrl={imageUrl} />,
   );
   const header = container.querySelector('[data-testid="proof-brief"] > header');
-  expect(textOf(header)).toContain(`Current working copy HEAD · ${short(OLDER)}`);
+  expect(textOf(header)).toContain(`Current worktree HEAD · ${short(OLDER)}`);
   expect(textOf(header)).toContain(
     `Review guide recorded at · ${short(reviewGuide.comparison.headSha)}`,
   );
