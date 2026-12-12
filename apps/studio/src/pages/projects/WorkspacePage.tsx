@@ -86,7 +86,7 @@ import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
-import { useSessionArchive } from '../../workbench/sessionArchive.ts';
+import { archiveListScope, useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { readCriteria } from '../../workbench/sessionCriteria.ts';
 import { writeDraft } from '../../workbench/sessionDraft.ts';
 import {
@@ -1148,7 +1148,6 @@ function SessionList({
   const id = useId();
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const { archiving, setArchived } = useSessionArchive(setError);
   const router = useRouter();
   const navigate = useNavigate();
   const path = useRouterState({ select: (state) => state.location.pathname });
@@ -1183,6 +1182,12 @@ function SessionList({
   // A row stays in its group through the exit grace, held to the same end as its sidebar row.
   const livePresence = useMemo(() => sessionLiveStates(sessions, runs), [sessions, runs]);
   const shownPresence = useSettledPresence(livePresence);
+  const { archiving, setArchived, refusedSessionId } = useSessionArchive(setError, (id) =>
+    archiveListScope(path, livePresence.get(id)),
+  );
+  const archiveRefusal = refusedSessionId
+    ? sessions.find((item) => item.sessionId === refusedSessionId)
+    : null;
   const groups = sessionGroups(
     sessions.filter(
       (x) =>
@@ -1263,9 +1268,9 @@ function SessionList({
           </BannerActions>
         </Banner>
       ) : null}
-      {error ? (
+      {error || archiveRefusal ? (
         <p role="alert" className="text-caption text-destructive">
-          {error}
+          {error ?? `${archiveRefusal?.title}: ${t('archiveActive')}`}
         </p>
       ) : null}
       {none ? (

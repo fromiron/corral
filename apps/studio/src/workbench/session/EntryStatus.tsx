@@ -38,6 +38,7 @@ export function EntryStatus({
   sessionId,
   entry,
   steer,
+  destinationNumber = 0,
   sourceShown = false,
   resendDropped,
   canResend,
@@ -48,6 +49,7 @@ export function EntryStatus({
   entry: SessionEntry;
   /** An instruction's line; null for a new or next request. */
   steer: SteerMeta | null;
+  destinationNumber?: number;
   /** A carried request's source message is in the conversation and says it was carried. */
   sourceShown?: boolean;
   resendDropped?: SessionEntryDismissal | undefined;
@@ -58,6 +60,7 @@ export function EntryStatus({
   const t = useTranslations('Sessions');
   const status = useTranslations('Status');
   const kind = entryKind(entry);
+  const destination = destinationNumber > 0 ? t('runNumber', { number: destinationNumber }) : null;
   const label = kind
     ? kind === 'scheduled'
       ? t('scheduledRequest')
@@ -75,9 +78,12 @@ export function EntryStatus({
   if (
     entry.state === 'sent' &&
     (entry.steering?.status === 'accepted' || entry.steering?.status === 'delivered')
-  )
-    parts.push(<Text key="queue-delivery">{status(entry.steering.status)}</Text>);
-  else if (refused)
+  ) {
+    const receipt = entry.steering;
+    parts.push(<Text key="queue-delivery">{status(receipt.status)}</Text>);
+    if (destination)
+      parts.push(deliveryTarget(t, onPanel, receipt.runId, receipt.executionId, destination));
+  } else if (refused)
     parts.push(
       <RefusalLine
         key="refusal"
@@ -93,7 +99,7 @@ export function EntryStatus({
       </Text>,
     );
   else if (steer) {
-    const line = steerLine(steer, t, sessionId, onPanel, entry, canResend, onResend);
+    const line = steerLine(steer, t, sessionId, onPanel, entry, canResend, onResend, destination);
     if (line) parts.push(line);
   } else if (resendDropped)
     parts.push(
@@ -127,6 +133,30 @@ export function EntryStatus({
   );
 }
 
+function deliveryTarget(
+  t: ReturnType<typeof useTranslations<'Sessions'>>,
+  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void,
+  run: string | null,
+  execution: string,
+  destination: string | null,
+  role?: string,
+) {
+  const name = destination && role ? `${destination} · ${role}` : (destination ?? role);
+  if (!name) return null;
+  return (
+    <Button
+      key="delivery-target"
+      variant="ghost"
+      className={SHRINKS}
+      title={name}
+      aria-label={t(destination ? 'meta.openDeliveryTarget' : 'meta.openTarget', { name })}
+      onClick={() => onPanel('run', { run: run ?? undefined, view: 'run', execution })}
+    >
+      <span className="block">{name}</span>
+    </Button>
+  );
+}
+
 function steerLine(
   meta: SteerMeta,
   t: ReturnType<typeof useTranslations<'Sessions'>>,
@@ -135,6 +165,7 @@ function steerLine(
   entry: SessionEntry,
   canResend: boolean,
   onResend: () => void,
+  destination: string | null,
 ): ReactNode {
   switch (meta.kind) {
     case 'unread':
@@ -145,22 +176,7 @@ function steerLine(
         <span key="steer" className="flex min-w-0 flex-nowrap items-center gap-1.5">
           <Text>{t(meta.kind === 'read' ? 'meta.read' : 'meta.interrupted')}</Text>
           <MetaDot />
-          {/* The role, named as the send menu names it, opens that execution's record. */}
-          <Button
-            variant="ghost"
-            className={SHRINKS}
-            title={meta.target}
-            aria-label={t('meta.openTarget', { name: meta.target })}
-            onClick={() =>
-              onPanel('run', {
-                run: entry.runId ?? undefined,
-                view: 'run',
-                execution: meta.executionId,
-              })
-            }
-          >
-            <span className="block">{meta.target}</span>
-          </Button>
+          {deliveryTarget(t, onPanel, entry.runId, meta.executionId, destination, meta.target)}
         </span>
       );
     case 'carriedRefused':

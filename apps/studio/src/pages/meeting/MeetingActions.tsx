@@ -22,10 +22,12 @@ import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
 
 export function MeetingActions({
   session,
+  activeRoundId,
   board,
   onView,
 }: {
   session: WorkSession;
+  activeRoundId: string | null;
   board: boolean;
   onView(view: 'chat' | 'board'): void;
 }) {
@@ -37,8 +39,12 @@ export function MeetingActions({
   const chatDensityRow = useChatDensityRow();
   const command = useTranslations('Commands');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const { archiving, setArchived } = useSessionArchive((message) => setError(message ?? ''));
+  const [localError, setError] = useState('');
+  const { archiving, setArchived, refusedSessionId } = useSessionArchive(
+    (message) => setError(message ?? ''),
+    () => JSON.stringify([session.sessionId, activeRoundId, session.archivedAt]),
+  );
+  const error = localError || (refusedSessionId === session.sessionId ? t('archiveActive') : '');
   const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);

@@ -2666,6 +2666,7 @@
       "notDelivered": "전달되지 않음",
       "resend": "다시 보내기",
       "unknown": "전달 여부를 확인하지 못함",
+      "openDeliveryTarget": "이 메시지를 보낸 {name} 기록 열기",
       "openTarget": "{name}의 실행 기록 열기",
       "pullRequestWake": "PR 감시가 보냄"
     },
@@ -8729,6 +8730,7 @@
       "activity": "새 요청 또는 실행",
       "approval": "승인 요청 또는 결정",
       "question": "새 질문",
+      "proof_withdrawn": "반영을 되돌려 승인이 취소됨",
       "pr_attention": "풀 리퀘스트 확인 필요",
       "failure": "새 실패",
       "uncertain_write": "결과를 모르는 파일 쓰기",

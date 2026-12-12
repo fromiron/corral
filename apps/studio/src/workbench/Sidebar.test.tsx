@@ -1116,9 +1116,65 @@ describe('session row presence', () => {
       expect(mark(id)?.querySelector('svg')?.getAttribute('style') ?? '').not.toContain('color');
   });
 
+  const archiveSession = sessions[0];
+  if (!archiveSession) throw new Error('Missing archive fixture');
+  const archive = async (container: HTMLElement) => {
+    const trigger = row(container, archiveSession.sessionId)?.querySelector<HTMLButtonElement>(
+      '[data-session-menu]',
+    );
+    if (!trigger) throw new Error('Missing session actions');
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (element) => visibleText(element) === messages.Sessions.archive,
+    );
+    if (!item) throw new Error('Missing Archive action');
+    expect(item.getAttribute('aria-disabled')).not.toBe('true');
+    await act(async () => {
+      item.click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+  };
+
+  it.each(['finish', 'new run', 'leave and return'] as const)(
+    'does not carry a late archive refusal over a %s',
+    async (transition) => {
+      const session = archiveSession;
+      const response = Promise.withResolvers<{ ok: false; error: 'run_active'; message: string }>();
+      const updateSession = vi.fn().mockReturnValue(response.promise);
+      fixture.services = {
+        ...fixture.services,
+        repository: { getSession: vi.fn().mockResolvedValue(session), updateSession },
+      };
+      const initial = { runs: [run(session.sessionId, 'running', first)] };
+      const container = await mount(initial);
+      await archive(container);
+      expect(updateSession).toHaveBeenCalledOnce();
+      if (transition === 'leave and return') {
+        fixture.pathname = '/sessions/session_1';
+        await redraw(initial);
+        fixture.pathname = '/projects/alpha';
+        await redraw(initial);
+      } else if (transition === 'finish') {
+        await redraw({ runs: [run(session.sessionId, 'succeeded', first)] });
+      } else {
+        await redraw({ runs: [run(session.sessionId, 'running', '2026-11-14T00:00:00Z')] });
+      }
+      await act(async () => {
+        response.resolve({ ok: false, error: 'run_active', message: 'Active run' });
+      });
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    },
+  );
+
   // The presentation hold never decides whether a session can be archived: the server does.
   it('reports an active-run archive refusal and retries with a fresh revision during the hold', async () => {
-    const session = sessions[0]!;
+    const session = archiveSession;
     const getSession = vi
       .fn()
       .mockResolvedValueOnce({ ...session, revision: 2 })
@@ -1128,28 +1184,6 @@ describe('session row presence', () => {
       .mockResolvedValueOnce({ ok: false, error: 'run_active', message: 'Active run' })
       .mockResolvedValueOnce({ ok: true, session: { ...session, archivedAt: first } });
     fixture.services = { ...fixture.services, repository: { getSession, updateSession } };
-    const archive = async (container: HTMLElement) => {
-      const trigger = row(container, session.sessionId)?.querySelector<HTMLButtonElement>(
-        '[data-session-menu]',
-      );
-      if (!trigger) throw new Error('Missing session actions');
-      await act(async () => {
-        trigger.focus();
-        trigger.dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
-        );
-        await vi.advanceTimersByTimeAsync(20);
-      });
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (element) => visibleText(element) === messages.Sessions.archive,
-      );
-      if (!item) throw new Error('Missing Archive action');
-      expect(item.getAttribute('aria-disabled')).not.toBe('true');
-      await act(async () => {
-        item.click();
-        await vi.advanceTimersByTimeAsync(20);
-      });
-    };
     const container = await mount({ runs: [run(session.sessionId, 'running', first)] });
     await archive(container);
     expect(updateSession).toHaveBeenNthCalledWith(1, session.sessionId, {
@@ -1159,10 +1193,14 @@ describe('session row presence', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
       messages.Sessions.archiveActive,
     );
+    expect(container.querySelector('[role="alert"]')?.getAttribute('aria-label')).toBe(
+      session.title,
+    );
     expect(row(container, session.sessionId)).not.toBeNull();
 
     await redraw({ runs: [run(session.sessionId, 'succeeded', first)] });
     expect(group(container)).toBe('running');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
     await archive(container);
     expect(getSession.mock.calls).toEqual([[session.sessionId], [session.sessionId]]);
     expect(updateSession).toHaveBeenNthCalledWith(2, session.sessionId, {

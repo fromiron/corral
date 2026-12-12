@@ -409,7 +409,12 @@ export function MeetingPage({
   ].sort((a, b) => a.order - b.order);
   return (
     <>
-      <MeetingActions session={session} board={board} onView={showView} />
+      <MeetingActions
+        session={session}
+        activeRoundId={active?.roundId ?? null}
+        board={board}
+        onView={showView}
+      />
       <div
         ref={stage}
         data-meeting-stage={board ? 'board' : 'chat'}

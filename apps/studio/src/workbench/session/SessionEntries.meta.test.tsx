@@ -284,7 +284,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
     m.afterDecision,
   ],
   ['attached to a request', () => record('attached_to_request'), undefined, m.delivering],
-  ['delivered as a join', () => record('delivered'), undefined, `${m.read} · Writer`],
+  ['delivered as a join', () => record('delivered'), undefined, `${m.read} · Run #1 · Writer`],
   [
     'delivered as an interrupt that cut the response before it',
     () =>
@@ -293,7 +293,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.interrupted} · Writer`,
+    `${m.interrupted} · Run #1 · Writer`,
   ],
   [
     'delivered as an interrupt with nothing to cut',
@@ -303,7 +303,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.read} · Writer`,
+    `${m.read} · Run #1 · Writer`,
   ],
   [
     'delivered as an interrupt whose cut call was another execution’s',
@@ -313,7 +313,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.read} · Writer`,
+    `${m.read} · Run #1 · Writer`,
   ],
   [
     'delivered as an interrupt after an earlier cut, with an uncut response between',
@@ -324,7 +324,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_3 = call('call_3');
       }),
     undefined,
-    `${m.read} · Writer`,
+    `${m.read} · Run #1 · Writer`,
   ],
   [
     'delivered as a join right after a response another interrupt cut',
@@ -334,7 +334,7 @@ const rows: [string, () => SteerRecord, SessionEntry | undefined, string][] = [
         p.modelCalls.call_2 = call('call_2');
       }),
     undefined,
-    `${m.read} · Writer`,
+    `${m.read} · Run #1 · Writer`,
   ],
   [
     'expired and carried, the request waiting',
@@ -370,7 +370,7 @@ it('before the record is read the line holds its place and says nothing', async 
 
 it('the role name opens that execution’s run record', async () => {
   const f = await show(entry(), { record: record('delivered') });
-  const role = f.button('Writer');
+  const role = f.button('Run #1 · Writer');
   expectQuiet(f.status());
   expect(role).toBeDefined();
   await act(async () => role?.click());
@@ -389,7 +389,7 @@ it('a role with another open execution of its name is told apart as the send men
     p.executionOrder = ['exec_writer', 'exec_second'];
   });
   const f = await show(entry(), { record: value });
-  expect(f.said()).toBe(`${m.read} · Writer · #1`);
+  expect(f.said()).toBe(`${m.read} · Run #1 · Writer · #1`);
 });
 
 it('resend goes the resend path and waits while a run is going', async () => {
@@ -772,12 +772,14 @@ it('expired while watched and before the session is read again, the line says wh
   expect(late.said()).toBe(m.carriedWaiting);
 });
 
-it('the role button says what it opens; the visible words stay the role', async () => {
+it('the role button names the run and role visibly and for assistive technology', async () => {
   const f = await show(entry(), { record: record('delivered') });
-  const role = f.button('Writer');
+  const role = f.button('Run #1 · Writer');
   expect(role?.getAttribute('aria-label')).toBe(
-    messages.Sessions.meta.openTarget.replace('{name}', 'Writer'),
+    messages.Sessions.meta.openDeliveryTarget.replace('{name}', 'Run #1 · Writer'),
   );
+  const loading = await show(entry(), { record: record('delivered'), runs: [], runsListed: false });
+  expect(loading.said()).toBe(`${m.read} · Writer`);
   // The sentence for assistive tech still says it was an instruction.
   expect(f.container.querySelector('.sr-only')?.textContent).toContain(
     messages.Sessions.intent.steer,
@@ -891,5 +893,52 @@ it.each([
     modelCallId: 'call',
   };
   const f = await show(entry({ state: 'sent', intent: 'queue', steering }));
-  expect(f.status()?.textContent).toBe(label);
+  expect(f.container.querySelectorAll('[data-testid="entry-status"]')).toHaveLength(1);
+  expect(f.status()?.firstElementChild?.textContent).toBe(label);
+  expect(f.said()).toBe(`${label} · Run #1`);
+});
+
+it.each(['accepted', 'delivered'] as const)(
+  'uses the Send now receipt, not the old queue intent or latest run, when %s',
+  async (status) => {
+    const promoted = entry({
+      intent: 'queue',
+      runId: null,
+      executionId: null,
+      steering: {
+        sessionId: 'session_meta',
+        entryId: 'entry_steer',
+        entryRevision: 'a'.repeat(64),
+        commandId: 'promote',
+        directiveId: 'directive_promote',
+        runId: 'run_live',
+        executionId: 'exec_writer',
+        attemptNo: 1,
+        ...(status === 'accepted' ? { status } : { status, modelCallId: 'call' }),
+      },
+    });
+    const f = await show(promoted);
+    expect(f.container.textContent).not.toContain(messages.Sessions.intent.queue);
+    expect(f.said()).toBe(`${messages.Status[status]} · Run #1`);
+    expect(f.container.querySelector('[data-testid="turn-run"]')).toBeNull();
+    expectQuiet(f.status());
+    await act(async () => f.button('Run #1')?.click());
+    expect(f.onPanel).toHaveBeenCalledWith('run', {
+      run: 'run_live',
+      view: 'run',
+      execution: 'exec_writer',
+    });
+    const pending = await show(promoted, { runs: [], runsListed: false });
+    expect(pending.said()).toBe(messages.Status[status]);
+    expect(pending.container.textContent).not.toContain('run_live');
+    expect(pending.container.textContent).not.toContain(messages.Sessions.intent.queue);
+  },
+);
+
+it('does not describe an auto-started queue item as still waiting and retains its own run row', async () => {
+  const f = await show(request({ intent: 'queue' }));
+  expect(f.container.textContent).not.toContain(messages.Sessions.intent.queue);
+  expect(
+    f.container.querySelector('[data-testid="run-card-run_next"]')?.getAttribute('aria-label'),
+  ).toBe('Run #2');
 });

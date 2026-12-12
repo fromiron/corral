@@ -89,7 +89,17 @@ export function EntryCard({
   const tq = useTranslations('Reasoning');
   const format = useFormatter();
   const now = useNow();
-  const run = entry.runId ? runs.find((r) => r.runId === entry.runId) : undefined;
+  const runIndex = (id: string | null) => (id ? runs.findIndex((run) => run.runId === id) : -1);
+  const index = runIndex(entry.runId);
+  const run = runs[index];
+  const destinationNumber = (entry.steering ? runIndex(entry.steering.runId) : index) + 1;
+  const sentFromQueue = entry.intent === 'queue' && entry.state === 'sent' && entry.steering;
+  const speaker =
+    entry.intent === 'next' ||
+    sentFromQueue ||
+    (entry.intent === 'queue' && entry.state === 'started')
+      ? t('you')
+      : t('youAsked', { intent: t(`intent.${entry.intent}`) });
   const resend = () =>
     window.dispatchEvent(
       new CustomEvent(RESEND_REQUEST, { detail: { sessionId, entryId: entry.entryId } }),
@@ -156,7 +166,7 @@ export function EntryCard({
     run && entry.intent !== 'steer' ? (
       <RunCard
         run={run}
-        number={runs.findIndex((item) => item.runId === run.runId) + 1}
+        number={index + 1}
         nested
         runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
@@ -262,6 +272,7 @@ export function EntryCard({
               sessionId={sessionId}
               entry={entry}
               steer={steer}
+              destinationNumber={destinationNumber}
               sourceShown={sourceShown}
               resendDropped={resendDropped}
               canResend={canResend}
@@ -301,10 +312,7 @@ export function EntryCard({
             <ImageAttachmentList sessionId={sessionId} images={otherImages} />
           ) : null}
           <span className="sr-only">
-            {entry.intent === 'next'
-              ? t('you')
-              : t('youAsked', { intent: t(`intent.${entry.intent}`) })}{' '}
-            · {t(`state.${entry.state}`)}
+            {sentFromQueue ? speaker : `${speaker} · ${t(`state.${entry.state}`)}`}
           </span>
         </ChatMessage>
       </div>

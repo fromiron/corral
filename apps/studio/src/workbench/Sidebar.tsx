@@ -102,7 +102,7 @@ import { watchRunList } from './runList.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
-import { useSessionArchive } from './sessionArchive.ts';
+import { archiveListScope, useSessionArchive } from './sessionArchive.ts';
 import { sessionLiveStates, sessionRunOpen, uncertainSessionTerminal } from './sessionList.ts';
 import { projectSessions, SIDEBAR_COLLAPSED } from './sessionOrder.ts';
 import {
@@ -555,7 +555,12 @@ export const Sidebar = memo(function Sidebar({
       setBusy(false);
     }
   };
-  const { archiving, setArchived } = useSessionArchive(setError);
+  const { archiving, setArchived, refusedSessionId } = useSessionArchive(setError, (id) =>
+    archiveListScope(path, livePresence.get(id)),
+  );
+  const archiveRefusal = refusedSessionId
+    ? currentSessions.find((session) => session.sessionId === refusedSessionId)
+    : null;
 
   const projectItems = (projectId: string) => (
     <>
@@ -1187,6 +1192,16 @@ export const Sidebar = memo(function Sidebar({
           </SidebarGroup>
         </SidebarContent>
       </nav>
+      {archiveRefusal && !editing && !error ? (
+        <div className="px-3 text-caption">
+          <p className="truncate" title={archiveRefusal.title}>
+            {archiveRefusal.title}
+          </p>
+          <p role="alert" aria-label={archiveRefusal.title} className="text-danger">
+            {ts('archiveActive')}
+          </p>
+        </div>
+      ) : null}
       {error && !editing ? (
         <p role="alert" className="px-3 text-caption text-danger">
           {error}

@@ -186,10 +186,20 @@ test.describe('sidebar triage outside a project', () => {
       await reachedSecond.promise;
       second.resolve();
       await expect.poll(() => corral.server.coordinator.listRuns()[0]?.status).toBe('succeeded');
+      await expect(denial).toHaveCount(0);
+      await sidebar.screenshot({ path: testInfo.outputPath('completed-archive-ready.png') });
+      const branch = page.getByRole('button', { name: 'Edit in a branch', exact: true });
+      await expect(branch).toHaveCount(1);
       expect((await archive()).ok()).toBe(true);
       await expect.poll(readSession).toBeTruthy();
       await expect(denial).toHaveCount(0);
       await expect(row).toHaveCount(0);
+      const restore = page.getByRole('button', { name: 'Restore conversation', exact: true });
+      await expect(restore).toBeVisible();
+      await expect(branch).toHaveCount(0);
+      await restore.press('Enter');
+      await expect.poll(readSession).toBeNull();
+      await expect(branch).toHaveCount(1);
       // Chromium also reports the deliberate HTTP refusal as a resource error.
       expect(corral.errors).toEqual([
         'Failed to load resource: the server responded with a status of 409 (Conflict)',

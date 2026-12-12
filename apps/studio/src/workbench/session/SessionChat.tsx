@@ -46,7 +46,8 @@ function BranchAwareWorkTab({
 }) {
   const draft = useBranchDraft(work.session.sessionId);
   const title = work.session.title;
-  const available = canOfferBranches || draft.value?.files.source === 'none';
+  const available =
+    !work.session.archivedAt && (canOfferBranches || draft.value?.files.source === 'none');
   const branches = useMemo(() => (available ? { api, title } : null), [api, available, title]);
   return (
     <BranchConversation.Provider value={branches}>

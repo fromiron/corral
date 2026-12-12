@@ -31,6 +31,7 @@ export type SessionResurfaceReason =
   | 'activity'
   | 'approval'
   | 'question'
+  | 'proof_withdrawn'
   | 'pr_attention'
   | 'failure'
   | 'uncertain_write'
