@@ -226,6 +226,7 @@ import {
   type SetupSummary,
 } from './paddock-setup.ts';
 import type { FffPathEngine, PathEngineStatus } from './path-engine.ts';
+import { characterPage, firstMatch, piLineRange } from './read-range.ts';
 import { type CopyRemovalPlan, inspectCopyRemoval } from './removal-confirmation.ts';
 import { RunAccessStore } from './run-access.ts';
 import {
@@ -11649,14 +11650,20 @@ export class WorkspaceService implements FileTools {
           return listed;
         }
         const needle = query.toLowerCase();
-        const files: { path: string; bytes: number }[] = [];
+        const files: { path: string; bytes: number; match?: ReturnType<typeof firstMatch> }[] = [];
         for (const file of listed.files) {
           if (cancellation.aborted)
             throw new ToolRefusal('TARGET_TERMINAL', 'the task was cancelled');
           try {
             const read = await boundedFile(root, file.path, Math.min(MAX_TEXT, file.bytes));
             const text = read.bytes ? decodeText(read.bytes) : null;
-            if (text?.toLowerCase().includes(needle)) files.push(file);
+            if (!text) continue;
+            const folded = text.toLowerCase();
+            const index = folded.indexOf(needle);
+            if (index >= 0)
+              files.push(
+                files.length < 20 ? { ...file, match: firstMatch(text, folded, index) } : file,
+              );
           } catch {
             // A path that is no longer a plain file is not a match.
           }
@@ -11706,12 +11713,9 @@ export class WorkspaceService implements FileTools {
     authorizeDispatch?: () => void,
   ) {
     if (name !== 'read') return this.fileRange(path, text, hash, args, reads, authorizeDispatch);
-    const line = text.split('\n')[Number(args.offset ?? 1) - 1];
-    if (line === undefined)
-      throw new ToolRefusal('SCHEMA_INVALID', 'read offset is beyond the end of the file');
-    if (Buffer.byteLength(line) > 50 * 1024)
-      throw new ToolRefusal('LIMIT_REACHED', 'the requested line exceeds the read size limit');
-    this.fileRange(path, text, hash, {}, reads, authorizeDispatch);
+    const { start, end } = piLineRange(text, Number(args.offset ?? 1), Number(args.limit ?? 2000));
+    authorizeDispatch?.();
+    this.observeRange(reads, path, hash, start, end, text.length);
     return { path, text, sha256: hash };
   }
 
@@ -11736,17 +11740,36 @@ export class WorkspaceService implements FileTools {
         'SCHEMA_INVALID',
         'offset must be nonnegative and limit must be 1–8192 Unicode characters',
       );
-    const points = Array.from(text);
-    if (Number(offset) > points.length)
+    const { start, end, total } = characterPage(text, Number(offset), Number(limit));
+    if (Number(offset) > total)
       throw new ToolRefusal('SCHEMA_INVALID', 'offset exceeds the file length');
     authorizeDispatch?.();
-    const end = Math.min(points.length, Number(offset) + Number(limit));
+    this.observeRange(reads, path, hash, start, end, text.length);
+    return {
+      path,
+      text: text.slice(start, end),
+      sha256: hash,
+      offset,
+      totalCharacters: total,
+      complete: start === 0 && end === text.length,
+      nextOffset: end < text.length ? Number(offset) + Number(limit) : null,
+    };
+  }
+
+  private observeRange(
+    reads: Map<string, string>,
+    path: string,
+    hash: string,
+    start: number,
+    end: number,
+    total: number,
+  ) {
     const ranges = this.readRanges.get(reads) ?? new Map();
     this.readRanges.set(reads, ranges);
     const previous = ranges.get(path);
     const spans: [number, number][] = [
       ...(previous?.hash === hash ? previous.spans : []),
-      [Number(offset), end],
+      [start, end],
     ];
     spans.sort((a, b) => a[0] - b[0]);
     const merged: [number, number][] = [];
@@ -11756,17 +11779,8 @@ export class WorkspaceService implements FileTools {
       else merged.push(span);
     }
     ranges.set(path, { hash, spans: merged });
-    if (merged.length === 1 && merged[0]![0] === 0 && merged[0]![1] === points.length)
+    if (merged.length === 1 && merged[0]?.[0] === 0 && merged[0][1] === total)
       reads.set(path, hash);
-    return {
-      path,
-      text: points.slice(Number(offset), end).join(''),
-      sha256: hash,
-      offset,
-      totalCharacters: points.length,
-      complete: offset === 0 && end === points.length,
-      nextOffset: end < points.length ? end : null,
-    };
   }
 
   private async list(root: string, folder: string, isGit = true, signal?: AbortSignal) {
