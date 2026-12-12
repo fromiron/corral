@@ -32,6 +32,9 @@ test('source sidebar rail persists keyboard and pointer width changes and click 
   await corral.open('/projects');
   const rail = page.getByRole('separator', { name: 'Sidebar width', exact: true });
   await expect(rail).toHaveAttribute('aria-valuenow', '220');
+  const connection = page.getByTestId('app-sidebar').getByTestId('sidebar-connection');
+  await expect(connection).toHaveText('Simulated');
+  await expect(connection).toBeInViewport({ ratio: 0.99 });
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(rail).toHaveAttribute('aria-valuemin', '220');
   await expect(rail).toHaveAttribute('aria-valuemax', '420');
