@@ -19,7 +19,6 @@ import {
   MenuPopup,
   MenuTrigger,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupAction,
   SidebarGroupLabel,
@@ -27,7 +26,6 @@ import {
   SidebarMenu,
   SidebarMenuAction,
   SidebarMenuActions,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -37,19 +35,17 @@ import {
   SidebarSearchField,
   SidebarWorkspaceHeader,
   Tooltip,
+  useSidebar,
   useSize,
 } from '@corral/react/components';
 import {
-  BookOpen,
   ChevronDown,
   Ellipsis,
   Folder,
-  Inbox,
   MessageCircle,
   PanelLeft,
   Pin,
   Plus,
-  Settings,
   SquarePen,
   Users,
 } from '@corral/react/icons';
@@ -120,6 +116,7 @@ import {
 import { useModelProfiles } from './useModels.ts';
 import { useSessionAge } from './useSessionAge.ts';
 import { useSettledPresence } from './useSettledPresence.ts';
+import { WorkspaceNav } from './WorkspaceNav.tsx';
 
 const CALM = new Set<Presence['kind']>(['succeeded', 'cancelled', 'ready', 'empty']);
 
@@ -132,6 +129,11 @@ export function useCorralSidebar() {
   const navigate = useNavigate();
   const version = useProjectsVersion();
   const current = useCurrentProject();
+  const visiting = useRouterState({
+    select: (s) => /^\/sessions\/([^/]+)/.exec(s.location.pathname)?.[1],
+  });
+  const [recent, setRecent] = useState(visiting);
+  if (visiting && visiting !== recent) setRecent(visiting);
   const [{ sessions, generation }, setListing] = useState({
     sessions: [] as WorkSession[],
     generation: 0,
@@ -293,6 +295,10 @@ export function useCorralSidebar() {
       projects,
       corrals,
       sessions: listedSessions,
+      ...(recent &&
+      listedSessions.some((s) => s.sessionId === recent && s.projectId === current && !s.archivedAt)
+        ? { recent }
+        : {}),
       runs,
       inbox,
       waiting,
@@ -300,7 +306,18 @@ export function useCorralSidebar() {
       error,
       current,
     }),
-    [projects, corrals, listedSessions, runs, inbox, waiting, terminalAttention, error, current],
+    [
+      projects,
+      corrals,
+      listedSessions,
+      recent,
+      runs,
+      inbox,
+      waiting,
+      terminalAttention,
+      error,
+      current,
+    ],
   );
 }
 
@@ -380,7 +397,7 @@ export const Sidebar = memo(function Sidebar({
   const followed = useLiveRunPresences(
     useMemo(() => model.runs.map((run) => run.runId), [model.runs]),
   );
-  const waiting = model.inbox;
+  const { open: listOpen } = useSidebar();
   // Rows read the held state (exit grace); archiving reads the live one.
   const livePresence = useMemo(
     () => sessionLiveStates(model.sessions, model.runs, followed),
@@ -668,15 +685,15 @@ export const Sidebar = memo(function Sidebar({
     </SidebarMenuButton>
   );
 
-  return (
+  const projectsPane = (
     <KitSidebar
-      data-testid="app-sidebar"
+      inert={!mobile && !listOpen}
       variant="inset"
       collapsible={mobile ? 'none' : 'offcanvas'}
       rail={!mobile}
       railProps={railProps}
       style={mobile ? { width: '100%' } : undefined}
-      className="h-full min-h-0"
+      className={mobile ? 'min-h-0 flex-1' : 'h-full min-h-0'}
     >
       <SidebarHeader>
         <div className="flex min-w-0 items-center gap-1">
@@ -816,30 +833,6 @@ export const Sidebar = memo(function Sidebar({
                 ) : (
                   newConversation
                 )}
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  icon={Inbox}
-                  isActive={path === '/inbox'}
-                  aria-description={
-                    waiting ? shell('needsYouCount', { count: waiting }) : undefined
-                  }
-                  render={<Link to="/inbox" />}
-                >
-                  {shell('needsYou')}
-                </SidebarMenuButton>
-                {waiting > 0 ? (
-                  <SidebarMenuBadge aria-hidden="true">{waiting}</SidebarMenuBadge>
-                ) : null}
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  icon={BookOpen}
-                  isActive={path === '/library' || path.startsWith('/library/')}
-                  render={<Link to="/library/teams" />}
-                >
-                  {shell('library')}
-                </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
@@ -1117,7 +1110,9 @@ export const Sidebar = memo(function Sidebar({
                                     )}
                                     style={{
                                       fontVariationSettings:
-                                        active || !seen ? fontWeights.semibold : fontWeights.normal,
+                                        active || !seen
+                                          ? fontWeights.semibold
+                                          : fontWeights.normal,
                                     }}
                                   >
                                     {session.title}
@@ -1130,8 +1125,8 @@ export const Sidebar = memo(function Sidebar({
                                     )}
                                   >
                                     {/* The state is the kit mark and its name, never words: the
-                                      body says it (docs/specs/features/presence.md). The slot
-                                      stays without a mark, so the time never moves. */}
+                                    body says it (docs/specs/features/presence.md). The slot
+                                    stays without a mark, so the time never moves. */}
                                     <span className="mr-1.5 inline-flex align-middle">
                                       {unreadDot ? (
                                         <span
@@ -1156,7 +1151,10 @@ export const Sidebar = memo(function Sidebar({
                                   ) : null}
                                 </span>
                                 {session.pinned ? (
-                                  <Pin size={12} className="mt-1 shrink-0 text-muted-foreground" />
+                                  <Pin
+                                    size={12}
+                                    className="mt-1 shrink-0 text-muted-foreground"
+                                  />
                                 ) : null}
                               </SidebarMenuSubButton>
                               {signalActions(session, working)}
@@ -1228,18 +1226,6 @@ export const Sidebar = memo(function Sidebar({
           {error}
         </p>
       ) : null}
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              icon={Settings}
-              onClick={() => void navigate(settingsNavigation.link('general'))}
-            >
-              {t('settings')}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
       {projectActions.confirmation}
       <RenameSessionDialog
         title={editing?.title ?? null}
@@ -1268,6 +1254,24 @@ export const Sidebar = memo(function Sidebar({
         />
       ) : null}
     </KitSidebar>
+  );
+  return (
+    <div
+      data-testid="app-sidebar"
+      className={cn('peer flex min-h-0 shrink-0', mobile ? 'h-full flex-col' : 'h-full')}
+      data-variant="inset"
+      data-side="left"
+      data-state={mobile || listOpen ? 'expanded' : 'collapsed'}
+    >
+      <WorkspaceNav
+        projectId={model.current}
+        sessionId={model.recent}
+        path={path}
+        waiting={model.inbox}
+        mobile={mobile}
+      />
+      {projectsPane}
+    </div>
   );
 });
 

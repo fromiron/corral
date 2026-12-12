@@ -187,6 +187,8 @@
     "retry": "다시 시도"
   },
   "Shell": {
+    "navigation": "작업 공간 탐색",
+    "chats": "대화",
     "title": "탐색",
     "workspace": "작업 공간",
     "workspaceMenuState": "Corral 메뉴 · {state}",

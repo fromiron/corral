@@ -187,6 +187,8 @@
     "retry": "Try again"
   },
   "Shell": {
+    "navigation": "Workspace navigation",
+    "chats": "Chats",
     "title": "Navigation",
     "workspace": "Workspace",
     "workspaceMenuState": "Corral menu · {state}",
