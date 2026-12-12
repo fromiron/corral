@@ -3035,6 +3035,7 @@ export class ProjectAutomationApi {
       repository: input.repository,
       number: String(input.number),
     });
+    if (input.expectedViewer) query.set('expectedViewer', input.expectedViewer);
     return this.send('/projects/' + encodeURIComponent(projectId) + '/github-item?' + query);
   }
   listProjectPullRequests(

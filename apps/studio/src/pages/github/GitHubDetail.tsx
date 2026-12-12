@@ -10,7 +10,7 @@ import {
   DialogTitle,
   Select,
 } from '@corral/react/components';
-import { ExternalLink, GitPullRequest, MessageSquare } from '@corral/react/icons';
+import { ArrowLeft, ExternalLink, GitPullRequest } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -24,6 +24,7 @@ import {
   writeComposerDraft,
 } from '../../workbench/sessionDraft.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
+import { addressOf, type RelatedItem, RelatedWork } from './RelatedWork.tsx';
 import type { Row } from './views.ts';
 
 function prepareDraft(id: string, attachment: TextAttachment) {
@@ -39,24 +40,54 @@ function prepareDraft(id: string, attachment: TextAttachment) {
   return readComposerDraft(id).attachments?.[0]?.sha256 === attachment.sha256;
 }
 
-export function GitHubDetail({
-  row: { source, item },
-  close,
-  origin,
-}: {
+interface Props {
   row: Row;
+  viewer: string | null;
   close: () => void;
   origin: HTMLElement;
+}
+
+export function GitHubDetail(props: Props) {
+  const { source, item } = props.row;
+  const [projectId, choose] = useState(
+    source.projects.length === 1 ? (source.projects[0]?.projectId ?? '') : '',
+  );
+  const [selected, select] = useState<RelatedItem | null>(null);
+  const inspect = (link: RelatedItem | null) => select(link?.number === item.number ? null : link);
+  return (
+    <ItemDialog
+      {...props}
+      key={selected ? addressOf(selected) : 'list'}
+      projectId={projectId}
+      choose={choose}
+      selected={selected}
+      inspect={inspect}
+    />
+  );
+}
+
+function ItemDialog({
+  row: { source, item: root },
+  viewer,
+  close,
+  origin,
+  projectId,
+  choose,
+  selected,
+  inspect,
+}: Props & {
+  projectId: string;
+  choose: (id: string) => void;
+  selected: RelatedItem | null;
+  inspect: (item: RelatedItem | null) => void;
 }) {
+  const item = selected ?? root;
   const { repository, automation } = useServices();
   const t = useTranslations('GitHubWork');
   const tp = useTranslations('Projects');
   const palette = useTranslations('CommandPalette');
   const failureText = useFailureText();
   const navigate = useNavigate();
-  const [projectId, choose] = useState(
-    source.projects.length === 1 ? (source.projects[0]?.projectId ?? '') : '',
-  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState('');
@@ -66,7 +97,8 @@ export function GitHubDetail({
   const args = {
     repository: source.repository,
     number: item.number,
-    kind: item.pull ? ('pull_request' as const) : ('issue' as const),
+    kind: selected?.kind ?? (root.pull ? ('pull_request' as const) : ('issue' as const)),
+    ...(viewer ? { expectedViewer: viewer } : {}),
   };
   const read = useReading(JSON.stringify([projectId, args]), '', () =>
     projectId ? serverResult(automation?.githubItem(projectId, args)) : Promise.resolve(null),
@@ -74,9 +106,10 @@ export function GitHubDetail({
   const detail = read.state === 'ready' ? read.value : null;
   const provenance = detail?.attachment.provenance;
   const changed =
-    provenance?.kind === 'issue'
-      ? Date.parse(provenance.updatedAt) !== Date.parse(item.updatedAt)
-      : provenance?.kind === 'pull_request' && provenance.headSha !== item.pull?.headRefOid;
+    !selected &&
+    (provenance?.kind === 'issue'
+      ? Date.parse(provenance.updatedAt) !== Date.parse(root.updatedAt)
+      : provenance?.kind === 'pull_request' && provenance.headSha !== root.pull?.headRefOid);
   const open = async (review: boolean) => {
     if (!automation || !projectId || !detail || sending.current) return;
     sending.current = true;
@@ -138,9 +171,8 @@ export function GitHubDetail({
       setSaving(false);
     }
   };
-  const address =
-    'https://github.com/' + source.repository + (item.pull ? '/pull/' : '/issues/') + item.number;
-  const canReview = item.pull && !item.pull.isFork && item.state === 'open';
+  const address = addressOf(args);
+  const canReview = detail?.pull && !detail.pull.isFork && detail.pull.state === 'open';
   return (
     <Dialog
       open
@@ -158,6 +190,18 @@ export function GitHubDetail({
         className="w-[min(94vw,680px)]"
       >
         <DialogHeader>
+          {selected ? (
+            <Button
+              disabled={saving || !!created}
+              variant="ghost"
+              className="w-fit"
+              size="compact"
+              onClick={() => inspect(null)}
+            >
+              <ArrowLeft />
+              {t('backTo', { number: root.number })}
+            </Button>
+          ) : null}
           <div className="truncate pr-8 text-caption text-muted-foreground">
             {source.repository} · #{item.number}
           </div>
@@ -189,25 +233,13 @@ export function GitHubDetail({
             ) : null}
             {detail ? (
               <>
-                {detail.sessions.length ? (
-                  <section className="grid min-w-0 gap-1">
-                    <h3 className="text-caption text-muted-foreground">{t('related')}</h3>
-                    {detail.sessions.map((s) => (
-                      <Button
-                        key={s.sessionId}
-                        variant="ghost"
-                        className="min-w-0 justify-start"
-                        disabled={saving}
-                        render={
-                          <Link to="/sessions/$sessionId" params={{ sessionId: s.sessionId }} />
-                        }
-                      >
-                        <MessageSquare />
-                        <span className="truncate">{s.title}</span>
-                      </Button>
-                    ))}
-                  </section>
-                ) : null}
+                <RelatedWork
+                  projectId={projectId}
+                  args={args}
+                  detail={detail}
+                  disabled={saving || !!created}
+                  inspect={inspect}
+                />
                 {changed ? (
                   <p className="text-caption text-warning" role="status">
                     {t('changed')}
@@ -235,7 +267,7 @@ export function GitHubDetail({
                 detail.attachment.provenance.truncated ? (
                   <p className="text-caption text-muted-foreground">{t('truncated')}</p>
                 ) : null}
-                {item.pull?.isFork ? (
+                {detail.pull?.isFork ? (
                   <p className="text-caption text-muted-foreground">{t('fork')}</p>
                 ) : null}
               </>

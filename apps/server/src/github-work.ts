@@ -10,6 +10,7 @@ import {
 import { type ProjectSummary, redactCredentialsAndPaths, type WorkSession } from '@corral/core';
 import { z } from 'zod';
 import { readGitHubAttachment } from './context-pins.ts';
+import { headChecks, headChecksQuery } from './github-pin-read.ts';
 import { type GhRunner, ghReadFailure } from './pull-requests/gh.ts';
 import { summarizeReview } from './pull-requests/service.ts';
 
@@ -44,11 +45,7 @@ const pull = common.extend({
   deletions: z.int().nonnegative(),
   reviewDecision: z.string().nullable(),
   reviewRequests: nodes(z.object({ requestedReviewer: login.partial().nullable() })).nullable(),
-  commits: nodes(
-    z.object({
-      commit: z.object({ statusCheckRollup: z.object({ state: z.string() }).nullable() }),
-    }),
-  ),
+  commits: headChecks,
 });
 const result = (isPr: boolean) =>
   z.object({
@@ -83,7 +80,7 @@ function query({ kind, state }: GitHubWorkQuery) {
            pr
              ? `isDraft additions deletions headRefName headRefOid baseRefName headRepository { nameWithOwner }
          reviewDecision reviewRequests(first: 100) { nodes { requestedReviewer { ... on User { login } } } }
-         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`
+         ${headChecksQuery}`
              : ''
          }
        }
@@ -92,8 +89,13 @@ function query({ kind, state }: GitHubWorkQuery) {
  }`;
 }
 
-function checkStatus(state?: string) {
-  switch (state) {
+function checkStatus(row: {
+  headRefOid: string;
+  commits?: z.infer<typeof headChecks> | null | undefined;
+}) {
+  const commit = row.commits?.nodes.at(-1)?.commit;
+  if (!commit || commit.oid !== row.headRefOid) return null;
+  switch (commit.statusCheckRollup?.state) {
     case 'SUCCESS':
       return 'passed';
     case 'FAILURE':
@@ -134,7 +136,7 @@ function toItem(
             isFork: row.headRepository?.nameWithOwner.toLowerCase() !== repository.toLowerCase(),
             additions: row.additions,
             deletions: row.deletions,
-            checks: checkStatus(row.commits.nodes.at(-1)?.commit.statusCheckRollup?.state),
+            checks: checkStatus(row),
             reviewDecision: summarizeReview(row.reviewDecision ?? undefined),
             reviewRequested:
               row.reviewRequests?.nodes.some((v) => v?.requestedReviewer?.login === viewer) ??
@@ -290,17 +292,43 @@ export class GitHubWork {
     if (!binding) return null;
     const [owner, name] = input.repository.split('/');
     if (!owner || !name) return null;
+    const clean = (value: string) =>
+      redactCredentialsAndPaths(value, [binding.root]).replace(/[\p{Cs}\0]/gu, '�');
     const result = await readGitHubAttachment(
       this.deps,
       {
         repository: input.repository,
         origin: { owner, name },
-        clean: (value) =>
-          redactCredentialsAndPaths(value, [binding.root]).replace(/[\p{Cs}\0]/gu, '�'),
+        clean,
       },
       input,
+      true,
     );
     if (!result.ok) return result;
+    const { viewer, repository, target } = result.read;
+    if (
+      !viewer ||
+      (input.expectedViewer && viewer !== input.expectedViewer) ||
+      repository?.toLowerCase() !== input.repository.toLowerCase()
+    )
+      return null;
+    const pr = target.__typename === 'PullRequest';
+    const refs = pr ? target.closingIssuesReferences : target.closedByPullRequestsReferences;
+    const links = (refs?.nodes ?? [])
+      .slice(0, 10)
+      .flatMap((ref) =>
+        ref && GitHubRepository.safeParse(ref.repository.nameWithOwner).success
+          ? [
+              {
+                repository: ref.repository.nameWithOwner,
+                number: ref.number,
+                title: clean(ref.title),
+                kind: pr ? 'issue' : 'pull_request',
+                state: ref.state.toLowerCase(),
+              },
+            ]
+          : [],
+      );
     const sessions = (await this.deps.sessions(projectId))
       .filter(
         (s) =>
@@ -318,14 +346,39 @@ export class GitHubWork {
               s.reviewPrOrigin?.repository.toLowerCase() === input.repository.toLowerCase() &&
               s.reviewPrOrigin.number === input.number)),
       )
-      .map(({ sessionId, title }) => ({ sessionId, title }));
-    if ((await active())?.bindingId !== binding.bindingId) return null;
+      .map(({ sessionId, title, reviewPrOrigin: origin }) => ({
+        sessionId,
+        title,
+        ...(pr &&
+        origin?.repository.toLowerCase() === input.repository.toLowerCase() &&
+        origin.number === input.number
+          ? { reviewHead: origin.headSha }
+          : {}),
+      }));
+    const account = await this.deps.gh(['api', 'user', '--jq', '.node_id']).catch(() => null);
+    if (
+      account?.code !== 0 ||
+      account.stdout.trim() !== viewer ||
+      (await active())?.bindingId !== binding.bindingId
+    )
+      return null;
     return {
       ok: true as const,
       detail: GitHubWorkDetail.parse({
         attachment: result.attachment,
         sections: result.sections,
         sessions,
+        pull: pr
+          ? {
+              state: target.prState.toLowerCase(),
+              isFork:
+                target.headRepository?.nameWithOwner.toLowerCase() !==
+                input.repository.toLowerCase(),
+              checks: checkStatus(target),
+            }
+          : null,
+        links,
+        moreLinks: (refs?.totalCount ?? 0) > links.length,
       }),
     };
   }

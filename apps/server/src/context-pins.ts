@@ -236,8 +236,9 @@ export async function readGitHubAttachment(
     repository: string;
   },
   { number, kind }: Exclude<ContextPinRequest, { kind: 'thread' }>,
+  work = false,
 ) {
-  const read = await readGitHubPin(deps.gh, origin.owner, origin.name, number);
+  const read = await readGitHubPin(deps.gh, origin.owner, origin.name, number, work);
   if (!read.ok) return read;
   const { target } = read;
   if (kind === 'issue' && target.__typename === 'PullRequest')
@@ -336,6 +337,7 @@ export async function readGitHubAttachment(
   provenance.truncated ||= snapshot !== rendered;
   return {
     ok: true as const,
+    read,
     sections: sections
       .filter((s) => s.start < snapshot.length)
       .map((s) => ({ ...s, end: Math.min(s.end, snapshot.length) })),

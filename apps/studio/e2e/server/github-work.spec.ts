@@ -124,7 +124,7 @@ test('searches across repos, returns to a saved issue view and starts with a pin
   }
   const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
   await nav.getByRole('link', { name: 'Issues', exact: true }).click();
-  const hit = page.getByRole('button', { name: /Fix checkout/ });
+  const hit = page.getByRole('main').getByRole('button', { name: /Fix checkout/ });
   await expect(hit).toBeVisible();
   await expect(page.getByText('Check delivery', { exact: true })).toBeVisible();
   const search = page.getByRole('searchbox', { name: 'Search issues' });

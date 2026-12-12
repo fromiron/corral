@@ -187,6 +187,13 @@
     "retry": "Try again"
   },
   "GitHubWork": {
+    "unsent": "Unsent draft",
+    "linkedIssues": "Linked issues",
+    "linkedPulls": "Linked pull requests",
+    "moreLinks": "Some links are omitted. See GitHub for the full list.",
+    "backTo": "Back to #{number}",
+    "reviewCopy": "Review copy · {sha}",
+    "previousCopy": "Earlier review copy · {sha}",
     "body": "Description",
     "files": "Changed files",
     "commentsTitle": "Recent comments",

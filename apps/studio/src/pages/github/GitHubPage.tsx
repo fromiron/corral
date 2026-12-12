@@ -291,6 +291,7 @@ function Results({
       {selection ? (
         <GitHubDetail
           row={selection.row}
+          viewer={data.viewer}
           origin={selection.origin}
           close={() => {
             select(null);

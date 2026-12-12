@@ -20,8 +20,11 @@ export const GitHubDetailQuery = z.strictObject({
   kind: z.enum(['issue', 'pull_request']),
   number: z.coerce.number().pipe(GitHubNumber),
   repository: GitHubRepository,
+  expectedViewer: z.string().min(1).max(256).optional(),
 });
 export type GitHubDetailQuery = z.infer<typeof GitHubDetailQuery>;
+
+const checks = z.enum(['passed', 'failed', 'pending']).nullable();
 
 export const GitHubWorkItem = z.strictObject({
   number: GitHubNumber,
@@ -38,7 +41,7 @@ export const GitHubWorkItem = z.strictObject({
     .strictObject({
       isDraft: z.boolean(),
       isFork: z.boolean(),
-      checks: z.enum(['passed', 'failed', 'pending']).nullable(),
+      checks,
       reviewDecision: ProjectPullRequestItem.shape.reviewDecision,
       reviewRequested: z.boolean(),
       additions: z.int().nonnegative(),
@@ -81,6 +84,27 @@ export const GitHubWorkDetail = z.strictObject({
       }),
     )
     .max(3),
-  sessions: z.array(z.strictObject({ sessionId: Identifier, title: z.string() })),
+  sessions: z.array(
+    z.strictObject({
+      sessionId: Identifier,
+      title: z.string(),
+      reviewHead: ProjectPullRequestItem.shape.headRefOid.optional(),
+    }),
+  ),
+  pull: z
+    .strictObject({ checks, state: z.enum(['open', 'closed', 'merged']), isFork: z.boolean() })
+    .nullable(),
+  links: z
+    .array(
+      z.strictObject({
+        repository: GitHubRepository,
+        number: GitHubNumber,
+        title: z.string(),
+        kind: z.enum(['issue', 'pull_request']),
+        state: z.enum(['open', 'closed', 'merged']),
+      }),
+    )
+    .max(10),
+  moreLinks: z.boolean(),
 });
 export type GitHubWorkDetail = z.infer<typeof GitHubWorkDetail>;

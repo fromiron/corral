@@ -821,6 +821,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "reviewHead": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
           }
         },
         "required": [
@@ -829,12 +833,106 @@
         ],
         "additionalProperties": false
       }
+    },
+    "pull": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "checks": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "pending"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "merged"
+              ]
+            },
+            "isFork": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "checks",
+            "state",
+            "isFork"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "links": {
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "issue",
+              "pull_request"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "merged"
+            ]
+          }
+        },
+        "required": [
+          "repository",
+          "number",
+          "title",
+          "kind",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "moreLinks": {
+      "type": "boolean"
     }
   },
   "required": [
     "attachment",
     "sections",
-    "sessions"
+    "sessions",
+    "pull",
+    "links",
+    "moreLinks"
   ],
   "additionalProperties": false,
   "$id": "urn:corral:github-work-detail:1",

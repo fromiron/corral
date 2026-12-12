@@ -187,6 +187,13 @@
     "retry": "다시 시도"
   },
   "GitHubWork": {
+    "unsent": "보내지 않은 초안",
+    "linkedIssues": "연결된 이슈",
+    "linkedPulls": "연결된 풀 리퀘스트",
+    "moreLinks": "일부 연결만 표시합니다. GitHub에서 전체를 확인하세요.",
+    "backTo": "#{number}로 돌아가기",
+    "reviewCopy": "검토 사본 · {sha}",
+    "previousCopy": "이전 검토 사본 · {sha}",
     "body": "본문",
     "files": "변경 파일",
     "commentsTitle": "최근 댓글",
