@@ -144,3 +144,105 @@ test.fixme('same-name result references stay distinct after reload and deleting 
   await expect(remove).toHaveCount(0);
   expect(corral.errors).toEqual([]);
 });
+
+test.describe('queued request destination', () => {
+  let release: ReturnType<typeof Promise.withResolvers<void>>;
+  let reached: ReturnType<typeof Promise.withResolvers<void>>;
+
+  test.use({
+    agentReply: {
+      reply: () => 'Notes ready.',
+      beforeReply: async (turn) => {
+        if (turn !== 1) return;
+        reached.resolve();
+        await release.promise;
+      },
+    },
+  });
+
+  for (const promote of [true, false]) {
+    test(
+      promote
+        ? 'Send now links to the same execution as Join'
+        : 'an untouched queue starts its own run',
+      async ({ page, corral }) => {
+        release = Promise.withResolvers<void>();
+        reached = Promise.withResolvers<void>();
+        try {
+          await corral.open('/');
+          await page.getByRole('button', { name: 'New conversation', exact: true }).click();
+          const box = requestBox(page);
+          await box.fill('Prepare release notes');
+          await box.press('Enter');
+          await reached.promise;
+          const first = corral.server.coordinator.listRuns()[0];
+          if (!first) throw new Error('First run missing');
+          const path = new URL(page.url()).pathname;
+          const session = async () =>
+            (await page.request.get(`${corral.server.url}/api/v1${path}`)).json();
+          const timeline = page.getByTestId('chat-timeline');
+          await expect(page.locator('[data-slot="composer-keys"]')).toContainText('Next');
+          await box.fill('Keep the summary short');
+          await box.press('Enter');
+          await expect(timeline).toContainText('Keep the summary short');
+          await box.fill('Include the API list');
+          await box.press('Alt+Enter');
+          const queue = page.getByRole('region', { name: 'Queued requests' });
+          await expect(queue).toContainText('Include the API list');
+          const entry = (await session()).entries.at(-1);
+          const article = page.getByTestId(`entry-${entry.entryId}`);
+          if (promote) {
+            const sendNow = queue.getByRole('button', { name: 'Send now', exact: true });
+            await expect(queue.getByText('Run #1', { exact: true })).toBeVisible();
+            await expect(sendNow).toHaveAccessibleDescription(/Run #1 · .+ · Join/);
+            await sendNow.press('Enter');
+            await expect(article.getByTestId('entry-status')).toContainText('Accepted');
+          }
+          release.resolve();
+          await expect
+            .poll(() => corral.server.coordinator.listRuns().length)
+            .toBe(promote ? 1 : 2);
+          await expect
+            .poll(() => corral.server.coordinator.listRuns()[0]?.status)
+            .toBe('succeeded');
+          await page.reload();
+          await expect(article).toContainText('Include the API list');
+          const saved = await session();
+          const direct = saved.entries[1];
+          const next = saved.entries[2];
+          expect(direct).toMatchObject({ intent: 'steer', runId: first.runId });
+          await expect(
+            page
+              .getByTestId(`entry-${direct.entryId}`)
+              .getByRole('button', { name: /Open Run #1 · .* where this message was sent/ }),
+          ).toBeVisible();
+          expect(await article.ariaSnapshot()).not.toContain('Next request, after the current run');
+          if (!promote) {
+            expect(next).toMatchObject({
+              state: 'started',
+              runId: corral.server.coordinator.listRuns()[0]?.runId,
+            });
+            expect(next.runId).not.toBe(first.runId);
+            await expect(article.getByRole('region', { name: 'Run #2' })).toBeVisible();
+            return;
+          }
+          expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+          expect(next.steering).toMatchObject({
+            runId: first.runId,
+            executionId: direct.executionId,
+            status: 'delivered',
+          });
+          await expect(article.getByTestId('entry-status')).toContainText('Delivered');
+          await article
+            .getByRole('button', { name: 'Open Run #1 where this message was sent' })
+            .press('Enter');
+          await expect
+            .poll(() => new URL(page.url()).searchParams.get('execution'))
+            .toBe(direct.executionId);
+        } finally {
+          release.resolve();
+        }
+      },
+    );
+  }
+});

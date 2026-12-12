@@ -343,7 +343,7 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
     container.remove();
   });
   const current = { ...session, revision: 4, criteria: ['The build passes'], ...change };
-  await act(async () =>
+  const render = (liveRunId: string | null) =>
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <TopbarSlotContext.Provider value={{ actions: bar, crumbs: null }}>
@@ -357,6 +357,7 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
           />
           <SessionActions
             session={current}
+            liveRunId={liveRunId}
             corrals={[team]}
             team={current.corralId ? team : null}
             changes={null}
@@ -367,13 +368,13 @@ async function mountCriteria(change: Partial<WorkSession> = {}) {
           />
         </TopbarSlotContext.Provider>
       </IntlProvider>,
-    ),
-  );
+    );
+  await act(async () => render(null));
   const actionsMenu = bar.querySelector<HTMLElement>(
     `[aria-label="${messages.Desktop.sessionActions.replace('{title}', 'Brief')}"]`,
   );
   const pathMenu = container.querySelector<HTMLElement>('h2 button');
-  return { actionsMenu, pathMenu, update: services.repository.updateSession as Mock };
+  return { actionsMenu, pathMenu, render, update: services.repository.updateSession as Mock };
 }
 
 type Mock = ReturnType<typeof vi.fn>;
@@ -455,6 +456,19 @@ it('keeps the title command while waiting and reuses it after a lost response', 
   await act(async () => menuItem('Regenerate title')!.click());
   expect(regenerate.mock.calls).toHaveLength(2);
   expect(regenerate.mock.calls[1]).toEqual(regenerate.mock.calls[0]);
+});
+
+it('retires the same archive refusal in the header and command palette when work ends', async () => {
+  const f = await mountCriteria();
+  await act(async () => f.render('run_1'));
+  services.repository.getSession = vi.fn(async () => session);
+  f.update.mockResolvedValue({ ok: false, error: 'run_active' });
+  const archive = registeredCommands().find((command) => command.id === 'session:archive');
+  if (!archive) throw new Error('Archive command missing');
+  await act(async () => archive.run());
+  expect(document.body.textContent).toContain(messages.Sessions.archiveActive);
+  await act(async () => f.render(null));
+  expect(document.body.textContent).not.toContain(messages.Sessions.archiveActive);
 });
 
 it('keeps copy available on an archived conversation and reports a clipboard refusal', async () => {

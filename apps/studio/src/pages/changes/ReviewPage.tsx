@@ -621,6 +621,20 @@ export function ReviewContent({
   const active = runs.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
   const drafts = comments.filter((comment) => comment.state === 'draft').length;
   const [composing, setComposing] = useState(false);
+  if (
+    rangeSlot !== undefined &&
+    scope?.kind === 'session' &&
+    copyKnown &&
+    !copyKnown.copy &&
+    changes?.unavailable === 'no_command' &&
+    !changes.files.length &&
+    loadedRuns.sessionId === session.sessionId &&
+    !runsLost &&
+    !runs.length &&
+    !comments.length &&
+    !error
+  )
+    return null;
   const noFiles = Boolean(changes) && (Boolean(changes?.unavailable) || !changes?.files.length);
   const pinned = Boolean(changes?.from && changes.to);
   const hashOnly = shownFile && !pinned ? (shownFile.afterBlob ?? shownFile.beforeBlob) : null;
@@ -629,7 +643,9 @@ export function ReviewContent({
     : changes.unavailable
       ? NO_COMPARISON.has(changes.unavailable)
         ? tc('noFileCompare', { reason: tc(`reason.${changes.unavailable}`) })
-        : t('noBaseline')
+        : scope?.kind === 'run' || scope?.kind === 'call'
+          ? t('noBaseline')
+          : tc('fileEvidenceUnavailable')
       : changes.files.length === 0
         ? scope?.kind === 'run' || scope?.kind === 'call'
           ? t('runChangedNothing')

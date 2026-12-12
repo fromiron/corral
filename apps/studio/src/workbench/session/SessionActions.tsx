@@ -68,6 +68,7 @@ function focusOrigin(): HTMLElement | null {
  */
 export function SessionActions({
   session,
+  liveRunId = null,
   corrals,
   team,
   changes,
@@ -82,6 +83,7 @@ export function SessionActions({
   previews = null,
 }: {
   session: WorkSession;
+  liveRunId?: string | null;
   previews?: Pick<LivePreviews, 'leases' | 'candidates' | 'openCandidate'> | null;
   canOpenSubSession?: boolean;
   activeCopy?: CopyIdentity | null;
@@ -123,9 +125,12 @@ export function SessionActions({
   const { repository, sessionDeletion, models, live } = useServices();
   const router = useRouter();
   const navigate = useNavigate();
-  const [error, setError] = useState<string | null>(null);
+  const [localError, setError] = useState<string | null>(null);
   const { selection, chooseCrew } = useCrewSelection(session);
-  const { archiving, setArchived } = useSessionArchive(setError);
+  const { archiving, setArchived, refusedSessionId } = useSessionArchive(setError, () =>
+    JSON.stringify([session.sessionId, liveRunId, session.archivedAt]),
+  );
+  const error = localError ?? (refusedSessionId === session.sessionId ? t('archiveActive') : null);
   const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
   const [renaming, setRenaming] = useState<string | null>(null);
   const regenerate = useRegenerateTitle(session.sessionId);

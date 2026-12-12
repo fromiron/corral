@@ -461,9 +461,8 @@ function SessionComposer({
   const { references, chips, missingChips } = draft;
   // Whether a send of this intent can go now, and why not. Until the run's record is read the
   // send key's target is unknown; only an explicit next request goes meanwhile.
-  const queueTarget = targets.some((item) => item.id === steerTarget)
-    ? steerProjection?.executions[steerTarget ?? '']
-    : null;
+  const offeredTarget = targets.find((item) => item.id === steerTarget);
+  const queueTarget = offeredTarget ? steerProjection?.executions[offeredTarget.id] : null;
   const promotion = useSendQueuedNow(
     session,
     mode === 'server' ? (ownActive?.runId ?? null) : null,
@@ -775,12 +774,20 @@ function SessionComposer({
   const onText = (value: string) => applyText(value, input.current?.selectionStart ?? null);
 
   const runNumber = (runId: string) => runs.findIndex((run) => run.runId === runId) + 1;
+  const activeNumber = ownActive ? runNumber(ownActive.runId) : 0;
+  const queueDestination =
+    activeNumber && offeredTarget
+      ? {
+          run: t('runNumber', { number: activeNumber }),
+          description: tc('destination.steer', { number: activeNumber, name: offeredTarget.label }),
+        }
+      : undefined;
   const destination =
     heldJoin ??
     (intent === 'steer'
       ? ownActive && !blocked
         ? tc('destination.steer', {
-            number: runNumber(ownActive.runId),
+            number: activeNumber,
             name: targetName(steerTarget),
           })
         : tc('destination.steerUnavailable', { name: targetName(steerTarget) })
@@ -1525,7 +1532,7 @@ function SessionComposer({
             onAutoStartChange={(value) => void updateAutoStart(value)}
             running={Boolean(active)}
             startDisabled={busy || savedRequestUnavailable}
-            promotion={promotion}
+            promotion={{ ...promotion, destination: queueDestination }}
             onStart={(entry) => void queue.start(entry)}
             onEdit={(entry) => void queue.edit(entry)}
             onRemove={(entry) => void queue.remove(entry)}

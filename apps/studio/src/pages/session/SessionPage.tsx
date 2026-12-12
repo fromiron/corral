@@ -1430,6 +1430,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         {dockArea.endDialog}
         <SessionActions
           session={session}
+          liveRunId={liveRunId}
           corrals={corrals}
           team={team}
           // No changes chip in the bar: changes are reached by the activity bar's chip and the 변경 tab.

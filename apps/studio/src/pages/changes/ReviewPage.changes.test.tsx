@@ -198,6 +198,7 @@ async function mount({
     | ((attachment: TextAttachment, capture: AttachmentCapture) => void | Promise<void>)
     | undefined,
   noCopy = false,
+  embedded = false,
   git = false,
   gitBrowse = {} as Record<string, unknown>,
   answer = undefined as
@@ -358,6 +359,7 @@ async function mount({
           searches.push(patch);
           setSearch((previous) => ({ ...previous, ...patch }));
         }}
+        {...(embedded ? { rangeSlot: null } : {})}
         shown={host.shown}
         copyChanged={host.copyChanged}
         {...(attach ? { onAttach: attach } : {})}
@@ -1509,6 +1511,43 @@ it('keeps pulled-in files out of the run groups of the whole conversation', asyn
   expect(grouped.toSorted()).toEqual(['a.ts', 'b.ts']);
   expect(foldsShown(view.container)).toEqual([['Files.pulledIn:{"count":1}', ['up/one.ts']]]);
 });
+
+it('keeps only worktree setup before the first run, without hiding a recorded direct comparison', async () => {
+  fixture.folder = { binding: { isGit: true }, failed: null };
+  cleanups.push(async () => {
+    fixture.folder = { binding: null };
+  });
+  let recorded = false;
+  const view = await mount({
+    embedded: true,
+    noCopy: true,
+    search: { scope: 'session' },
+    files: ['made.txt'],
+    answer: () =>
+      recorded ? undefined : { from: null, to: null, files: [], unavailable: 'no_command' },
+  });
+  expect(view.container.querySelector('nav')).toBeNull();
+  expect(view.container.textContent).not.toContain('Files.noBaseline');
+  recorded = true;
+  await view.host({ shown: true, copyChanged: 'new-record' });
+  expect(view.fileButton('made.txt')?.getAttribute('aria-current')).toBe('true');
+  expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull();
+});
+
+it.each(['session', 'run'] as const)(
+  'names a missing comparison for the chosen %s scope',
+  async (scope) => {
+    const view = await mount({
+      search: scope === 'run' ? { scope, runId: 'run_a' } : { scope },
+      runs: [run('run_a', '2026-11-10T01:00:00Z')],
+      files: [],
+      answer: () => ({ from: null, to: null, unavailable: 'snapshot_missing' }),
+    });
+    expect(view.container.querySelector('[data-testid="no-changes"]')?.textContent).toBe(
+      scope === 'run' ? 'Files.noBaseline' : 'ReviewScope.fileEvidenceUnavailable',
+    );
+  },
+);
 
 it('reads the changes of a conversation that works in the source folder, without a worktree', async () => {
   fixture.folder = {

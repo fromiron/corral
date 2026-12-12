@@ -59,6 +59,23 @@ for (const locale of ['en', 'ko'] as const) {
         title: 'File recovery',
       });
       const sessionId = session.sessionId as string;
+      const initialChanges = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname.endsWith(`/sessions/${sessionId}/changes`) &&
+          response.ok(),
+      );
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(`${corral.server.url}/sessions/${sessionId}/review`);
+      await expect(page.getByText(m.Files.noCopyTitle, { exact: true }).first()).toBeVisible();
+      expect(await (await initialChanges).json()).toMatchObject({
+        unavailable: 'no_command',
+        files: [],
+      });
+      expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+      await expect(page.getByTestId('no-changes')).toHaveCount(0);
+      await expect(page.getByText(m.Files.noBaseline)).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath(`source-only-${locale}.png`) });
+      await page.goto(`${corral.server.url}/`);
       await api(page, `/sessions/${sessionId}/worktree`, 'POST');
       const save = async (path: string, index: number) => {
         const document = await api(page, `/sessions/${sessionId}/worktree/document?path=${path}`);
@@ -198,10 +215,15 @@ for (const locale of ['en', 'ko'] as const) {
       ).toEqual(approved);
       expect(readFileSync(join(original, 'a.txt'), 'utf8')).toBe('applied\n');
       expect(readFileSync(join(original, 'b.txt'), 'utf8')).toBe('applied\n');
+      const triage = async () => (await api(page, `/sessions/${sessionId}`)).triage;
+      await expect.poll(triage).toMatchObject({ settled: true, reason: 'proof_approved' });
       writeFileSync(join(original, 'b.txt'), 'external edit\n');
       // Reverting asks nothing first: what it could not put back is left as it is and named.
       await receipt.getByRole('button', { name: m.Review.revert, exact: true }).click();
       await expect(receipt).toHaveAttribute('data-state', 'revert:partial');
+      await expect
+        .poll(triage)
+        .toMatchObject({ settled: false, resurfaced: { reason: 'proof_withdrawn' } });
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(receipt).toContainText('b.txt');
       await expect(receipt).toContainText(m.RunResult.reason.original_changed);

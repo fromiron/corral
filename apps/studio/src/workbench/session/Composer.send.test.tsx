@@ -3447,6 +3447,7 @@ it('sends only an offered queued request to the displayed attempt, reads its los
     (el) => el.textContent === 'Send now',
   );
   expect(send).toHaveLength(1);
+  expect(send[0]?.getAttribute('aria-description')).toBe('Send to: Run #1 · Writer · Join');
   f.sendCommand.mockRejectedValueOnce(new TypeError('lost response'));
   f.getReceipt.mockImplementation(async (_run, commandId) => ({
     commandId,

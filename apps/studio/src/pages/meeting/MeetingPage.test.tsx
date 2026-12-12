@@ -1206,6 +1206,21 @@ it('the recipients row sends to whoever the meeting picks or to the chosen, and 
   expect(last()).not.toHaveProperty('recipients');
 });
 
+it('retires an archive refusal when the meeting round finishes', async () => {
+  const f = await mount(view({ rounds: [{ ...firstRound(), active: true }] }));
+  const denied = { ok: false, error: 'run_active', message: 'Active round' };
+  f.repository.updateSession.mockResolvedValueOnce(denied);
+  const archive = must(
+    registeredCommands().find((command) => command.id === 'session:archive'),
+    'the archive command',
+  );
+  await act(async () => archive.run());
+  expect(f.container.textContent).toContain('archiveActive');
+  f.meetings.view.mockResolvedValue(view({ revision: 3 }));
+  await act(async () => must(f.button('stopRound'), 'the stop button').click());
+  expect(f.container.textContent).not.toContain('archiveActive');
+});
+
 it.each(['notice', 'command'])(
   'restores an archived meeting from its %s without changing its draft',
   async (entry) => {

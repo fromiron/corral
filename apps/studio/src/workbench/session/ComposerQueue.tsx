@@ -38,6 +38,7 @@ export function ComposerQueue({
     available: (entry: SessionEntry) => boolean;
     send: (entry: SessionEntry) => Promise<void>;
     busy: boolean;
+    destination?: { run: string; description: string };
   };
   startDisabled: boolean;
   onStart: (entry: SessionEntry) => void;
@@ -114,6 +115,8 @@ export function ComposerQueue({
           return (
             <Button
               variant="ghost"
+              aria-description={promotion.destination?.description}
+              title={promotion.destination?.description}
               disabled={promotion.busy}
               onClick={() => void promotion.send(entry)}
             >
@@ -139,6 +142,15 @@ export function ComposerQueue({
             </span>
           );
         const resend = entry?.resend;
+        if (!resend && entry && running && promotion?.destination && promotion.available(entry))
+          return (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none shrink-0 text-caption text-muted-foreground"
+            >
+              {promotion.destination.run}
+            </span>
+          );
         return resend ? (
           <span className="pointer-events-none shrink-0 text-caption text-muted-foreground">
             {t('resendAt', { time: resendTime(resend.notBefore) })}
