@@ -564,7 +564,7 @@
     "apps/studio/src/pages/models/modelTestDom.ts": 10,
     "apps/studio/src/pages/performance/PerformancePage.tsx": 1,
     "apps/studio/src/pages/projects/ProjectsPage.tsx": 12,
-    "apps/studio/src/pages/projects/WorkspacePage.tsx": 89,
+    "apps/studio/src/pages/projects/WorkspacePage.tsx": 87,
     "apps/studio/src/pages/run/RunPage.tsx": 117,
     "apps/studio/src/pages/session/SessionPage.tsx": 127,
     "apps/studio/src/pages/session/sessionShell.fixture.tsx": 85,

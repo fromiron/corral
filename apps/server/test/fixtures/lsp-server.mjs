@@ -6,6 +6,7 @@ import {
   DefinitionRequest,
   DidOpenTextDocumentNotification,
   DocumentDiagnosticRequest,
+  DocumentSymbolRequest,
   ExitNotification,
   InitializedNotification,
   InitializeRequest,
@@ -35,6 +36,7 @@ connection.onRequest(InitializeRequest.type, () => {
     capabilities: {
       positionEncoding: mode === 'utf8' ? 'utf-8' : 'utf-16',
       definitionProvider: true,
+      documentSymbolProvider: mode !== 'no_symbols',
       referencesProvider: true,
       renameProvider: true,
       codeActionProvider: { resolveProvider: true },
@@ -65,6 +67,43 @@ connection.onNotification(DidOpenTextDocumentNotification.type, async (params) =
     version: mode === 'wrong_version' ? 2 : document.version,
     diagnostics: [diagnostic],
   });
+});
+connection.onRequest(DocumentSymbolRequest.type, () => {
+  const range = (line, start, end) => ({
+    start: { line, character: start },
+    end: { line, character: end },
+  });
+  if (mode === 'flat_symbols' || mode === 'wrong_symbols')
+    return [
+      {
+        name: 'value',
+        kind: 13,
+        location: {
+          uri: mode === 'wrong_symbols' ? new URL('./b.txt', document.uri).href : document.uri,
+          range: range(0, 2, 7),
+        },
+      },
+    ];
+  if (mode === 'many_symbols')
+    return Array.from({ length: 65 }, (_, i) => ({
+      name: 'method' + i,
+      kind: 6,
+      range: range(0, 2, 7),
+      selectionRange: range(0, 2, 7),
+    }));
+  if (mode === 'bad_symbols')
+    return [{ name: 'broken', kind: 6, range: range(2, 0, 10), selectionRange: range(3, 0, 1) }];
+  return [
+    {
+      name: 'Cart',
+      kind: 5,
+      range: { start: { line: 1, character: 0 }, end: { line: 3, character: 1 } },
+      selectionRange: range(1, 6, 10),
+      children: [
+        { name: 'total', kind: 6, range: range(2, 2, 22), selectionRange: range(2, 2, 7) },
+      ],
+    },
+  ];
 });
 connection.onRequest(DefinitionRequest.type, (params) => {
   if (mode === 'query_hang') return new Promise(() => {});

@@ -15674,6 +15674,11 @@ export class Coordinator {
       const resultRef = `result_${tool.toolCallId}`;
       const evidence = recordedResult ?? result;
       const text = JSON.stringify(evidence);
+      const scopedRead =
+        proposal.name === 'read_file' &&
+        typeof result.sha256 === 'string' &&
+        typeof result.text === 'string' &&
+        result.text.length >= 1024;
       const readPath =
         run.snapshot.meeting && proposal.name === 'read_file'
           ? MeetingReadPath.safeParse(result.path)
@@ -15753,9 +15758,16 @@ export class Coordinator {
         result: {
           ...result,
           ...(!recordedResult &&
-          text.length > 8192 &&
+          (scopedRead || text.length > 8192) &&
           input.role.allowedCollaborationTools.includes('read_artifact')
-            ? { contextSource: { toolCallId: tool.toolCallId } }
+            ? {
+                contextSource: {
+                  toolCallId: tool.toolCallId,
+                  ...(scopedRead
+                    ? { scope: hashOf([run.runId, executionId, input.attemptNo]) }
+                    : {}),
+                },
+              }
             : {}),
         },
       };

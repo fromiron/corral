@@ -111,6 +111,30 @@ it('preserves a safe refusal code in tool history but does not expose generic ba
   }
 });
 
+it('admits only safe read_file pages without adding range arguments to other tools', async () => {
+  const s = await setup('normal');
+  try {
+    s.release.open();
+    await s.pending();
+    const call = (args: Record<string, unknown>) =>
+      s.host.invokeTool({ name: 'read_file', args: { path: 'file.txt', ...args } });
+    for (const args of [{ offset: 8, limit: 8192 }, { offset: 0 }, { limit: 1 }])
+      expect(await call(args)).toMatchObject({ ok: true });
+    for (const args of [
+      { offset: -1 },
+      { offset: 0.5 },
+      { limit: 0 },
+      { limit: 8193 },
+      { offset: '0' },
+      { offset: Number.MAX_SAFE_INTEGER + 1 },
+      { limit: 1, unknown: true },
+    ])
+      expect(await call(args)).toMatchObject({ ok: false, error: { code: 'SCHEMA_INVALID' } });
+  } finally {
+    s.finish.open();
+    await waitForProjection(s.transport, s.runId, (p) => p.status === 'failed');
+  }
+});
 it('large tool results keep a scoped immutable source that can be read in ranges', async () => {
   const s = await setup('normal', 'success', '가🙂'.repeat(6000));
   try {

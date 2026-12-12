@@ -11,6 +11,9 @@ export type FolderAccess = 'unknown' | 'unlinked' | 'missing' | 'direct' | 'copy
 
 export interface FolderState {
   access: FolderAccess;
+  bindingId?: string | null;
+  setupRevision?: number | null;
+  failed?: boolean;
   git: boolean;
   setup: { lastMs: number | null } | null;
 }
@@ -36,6 +39,9 @@ export function useFolderAccess(
         state: {
           access,
           git: binding?.isGit ?? false,
+          bindingId: binding?.bindingId ?? null,
+          setupRevision: binding?.setupRevision ?? null,
+          ...(access === 'unknown' ? { failed: true } : {}),
           setup: binding?.setupCommand ? { lastMs: binding.lastSetupMs ?? null } : null,
         },
       });

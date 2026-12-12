@@ -15,6 +15,7 @@ export function contextCalls(
     if (event.type === 'model.payload_recorded' && event.payload.contextUsage)
       sentUsage.set(event.payload.modelCallId, event.payload.contextUsage);
   const calls: ContextCall[] = [];
+  const roles = new Map(executions.map((execution) => [execution.executionId, execution.roleName]));
   const nodeModels = new Map<string, ModelProfileSnapshot>();
   const patchModels = new Map<string, ModelProfileSnapshot>();
   const executionModels = new Map<string, ModelProfileSnapshot>();
@@ -76,8 +77,18 @@ export function contextCalls(
       providerInput: call.usage?.inputTokens ?? null,
       providerCacheRead: call.usage?.cachedInputTokens ?? null,
       providerOutput: call.usage?.outputTokens ?? null,
-      roleLabel: executions.find((execution) => execution.executionId === call.executionId)
-        ?.roleName,
+      roleLabel: roles.get(call.executionId),
+      certainty: call.certainty,
+      ...(model && event.payload.purpose === 'turn'
+        ? {
+            comparisonKey: JSON.stringify([
+              call.profile,
+              model.provider,
+              model.modelId,
+              call.configRevision,
+            ]),
+          }
+        : {}),
       modelLabel: model?.modelId ?? undefined,
       method: usage?.method ?? event.payload.contextEstimate?.method,
       omissions: [

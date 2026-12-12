@@ -135,6 +135,27 @@ it('uses public LSP initialization, full document sync and UTF-16 positions for 
     });
   }
 });
+it('bounds document symbols after filtering and accepts flat local locations', async () => {
+  const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers });
+  const query = (mode: string, q?: string) =>
+    runner.query({ ...fixture(mode), operation: 'symbols', ...(q ? { query: q } : {}) }, live);
+  const all = await query('many_symbols');
+  expect(all.truncated).toBe(true);
+  if (all.kind !== 'symbols') throw Error('missing document symbols');
+  expect(all.symbols).toHaveLength(48);
+  expect(await query('many_symbols', 'METHOD64')).toMatchObject({
+    truncated: false,
+    kind: 'symbols',
+    symbols: [{ name: 'method64' }],
+  });
+  expect(await query('flat_symbols')).toMatchObject({
+    kind: 'symbols',
+    symbols: [{ name: 'value' }],
+  });
+  await expect(query('no_symbols')).rejects.toThrow(/support/);
+  await expect(query('wrong_symbols')).rejects.toThrow(/file|document/);
+});
+
 it('supports both push and pull diagnostics, without allowing server-initiated edits', async () => {
   const runner = new LspRunner({ clock: new FakeClock(), timers: systemTimers });
   for (const mode of ['normal', 'pull', 'apply_edit']) {

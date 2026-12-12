@@ -458,30 +458,6 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   pageNow.current = { sessionId: session.sessionId, runs };
   const delegationWatch = useRef<(() => void) | null>(null);
   const [selfOpened, setSelfOpened] = useState<{ sessionId: string; number: number } | null>(null);
-  const watchDelegation = (runId: string) => {
-    const sessionId = session.sessionId;
-    delegationWatch.current?.();
-    delegationWatch.current = watchFirstDelegation({
-      runId,
-      store: services.runFor(runId),
-      retain: services.retainRun,
-      onDelegated: () => {
-        if (pageNow.current.sessionId !== sessionId) return;
-        const wasClosed = panelNow.current.presentation === 'closed';
-        if (wasClosed) rememberOpener();
-        const { state: next } = frame.dispatch({
-          type: 'delegated',
-          runId,
-          declined: selfOpenDeclined(deviceStorage(), sessionId),
-        });
-        if (wasClosed && next.presentation === 'beside')
-          setSelfOpened({
-            sessionId,
-            number: pageNow.current.runs.findIndex((run) => run.runId === runId) + 1,
-          });
-      },
-    });
-  };
   const operable = conversationOperable(state.presentation);
   const onScreen = panelOnScreen(state.presentation);
   const runViewsShown =
@@ -529,7 +505,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const focusNext = useRef<
     'tab' | { closed: TabKey | 'selected' | 'list' } | { removed: Element } | null
   >(null);
-  const rememberOpener = () => {
+  const rememberOpener = useCallback(() => {
     const focused = document.activeElement;
     if (
       focused instanceof HTMLElement &&
@@ -537,7 +513,40 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       !side.current?.contains(focused)
     )
       opener.current = { sessionId: session.sessionId, element: focused };
-  };
+  }, [session.sessionId]);
+  const watchDelegation = useCallback(
+    (runId: string) => {
+      const sessionId = session.sessionId;
+      delegationWatch.current?.();
+      delegationWatch.current = watchFirstDelegation({
+        runId,
+        store: services.runFor(runId),
+        retain: services.retainRun,
+        onDelegated: () => {
+          if (pageNow.current.sessionId !== sessionId) return;
+          const wasClosed = panelNow.current.presentation === 'closed';
+          if (wasClosed) rememberOpener();
+          const { state: next } = frame.dispatch({
+            type: 'delegated',
+            runId,
+            declined: selfOpenDeclined(deviceStorage(), sessionId),
+          });
+          if (wasClosed && next.presentation === 'beside')
+            setSelfOpened({
+              sessionId,
+              number: pageNow.current.runs.findIndex((run) => run.runId === runId) + 1,
+            });
+        },
+      });
+    },
+    [session.sessionId, services, frame.dispatch, rememberOpener],
+  );
+  const connection = useMemo(() => ({ lost, retry: refresh }), [lost, refresh]);
+  const clearReference = useCallback(() => setReference(null), []);
+  const placeInChat = useCallback(
+    (message: string | undefined) => frame.writeTab({ message }, { replace: true }),
+    [frame.writeTab],
+  );
   // The composer's whole-run confirmation is modal: while it is up, nothing the person does to the
   // panel (an opening way, the palette, the strip, the toggle, its shortcut) changes it. Back and
   // Forward still go (features/session-panel.md 실행 조작이 서는 곳). The global shortcuts are held
@@ -638,6 +647,9 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   // per conversation, opening through the latest `open`.
   const openNow = useRef(open);
   openNow.current = open;
+  const openFromChat = useCallback((panel: SessionPanel, run?: Partial<SessionSearch>) => {
+    openNow.current({ ...run, panel });
+  }, []);
   const previewTabs = useMemo<PreviewTabs | null>(
     () =>
       browserTabs
@@ -1594,7 +1606,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 entries={session.entries}
               >
                 <PendingTrayContext.Provider value={trayContext}>
-                  <StopCommandContext.Provider value={routeStop}>
+                  <StopCommandContext.Provider value={active ? routeStop : null}>
                     <SidePanelFrame
                       className="min-h-0 flex-1"
                       presentation={state.presentation}
@@ -1635,7 +1647,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                   sessionId: session.sessionId,
                                 })}
                                 openBrowserLink={browserTabs?.openMessageLink}
-                                connection={{ lost, retry: refresh }}
+                                connection={connection}
                                 session={session}
                                 team={team}
                                 corrals={corrals}
@@ -1649,12 +1661,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 sessionReads={sessionReads}
                                 runsListed={listed}
                                 reference={reference}
-                                onReferenceUsed={() => setReference(null)}
-                                onPanel={(value, run) => open({ ...run, panel: value })}
+                                onReferenceUsed={clearReference}
+                                onPanel={openFromChat}
                                 // The conversation's place only: no history entry, no other view.
-                                onPlace={(message) =>
-                                  frame.writeTab({ message }, { replace: true })
-                                }
+                                onPlace={placeInChat}
                                 seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
                                 onRunStarted={watchDelegation}
                               />

@@ -127,7 +127,7 @@ async function fixture(
       await beforeObservation();
       calls.push(args);
       if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: '101' };
-      if (list && args[1] === 'list') return list(args);
+      if (list && (args[1] === 'list' || args[1] === 'graphql')) return list(args);
       const failure = args[1] === 'view' && viewFailure();
       if (failure) return failure;
       return { code: 0, stdout: JSON.stringify(pr) };
@@ -1604,6 +1604,289 @@ function listRow(number: number) {
     updatedAt: '2026-12-01T00:00:00Z',
   };
 }
+
+function workList(repo: string, nodes: object[], account = '101') {
+  return {
+    code: 0,
+    stdout: JSON.stringify({
+      data: {
+        viewer: { id: account, login: 'viewer' },
+        repository: {
+          nameWithOwner: repo,
+          items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes },
+        },
+      },
+    }),
+  };
+}
+
+const issue = {
+  number: 7,
+  title: 'Release notes',
+  updatedAt: '2026-12-11T11:50:00Z',
+  state: 'OPEN',
+  author: { login: 'viewer' },
+  labels: { nodes: [{ name: 'documentation' }] },
+  assignees: { nodes: [{ login: 'viewer' }] },
+  comments: { totalCount: 5 },
+};
+
+it('groups GitHub work by actual origin, keeps distinct issue numbers scoped, and reports partial results', async () => {
+  const f = await fixture(false, async (args) => {
+    const name = args.find((part) => part.startsWith('name='))?.slice(5);
+    if (name === 'blocked') return { code: 1, stdout: '', stderr: 'HTTP 403' };
+    return workList('acme/' + name, [issue]);
+  });
+  for (const [label, remote] of [
+    ['Shared', 'ACME/Widgets'],
+    ['Service', 'acme/api'],
+    ['Hidden', 'acme/blocked'],
+  ] as const) {
+    const other = await f.sessions.createProject({ name: label });
+    assert(other.ok);
+    const dir = join(f.root, label);
+    f.git('init', '-q', dir);
+    f.git('-C', dir, 'remote', 'add', 'origin', 'https://github.com/' + remote + '.git');
+    await f.api.bind(other.project.projectId, dir);
+  }
+  const response = await f.request('github/work?kind=issues&state=open');
+  expect(response.status).toBe(200);
+  expect(response.body.repositories).toHaveLength(3);
+  const result = await f.automation.githubWork({ kind: 'issues', state: 'open' });
+  const first = result.repositories.find((row) => row.repository.toLowerCase() === 'acme/widgets');
+  expect(first?.projects).toHaveLength(2);
+  expect(
+    result.repositories
+      .flatMap((row) => row.items.map((item) => [row.repository.toLowerCase(), item.number]))
+      .sort(),
+  ).toEqual([
+    ['acme/api', 7],
+    ['acme/widgets', 7],
+  ]);
+  expect(first?.items[0]).toMatchObject({
+    mine: true,
+    assigned: true,
+    comments: 5,
+    labels: ['documentation'],
+  });
+  expect(result.repositories.find((row) => row.repository === 'acme/blocked')?.failure).toBe(
+    'read_failed',
+  );
+  expect(f.calls.filter((args) => args[1] === 'graphql')).toHaveLength(6);
+  expect(f.server.coordinator.listRuns()).toHaveLength(0);
+});
+
+it('returns review, CI and change size for GitHub work while dropping results after an account switch', async () => {
+  let viewer = '101';
+  const f = await fixture(false, async () =>
+    workList(
+      'acme/widgets',
+      [
+        {
+          ...issue,
+          isDraft: false,
+          additions: 32,
+          deletions: 8,
+          reviewDecision: 'REVIEW_REQUIRED',
+          headRepository: { nameWithOwner: 'ACME/widgets' },
+          headRefName: 'feature',
+          baseRefName: 'main',
+          headRefOid: '7'.repeat(40),
+          reviewRequests: { nodes: [{ requestedReviewer: { login: 'viewer' } }] },
+          commits: {
+            nodes: [{ commit: { oid: '7'.repeat(40), statusCheckRollup: { state: 'FAILURE' } } }],
+          },
+        },
+      ],
+      viewer,
+    ),
+  );
+  const path = 'github/work?kind=pulls&state=open';
+  const first = await f.request(path);
+  expect(first.status).toBe(200);
+  expect(first.body.repositories[0].items[0].pull).toMatchObject({
+    reviewRequested: true,
+    checks: 'failed',
+    isFork: false,
+    additions: 32,
+    deletions: 8,
+  });
+  viewer = '202';
+  expect((await f.request(path)).body.repositories[0]).toMatchObject({
+    items: [],
+    failure: 'read_failed',
+  });
+});
+
+it('refuses an unbound GitHub work scope and a review targeting a previous repository', async () => {
+  const f = await fixture();
+  expect(
+    (await f.request('github/work?kind=issues&repository=acme/other&after=stale')).status,
+  ).toBe(400);
+  expect(
+    (await f.request('projects/default/github-item?kind=issue&repository=acme/other&number=7')).body
+      .error.code,
+  ).toBe('REVISION_CONFLICT');
+  expect(
+    (
+      await f.request('projects/default/pr-review-sessions', {
+        number: 7,
+        commandId: 'changed_repo',
+        expectedRepository: 'acme/other',
+      })
+    ).body.error.code,
+  ).toBe('REVISION_CONFLICT');
+  expect(f.calls).toHaveLength(0);
+});
+
+it('relates GitHub work to the pinned review without promoting checks for a different commit', async () => {
+  let current = false;
+  const f = await fixture(false, async () => ({
+    code: 0,
+    stdout: JSON.stringify({
+      data: {
+        viewer: { id: '101' },
+        repository: {
+          nameWithOwner: 'acme/widgets',
+          issueOrPullRequest: {
+            __typename: 'PullRequest',
+            number: 7,
+            title: 'Fix the release',
+            body: '',
+            prState: 'OPEN',
+            isDraft: false,
+            baseRefName: 'main',
+            headRefName: 'topic',
+            headRefOid: 'b'.repeat(40),
+            headRepository: { nameWithOwner: 'acme/widgets' },
+            labels: { totalCount: 0, nodes: [] },
+            files: { totalCount: 0, nodes: [] },
+            comments: { totalCount: 0, nodes: [] },
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    oid: (current ? 'b' : 'a').repeat(40),
+                    statusCheckRollup: { state: 'SUCCESS' },
+                  },
+                },
+              ],
+            },
+            closingIssuesReferences: {
+              totalCount: 1,
+              nodes: [
+                {
+                  repository: { nameWithOwner: 'acme/api' },
+                  number: 7,
+                  title: 'Release regression',
+                  state: 'OPEN',
+                },
+              ],
+            },
+          },
+        },
+      },
+    }),
+  }));
+  const { session } = (await f.create()).body;
+  const query =
+    'projects/default/github-item?kind=pull_request&repository=acme/widgets&number=7&expectedViewer=101';
+  const detail = await f.request(query);
+  expect(detail.status).toBe(200);
+  expect(detail.body.sessions).toEqual([
+    { sessionId: session.sessionId, title: session.title, reviewHead: f.head },
+  ]);
+  expect(detail.body.pull).toEqual({ checks: null, state: 'open', isFork: false });
+  expect(detail.body.links).toEqual([
+    {
+      repository: 'acme/api',
+      kind: 'issue',
+      number: 7,
+      title: 'Release regression',
+      state: 'open',
+    },
+  ]);
+  expect(detail.body.attachment.text).not.toContain('Release regression');
+  current = true;
+  expect((await f.request(query)).body.pull.checks).toBe('passed');
+  expect(f.server.coordinator.listRuns()).toHaveLength(0);
+});
+
+it('discards a GitHub item read by a different viewer or from a moved origin', async () => {
+  let owner = 'acme';
+  let viewer = '202';
+  const f = await fixture(false, async () => ({
+    code: 0,
+    stdout: JSON.stringify({
+      data: {
+        viewer: { id: viewer },
+        repository: {
+          nameWithOwner: owner + '/widgets',
+          issueOrPullRequest: {
+            ...issue,
+            __typename: 'Issue',
+            body: 'restricted',
+            labels: { totalCount: 0, nodes: [] },
+            comments: { totalCount: 0, nodes: [] },
+          },
+        },
+      },
+    }),
+  }));
+  const query = 'projects/default/github-item?kind=issue&repository=acme/widgets&number=7';
+  const switched = await f.request(query);
+  expect(switched.status).toBe(409);
+  expect(JSON.stringify(switched.body)).not.toContain('restricted');
+  viewer = '101';
+  owner = 'other';
+  expect((await f.request(query)).status).toBe(409);
+  owner = 'acme';
+  expect((await f.request(query + '&expectedViewer=202')).status).toBe(409);
+  expect((await f.request(query + '&expectedViewer=101')).status).toBe(200);
+});
+
+it('loads an issue snapshot without starting a session or exposing a local path', async () => {
+  const f = await fixture(false, async () => ({
+    code: 0,
+    stdout: JSON.stringify({
+      data: {
+        viewer: { id: '101' },
+        repository: {
+          nameWithOwner: 'acme/widgets',
+          issueOrPullRequest: {
+            ...issue,
+            __typename: 'Issue',
+            body: 'Check /home/example/private/file.ts\n## Comments\nStill part of the issue',
+            labels: { nodes: [], totalCount: 0 },
+            comments: { totalCount: 1, nodes: [{ body: 'Use latest release' }] },
+          },
+        },
+      },
+    }),
+  }));
+  const data = await f.request(
+    'projects/default/github-item?kind=issue&repository=acme/widgets&number=7',
+  );
+  expect(data.status).toBe(200);
+  expect(data.body.attachment.provenance).toMatchObject({
+    kind: 'issue',
+    repository: 'acme/widgets',
+    number: 7,
+  });
+  expect(JSON.stringify(data.body)).toContain('Use latest release');
+  const preview = data.body.sections?.map(
+    ({ kind, start, end }: { kind: string; start: number; end: number }) => [
+      kind,
+      data.body.attachment.text.slice(start, end),
+    ],
+  );
+  expect(preview).toEqual([
+    ['body', expect.stringContaining('Still part of the issue')],
+    ['comments', 'Use latest release'],
+  ]);
+  expect(JSON.stringify(data.body)).not.toContain('/home/example');
+  expect(await f.sessions.listSessions('default')).toEqual([]);
+});
 
 it('denies the project PR list without a GitHub origin and rejects unknown filters before calling gh', async () => {
   const f = await fixture();

@@ -25,7 +25,10 @@ describe('DW-02 workbench preferences', () => {
       density: 'default',
     });
   });
-  it('ignores corrupt and future preferences without losing access to navigation', () => {
+  it('honors an explicit sidebar width even when it matches the wide default', () => {
+    expect(parsePreferences('{"version":1,"sidebarWidth":256}').sidebarWidth).toBe(256);
+  });
+  it('leaves sidebar sizing automatic for missing, corrupt or future preferences', () => {
     for (const raw of [
       null,
       '{',
@@ -36,7 +39,7 @@ describe('DW-02 workbench preferences', () => {
         version: 1,
         theme: 'system',
         palette: null,
-        sidebarWidth: 256,
+        sidebarWidth: null,
         sidebarOpen: true,
         sendKey: 'enter',
         followUp: 'join',

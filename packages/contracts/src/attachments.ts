@@ -59,8 +59,8 @@ const TerminalRange = z
     'selection end must follow its start',
   );
 
-const GitHubRepository = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/);
-const GitHubNumber = z.int().min(1).max(100_000_000);
+export const GitHubRepository = z.string().regex(/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/);
+export const GitHubNumber = z.int().min(1).max(100_000_000);
 
 export const ContextPinRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('thread'), sessionId: Identifier }),

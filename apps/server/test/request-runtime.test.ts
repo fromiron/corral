@@ -127,6 +127,38 @@ it('observes quota from the physical provider response without converting reset 
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+it('shows separate reported subscription windows, preserving missing reset times and actual zero', async () => {
+  const time = '2026-12-07T00:00:00.000Z';
+  const quota = new ProviderQuota(() => time);
+  const resetAt = '2026-12-07T00:05:00.000Z';
+  quota.observe(
+    'openai',
+    new Headers({
+      'x-codex-primary-used-percent': '1.5',
+      'x-codex-primary-window-minutes': '300',
+      'x-codex-primary-reset-at': String(Date.parse(resetAt) / 1000),
+      'x-codex-secondary-used-percent': '100',
+      'x-codex-secondary-window-minutes': '10080',
+    }),
+    time,
+  );
+  expect((await quota.read('openai')).windows).toEqual([
+    { label: '5h', remaining: 98.5, limit: 100, unit: '%', resetAt },
+    { label: '7d', remaining: 0, limit: 100, unit: '%', resetAt: null },
+  ]);
+  quota.observe(
+    'anthropic',
+    new Headers({
+      'anthropic-ratelimit-unified-5h-utilization': '0.25',
+      'anthropic-ratelimit-unified-7d-utilization': 'invalid',
+    }),
+    time,
+  );
+  expect((await quota.read('anthropic')).windows).toEqual([
+    { label: '5h', remaining: 75, limit: 100, unit: '%', resetAt: null },
+  ]);
+});
+
 it.each([false, true])(
   'zero usage is reported only when present in the provider frame (%s)',
   async (reported) => {
@@ -191,6 +223,42 @@ it.each([false, true])(
     );
   },
 );
+
+it('keeps a subscription rate snapshot for comparison without giving the attempt a bill', async () => {
+  const attempts = new Map<string, ModelAttempt>();
+  const runtime = new ModelRequestRuntime({
+    store: {
+      put: (r) => attempts.set(r.attemptId, structuredClone(r)),
+      get: (id) => attempts.get(id) ?? null,
+      list: () => [...attempts.values()],
+    },
+    acquire: async () => () => {},
+  });
+  const faux = createFauxCore({ provider: 'faux', models: [{ id: 'fixture' }] });
+  faux.setResponses([fauxAssistantMessage('ok')]);
+  const rates = { input: 1, output: 3, cacheRead: 0.1, cacheWrite: 1.25 };
+  const stream = runtime.stream(
+    { streamSimple: faux.streamSimple },
+    faux.models[0]!,
+    { messages: [{ role: 'user', content: 'Test', timestamp: 0 }] },
+    {
+      requestId: 'comparison',
+      owner: { kind: 'draft', id: 'subscription' },
+      purpose: 'draft',
+      revision: 0,
+    },
+    {},
+    false,
+    { subscription: true, rates },
+  );
+  await stream.result();
+  expect([...attempts.values()][0]?.usage).toMatchObject({
+    source: 'reported',
+    costStatus: 'subscription',
+    costUsd: null,
+    pricing: { usdPerMillion: rates },
+  });
+});
 
 it('Retry-After waits before admission and leaves other provider accounts runnable', async () => {
   vi.useFakeTimers();

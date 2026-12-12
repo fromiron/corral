@@ -1,6 +1,6 @@
 import type { SessionEvidenceView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
-import type { RunSummary, WorkSession } from '@corral/core';
+import type { ListedSession, RunSummary, WorkSession } from '@corral/core';
 import { type Presence, runPresence, sessionGroupOf, sessionPresence } from '@corral/react';
 import { INBOX_GROUPS } from './inbox.ts';
 import { type SessionNode, sessionTree } from './sessionOrder.ts';
@@ -35,7 +35,7 @@ export function listedRunPresence(run: Pick<RunSummary, 'status'>) {
 type FollowedRuns = ReadonlyMap<string, Presence>;
 
 function presenceOf(
-  session: WorkSession,
+  session: ListedSession,
   latest: RunSummary | undefined,
   terminal: boolean,
   followed?: FollowedRuns,
@@ -43,12 +43,15 @@ function presenceOf(
   const run = latest ? (followed?.get(latest.runId) ?? listedRunPresence(latest)) : null;
   return sessionPresence(run, {
     terminalAttention: terminal,
-    hasContent: Boolean(
-      session.entries.length ||
-        session.objective ||
-        session.meeting ||
-        session.imported?.messageCount,
-    ),
+    hasContent:
+      'hasContent' in session
+        ? session.hasContent
+        : Boolean(
+            session.entries.length ||
+              session.objective ||
+              session.meeting ||
+              session.imported?.messageCount,
+          ),
   });
 }
 
@@ -57,7 +60,7 @@ function presenceOf(
  * grace: the newest run's state, or `ready`/`empty` without a run.
  */
 export function sessionPresences(
-  sessions: readonly WorkSession[],
+  sessions: readonly ListedSession[],
   runs: readonly RunSummary[],
 ): Map<string, Presence> {
   return new Map([...sessionLiveStates(sessions, runs)].map(([id, live]) => [id, live.presence]));
@@ -70,17 +73,19 @@ export interface LivePresence {
   unheld?: boolean;
 }
 
-const startsNext = (session: WorkSession, listed: ReadonlySet<string>) =>
-  session.autoStart &&
-  session.entries.some(
-    (entry) =>
-      entry.state === 'queued' ||
-      (entry.state === 'started' && entry.runId !== null && !listed.has(entry.runId)),
-  );
+const startsNext = (session: ListedSession, listed: ReadonlySet<string>) =>
+  'started' in session
+    ? session.queued || session.started.some((id) => !listed.has(id))
+    : session.autoStart &&
+      session.entries.some(
+        (entry) =>
+          entry.state === 'queued' ||
+          (entry.state === 'started' && entry.runId !== null && !listed.has(entry.runId)),
+      );
 
 /** `sessionPresences` with each state's run, which the exit grace keys its holds by. */
 export function sessionLiveStates(
-  sessions: readonly WorkSession[],
+  sessions: readonly ListedSession[],
   runs: readonly RunSummary[],
   followed?: FollowedRuns,
 ): Map<string, LivePresence> {
@@ -127,7 +132,7 @@ export function uncertainSessionTerminal(sessionId: string, items: readonly Sess
  * `shown` is the state the screen holds through the exit grace; without it, the live state.
  */
 export function sessionListState(
-  session: WorkSession,
+  session: ListedSession,
   runs: readonly RunSummary[],
   attention: readonly SessionAttention[] = [],
   shown?: Presence,

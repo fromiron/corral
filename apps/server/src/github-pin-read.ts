@@ -8,13 +8,33 @@ const sharedFields = `
   comments(last: 10) { totalCount nodes { body } }
 `;
 
-const query = `query ContextPin($owner: String!, $name: String!, $number: Int!) {
+const linkFields = '{ totalCount nodes { repository { nameWithOwner } number state title } }';
+export const headChecksQuery =
+  'commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }';
+export const headChecks = z.object({
+  nodes: z.array(
+    z
+      .object({
+        commit: z.object({
+          oid: z.string(),
+          statusCheckRollup: z.object({ state: z.string() }).nullable(),
+        }),
+      })
+      .nullable(),
+  ),
+});
+const query = (work: boolean) => `query ContextPin($owner: String!, $name: String!, $number: Int!) {
+  ${work ? 'viewer { id }' : ''}
   repository(owner: $owner, name: $name) {
+    ${work ? 'nameWithOwner' : ''}
     issueOrPullRequest(number: $number) {
       __typename
-      ... on Issue { ${sharedFields} state updatedAt }
+      ... on Issue { ${sharedFields} state updatedAt
+        ${work ? 'closedByPullRequestsReferences(first: 10, includeClosedPrs: true) ' + linkFields : ''}
+      }
       ... on PullRequest {
         ${sharedFields} prState: state isDraft baseRefName headRefName headRefOid
+        ${work ? 'closingIssuesReferences(first: 10) ' + linkFields + ' headRepository { nameWithOwner } ' + headChecksQuery : ''}
         files(first: 100) { totalCount nodes { path additions deletions } }
       }
     }
@@ -23,6 +43,15 @@ const query = `query ContextPin($owner: String!, $name: String!, $number: Int!) 
 
 const connection = <T extends z.ZodType>(node: T) =>
   z.object({ totalCount: z.int().nonnegative(), nodes: z.array(node.nullable()).nullable() });
+const workRepository = z.object({ nameWithOwner: z.string() });
+const related = connection(
+  z.object({
+    repository: workRepository,
+    number: z.int().positive(),
+    title: z.string(),
+    state: z.enum(['OPEN', 'CLOSED', 'MERGED']),
+  }),
+).nullish();
 const fields = {
   number: z.int(),
   title: z.string(),
@@ -36,12 +65,16 @@ const itemSchema = z.discriminatedUnion('__typename', [
     __typename: z.literal('Issue'),
     state: z.enum(['OPEN', 'CLOSED']),
     updatedAt: z.iso.datetime(),
+    closedByPullRequestsReferences: related,
   }),
   z.object({
     ...fields,
     __typename: z.literal('PullRequest'),
     prState: z.enum(['OPEN', 'CLOSED', 'MERGED']),
     isDraft: z.boolean(),
+    closingIssuesReferences: related,
+    headRepository: workRepository.nullish(),
+    commits: headChecks.nullish(),
     baseRefName: z.string().min(1),
     headRefName: z.string(),
     headRefOid: z.string().regex(/^[a-f0-9]{40}$/),
@@ -53,7 +86,12 @@ const itemSchema = z.discriminatedUnion('__typename', [
 
 const envelope = z.object({
   data: z
-    .object({ repository: z.object({ issueOrPullRequest: itemSchema.nullable() }).nullable() })
+    .object({
+      viewer: z.object({ id: z.string() }).optional(),
+      repository: z
+        .object({ nameWithOwner: z.string().optional(), issueOrPullRequest: itemSchema.nullable() })
+        .nullable(),
+    })
     .nullish(),
   errors: z
     .array(
@@ -119,12 +157,18 @@ export async function recentGitHubItems(gh: GhRunner, repo: string) {
     return denyGitHubPin('read_failed');
   }
 }
-export async function readGitHubPin(gh: GhRunner, owner: string, name: string, number: number) {
+export async function readGitHubPin(
+  gh: GhRunner,
+  owner: string,
+  name: string,
+  number: number,
+  work = false,
+) {
   const result = await gh([
     'api',
     'graphql',
     '-f',
-    `query=${query}`,
+    `query=${query(work)}`,
     '-f',
     `owner=${owner}`,
     '-f',
@@ -164,5 +208,10 @@ export async function readGitHubPin(gh: GhRunner, owner: string, name: string, n
     } as const;
   if (result.code !== 0 || errors.length || !target || target.number !== number)
     return denyGitHubPin('read_failed');
-  return { ok: true, target } as const;
+  return {
+    ok: true,
+    target,
+    viewer: data?.viewer?.id,
+    repository: data?.repository?.nameWithOwner,
+  } as const;
 }

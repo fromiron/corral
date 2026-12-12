@@ -148,6 +148,53 @@ async function fixture() {
   };
 }
 
+it('sends navigation metadata without entry text and keeps only the archived identity in inventory', async () => {
+  const s = await fixture();
+  const projectId = 'default';
+  const { session } = await s.ok('/sessions', 'POST', {
+    projectId,
+    title: 'Pinned title',
+    objective: 'Find this objective',
+  });
+  const id = session.sessionId;
+  const runId = await s.run(id, 'success');
+  const entry = await s.ok(`/sessions/${id}/entries`, 'POST', {
+    intent: 'next',
+    text: secretBody,
+    state: 'started',
+    runId,
+  });
+  const updated = await s.ok(`/sessions/${id}`, 'PATCH', {
+    pinned: true,
+    autoStart: true,
+    expectedRevision: entry.session.revision,
+  });
+  const rows = await s.ok('/sessions?view=navigation');
+  expect(rows).toMatchObject([
+    {
+      sessionId: id,
+      projectId,
+      title: 'Pinned title',
+      objective: 'Find this objective',
+      pinned: true,
+      meeting: false,
+      hasContent: true,
+      queued: false,
+      started: [runId],
+      readState: { unread: true, latestRunId: runId },
+    },
+  ]);
+  expect(rows[0]).not.toHaveProperty('entries');
+  expect(JSON.stringify(rows)).not.toContain(secretBody);
+  await s.ok(`/sessions/${id}`, 'PATCH', {
+    archived: true,
+    expectedRevision: updated.session.revision,
+  });
+  expect(await s.ok('/sessions?view=navigation')).toEqual([]);
+  expect(await s.ok('/sessions?view=inventory')).toEqual([{ sessionId: id, projectId }]);
+  expect((await s.ok(`/sessions/${id}`)).entries[0].text).toBe(secretBody);
+});
+
 it('keeps a first unseen finish across restart and background reads, and acknowledges only the opened conversation and observed Run', async () => {
   const s = await fixture(),
     a = await s.session('A'),
@@ -325,6 +372,8 @@ it('keeps retained conversation history from a removed project out of active sid
   expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded');
   expect((await api.sessionSidebar()).map((row) => row.sessionId)).not.toContain(session.sessionId);
   expect((await api.runCompletions(before.cursor)).facts).toEqual([]);
+  expect(await s.ok('/sessions?view=navigation')).toEqual([]);
+  expect(await s.ok('/sessions?view=inventory')).toEqual([]);
 });
 
 it('marks the selected completion unread across restart and keeps the previous visit and other conversation', async () => {

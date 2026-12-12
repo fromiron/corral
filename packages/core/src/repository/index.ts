@@ -271,6 +271,25 @@ export const SessionCriteria = z
   .array(z.string().trim().min(1).max(SESSION_CRITERION_MAX))
   .max(SESSION_CRITERIA_MAX);
 
+export type SessionLocation = Pick<WorkSession, 'sessionId' | 'projectId'>;
+export type SessionNavigation = Pick<
+  WorkSession,
+  | 'sessionId'
+  | 'projectId'
+  | 'title'
+  | 'autoTitle'
+  | 'pinned'
+  | 'objective'
+  | 'updatedAt'
+  | 'archivedAt'
+  | 'revision'
+  | 'readState'
+  | 'parentSessionId'
+  | 'triage'
+  | 'delegationOrigin'
+> & { meeting: boolean; hasContent: boolean; queued: boolean; started: string[] };
+export type ListedSession = WorkSession | SessionNavigation;
+
 export interface StoredWorkSession extends WorkSession {
   reviewPrOrigin: import('@corral/contracts').ReviewPrOrigin | null;
 }
@@ -396,6 +415,8 @@ export interface CorralRepository {
   moveCorral(corralId: string, projectId: string): Promise<SaveResult>;
   /** Pinned first, then most recently active. */
   listSessions(projectId: string): Promise<WorkSession[]>;
+  sessionInventory?(): Promise<SessionLocation[]>;
+  navigationSessions?(): Promise<SessionNavigation[]>;
   listSessionTitles(projectId: string): Promise<SessionTitle[]>;
   getSession(sessionId: string): Promise<WorkSession | null>;
   createSession(input: NewSession): Promise<SessionResult>;

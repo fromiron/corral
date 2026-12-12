@@ -5,6 +5,7 @@ import { Gate } from '../../testkit/src/gate.ts';
 import {
   Http,
   HttpSseTransport,
+  hasSession,
   MeetingsApi,
   openSession,
   RestCorralRepository,
@@ -28,6 +29,110 @@ const sse = (...events: RunEvent[]) =>
 afterEach(() => vi.useRealTimers());
 
 describe('HTTP boundaries and replay', () => {
+  it('uses the checked session for each new client only within the same connection', async () => {
+    const exchanges: string[] = [];
+    const transport =
+      (name: string): typeof fetch =>
+      async (url, init) => {
+        const host = new URL(String(url)).host;
+        if (String(url).endsWith('/session')) {
+          exchanges.push(`${name}@${host}`);
+          return Response.json({ ok: true, csrfToken: `${name}@${host}` });
+        }
+        return Response.json(new Headers(init?.headers).get('x-corral-csrf'));
+      };
+    const options = { baseUrl: 'http://localhost:3000', fetch: transport('a') };
+    const send = (http: Http) => http.json('/runs/auto', { method: 'POST', body: '{}' });
+    expect(await hasSession(options)).toBe(true);
+    expect(await send(new Http(options))).toBe('a@localhost:3000');
+    expect(await send(new Http(options))).toBe('a@localhost:3000');
+    expect(exchanges).toEqual(['a@localhost:3000']);
+    expect(await send(new Http({ ...options }))).toBe('a@localhost:3000');
+    options.baseUrl = 'http://localhost:3001';
+    expect(await send(new Http(options))).toBe('a@localhost:3001');
+    options.baseUrl = 'http://localhost:3000';
+    options.fetch = transport('b');
+    expect(await send(new Http(options))).toBe('b@localhost:3000');
+    expect(exchanges).toHaveLength(4);
+  });
+  it('drops old startup credentials on another bootstrap or failed check and never retries a rejected write', async () => {
+    const writes: (string | null)[] = [];
+    let valid = true;
+    let current = 'initial';
+    const options = {
+      baseUrl: '',
+      fetch: (async (url, init) => {
+        if (String(url).endsWith('/session')) {
+          if (init?.method === 'POST') {
+            current = 'changed';
+            return new Response(null, { status: 204 });
+          }
+          return valid
+            ? Response.json({ ok: true, csrfToken: current })
+            : new Response(null, { status: 401 });
+        }
+        writes.push(new Headers(init?.headers).get('x-corral-csrf'));
+        return new Response(null, { status: 403 });
+      }) satisfies typeof fetch,
+    };
+    expect(await hasSession(options)).toBe(true);
+    await openSession(options, 'link');
+    const send = () => new Http(options).request('/runs/auto', { method: 'POST', body: '{}' });
+    expect((await send()).status).toBe(403);
+    expect(await hasSession(options)).toBe(true);
+    valid = false;
+    expect(await hasSession(options)).toBe(false);
+    await expect(send()).rejects.toMatchObject({ status: 401 });
+    expect(writes).toEqual(['changed']);
+  });
+  it('ignores a late session check from before a new connection', async () => {
+    const gate = new Gate();
+    let reads = 0;
+    const options = {
+      baseUrl: '',
+      fetch: (async (url, init) => {
+        if (!String(url).endsWith('/session'))
+          return Response.json(new Headers(init?.headers).get('x-corral-csrf'));
+        const check = ++reads;
+        if (check === 1) await gate.wait();
+        return Response.json({ ok: true, csrfToken: String(check) });
+      }) satisfies typeof fetch,
+    };
+    const previous = hasSession(options);
+    expect(await hasSession(options)).toBe(true);
+    gate.open();
+    await previous;
+    expect(await new Http(options).json('/runs/auto', { method: 'POST', body: '{}' })).toBe('2');
+  });
+  it.each(['/model-profiles', '/external-agents'])(
+    'shares only overlapping reads of %s before a write',
+    async (path) => {
+      const gate = new Gate();
+      let revision = 0;
+      const options = {
+        baseUrl: '',
+        fetch: (async (url, init) => {
+          if (String(url).endsWith('/session')) return Response.json({ csrfToken: 'test' });
+          if (init?.method === 'PUT') return Response.json({ ok: true });
+          const value = ++revision;
+          await gate.wait();
+          return Response.json({ value });
+        }) satisfies typeof fetch,
+      };
+      const read = () => new Http(options).json(path);
+      const first = read(),
+        second = read();
+      await new Http(options).json(path, { method: 'PUT', body: '{}' });
+      const updated = read();
+      gate.open();
+      expect(await Promise.all([first, second, updated])).toEqual([
+        { value: 1 },
+        { value: 1 },
+        { value: 2 },
+      ]);
+      expect(await read()).toEqual({ value: 3 });
+    },
+  );
   it('shares concurrent navigation GETs only for identical queries and headers, with independent bodies', async () => {
     const gate = new Gate();
     const fetch = vi.fn<typeof globalThis.fetch>(async () => {

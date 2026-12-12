@@ -105,7 +105,7 @@ test('archived sessions run only after explicit sending and stay archived', asyn
   const sessionId = new URL(page.url()).pathname.split('/').at(-1) as string;
   const sidebarSession = page
     .getByTestId('app-sidebar')
-    .locator(`a[href="/sessions/${sessionId}"]`);
+    .locator(`[data-session-row] a[href="/sessions/${sessionId}"]`);
   await expect(sidebarSession).toBeVisible();
   await page
     .getByRole('banner')
@@ -220,7 +220,7 @@ test.describe('sidebar triage outside a project', () => {
       await newConversation(page);
       const sessionPath = new URL(page.url()).pathname;
       const sidebar = page.getByTestId('app-sidebar');
-      const row = sidebar.locator(`a[href="${sessionPath}"]`);
+      const row = sidebar.locator(`[data-session-row] a[href="${sessionPath}"]`);
       await requestBox(page).fill('Keep this Run active');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       await reached.promise;

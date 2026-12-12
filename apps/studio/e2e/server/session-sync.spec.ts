@@ -29,7 +29,7 @@ test('an idle second tab discovers a remote request and answer without replacing
     expect(otherPath).not.toBe(originalPath);
     const firstSidebarSession = page
       .getByTestId('app-sidebar')
-      .locator('a[href^="/sessions/"]')
+      .locator('[data-session-row] a[href^="/sessions/"]')
       .first();
     await expect(firstSidebarSession).toHaveAttribute('href', otherPath);
     corral.fake?.answerWith('The background request finished.');
@@ -38,6 +38,14 @@ test('an idle second tab discovers a remote request and answer without replacing
       'The background request finished.',
     );
     await expect(firstSidebarSession).toHaveAttribute('href', originalPath);
+    await expect(
+      page.getByRole('navigation', { name: 'Session tabs' }).getByRole('link'),
+    ).toHaveAttribute('href', otherPath);
+    await expect(
+      page
+        .getByRole('navigation', { name: 'Workspace navigation' })
+        .getByRole('link', { name: 'Chats', exact: true }),
+    ).toHaveAttribute('href', otherPath);
     await expect(page).toHaveURL(new RegExp(otherPath));
     expect(corral.errors).toEqual([]);
   } finally {

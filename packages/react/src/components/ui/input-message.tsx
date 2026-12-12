@@ -73,7 +73,8 @@ function useRegionHeight() {
 function useIsTouch() {
   const [isTouch, setIsTouch] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia('(hover: none)');
+    const mq = window.matchMedia?.('(hover: none)');
+    if (!mq) return;
     const update = () => setIsTouch(mq.matches);
     update();
     mq.addEventListener('change', update);

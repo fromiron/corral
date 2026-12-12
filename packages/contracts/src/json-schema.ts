@@ -14,6 +14,7 @@ import {
 } from './conversation-signals.ts';
 import { CorralDefinition } from './definition.ts';
 import { RunEvent } from './events.ts';
+import { GitHubWorkDetail, GitHubWorkList } from './github-work.ts';
 import { InteractiveCanvas } from './interactive-canvas.ts';
 import { CompareReturnEnvelope } from './navigation.ts';
 import { PlanExecutionOptions } from './plan-options.ts';
@@ -51,10 +52,12 @@ import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 // packages/contracts/generated are build output: regenerate with `pnpm contracts:generate`.
 
 import { SecretResponseSubmission } from './secret-requests.ts';
+import { UsageSummary } from './usage-summary.ts';
 import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'usage-summary.schema.json': [UsageSummary, 'urn:corral:usage-summary:1', 'UsageSummary'],
   'acp-tool-outcome.schema.json': [
     AcpToolOutcome,
     'urn:corral:acp-tool-outcome:1',
@@ -144,6 +147,16 @@ const SOURCES = {
     BranchMessagePoints,
     'urn:corral:branch-message-points:1',
     'BranchMessagePoints',
+  ],
+  'github-work-list.schema.json': [
+    GitHubWorkList,
+    'urn:corral:github-work-list:1',
+    'GitHubWorkList',
+  ],
+  'github-work-detail.schema.json': [
+    GitHubWorkDetail,
+    'urn:corral:github-work-detail:1',
+    'GitHubWorkDetail',
   ],
   'project-pull-request-filter.schema.json': [
     ProjectPullRequestFilter,

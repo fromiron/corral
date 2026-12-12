@@ -180,6 +180,7 @@ export async function createStudioServices(): Promise<StudioServices> {
   if (health) {
     const token = takeBootstrapToken();
     if (token) await openSession(http, token);
+    const sessionMissing = !(await hasSession(http));
     const modesApi = new RunModesApi(http);
     const choices = await modesApi.read().catch(() => null);
     const workspaceId = health.workspaceId ?? choices?.workspaceId;
@@ -230,7 +231,7 @@ export async function createStudioServices(): Promise<StudioServices> {
         return modeWrite;
       },
       persistent: true,
-      sessionMissing: !(await hasSession(http)),
+      sessionMissing,
       models: new ModelsApi(http),
       harnesses: new HarnessApi(http),
       live: health.live,

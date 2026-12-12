@@ -378,6 +378,13 @@ test.describe('serialized provider context', () => {
     const inspector = page.getByTestId('context-inspector');
     await expect(inspector).toBeVisible();
     await expect(inspector).toContainText('/ 8,000 tokens');
+    const requests = corral.endpoint.models.length;
+    await inspector.getByRole('button', { name: 'Input only', exact: true }).press('Enter');
+    await expect(
+      inspector.getByRole('button', { name: 'Input only', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    await expect(inspector).toContainText('Since previous request');
+    expect(corral.endpoint.models).toHaveLength(requests);
     for (const [category, label] of [
       ['messages', 'Messages'],
       ['system_prompt', 'System prompt'],

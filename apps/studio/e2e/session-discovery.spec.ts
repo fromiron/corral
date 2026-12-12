@@ -83,7 +83,9 @@ test('an unnamed browser conversation follows the selected language after reload
 }) => {
   await page.goto('/');
   await newConversation(page);
-  const link = page.getByTestId('app-sidebar').locator(`a[href="${new URL(page.url()).pathname}"]`);
+  const link = page
+    .getByTestId('app-sidebar')
+    .locator(`[data-session-row] a[href="${new URL(page.url()).pathname}"]`);
   await expect(link).toContainText('New conversation');
   await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
   await page.reload();
@@ -95,6 +97,7 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
 }) => {
   await page.goto('/');
   await newConversation(page);
+  await expect(page).toHaveURL((url) => url.searchParams.get('compose') === 'true');
   const firstUrl = page.url();
   const newFromSidebar = page
     .getByTestId('app-sidebar')
@@ -113,10 +116,14 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
   await expect(rename).toBeHidden();
   await newFromSidebar.click();
   await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname !== new URL(firstUrl).pathname && url.searchParams.get('compose') === 'true',
+  );
   await expect(requestBox(page)).toBeVisible();
   await page.goto('/');
   const sidebar = page.getByTestId('app-sidebar');
-  const sessionLink = sidebar.locator('a[href^="/sessions/"]').first();
+  const sessionLink = sidebar.locator('[data-session-row] a[href^="/sessions/"]').first();
   await expect(sessionLink).toHaveAttribute('tabindex', '0');
   await expect(sidebar.getByText('Use ↑ and ↓ to move between conversations.')).toBeVisible();
   const menu = sidebar.getByRole('button', { name: /Actions for/ }).first();
@@ -135,7 +142,7 @@ test('sidebar session links remain keyboard reachable and row menu returns focus
   await page.mouse.move(700, 700);
   await sessionLink.focus();
   await sessionLink.press('ArrowDown');
-  const nextSession = sidebar.locator('a[href^="/sessions/"]').nth(1);
+  const nextSession = sidebar.locator('[data-session-row] a[href^="/sessions/"]').nth(1);
   await expect(nextSession).toBeFocused();
   await nextSession.press('Enter');
   await expect(requestBox(page)).toBeVisible();
