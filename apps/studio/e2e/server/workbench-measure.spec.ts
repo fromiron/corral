@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { closePanel, openChangesView, showReviewFiles } from '../workbench.ts';
 import { expect, test } from './harness.ts';
+import { seedWorkspace } from './seed-workspace.ts';
 
 // Workbench measurement, run once on request (not part of the regular suite):
 //   CORRAL_WORKBENCH_PERF=1 pnpm exec playwright test --project=server e2e/server/workbench-measure.spec.ts
@@ -94,27 +95,23 @@ test('[§11] workbench timings and accessibility on a fixed workload', async ({ 
     // §11 fixture size: 30 projects and 500 sessions, all sessions in this project's sidebar.
     // Written straight into the workspace database: the API's request-rate limit is a
     // security boundary and is not lifted for a fixture.
-    const require = createRequire(
-      join(import.meta.dirname, '..', '..', '..', 'server', 'package.json'),
-    );
-    const Database = require('better-sqlite3');
-    const db = new Database(join(corral.workspace, '.corral', 'corral.db'));
-    const now = new Date().toISOString();
-    db.transaction(() => {
+    // The two active conversations must be reachable in the virtualized sidebar.
+    const earlier = new Date(Date.parse(a.session.createdAt) - 1000).toISOString();
+    seedWorkspace(corral, (db) => {
       const project = db.prepare(
         `INSERT INTO projects (id, name, description, revision, created_at, updated_at, archived_at)
          VALUES (?, ?, '', 1, ?, ?, NULL)`,
       );
-      for (let i = 0; i < 29; i++) project.run(`project_fill${i}`, `Project ${i}`, now, now);
+      for (let i = 0; i < 29; i++)
+        project.run(`project_fill${i}`, `Project ${i}`, earlier, earlier);
       const session = db.prepare(
         `INSERT INTO work_sessions (id, project_id, corral_id, title, objective, pinned, revision,
            created_at, updated_at, archived_at, entries_json)
          VALUES (?, 'default', NULL, ?, '', 0, 1, ?, ?, NULL, '[]')`,
       );
       for (let i = 0; i < 498; i++)
-        session.run(`session_fill${i}`, `Filler session ${i}`, now, now);
-    })();
-    db.close();
+        session.run(`session_fill${i}`, `Filler session ${i}`, earlier, earlier);
+    });
     const made = await api(page, `/sessions/${sessionA}/worktree`, 'POST');
     expect(made.worktree, JSON.stringify(made)).toBeTruthy();
 
@@ -134,29 +131,29 @@ test('[§11] workbench timings and accessibility on a fixed workload', async ({ 
     findings.project = await serious(page);
 
     const sidebar = page.getByRole('navigation', { name: 'Projects and conversations' });
-    await page
-      .getByTestId('app-sidebar')
-      .getByRole('searchbox', { name: 'Filter conversations' })
-      .fill('Session A');
     await sidebar.getByRole('link', { name: 'Session A' }).click();
-    await page
-      .getByTestId('app-sidebar')
-      .getByRole('searchbox', { name: 'Filter conversations' })
-      .fill('');
     await expect(page.getByRole('heading', { level: 2, name: 'Session A' })).toBeVisible();
     findings.session = await serious(page);
 
-    await page.getByRole('link', { name: 'Open the review screen' }).click();
-    const big = page.getByRole('button', { name: /big\.txt/ });
-    await expect(big).toBeVisible({ timeout: 60_000 });
+    await openChangesView(page, 'Review');
+    await expect(
+      page
+        .getByRole('navigation', { name: 'Review changes', exact: true })
+        .getByRole('button', { name: '301 files', exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    const files = await showReviewFiles(page);
+    const big = files.getByRole('button', { name: /big\.txt/ });
+    await expect(big).toBeVisible();
     findings.review = await serious(page);
 
     // Diff display: alternate a small file and the big one; time the big one.
-    const small = page.getByRole('button', { name: /gen\/file-1\.ts/ });
+    const small = files.getByRole('button', { name: /gen\/file-1\.ts/ });
     const diffTimes: number[] = [];
     for (let i = 0; i < SAMPLES; i++) {
+      await showReviewFiles(page);
       await small.click();
       await expect(page.getByTestId('file-diff')).toContainText('gen/file-1.ts');
+      await showReviewFiles(page);
       const started = Date.now();
       await big.click();
       await expect(
@@ -171,7 +168,7 @@ test('[§11] workbench timings and accessibility on a fixed workload', async ({ 
     findings.reviewWithDiff = await serious(page);
 
     // Session switch (warm): between the two sessions from the sidebar.
-    await page.getByRole('link', { name: '← Session A' }).click();
+    await closePanel(page);
     const switchTimes: number[] = [];
     for (let i = 0; i < SAMPLES; i++) {
       const to = i % 2 === 0 ? 'Session B' : 'Session A';
