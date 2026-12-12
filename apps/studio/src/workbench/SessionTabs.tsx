@@ -28,6 +28,7 @@ import { useTranslations } from 'use-intl';
 import { remembered, useRemembered } from '../pages/Workbench.tsx';
 import { projectName, projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
+import { sessionTabLink } from './panel/historyActions.ts';
 
 type Tab = Pick<ListedSession, 'sessionId' | 'projectId' | 'title' | 'pinned' | 'revision'> & {
   project: string;
@@ -198,7 +199,11 @@ export const SessionTabs = memo(function SessionTabs({
   pending,
   togglePin,
   inline,
-}: ReturnType<typeof useSessionTabs>['bar'] & { inline?: { title: string; switcher: ReactNode } }) {
+  desktop = true,
+}: ReturnType<typeof useSessionTabs>['bar'] & {
+  desktop?: boolean;
+  inline?: { title: string; switcher: ReactNode };
+}) {
   const t = useTranslations('SessionTabs');
   const router = useRouter();
   const navigate = useNavigate();
@@ -305,8 +310,7 @@ export const SessionTabs = memo(function SessionTabs({
                 variant="ghost"
                 render={
                   <Link
-                    to="/sessions/$sessionId"
-                    params={{ sessionId: tab.sessionId }}
+                    {...sessionTabLink(tab.sessionId, desktop)}
                     activeOptions={{ exact: true, includeSearch: false }}
                   />
                 }
@@ -419,9 +423,7 @@ export const SessionTabs = memo(function SessionTabs({
           <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
             <MenuRadioGroup
               value={selected?.sessionId ?? ''}
-              onValueChange={(id) =>
-                void navigate({ to: '/sessions/$sessionId', params: { sessionId: String(id) } })
-              }
+              onValueChange={(id) => void navigate(sessionTabLink(String(id), desktop))}
             >
               {tabs.map((tab) => {
                 const label = t('tab', { title: tab.title, project: tab.project });

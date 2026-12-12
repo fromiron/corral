@@ -383,6 +383,11 @@ test('a pinned tab resumes a draft in an existing conversation without another c
   await expect(request).toBeFocused();
   await page.keyboard.type(' only');
   await expect(request).toHaveValue('Change only this part');
+  await today.click();
+  await expect(request).toHaveValue('');
+  await page.goBack();
+  await expect(request).toHaveValue('Change only this part');
+  await expect(request).not.toBeFocused();
   expect(corral.server.coordinator.listRuns()).toEqual([]);
   expect(corral.errors).toEqual([]);
 });

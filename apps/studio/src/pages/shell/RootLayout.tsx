@@ -570,7 +570,7 @@ function RootFrame() {
                     </Button>
                   </Tooltip>
                 </TopbarBar>
-                {singleTitle ? null : <SessionTabs {...conversations.bar} />}
+                {singleTitle ? null : <SessionTabs {...conversations.bar} desktop={!narrow} />}
                 {conversations.alert}
                 <SettingsOperationStatus />
                 {sessionMissing ? (
