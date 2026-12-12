@@ -925,6 +925,52 @@ it.each([true, false])(
   },
 );
 
+it('leaves an open docked approval to its card and names it again when folded or behind details', async () => {
+  const projection = runningProjection();
+  projection.status = 'awaiting_user';
+  fixture.store = sessionStore({ runId: 'run_plan', projection });
+  const approval = { ...noAction, visible: true, needsUser: true, count: 1, summary: 'approval' };
+  const view = await mount(
+    model(
+      { live: true, action: approval as ChatWidgetModel['action'] },
+      { runStatus: 'awaiting_user' },
+    ),
+    {
+      ownActive: { ...ownRun, status: 'awaiting_user' },
+      runNumber: () => 4,
+      onViewRun: vi.fn(),
+      rowShown: true,
+    },
+  );
+  const card: PanelResponse = {
+    runId: 'run_plan',
+    kind: 'approval',
+    expanded: true,
+    details: false,
+    showDetails: vi.fn(),
+    setExpanded: vi.fn(),
+    navigation: null,
+    body: <span>{messages.Approvals.kind.user_action}</span>,
+  };
+  const prompt = messages.Widgets.actionApproval;
+  await view.setResponse(card);
+  expect(visibleText(view.line())).not.toContain(prompt);
+  expect(view.line()?.querySelector('[data-panel-link="run_plan"]')?.textContent).toContain(
+    'Run #4',
+  );
+  expect(view.bar()?.querySelector('[data-activity-bar]')?.getAttribute('data-state')).toBe(
+    'waiting',
+  );
+  expect(view.line()?.querySelector('[data-reins-control]')).toBeNull();
+  expect(visibleText(view.bar())).toContain(messages.Approvals.kind.user_action);
+  expect(view.bar()?.querySelector('[aria-live="polite"]')?.textContent).toContain(prompt);
+  await view.setResponse({ ...card, expanded: false });
+  expect(visibleText(view.line())).toContain(prompt);
+  await view.setResponse({ ...card, details: true });
+  expect(visibleText(view.line())).toContain(prompt);
+  expect(view.panel()?.querySelector('[data-reins-control]')).not.toBeNull();
+});
+
 it('leaves a waiting approval to its card while the card is on screen, and still announces it', async () => {
   const approval = { ...noAction, visible: true, needsUser: true, count: 1, summary: 'approval' };
   const view = await mount(

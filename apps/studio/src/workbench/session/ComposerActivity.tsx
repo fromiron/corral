@@ -459,6 +459,7 @@ export function ComposerActivity({
     model.action.summary === 'unclear'
       ? actionLabel(model, tw)
       : null;
+  const approvalShown = response?.kind === 'approval' && response.expanded && !open;
   const responseLine: ActivityBarLine | null = response
     ? {
         glyph: response.kind === 'recover' ? 'failed' : 'waiting',
@@ -467,7 +468,9 @@ export function ComposerActivity({
           response.kind === 'recover'
             ? events('runInterrupted')
             : response.kind === 'approval'
-              ? tw('actionApproval')
+              ? approvalShown
+                ? undefined
+                : tw('actionApproval')
               : response.kind === 'question'
                 ? tw('actionQuestion')
                 : response.kind === 'notice'
@@ -597,7 +600,7 @@ export function ComposerActivity({
           ) : undefined
         }
         controls={
-          matched && ownActive && projection
+          matched && ownActive && projection && !approvalShown
             ? {
                 paused: status === 'paused',
                 disabled: status === 'cancelling' || status === 'pausing' || sending,
