@@ -155,6 +155,42 @@ describe('runTrace', () => {
     expect(early?.failedCalls).toBe(1);
   });
 
+  it('labels repeated tools by observed order, keeping driver reports distinct from matching names', () => {
+    const ids = ['one', 'native', 'two'];
+    const p = projection({
+      executions: { lead: execution('lead', 'assistant', null) },
+      toolCalls: Object.fromEntries(
+        ids.map((id) => [id, { executionId: 'lead', name: 'external_read' }]),
+      ),
+    });
+    const log = [
+      record('run.started', {}, 0),
+      created('lead', 'assistant', 0),
+      changed('lead', 'active', 1),
+      ...ids.map((toolCallId) =>
+        record(
+          'tool.started',
+          {
+            executionId: 'lead',
+            toolCallId,
+            effectId: `effect_${toolCallId}`,
+            management: toolCallId === 'native' ? 'unmanaged_native' : 'driver_reported',
+          },
+          2,
+        ),
+      ),
+    ];
+    const calls = (prefix: RunEvent[]) => runTrace(p, prefix)?.steps[0]?.calls;
+    expect(calls(log.slice(0, -1))?.[0]?.occurrence).toBeUndefined();
+    expect(
+      calls(log)?.map(({ callId, reportedKind, occurrence }) => [callId, reportedKind, occurrence]),
+    ).toEqual([
+      ['one', 'read', { index: 1, total: 2 }],
+      ['native', undefined, undefined],
+      ['two', 'read', { index: 2, total: 2 }],
+    ]);
+  });
+
   it('points each call at the record that ended it', () => {
     const [, , early] = runTrace(state, events)?.steps ?? [];
     const finished = events.find(

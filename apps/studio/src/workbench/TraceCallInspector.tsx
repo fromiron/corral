@@ -248,7 +248,11 @@ export function TraceCallInspector({
           <Fact name={t('output')} value={showTokens(reported?.outputTokens)} />
         </dl>
       ) : null}
-      {args && Object.keys(args).length ? (
+      {call.reportedKind ? (
+        <p data-provenance="driver_reported" className="text-caption text-muted-foreground">
+          {t('reportedEvidence')}
+        </p>
+      ) : args && Object.keys(args).length ? (
         <section data-trace-input className="grid min-w-0 gap-1.5">
           <h3 className="text-caption text-muted-foreground" style={semibold}>
             {tools('arguments')}

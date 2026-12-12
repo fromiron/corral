@@ -964,6 +964,7 @@
     "cancelling": "시작한 작업을 멈추는 중",
     "unconfirmedRequests": "모델 요청 {count}개: 종료 미확인",
     "elapsed": "경과 시간",
+    "runId": "실행 ID",
     "copyRunId": "실행 ID 복사",
     "runIdCopied": "실행 ID를 복사함",
     "stats": {
@@ -9146,6 +9147,21 @@
     "runSteps": "전체 단계"
   },
   "RunSummary": {
+    "reportedTool": {
+      "read": "읽기",
+      "edit": "수정",
+      "delete": "삭제",
+      "move": "이동",
+      "search": "검색",
+      "execute": "명령 실행",
+      "think": "생각",
+      "fetch": "가져오기",
+      "switch_mode": "모드 전환",
+      "other": "도구 호출"
+    },
+    "numberedTool": "{label} {index}/{total}",
+    "reportedName": "{name} · {source}",
+    "reportedEvidence": "에이전트 보고 · Corral이 직접 확인한 파일 변경이나 명령 실행 기록과는 별개입니다.",
     "inspectFailure": "실패 확인",
     "includedCached": "그중 캐시",
     "activity": "실행 흐름",

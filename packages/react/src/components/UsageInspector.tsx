@@ -1,4 +1,4 @@
-import { usageTotals } from '@corral/core';
+import { usageOutsideModelCalls, usageTotals } from '@corral/core';
 import { useId } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
@@ -40,6 +40,7 @@ export function UsageInspector({
   headed?: boolean;
 }) {
   const t = useTranslations('Usage');
+  const external = useTranslations('ExternalAgents');
   const format = useFormatter();
   const headingId = useId();
   const projection = useRunDisplay(session, (s) => s.projection);
@@ -69,7 +70,7 @@ export function UsageInspector({
   // Each agent's share, counted as the totals above are, so the rows add up to them.
   const agents = usageByAgent(projection);
   const calls = Object.values(projection.modelCalls);
-  const others = Object.values(projection.usage);
+  const others = usageOutsideModelCalls(projection);
   const imageNo = new Map(
     others.filter((r) => r.kind === 'image').map((r, index) => [r.usageId, index + 1]),
   );
@@ -221,7 +222,9 @@ export function UsageInspector({
                       <span>
                         {record.kind === 'image'
                           ? t('imageRequestName', { number: imageNo.get(record.usageId) ?? 0 })
-                          : t('teamChoice')}
+                          : record.kind === 'external_acp'
+                            ? external('kind')
+                            : t('teamChoice')}
                       </span>{' '}
                       ·{' '}
                       {record.kind === 'image'

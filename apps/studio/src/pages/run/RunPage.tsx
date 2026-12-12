@@ -144,6 +144,7 @@ import {
 } from '../../workbench/TraceCallInspector.tsx';
 import { TraceCompare } from '../../workbench/TraceCompare.tsx';
 import { toolMarks } from '../../workbench/toolMarks.ts';
+import { useTraceCallName } from '../../workbench/trace-call-text.ts';
 import {
   inspectionLinkState,
   inspectionTarget,
@@ -361,6 +362,7 @@ function RunWorkspace({
   const t = useTranslations('RunPage');
   const m = useTranslations('RunMonitor');
   const summary = useTranslations('RunSummary');
+  const nameCall = useTraceCallName();
   const recovery = useTranslations('RuntimeRecovery');
   const lr = useTranslations('LoopRounds');
   const tp = useTranslations('Presence');
@@ -1502,9 +1504,7 @@ function RunWorkspace({
                     {panel === 'run'
                       ? m('runInfo')
                       : panel === 'call' && call
-                        ? call.kind === 'model'
-                          ? summary('modelRequest')
-                          : (call.name ?? summary('toolCall'))
+                        ? nameCall(call)
                         : (selected?.nodeLabel ??
                           (listedNodeId && definition.nodes.some((node) => node.id === listedNodeId)
                             ? nameOf(listedNodeId)
@@ -2243,7 +2243,7 @@ function RunFacts({
           {request}
         </p>
       ) : null}
-      <p data-run-meta className="flex flex-wrap items-center gap-2">
+      <div data-run-meta className="flex flex-wrap items-center gap-2">
         <span>{team}</span>
         {projection.startedAt ? (
           <time dateTime={projection.startedAt}>
@@ -2255,9 +2255,14 @@ function RunFacts({
             })}
           </time>
         ) : null}
-        <span className="break-all font-mono">{projection.runId}</span>
-        <CopyRunId runId={projection.runId} />
-      </p>
+        <details className="min-w-0">
+          <summary className="cursor-pointer">{t('runId')}</summary>
+          <div className="flex items-center gap-1">
+            <span className="break-all font-mono">{projection.runId}</span>
+            <CopyRunId runId={projection.runId} />
+          </div>
+        </details>
+      </div>
       {marks.length ? <ToolStack tools={marks} max={5} size={20} /> : null}
       <p data-run-stats className="flex flex-wrap items-center gap-2 tabular-nums">
         <span>

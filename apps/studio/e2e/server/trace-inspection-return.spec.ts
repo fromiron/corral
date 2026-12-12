@@ -164,7 +164,11 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   await backTrace.click();
   await expect(inspector).toHaveAttribute('data-trace-call-detail', recorded.toolCallId);
   await expect(review).toBeFocused();
+  await expect(inspector.locator('[data-trace-confirmed-files]')).toContainText('notes/writer.md');
   await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBe(traceOffset);
+  await canvas.evaluate((el) => el.scrollBy(0, 40));
+  await expect.poll(() => canvas.evaluate((el) => el.scrollTop)).toBe(traceOffset + 40);
+  await expect(review).toBeFocused();
   await backCompare.click();
   await expect(candidate).toBeFocused();
   expect(new URL(page.url()).searchParams.get('runs')).toBe(
@@ -227,5 +231,17 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   const origin = page.getByRole('link', { name: 'Back to the starting conversation' });
   await expect(origin).toHaveAttribute('href', `/sessions/${first.sessionId}`);
   await origin.press('Enter');
-  await expect(page).toHaveURL(new RegExp(`/sessions/${first.sessionId}$`));
+  await expect(page).toHaveURL(
+    (address) =>
+      address.pathname === `/sessions/${first.sessionId}` &&
+      address.searchParams.get('panel') === 'run' &&
+      address.searchParams.get('run') === first.runId &&
+      !address.searchParams.has('compare') &&
+      !address.searchParams.has('trace') &&
+      !address.searchParams.has('atSeq'),
+  );
+  await expect(page.getByTestId('chat-timeline')).toBeVisible();
+  await expect(
+    page.getByRole('banner').getByRole('button', { name: 'Chat', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
 });

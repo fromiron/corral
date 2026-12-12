@@ -1,4 +1,4 @@
-import type { ExecutionStatus, RunEvent } from '@corral/contracts';
+import { type ExecutionStatus, ExternalToolKind, type RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { type ExecutionInterval, executionIntervals } from './history.ts';
 import { observedCallStatus, observedCalls, type TraceCallStatus } from './observed-calls.ts';
@@ -13,6 +13,8 @@ export interface TraceCall extends TraceSpan {
   callId: string;
   executionId: string;
   name: string | null;
+  reportedKind?: ExternalToolKind;
+  occurrence?: { index: number; total: number };
   durationMs: number | null;
   status: TraceCallStatus;
   failed: boolean;
@@ -145,10 +147,30 @@ export function runTrace(
       failed: status === 'failed',
       eventId: evidence.eventId,
     };
+    if (fact.start.type === 'tool.started' && fact.start.payload.management === 'driver_reported') {
+      const kind = ExternalToolKind.safeParse(call.name?.replace(/^external_/, ''));
+      call.reportedKind = kind.success ? kind.data : 'other';
+    }
     const siblings = byExecution.get(fact.executionId) ?? [];
     siblings.push(call);
     byExecution.set(fact.executionId, siblings);
     order.set(evidence.eventId, evidence.runSeq);
+  }
+  for (const calls of byExecution.values()) {
+    const tools = new Map<string, TraceCall[]>();
+    for (const call of calls) {
+      if (call.kind !== 'tool') continue;
+      const key = call.reportedKind ? `reported:${call.reportedKind}` : `tool:${call.name ?? ''}`;
+      const group = tools.get(key) ?? [];
+      group.push(call);
+      tools.set(key, group);
+    }
+    for (const group of tools.values()) {
+      if (group.length < 2) continue;
+      group.forEach((call, index) => {
+        call.occurrence = { index: index + 1, total: group.length };
+      });
+    }
   }
   const repeats = repeatedWaitRequests(events);
   const known = new Set(rows.map((row) => row.executionId));

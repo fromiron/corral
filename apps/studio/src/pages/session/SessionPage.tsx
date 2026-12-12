@@ -1339,7 +1339,17 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         runs={runs}
         active={active}
         entries={session.entries}
-        writeTab={frame.writeTab}
+        writeTab={(patch, options) => {
+          if (search.atSeq === undefined || !patch.followRun) return frame.writeTab(patch, options);
+          const live = currentRunId ?? runIds?.at(-1) ?? tab.runId;
+          open({
+            ...(live === tab.runId ? patch : {}),
+            panel: 'run',
+            run: live,
+            trace: search.trace,
+            followRun: true,
+          });
+        }}
         onFollowRun={(runId) => open({ panel: 'run', run: runId, followRun: true })}
         trace={selected && state.presentation === 'maximized'}
         onOpenTrace={() =>

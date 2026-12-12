@@ -6,7 +6,7 @@ import { GitBranch, Maximize2, Pause, Play, ScanEye } from '@corral/react/icons'
 import { type CSSProperties, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
-import { useTraceCallState } from './trace-call-text.ts';
+import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import {
   callPieceGeometry,
@@ -75,6 +75,7 @@ export function TraceWaterfall({
   const nameOf = useAgentName(definition);
   const spanText = useSpanText();
   const callState = useTraceCallState();
+  const nameCall = useTraceCallName();
   const headingId = useId();
   const { wide, width: plotWidth, ref } = useWidePlot();
   const reduced = useTraceReducedMotion();
@@ -254,11 +255,7 @@ export function TraceWaterfall({
               const line = traceGeometry(step.startMs, end, frame);
               const actual = pieces.get(step.executionId) ?? [];
               const labelFor = (call: TraceCall) =>
-                call.kind === 'model' && step.label
-                  ? step.label
-                  : call.kind === 'tool'
-                    ? (call.name ?? t('toolCall'))
-                    : t('modelRequest');
+                call.kind === 'model' && step.label ? step.label : nameCall(call);
               const shownLabels = new Set<string>();
               let lastCaption: string | null = null;
               for (const a of actual) {
@@ -365,8 +362,7 @@ export function TraceWaterfall({
                       const { startMs, call } = piece;
                       const geo = callPieceGeometry(piece, horizon, frame);
                       if (!geo) return null;
-                      const callName =
-                        call.kind === 'tool' ? (call.name ?? t('toolCall')) : t('modelRequest');
+                      const callName = nameCall(call);
                       const caption = labelFor(call);
                       const callLabel = [
                         description,

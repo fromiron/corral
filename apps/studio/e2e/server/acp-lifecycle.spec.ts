@@ -94,12 +94,46 @@ for (const language of ['en', 'ko'] as const) {
       const monitor = page.getByTestId('run-monitor');
       if (!failure) {
         await expect(monitor).toBeVisible();
+        const usage = monitor.getByTestId('trace-usage');
+        const rows = usage.locator('[data-trace-usage-agent]');
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toContainText('5');
+        const ledger = monitor.getByTestId('trace-ledger');
+        await ledger.locator('button[aria-expanded="false"]').first().press('Enter');
+        const reported = ko ? '에이전트 보고' : 'Agent-reported';
+        const read = ko ? '읽기' : 'Read';
+        const first = ledger.getByRole('button', { name: new RegExp(`${read} 1/2 · ${reported}`) });
+        const second = ledger.getByRole('button', {
+          name: new RegExp(`${read} 2/2 · ${reported}`),
+        });
+        await expect(first).toHaveCount(1);
+        await expect(second).toHaveCount(1);
+        for (const button of [first, second]) {
+          await button.press('Enter');
+          const inspector = monitor.getByTestId('trace-call');
+          const key = await button.locator('..').getAttribute('data-trace-call');
+          if (!key) throw new Error('Missing recorded call');
+          await expect(inspector).toHaveAttribute('data-trace-call-detail', key);
+          await expect(inspector).toContainText(reported);
+          await expect(inspector).not.toContainText('external_read');
+          await expect(inspector).not.toContainText('notes.md');
+          await expect(inspector).not.toContainText(runId);
+        }
         const runInfo = monitor.getByRole('button', {
           name: ko ? '실행 정보' : 'Run info',
           exact: true,
         });
         await runInfo.focus();
         await page.keyboard.press('Enter');
+        const meta = monitor.locator('[data-run-meta]');
+        const id = meta.getByText(runId, { exact: true });
+        await expect(id).toBeHidden();
+        await meta.locator('summary').press('Enter');
+        await expect(id).toBeVisible();
+        await expect(
+          meta.getByRole('button', { name: ko ? '실행 ID 복사' : 'Copy run ID' }),
+        ).toBeVisible();
+        await meta.locator('summary').press('Enter');
         for (const section of ['reads', 'commands']) {
           const button = monitor
             .locator(`[data-run-info="${section}"]`)
