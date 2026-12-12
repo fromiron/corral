@@ -22,7 +22,6 @@ import {
   CardTitle,
   cn,
   EmptyView,
-  focusRing,
   fontWeights,
   PresenceLabel,
   useNow,
@@ -296,16 +295,11 @@ function SnapshotSteps({
                   );
             return (
               <li key={step.executionId} data-trace-step={step.executionId} className="min-w-0">
-                <button
-                  type="button"
-                  aria-pressed={selectedExecution === step.executionId}
-                  aria-labelledby={labelId}
-                  aria-describedby={`${labelId}-metadata ${labelId}-elapsed`}
-                  aria-details={step.calls.length ? `${labelId}-calls` : undefined}
-                  onClick={() => onSelectExecution(step.executionId)}
+                <label
+                  htmlFor={`${labelId}-select`}
                   className={cn(
-                    'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover motion-reduce:transition-none @min-[32rem]/summary:grid-cols-[clamp(11rem,30%,20rem)_minmax(0,1fr)_4.5rem]',
-                    focusRing,
+                    'grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover motion-reduce:transition-none @min-[32rem]/summary:grid-cols-[clamp(11rem,30%,20rem)_minmax(0,1fr)_4.5rem]',
+                    'has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-solid has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-[color:var(--focus-ring)]',
                     selectedExecution === step.executionId && 'bg-active',
                   )}
                 >
@@ -313,23 +307,34 @@ function SnapshotSteps({
                     className="grid min-w-0 gap-0.5"
                     style={{ paddingLeft: `min(${step.depth * 0.75}rem,18%)` }}
                   >
-                    <span id={labelId} className="flex min-w-0 items-baseline gap-1.5">
-                      <span
-                        title={name}
-                        className="min-w-0 truncate text-body leading-5"
-                        style={{ fontVariationSettings: fontWeights.semibold }}
-                      >
-                        {name}
-                      </span>
-                      {step.label ? (
+                    <button
+                      id={`${labelId}-select`}
+                      type="button"
+                      aria-pressed={selectedExecution === step.executionId}
+                      aria-labelledby={labelId}
+                      aria-describedby={`${labelId}-metadata ${labelId}-elapsed`}
+                      aria-details={step.calls.length ? `${labelId}-calls` : undefined}
+                      onClick={() => onSelectExecution(step.executionId)}
+                      className="min-w-0 cursor-pointer text-left outline-none"
+                    >
+                      <span id={labelId} className="flex min-w-0 items-baseline gap-1.5">
                         <span
-                          title={step.label}
-                          className="min-w-0 shrink-[99] truncate text-caption text-muted-foreground"
+                          title={name}
+                          className="min-w-0 truncate text-body leading-5"
+                          style={{ fontVariationSettings: fontWeights.semibold }}
                         >
-                          {step.label}
+                          {name}
                         </span>
-                      ) : null}
-                    </span>
+                        {step.label ? (
+                          <span
+                            title={step.label}
+                            className="min-w-0 shrink-[99] truncate text-caption text-muted-foreground"
+                          >
+                            {step.label}
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
                     <span id={`${labelId}-metadata`} className="grid min-w-0 gap-0.5">
                       <span className="flex flex-wrap gap-x-1.5 text-caption text-muted-foreground">
                         {presence ? <PresenceLabel presence={presence} /> : null}
@@ -413,7 +418,7 @@ function SnapshotSteps({
                   >
                     {spanText(end - step.startMs)}
                   </span>
-                </button>
+                </label>
                 {step.calls.length ? (
                   <span id={`${labelId}-calls`} className="sr-only">
                     {step.calls.map(callLabel).join('; ')}

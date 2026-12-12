@@ -330,8 +330,20 @@ it('keeps the failed Snapshot row’s reason and observed elapsed time in its ac
       .map((id) => document.getElementById(id)?.textContent)
       .join(' ');
   expect(describe('aria-labelledby')).toContain('Draft the notes');
+  expect(button?.textContent).toBe(describe('aria-labelledby'));
   expect(describe('aria-describedby')).toContain('bash exited with 1');
   expect(describe('aria-describedby')).toContain('2.0s');
+});
+
+it('selects only the matching Snapshot execution from its reason, call marks or elapsed time', () => {
+  const { step, onSelectExecution, onSelectCall } = show({ compact: true });
+  act(() => {
+    step('helper')?.querySelector<HTMLElement>('[title="bash exited with 1"]')?.click();
+    step('lead')?.querySelector<HTMLElement>('[data-call-kind="model"]')?.click();
+    step('helper')?.querySelector<HTMLElement>('[id$="-elapsed"]')?.click();
+  });
+  expect(onSelectExecution.mock.calls).toEqual([['helper'], ['lead'], ['helper']]);
+  expect(onSelectCall).not.toHaveBeenCalled();
 });
 
 it('shows closed waits and repeated waits for the same work, leaving an open wait out', () => {
