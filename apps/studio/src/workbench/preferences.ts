@@ -13,7 +13,7 @@ export interface Preferences {
   /** A named theme (themes/appearance.ts), or null for the kit's own palette. */
   palette: PaletteId | null;
   sidebarOpen: boolean;
-  sidebarWidth: number;
+  sidebarWidth: number | null;
   /** Enter sends and Shift+Enter adds a line, or Ctrl/⌘+Enter sends and Enter adds a line. */
   sendKey: 'enter' | 'mod-enter';
   followUp: 'join' | 'queue';
@@ -29,7 +29,7 @@ const defaults: Preferences = {
   theme: 'system',
   palette: null,
   sidebarOpen: true,
-  sidebarWidth: 256,
+  sidebarWidth: null,
   sendKey: 'enter',
   followUp: 'join',
   notify: false,
@@ -49,7 +49,7 @@ export function parsePreferences(raw: string | null): Preferences {
       sidebarWidth:
         typeof value.sidebarWidth === 'number' && Number.isFinite(value.sidebarWidth)
           ? Math.min(420, Math.max(220, value.sidebarWidth))
-          : 256,
+          : defaults.sidebarWidth,
       sendKey: value.sendKey === 'mod-enter' ? 'mod-enter' : 'enter',
       followUp: value.followUp === 'queue' ? 'queue' : 'join',
       notify: value.notify === true,

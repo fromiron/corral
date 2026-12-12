@@ -103,6 +103,13 @@ const setSidebarOpen = (sidebarOpen: boolean) => changePreferences({ sidebarOpen
 const setSidebarWidth = (width: string) =>
   changePreferences({ sidebarWidth: Number.parseFloat(width) });
 
+const drawerQuery = '(max-width: 1023px)';
+const labeledMenuQuery = '(min-width: 1344px)';
+function navigationLayout() {
+  if (matchMedia(drawerQuery).matches) return 'drawer';
+  return matchMedia(labeledMenuQuery).matches ? 'labels' : 'icons';
+}
+
 function RootFrame() {
   useShortcutBindings();
   const navigate = useNavigate();
@@ -337,7 +344,10 @@ function RootFrame() {
       data?.session?.title ??
       data?.definition?.name ??
       (selectedRun ? tn('runDetails') : ''));
-  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1023px)').matches);
+  const [menuLayout, setMenuLayout] = useState(navigationLayout);
+  const narrow = menuLayout === 'drawer';
+  const iconsOnly = menuLayout === 'icons';
+  const sidebarWidth = prefs.sidebarWidth ?? (iconsOnly ? 220 : 256);
   const shape = useShape();
   useRegisterCommands('sidebar', [
     { id: 'view:usage', title: usage('heading'), group: commands('groups.view'), run: showUsage },
@@ -375,13 +385,15 @@ function RootFrame() {
     [sidebar, conversations.recent],
   );
   useEffect(() => {
-    const media = matchMedia('(max-width: 1023px)');
+    const queries = [matchMedia(drawerQuery), matchMedia(labeledMenuQuery)];
     const update = () => {
-      setNarrow(media.matches);
+      setMenuLayout(navigationLayout());
       setMobileOpen(false);
     };
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    for (const query of queries) query.addEventListener('change', update);
+    return () => {
+      for (const query of queries) query.removeEventListener('change', update);
+    };
   }, []);
   useEffect(() => {
     void location.href;
@@ -431,7 +443,7 @@ function RootFrame() {
       role: 'separator',
       'aria-label': tw('resizeSidebar'),
       'aria-orientation': 'vertical',
-      'aria-valuenow': prefs.sidebarWidth,
+      'aria-valuenow': sidebarWidth,
       'aria-valuemin': 220,
       'aria-valuemax': 420,
       tabIndex: 0,
@@ -442,7 +454,7 @@ function RootFrame() {
         </span>
       ),
     }),
-    [prefs.sidebarWidth, tw],
+    [sidebarWidth, tw],
   );
   return (
     <TooltipProvider>
@@ -457,7 +469,7 @@ function RootFrame() {
               mobileBreakpoint={0}
               open={prefs.sidebarOpen}
               onOpenChange={setSidebarOpen}
-              width={`${prefs.sidebarWidth}px`}
+              width={`${sidebarWidth}px`}
               onWidthChange={setSidebarWidth}
               minWidth={220}
               maxWidth={420}
@@ -470,7 +482,7 @@ function RootFrame() {
                   finalFocus={() => (handedOff.current ? false : sidebarTrigger.current)}
                 />
               ) : (
-                <Sidebar model={navigation} railProps={railProps} />
+                <Sidebar model={navigation} railProps={railProps} iconsOnly={iconsOnly} />
               )}
               {/* The kit's SidebarInset recipe, on a div: each page renders its own <main>. Beside
                   the inset sidebar the work sits one surface up; a narrow drawer leaves the floor. */}

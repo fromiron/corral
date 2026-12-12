@@ -1,4 +1,4 @@
-import { Button, cn, fontWeights } from '@corral/react/components';
+import { Button, cn, fontWeights, Tooltip } from '@corral/react/components';
 import {
   Activity,
   BookOpen,
@@ -15,6 +15,7 @@ import { useTranslations } from 'use-intl';
 import { useSettingsNavigation } from './navigation.ts';
 
 function Destination({
+  iconsOnly,
   icon: Icon,
   title,
   selected,
@@ -23,6 +24,7 @@ function Destination({
   count,
   description,
 }: {
+  iconsOnly: boolean;
   icon: LucideIcon;
   title: string;
   selected?: boolean;
@@ -32,34 +34,39 @@ function Destination({
   description?: string;
 }) {
   return (
-    <Button
-      variant="ghost"
-      render={link}
-      aria-current={selected ? 'page' : undefined}
-      aria-description={description}
-      onClick={onClick}
-      className={cn(
-        'h-auto min-h-14 w-full min-w-0 flex-col gap-1 px-0.5 py-2',
-        selected && 'bg-foreground/[0.08] text-foreground',
-      )}
-    >
-      <Icon className="size-5" strokeWidth={selected ? 2 : 1.65} aria-hidden="true" />
-      <span
-        className="whitespace-normal text-center text-caption leading-tight"
-        style={{ fontVariationSettings: selected ? fontWeights.semibold : fontWeights.normal }}
+    <Tooltip content={title} side="right" {...(iconsOnly ? {} : { forceOpen: false })}>
+      <Button
+        variant="ghost"
+        render={link}
+        aria-current={selected ? 'page' : undefined}
+        aria-description={description}
+        onClick={onClick}
+        className={cn(
+          'h-auto w-full min-w-0 flex-col gap-1 px-0.5 py-2',
+          iconsOnly ? 'min-h-11' : 'min-h-14',
+          selected && 'bg-foreground/[0.08] text-foreground',
+        )}
       >
-        {title}
-      </span>
-      {count ? (
+        <Icon className="size-5" strokeWidth={selected ? 2 : 1.65} aria-hidden="true" />
         <span
-          data-count={count}
-          aria-hidden="true"
-          className="absolute -top-1 left-1/2 ml-1 min-w-4 rounded-lg bg-emphasis px-1 text-center text-caption leading-4 text-background tabular-nums"
+          className={
+            iconsOnly ? 'sr-only' : 'whitespace-normal text-center text-caption leading-tight'
+          }
+          style={{ fontVariationSettings: selected ? fontWeights.semibold : fontWeights.normal }}
         >
-          {count > 99 ? '99+' : count}
+          {title}
         </span>
-      ) : null}
-    </Button>
+        {count ? (
+          <span
+            data-count={count}
+            aria-hidden="true"
+            className="absolute -top-1 left-1/2 ml-1 min-w-4 rounded-lg bg-emphasis px-1 text-center text-caption leading-4 text-background tabular-nums"
+          >
+            {count > 99 ? '99+' : count}
+          </span>
+        ) : null}
+      </Button>
+    </Tooltip>
   );
 }
 
@@ -69,12 +76,14 @@ export function WorkspaceNav({
   path,
   waiting,
   mobile,
+  iconsOnly,
 }: {
   projectId: string;
   sessionId?: string;
   path: string;
   waiting: number;
   mobile: boolean;
+  iconsOnly: boolean;
 }) {
   const shell = useTranslations('Shell');
   const t = useTranslations('Desktop');
@@ -85,13 +94,15 @@ export function WorkspaceNav({
     <nav
       aria-label={shell('navigation')}
       className={cn(
-        'gap-1 p-1.5',
+        'gap-1 overflow-y-auto',
         mobile
-          ? 'grid max-h-[45dvh] grid-cols-4 overflow-y-auto border-b border-border'
-          : 'flex h-full w-20 shrink-0 flex-col overflow-y-auto border-r border-border/60 py-3',
+          ? 'grid max-h-[45dvh] grid-cols-4 border-b border-border p-1.5'
+          : 'flex h-full shrink-0 flex-col border-r border-border/60 py-3',
+        !mobile && (iconsOnly ? 'w-13 px-0.5' : 'w-20 px-1.5'),
       )}
     >
       <Destination
+        iconsOnly={iconsOnly}
         title={shell('chats')}
         icon={MessagesSquare}
         selected={path.startsWith('/sessions/') || path.startsWith('/projects')}
@@ -104,6 +115,7 @@ export function WorkspaceNav({
         }
       />
       <Destination
+        iconsOnly={iconsOnly}
         title={shell('needsYou')}
         icon={Inbox}
         selected={path === '/inbox'}
@@ -112,26 +124,35 @@ export function WorkspaceNav({
         description={waiting ? shell('needsYouCount', { count: waiting }) : undefined}
       />
       <Destination
+        iconsOnly={iconsOnly}
         title={shell('issues')}
         icon={CircleDot}
         selected={path === '/issues'}
         link={<Link to="/issues" />}
       />
       <Destination
+        iconsOnly={iconsOnly}
         title={shell('pulls')}
         icon={GitPullRequest}
         selected={path === '/pulls'}
         link={<Link to="/pulls" />}
       />
       <Destination
+        iconsOnly={iconsOnly}
         title={shell('library')}
         icon={BookOpen}
         selected={path === '/library' || path.startsWith('/library/')}
         link={<Link to="/library/teams" />}
       />
       {!mobile ? <div className="flex-1" /> : null}
-      <Destination title={usage('heading')} icon={Activity} onClick={settings.showUsage} />
       <Destination
+        iconsOnly={iconsOnly}
+        title={usage('heading')}
+        icon={Activity}
+        onClick={settings.showUsage}
+      />
+      <Destination
+        iconsOnly={iconsOnly}
         title={t('settings')}
         icon={Settings}
         onClick={() => void navigate(settings.link('general'))}

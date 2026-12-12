@@ -484,10 +484,12 @@ type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | un
 export const Sidebar = memo(function Sidebar({
   model,
   mobile = false,
+  iconsOnly = false,
   railProps,
 }: {
   model: SidebarModel;
   mobile?: boolean;
+  iconsOnly?: boolean;
   railProps?: SidebarRailProps;
 }) {
   useShortcutBindings();
@@ -1289,6 +1291,7 @@ export const Sidebar = memo(function Sidebar({
         path={path}
         waiting={model.inbox}
         mobile={mobile}
+        iconsOnly={iconsOnly}
       />
       <SessionMenuItems.Provider value={sessionItems}>{projectsPane}</SessionMenuItems.Provider>
     </div>
