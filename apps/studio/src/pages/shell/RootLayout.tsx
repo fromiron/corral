@@ -208,15 +208,18 @@ function RootFrame() {
       });
     }
   };
-  const [usageOpen, setUsageOpen] = useState(false);
+  const [usageOpen, setUsageOpen] = useState<{ provider?: string; trigger?: HTMLElement } | null>(
+    null,
+  );
   const usage = useTranslations('Usage');
   const showUsage = () => {
     handedOff.current = true;
     setMobileOpen(false);
-    setUsageOpen(true);
+    setUsageOpen({});
   };
   const settingsNavigation = {
     showUsage,
+    showLimits: (provider: string, trigger: HTMLElement) => setUsageOpen({ provider, trigger }),
     projects: sidebar.projects,
     projectId: entryProjectId,
     returnTo: workLocation,
@@ -520,8 +523,16 @@ function RootFrame() {
                 <Suspense fallback={null}>
                   <UsageDialog
                     sessions={sidebar.sessions}
-                    onClose={() => setUsageOpen(false)}
-                    finalFocus={narrow ? () => sidebarTrigger.current : undefined}
+                    initialProvider={usageOpen.provider}
+                    onClose={() => setUsageOpen(null)}
+                    finalFocus={
+                      usageOpen.trigger || narrow
+                        ? () =>
+                            usageOpen.trigger?.isConnected
+                              ? usageOpen.trigger
+                              : sidebarTrigger.current
+                        : undefined
+                    }
                   />
                 </Suspense>
               ) : null}

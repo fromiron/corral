@@ -25,6 +25,7 @@ import { UsageLimits } from './UsageLimits.tsx';
 import { UsageReport } from './UsageReport.tsx';
 
 type Props = {
+  initialProvider?: string | undefined;
   sessions: readonly { sessionId: string; title: string }[];
   onClose: () => void;
   finalFocus?: (() => HTMLElement | null) | undefined;
@@ -32,7 +33,7 @@ type Props = {
 const tabs = ['cost', 'tokens', 'limits'] as const;
 const periods = ['24h', '7d', '30d', '90d'] as const;
 
-export default function UsageDialog({ sessions, onClose, finalFocus }: Props) {
+export default function UsageDialog({ sessions, onClose, finalFocus, initialProvider }: Props) {
   const { models } = useServices();
   const title = useTranslations('Usage')('heading');
   const t = useTranslations('WorkspaceUsage');
@@ -49,7 +50,12 @@ export default function UsageDialog({ sessions, onClose, finalFocus }: Props) {
         className="flex h-[min(90dvh,940px)] max-w-6xl flex-col overflow-hidden p-0"
       >
         {models ? (
-          <Overview models={models} sessions={sessions} onClose={onClose} />
+          <Overview
+            initialProvider={initialProvider}
+            models={models}
+            sessions={sessions}
+            onClose={onClose}
+          />
         ) : (
           <div className="grid gap-6 p-6">
             <DialogTitle>{title}</DialogTitle>
@@ -61,15 +67,20 @@ export default function UsageDialog({ sessions, onClose, finalFocus }: Props) {
   );
 }
 
-function Overview({ models, sessions, onClose }: Props & { models: ModelsApi }) {
+function Overview({
+  models,
+  sessions,
+  onClose,
+  initialProvider = '',
+}: Props & { models: ModelsApi }) {
   const navigation = useSettingsNavigation();
   const t = useTranslations('WorkspaceUsage');
   const title = useTranslations('Usage')('heading');
   const projects = useTranslations('Projects');
-  const [tab, selectTab] = useState<string>('cost');
+  const [tab, selectTab] = useState<string>(initialProvider ? 'limits' : 'cost');
   const [period, selectPeriod] = useState<UsagePeriod>('7d');
   const [projectId, selectProject] = useState('');
-  const [provider, selectProvider] = useState('');
+  const [provider, selectProvider] = useState(initialProvider);
   const [version, refresh] = useState(0);
   const limits = tab === 'limits';
   const retry = () => refresh((v) => v + 1);

@@ -277,6 +277,7 @@
     "viewerChanged": "GitHub 계정이나 저장소가 바뀌었습니다. 새로 고침하세요."
   },
   "WorkspaceUsage": {
+    "checkLimits": "{provider} 남은 한도 확인",
     "until": "{duration} 후",
     "underMinute": "1분 이내",
     "cost": "비용",

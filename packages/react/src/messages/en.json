@@ -277,6 +277,7 @@
     "viewerChanged": "The account or repository changed. Refresh the list."
   },
   "WorkspaceUsage": {
+    "checkLimits": "Check remaining limits for {provider}",
     "until": "in {duration}",
     "underMinute": "in under a minute",
     "cost": "Cost",

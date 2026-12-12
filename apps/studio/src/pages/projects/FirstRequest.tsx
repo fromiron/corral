@@ -252,6 +252,7 @@ export function FirstRequest({
             <>
               {profiles?.length ? (
                 <AutoModelMenu
+                  limitShortcut
                   value={choice}
                   profiles={profiles}
                   showReasoning

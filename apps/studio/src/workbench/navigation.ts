@@ -63,6 +63,7 @@ export const SettingsNavigationContext = createContext<{
   };
   close?: () => void;
   showUsage?: () => void;
+  showLimits?: (provider: string, trigger: HTMLElement) => void;
   finishFirstModel?: () => Promise<void>;
   selectProject?: (projectId: string) => void;
 }>({
