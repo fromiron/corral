@@ -7228,6 +7228,7 @@ export class WorkspaceService implements FileTools {
         },
         operation: query.operation,
         ...('position' in query ? { position: query.position } : {}),
+        ...(query.operation === 'symbols' && query.query ? { query: query.query } : {}),
         ...(query.operation === 'rename' ? { newName: query.newName } : {}),
         ...(query.operation === 'code_actions'
           ? { range: query.range, ...(query.only ? { only: query.only } : {}) }

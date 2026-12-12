@@ -23,6 +23,11 @@ export const LspQuery = z.discriminatedUnion('operation', [
   z.strictObject({ ...QueryHead, operation: z.literal('diagnostics') }),
   z.strictObject({
     ...QueryHead,
+    operation: z.literal('symbols'),
+    query: z.string().min(1).max(200).optional(),
+  }),
+  z.strictObject({
+    ...QueryHead,
     operation: z.enum(['definition', 'references']),
     position: LspPosition,
   }),
@@ -67,7 +72,14 @@ export const LspDiagnostic = z.strictObject({
 });
 export const LspReport = z.strictObject({
   serverId: Identifier,
-  operation: z.enum(['diagnostics', 'definition', 'references', 'rename', 'code_actions']),
+  operation: z.enum([
+    'diagnostics',
+    'definition',
+    'references',
+    'rename',
+    'code_actions',
+    'symbols',
+  ]),
   configRevision: z.int().min(1),
   fingerprint: ContentHash,
   tree: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
@@ -101,6 +113,21 @@ export const LspReport = z.strictObject({
           }),
         )
         .max(32),
+    }),
+    z.strictObject({
+      kind: z.literal('symbols'),
+      symbols: z
+        .array(
+          z.strictObject({
+            name: z.string().max(200),
+            kind: z.string().max(40),
+            container: z.string().max(200).optional(),
+            position: LspPosition,
+            offset: z.int().nonnegative(),
+            endOffset: z.int().nonnegative(),
+          }),
+        )
+        .max(48),
     }),
     z.strictObject({ kind: z.literal('locations'), locations: z.array(LspLocation).max(256) }),
     z.strictObject({
