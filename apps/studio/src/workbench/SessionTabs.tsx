@@ -14,7 +14,16 @@ import {
 } from '@corral/react/components';
 import { ChevronDown, MessageCircle, Pin, Users, X } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
-import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import { remembered, useRemembered } from '../pages/Workbench.tsx';
 import { projectName, projectsChanged } from '../projects.ts';
@@ -55,7 +64,7 @@ export function useSessionTabs(
   current: string,
   activeId: string | undefined,
 ) {
-  const { workspaceId, mode, persistent } = useServices();
+  const { workspaceId, mode, persistent, repository } = useServices();
   const projectLabel = useTranslations('Projects');
   const scope = `${mode}:${workspaceId ?? (persistent ? 'local' : 'demo')}`;
   const legacy = useMemo(() => previousTabs(scope), [scope]);
@@ -125,7 +134,53 @@ export function useSessionTabs(
     },
     [available, lastByProject, latest, order, save],
   );
-  return { tabs, activeId, recent, remove };
+  const router = useRouter();
+  const t = useTranslations('SessionTabs');
+  const failureText = useFailureText();
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const saving = useRef(false);
+  const togglePin = useCallback(
+    async (tab: Tab) => {
+      if (saving.current) return;
+      saving.current = true;
+      setPending(tab.sessionId);
+      setError(null);
+      try {
+        const result = await repository.updateSession(tab.sessionId, {
+          pinned: !tab.pinned,
+          expectedRevision: tab.revision,
+        });
+        if (!result.ok) setError(t('failed', { title: tab.title, reason: failureText(result) }));
+        projectsChanged();
+        await router.invalidate();
+      } catch (cause) {
+        setError(t('failed', { title: tab.title, reason: failureText(cause) }));
+        projectsChanged();
+      } finally {
+        saving.current = false;
+        setPending(null);
+      }
+    },
+    [repository, router, t, failureText],
+  );
+  const alert = error ? (
+    <div
+      role="alert"
+      className="flex shrink-0 items-center gap-2 px-3 py-1 text-caption text-danger"
+    >
+      <span>{error}</span>
+      <Button
+        size="icon-compact"
+        variant="ghost"
+        aria-label={t('dismiss')}
+        onClick={() => setError(null)}
+      >
+        <X aria-hidden="true" />
+      </Button>
+    </div>
+  ) : null;
+  return { recent, alert, bar: { tabs, activeId, remove, pending, togglePin } };
 }
 
 function reveal(strip: HTMLElement, item: HTMLElement) {
@@ -140,15 +195,13 @@ export const SessionTabs = memo(function SessionTabs({
   tabs,
   activeId,
   remove,
-}: ReturnType<typeof useSessionTabs>) {
+  pending,
+  togglePin,
+  inline,
+}: ReturnType<typeof useSessionTabs>['bar'] & { inline?: { title: string; switcher: ReactNode } }) {
   const t = useTranslations('SessionTabs');
   const router = useRouter();
   const navigate = useNavigate();
-  const { repository } = useServices();
-  const failureText = useFailureText();
-  const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const saving = useRef(false);
   const strip = useRef<HTMLElement | null>(null);
   const [overflow, setOverflow] = useState(false);
   const mixed = tabs.some((tab) => tab.projectId !== tabs[0]?.projectId);
@@ -186,7 +239,7 @@ export const SessionTabs = memo(function SessionTabs({
     }
   };
   const close = async (tab: Tab, index: number) => {
-    if (tab.pinned || saving.current) return;
+    if (tab.pinned || pending !== null) return;
     const active = tab.sessionId === activeId;
     if (active) {
       await navigate({ to: '/projects/$projectId', params: { projectId: tab.projectId } });
@@ -198,27 +251,6 @@ export const SessionTabs = memo(function SessionTabs({
       if (next) focus(next.sessionId);
       else document.querySelector<HTMLElement>('[data-topbar-part="path"] button')?.focus();
     });
-  };
-  const togglePin = async (tab: Tab) => {
-    if (saving.current) return;
-    saving.current = true;
-    setPending(tab.sessionId);
-    setError(null);
-    try {
-      const result = await repository.updateSession(tab.sessionId, {
-        pinned: !tab.pinned,
-        expectedRevision: tab.revision,
-      });
-      if (!result.ok) setError(t('failed', { title: tab.title, reason: failureText(result) }));
-      projectsChanged();
-      await router.invalidate();
-    } catch (cause) {
-      setError(t('failed', { title: tab.title, reason: failureText(cause) }));
-      projectsChanged();
-    } finally {
-      saving.current = false;
-      setPending(null);
-    }
   };
   const move = (e: KeyboardEvent, tab: Tab, index: number) => {
     if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || e.nativeEvent.isComposing) return;
@@ -240,177 +272,182 @@ export const SessionTabs = memo(function SessionTabs({
     } else if (tabs[to]) focus(tabs[to].sessionId);
   };
   return (
-    <>
-      <div className="flex min-w-0 shrink-0 items-center border-b border-border/50">
-        <nav
-          ref={show}
-          aria-label={t('label')}
-          aria-description={t('keys')}
-          className={cn(
-            tabStripList,
-            'flex flex-1 items-center gap-1 overscroll-x-contain px-2 py-1',
-          )}
-        >
-          {tabs.map((tab, index) => {
-            const active = tab === selected;
-            const label = t('tab', { title: tab.title, project: tab.project });
-            const closeLabel = t('close', { title: tab.title, project: tab.project });
-            const pinLabel = t(tab.pinned ? 'unpin' : 'pin', {
-              title: tab.title,
-              project: tab.project,
-            });
-            const Icon = tab.meeting ? Users : MessageCircle;
-            return (
-              <div
-                key={tab.sessionId}
-                data-selected={active ? '' : undefined}
-                className={cn(
-                  'flex min-w-0 shrink-0 items-center gap-0.5 rounded-lg pr-1',
-                  active ? 'bg-foreground/[0.08]' : 'hover:bg-hover',
-                )}
-              >
-                <Tooltip content={label}>
-                  <Button
-                    size="compact"
-                    variant="ghost"
-                    render={
-                      <Link
-                        to="/sessions/$sessionId"
-                        params={{ sessionId: tab.sessionId }}
-                        activeOptions={{ exact: true, includeSearch: false }}
-                      />
-                    }
-                    aria-label={label}
-                    onKeyDown={(e) => move(e, tab, index)}
-                    data-session-tab={tab.sessionId}
-                    aria-current={active ? 'page' : undefined}
-                    tabIndex={tab === target ? 0 : -1}
-                    className={cn(
-                      'min-w-0 max-w-52 gap-1.5 px-2 text-ui',
-                      active ? 'text-foreground' : 'text-muted-foreground',
-                    )}
-                    style={{
-                      fontVariationSettings: active ? fontWeights.semibold : fontWeights.normal,
-                    }}
-                  >
-                    {mixed ? (
-                      <span
-                        aria-hidden="true"
-                        className="max-w-20 truncate rounded-sm bg-foreground/[0.06] px-1 text-caption"
-                      >
-                        {tab.project}
-                      </span>
-                    ) : (
-                      <Icon aria-hidden="true" />
-                    )}
-                    <span className="min-w-0 truncate">{tab.title}</span>
-                  </Button>
-                </Tooltip>
-                <Tooltip content={pinLabel}>
-                  <Button
-                    size="icon-compact"
-                    variant="ghost"
-                    className={cn(
-                      'size-6 shrink-0',
-                      tab.pinned ? 'text-foreground' : 'text-muted-foreground',
-                    )}
-                    aria-label={pinLabel}
-                    tabIndex={tab === target ? 0 : -1}
-                    aria-busy={pending === tab.sessionId}
-                    aria-disabled={pending !== null}
-                    onKeyDown={(e) => move(e, tab, index)}
-                    onClick={() => void togglePin(tab)}
-                  >
-                    <Pin
-                      aria-hidden="true"
-                      className={cn('size-3.5', tab.pinned && 'fill-current')}
-                    />
-                  </Button>
-                </Tooltip>
-                {!tab.pinned ? (
-                  <Button
-                    size="icon-compact"
-                    variant="ghost"
-                    className="size-6 shrink-0 text-muted-foreground"
-                    aria-label={closeLabel}
-                    aria-disabled={pending !== null}
-                    title={closeLabel}
-                    onKeyDown={(e) => move(e, tab, index)}
-                    tabIndex={tab === target ? 0 : -1}
-                    onClick={() => void close(tab, index)}
-                  >
-                    <X aria-hidden="true" className="size-3.5" />
-                  </Button>
-                ) : null}
-              </div>
-            );
-          })}
-        </nav>
-        {overflow ? (
-          <Menu>
-            <Tooltip content={t('all')}>
-              <MenuTrigger
+    <div
+      data-crumb={inline ? 'current' : undefined}
+      className={cn(
+        'flex min-w-0 items-center',
+        inline ? 'max-w-80' : 'shrink-0 border-b border-border/50',
+      )}
+    >
+      <nav
+        ref={inline ? undefined : show}
+        aria-label={t('label')}
+        aria-description={t('keys')}
+        className={cn(
+          'flex min-w-0 flex-1 items-center gap-1',
+          !inline && [tabStripList, 'overscroll-x-contain px-2 py-1'],
+        )}
+      >
+        {tabs.map((tab, index) => {
+          const active = tab === selected;
+          const title = inline?.title ?? tab.title;
+          const label = t('tab', { title, project: tab.project });
+          const closeLabel = t('close', { title, project: tab.project });
+          const pinLabel = t(tab.pinned ? 'unpin' : 'pin', {
+            title,
+            project: tab.project,
+          });
+          const Icon = tab.meeting ? Users : MessageCircle;
+          const link = (
+            <Tooltip content={label}>
+              <Button
+                size="compact"
+                variant="ghost"
                 render={
-                  <Button
-                    aria-label={t('all')}
-                    size="icon-compact"
-                    variant="ghost"
-                    className="mr-1 shrink-0"
+                  <Link
+                    to="/sessions/$sessionId"
+                    params={{ sessionId: tab.sessionId }}
+                    activeOptions={{ exact: true, includeSearch: false }}
                   />
                 }
+                aria-label={label}
+                onKeyDown={(e) => move(e, tab, index)}
+                data-session-tab={tab.sessionId}
+                aria-current={active ? 'page' : undefined}
+                tabIndex={tab === target ? 0 : -1}
+                className={cn(
+                  'min-w-0 gap-1.5 px-2 text-ui',
+                  inline ? 'max-w-full' : 'max-w-52',
+                  active ? 'text-foreground' : 'text-muted-foreground',
+                )}
+                style={{
+                  fontVariationSettings: active ? fontWeights.semibold : fontWeights.normal,
+                }}
               >
-                <ChevronDown aria-hidden="true" />
-              </MenuTrigger>
+                {mixed ? (
+                  <span
+                    aria-hidden="true"
+                    className="max-w-20 truncate rounded-sm bg-foreground/[0.06] px-1 text-caption"
+                  >
+                    {tab.project}
+                  </span>
+                ) : inline ? null : (
+                  <Icon aria-hidden="true" />
+                )}
+                <span data-crumb-label={inline ? '' : undefined} className="min-w-0 truncate">
+                  {title}
+                </span>
+              </Button>
             </Tooltip>
-            <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
-              <MenuRadioGroup
-                value={selected?.sessionId ?? ''}
-                onValueChange={(id) =>
-                  void navigate({ to: '/sessions/$sessionId', params: { sessionId: String(id) } })
-                }
-              >
-                {tabs.map((tab) => {
-                  const label = t('tab', { title: tab.title, project: tab.project });
-                  return (
-                    <MenuRadioItem
-                      closeOnClick
-                      key={tab.sessionId}
-                      value={tab.sessionId}
-                      aria-label={label}
-                      label={label}
-                    >
-                      <span className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-                        <span className="truncate" title={tab.title}>
-                          {tab.title}
-                        </span>
-                        <span className="max-w-24 truncate text-caption text-muted-foreground">
-                          {tab.project}
-                        </span>
+          );
+          return (
+            <div
+              key={tab.sessionId}
+              data-selected={active ? '' : undefined}
+              className={cn(
+                'flex min-w-0 items-center gap-0.5 rounded-lg pr-1',
+                !inline && 'shrink-0',
+                active ? 'bg-foreground/[0.08]' : 'hover:bg-hover',
+              )}
+            >
+              {inline ? (
+                <>
+                  <h2 className="flex min-w-0 max-w-64" aria-label={title}>
+                    {link}
+                  </h2>
+                  {inline.switcher}
+                </>
+              ) : (
+                link
+              )}
+              <Tooltip content={pinLabel}>
+                <Button
+                  size="icon-compact"
+                  variant="ghost"
+                  className={cn(
+                    'size-6 shrink-0',
+                    tab.pinned ? 'text-foreground' : 'text-muted-foreground',
+                  )}
+                  aria-label={pinLabel}
+                  tabIndex={tab === target ? 0 : -1}
+                  aria-busy={pending === tab.sessionId}
+                  aria-disabled={pending !== null}
+                  onKeyDown={(e) => move(e, tab, index)}
+                  onClick={() => void togglePin(tab)}
+                >
+                  <Pin
+                    aria-hidden="true"
+                    className={cn('size-3.5', tab.pinned && 'fill-current')}
+                  />
+                </Button>
+              </Tooltip>
+              {!tab.pinned ? (
+                <Button
+                  size="icon-compact"
+                  variant="ghost"
+                  className="size-6 shrink-0 text-muted-foreground"
+                  aria-label={closeLabel}
+                  aria-disabled={pending !== null}
+                  title={closeLabel}
+                  onKeyDown={(e) => move(e, tab, index)}
+                  tabIndex={tab === target ? 0 : -1}
+                  onClick={() => void close(tab, index)}
+                >
+                  <X aria-hidden="true" className="size-3.5" />
+                </Button>
+              ) : null}
+            </div>
+          );
+        })}
+      </nav>
+      {!inline && overflow ? (
+        <Menu>
+          <Tooltip content={t('all')}>
+            <MenuTrigger
+              render={
+                <Button
+                  aria-label={t('all')}
+                  size="icon-compact"
+                  variant="ghost"
+                  className="mr-1 shrink-0"
+                />
+              }
+            >
+              <ChevronDown aria-hidden="true" />
+            </MenuTrigger>
+          </Tooltip>
+          <MenuPopup aria-label={t('all')} align="end" className="min-w-56 max-w-80">
+            <MenuRadioGroup
+              value={selected?.sessionId ?? ''}
+              onValueChange={(id) =>
+                void navigate({ to: '/sessions/$sessionId', params: { sessionId: String(id) } })
+              }
+            >
+              {tabs.map((tab) => {
+                const label = t('tab', { title: tab.title, project: tab.project });
+                return (
+                  <MenuRadioItem
+                    closeOnClick
+                    key={tab.sessionId}
+                    value={tab.sessionId}
+                    aria-label={label}
+                    label={label}
+                  >
+                    <span className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                      <span className="truncate" title={tab.title}>
+                        {tab.title}
                       </span>
-                    </MenuRadioItem>
-                  );
-                })}
-              </MenuRadioGroup>
-            </MenuPopup>
-          </Menu>
-        ) : null}
-      </div>
-      {error ? (
-        <div
-          role="alert"
-          className="flex shrink-0 items-center gap-2 px-3 py-1 text-caption text-danger"
-        >
-          <span>{error}</span>
-          <Button
-            size="icon-compact"
-            variant="ghost"
-            aria-label={t('dismiss')}
-            onClick={() => setError(null)}
-          >
-            <X aria-hidden="true" />
-          </Button>
-        </div>
+                      <span className="max-w-24 truncate text-caption text-muted-foreground">
+                        {tab.project}
+                      </span>
+                    </span>
+                  </MenuRadioItem>
+                );
+              })}
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>
       ) : null}
-    </>
+    </div>
   );
 });

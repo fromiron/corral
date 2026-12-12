@@ -380,6 +380,13 @@ function RootFrame() {
       ? openSessionId
       : undefined,
   );
+  const singleTitle =
+    !narrow &&
+    projectId &&
+    pageTitle &&
+    conversations.bar.activeId &&
+    conversations.bar.tabs.length === 1 &&
+    conversations.bar.tabs[0]?.sessionId === conversations.bar.activeId;
   const navigation = useMemo(
     () => ({ ...sidebar, recent: conversations.recent }),
     [sidebar, conversations.recent],
@@ -530,6 +537,16 @@ function RootFrame() {
                       openSessionId && data?.session ? decodeURIComponent(openSessionId) : undefined
                     }
                     parentSessionId={data?.session?.parentSessionId}
+                    sessionTab={
+                      singleTitle
+                        ? (switcher) => (
+                            <SessionTabs
+                              {...conversations.bar}
+                              inline={{ title: pageTitle, switcher }}
+                            />
+                          )
+                        : undefined
+                    }
                     onOpenSession={(sessionId) =>
                       void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
                     }
@@ -551,7 +568,8 @@ function RootFrame() {
                     </Button>
                   </Tooltip>
                 </TopbarBar>
-                <SessionTabs {...conversations} />
+                {singleTitle ? null : <SessionTabs {...conversations.bar} />}
+                {conversations.alert}
                 <SettingsOperationStatus />
                 {sessionMissing ? (
                   <Banner status="warning" size="compact">

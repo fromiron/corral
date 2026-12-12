@@ -15,6 +15,7 @@ import {
 } from '@corral/react/components';
 import { ChevronDown, Folder, MessagesSquare } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectName } from '../projects.ts';
 import { SessionMenu } from './Breadcrumbs.tsx';
@@ -56,6 +57,7 @@ export function TopbarPath({
   runs,
   sessionId,
   parentSessionId,
+  sessionTab,
   onOpenSession,
   crumbs,
 }: {
@@ -70,6 +72,7 @@ export function TopbarPath({
   /** The open session: the path then ends in its menu. */
   sessionId?: string | undefined;
   parentSessionId?: string | null | undefined;
+  sessionTab?: ((switcher: ReactNode) => ReactNode) | undefined;
   onOpenSession: (sessionId: string) => void;
   /** Where a page portals further path segments. */
   crumbs: (node: HTMLElement | null) => void;
@@ -82,6 +85,18 @@ export function TopbarPath({
   const parent = parentSessionId
     ? sessions.find((item) => item.sessionId === parentSessionId)
     : undefined;
+  const menu =
+    sessionId && projectId ? (
+      <SessionMenu
+        sessions={sessions}
+        runs={runs}
+        projectId={projectId}
+        sessionId={sessionId}
+        title={pageTitle}
+        onOpen={onOpenSession}
+        iconOnly={!!sessionTab}
+      />
+    ) : null;
   return (
     <nav
       aria-label={n('location')}
@@ -114,15 +129,8 @@ export function TopbarPath({
               </span>
             </>
           ) : null}
-          {sessionId && projectId ? (
-            <SessionMenu
-              sessions={sessions}
-              runs={runs}
-              projectId={projectId}
-              sessionId={sessionId}
-              title={pageTitle}
-              onOpen={onOpenSession}
-            />
+          {menu ? (
+            (sessionTab?.(menu) ?? menu)
           ) : (
             <h2
               data-crumb="current"

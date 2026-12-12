@@ -107,7 +107,6 @@ test('a default chat starts with no team, one conversation turn and keeps its an
   await expect(
     page.getByRole('navigation', { name: 'Projects and conversations', exact: true }),
   ).toContainText(prompt);
-  // The session tab strip is gone (18bc4e25); the top bar's path names the open session.
   await expect(
     page.getByRole('navigation', { name: 'Current location', exact: true }),
   ).toContainText(prompt);
