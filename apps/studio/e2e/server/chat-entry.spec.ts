@@ -39,6 +39,7 @@ test.describe('ordinary chat entry', () => {
     await expect
       .poll(() => corral.server.coordinator.listRuns().map((r) => r.status))
       .toEqual(['succeeded']);
+    await expect(requestBox(page)).toHaveValue('');
     const stored = await page.request.get(
       corral.server.url + '/api/v1' + new URL(page.url()).pathname,
     );
@@ -131,6 +132,65 @@ test('keeps the first project draft when switching views and opens the full comp
   await expect(starter).toHaveValue('A note to keep.');
   await page.getByRole('button', { name: 'Open in conversation', exact: true }).click();
   await expect(requestBox(page)).toHaveValue('A note to keep.');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test('carries a written project request through the sidebar new conversation action without running it', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  const text = 'An unfinished project request.';
+  await page.getByRole('textbox', { name: 'First request', exact: true }).fill(text);
+  await page
+    .getByTestId('app-sidebar')
+    .getByRole('link', { name: 'New conversation', exact: true })
+    .click();
+  await expect(requestBox(page)).toHaveValue(text);
+  expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test('a late first request creation cannot redirect or dispatch after the user switches views', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/projects/default');
+  const text = 'Hold this request for review.';
+  const starter = page.getByRole('textbox', { name: 'First request', exact: true });
+  await starter.fill(text);
+  const reply = Promise.withResolvers<string>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/v1/sessions', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    const { session } = await response.json();
+    reply.resolve(session.sessionId);
+    await release.promise;
+    await route.fulfill({ response });
+  });
+  const send = page
+    .getByTestId('project-request')
+    .getByRole('button', { name: 'Send', exact: true });
+  await send.click();
+  const session = await reply.promise;
+  await page
+    .getByRole('navigation', { name: 'Workspace navigation' })
+    .getByRole('link', { name: 'Library' })
+    .click();
+  await expect(page).toHaveURL(/\/library/);
+  const arrived = page.waitForResponse(
+    (r) => r.url().endsWith('/api/v1/sessions') && r.request().method() === 'POST',
+  );
+  release.resolve();
+  await arrived;
+  await expect(
+    page.getByTestId('app-sidebar').getByRole('link', { name: 'New conversation' }).last(),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/library/);
+  await page.goto(corral.server.url + '/sessions/' + session);
+  await expect(requestBox(page)).toHaveValue(text);
   expect(corral.server.coordinator.listRuns()).toHaveLength(0);
   expect(corral.errors).toEqual([]);
 });
