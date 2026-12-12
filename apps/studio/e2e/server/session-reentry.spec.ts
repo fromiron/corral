@@ -251,6 +251,8 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await expect(current).toContainText('Layout');
   await second.press('Enter');
   await expect(request).toHaveValue('Only in Paper Street');
+  await request.press('Home');
+  for (const _ of 'Only') await request.press('Shift+ArrowRight');
   await first.click();
   await expect(request).toHaveValue('Only in My project');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -261,6 +263,14 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await expect(tabs.getByRole('button', { name: /^Close / })).toHaveCount(0);
   await second.press('Enter');
   await expect(request).toHaveValue('Only in Paper Street');
+  await expect
+    .poll(() =>
+      request.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd]),
+    )
+    .toEqual([0, 4]);
+  await expect(request).toBeFocused();
+  await page.keyboard.type('Just');
+  await expect(request).toHaveValue('Just in Paper Street');
   await tabs.getByRole('button', { name: 'Unpin Notes, My project' }).click();
   await expect(first).toHaveCount(0);
   await expect(current).toHaveAttribute('href', '/sessions/session_b');
@@ -271,9 +281,24 @@ test('recent tabs keep separate drafts and keyboard focus across projects, reloa
   await expect(tabs).toHaveCount(0);
   await side.locator('[data-session-row] a[href^="/sessions/session_a"]').click();
   await expect(request).toHaveValue('Only in My project');
+  await request.press('Home');
+  for (const _ of 'Only') await request.press('Shift+ArrowRight');
   await side.getByText('Layout', { exact: true }).click();
   await expect(current).toContainText('Layout');
   await expect(tabs.getByRole('link')).toHaveCount(1);
+  await page.evaluate(() => {
+    const key = 'corral:session-draft:session_a';
+    const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...saved, text: 'Also in My project' }));
+  });
+  await side.locator('[data-session-row] a[href="/sessions/session_a"]').click();
+  await expect(request).toHaveValue('Also in My project');
+  await expect(request).toBeFocused();
+  expect(
+    await request.evaluate((box: HTMLTextAreaElement) => box.selectionStart === box.selectionEnd),
+  ).toBe(true);
+  await side.getByText('Layout', { exact: true }).click();
+  await expect(current).toContainText('Layout');
   const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
   for (const screen of ['Issues', 'Pull requests', 'Library', 'Needs you']) {
     await nav.getByRole('link', { name: screen, exact: true }).click();
