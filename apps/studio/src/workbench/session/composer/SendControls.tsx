@@ -179,7 +179,19 @@ export function TargetChip({
       title={label}
       className={`flex min-w-0 max-w-64 items-center gap-1 text-body @max-[520px]/composer:max-w-40 @max-[400px]/composer:max-w-32 @max-[340px]/composer:max-w-24 ${situation === 'blocked' ? 'text-warning' : 'text-muted-foreground'}`}
     >
-      <span className="truncate">{label}</span>
+      {situation === 'awaiting' && kind === 'join' ? (
+        <>
+          <span className="truncate @max-[520px]/composer:hidden">{label}</span>
+          <span className="hidden min-w-0 text-start @max-[520px]/composer:grid">
+            <span className="truncate leading-3.5">
+              {tc('sendAs.join')} · {name}
+            </span>
+            <span className="truncate text-caption leading-3.5">{tc('readAfterDecision')}</span>
+          </span>
+        </>
+      ) : (
+        <span className="truncate">{label}</span>
+      )}
       {choosable ? <ChevronDown aria-hidden="true" className="size-3 shrink-0" /> : null}
     </span>
   );
