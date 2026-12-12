@@ -242,6 +242,48 @@ const visible = (node: Element | null | undefined) => {
   return copy?.textContent ?? '';
 };
 
+it('magnifies input shares while the window, disappearing categories and reported counts stay separate', async () => {
+  const container = await render(
+    model({
+      context: {
+        ...model().context,
+        tokens: 1000,
+        windowTokens: 20000,
+        freeTokens: 19000,
+        percent: 5,
+        barPercent: 5,
+        measurementStage: 'payload',
+        providerInput: 1250,
+        providerCacheRead: 400,
+        providerOutput: 11,
+        certainty: 'reported',
+        parts: [
+          { category: 'system_tools', tokens: 200 },
+          { category: 'messages', tokens: 800 },
+        ],
+        delta: { tokens: -25, parts: { messages: 50, skills: -75 } },
+      },
+    }),
+  );
+  await act(async () => openButton(container, 'Context')?.click());
+  const panel = container.querySelector('[data-testid="context-inspector"]')!;
+  const button = [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Input only');
+  expect(button).toBeDefined();
+  await act(async () => button!.click());
+  const message = [...panel.querySelectorAll('li')].find((row) =>
+    row.textContent?.includes('Messages'),
+  );
+  expect(message?.textContent).toContain('80%');
+  expect(message?.textContent).toContain('+50');
+  expect(
+    [...panel.querySelectorAll('li')].find((row) => row.textContent?.includes('Skills'))
+      ?.textContent,
+  ).toContain('-75');
+  expect(panel.textContent).toContain('19,000');
+  expect(panel.textContent).toContain('5%');
+  expect(panel.textContent).toContain('Input 1,250 · cached 400 · output 11');
+  expect(panel.textContent).toContain('-25');
+});
 it('the context detail says each measurement once and states only what is measured', async () => {
   const base = model();
   const container = await render(
@@ -270,6 +312,7 @@ it('the context detail says each measurement once and states only what is measur
   await act(async () => openButton(container, 'Context')?.click());
   const detail = container.querySelector('[data-testid="context-inspector"]');
   expect(visible(detail)).toContain('Partial measurement');
+  expect(visible(detail)).not.toContain('Input only');
   const rows = [...(detail?.querySelectorAll('li') ?? [])];
   const row = (label: string) => rows.find((item) => item.textContent?.startsWith(label));
   // A measured zero stays a zero; an unmeasured part is a dash named "Not measured".
