@@ -27,7 +27,10 @@ export function useSessionSidebar(projectId?: string, revision: number | string 
   return useWorkspaceReading(
     ['session-sidebar', projectId ?? ''],
     JSON.stringify([revision, projectVersion, visitVersion]),
-    () => serverResult(workspaces?.sessionSidebar?.(projectId)),
+    async () => ({
+      generation: revision,
+      rows: await serverResult(workspaces?.sessionSidebar?.(projectId)),
+    }),
     () => true,
   );
 }

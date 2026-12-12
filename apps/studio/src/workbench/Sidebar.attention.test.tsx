@@ -126,7 +126,8 @@ it('reuses conversations while navigating and updates on new runs and focus', as
   }
 });
 
-it('updates the last visit and unread badge without reading every project again', async () => {
+it('updates visits without reloading all projects and keeps fresh run state if the sidebar read fails', async () => {
+  vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   freshInbox();
@@ -138,11 +139,13 @@ it('updates the last visit and unread badge without reading every project again'
     latestRunId: 'last',
     unread: true,
   };
+  let offline = false;
   const api = {
     ...services.workspaces,
-    sessionSidebar: async () => [
-      { sessionId: otherSession.sessionId, revision: 1, readState: state },
-    ],
+    async sessionSidebar() {
+      if (offline) throw new Error('Unavailable');
+      return [{ sessionId: otherSession.sessionId, revision: 1, readState: state }];
+    },
     async markSessionOpened() {
       state = { ...state, openedAt, seenRunId: 'last', unread: false };
       return state;
@@ -178,7 +181,14 @@ it('updates the last visit and unread badge without reading every project again'
     await act(async () => container.querySelector('button')?.click());
     expect(container.textContent).toBe(openedAt);
     expect(services.repository.listSessions).not.toHaveBeenCalled();
+    offline = true;
+    state = { ...state, latestRunId: 'next', unread: true };
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(container.textContent).toBe('Unread');
   } finally {
+    vi.useRealTimers();
     await act(async () => root.unmount());
     if (originalList) services.repository.listSessions.mockImplementation(originalList);
     freshInbox();

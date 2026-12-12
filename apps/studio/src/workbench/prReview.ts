@@ -1,6 +1,7 @@
 import { ApiError } from '@corral/client';
 import type { useNavigate } from '@tanstack/react-router';
 import type { useTranslations } from 'use-intl';
+import { projectsChanged } from '../projects.ts';
 import type { ProjectAutomationClient } from './automation.ts';
 
 export async function openPrReview(
@@ -14,6 +15,7 @@ export async function openPrReview(
     commandId: `review_${crypto.randomUUID().replaceAll('-', '')}`,
     number,
   });
+  projectsChanged();
   onOpened?.();
   await navigate({
     to: '/sessions/$sessionId',
